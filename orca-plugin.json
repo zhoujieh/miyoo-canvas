@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "miyoo-ux-canvas",
+  "name": "MiYoo ux Canvas (S0 probe)",
+  "version": "0.0.1",
+  "description": "S0-a empty probe: worker lifecycle, local HTTP service, MCP delivery.",
+  "engines": { "orca": ">=1.4.276" },
+  "main": "worker/main.mjs",
+  "capabilities": [{ "kind": "workspace:read" }],
+  "contributes": {
+    "commands": [
+      { "id": "miyoo.probe.status", "title": "MiYoo probe: status" },
+      { "id": "miyoo.probe.openOrcaTab", "title": "MiYoo probe: open in Orca browser tab" },
+      { "id": "miyoo.probe.openSystem", "title": "MiYoo probe: open in system browser" }
+    ],
+    "statusBarItems": [
+      { "id": "miyoo-status", "text": "MiYoo", "icon": "layers", "tooltip": "MiYoo probe status", "command": "miyoo.probe.status" }
+    ],
+    "mcpServers": [
+      { "name": "miyoo-probe-url", "url": "http://127.0.0.1:47631/mcp" },
+      {
+        "name": "miyoo-probe-stdio",
+        "command": "sh",
+        "args": [
+          "-c",
+          "H=\"${MIYOO_HOME:-$HOME/.miyoo}\"; mkdir -p \"$H/runtime\"; echo \"$(date +%s) launch PATH=$PATH node=$(command -v node || echo MISSING) cwd=$(pwd)\" >> \"$H/runtime/mcp-launch.log\"; exec node \"$H/runtime/mcp-stdio.mjs\""
+        ]
+      }
+    ]
+  }
+}
