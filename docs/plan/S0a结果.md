@@ -10,8 +10,8 @@
 | --- | --- |
 | 最小插件能否校验、从私有仓安装并运行 | **能**。批准是 CLI 指纹制，不是弹框。 |
 | 安装包范围 | **整个仓库树（除 `.git`）都会装**；`.gitattributes export-ignore` 无效；限额内但 `docs/`、`examples/` 会进安装包。 |
-| worker 被停时服务与端口 | 进程内服务随 worker 一起死、端口立刻释放；独立进程服务存活（被 launchd 接管）；服务自带空闲退出实测有效。 |
-| MCP 两种方式 | Claude、Codex：**url 型与 stdio 型都可见可调用**。Antigravity：Orca **不投递**，退路是 `agy mcp add`。Gemini：本机**未安装，未测**。 |
+| worker 被停时服务与端口 | 进程内服务随 worker 一起死、端口立刻释放；独立进程服务存活（被 launchd 接管）；服务自带空闲退出实测有效；worker 在线时心跳会把退出的服务拉回来（实测，≤60 秒）。 |
+| MCP 两种方式 | Claude（聊天与终端两种形态）、Codex：**url 型与 stdio 型都可见可调用**。Antigravity：Orca **不投递**，手写 `agy mcp add` 后 **url、stdio 都可调用**（补测实测）。Gemini：本机**未安装，未测**。**决定：stdio 为主。** |
 | Orca 内置浏览器 / 系统浏览器 | 两种都从 worker 里可行；内置浏览器必须用 `workspaceId` 选择器，`active` 在 worker 里不可用。 |
 | Agent 启动 PATH 是否含 node | 含（`/usr/local/bin/node`），Claude 与 Codex 两处实测；但 worker 自己的 node 不是系统 node。 |
 
@@ -48,7 +48,7 @@
   - 进程内服务（47632）随 worker 退出，端口立即释放。
   - 独立服务（47631）**存活**，父进程变 1（launchd）。
   - 进程内服务的锁文件残留（stale），下次启动靠 pid 存活检查接管，实测接管成功。
-- 【实测】独立服务空闲退出：静默 5 分钟后自行退出（16:52:26 `idle 300000ms → exit`），端口释放、锁文件清除。期间 worker 是停止状态，**没人复活它**——于是 url 型 MCP 此时会连不上。v0.0.2 在 worker 心跳（60 秒）里复活服务，**【未测】**该复活路径（实测的复活发生在 worker 重新 activate 时）。
+- 【实测】独立服务空闲退出：静默 5 分钟后自行退出（16:52:26 `idle 300000ms → exit`），端口释放、锁文件清除。期间 worker 是停止状态，**没人复活它**——于是 url 型 MCP 此时会连不上。v0.0.2 起 worker 在心跳（60 秒）里复活服务，【实测】：独立服务 17:04:31 空闲退出，worker 心跳 17:05:29 重新拉起（间隔 <60 秒）。前提是 worker 在线；worker 被停（如 `restart`）后仍无人复活。
 - 【实测】探针缺陷（已改进）：`/status` 自身刷新了空闲计时，导致外部监控让服务永不空闲退出。v0.0.2 起 `/status` 不计活动。
 - 【实测】**更新后遗症**：v0.0.2→v0.0.3 更新后新 worker 发现 47631 已有服务就沿用，所以**运行的仍是 v0.0.2 目录里的旧服务代码**。正式版需要版本握手（`/status` 带版本，不一致则让旧服务退出再启）。
 - 【实测】单实例锁与固定端口：同一 `MIYOO_HOME` 下第二个实例退出码 4（锁被占）；换 `MIYOO_HOME`（无锁）但端口被占，退出码 3（`EADDRINUSE`），不乱跳端口。服务只接受 `Host: 127.0.0.1:<端口>` / `localhost:<端口>`，其他 Host 返回 403（防 DNS 重绑定，实测）。
@@ -67,9 +67,9 @@ Orca 经 `contributes.mcpServers` 把两个服务（`miyoo-probe-url` = `http://
 
 | Agent | url 型 | stdio 型（运行时落盘 + `sh -c`） | 依据 |
 | --- | --- | --- | --- |
-| Claude | 可见、可调用 | 可见、可调用 | 【实测】用 Orca 生成的同一份 `--mcp-config`，无头方式 `claude -p` 跑通，两个 `probe_info` 都返回。**没有用 Orca 终端形态验证**：该形态首次启动需要用户接受"绕过权限"确认（Orca 带了 `--dangerously-skip-permissions`），我没有代点，已选 "No, exit" 退出。 |
+| Claude | 可见、可调用 | 可见、可调用 | 【实测】三种形态都通：①无头 `claude -p`（用 Orca 生成的同一份 `--mcp-config`）；②**Orca 聊天形态**（`agent-sdk`，即当前会话，Orca 把两个 MCP 注入会话，工具列表里出现并调用成功）；③**Orca 终端形态**（用户接受「绕过权限」确认后，两个 `probe_info` 都返回，服务端日志有 `claude-code (cli)` 的 initialize 与 tools/call）。注意：聊天形态下 stdio 服务晚于 url 服务连上，需 ToolSearch 之后才出现，首轮可能看不到。 |
 | Codex | 可见、可调用 | 可见、可调用 | 【实测】Orca 终端形态，无任何确认框；服务端日志里 `codex-mcp-client 0.174.0` 对两个服务都 initialize + `tools/call`。 |
-| Antigravity | **到不了** | **到不了** | 【实测】Orca 不投递。该 CLI 首次启动需要接受"服务条款与数据收集"同意，我没有代点，因此即使手写配置也**【未测】**能否调通。退路：`agy mcp add -t http miyoo-url http://127.0.0.1:47631/mcp`；stdio 用 `agy mcp add miyoo-stdio -- sh -c '…'`（写用户全局配置，用法来自 `agy mcp add --help`）。 |
+| Antigravity | Orca 不投递；**手写后可调用** | Orca 不投递；**手写后可调用** | 【实测】Orca 启动命令没有任何 MCP 参数；Antigravity 自己的启动日志说明原因：`Not reloading plugin MCP servers: … You are not logged into Antigravity`，即它的插件式 MCP 加载依赖登录，与 Orca 无关。退路【实测】有效：`agy mcp add -t http miyoo-probe-url http://127.0.0.1:47631/mcp` 与 `agy mcp add miyoo-probe-stdio -- sh -c '…'`（写 Antigravity 全局配置），之后 `antigravity-client v1.0.0` 对两个服务都 initialize + `tools/call`，stdio 的 `sh -c` 里 PATH 含 node。测完已用 `agy mcp remove` 还原用户配置。首次启动需要用户接受主题与服务条款，我没有代点（由用户自己完成）。 |
 | Gemini | **【未测】** | **【未测】** | 本机没有。【推测】与 Antigravity 同类，需手写配置（Gemini CLI 的 `settings.json` 里 `mcpServers`，或其 `gemini mcp add`）。 |
 
 **PATH 与 node**
@@ -80,7 +80,7 @@ Orca 经 `contributes.mcpServers` 把两个服务（`miyoo-probe-url` = `http://
 **url 型 vs stdio 型对比（给 S0 选型）**
 - url 型：配置最简、不依赖 PATH 里有 node；但**要求服务在 Agent 起来时和会话期间一直活着**。服务空闲退出、worker 被停后无人复活（见 §2），此时对应 MCP 连不上。【未测】服务不在时 Claude/Codex 的具体报错与是否自动重连。
 - stdio 型：每个 Agent 自带一个子进程，与服务生命周期无关；依赖 node 在 PATH 与运行时落盘文件存在。
-- **倾向（待用户定）**：画布 MCP 只做读写描述文件（方案 §2），不需要常驻服务，选 **stdio 型**为主；url 型留作"服务在线时"的补充。理由：避免"服务空闲退出 → MCP 失联"。
+- **决定（用户 2026-12-08）：stdio 型为主**。画布 MCP 只做读写描述文件（方案 §2），不需要常驻服务；避免"服务空闲退出 → MCP 失联"。url 型仅作"服务在线时"的补充，不依赖。
 
 ## 4. 打开方式
 
@@ -108,5 +108,5 @@ Orca 经 `contributes.mcpServers` 把两个服务（`miyoo-probe-url` = `http://
 - 已安装插件：`zhoujieh.miyoo-ux-canvas` 0.0.3（卸载：`orca plugin uninstall zhoujieh.miyoo-ux-canvas`）。
 - 本机文件：`~/.miyoo/runtime/`（`probe.log`、`mcp-launch.log`、`mcp-stdio.mjs`、锁文件）。
 - 进程/端口：47632（worker 内）与 47631（独立，空闲 5 分钟自退）；卸载插件不一定立即停掉后者。
-- 已关闭本次开的 Agent 终端与浏览器标签；Claude/Antigravity 的首次引导/同意框**未被接受**。
+- 已关闭本次开的 Agent 终端与浏览器标签；Claude 的「绕过权限」确认、Antigravity 的主题/服务条款同意都由用户自己完成，我没有代点。
 - 仓库：`s0-probe` 分支与 `v0.0.1`、`v0.0.2`、`v0.0.3` 三个标签已推送到 origin；`main` 未动。
