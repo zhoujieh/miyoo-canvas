@@ -41,7 +41,7 @@ async function ensureDetachedServer() {
   const child = spawn(node.cmd, [path.join(root, 'server', 'probe-server.mjs')], {
     detached: true,
     stdio: 'ignore',
-    env: { ...process.env, ...node.env }
+    env: (() => { const e = { ...process.env, ...node.env }; if (!node.env.ELECTRON_RUN_AS_NODE) delete e.ELECTRON_RUN_AS_NODE; return e })()
   })
   child.unref()
   log('worker', `spawned detached server via ${node.how} cmd=${node.cmd} child=${child.pid}`)
@@ -78,8 +78,9 @@ export default async function activate(orca) {
     'orca-tab': async () => {
       activeWorkspace = await pickWorktree()
       const attempts = []
+      const sel = (activeWorkspace && activeWorkspace.workspaceId) || 'active'
       for (const cmd of ['orca', ORCA_FALLBACK]) {
-        const r = await run(cmd, ['tab', 'create', '--url', URL_MAIN, '--worktree', 'active', '--json'])
+        const r = await run(cmd, ['tab', 'create', '--url', URL_MAIN, '--worktree', sel, '--json'])
         attempts.push(r)
         if (r.ok) break
       }
@@ -122,7 +123,13 @@ export default async function activate(orca) {
     return { detached: a, inWorker: b }
   }
   await refreshBar()
-  const tick = setInterval(() => { log('worker', 'heartbeat'); refreshBar().catch(() => {}) }, 60000)
+  const tick = setInterval(async () => {
+    try {
+      const r = await ensureDetachedServer()
+      log('worker', `heartbeat ensure=${JSON.stringify(r)}`)
+      await refreshBar()
+    } catch (e) { log('worker', `heartbeat error ${e && e.message}`) }
+  }, 60000)
   tick.unref?.()
 
   const statusCmd = async () => JSON.stringify({ ...(await refreshBar()), mcpPath }, (k, v) => (k === 'envKeys' ? undefined : v), 2)

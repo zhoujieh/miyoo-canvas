@@ -19,9 +19,10 @@ export function createProbeServer({ label, port, idleMs = 0, actions = {}, onClo
       res.writeHead(403).end('bad host')
       return
     }
-    state.lastRequestAt = Date.now()
-    state.requests++
     const url = new URL(req.url, `http://${host}`)
+    // /status 只读观测，不算活动（否则监控本身会让空闲退出永远不触发）
+    if (url.pathname !== '/status') state.lastRequestAt = Date.now()
+    state.requests++
     try {
       if (url.pathname === '/status') return json(res, 200, status())
       if (url.pathname === '/') {
