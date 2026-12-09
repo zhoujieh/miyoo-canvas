@@ -255,16 +255,50 @@
       'border-bottom', 'border-left', 'border-image'],
   };
 
-  function snapshotInline(style, family) {
+  function variableShorthands(source, names) {
+    if (!source || !/\bvar\s*\(/i.test(source)) return [];
+    const declarations = [];
+    let start = 0;
+    let depth = 0;
+    // 只按顶层分号切分，跳过字符串、注释、转义及函数参数。
+    const boundaries = source.matchAll(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|[()[\]{};]/g);
+    function collect(end) {
+      const declaration = source.slice(start, end).replace(/^(?:\s|\/\*[\s\S]*?\*\/)+/, '');
+      const colon = declaration.indexOf(':');
+      if (colon < 0) return;
+      const name = declaration.slice(0, colon).trim().toLowerCase();
+      if (!names.includes(name)) return;
+      const value = declaration.slice(colon + 1).trim();
+      if (!/\bvar\s*\(/i.test(value)) return;
+      const important = /!\s*important\s*$/i.exec(value);
+      declarations.push([name, important ? value.slice(0, important.index).trim() : value, important ? 'important' : '']);
+    }
+    for (const { 0: token, index } of boundaries) {
+      if ('([{'.includes(token)) depth += 1;
+      else if (')]}'.includes(token)) depth = Math.max(0, depth - 1);
+      else if (token === ';' && depth === 0) {
+        collect(index);
+        start = index + 1;
+      }
+    }
+    collect(source.length);
+    return declarations.sort((a, b) => a[2].length - b[2].length);
+  }
+
+  function snapshotInline(style, family, source) {
     const css = properties[family];
     const shorthands = [css, ...(relatedShorthands[family] ?? [])];
     const parts = shorthandParts[family];
     const names = parts ? [...shorthands, ...parts] : [css];
     // 含变量的简写会将长写留在 CSSOM 的待替换状态，需要保留原始简写。
-    const declarations = (parts ? [...shorthands.filter(name => /\bvar\s*\(/i.test(style.getPropertyValue(name))), ...parts] : names)
-      .map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])
-      .filter(([, value]) => value);
-    return { names, declarations };
+    const read = name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)];
+    const longhands = (parts ?? names).map(read);
+    const variables = parts ? shorthands.map(read).filter(([, value]) => /\bvar\s*\(/i.test(value)) : [];
+    const pending = parts && Array.from(style, (_, index) => style.item(index))
+      .some(name => parts.includes(name) && !style.getPropertyValue(name));
+    // Chrome 的 CSSOM 在变量简写被部分长写覆盖时返回空值，原声明仍可从初始内联文本取回。
+    const raw = pending ? variableShorthands(source, shorthands) : [];
+    return { names, declarations: [...(raw.length ? raw : variables), ...longhands.filter(([, value]) => value)] };
   }
 
   function restore(style, { names, declarations }) {
@@ -291,7 +325,8 @@
       if (!Object.hasOwn(properties, prop) || (value !== null && value !== '' &&
           !validValue(properties[prop], value))) throw new Error('样式值或属性无效：' + prop);
     }
-    const { tracked, inline } = originals.get(element) ?? { tracked: new Map(), inline: new Map() };
+    const { tracked, inline, source } = originals.get(element) ??
+      { tracked: new Map(), inline: new Map(), source: element.getAttribute('style') };
     const updates = reset ? [...tracked.keys()].map(prop => [prop, null]) : entries;
     const affected = new Set(updates.map(([prop]) => styleFamily(prop)));
     for (const family of affected) {
@@ -304,7 +339,7 @@
         tracked.delete(prop);
         continue;
       }
-      if (!inline.has(family)) inline.set(family, snapshotInline(style, family));
+      if (!inline.has(family)) inline.set(family, snapshotInline(style, family, source));
       const before = tracked.get(prop)?.before ?? computed.getPropertyValue(properties[prop]);
       tracked.set(prop, { before, value });
     }
@@ -324,7 +359,7 @@
       if (!group.some(([prop]) => tracked.has(prop))) inline.delete(family);
     }
     if (tracked.size) {
-      originals.set(element, { tracked, inline });
+      originals.set(element, { tracked, inline, source });
       modified.add(element);
     } else {
       modified.delete(element);
