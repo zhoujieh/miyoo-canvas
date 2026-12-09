@@ -63,7 +63,7 @@ Codex 可选型号以 `~/.codex/models_cache.json` 中 `visibility` 为 `list` �
 - 仓库内不得出现旧项目的名称、路径、内网域名；协议、环境变量、MCP 名、命令统一 `miyoo` 前缀。
 - 提交身份用本仓已配置的（`zhoujieh` + GitHub noreply），不改全局 git 配置，不换别的身份。
 - 提交标题用简短中文；末尾加 `Co-Authored-By: <执行者自己的模型名> <noreply@anthropic.com 或该模型对应的地址>`，不借用别的模型名。
-- 可向 origin 推送功能分支与 `v0.0.x` 标签；**不强推，不动 `main`**。
+- 可向 origin 推送功能分支与 `v0.0.x` 标签；**不强推**。`main` 只在阶段验收通过、用户当次明确授权后，由 Codex 做 fast-forward 推进（`git merge --ff-only`），不在 `main` 上直接提交（用户 2026-12-09 确认，见 `docs/conventions/分支与工作树管理约定.md` §2.3）。
 - 探针阶段尽量不引入 npm 依赖（纯 Node 内置模块）；确需依赖，先在任务书里写明理由并经用户同意。
 - 不提交含他人 Cookie、令牌、密钥的数据；探针产出的原始结果文件放 `.gitignore`，文档里只写汇总。
 - 需要用户在 Orca 里批准或确认的步骤，明确告诉用户点什么，不绕过。
