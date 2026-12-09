@@ -9,6 +9,7 @@ import { waitFor, withBrowser } from './cdp.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p3');
 const shots = path.join(artifacts, 'shots');
+const fixShots = path.join(tmpdir(), 'miyoo-p3-fix', 'shots');
 const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
 const meta = 4, shift = 8, alt = 1, ctrl = 2;
 const scene = '[data-board="review-order"]';
@@ -23,7 +24,7 @@ const needle = item => item.scene === 'review-order' && item.id !== 'check-total
 const rawRead = file => readFile(file, 'utf8');
 const parse = async file => JSON.parse(await rawRead(file));
 
-await mkdir(shots, { recursive: true });
+await Promise.all([mkdir(shots, { recursive: true }), mkdir(fixShots, { recursive: true })]);
 const temporary = await mkdtemp(path.join(artifacts, 'e2e-'));
 const project = path.join(temporary, 'project');
 const canvas = path.join(project, 'canvas', 'canvas.json');
@@ -32,7 +33,8 @@ const layout = path.join(project, 'canvas', 'layout.json');
 await cp(fixture, project, { recursive: true });
 const raw = await rawRead(canvas);
 const testRaw = raw.replace(/("kind": "flow"\n    }),/, '$1,\n    {"id":"secondary-flow","title":"排序验证","kind":"flow"},')
-  .replace('"title": "确认订单"', '"title": "确认订单",\n      "x-extra" : [ 1e2, "保留" ]');
+  .replace('"title": "确认订单"', '"title": "确认订单",\n      "x-extra" : [ 1e2, "保留" ]')
+  .replace('"device": "phone-small"', '"device": {"w":360,"h":640,"legacy":[ 1e2 ]}');
 await writeFile(canvas, testRaw);
 const testNotes = (await rawRead(annotations)).replace('"text": "已核对重试提示"', '"x-extra" : { "keep": [ 1e2 ] },\n      "text": "已核对重试提示"');
 await writeFile(annotations, testNotes);
@@ -43,6 +45,16 @@ const app = await start({ project, port: 0 });
 try {
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     const shot = name => b.shot(path.join(shots, name + '.png'));
+    const fixShot = name => b.shot(path.join(fixShots, name + '.png'));
+    const replaceFile = async (file, raw) => {
+      await writeFile(file + '.tmp', raw);
+      await rename(file + '.tmp', file);
+    };
+    const externalNotes = async change => {
+      const notes = await parse(annotations);
+      change(notes.items);
+      await replaceFile(annotations, JSON.stringify(notes, null, 2) + '\n');
+    };
     const action = name => 'button[aria-label="' + name + '"]';
     const mode = value => b.wait(plane + '[data-mode="' + value + '"]');
     const camera = () => b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform);
@@ -166,6 +178,91 @@ try {
     await mode('preview');
     console.log('评论增删改回、重载、输入法保护、版面锚点和外部刷新通过（' + elapsed + ' ms，相机、选中、草稿保留）');
 
+    await b.key('c');
+    await mode('comment');
+    await b.click(hit);
+    await b.fill(composer, '并发追加时的本机草稿');
+    const remoteNote = { id: 'external-note', scene: 'review-order', point: { x: 0.3, y: 0.3 },
+      text: '外部追加评论', status: 'open' };
+    await externalNotes(items => items.push(remoteNote));
+    await visibleText('.workspace-inspector', remoteNote.text);
+    assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '并发追加时的本机草稿');
+    await b.key('Enter');
+    const localNote = await waitFor(async () => (await parse(annotations)).items.find(
+      item => item.text === '并发追加时的本机草稿'), '本机草稿与外部追加共存');
+    assert.deepEqual((await parse(annotations)).items.find(item => item.id === remoteNote.id), remoteNote);
+    await waitFor(async () => !(await b.query(composer)), '新建草稿提交成功');
+    console.log('① 起草期间外部追加后，首提交成功，两条评论均在文件中');
+
+    await b.click(action('编辑标注'));
+    await b.fill(composer, '原文不变时自动重放');
+    await externalNotes(items => { items[2].author = '外部作者'; });
+    await b.key('Enter');
+    await waitFor(async () => (await parse(annotations)).items.find(item => item.id === localNote.id).text ===
+      '原文不变时自动重放', '编辑 409 后自动重放');
+    await waitFor(async () => !(await b.query(composer)), '重放成功后的编辑关闭');
+    await b.click(action('编辑标注'));
+    await b.fill(composer, '与外部编辑冲突的草稿');
+    await externalNotes(items => { items.find(item => item.id === localNote.id).text = '外部修改了原文'; });
+    await visibleText('.workspace-inspector', '外部修改了原文');
+    await b.focus(composer);
+    await b.key('Enter');
+    await visibleText('.canvas-annotation-overlay', '草稿已保留');
+    assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '与外部编辑冲突的草稿');
+    assert.equal((await parse(annotations)).items.find(item => item.id === localNote.id).text, '外部修改了原文');
+    await b.fill(composer, '核对外部内容后的编辑');
+    await b.key('Enter');
+    await waitFor(async () => (await parse(annotations)).items.find(item => item.id === localNote.id).text ===
+      '核对外部内容后的编辑', '编辑冲突后更新基线再提交');
+    await waitFor(async () => !(await b.query(composer)), '冲突解决后编辑关闭');
+    console.log('补充：编辑 409 在原文不变时自动重放，原文变化时保留草稿并可再次提交');
+
+    await b.click(action('编辑标注'));
+    await b.wait(composer);
+    const statusButton = (where, label) => where + ' button[data-annotation-status-action="' + label + '"]';
+    const overlay = '.canvas-annotation-overlay';
+    const inspector = '.workspace-inspector';
+    const statusInEditor = label => statusButton(overlay, label);
+    const commentRow = id => inspector + ' [data-annotation-id="' + id + '"]';
+    const statusForLocalNote = label => statusButton(commentRow(localNote.id), label);
+    await b.wait(statusInEditor('标为已解决'));
+    await fixShot('annotation-edit');
+    const openBytes = await rawRead(annotations);
+    const resolvedBytes = openBytes.replace(/("text": "核对外部内容后的编辑"[\s\S]*?"status": )"open"/, '$1"resolved"');
+    assert.notEqual(openBytes, resolvedBytes);
+    await b.click(statusInEditor('标为已解决'));
+    await b.wait(statusInEditor('重新打开'));
+    assert.equal(await rawRead(annotations), resolvedBytes);
+    await b.key('Escape');
+    await b.focus(plane);
+    await b.key('Escape');
+    const resolvedPin = '.canvas-screen-pin[data-status="resolved"]';
+    await b.wait(resolvedPin);
+    await waitFor(() => b.evaluate((resolved, open) => getComputedStyle(document.querySelector(resolved)).backgroundColor !==
+      getComputedStyle(document.querySelector(open)).backgroundColor, resolvedPin, '.canvas-screen-pin[data-status="open"]'),
+    '已解决钉子颜色弱化');
+    await fixShot('resolved-pin');
+    await b.wait(statusForLocalNote('重新打开'));
+    await fixShot('inspector-comments');
+    await b.click(statusForLocalNote('重新打开'));
+    await b.wait(statusForLocalNote('标为已解决'));
+    assert.equal(await rawRead(annotations), openBytes);
+    console.log('⑤ 编辑区标为已解决、检查器重新打开，双向落盘的字节差异仅是该条状态');
+
+    await b.click(commentRow(remoteNote.id) + ' button');
+    await b.evaluate(() => [...document.querySelectorAll('.canvas-annotation-overlay button')].find(node => node.textContent === '回复').focus());
+    await b.key('Enter');
+    await b.fill(composer, '目标将被外部删除的回复');
+    await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
+    await visibleText('.workspace-inspector', '目标标注已删除，草稿已关闭。');
+    assert.equal(await b.query(composer), false);
+    await b.clickAt(...(await b.point(hit)).map((value, index) => value - (index === 0 ? 35 : 20)));
+    await b.wait(composer);
+    assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '');
+    console.log('② 回复目标外部删除后检查器有提示，直接点板即可新建空草稿');
+    await b.key('Escape');
+    await replaceFile(annotations, testNotes);
+    await waitFor(async () => !(await b.query(commentRow(localNote.id))), '恢复原评论夹具与画板命中位置');
     await b.focus(plane);
     await b.key('v');
     await mode('edit');
@@ -187,15 +284,48 @@ try {
     await visibleText(titleButton, '确认订单');
     await b.key('z', ctrl | shift);
     await visibleText(titleButton, 'P3 属性修改');
+    const unrelated = titleRaw.replace('"title": "购物车有商品"', '"title": "外部修改另一画板"');
+    assert.notEqual(unrelated, titleRaw);
+    await replaceFile(canvas, unrelated);
+    await visibleText('[data-board="cart-ready"] .board-title', '外部修改另一画板');
+    await b.focus(titleInput);
+    await b.evaluate(() => {
+      const keys = [];
+      window.miyooTestUndoKeys = keys;
+      window.addEventListener('keydown', event => {
+        if (event.metaKey && event.key.toLowerCase() === 'z') keys.push(event.defaultPrevented);
+      });
+    });
+    await b.key('z', meta);
+    await b.key('z', meta | shift);
+    assert.deepEqual(await b.evaluate(() => window.miyooTestUndoKeys), [false, false]);
+    assert.equal(await rawRead(canvas), unrelated);
+    console.log('④ 检查器未修改输入框内 ⌘Z / ⌘⇧Z 保留浏览器默认处理，画板文件字节未变');
+    await b.focus(plane);
+    await b.key('z', meta);
+    await visibleText(titleButton, '确认订单');
+    assert.equal(await rawRead(canvas), unrelated.replace('"title": "P3 属性修改"', '"title": "确认订单"'));
+    await b.key('z', meta | shift);
+    await visibleText(titleButton, 'P3 属性修改');
+    assert.equal(await rawRead(canvas), unrelated);
+    console.log('③ 无关画板外部修改后仍可撤销、重做，外部字段字节保持原样');
     const device = 'input[placeholder="预设名或宽 × 高"]';
     await b.fill(device, '0 × 844');
     await b.key('Enter');
     await visibleText('[role="alert"]', '宽和高必须大于 0');
-    assert.equal(await rawRead(canvas), titleRaw);
+    assert.equal(await rawRead(canvas), unrelated);
     await b.fill(device, '400 × 700');
     await b.key('Enter');
     await waitFor(async () => (await parse(canvas)).scenes.find(item => item.id === 'review-order').device?.h === 700, '自定义设备写盘');
     await waitFor(async () => !(await b.query('[data-board-dirty]')), '设备表单提交完毕');
+    const customDeviceBytes = await rawRead(canvas);
+    assert.ok(customDeviceBytes.includes('"legacy":[ 1e2 ]'));
+    await b.focus(plane);
+    await b.key('z', meta);
+    await waitFor(async () => (await rawRead(canvas)) === unrelated, '撤销尺寸保留旧设备字段原字节');
+    await b.key('z', meta | shift);
+    await waitFor(async () => (await rawRead(canvas)) === customDeviceBytes, '重做尺寸保留旧设备字段原字节');
+    console.log('补充：自定义尺寸撤销与重做保留旧设备字段字节');
     const [statusField, themeField] = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')]
       .filter(input => ['ready', 'dark'].includes(input.value)).map(input => input.id));
     await b.fill('#' + CSSescape(statusField), 'archived');
@@ -211,14 +341,14 @@ try {
     await waitFor(async () => (await parse(canvas)).links.some(link => link.label === '新连线标签'), '连线标签写盘');
     const cli = execFileSync(process.execPath, ['packages/schema/src/cli.mjs', path.dirname(canvas)], { encoding: 'utf8' });
     assert.doesNotMatch(cli, /(^|\n)error\b/i);
-    const externalTitle = (await rawRead(canvas)).replace('"title": "P3 属性修改"', '"title": "外部属性修改"');
-    await writeFile(canvas + '.tmp', externalTitle);
-    await rename(canvas + '.tmp', canvas);
-    await visibleText(titleButton, '外部属性修改');
+    const externalLink = (await rawRead(canvas)).replace('"label": "新连线标签"', '"label": "外部连线修改"');
+    await replaceFile(canvas, externalLink);
+    await waitFor(() => b.evaluate(sel => document.querySelector(sel).value === '外部连线修改',
+      '#' + CSSescape(label)), '外部修改同一个待撤销字段');
     await b.focus(plane);
     await b.key('z', meta);
     await visibleText('.workspace-inspector', '无法安全地撤销');
-    assert.equal(await rawRead(canvas), externalTitle);
+    assert.equal(await rawRead(canvas), externalLink);
     await b.focus(plane);
     await b.key('z');
     await mode('preview');
