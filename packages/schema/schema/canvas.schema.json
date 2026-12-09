@@ -124,39 +124,7 @@
             "type": "string"
           },
           "context": {
-            "type": "object",
-            "properties": {
-              "host": {
-                "type": "string"
-              },
-              "safeArea": {
-                "type": "object",
-                "properties": {
-                  "top": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "bottom": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "left": {
-                    "type": "number",
-                    "minimum": 0
-                  },
-                  "right": {
-                    "type": "number",
-                    "minimum": 0
-                  }
-                }
-              },
-              "clientType": {
-                "type": "string"
-              },
-              "version": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/$defs/context"
           },
           "embed": {
             "type": "object",
@@ -405,6 +373,41 @@
           }
         }
       ]
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "safeArea": {
+          "type": "object",
+          "properties": {
+            "top": {
+              "type": "number",
+              "minimum": 0
+            },
+            "bottom": {
+              "type": "number",
+              "minimum": 0
+            },
+            "left": {
+              "type": "number",
+              "minimum": 0
+            },
+            "right": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "clientType": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
     }
   }
 }

@@ -25,6 +25,12 @@
           },
           "theme": {
             "type": "string"
+          },
+          "device": {
+            "$ref": "urn:miyoo:schema:v0:canvas#/$defs/device"
+          },
+          "context": {
+            "$ref": "urn:miyoo:schema:v0:canvas#/$defs/context"
           }
         }
       }

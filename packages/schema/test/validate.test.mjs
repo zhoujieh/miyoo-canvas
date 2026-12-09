@@ -107,6 +107,15 @@ test('未知字段和开放枚举产生 info 或 warning，保留原始值', asy
   assert.equal(effectiveEnum('writes.mode', 'future-writes'), 'block');
 });
 
+test('宿主 ID 接受自定义字符串，只检查字段类型', async () => {
+  for (const host of ['browser', 'app-android', 'app-ios', 'custom-host']) {
+    const custom = { ...canvas, scenes: [{ ...first, context: { host } }] };
+    assert.deepEqual(await validate({ canvas: custom, profile }, local), []);
+  }
+  check(validateDocument('canvas', { ...canvas, scenes: [{ ...first, context: { host: 42 } }] }),
+    'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/context/host');
+});
+
 test('profile 不可信时不参与解析或服务匹配', async () => {
   const project = { profile: '{"invalid JSON', overrides: '{"invalid}', canvas: urlScene({ service: 'sample-web', path: '/' }) };
   const issues = await validate(project);
@@ -212,19 +221,42 @@ test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async
   check(failure, 'PATH_CHECK_FAILED', 'error');
 });
 
-test('覆盖层仅改变白名单字段、整体替换 source，忽略不存在的场景', async () => {
+test('覆盖层整体替换 source 和 device，按顶层键合并 context', async () => {
   const override = { ...header, scenes: {
-    [first.id]: { source: { kind: 'url', service: 'sample-web', path: '/path?q=one#/state' }, status: 'ready', theme: 'dark', title: '越界字段' },
+    [first.id]: { source: { kind: 'url', service: 'sample-web', path: '/path?q=one#/state' },
+      status: 'ready', theme: 'dark', device: { w: 360, h: 640 },
+      context: { host: 'custom-host', safeArea: { top: 20 }, 'x-preview': true },
+      id: 'different-id', parent: 'different-parent', links: [] },
     'missing-scene': { status: 'ready' },
   } };
-  const data = { ...canvas, scenes: [{ ...first, source: { kind: 'placeholder', reason: '等待' }, title: '原场景' }] };
+  const links = [{ id: 'link-one', from: first.id, to: first.id }];
+  const data = { ...canvas, links, scenes: [{ ...first, source: { kind: 'placeholder', reason: '等待' },
+    title: '原场景', device: 'phone', context: { host: 'browser', safeArea: { top: 16, bottom: 8 }, clientType: 'mobile' } }] };
   const result = applyOverrides(data, override);
   assert.deepEqual(result.scenes, [{ id: first.id, title: '原场景', source: override.scenes[first.id].source,
-    status: 'ready', theme: 'dark' }]);
+    status: 'ready', theme: 'dark', device: { w: 360, h: 640 },
+    context: { host: 'custom-host', safeArea: { top: 20 }, clientType: 'mobile', 'x-preview': true } }]);
+  assert.equal(result.links, links);
   assert.equal(data.scenes[0].source.kind, 'placeholder');
-  assert.equal(override.scenes[first.id].title, '越界字段');
+  assert.equal(data.scenes[0].context.host, 'browser');
+  assert.equal(override.scenes[first.id].context.clientType, undefined);
   const issues = await validate({ canvas: data, profile, overrides: JSON.stringify(override) }, local);
-  check(issues, 'OVERRIDE_KEY_NOT_ALLOWED', 'error', '/overrides.json/scenes/scene-one/title');
+  for (const key of ['id', 'parent', 'links']) {
+    check(issues, 'OVERRIDE_KEY_NOT_ALLOWED', 'error', '/overrides.json/scenes/scene-one/' + key);
+  }
+  assert.ok(!issues.some(item => item.code === 'ENUM_UNKNOWN'));
   check(issues, 'OVERRIDE_SCENE_MISSING', 'warning', '/overrides.json/scenes/missing-scene');
   check(issues, 'SERVICE_UNREGISTERED', 'warning', '/overrides.json/scenes/scene-one/source/service');
+});
+
+test('覆盖层设备和上下文沿用场景的结构与预设校验', async () => {
+  const forScene = change => ({ ...header, scenes: { [first.id]: change } });
+  check(validateDocument('overrides', forScene({ device: { w: 360 } })), 'STRUCTURE_INVALID', 'error');
+  check(validateDocument('overrides', forScene({ context: { host: 42 } })), 'STRUCTURE_INVALID', 'error');
+  const issues = await validate({ canvas, profile, overrides: forScene({
+    device: 'missing-preset', context: { host: 'my-app', unknownKey: true, 'x-preset': true },
+  }) }, local);
+  check(issues, 'DEVICE_PRESET_UNKNOWN', 'warning', '/overrides.json/scenes/scene-one/device');
+  assert.deepEqual(issues.filter(item => item.code === 'UNKNOWN_FIELD').map(item => item.path),
+    ['/overrides.json/scenes/scene-one/context/unknownKey']);
 });

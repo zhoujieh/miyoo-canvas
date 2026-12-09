@@ -8,7 +8,12 @@
         "path": "/checkout#/preview/stock-change"
       },
       "status": "ready",
-      "theme": "dark"
+      "theme": "dark",
+      "device": "phone-small",
+      "context": {
+        "host": "app-android",
+        "x-safe-area-preset": "preview"
+      }
     }
   }
 }

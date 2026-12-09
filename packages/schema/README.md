@@ -19,7 +19,9 @@ node packages/schema/src/cli.mjs examples/schema-v0/canvas --profile examples/sc
 
 路径校验使用 `descDir` 和 `profileDir`。CLI 传入 Node.js 的 `realpath`。直接调用时可传同步或异步的 `realpath`，以检查符号链接解析后的路径。缺失文件给 warning。实际提供文件的服务应在打开资源时执行同样的边界检查。
 
-`validateDocument(name, input)` 单独检查一份文件的结构与重复键。`effectiveEnum(field, value)` 返回已知枚举值或兼容回退值。`applyOverrides(canvas, overrides)` 接收已校验的数据，返回应用本机覆盖后的视图，整体替换指定场景的 `source`，按字段覆盖 `status` 和 `theme`。
+`validateDocument(name, input)` 单独检查一份文件的结构与重复键。`effectiveEnum(field, value)` 返回已知枚举值或兼容回退值。`context.host` 接受用户自定义宿主 ID。内置宿主为 `browser`（缺省）、`app-android` 和 `app-ios`，其他 ID 交给可信运行时适配。
+
+`applyOverrides(canvas, overrides)` 接收已校验的数据，返回应用本机覆盖后的视图。它整体替换 `source`，按字段覆盖 `status`、`theme`、`device`，并按顶层键合并 `context`。
 
 ## 读写
 

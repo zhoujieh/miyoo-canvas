@@ -7,7 +7,7 @@ export const SCHEMA_VERSION = 'miyoo/0';
 const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides'];
 const devices = new Set(['phone', 'phone-small', 'tablet', 'desktop', 'desktop-wide']);
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
-const overrideKeys = ['source', 'status', 'theme'];
+const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
 const unsafeUrlCharacters = /[\s\p{Cc}\\]/u;
 
 const enums = {
@@ -16,7 +16,6 @@ const enums = {
   'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
   theme: [['light', 'dark'], 'light'],
   'data.mode': [['real', 'mock'], 'real'],
-  'context.host': [['browser', 'app-android', 'app-ios'], 'browser'],
   'link.kind': [['navigate', 'state', 'data', 'event'], 'navigate'],
   'annotation.status': [['open', 'resolved', 'orphaned'], 'open'],
   'writes.mode': [['block', 'allow'], 'block'],
@@ -151,10 +150,9 @@ export function applyOverrides(canvas, overrides) {
     scenes: canvas.scenes.map(scene => {
       if (!Object.hasOwn(overrides.scenes, scene.id)) return scene;
       const change = overrides.scenes[scene.id];
-      return {
-        ...scene,
-        ...Object.fromEntries(overrideKeys.filter(key => Object.hasOwn(change, key)).map(key => [key, change[key]])),
-      };
+      const selected = Object.fromEntries(overrideKeys.filter(key => Object.hasOwn(change, key)).map(key => [key, change[key]]));
+      if (Object.hasOwn(selected, 'context')) selected.context = { ...scene.context, ...selected.context };
+      return { ...scene, ...selected };
     }),
   };
 }
@@ -325,7 +323,6 @@ export async function validate(project, {
       enumValue('scene.status', scene.status, at + '/status');
       enumValue('theme', scene.theme, at + '/theme');
       enumValue('data.mode', scene.data?.mode, at + '/data/mode');
-      enumValue('context.host', scene.context?.host, at + '/context/host');
       checkSource(scene.source, at + '/source');
       mockBridge(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
@@ -359,12 +356,18 @@ export async function validate(project, {
   for (const [id, overlay] of Object.entries(overrides?.scenes ?? {})) {
     const at = '/overrides.json/scenes/' + pointerPart(id);
     for (const key of Object.keys(overlay)) {
-      if (!overrideKeys.includes(key)) error(at + '/' + pointerPart(key), 'OVERRIDE_KEY_NOT_ALLOWED', '只能覆盖 source、status 或 theme');
+      if (!overrideKeys.includes(key)) {
+        error(at + '/' + pointerPart(key), 'OVERRIDE_KEY_NOT_ALLOWED', '只能覆盖 ' + overrideKeys.join('、'));
+      }
     }
     if (canvas && ids.get(id) !== 'scenes') warning(at, 'OVERRIDE_SCENE_MISSING', '覆盖项的场景不存在');
     enumValue('scene.status', overlay.status, at + '/status');
     enumValue('theme', overlay.theme, at + '/theme');
+    devicePreset(overlay.device, at + '/device');
     checkSource(overlay.source, at + '/source');
+    if (overlay.context) {
+      checkFields(overlay.context, schemas.canvas.$defs.context, schemas.canvas, at + '/context', report);
+    }
     if (overlay.source) {
       checkFields(overlay.source, schemas.canvas.$defs.source, schemas.canvas, at + '/source', report);
     }
