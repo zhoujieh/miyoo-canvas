@@ -101,49 +101,69 @@ function groupPins(pins, zoom, active) {
   return groups;
 }
 
-function pinPosition(point, bounds) {
+function pinPosition(point, bounds, width = pinSize) {
   return {
-    left: clamp(point.x, bounds.left + pinSize / 2, bounds.right - pinSize / 2),
-    top: clamp(point.y, bounds.top + pinSize / 2, bounds.bottom - pinSize / 2),
+    left: clamp(point.x - 6, bounds.left, bounds.right - width),
+    top: clamp(point.y + 6, bounds.top + pinSize, bounds.bottom),
   };
 }
 
+function PinSummary({ note, number }) {
+  const time = formatAnnotationTime(note.createdAt);
+  return <>
+    <span className="canvas-screen-pin-meta">
+      <span className="canvas-screen-pin-meta-number">#{number}</span>
+      {time && <span className="canvas-screen-pin-meta-time">{" · " + time}</span>}
+    </span>
+    <span className="canvas-screen-pin-content">{note.text}</span>
+  </>;
+}
+
 function ScreenPin({ note, number, review, group, bounds, onZoomCluster }) {
+  const measure = useRef(null);
+  const [size, setSize] = useState({ width: pinSize, height: pinSize });
   const id = group[0].id;
   const cluster = group.length > 1;
-  const expanded = !cluster && review.pinHighlight === id && review.active !== id;
-  const nudge = group.some(point => point.id === review.rowHighlight);
+  const selected = !cluster && review.active === id;
+  const expanded = !cluster && !selected && review.pinHighlight === id;
+  const nudge = !cluster && !selected && !expanded && review.rowHighlight === id;
   const center = {
     x: group.reduce((sum, point) => sum + point.x, 0) / group.length,
     y: group.reduce((sum, point) => sum + point.y, 0) / group.length,
   };
-  const position = pinPosition(center, bounds);
-  const openRight = bounds.right - position.left >= position.left - bounds.left;
-  const width = Math.min(256, Math.max(28, (openRight ? bounds.right - position.left : position.left - bounds.left) + pinSize / 2));
-  const time = formatAnnotationTime(note.createdAt);
-  return <span className="canvas-annotation-pin" style={position} data-expanded={expanded}>
-    <button type="button" className="canvas-screen-pin"
-      data-nudge={nudge} data-cluster={cluster} data-expanded={expanded} data-status={note.status}
-      data-annotation-pin-id={cluster ? undefined : id}
-      aria-label={cluster ? group.length + ' 条标注，放大查看' : '打开标注 ' + number}
-      aria-description={cluster ? undefined : note.text}
-      aria-pressed={!cluster && review.active === id}
-      onPointerEnter={() => { if (!cluster) review.setPinPointer(id); }}
-      onPointerLeave={() => review.setPinPointer(previous => previous === id ? null : previous)}
-      onFocus={() => { if (!cluster) review.setPinFocus(id); }}
-      onBlur={() => review.setPinFocus(previous => previous === id ? null : previous)}
-      onClick={() => {
-        if (cluster) onZoomCluster(center);
-        else void review.open(note);
-      }}>
-      {cluster ? group.length : number}
-    </button>
-    {expanded && <span className="canvas-screen-pin-summary" aria-hidden="true" style={{ width }}
-      data-side={openRight ? 'right' : 'left'} data-below={position.top - bounds.top < 94}>
-      <span className="canvas-screen-pin-meta">#{number}{time && ' · ' + time}</span>
-      <span className="canvas-screen-pin-content">{note.text}</span>
-    </span>}
-  </span>;
+  const maxWidth = Math.max(pinSize, Math.min(280, bounds.right - bounds.left, innerWidth - 16));
+  useLayoutEffect(() => {
+    if (!measure.current) return;
+    const rect = measure.current.getBoundingClientRect();
+    setSize({
+      width: Math.max(pinSize, Math.min(maxWidth, Math.ceil(rect.width + 22))),
+      height: Math.max(pinSize, Math.ceil(rect.height + 18)),
+    });
+  }, [cluster, note.text, note.createdAt, number, maxWidth]);
+
+  const { width, height } = expanded ? size : { width: pinSize, height: pinSize };
+  return <button type="button" className="canvas-screen-pin"
+    data-nudge={nudge} data-cluster={cluster} data-expanded={expanded} data-status={note.status}
+    data-annotation-pin-id={cluster ? undefined : id}
+    aria-label={cluster ? group.length + " 条标注，放大查看" : "打开标注 " + number}
+    aria-description={cluster ? undefined : note.text} aria-pressed={selected}
+    style={{ ...pinPosition(center, bounds, width), width, height }}
+    onPointerEnter={() => { if (!cluster) review.setPinPointer(id); }}
+    onPointerLeave={() => review.setPinPointer(previous => previous === id ? null : previous)}
+    onFocus={() => { if (!cluster) review.setPinFocus(id); }}
+    onBlur={() => review.setPinFocus(previous => previous === id ? null : previous)}
+    onClick={() => {
+      if (cluster) onZoomCluster(center);
+      else void review.open(note);
+    }}>
+    <span className="canvas-screen-pin-number">{cluster ? group.length : number}</span>
+    {!cluster && <>
+      <span className="canvas-screen-pin-summary" aria-hidden="true"><PinSummary note={note} number={number} /></span>
+      <span className="canvas-screen-pin-measure" ref={measure} aria-hidden="true" style={{ maxWidth: maxWidth - 22 }}>
+        <PinSummary note={note} number={number} />
+      </span>
+    </>}
+  </button>;
 }
 
 export function CanvasPins({ projection, review, onZoomCluster }) {
@@ -154,19 +174,16 @@ export function CanvasPins({ projection, review, onZoomCluster }) {
     {groupPins(pins.filter(pin => indexed.has(pin.id)), zoom, review.active).map(group =>
       <ScreenPin key={group.map(pin => pin.id).sort().join('|')} group={group}
         {...indexed.get(group[0].id)} bounds={bounds} review={review} onZoomCluster={onZoomCluster} />)}
-    {draft && <span className="canvas-annotation-pin" style={pinPosition(draft, bounds)}>
-      <span className="canvas-screen-pin canvas-screen-pin-draft" role="img" aria-label="标注草稿" />
-    </span>}
-    {parked.map(pin => parkedById.has(pin.id) && <span key={pin.id} className="canvas-parked-pin" style={pinPosition(pin, bounds)}>
-      <Tooltip content="恢复未提交标注" hasHoverIndication={false}>
-        <button type="button" className="canvas-screen-pin" aria-label="恢复未提交标注"
-          onClick={() => review.resume(parkedById.get(pin.id))}>…</button>
-      </Tooltip>
-    </span>)}
+    {draft && <span className="canvas-screen-pin canvas-screen-pin-draft" role="img" aria-label="标注草稿"
+      style={pinPosition(draft, bounds)} />}
+    {parked.map(pin => parkedById.has(pin.id) && <Tooltip key={pin.id} content="恢复未提交标注" hasHoverIndication={false}>
+      <button type="button" className="canvas-screen-pin" aria-label="恢复未提交标注" style={pinPosition(pin, bounds)}
+        onClick={() => review.resume(parkedById.get(pin.id))}>…</button>
+    </Tooltip>)}
   </section>;
 }
 
-export function AnnotationOverlay({ point, bounds, label, children }) {
+export function AnnotationOverlay({ point, bounds, label, compact = false, children }) {
   const surface = useRef(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -176,13 +193,13 @@ export function AnnotationOverlay({ point, bounds, label, children }) {
     measure();
     return () => observer.disconnect();
   }, []);
-  const padding = 8, gap = 20;
-  const width = Math.max(0, Math.min(344, bounds.right - bounds.left - padding * 2));
+  const padding = 8, gap = 18;
+  const width = Math.max(0, Math.min(320, innerWidth - padding * 2, bounds.right - bounds.left - padding * 2));
   const maxHeight = Math.max(0, bounds.bottom - bounds.top - padding * 2);
   const left = point.x + gap + width + padding <= bounds.right ? point.x + gap : point.x - gap - width;
   return <section ref={surface} className="canvas-annotation-overlay" data-canvas-controls="" aria-label={label}
     style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding),
-      top: clamp(point.y - 10, bounds.top + padding, bounds.bottom - Math.min(height, maxHeight) - padding) }}>
-    <Card padding={2} elevation="med" className="canvas-annotation-card">{children}</Card>
+      top: clamp(point.y, bounds.top + padding, bounds.bottom - Math.min(height, maxHeight) - padding) }}>
+    <Card padding={compact ? 1 : 3} elevation={compact ? 'high' : 'med'} className="canvas-annotation-card">{children}</Card>
   </section>;
 }

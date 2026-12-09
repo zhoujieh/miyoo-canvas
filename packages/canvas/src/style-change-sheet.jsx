@@ -21,6 +21,7 @@ import { Table } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
+import { InspectorPanel } from './inspector-panel';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
@@ -28,14 +29,14 @@ function DraftAction({ label, glyph, action, disabled }) {
     icon={<Icon icon={glyph} />} onClick={action} />;
 }
 
-function DraftCard({ page, target, styles }) {
+function DraftCard({ page, target, styles, onEdit }) {
   return <Card padding={2}>
     <VStack gap={1.5}>
       <HStack gap={0.5} justify="between" align="center">
         <Badge label={target.tag} />
         <HStack gap={0} align="center">
-          <DraftAction label="定位元素" glyph={Crosshair} action={() => styles.locate(page, target, false)} />
-          <DraftAction label="编辑元素" glyph={Pencil} action={() => styles.locate(page, target, true)} />
+          <DraftAction label="定位元素" glyph={Crosshair} action={() => styles.locate(page, target)} />
+          <DraftAction label="编辑元素" glyph={Pencil} action={() => onEdit(page, target)} />
           <DraftAction label="还原元素" glyph={RotateCcw} disabled={styles.pending}
             action={() => styles.edit(page, target, {}, true)} />
         </HStack>
@@ -61,46 +62,49 @@ function DraftCard({ page, target, styles }) {
   </Card>;
 }
 
-export function ChangeSheetSidebar({ styles, onOpen, onPick }) {
+export function ChangeSheetPanel({ styles, actions, notice, onOpen, onPick, onEdit }) {
   const [confirm, setConfirm] = useState(false);
+  const [message, setMessage] = useState("");
   const { summary, pages } = styles.handoff;
-  if (!summary.elements) return <VStack padding={3}>
-    <EmptyState isCompact title="暂无样式修改" icon={<Icon icon={FileDiff} />}
-      description="点选页面元素并调整样式，改动会汇总在这里。"
-      actions={<Button size="sm" label="去选择元素" variant="secondary" onClick={onPick} />} />
-  </VStack>;
-  return <VStack padding={3} gap={3} data-testid="change-sheet-sidebar">
-    <Card padding={2} variant="muted">
-      <VStack gap={2}>
-        <Text as="h3" size="sm" weight="semibold">改动范围</Text>
-        <HStack gap={0.5} wrap="wrap">
-          <Badge label={summary.pages + ' 页面'} />
-          <Badge label={summary.elements + ' 元素'} />
-          <Badge label={summary.properties + ' 属性'} variant="info" />
-        </HStack>
+  const hasChanges = summary.elements > 0;
+  return <InspectorPanel title="修改单" className="style-handoff" actions={actions} notice={notice}
+    footer={<LayoutFooter padding={3} className="inspector-footer">
+      <VStack gap={1}>
+        {hasChanges && message && <Text type="caption" role="status" className="inspector-feedback">{message}</Text>}
         <HStack gap={1} wrap="wrap">
           <Button size="sm" label="查看与导出" variant="primary" onClick={onOpen} />
-          <Button size="sm" label="清空" variant="ghost" isDisabled={styles.pending} onClick={() => setConfirm(true)} />
+          <Button size="sm" label="复制修改单" variant="secondary" isDisabled={!hasChanges}
+            onClick={async () => setMessage(await copyText(formatHandoffMarkdown(styles.handoff)) ? "已复制到剪贴板" : "复制失败，可下载文件")} />
+          {hasChanges && <Button size="sm" label="清空" variant="ghost" isDisabled={styles.pending} onClick={() => setConfirm(true)} />}
         </HStack>
       </VStack>
-    </Card>
-    {pages.map(page => <Collapsible key={page.sceneId} trigger={
-      <HStack gap={1} align="center" className="handoff-page-title">
-        <VStack gap={0} align="start" className="handoff-difference">
-          <Text weight="semibold" size="sm" maxLines={1}>{page.sceneTitle}</Text>
-          <Code color="secondary" title={page.route} className="handoff-selector">{page.route}</Code>
+    </LayoutFooter>}>
+    <VStack padding={3} gap={3} data-testid="change-sheet-sidebar">
+      {hasChanges ? <HStack gap={0.5} wrap="wrap">
+        <Badge label={summary.pages + " 页面"} />
+        <Badge label={summary.elements + " 元素"} />
+        <Badge label={summary.properties + " 属性"} variant="info" />
+      </HStack> : <EmptyState isCompact title="暂无样式修改" icon={<Icon icon={FileDiff} />}
+        description="点选页面元素并调整样式，改动会汇总在这里。"
+        actions={<Button size="sm" label="去选择元素" variant="secondary" onClick={onPick} />} />}
+      {pages.map(page => <Collapsible key={page.sceneId} trigger={
+        <HStack gap={1} align="center" className="handoff-page-title">
+          <VStack gap={0} align="start" className="handoff-difference">
+            <Text weight="semibold" size="sm" maxLines={1}>{page.sceneTitle}</Text>
+            <Code color="secondary" title={page.route} className="handoff-selector">{page.route}</Code>
+          </VStack>
+          <Badge label={page.elements.length} />
+        </HStack>}>
+        <VStack gap={1.5} className="handoff-page-elements">
+          {page.elements.map(target => <DraftCard key={target.id} page={page} target={target} styles={styles} onEdit={onEdit} />)}
         </VStack>
-        <Badge label={page.elements.length} />
-      </HStack>}>
-      <VStack gap={1.5} className="handoff-page-elements">
-        {page.elements.map(target => <DraftCard key={target.id} page={page} target={target} styles={styles} />)}
-      </VStack>
-    </Collapsible>)}
-    <AlertDialog isOpen={confirm} onOpenChange={setConfirm} title="清空样式修改单？"
-      description="这会还原所有页面的样式草稿，并清除修改意图和本次样式编辑历史。"
-      cancelLabel="取消" actionLabel="确认清空" actionVariant="destructive" isActionLoading={styles.pending}
-      onAction={async () => { if (await styles.clear()) setConfirm(false); }} />
-  </VStack>;
+      </Collapsible>)}
+      <AlertDialog isOpen={confirm} onOpenChange={setConfirm} title="清空样式修改单？"
+        description="这会还原所有页面的样式草稿，并清除修改意图和本次样式编辑历史。"
+        cancelLabel="取消" actionLabel="确认清空" actionVariant="destructive" isActionLoading={styles.pending}
+        onAction={async () => { if (await styles.clear()) { setConfirm(false); setMessage(""); } }} />
+    </VStack>
+  </InspectorPanel>;
 }
 
 function TokenValue({ token }) {

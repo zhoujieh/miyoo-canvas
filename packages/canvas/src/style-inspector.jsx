@@ -1,11 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeftRight,
-  Code as CodeIcon, MousePointer2, RotateCcw, Scan, Square, SquareSquare } from 'lucide-react';
-import { Badge } from '@astryxdesign/core/Badge';
+  Code as CodeIcon, Redo2, RotateCcw, Scan, Square, SquareSquare, Undo2 } from 'lucide-react';
 import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
-import { Code } from '@astryxdesign/core/Code';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { HStack, StackItem } from '@astryxdesign/core/Layout';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -16,6 +12,8 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
 import { AxisInput, CssInput, InspectorField, InspectorSection, numericValue, Swatch } from './canvas-inspector-controls';
+import { InspectorPanel } from './inspector-panel';
+import { ShortcutTooltip } from './shortcut-tooltip';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
@@ -107,6 +105,13 @@ const numbers = {
   letterSpacing: { icon: TrackingMark, steppers: true }, borderWidth: { min: 0 },
 };
 
+const columnPairs = {
+  位置: [["left", "top"]],
+  布局: [["width", "height"], ["margin", "gap"]],
+  外观: [["opacity", "borderRadius"]],
+  排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
+};
+
 function StyleSections({ css, element, changes, disabled, onChange, onRestore }) {
   const getValue = property => {
     const style = element.styles[property];
@@ -115,7 +120,7 @@ function StyleSections({ css, element, changes, disabled, onChange, onRestore })
   };
   const bind = (property, token) => onChange(property, tokenReference(token));
 
-  return <VStack gap={0} className="canvas-style-inspector">
+  return <VStack gap={0} data-testid="selected-element">
     {styleGroups.map(([title, props]) => {
       const groups = tokenGroups(element.tokens ?? [], props);
       function field(property) {
@@ -147,68 +152,46 @@ function StyleSections({ css, element, changes, disabled, onChange, onRestore })
           {reset}
         </InspectorField>;
       }
-      const names = Object.keys(props);
-      const paired = title === '位置' || title === '外观' ? 2 : title === '布局' || title === '排版' ? 4 : 0;
+      const pairs = columnPairs[title] ?? [];
+      const paired = pairs.flat();
       return <InspectorSection key={title} title={title}
         action={!disabled && <TokenPicker title={title} groups={groups} getValue={getValue} onSelect={bind} />}>
-        {paired > 0 && <div className="canvas-inspector-columns">{names.slice(0, paired).map(field)}</div>}
-        {names.slice(paired).map(field)}
+        {pairs.map(pair => <HStack key={pair[0]} className="canvas-inspector-columns">{pair.map(field)}</HStack>)}
+        {Object.keys(props).filter(name => !paired.includes(name)).map(field)}
       </InspectorSection>;
     })}
   </VStack>;
 }
 
-export function StyleInspector({ board, styles, onChooseBoard, onPick }) {
-  const [css, setCss] = useState(false);
-  const { frame, element, selectedPage, refreshed, pending, wantsInspect } = styles;
-  const pickIcon = <Icon icon={MousePointer2} />;
-  if (!frame?.ready) {
-    const live = board?.source.kind === 'url';
-    const direct = live && !board.source.service;
-    const title = !board ? '选择一个画板' : direct ? '直连页面未接入页面桥'
-      : live ? '等待页面桥就绪' : '此画板没有实时页面';
-    const description = !board ? '在画布上选择需要检查的实时页面。' : direct || !live
-      ? '切换到已接入页面桥的实时画板即可点选元素。' : '加载完成后，可以在页面内点选元素。';
-    return <VStack padding={3}><EmptyState isCompact title={title} description={description} icon={pickIcon}
-      actions={<Button size="sm" variant="secondary" label="查看画板属性" onClick={onChooseBoard} />} /></VStack>;
-  }
+export function DraftRefresh({ styles }) {
+  return styles.refreshed && <HStack className="inspector-fields inspector-feedback" gap={1} align="center" justify="between" wrap="wrap">
+    <Text role="status" type="caption" color="secondary">页面已刷新</Text>
+    <Button size="sm" label="重新应用草稿" variant="secondary" isLoading={styles.pending} onClick={styles.reapply} />
+  </HStack>;
+}
 
-  const target = element && elementDraft(styles.drafts, board.id, element.selector);
-  return <VStack padding={3} gap={3} data-testid="element-editor">
-    <VStack gap={1}>
-      <Button size="sm" label={wantsInspect ? '结束元素点选' : '点选页面元素'}
-        variant={wantsInspect ? 'primary' : 'secondary'} icon={pickIcon} aria-pressed={wantsInspect}
-        onClick={wantsInspect ? styles.dismissSelection : onPick} />
-      {wantsInspect && <Text size="sm" color="secondary">在画板内悬停并点击元素</Text>}
-    </VStack>
-    {refreshed && <Card padding={2} variant="muted">
-      <VStack gap={1}>
-        <Text role="status" size="sm">页面已刷新</Text>
-        <Button size="sm" label="重新应用草稿" variant="secondary" isLoading={pending} onClick={styles.reapply} />
-      </VStack>
-    </Card>}
-    {element ? <>
-      <Card padding={2}>
-        <VStack gap={1} data-testid="selected-element">
-          <HStack gap={1} justify="between" align="center">
-            <Badge label={element.tag} />
-            <Text size="sm" color="secondary">{Math.round(element.rect.w)} × {Math.round(element.rect.h)}</Text>
-          </HStack>
-          <Code className="handoff-selector" title={element.selector}>{element.selector}</Code>
-          {element.text && <Text size="sm" color="secondary" maxLines={2}>{element.text}</Text>}
-          <HStack gap={1} wrap="wrap">
-            <Button size="sm" label="重选" variant="secondary" onClick={onPick} />
-            <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
-              icon={<Icon icon={CodeIcon} />} onClick={() => setCss(value => !value)} />
-            <Button size="sm" label="重置元素" variant="ghost" isDisabled={!target || pending}
-              onClick={() => styles.edit(selectedPage, element, {}, true)} />
-          </HStack>
-        </VStack>
-      </Card>
-      <StyleSections key={frame.documentKey + ':' + element.selector} css={css} element={element}
+export function StyleInspector({ styles, notice }) {
+  const [css, setCss] = useState(false);
+  const { frame, element, selectedPage, refreshed, pending } = styles;
+  const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
+  return <InspectorPanel title={element.label || element.tag} className="canvas-style-inspector" notice={notice} actions={<>
+    <ShortcutTooltip label="撤销样式修改" shortcut="⌘ / Ctrl + Z">
+      <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
+        aria-disabled={pending || !styles.canUndo || undefined} icon={<Icon icon={Undo2} />}
+        onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />
+    </ShortcutTooltip>
+    {styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut="⌘ / Ctrl + Shift + Z">
+      <IconButton size="sm" variant="ghost" label="重做样式修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z"
+        isDisabled={pending} icon={<Icon icon={Redo2} />} onClick={() => styles.restore(true)} />
+    </ShortcutTooltip>}
+    <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
+      icon={<Icon icon={CodeIcon} />} onClick={() => setCss(value => !value)} />
+  </>}>
+    <VStack gap={0} data-testid="element-editor">
+      <DraftRefresh styles={styles} />
+      <StyleSections key={frame.documentKey + ":" + element.selector} css={css} element={element}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
-    </> : <EmptyState isCompact title="尚未选择元素" icon={pickIcon}
-      description={wantsInspect ? '点击页面内要调整的元素。' : '开启点选后，点击页面内要调整的元素。'} />}
-  </VStack>;
+    </VStack>
+  </InspectorPanel>;
 }

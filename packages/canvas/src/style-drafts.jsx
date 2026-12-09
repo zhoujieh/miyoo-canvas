@@ -13,8 +13,6 @@ function pageInfo(board, frame) {
 
 export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   useBridgeUpdates(bridges);
-  const [tab, setTab] = useState('board');
-  const [request, setRequest] = useState(null);
   const [enabledKey, setEnabledKey] = useState(null);
   const [selection, setSelection] = useState(null);
   const [location, setLocation] = useState(null);
@@ -32,8 +30,8 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   const frame = bridges.get(boardId);
   const key = frame?.documentKey;
   const element = key && selection?.key === key ? selection.element : null;
-  const inspecting = Boolean(key && enabledKey === key && mode === 'edit' && tab === 'element' && request?.boardId === boardId);
-  const wantsInspect = mode === 'edit' && tab === 'element' && request?.boardId === boardId;
+  const wantsInspect = mode === 'edit' && Boolean(key);
+  const inspecting = wantsInspect && enabledKey === key;
   const refreshed = Boolean(key && drafts.has(boardId) && applied.current.get(boardId) !== key);
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
 
@@ -65,48 +63,19 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
     return result;
   }
 
-  function dismissSelection() {
-    if (!request && !element && !location) return false;
-    setRequest(null);
-    setLocation(null);
-    setSelection(null);
-    if (frame?.ready) void frame.request('setInspectMode', { active: false }).catch(() => {});
-    return true;
-  }
-
   function clearSelection() {
     setSelection(null);
     setLocation(null);
-    if (frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
+    if (!location && frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
   }
 
-  function changeTab(next) {
-    dismissSelection();
-    setNotice('');
-    setTab(next);
-  }
-
-  function start() {
-    if (element && frame?.ready) {
-      setSelection(null);
-      void frame.request('clearSelection').catch(error => setNotice(error.message));
-    }
-    setTab('element');
-    if (boardId) setRequest({ boardId });
+  function dismissSelection() {
+    if (!element && !location) return false;
+    clearSelection();
+    return true;
   }
 
   useLayoutEffect(() => {
-    if (mode !== 'edit') {
-      setTab('board');
-      setRequest(null);
-      setSelection(null);
-      setLocation(null);
-      setNotice('');
-    }
-  }, [mode]);
-
-  useLayoutEffect(() => {
-    setRequest(previous => previous?.boardId === boardId ? previous : null);
     setSelection(null);
     setLocation(previous => previous?.boardId === boardId ? previous : null);
   }, [boardId]);
@@ -127,42 +96,42 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   const shortcuts = useRef(null);
   shortcuts.current = { dismissSelection, restore, onPick };
   useEffect(() => {
-    if (!key || mode !== 'edit' || tab === 'board') return;
+    if (!key) return;
     return frame.subscribeInspection(message => {
       if (message.type === 'inspect-select' && wantsInspect) {
         setSelection({ key, element: message.element });
         if (message.element) shortcuts.current.onPick();
       } else if (message.type === 'inspect-key') {
         if (message.key === 'escape') shortcuts.current.dismissSelection();
-        if (message.key === 'z') shortcuts.current.restore(message.redo);
+        if (message.key === 'z' && wantsInspect) shortcuts.current.restore(message.redo);
       }
     });
-  }, [frame, key, mode, tab, wantsInspect]);
+  }, [frame, key, wantsInspect]);
 
-  function locate(page, target, edit) {
+  function locate(page, target) {
     dismissSelection();
     if (!locateBoard(page.sceneId)) {
       setNotice('找不到修改对应的画板');
       return;
     }
     setNotice('');
-    if (edit) setTab('element');
     setLocation({ boardId: page.sceneId, selector: target.selector });
   }
 
   useEffect(() => {
-    if (mode !== 'edit' || !location || location.boardId !== boardId || !key) return;
+    if (!location || location.boardId !== boardId || !key) return;
     let active = true;
     void frame.request('selectElement', { selector: location.selector }).then(found => {
       if (!active) return;
       setSelection(found ? { key, element: found } : null);
+      if (found && wantsInspect) shortcuts.current.onPick();
       if (!found) setNotice('当前页面找不到该元素');
     }).catch(error => { if (active) setNotice(error.message); });
     return () => {
       active = false;
       if (frame.documentKey === key) void frame.request('clearSelection').catch(() => {});
     };
-  }, [location, boardId, frame, key, mode]);
+  }, [location, boardId, frame, key, wantsInspect]);
 
   function updateSelection(documentKey, target) {
     setSelection(previous => previous?.key === documentKey && previous.element?.selector === target.selector
@@ -268,7 +237,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   }
 
   return {
-    tab, changeTab, start, clearSelection, dismissSelection, inspecting, wantsInspect, frame, element, refreshed, reapply,
+    dismissSelection, inspecting, frame, element, refreshed, reapply,
     handoff, drafts, locate, edit, note, clear, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
     selectedPage: key && board ? saved.current.get(boardId) ?? pageInfo(board, frame) : null,

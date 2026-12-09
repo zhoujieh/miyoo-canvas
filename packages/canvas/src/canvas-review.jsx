@@ -1,18 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Button } from '@astryxdesign/core/Button';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
+import { Popover } from '@astryxdesign/core/Popover';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { ArrowUp, Check, Ellipsis, ImagePlus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowUp, Check, Ellipsis, ImagePlus, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
@@ -246,18 +246,19 @@ function onTextareaKey(submit, dismiss) {
 
 function Composer({ review, allowEmpty = false }) {
   const { draft, pending } = review;
-  const label = draft.type === 'add' ? '标注内容' : draft.replyId ? '编辑回复内容' : '编辑标注内容';
-  return <form className="canvas-comment-composer" onSubmit={review.submit} onKeyDown={onTextareaKey(review.submit, review.dismissExpanded)}>
-    <VStack gap={1}>
-      <AnnotationInput label={label} placeholder="添加标注" value={draft.text}
+  const adding = draft.type === "add";
+  const label = adding ? "标注内容" : draft.replyId ? "编辑回复内容" : "编辑标注内容";
+  const submit = adding ? "保存标注" : "保存修改";
+  return <form className={"canvas-comment-composer" + (adding ? "" : " canvas-reply-composer annotation-edit-form")}
+    onSubmit={review.submit} onKeyDown={onTextareaKey(review.submit, review.dismissExpanded)}>
+    <div className="canvas-comment-control">
+      <AnnotationInput label={label} placeholder={adding ? "添加标注" : undefined} value={draft.text}
         hasAutoFocus isDisabled={pending} onChange={review.setContent} />
-      <HStack gap={1} justify="end">
-        <ShortcutTooltip label="取消" shortcut="Esc"><IconButton size="sm" variant="ghost" label="取消"
-          icon={<Icon icon={X} />} isDisabled={pending} onClick={review.dismissExpanded} /></ShortcutTooltip>
-        <ShortcutTooltip label="保存" shortcut="Enter · Shift+Enter 换行"><IconButton size="sm" variant="primary"
-          type="submit" label="保存" icon={<Icon icon={ArrowUp} />} isDisabled={(!draft.text.trim() && !allowEmpty) || pending} /></ShortcutTooltip>
+      <HStack className="canvas-comment-actions" gap={1} justify="end" align="center">
+        <IconButton size="sm" variant="primary" type="submit" label={submit} tooltip={submit} icon={<Icon icon={ArrowUp} />}
+          isLoading={pending} isDisabled={(!draft.text.trim() && !allowEmpty) || pending} />
       </HStack>
-    </VStack>
+    </div>
   </form>;
 }
 
@@ -267,30 +268,29 @@ function ReplyComposer({ review, onPreview }) {
   const { text, attachments, waiting, error } = review.replies.get(id);
   return <form className="canvas-comment-composer canvas-reply-composer" onSubmit={review.sendReply}
     onKeyDown={onTextareaKey(review.sendReply)}>
-    <VStack gap={1}>
-      <AttachmentChips attachments={attachments} onPreview={onPreview} disabled={review.pending}
-        onRemove={attachmentId => review.replies.remove(id, attachmentId)} />
-      <AnnotationInput label="回复内容" placeholder="添加回复" value={text}
+    <AttachmentChips attachments={attachments} onPreview={onPreview} disabled={review.pending}
+      onRemove={attachmentId => review.replies.remove(id, attachmentId)} />
+    <div className="canvas-comment-control">
+      <AnnotationInput label="回复内容" placeholder="请输入标注内容" value={text}
         isDisabled={review.pending} onChange={next => review.replies.text(id, next)} onPaste={event => {
-          const images = [...event.clipboardData.files].filter(file => ['image/png', 'image/jpeg'].includes(file.type));
+          const images = [...event.clipboardData.files].filter(file => ["image/png", "image/jpeg"].includes(file.type));
           if (images.length) {
             event.preventDefault();
             review.replies.enqueue(id, images);
           }
         }} />
-      <input ref={fileInput} type="file" accept={attachmentAccept} multiple hidden onChange={event => {
-        review.replies.enqueue(id, [...event.currentTarget.files]);
-        event.currentTarget.value = '';
-      }} />
-      {error && <Text role="status" type="caption">{error}</Text>}
-      <HStack gap={1} justify="end">
-        <IconButton size="sm" variant="ghost" label="添加图片或视频" tooltip="添加图片或视频" icon={<Icon icon={ImagePlus} />}
+      <HStack className="canvas-comment-actions" gap={1} justify="end" align="center">
+        <IconButton size="sm" variant="secondary" label="添加图片或视频" tooltip="添加图片或视频" icon={<Icon icon={ImagePlus} />}
           isDisabled={review.pending} onClick={() => fileInput.current?.click()} />
-        <ShortcutTooltip label="发送回复" shortcut="Enter · Shift+Enter 换行"><IconButton size="sm" variant="primary"
-          type="submit" label="发送回复" icon={<Icon icon={ArrowUp} />}
-          isDisabled={review.pending || Boolean(waiting) || (!text.trim() && !attachments.length)} /></ShortcutTooltip>
+        <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复" icon={<Icon icon={ArrowUp} />}
+          isDisabled={review.pending || Boolean(waiting) || (!text.trim() && !attachments.length)} />
       </HStack>
-    </VStack>
+    </div>
+    <input ref={fileInput} type="file" accept={attachmentAccept} multiple hidden onChange={event => {
+      review.replies.enqueue(id, [...event.currentTarget.files]);
+      event.currentTarget.value = "";
+    }} />
+    {error && <Text role="status" type="caption">{error}</Text>}
   </form>;
 }
 
@@ -302,13 +302,10 @@ function metadata(item, number) {
 function StatusAction({ item, review, inInspector = false }) {
   if (item.status === 'orphaned') return null;
   const resolved = item.status === 'resolved';
-  const label = resolved ? '重新打开' : '标为已解决';
-  const action = () => review.toggleStatus(item, inInspector);
-  if (inInspector) return <IconButton size="sm" variant="ghost" label={label} tooltip={label}
+  const label = resolved ? "重新打开" : "标记已处理";
+  return <IconButton size="sm" variant="ghost" label={label} tooltip={label}
     icon={<Icon icon={resolved ? RotateCcw : Check} />} data-annotation-status-action={label}
-    isDisabled={review.pending} onClick={action} />;
-  return <Button size="sm" variant="secondary" data-annotation-status-action={label} isDisabled={review.pending}
-    onClick={action}>{label}</Button>;
+    isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.toggleStatus(item, inInspector); }} />;
 }
 
 function AnnotationMoreMenu({ label, onEdit, onDelete, disabled }) {
@@ -325,31 +322,37 @@ function AnnotationDetail({ review, board, state }) {
   const changed = (note.sceneTitle !== undefined && note.sceneTitle !== board.title) ||
     (note.device && (note.device.w !== current.w || note.device.h !== current.h)) ||
     (note.route !== undefined && state && note.route !== state.route);
-  const menu = reply => <AnnotationMoreMenu label={reply ? '回复操作' : '标注操作'}
+  const menu = reply => draft?.type === 'edit' && draft.replyId === reply?.id ? null : <AnnotationMoreMenu label={reply ? '回复操作' : '标注操作'}
     onEdit={() => review.edit(note, reply)} onDelete={() => review.requestDelete(note, reply)} disabled={review.pending} />;
   return <VStack gap={2}>
-    <HStack align="center" justify="between" gap={1}>
-      <Text type="caption" color="secondary" className="canvas-annotation-message">{metadata(note, review.items.indexOf(note) + 1)}</Text>
-      <HStack align="center" gap={0.5} className="annotation-actions">
+    <HStack align="center" justify="between" gap={2}>
+      <Text type="supporting" color="secondary" className="canvas-annotation-message">{metadata(note, review.items.indexOf(note) + 1)}</Text>
+      <HStack align="center" gap={0.5}>
         <StatusAction item={note} review={review} />
-        {menu()}
         <ShortcutTooltip label="关闭标注" shortcut="Esc"><IconButton size="sm" variant="ghost" label="关闭标注"
           icon={<Icon icon={X} />} onClick={review.dismissExpanded} /></ShortcutTooltip>
       </HStack>
     </HStack>
-    {draft?.type === 'edit' && !draft.replyId ? <Composer review={review} />
-      : <Text className="canvas-annotation-message">{note.text}</Text>}
+    <HStack align="start" justify="between" gap={1}>
+      <div className="annotation-content">
+        {draft?.type === 'edit' && !draft.replyId ? <Composer review={review} />
+          : <Text type="body" weight="medium" className="canvas-annotation-message">{note.text}</Text>}
+      </div>
+      {menu()}
+    </HStack>
     <AttachmentChips attachments={attachmentsOf(note)} onPreview={setPreview} />
     {changed && <Text type="caption" color="secondary">页面路由、内容区尺寸或画板标题已变化，标注可能已漂移。</Text>}
     {repliesOf(note).map(reply => {
       const attachments = attachmentsOf(reply);
-      return <VStack key={reply.id} gap={0.5} className="canvas-annotation-reply" data-reply-id={reply.id}>
-        <HStack align="center" justify="between">
-          <Text type="caption" color="secondary">{metadata(reply)}</Text>
+      return <VStack key={reply.id} gap={1} className="canvas-annotation-reply" data-reply-id={reply.id}>
+        <Text type="supporting" color="secondary">{metadata(reply)}</Text>
+        <HStack align="start" justify="between" gap={1}>
+          <div className="annotation-content">
+            {draft?.replyId === reply.id ? <Composer review={review} allowEmpty={Boolean(attachments.length)} />
+              : reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>}
+          </div>
           {menu(reply)}
         </HStack>
-        {draft?.replyId === reply.id ? <Composer review={review} allowEmpty={Boolean(attachments.length)} />
-          : reply.text && <Text className="canvas-annotation-message">{reply.text}</Text>}
         <AttachmentChips attachments={attachments} onPreview={setPreview} />
       </VStack>;
     })}
@@ -367,7 +370,7 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
     {visible && projection && <>
       <CanvasPins projection={projection} review={review} onZoomCluster={onZoomCluster} />
       {board && projection.anchor && <AnnotationOverlay point={projection.anchor} bounds={projection.bounds}
-        label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}>
+        compact={review.draft?.type === 'add'} label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}>
         {review.draft?.type === 'add' ? <Composer key={review.draft.id} review={review} />
           : <AnnotationDetail key={review.note.id} review={review} board={board} state={bridges.get(board.id)?.state} />}
         {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}
@@ -380,35 +383,39 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
 }
 
 function ReviewRow({ item, review }) {
-  const button = useRef(null);
   const id = item.id;
-  return <ListItem data-annotation-id={id} interactiveRef={button} isSelected={review.active === id}
+  return <ListItem data-annotation-id={id} onClick={() => review.open(item, true)} isSelected={review.active === id}
     data-review-highlighted={review.pinHighlight === id || review.rowHighlight === id}
     onMouseEnter={() => review.setRowPointer(id)} onMouseLeave={() => review.setRowPointer(null)}
     onFocus={() => review.setRowFocus(id)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) review.setRowFocus(null);
     }}
-    label={<button type="button" className="annotation-row-trigger" ref={button} aria-label={item.text}
-      onClick={() => review.open(item, true)}><Text maxLines={2} className="canvas-annotation-message">{item.text}</Text></button>}
+    label={<Text type="body" maxLines={3} className="canvas-annotation-message">{item.text}</Text>}
     description={<Text type="caption" color="secondary">{metadata(item, review.items.indexOf(item) + 1)}</Text>}
-    endContent={<HStack gap={0.5} className="annotation-row-actions">
+    endContent={<HStack gap={0.5} className="inspector-row-actions">
       <StatusAction item={item} review={review} inInspector />
       <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Icon icon={Trash2} />}
-        isDisabled={review.pending} onClick={() => review.requestDelete(item)} />
+        isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.requestDelete(item); }} />
     </HStack>} />;
 }
 
+export function ReviewAuthor({ review }) {
+  const [open, setOpen] = useState(false);
+  return <Popover label="设置评论作者" placement="below" alignment="end" width={200} isOpen={open} onOpenChange={setOpen}
+    content={open && <TextInput size="sm" label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />}>
+    <IconButton size="sm" variant="ghost" label="设置评论作者" tooltip="设置评论作者" icon={<Icon icon={Pencil} />} />
+  </Popover>;
+}
+
 export function ReviewInspector({ review, selected, boards }) {
-  const notes = review.items.filter(item => item.scene === selected);
+  const notes = review.items.filter(item => item.scene === selected && item.status !== 'orphaned');
   const orphaned = review.items.filter(item => !boards.has(item.scene) || item.status === 'orphaned');
-  return <VStack gap={2} className="inspector-fields">
-    <TextInput label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />
-    <Text weight="semibold">当前画板评论</Text>
-    {notes.length ? <List density="compact" edge="flush" hasDividers className="review-sidebar-list" aria-label="当前画板评论">
+  return <VStack gap={3} className="review-inspector">
+    {notes.length ? <List density="compact" edge="flush" hasDividers className="review-sidebar-list" aria-label="标注">
       {notes.map(item => <ReviewRow key={item.id} item={item} review={review} />)}
-    </List> : <Text type="caption" color="secondary">暂无评论</Text>}
+    </List> : <Text type="caption" color="secondary">暂无标注</Text>}
     {!!orphaned.length && <VStack gap={1}>
-      <Text weight="semibold">孤立标注（{orphaned.length}）</Text>
+      <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
       {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">
         {item.sceneTitle || item.scene} · {item.text}
       </Text>)}

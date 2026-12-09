@@ -208,7 +208,8 @@ const presetLabels = {
   phone: '手机', 'phone-small': '小屏手机', tablet: '平板', desktop: '桌面', 'desktop-wide': '宽屏桌面',
 };
 const customSize = ':custom';
-const optionFor = ([id, { w, h }]) => ({ label: `${Object.hasOwn(presetLabels, id) ? presetLabels[id] : id} · ${w} × ${h}`, value: id });
+const presetName = id => Object.hasOwn(presetLabels, id) ? presetLabels[id] : id;
+const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
 
 function SizeDialog({ size, pending, onClose, onApply }) {
@@ -261,8 +262,9 @@ export function DeviceSelector({ data, board, history }) {
   }
 
   return <>
-    <Selector label="设备尺寸" size="sm" width="100%" value={value} options={sections}
-      placeholder={typeof device === 'string' ? device : `自定义 · ${device.w} × ${device.h}`}
+    <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" value={value} options={sections}
+      renderValue={option => presetName(option.value)}
+      placeholder={typeof device === 'string' ? device : `${device.w} × ${device.h}`}
       isDisabled={history.pending} onChange={next => {
         if (next === customSize) setBase({ ...current, size: { w: board.w, h: board.h } });
         else void apply(next, current);

@@ -2,11 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
-import { ChevronRight, FileDiff } from 'lucide-react';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { ChevronRight } from 'lucide-react';
 import { Center } from '@astryxdesign/core/Center';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { Layout, LayoutContent, LayoutPanel } from '@astryxdesign/core/Layout';
@@ -14,21 +11,19 @@ import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { percent, pixel } from '@astryxdesign/core/Resizable/utils';
 import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
-import { VStack } from '@astryxdesign/core/VStack';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
-import { ReviewInspector, useCanvasReview } from './canvas-review';
+import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review';
 import { BoardProperties, DeviceSelector, HistoryActions, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
 import { createCameraSession } from './camera-session.mjs';
-import { sourceLabel } from './device-frame';
 import { InspectorPanel } from './inspector-panel';
 import { createSceneModel } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
 import { WorkspaceHeader } from './workspace-header';
-import { StyleInspector } from './style-inspector';
-import { ChangeSheetDialog, ChangeSheetSidebar } from './style-change-sheet';
+import { DraftRefresh, StyleInspector } from './style-inspector';
+import { ChangeSheetDialog, ChangeSheetPanel } from './style-change-sheet';
 import { useStyleDrafts } from './style-drafts';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
@@ -126,22 +121,14 @@ function Workspace({ data, patchDocument, fileError }) {
   const styles = useStyleDrafts({ bridges, board, locateBoard, mode, onPick: () => {
     if (drawerLayout) setInspectorOpen(true);
   } });
-  const styleTab = styles.tab !== 'board';
-
-  function startPicking() {
-    styles.start();
-    if (drawerLayout && styles.frame?.ready) setInspectorOpen(false);
-  }
-
   function changeMode(next) {
-    if (next !== mode) review.leave();
-    if (next !== 'preview') setOverlays(true);
-    if (next === 'edit' && drawerLayout) setInspectorOpen(true);
-    if (next === 'preview') setInspectorOpen(false);
-    if (next !== 'edit') {
+    if (next !== mode) {
+      review.leave();
       styles.dismissSelection();
-      setSheetOpen(false);
     }
+    if (next !== "preview") setOverlays(true);
+    if (drawerLayout) setInspectorOpen(next === "edit" && !styles.frame?.ready);
+    if (next !== "preview") setSheetOpen(false);
     setMode(next);
   }
 
@@ -155,8 +142,8 @@ function Workspace({ data, patchDocument, fileError }) {
   const openHelp = () => setHelpOpen(true);
   useReviewShortcuts({
     mode, changeMode, togglePanels, openHelp,
-    dismissExpanded: () => (mode === 'edit' && styles.dismissSelection()) || review.dismissExpanded(),
-    restore: styleTab ? styles.restore : history.restore,
+    dismissExpanded: () => styles.dismissSelection() || review.dismissExpanded(),
+    restore: styles.element ? styles.restore : history.restore,
   });
 
   useEffect(() => {
@@ -192,48 +179,30 @@ function Workspace({ data, patchDocument, fileError }) {
     return true;
   }
 
-  const activeHistory = styleTab ? styles : history;
-  const variant = model.boards.get(board?.variantOf);
   const scenes = <Scenes groups={model.navigation} current={current} onSwitch={chooseScene} narrow={drawerLayout} order={order} />;
-  const inspector = <InspectorPanel title="检查器" actions={mode !== 'comment' && <HistoryActions history={activeHistory} subject={styleTab ? '样式修改' : '属性修改'} />}
-    notice={fileError || (mode !== 'comment' && activeHistory.notice) || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
-    {board && mode !== 'edit' && <VStack gap={1} className="inspector-fields">
-      <Text weight="semibold">{board.title}</Text>
-      <Text color="secondary">{board.w} × {board.h}</Text>
-      {sourceLabel(board.source) && <Text className="board-source" color="secondary">{sourceLabel(board.source)}</Text>}
-      {variant && <Text color="secondary">变体 · {variant.title}</Text>}
-    </VStack>}
-    {mode === 'preview' && <VStack gap={1} className="inspector-fields">
-      <Text size="sm" color="secondary">
-        {styles.handoff.summary.elements} 个元素 · {styles.handoff.summary.properties} 项属性修改
-      </Text>
-      <Button size="sm" icon={<Icon icon={FileDiff} />} label="查看样式修改单" variant="secondary"
-        onClick={() => setSheetOpen(true)} />
-    </VStack>}
-    {board && mode === 'preview' && <VStack gap={2} className="inspector-fields">
-      <DeviceSelector key={board.id} board={board} data={data} history={history} />
-    </VStack>}
-    {mode === 'comment' && <ReviewInspector review={review} selected={selected} boards={model.boards} />}
-    {mode === 'edit' && <>
-      <VStack padding={2}>
-        <SegmentedControl label="检查器分栏" size="sm" layout="fill" value={styles.tab} onChange={styles.changeTab}>
-          <SegmentedControlItem value="board" label="画板" />
-          <SegmentedControlItem value="element" label="元素" />
-          <SegmentedControlItem value="handoff" label="修改单"
-            icon={styles.handoff.summary.elements > 0 ? <Badge label={styles.handoff.summary.elements} variant="info" className="handoff-tab-count" /> : undefined} />
-        </SegmentedControl>
-      </VStack>
-      {styles.tab === 'board' && <>
-        {board && <VStack className="inspector-fields">
-          <DeviceSelector key={board.id} board={board} data={data} history={history} />
-        </VStack>}
-        <BoardProperties data={data} id={selected} boards={model.boards} history={history} />
-      </>}
-      {styles.tab === 'element' && <StyleInspector board={board} styles={styles}
-        onChooseBoard={() => styles.changeTab('board')} onPick={startPicking} />}
-      {styles.tab === 'handoff' && <ChangeSheetSidebar styles={styles} onOpen={() => setSheetOpen(true)} onPick={startPicking} />}
-    </>}
-  </InspectorPanel>;
+  const device = board && <DeviceSelector key={board.id} board={board} data={data} history={history} />;
+  const inspector = mode === "preview"
+    ? <ChangeSheetPanel styles={styles} actions={device} notice={fileError || history.notice || styles.notice}
+      onOpen={() => setSheetOpen(true)} onPick={() => changeMode("edit")}
+      onEdit={(page, target) => {
+        changeMode("edit");
+        setInspectorOpen(false);
+        styles.locate(page, target);
+      }} />
+    : mode === "comment"
+      ? <InspectorPanel title="评审标注" actions={<ReviewAuthor review={review} />} notice={fileError}>
+        <ReviewInspector review={review} selected={selected} boards={model.boards} />
+      </InspectorPanel>
+      : styles.element
+        ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
+          styles={styles} notice={fileError || styles.notice} />
+        : <InspectorPanel title="画板属性" actions={<>{device}<HistoryActions history={history} /></>}
+          notice={fileError || styles.notice || history.notice ||
+            (!board ? (scene.boards.length ? "选择画板以查看信息" : "当前场景没有画板") : undefined)}>
+          <DraftRefresh styles={styles} />
+          {styles.frame?.ready && <Text className="inspector-fields" color="secondary" type="caption">点击页面内元素编辑样式</Text>}
+          <BoardProperties data={data} id={selected} boards={model.boards} history={history} />
+        </InspectorPanel>;
   return <Section height="100dvh" padding={0} variant="transparent" className="workspace">
     <Layout height="fill" padding={0} className="workspace-shell"
       header={<WorkspaceHeader title={title} scenesOpen={navigation}
@@ -241,16 +210,13 @@ function Workspace({ data, patchDocument, fileError }) {
       content={<LayoutContent padding={0} isScrollable={false} className="workspace-center">
         <section className="canvas-scene-slot">
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={id => {
-            if (!id && mode === 'edit' && styles.element) {
-              styles.clearSelection();
-              return;
-            }
+            if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
           }} title={current.title}
             overlays={overlays} onToggleOverlays={togglePanels}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
             inspecting={styles.inspecting} boardFocus={boardFocus}
-            onOpenHelp={openHelp}
+            onOpenReview={() => { changeMode('comment'); setInspectorOpen(true); }}
             onOpenInspector={drawerLayout ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
@@ -270,8 +236,8 @@ function Workspace({ data, patchDocument, fileError }) {
         header={<DrawerHeader title="场景" onOpenChange={setNavigation} hasDivider />}
         content={<LayoutContent padding={0}>{scenes}</LayoutContent>} />
     </Drawer>}
-    {drawerLayout && <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={3}
-      className="workspace-glass workspace-drawer">{inspector}</Drawer>}
+    {drawerLayout && <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
+      className="workspace-glass workspace-drawer workspace-review-drawer">{inspector}</Drawer>}
     {mode !== 'comment' && <ChangeSheetDialog handoff={styles.handoff} open={sheetOpen} setOpen={setSheetOpen} />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </Section>;

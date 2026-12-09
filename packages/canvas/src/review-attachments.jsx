@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { Film, Image, X } from 'lucide-react';
+import { Film, ImagePlus, X } from 'lucide-react';
 
 const MiB = 1024 ** 2;
 const imageTypes = ['image/png', 'image/jpeg'];
@@ -122,10 +122,10 @@ export async function submitAttachments(attachments) {
 
 export function AttachmentChips({ attachments, onPreview, onRemove, disabled }) {
   if (!attachments.length) return null;
-  return <div className="annotation-attachments" aria-label={onRemove ? '待发送附件' : '回复附件'}>
-    {attachments.map(attachment => <span key={attachment.id} className="annotation-attachment-chip">
+  return <div className="annotation-images" aria-label={onRemove ? '待发送附件' : '回复附件'}>
+    {attachments.map(attachment => <span key={attachment.id} className={onRemove ? "annotation-image-draft" : undefined}>
       <button type="button" className="annotation-attachment" onClick={() => onPreview(attachment)} title={attachment.name}>
-        <Icon icon={attachment.kind === 'video' ? Film : Image} />
+        <Icon icon={attachment.kind === 'video' ? Film : ImagePlus} />
         <span>{attachment.name}</span>
       </button>
       {onRemove && <IconButton size="sm" variant="ghost" label={'移除附件 ' + attachment.name}
