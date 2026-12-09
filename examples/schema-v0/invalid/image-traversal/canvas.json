@@ -1,0 +1,13 @@
+{
+  "schema": "miyoo/0",
+  "rev": 1,
+  "scenes": [
+    {
+      "id": "sc-a",
+      "source": {
+        "kind": "image",
+        "src": "assets/../../outside.png"
+      }
+    }
+  ]
+}

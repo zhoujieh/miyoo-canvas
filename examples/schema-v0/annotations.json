@@ -1,0 +1,31 @@
+{
+  "schema": "miyoo/0",
+  "rev": 1,
+  "items": [
+    {
+      "id": "check-total",
+      "scene": "review-order",
+      "point": {
+        "x": 0.78,
+        "y": 0.81
+      },
+      "text": "确认运费已计入应付金额",
+      "author": "示例评审员",
+      "createdAt": "2026-12-09T12:00:00Z",
+      "status": "open",
+      "route": "/checkout"
+    },
+    {
+      "id": "check-retry",
+      "scene": "payment-timeout",
+      "point": {
+        "x": 0.5,
+        "y": 0.61
+      },
+      "text": "已核对重试提示",
+      "author": "示例评审员",
+      "createdAt": "2026-12-09T12:15:00Z",
+      "status": "resolved"
+    }
+  ]
+}

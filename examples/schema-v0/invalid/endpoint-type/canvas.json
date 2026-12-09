@@ -1,0 +1,25 @@
+{
+  "schema": "miyoo/0",
+  "rev": 1,
+  "groups": [
+    {
+      "id": "gr-a"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "sc-a",
+      "source": {
+        "kind": "placeholder"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "link-a",
+      "kind": "navigate",
+      "from": "gr-a",
+      "to": "sc-a"
+    }
+  ]
+}

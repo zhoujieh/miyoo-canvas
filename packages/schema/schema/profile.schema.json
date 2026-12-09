@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:miyoo:schema:v0:profile",
+  "type": "object",
+  "required": [
+    "schema",
+    "rev",
+    "id"
+  ],
+  "properties": {
+    "schema": {
+      "const": "miyoo/0"
+    },
+    "rev": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,40}$"
+    },
+    "name": {
+      "type": "string"
+    },
+    "codeRoot": {
+      "type": "string",
+      "minLength": 1
+    },
+    "canvasDir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "origin"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string",
+            "format": "miyoo-origin"
+          },
+          "command": {
+            "type": "string"
+          },
+          "proxy": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "stripFrameHeaders": {
+          "type": "boolean"
+        },
+        "originAgentCluster": {
+          "type": "boolean"
+        },
+        "liveBudget": {
+          "type": "object",
+          "properties": {
+            "pixelRatio": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "maxFrames": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "writeAllow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "w",
+          "h"
+        ],
+        "properties": {
+          "w": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "h": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    }
+  }
+}

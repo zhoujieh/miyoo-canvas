@@ -1,0 +1,17 @@
+{
+  "schema": "miyoo/0",
+  "rev": 1,
+  "groups": [
+    {
+      "id": "sc-a"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "sc-a",
+      "source": {
+        "kind": "placeholder"
+      }
+    }
+  ]
+}

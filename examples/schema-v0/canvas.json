@@ -1,0 +1,171 @@
+{
+  "schema": "miyoo/0",
+  "rev": 1,
+  "title": "下单流程",
+  "groups": [
+    {
+      "id": "checkout-flow",
+      "title": "下单路径",
+      "kind": "flow"
+    },
+    {
+      "id": "checkout-states",
+      "title": "异常与补充状态",
+      "kind": "state"
+    }
+  ],
+  "pages": [
+    {
+      "id": "cart-page",
+      "group": "checkout-flow",
+      "title": "购物车"
+    },
+    {
+      "id": "confirm-page",
+      "group": "checkout-flow",
+      "title": "确认与支付"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "cart-ready",
+      "page": "cart-page",
+      "title": "购物车有商品",
+      "source": {
+        "kind": "url",
+        "url": "http://127.0.0.1:5173/cart",
+        "service": "shop-web"
+      },
+      "device": "phone",
+      "status": "ready"
+    },
+    {
+      "id": "cart-empty",
+      "page": "cart-page",
+      "title": "购物车清空",
+      "source": {
+        "kind": "url",
+        "url": "http://127.0.0.1:5173/cart?state=empty"
+      },
+      "device": "phone",
+      "status": "ready"
+    },
+    {
+      "id": "review-order",
+      "page": "confirm-page",
+      "title": "确认订单",
+      "source": {
+        "kind": "url",
+        "url": "http://127.0.0.1:5173/checkout"
+      },
+      "device": "phone-small",
+      "status": "ready",
+      "context": {
+        "host": "app-android",
+        "safeArea": {
+          "top": 24,
+          "bottom": 16
+        }
+      }
+    },
+    {
+      "id": "choose-payment",
+      "page": "confirm-page",
+      "title": "选择支付方式",
+      "source": {
+        "kind": "url",
+        "url": "http://127.0.0.1:5174/pay",
+        "service": "payment-web"
+      },
+      "status": "draft",
+      "embed": {
+        "mode": "sandboxed",
+        "bridge": false
+      }
+    },
+    {
+      "id": "order-placed",
+      "page": "confirm-page",
+      "title": "订单提交成功",
+      "source": {
+        "kind": "url",
+        "url": "http://127.0.0.1:5173/orders/complete"
+      },
+      "device": {
+        "w": 400,
+        "h": 860
+      },
+      "status": "ready"
+    },
+    {
+      "id": "payment-timeout",
+      "group": "checkout-states",
+      "title": "支付超时提示",
+      "source": {
+        "kind": "image",
+        "src": "assets/payment-timeout.svg"
+      },
+      "device": "phone-small",
+      "status": "draft"
+    },
+    {
+      "id": "stock-change",
+      "group": "checkout-states",
+      "title": "库存变化",
+      "source": {
+        "kind": "placeholder",
+        "reason": "待接入库存失效状态"
+      },
+      "status": "todo"
+    },
+    {
+      "id": "payment-legacy",
+      "group": "checkout-states",
+      "title": "旧版支付确认",
+      "source": {
+        "kind": "placeholder",
+        "reason": "供回归时核对"
+      },
+      "status": "deprecated"
+    }
+  ],
+  "links": [
+    {
+      "id": "go-checkout",
+      "kind": "navigate",
+      "from": "cart-ready",
+      "to": "review-order",
+      "label": "去结算",
+      "anchor": {
+        "selector": "[data-action='checkout']"
+      }
+    },
+    {
+      "id": "clear-cart",
+      "kind": "state",
+      "from": "cart-ready",
+      "to": "cart-empty",
+      "label": "移除最后一件商品",
+      "anchor": {
+        "point": {
+          "x": 0.83,
+          "y": 0.36
+        }
+      }
+    },
+    {
+      "id": "pass-order",
+      "kind": "data",
+      "from": "review-order",
+      "to": "choose-payment",
+      "label": "传递订单号与应付金额"
+    },
+    {
+      "id": "finish-payment",
+      "kind": "event",
+      "from": "choose-payment",
+      "to": "order-placed",
+      "label": "支付成功回调"
+    }
+  ]
+}

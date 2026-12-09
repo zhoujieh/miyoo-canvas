@@ -1,0 +1,19 @@
+{
+  "schema": "miyoo/0",
+  "rev": 1,
+  "id": "example-shop",
+  "name": "示例商城",
+  "services": [
+    {
+      "id": "shop-web",
+      "label": "商城",
+      "origin": "http://127.0.0.1:5173"
+    },
+    {
+      "id": "payment-web",
+      "label": "支付预览",
+      "origin": "http://127.0.0.1:5174",
+      "proxy": false
+    }
+  ]
+}
