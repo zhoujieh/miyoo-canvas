@@ -1,0 +1,7 @@
+.flow-astryx-head {
+  position: absolute;
+  inset: 0 0 auto;
+  min-height: 58px;
+  box-sizing: border-box;
+  background: var(--color-background-surface);
+}

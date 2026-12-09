@@ -1,5 +1,5 @@
 // iframe 与命中层分离。画布接收输入，iframe 负责显示。
-export function liveLayer(host, heavy) {
+export function liveLayer(host, heavy, project = true) {
   const world = document.createElement('div');
   world.className = 'live-world';
   host.append(world);
@@ -53,7 +53,7 @@ export function liveLayer(host, heavy) {
         entry.points = points;
       }
     }
-    world.style.transform = 'translate(' + -camera.x * camera.s + 'px,' + -camera.y * camera.s
+    if (project) world.style.transform = 'translate(' + -camera.x * camera.s + 'px,' + -camera.y * camera.s
       + 'px) scale(' + camera.s + ')';
   }
   return {

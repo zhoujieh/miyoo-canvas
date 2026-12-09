@@ -18,6 +18,15 @@ const engines = {
   B: { entry: 'konva.js', packages: { konva: '10.13.0' } },
   D: { entry: 'canvas.js', packages: { rbush: '4.0.1' } },
 };
+const repeat = process.argv.includes('--flow-opt');
+const a2Files = ['flow-opt.jsx', 'engine-adapter.js', 'flow-opt.css', 'thumbs-opt.js', 'scene-opt.mjs'];
+if (repeat) {
+  engines.A2 = { entry: 'flow-entry-opt.jsx', packages: engines.A.packages, files: a2Files };
+  engines.A2X = { entry: 'flow-astryx.jsx', files: [...a2Files, 'flow-astryx.css'], packages: {
+    ...engines.A.packages, '@astryxdesign/core': '0.7.21',
+    '@astryxdesign/theme-neutral': '0.7.21', '@stylexjs/stylex': '0.19.0',
+  } };
+}
 const tools = { esbuild: '0.28.2' };
 const json = value => JSON.stringify(value, null, 2);
 const npm = async (cwd, ...args) => (await exec('npm', args, { cwd, maxBuffer: 12 * 1024 ** 2,
@@ -63,10 +72,10 @@ async function runtimeLicenses(dir) {
   }));
 }
 
-async function build(esbuild, key, { entry, packages }) {
+async function build(esbuild, key, { entry, packages, files: extra = [] }) {
   const dir = path.join(work, key);
   await install(dir, packages);
-  const files = ['app.js', 'bench.js', 'scene.mjs', 'thumbs.js', 'live.js', entry];
+  const files = ['app.js', 'bench.js', 'scene.mjs', 'thumbs.js', 'live.js', entry, ...extra];
   await Promise.all(files.map(file => fs.copyFile(path.join(source, file), path.join(dir, file))));
   const result = await esbuild.build({
     absWorkingDir: dir, entryPoints: [entry], bundle: true, minify: true, format: 'esm',
@@ -100,7 +109,7 @@ async function startFixtureServer() {
 }
 
 const publicDir = path.join(work, 'public');
-const resultsFile = path.join(work, '.results.json');
+const resultsFile = path.join(work, repeat ? '.results-2.json' : '.results.json');
 const reportFile = path.join(source, '.summary.md');
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.txt': 'text/plain' };
 const send = (res, body, type, code = 200) => res.writeHead(code, {
@@ -134,7 +143,7 @@ function persist() {
     const temporary = resultsFile + '.part';
     await fs.writeFile(temporary, json(results));
     await fs.rename(temporary, resultsFile);
-    await fs.writeFile(reportFile, summary(results));
+    if (!repeat) await fs.writeFile(reportFile, summary(results));
   });
   return saving;
 }
@@ -167,15 +176,16 @@ const server = createServer(async (req, res) => {
     if (pathname === '/results') return send(res, json(results), 'application/json');
     if (pathname === '/') {
       return send(res, '<meta charset="utf-8"><title>S1c 画布对标</title>'
+        + (repeat ? '<a href="/A2">A2 React Flow</a> · <a href="/A2X">A2 Astryx</a> · ' : '')
         + '<a href="/A">A React Flow</a> · <a href="/B">B Konva</a> · <a href="/D">D Canvas2D</a>', 'text/html');
     }
-    if (/^\/[ABD]$/.test(pathname)) {
+    if (Object.hasOwn(engines, pathname.slice(1))) {
       const candidate = pathname.slice(1);
       return send(res, shell.replace('__ENTRY__', '/' + candidate + '.js').replace(
-        '<link rel="stylesheet" href="/flow.css">', candidate === 'A' ? '<link rel="stylesheet" href="/A.css">' : ''),
+        '<link rel="stylesheet" href="/flow.css">', bundles[candidate].cssBytes ? '<link rel="stylesheet" href="/' + candidate + '.css">' : ''),
       'text/html');
     }
-    if (/^\/[ABD]\.(js|css)(\.LEGAL\.txt)?$/.test(pathname)) {
+    if (/^\/\w+\.(js|css)(\.LEGAL\.txt)?$/.test(pathname) && Object.hasOwn(engines, pathname.slice(1).split('.')[0])) {
       return await serveFile(res, path.join(publicDir, pathname.slice(1)));
     }
     if (pathname === '/scenes/example.json') return send(res, json(example()), 'application/json');
@@ -188,6 +198,6 @@ const server = createServer(async (req, res) => {
 server.listen(port, '127.0.0.1', () => {
   console.log('候选页面（与合成页同站）：' + Object.keys(engines).map(key => 'http://canvas.localhost:' + port + '/' + key).join('、'));
   console.log('可加 ?n=1000、?n=3000、?heavy 或 ?scene=/scenes/example.json；本地外部场景放 ' + path.join(work, 'scenes'));
-  console.log('结果：' + resultsFile + '\n汇总：' + reportFile);
+  console.log('结果：' + resultsFile + '\n汇总：' + (repeat ? path.join(source, '.summary-2.md') : reportFile));
 });
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(128 + osConstants.signals[signal]));

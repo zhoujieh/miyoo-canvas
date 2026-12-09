@@ -84,7 +84,11 @@ export async function prepareThumbs(say) {
 }
 
 // 三家共享按可见区域、缩放与 DPR 分档的位图预算，优先保留中心板。
-export function thumbCache(photos, invalidate) {
+const bitmapResource = (blob, width, height) => createImageBitmap(blob, {
+  resizeWidth: width, resizeHeight: height, resizeQuality: 'medium',
+});
+
+export function thumbCache(photos, invalidate, resource = bitmapResource) {
   const resident = new Map(), pending = new Map(), failed = new Set();
   const byBoard = new Map();
   let wanted = new Set(), used = 0, reserved = 0, peak = 0, evictions = 0, decodes = 0;
@@ -120,9 +124,7 @@ export function thumbCache(photos, invalidate) {
       if (used + reserved + bytes > budget) break;
       reserved += bytes;
       peak = Math.max(peak, used + reserved);
-      const task = photos.source(source).then(blob => createImageBitmap(blob, {
-        resizeWidth: level, resizeHeight: h, resizeQuality: 'medium',
-      })).then(bitmap => {
+      const task = photos.source(source).then(blob => resource(blob, level, h)).then(bitmap => {
         decodes++;
         if (closed || !wanted.has(key)) bitmap.close();
         else {

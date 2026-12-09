@@ -1,0 +1,19 @@
+.flow-opt-layer {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  z-index: 8;
+  pointer-events: none;
+}
+.flow-opt-overview {
+  padding: 16px 18px;
+  color: #334;
+  font-size: 42px;
+  white-space: nowrap;
+}
+.flow-opt-contain .flow-board { contain: layout paint style; }
+.flow-opt-content .react-flow__node { content-visibility: auto; }
+.flow-opt-hint .react-flow__node { will-change: transform; }
+.flow-opt-thumb { position: absolute; width: 100%; height: 100%; }
+.flow-opt-detail > span.flow-opt-title { position: absolute; top: 16px; left: 18px; }
+.flow-astryx .live-board { clip-path: inset(64px 0 0 0); }

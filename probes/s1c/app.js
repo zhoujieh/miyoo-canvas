@@ -17,17 +17,16 @@ async function save(engine, tag, data) {
   if (!response.ok) throw new Error('保存结果失败：' + response.status);
 }
 
-function mount(engine, scene, photos, liveEnabled, preview = false) {
+function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
   const surface = document.createElement('div');
   surface.className = 'surface';
   stage.append(surface);
   const marks = new Map();
   const byId = new Map(scene.boards.map(b => [b.id, b]));
-  const thumbs = thumbCache(photos, schedule);
-  const live = liveLayer(stage, query.has('heavy'));
+  const thumbs = thumbCache(photos, schedule, resource);
   const layout = new Map();
   let size = viewSize(stage), camera = { x: 0, y: 0, s: .08 };
-  let frame, renderer, visible = 0, maxVisible = 0;
+  let frame, renderer, visible = 0, maxVisible = 0, live;
   const move = (id, x, y, dropped) => {
     const b = byId.get(id);
     b.x = x;
@@ -43,6 +42,14 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
     camera: () => camera,
     invalidate: schedule,
     byId,
+    replaceScene(next) {
+      scene = next;
+      byId.clear();
+      for (const board of next.boards) byId.set(board.id, board);
+      marks.clear();
+      layout.clear();
+    },
+    renderCamera: next => render(next),
     setCamera(next) {
       camera = next;
       schedule();
@@ -62,6 +69,20 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
   };
 
   renderer = engine(surface, scene, api);
+  const adapter = renderer.adapter;
+  if (adapter) {
+    adapter.onBoardDrop(({ id, x, y }) => move(id, x, y, true));
+    adapter.onViewportChange(next => {
+      if (next !== camera) api.setCamera(next);
+    });
+    adapter.registerLayer('实时页', (host, { camera, visibleBoards }) => {
+      live ??= liveLayer(host, query.has('heavy'), false);
+      const active = activeBoards(visibleBoards, camera);
+      live.update(active, camera, marks);
+    });
+  } else {
+    live = liveLayer(stage, query.has('heavy'));
+  }
   const resize = new ResizeObserver(() => {
     const next = viewSize(stage);
     if (size.w !== next.w || size.h !== next.h || size.dpr !== next.dpr) schedule();
@@ -73,6 +94,14 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
       render(camera);
     });
   }
+  function closestBoards(boards, camera) {
+    if (camera.s < .12) return [];
+    const cx = camera.x + size.w / camera.s / 2, cy = camera.y + size.h / camera.s / 2;
+    const rank = b => (b.x + b.w / 2 - cx) ** 2 + (b.y + b.h / 2 - cy) ** 2;
+    return [...boards].sort((a, b) => rank(a) - rank(b));
+  }
+  const activeBoards = (boards, camera) => liveEnabled && camera.s >= .6
+    ? closestBoards(boards, camera).filter(b => b.url).slice(0, 4) : [];
   function render(next, sample = false) {
     camera = next;
     size = viewSize(stage);
@@ -83,9 +112,9 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
     const closest = camera.s >= .12 ? [...boards].sort((a, b) => rank(a) - rank(b)) : [];
     const active = liveEnabled && camera.s >= .6 ? closest.filter(b => b.url).slice(0, 4) : [];
     const liveIds = new Set(active.map(b => b.id));
-    thumbs.update(closest, camera, size, liveIds);
+    thumbs.update(renderer.usesThumbnails?.(camera.s) === false ? [] : closest, camera, size, liveIds);
     renderer.draw({ camera, size, box, boards, thumbs, marks, minZoom: preview ? minScale : .05 });
-    live.update(active, camera, marks);
+    if (!adapter) live.update(active, camera, marks);
     visible = boards.length;
     if (sample) {
       maxVisible = Math.max(maxVisible, visible);
@@ -100,11 +129,13 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
   return {
     render,
     focus(id) {
+      if (adapter) return adapter.focus(id);
       if (!byId.has(id)) throw new Error('不存在的板：' + id);
       center(boardBox(byId.get(id)), .9);
       return camera;
     },
     fitView() {
+      if (adapter) return adapter.fitView();
       const bounds = extent(scene.boards);
       const { w, h } = viewSize(stage);
       const s = clamp(.9 * Math.min(w / (bounds.maxX - bounds.minX), h / (bounds.maxY - bounds.minY)), minScale, maxScale);
@@ -112,12 +143,13 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
       return camera;
     },
     toggleMap: renderer.toggleMap,
+    adapter,
     state: () => ({ camera, layout: Object.fromEntries(layout), marks: Object.fromEntries(marks), visible, ...renderer.stats?.() }),
     stats: () => ({ maxVisible, thumbs: thumbs.stats(), live: live.stats(), ...renderer.stats?.() }),
     async dispose() {
       cancelAnimationFrame(frame);
       resize.disconnect();
-      live.dispose();
+      live?.dispose();
       renderer.dispose();
       surface.remove();
       await thumbs.dispose();
@@ -125,7 +157,7 @@ function mount(engine, scene, photos, liveEnabled, preview = false) {
   };
 }
 
-export function start(name, engine) {
+export function start(name, engine, options = {}) {
   void initialize().catch(async error => {
     say('失败：' + error);
     await save(name, 'init/error', String(error.stack ?? error));
@@ -139,11 +171,13 @@ export function start(name, engine) {
       return r.json();
     })) : synthetic(selected);
     const photos = await prepareThumbs(say);
+    const preparation = await options.prepare?.(photos, fixture.boards, say);
     const storageKey = external ? '外部/' + fixture.boards.length : '合成';
     let preview;
     let running = false;
     function showPreview() {
-      preview = mount(engine, structuredClone(fixture), photos, true, true);
+      const scene = external ? fixture : options.fixture?.(selected) ?? fixture;
+      preview = mount(engine, structuredClone(scene), photos, true, true, options.resource);
       preview.fitView();
       document.querySelector('#focus').onclick = () => preview.focus(fixture.boards[0].id);
       document.querySelector('#fit').onclick = () => preview.fitView();
@@ -152,7 +186,7 @@ export function start(name, engine) {
       for (const button of document.querySelectorAll('#bar button')) button.disabled = false;
       say(name + ' · 就绪 · ' + fixture.boards.length + ' 板');
     }
-    async function suite({ sizes = [selected], modes = cases, runId = new Date().toISOString() } = {}) {
+    async function suite({ sizes = [selected], modes = cases, runId = new Date().toISOString(), repeats = 1 } = {}) {
       if (running) throw new Error('对标正在运行');
       if (sizes.some(size => ![300, 1000, 3000].includes(size)) || modes.some(mode => !cases.includes(mode))) {
         throw new Error('测试档位无效');
@@ -162,28 +196,39 @@ export function start(name, engine) {
       await preview.dispose();
       let count = 0;
       try {
-        for (const n of external ? [fixture.boards.length] : sizes) {
-          const scene = external ? fixture : synthetic(n);
-          const bounds = extent(scene.boards);
-          for (const kind of modes) {
-            const live = kind.endsWith('-live');
-            const label = name + ' / ' + n + ' / ' + kind;
-            const data = await measure(stage, say, async () => {
-              const job = mount(engine, structuredClone(scene), photos, live);
-              const size = viewSize(stage);
-              const framePath = Array.from({ length: 201 }, (_, i) => path(kind, bounds, size, i / 200));
-              try { job.render(framePath[0]); }
-              catch (error) {
-                await job.dispose();
-                throw error;
-              }
-              return { draw: u => job.render(framePath[Math.round(u * 200)], true), stats: job.stats, dispose: job.dispose };
-            }, label);
-            await save(name, storageKey + (query.has('heavy') ? '/重页/' : '/') + n + '/' + kind, {
-              ...data, kind, count: n, edges: scene.edges.length, labels: scene.edges.filter(e => e.label).length,
-              thumbJPEGBytes: photos.sizes, ua: navigator.userAgent, url: location.href, runId,
-            });
-            count++;
+        for (let repetition = 1; repetition <= repeats; repetition++) {
+          for (const n of external ? [fixture.boards.length] : sizes) {
+            const scene = external ? fixture : options.fixture?.(n) ?? synthetic(n);
+            const bounds = extent(scene.boards);
+            for (const kind of modes) {
+              const live = kind.endsWith('-live');
+              const label = name + ' / ' + n + ' / ' + kind;
+              const data = await measure(stage, say, async () => {
+                const job = mount(engine, structuredClone(scene), photos, live, false, options.resource);
+                const size = viewSize(stage);
+                const framePath = Array.from({ length: 201 }, (_, i) =>
+                  (options.path ?? path)(kind, bounds, size, i / 200));
+                const started = performance.now();
+                try { job.render(framePath[0]); }
+                catch (error) {
+                  await job.dispose();
+                  throw error;
+                }
+                const initialCommitMs = performance.now() - started;
+                const firstPaintOpportunityMs = options.fixture
+                  ? await new Promise(resolve => requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve(performance.now() - started))))
+                  : undefined;
+                return { draw: u => job.render(framePath[Math.round(u * 200)], true),
+                  stats: () => options.variant ? { ...job.stats(), initialCommitMs, firstPaintOpportunityMs } : job.stats(), dispose: job.dispose };
+              }, label);
+              const key = storageKey + (query.has('heavy') ? '/重页/' : '/') + n + '/' + kind;
+              await save(name, query.has('repeat') ? [runId, options.variant ?? '原版', key, repetition].join('/') : key, {
+                ...data, kind, count: n, edges: scene.edges.length, labels: scene.edges.filter(e => e.label).length,
+                ...preparation, thumbJPEGBytes: photos.sizes, ua: navigator.userAgent, url: location.href, runId,
+              });
+              count++;
+            }
           }
         }
         say(name + ' · 完成 ' + count + ' 项');
@@ -198,6 +243,7 @@ export function start(name, engine) {
       run: suite, ready: true, scene: { boards: fixture.boards.length, edges: fixture.edges.length },
       focus: id => preview.focus(id), fitView: () => preview.fitView(), state: () => preview.state(),
       setViewport: camera => preview.render(camera),
+      ...(options.variant && { adapter: () => preview.adapter }),
     };
     run.onclick = () => void suite().catch(error => say(String(error)));
   }
