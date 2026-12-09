@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BoardContext } from './board-context';
 import { CanvasAnnotations } from './canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
@@ -6,6 +6,7 @@ import { useGuides } from './canvas-guides';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
 import { composingEvent, editingEvent } from './review-tools';
+import { liveFrames, liveSource } from './live-budget.mjs';
 
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
@@ -46,7 +47,7 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review, onOpenInspector, onOpenHelp }) {
+  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenHelp }) {
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
@@ -63,6 +64,29 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   const fitCeiling = useRef(clampZoom(initialView?.zoom ?? 0.9));
   const [zoom, setZoom] = useState(initialCamera.s);
   const camera = useRef({ x: -initialCamera.x * initialCamera.s, y: -initialCamera.y * initialCamera.s, zoom: initialCamera.s });
+  const sources = useMemo(() => {
+    const services = new Map(runtime?.services.map(service => [service.id, service]));
+    return new Map(scene.boards.flatMap(board => {
+      const source = liveSource(board, services);
+      return source ? [[board.id, source]] : [];
+    }));
+  }, [scene, runtime]);
+  const [live, setLive] = useState(() => new Set());
+  const updateLive = useCallback(() => {
+    if (!sources.size) {
+      setLive(previous => previous.size ? new Set() : previous);
+      return;
+    }
+    const bounds = area.current.getBoundingClientRect();
+    const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
+    const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
+    const next = liveFrames(scene.boards, sources, {
+      left: Math.max(0, left ? left.right - bounds.left : 0), top: 0,
+      right: Math.min(bounds.width, right ? right.left - bounds.left : bounds.width), bottom: bounds.height,
+    }, camera.current, selected, runtime?.policy.liveBudget);
+    setLive(previous => previous.size === next.size && [...next].every(id => previous.has(id)) ? previous : next);
+  }, [runtime, scene, selected, sources]);
+  useLayoutEffect(updateLive, [updateLive, overlays]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
     camera.current = viewport;
     const title = titleGeometry(viewport.zoom);
@@ -81,6 +105,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     style.setProperty('--miyoo-camera-y', viewport.y + 'px');
     style.setProperty('--miyoo-camera-zoom', viewport.zoom);
     setZoom(viewport.zoom);
+    updateLive();
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
   });
@@ -105,11 +130,12 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       viewport.style.setProperty('--miyoo-note-left', Math.max(0, left ? left.right - bounds.left : 0) + 'px');
       viewport.style.setProperty('--miyoo-note-right', Math.max(0, right ? bounds.right - right.left : 0) + 'px');
       if (behavior.current !== 'free') fitRef.current(behavior.current);
+      updateLive();
     });
     observer.observe(area.current);
     for (const panel of document.querySelectorAll('.desktop-panel')) observer.observe(panel);
     return () => observer.disconnect();
-  }, [overlays]);
+  }, [overlays, updateLive]);
 
   const zoomAt = useCallback((resolveZoom, x, y, dx = 0, dy = 0) => {
     behavior.current = 'free';
@@ -246,15 +272,16 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       guides.end(event);
       if (gesture.current?.id === event.pointerId) gesture.current = null;
     }}>
-    <BoardContext area={area} guides={guides} onFocusBoard={follow}>
+    <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
       <div className="canvas-grid" aria-hidden="true" />
       <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
-        onAnnotate={mode === 'comment' ? addAnnotation : undefined} />
+        onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} sources={sources} live={live} bridges={bridges} />
       {guides.guideLayer}
-      <CanvasAnnotations scene={scene} review={review} />
+      <CanvasAnnotations scene={scene} review={review} bridges={bridges} />
     </BoardContext>
     <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
-      onFocus={scene.boards.length ? () => fitView('focus') : undefined} overlays={overlays} onToggleOverlays={onToggleOverlays}
+      onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
+      overlays={overlays} onToggleOverlays={onToggleOverlays}
       mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} onOpenHelp={onOpenHelp} />
   </section>;
 }

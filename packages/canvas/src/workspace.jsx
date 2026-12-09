@@ -11,6 +11,7 @@ import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Canvas } from './canvas';
+import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
 import { ReviewInspector, useCanvasReview } from './canvas-review';
 import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
@@ -66,7 +67,8 @@ function Workspace({ data, patchDocument, fileError }) {
   const scenePanel = useResizable({ ...sidebarWidths, minSize: 196 });
   const editorPanel = useResizable({ ...sidebarWidths, minSize: 240, autoSaveId: 'miyoo-canvas-editor-panel' });
   const selectBoard = useCallback(id => setSelected(id), []);
-  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards });
+  const bridges = useBoardBridges();
+  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges });
   const history = usePropertyHistory(data, patchDocument);
 
   function changeMode(next) {
@@ -129,7 +131,7 @@ function Workspace({ data, patchDocument, fileError }) {
         <section className="canvas-scene-slot">
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={selectBoard} title={current.title}
             overlays={overlays} onToggleOverlays={togglePanels}
-            mode={mode} onMode={changeMode} review={review}
+            mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
             onOpenHelp={openHelp}
             onOpenInspector={drawerLayout && mode !== 'preview' ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}

@@ -140,3 +140,5 @@
 - `packages/canvas/src/scene-model.mjs`
 - `packages/canvas/src/canvas-data.jsx`
 - `packages/canvas/src/board-properties.jsx`
+- `packages/canvas/src/board-bridge.jsx`
+- `packages/canvas/src/live-budget.mjs`

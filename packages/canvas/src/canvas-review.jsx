@@ -13,12 +13,18 @@ import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
+import { useBridgeUpdates } from './board-bridge';
 
 const authorKey = 'miyoo-canvas-annotation-author';
 const newId = () => 'a-' + crypto.randomUUID();
 const timestamp = () => new Date().toISOString();
 
-export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards }) {
+const contentSize = ({ device }) => ({
+  w: device.w - device.left - device.right,
+  h: device.h - device.top - device.bottom,
+});
+
+export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards, bridges }) {
   const items = data.annotations?.items ?? [];
   const [author, setAuthor] = useState(() => {
     try { return storage?.getItem(authorKey) ?? '我'; } catch { return '我'; }
@@ -53,10 +59,21 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     setDraft(value);
   }
 
-  function open(item) {
+  async function open(item, scroll = false) {
     if (busy.current || (draft && !draftTargetMissing)) return;
     selectBoard(item.scene);
     setMessage('');
+    const frame = bridges.get(item.scene);
+    if (scroll && frame?.ready && item.scrollY !== undefined) {
+      busy.current = true;
+      try {
+        await frame.request('scrollTo', { x: frame.state.scrollX, y: item.scrollY });
+      } catch {
+        setMessage('无法滚动到标注位置。');
+      } finally {
+        busy.current = false;
+      }
+    }
     setActive(item.id);
   }
 
@@ -64,7 +81,10 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     if (busy.current || (draft && !draftTargetMissing)) return;
     selectBoard(board.id);
     setActive(null);
-    startDraft({ type: 'add', board, point, text: '' });
+    const state = bridges.get(board.id)?.state;
+    const anchor = { point, device: state?.viewport ?? contentSize(board), scrollY: Math.max(0, state?.scrollY ?? 0),
+      sceneTitle: board.title, ...(state && { route: state.route }) };
+    startDraft({ type: 'add', board, anchor, text: '' });
   }
 
   function dismissExpanded() {
@@ -101,9 +121,9 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     if (!text || text.length > 2000) return;
     let body;
     if (draft.type === 'add') {
-      const { board, point } = draft;
-      body = { op: 'add', item: { id: newId(), scene: board.id, point, text, author: identity, createdAt: timestamp(),
-        status: 'open', device: { w: board.w, h: board.h }, sceneTitle: board.title } };
+      const { board, anchor } = draft;
+      body = { op: 'add', item: { id: newId(), scene: board.id, ...anchor, text, author: identity, createdAt: timestamp(),
+        status: 'open' } };
     } else if (draft.type === 'edit') {
       body = { op: 'update', id: draft.id, changes: { text } };
     } else {
@@ -195,17 +215,19 @@ function StatusAction({ item, review, inInspector = false }) {
   </HStack>;
 }
 
-function Detail({ review, board }) {
+function Detail({ review, board, state }) {
   const note = review.note;
   const replies = Array.isArray(note['x-replies']) ? note['x-replies'].filter(reply => typeof reply?.text === 'string') : [];
+  const current = state?.viewport ?? contentSize(board);
   const changed = (note.sceneTitle !== undefined && note.sceneTitle !== board.title) ||
-    (note.device && (note.device.w !== board.w || note.device.h !== board.h));
+    (note.device && (note.device.w !== current.w || note.device.h !== current.h)) ||
+    (note.route !== undefined && state && note.route !== state.route);
   return <VStack gap={2}>
     {review.draft?.type === 'edit' ? <>
       <Composer review={review} />
       <StatusAction item={note} review={review} />
     </> : <AnnotationText item={note} />}
-    {changed && <Text type="caption" color="secondary">画板标题或尺寸已变更，请核对标注位置。</Text>}
+    {changed && <Text type="caption" color="secondary">页面路由、内容区尺寸或画板标题已变化，标注可能已漂移。</Text>}
     {replies.map((item, index) => <AnnotationText key={index} item={item} />)}
     {review.draft?.type === 'reply' && <Composer review={review} />}
     {!review.draft && <HStack gap={1} align="center">
@@ -218,31 +240,44 @@ function Detail({ review, board }) {
   </VStack>;
 }
 
-function pointStyle(board, point) {
-  return { '--miyoo-point-x': (board.x + point.x * board.w) + 'px', '--miyoo-point-y': (board.y + point.y * board.h) + 'px' };
+function pointPosition(board, item, state) {
+  const { w, h } = contentSize(board);
+  const y = (item.scrollY ?? 0) + item.point.y * (item.device?.h ?? h) - Math.max(0, state?.scrollY ?? 0);
+  return {
+    visible: y >= 0 && y <= h,
+    style: {
+      '--miyoo-point-x': (board.x + board.device.left + item.point.x * w) + 'px',
+      '--miyoo-point-y': (board.y + board.device.top + Math.min(h, Math.max(0, y))) + 'px',
+    },
+  };
 }
 
-export function CanvasAnnotations({ scene, review }) {
+export function CanvasAnnotations({ scene, review, bridges }) {
+  useBridgeUpdates(bridges);
   const boards = new Map(scene.boards.map(board => [board.id, board]));
   const target = review.draft?.type === 'add'
-    ? { scene: review.draft.board.id, point: review.draft.point }
+    ? { scene: review.draft.board.id, ...review.draft.anchor }
     : review.note;
   const board = boards.get(target?.scene);
+  const state = bridges.get(board?.id)?.state;
+  const position = board && pointPosition(board, target, state);
   return <section className="canvas-annotations" aria-label="画板标注">
     {review.items.map((item, index) => {
       const owner = boards.get(item.scene);
       if (!owner) return null;
-      return <span key={item.id} className="canvas-annotation-pin" style={pointStyle(owner, item.point)}>
+      const pin = pointPosition(owner, item, bridges.get(owner.id)?.state);
+      if (!pin.visible) return null;
+      return <span key={item.id} className="canvas-annotation-pin" style={pin.style}>
         <Button size="sm" label={'打开标注 ' + (index + 1)} tooltip={item.text} aria-pressed={review.active === item.id}
           variant={item.status === 'resolved' ? 'secondary' : 'primary'} className="canvas-screen-pin" data-status={item.status} onClick={() => review.open(item)}>{index + 1}</Button>
       </span>;
     })}
-    {board && review.draft?.type === 'add' &&
-      <span className="canvas-annotation-pin canvas-annotation-anchor" style={pointStyle(board, target.point)} aria-hidden="true" />}
+    {position?.visible && review.draft?.type === 'add' &&
+      <span className="canvas-annotation-pin canvas-annotation-anchor" style={position.style} aria-hidden="true" />}
     {board && <section className="canvas-annotation-overlay" data-canvas-controls="" aria-label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}
-      style={pointStyle(board, target.point)}>
+      style={position.style}>
       <Card padding={2} elevation="med" className="canvas-annotation-card">
-        {review.draft?.type === 'add' ? <Composer review={review} /> : <Detail review={review} board={board} />}
+        {review.draft?.type === 'add' ? <Composer review={review} /> : <Detail review={review} board={board} state={state} />}
         {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}
       </Card>
     </section>}
@@ -260,7 +295,7 @@ export function ReviewInspector({ review, selected, boards }) {
     <Text weight="semibold">当前画板评论</Text>
     {!notes.length && <Text type="caption" color="secondary">暂无评论</Text>}
     {notes.map(item => <VStack key={item.id} gap={0.5} data-annotation-id={item.id}>
-      <Button size="sm" variant="ghost" label={item.text} onClick={() => review.open(item)}>
+      <Button size="sm" variant="ghost" label={item.text} onClick={() => review.open(item, true)}>
         <Text maxLines={2} className="canvas-annotation-message">{item.text}</Text>
       </Button>
       <StatusAction item={item} review={review} inInspector />

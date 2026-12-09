@@ -13,12 +13,16 @@ npm test
 npm start
 ```
 
-在浏览器中打开 [canvas.localhost:47631](http://canvas.localhost:47631/)，默认加载 `examples/schema-v0`。切换场景可查看静态图片或服务路径占位。
+在浏览器中打开 [canvas.localhost:47631](http://canvas.localhost:47631/)，默认加载 `examples/schema-v0`。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
 
 可用 `npm start -- --project <目录> --profile <本机配置目录>` 加载自己的描述文件。`--project` 指向包含 `canvas/` 的目录，本机覆盖层通过可选的 `--profile` 参数加载。把相对路径图片放在项目的 `canvas/assets/` 中。
 
+在本机 `profile.json` 的 `services` 中登记回环来源后，使用 `source.service` 和 `source.path` 将页面接入画布。代理页面使用 `<服务>--<项目>.canvas.localhost:<端口>`。选择画板可直接与页面交互，右键菜单可以返回、前进和刷新。直连或关闭桥时可从画板标题的右键菜单刷新，页面会重新打开配置的地址。变更允许嵌入的来源后需要刷新画布。外部重定向沿用上游地址，目标仍受画布的嵌入白名单约束。
+
+代理默认只允许 `GET`、`HEAD`、`OPTIONS`。`writes.mode: "allow"` 仅放行同源写入。配置 `writes.allow` 后，还需匹配其中的方法和路径规则。`policy.liveBudget` 默认使用视口面积的 14% 并限制为 4 个实时页，选中的大画板可以单独使用超过面积预算的空间。
+
 - 按 `C` 后点击画板添加评论，按 `V` 打开属性编辑，按 `?` 查看快捷键。评论写入项目的 `canvas/annotations.json`，属性写入 `canvas/canvas.json`。
 - 要试改示例，可以先把 `examples/schema-v0` 复制到临时目录，再用 `--project` 打开副本。
-- `npm run test:e2e` 使用 Chrome 和临时示例副本测试评论、属性和快捷键。需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
+- `npm run test:e2e` 使用 Chrome、临时示例副本和临时端口测试评论、属性、实时页面代理、桥接及滚动标注。需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
 
 解耦检查使用 `MIYOO_DECOUPLE_WORDLIST=/path/to/wordlist.txt npm run check:decoupled`，也可将词表放在被 Git 忽略的 `docs/local/decouple-words.txt` 后直接运行。词表每行一个词。

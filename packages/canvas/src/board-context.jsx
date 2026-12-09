@@ -4,9 +4,11 @@ import { ContextMenu } from '@astryxdesign/core/ContextMenu';
 import { ArrowLeft, ArrowRight, Focus, RefreshCw, SeparatorVertical, SeparatorHorizontal, EyeOff, Eye, X, Eraser } from 'lucide-react';
 import { contextKind } from './canvas-guides.mjs';
 import { composingEvent } from './review-tools';
+import { useBridgeUpdates } from './board-bridge';
 
-export function BoardContext({ area, onFocusBoard, guides, children }) {
+export function BoardContext({ area, onFocusBoard, guides, bridges, children }) {
   const [menu, setMenu] = useState(null);
+  useBridgeUpdates(bridges);
   useEffect(() => {
     const plane = area.current;
     const context = event => {
@@ -51,11 +53,16 @@ export function BoardContext({ area, onFocusBoard, guides, children }) {
     ] : []),
   ];
   const prefix = [];
+  const frame = bridges.get(menu?.boardId);
+  const navigate = action => {
+    if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});
+    else if (action === 'reload') frame?.reload();
+  };
   if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: X, onClick: () => guides.remove(menu.guideId) });
   else if (menu?.boardId) prefix.push(
-    { label: '返回上一页', icon: ArrowLeft, isDisabled: true },
-    { label: '前进', icon: ArrowRight, isDisabled: true },
-    { label: '刷新当前画板', icon: RefreshCw, isDisabled: true },
+    { label: '返回上一页', icon: ArrowLeft, isDisabled: !frame?.ready, onClick: () => navigate('back') },
+    { label: '前进', icon: ArrowRight, isDisabled: !frame?.ready, onClick: () => navigate('forward') },
+    { label: '刷新当前画板', icon: RefreshCw, isDisabled: !frame, onClick: () => navigate('reload') },
     { label: '聚焦此画板', icon: Focus, onClick: () => onFocusBoard(menu.boardId) },
   );
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"

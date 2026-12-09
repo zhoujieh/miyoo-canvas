@@ -4,6 +4,7 @@ import { Text } from '@astryxdesign/core/Text';
 import cellular from '../assets/status-cellular.svg';
 import wifi from '../assets/status-wifi.svg';
 import battery from '../assets/status-battery.svg';
+import { LiveFrame } from './board-bridge';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -18,9 +19,10 @@ function imageUrl(value) {
   return '/' + parts.map(encodeURIComponent).join('/');
 }
 
-function BoardContent({ board }) {
+function BoardContent({ board, source }) {
   const [broken, setBroken] = useState(false);
-  const url = board.source.kind === 'image' ? imageUrl(board.source.src) : null;
+  const url = board.source.kind === 'image' ? imageUrl(board.source.src)
+    : source && board.poster ? imageUrl(board.poster) : null;
   if (url && !broken) {
     return <img className="board-image" src={url} alt={board.title} draggable={false}
       referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
@@ -30,11 +32,11 @@ function BoardContent({ board }) {
     {board.data?.mode === 'mock' && <Text size="sm">模拟</Text>}
     <Text weight="semibold">{board.title}</Text>
     {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
-    <Text size="sm">{board.source.kind === 'image' ? '无法读取图片' : '实时页面未接入'}</Text>
+    <Text size="sm">{board.source.kind === 'image' ? '无法读取图片' : source ? '选择或聚焦以打开实时页面' : '实时页面未接入'}</Text>
   </section>;
 }
 
-export function DeviceFrame({ board }) {
+export function DeviceFrame({ board, source, live, interactive, bridges, children }) {
   const { w, h, kind, top, bottom, left, right, island } = board.device;
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     style={{ '--screen-width': w + 'px', width: w, height: h }}>
@@ -48,7 +50,9 @@ export function DeviceFrame({ board }) {
       </>}
     </div>}
     <div className="device-content" style={{ width: w - left - right, marginLeft: left, height: h - top - bottom }}>
-      <BoardContent board={board} />
+      {live ? <LiveFrame key={source.url} board={board} source={source} interactive={interactive} bridges={bridges} />
+        : <BoardContent key={board.source.src ?? board.poster ?? board.source.kind} board={board} source={source} />}
+      {children}
     </div>
     {bottom > 0 && <div className={kind === 'phone' ? 'device-home' : undefined}
       style={{ height: bottom }} aria-hidden="true" />}
