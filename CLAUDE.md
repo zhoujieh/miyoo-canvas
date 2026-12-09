@@ -52,6 +52,7 @@ orca agent launch --agent codex --worktree <选择器> --model <模型id> --effo
 
 ## 共同约束（Claude 与 Codex 都适用）
 
+- **沟通一律用中文**：对用户的所有说明、过程中的提示、给 Codex 的任务书、文档与提交说明都用中文；代码标识符与命令保持原样。
 - 只在本仓工作，不改本仓以外的目录，不引入对本仓以外目录的依赖。
 - 仓库内不得出现旧项目的名称、路径、内网域名；协议、环境变量、MCP 名、命令统一 `miyoo` 前缀。
 - 提交身份用本仓已配置的（`zhoujieh` + GitHub noreply），不改全局 git 配置，不换别的身份。
