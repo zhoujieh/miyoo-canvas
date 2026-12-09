@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { proxyReadOnlyHost } from '../embed/canvas.mjs';
 
-const root = path.join(tmpdir(), 'miyoo-s1c2b');
+const real2 = process.env.MIYOO_REAL2 === '1';
+const root = path.join(tmpdir(), real2 ? 'miyoo-s1c2c' : 'miyoo-s1c2b');
 const source = path.dirname(fileURLToPath(import.meta.url));
 const port = 47750;
 const host = 'miyoo-canvas.localhost';
@@ -30,8 +31,34 @@ for (const [port, paths] of Object.entries(postPaths)) {
     throw new Error('POST 例外须使用已配置的上游端口和精确路径');
   }
 }
+if (real2 && Object.values(postPaths).flat().length > 1) throw new Error('只允许一个登录路径');
+const loginHost = process.env.MIYOO_LOGIN_HOST;
+if (real2 && Object.values(postPaths).flat().length && loginHost !== `${shared?.host}:47751`) {
+  throw new Error('登录例外须绑定共享主机的独立端口');
+}
+const oac = process.env.MIYOO_OAC === '1';
+const bridgeExtra = real2 ? await readFile(path.join(source, 'real2-bridge.js'), 'utf8') : '';
+const traffic = new Map();
+function proxyOptions(target, requestHost) {
+  const options = { postPaths: postPaths[target.port], onBlocked };
+  if (!real2) return options;
+  return { ...options, postPaths: requestHost === loginHost ? options.postPaths : [],
+    preserveFramePolicy: process.env.MIYOO_PRESERVE_EMBED === '1',
+    originAgentCluster: oac, bridgeExtra,
+    onPostStatus(status) { console.log('登录 POST 上游 HTTP', status); },
+    onRead(req) {
+      const site = req.headers['sec-fetch-site'] ?? '无';
+      const dest = req.headers['sec-fetch-dest'] ?? '无';
+      const key = JSON.stringify([target.port, site, dest]);
+      const row = traffic.get(key) ?? { port: target.port, site, dest, requests: 0, withCookie: 0 };
+      row.requests++;
+      row.withCookie += Number(Boolean(req.headers.cookie));
+      traffic.set(key, row);
+    },
+  };
+}
 const exec = promisify(execFile);
-const entries = { A2: 'real-flow.jsx', D: 'canvas.js' };
+const entries = real2 ? { A2: 'real2-flow.jsx' } : { A2: 'real-flow.jsx', D: 'canvas.js' };
 const shell = await readFile(path.join(source, 'index.html'), 'utf8');
 const esbuild = await import(path.join(root, 'build/node_modules/esbuild/lib/main.js'));
 const bundles = new Map();
@@ -57,9 +84,15 @@ function onBlocked(method, pathname) {
     .catch(() => console.error('无法保存拦截记录'));
 }
 async function rendererMemory() {
-  const { stdout } = await exec('ps', ['-axo', 'rss=,command='], { maxBuffer: 4 * 1024 ** 2 });
-  const sizes = stdout.split('\n').filter(line => /Orca Helper.*(Renderer|GPU)/.test(line))
-    .map(line => Number.parseInt(line.trim(), 10)).filter(Number.isFinite);
+  const { stdout } = await exec('ps', ['-axo', 'pid=,rss=,command='], { maxBuffer: 4 * 1024 ** 2 });
+  const rows = stdout.split('\n').filter(line => /Orca Helper.*(Renderer|GPU)/.test(line));
+  const sizes = rows.map(line => Number(line.trim().split(/\s+/, 3)[1]));
+  if (real2) {
+    const renderers = rows.filter(line => /Orca Helper.*Renderer/.test(line))
+      .map(line => Number.parseInt(line.trim(), 10));
+    return { mib: Math.round(sizes.reduce((total, size) => total + size, 0) / 1024),
+      procs: renderers.length, renderers };
+  }
   return { mib: Math.round(sizes.reduce((total, size) => total + size, 0) / 1024), procs: sizes.length };
 }
 
@@ -67,7 +100,7 @@ const server = createServer(async (req, res) => {
   try {
     const reqHost = String(req.headers.host ?? '').split(':')[0];
     const target = upstreams.get(reqHost);
-    if (target) return proxyReadOnlyHost(req, res, target, { postPaths: postPaths[target.port], onBlocked });
+    if (target) return proxyReadOnlyHost(req, res, target, proxyOptions(target, req.headers.host));
     if (reqHost !== host) return res.writeHead(404).end();
     const { pathname } = new URL(req.url, 'http://' + host);
     if (pathname === '/results' && req.method === 'POST') {
@@ -86,6 +119,10 @@ const server = createServer(async (req, res) => {
     }
     if (req.method !== 'GET') return res.writeHead(405).end();
     if (pathname === '/ps') return send(res, mime['.json'], JSON.stringify(await rendererMemory()));
+    if (real2 && pathname === '/traffic') return send(res, mime['.json'], JSON.stringify([...traffic.values()]));
+    if (real2 && pathname === '/real2-inspect') {
+      return send(res, 'text/html; charset=utf-8', await readFile(path.join(source, 'real2-inspect.html')));
+    }
     if (Object.hasOwn(entries, pathname.slice(1))) {
       const html = shell.replace('__ENTRY__', pathname + '.js').replace(
         '<link rel="stylesheet" href="/flow.css">',
@@ -106,6 +143,7 @@ server.listen(port, '127.0.0.1', () => console.log(`http://${host}:${port}/A2?sc
 if (shared) {
   createServer((req, res) => {
     if (req.headers.host !== shared.host + ':47751') return res.writeHead(404).end();
-    proxyReadOnlyHost(req, res, targetFor(shared.upstreamPort), { onBlocked });
+    const target = targetFor(shared.upstreamPort);
+    proxyReadOnlyHost(req, res, target, real2 ? proxyOptions(target, req.headers.host) : { onBlocked });
   }).listen(47751, '127.0.0.1');
 }

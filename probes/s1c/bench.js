@@ -73,7 +73,7 @@ function collect(stage, duration, draw) {
         if (draw) {
           const before = performance.now();
           start ??= before;
-          draw(Math.min(1, elapsed / duration));
+          draw(Math.min(1, elapsed / duration), ts);
           end = performance.now();
           js.push(end - before);
         }

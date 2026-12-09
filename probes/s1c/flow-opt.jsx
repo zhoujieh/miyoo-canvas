@@ -24,7 +24,7 @@ function useDetails(id, display) {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-function BoardDetails({ id, data, band, bitmap, marks, Header, image, focus, fixedPorts }) {
+function BoardDetails({ id, data, band, bitmap, marks, Header, image, focus, fixedPorts, focusThumbs }) {
   const canvas = useRef(null);
   useLayoutEffect(() => {
     if (canvas.current && bitmap && !image) canvas.current.getContext('2d').drawImage(bitmap, 0, 0);
@@ -35,7 +35,7 @@ function BoardDetails({ id, data, band, bitmap, marks, Header, image, focus, fix
       <Handle id="out" type="source" position={Position.Right} style={handleStyle} isConnectable={false} />
     </>}
     <div className="flow-board flow-opt-detail">
-      {bitmap && (!fixedPorts || band === 'page') && (image
+      {bitmap && (!fixedPorts || band === 'page' || focusThumbs) && (image
         ? <img className="flow-opt-thumb" src={bitmap.src} alt="" decoding="async" />
         : <canvas ref={canvas} width={bitmap.width} height={bitmap.height} />)}
       {Header && band !== 'overview' ? <Header board={data} onFocus={() => focus(id)} />
@@ -60,7 +60,8 @@ function Board({ id, data }) {
 function StableDetails({ id, data, band }) {
   const display = useContext(Display);
   return <BoardDetails id={id} data={data} band={band} {...useDetails(id, display)}
-    Header={display.Header} image={display.flags.image} focus={display.focus} fixedPorts={display.flags.lod} />;
+    Header={display.Header} image={display.flags.image} focus={display.focus} fixedPorts={display.flags.lod}
+    focusThumbs={display.flags.focusThumbs} />;
 }
 
 function PreserveStaticPorts() {
@@ -138,8 +139,9 @@ function boardDetails() {
   };
 }
 
-function flowEngine(flags, Header, Provider) {
+function flowEngine(options, Header, Provider) {
   return (host, scene, api) => {
+    const flags = { ...options, focusThumbs: api.focusThumbs };
     const surface = document.createElement('div');
     surface.className = 'surface';
     host.append(surface);
@@ -313,7 +315,7 @@ function flowEngine(flags, Header, Provider) {
     }
     return {
       adapter, draw, visible,
-      usesThumbnails: scale => !flags.lod || lod(scale) === 'page',
+      usesThumbnails: scale => !flags.lod || lod(scale) === 'page' || (flags.focusThumbs && lod(scale) === 'focus'),
       toggleMap() { dirty = true; minimap = !minimap; draw(current); },
       stats: () => ({ thumbCanvasBytesEstimate: bytes, peakThumbCanvasBytesEstimate: peakBytes,
         mountedNodes: host.querySelectorAll('.react-flow__node').length,
@@ -328,7 +330,7 @@ function flowEngine(flags, Header, Provider) {
   };
 }
 
-export function startFlow(name, { Header, Provider = React.Fragment, external = false } = {}) {
+export function startFlow(name, { Header, Provider = React.Fragment, external = false, liveExperiment } = {}) {
   const full = ['lod', 'memo', 'edges', 'interaction', 'contain', 'image'];
   const params = new URLSearchParams(location.search);
   const variant = params.get('opt') ?? 'full';
@@ -341,7 +343,7 @@ export function startFlow(name, { Header, Provider = React.Fragment, external = 
   if (!Object.hasOwn(options, variant)) throw new Error('未知优化组合：' + variant);
   const flags = Object.fromEntries([...full, 'content', 'will'].map(key => [key, options[variant].includes(key)]));
   start(name, flowEngine(flags, Header, Provider), {
-    external,
+    external, liveExperiment,
     variant: dense ? variant + '-dense' : variant,
     fixture: dense ? denseScene : undefined,
     path: dense ? densePath : undefined,

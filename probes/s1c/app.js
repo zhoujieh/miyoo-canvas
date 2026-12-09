@@ -18,7 +18,7 @@ async function save(engine, tag, data) {
   if (!response.ok) throw new Error('保存结果失败：' + response.status);
 }
 
-function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
+function mount(engine, scene, photos, liveEnabled, preview = false, resource, experiment) {
   const surface = document.createElement('div');
   surface.className = 'surface';
   stage.append(surface);
@@ -28,6 +28,7 @@ function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
   const layout = new Map();
   let size = viewSize(stage), camera = { x: 0, y: 0, s: .08 };
   let frame, renderer, visible = 0, maxVisible = 0, live;
+  let selectedLive = [];
   const move = (id, x, y, dropped) => {
     const b = byId.get(id);
     b.x = x;
@@ -40,6 +41,7 @@ function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
     schedule();
   };
   const api = {
+    focusThumbs: Boolean(experiment),
     camera: () => camera,
     invalidate: schedule,
     byId,
@@ -77,8 +79,8 @@ function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
       if (next !== camera) api.setCamera(next);
     });
     adapter.registerLayer('实时页', (host, { camera, visibleBoards }) => {
-      live ??= liveLayer(host, query.has('heavy'), false);
-      const active = activeBoards(visibleBoards, camera);
+      live ??= liveLayer(host, query.has('heavy'), false, experiment);
+      const active = experiment ? selectedLive : activeBoards(visibleBoards, camera);
       live.update(active, camera, marks);
     });
   } else {
@@ -103,7 +105,7 @@ function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
   }
   const activeBoards = (boards, camera) => liveEnabled && camera.s >= .6
     ? closestBoards(boards, camera).filter(b => b.url).slice(0, 4) : [];
-  function render(next, sample = false) {
+  function render(next, sample = false, frameTime) {
     camera = next;
     size = viewSize(stage);
     const box = rect(camera.x, camera.y, camera.x + size.w / camera.s, camera.y + size.h / camera.s);
@@ -111,8 +113,11 @@ function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
     const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
     const rank = b => (b.x + b.w / 2 - cx) ** 2 + (b.y + b.h / 2 - cy) ** 2;
     const closest = camera.s >= .12 ? [...boards].sort((a, b) => rank(a) - rank(b)) : [];
-    const active = liveEnabled && camera.s >= .6 ? closest.filter(b => b.url).slice(0, 4) : [];
-    const liveIds = new Set(active.map(b => b.id));
+    const candidates = liveEnabled && camera.s >= .6 ? closest.filter(b => b.url).slice(0, 4) : [];
+    const active = experiment
+      ? experiment.select(candidates, camera, size, sample, frameTime, live?.active) : candidates;
+    selectedLive = active;
+    const liveIds = new Set(experiment ? [] : active.map(b => b.id));
     thumbs.update(renderer.usesThumbnails?.(camera.s) === false ? [] : closest, camera, size, liveIds);
     renderer.draw({ camera, size, box, boards, thumbs, marks, minZoom: preview ? minScale : .05 });
     if (!adapter) live.update(active, camera, marks);
@@ -146,7 +151,8 @@ function mount(engine, scene, photos, liveEnabled, preview = false, resource) {
     toggleMap: renderer.toggleMap,
     adapter,
     state: () => ({ camera, layout: Object.fromEntries(layout), marks: Object.fromEntries(marks), visible, ...renderer.stats?.() }),
-    stats: () => ({ maxVisible, thumbs: thumbs.stats(), live: live.stats(), ...renderer.stats?.() }),
+    stats: () => ({ maxVisible, thumbs: thumbs.stats(), live: live.stats(), ...renderer.stats?.(),
+      ...(experiment && { experiment: experiment.stats() }) }),
     async dispose() {
       cancelAnimationFrame(frame);
       resize.disconnect();
@@ -188,7 +194,8 @@ export function start(name, engine, options = {}) {
     }
     async function suite({ sizes = [selected], modes = cases, runId = new Date().toISOString(), repeats = 1 } = {}) {
       if (running) throw new Error('对标正在运行');
-      if (sizes.some(size => ![300, 1000, 3000].includes(size)) || modes.some(mode => !cases.includes(mode))) {
+      if (sizes.some(size => ![300, 1000, 3000].includes(size)) ||
+        modes.some(mode => !cases.includes(mode) && !(options.liveExperiment && mode === 'idle-live'))) {
         throw new Error('测试档位无效');
       }
       running = true;
@@ -204,10 +211,12 @@ export function start(name, engine, options = {}) {
               const live = kind.endsWith('-live');
               const label = name + ' / ' + n + ' / ' + kind;
               const data = await measure(stage, say, async () => {
-                const job = mount(engine, structuredClone(scene), photos, live, false, options.resource);
+                const experiment = live ? options.liveExperiment?.() : undefined;
+                const job = mount(engine, structuredClone(scene), photos, live, false, options.resource, experiment);
                 const size = viewSize(stage);
                 const framePath = Array.from({ length: 201 }, (_, i) =>
-                  real ? scenePath(kind, scene, size, i / 200) : (options.path ?? path)(kind, bounds, size, i / 200));
+                  real ? scenePath(kind === 'idle-live' ? 'pan-live' : kind, scene, size,
+                    kind === 'idle-live' ? 0 : i / 200) : (options.path ?? path)(kind, bounds, size, i / 200));
                 const started = performance.now();
                 try { job.render(framePath[0]); }
                 catch (error) {
@@ -219,7 +228,7 @@ export function start(name, engine, options = {}) {
                   ? await new Promise(resolve => requestAnimationFrame(() =>
                     requestAnimationFrame(() => resolve(performance.now() - started))))
                   : undefined;
-                return { draw: u => job.render(framePath[Math.round(u * 200)], true),
+                return { draw: (u, timestamp) => job.render(framePath[Math.round(u * 200)], true, timestamp),
                   stats: () => options.variant ? { ...job.stats(), initialCommitMs, firstPaintOpportunityMs } : job.stats(), dispose: job.dispose };
               }, label, { strictThrottle: Boolean(real) });
               const key = storageKey + (query.has('heavy') ? '/重页/' : '/') + n + '/' + kind;
