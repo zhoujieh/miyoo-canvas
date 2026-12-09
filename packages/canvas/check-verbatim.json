@@ -11,7 +11,9 @@
       165,
       167
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A1 尺寸标签颜色",
@@ -25,7 +27,9 @@
       168,
       168
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A1 renderMeasurement",
@@ -36,10 +40,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      381,
-      483
+      417,
+      519
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A2 紫色虚线规则",
@@ -53,7 +59,9 @@
       174,
       174
     ],
-    "change": "词汇"
+    "change": "词汇",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A2 setCanvasHover",
@@ -64,10 +72,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      333,
-      338
+      355,
+      360
     ],
-    "change": "词汇"
+    "change": "词汇",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A3 pickedElement",
@@ -78,24 +88,44 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      353,
-      358
+      389,
+      394
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
-    "name": "A3 selectForEdit",
+    "name": "A3 选中属性",
     "source": [
       "assets/preview-review-bridge.js",
-      679,
-      690
+      683,
+      685
     ],
     "target": [
       "packages/server/bridge.js",
-      360,
-      373
+      400,
+      402
     ],
-    "change": "词汇、协议适配"
+    "change": "词汇",
+    "kind": "behavior",
+    "reason": ""
+  },
+  {
+    "name": "A3 点选载荷",
+    "source": [
+      "assets/preview-review-bridge.js",
+      686,
+      689
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      406,
+      408
+    ],
+    "change": "词汇、协议适配",
+    "kind": "adapter",
+    "reason": "本仓点选回传 CSSOM 快照与 canSelectParent，原版的样式载荷无法用于现有检查器。"
   },
   {
     "name": "A3 selectForHit",
@@ -106,10 +136,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      374,
-      379
+      410,
+      415
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A3 选父与选父能力",
@@ -120,10 +152,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      1023,
-      1026
+      1095,
+      1098
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "选父命令经帧级鉴权的请求与响应调用，旧消息分发无法接入本仓。"
   },
   {
     "name": "A4 block / canvasHit",
@@ -134,10 +168,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      311,
-      329
+      317,
+      336
     ],
-    "change": "无"
+    "change": "协议适配",
+    "reason": "边界命中在预览、Space 平移和定位恢复期间放行，主命中算法沿用原文。",
+    "kind": "behavior"
   },
   {
     "name": "A4 可见边界事件拦截",
@@ -148,52 +184,92 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      330,
-      332
+      337,
+      339
     ],
-    "change": "协议适配、安全加固"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A4 多指触控",
     "source": [
       "assets/preview-review-bridge.js",
-      803,
+      804,
       807
     ],
     "target": [
       "packages/server/bridge.js",
-      494,
-      498
+      531,
+      534
     ],
-    "change": "安全加固"
+    "change": "安全加固",
+    "reason": "原版同一声明还含宿主已接管的草稿 dismissClick，独立对照四个多指监听器。",
+    "kind": "behavior"
   },
   {
-    "name": "A4 事件隔离与落钉",
+    "name": "A4 事件订阅与隔离",
     "source": [
       "assets/preview-review-bridge.js",
       822,
-      849
+      828
     ],
     "target": [
       "packages/server/bridge.js",
-      499,
-      522
+      551,
+      557
     ],
-    "change": "协议适配、删除业务、安全加固"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
+  },
+  {
+    "name": "A4 合成点击抑制与悬停",
+    "source": [
+      "assets/preview-review-bridge.js",
+      830,
+      835
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      558,
+      563
+    ],
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
+  },
+  {
+    "name": "A4 标注与样式点选分发",
+    "source": [
+      "assets/preview-review-bridge.js",
+      836,
+      846
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      564,
+      568
+    ],
+    "change": "协议适配、删除业务、安全加固",
+    "kind": "adapter",
+    "reason": "草稿和已展开详情由宿主拥有，页面桥投递锚点并通过 pickedElement 归并图标点选。"
   },
   {
     "name": "A5 键盘转发",
     "source": [
       "assets/preview-review-bridge.js",
-      850,
-      886
+      851,
+      885
     ],
     "target": [
       "packages/server/bridge.js",
-      523,
-      558
+      585,
+      619
     ],
-    "change": "协议适配、删除业务、安全加固"
+    "change": "协议适配、删除业务、安全加固",
+    "reason": "去除 R 和页内弹层的详情关闭分支，保留输入控件原生处理，重做由单独监听器负责。",
+    "kind": "behavior"
   },
   {
     "name": "A5 缩放快捷键开关",
@@ -204,10 +280,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      794,
-      798
+      866,
+      870
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A6 nestedMetrics",
@@ -221,7 +299,9 @@
       46,
       51
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A6 nestedPost",
@@ -232,10 +312,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      767,
-      772
+      839,
+      844
     ],
-    "change": "协议适配、安全加固"
+    "change": "协议适配、安全加固",
+    "kind": "adapter",
+    "reason": "每个同源子帧有独立帧 ID 和口令，请求必须用本仓帧协议编码。"
   },
   {
     "name": "A6 nestedPoint",
@@ -246,10 +328,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      787,
-      792
+      859,
+      864
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A6 nestedNotes",
@@ -260,10 +344,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      800,
-      804
+      872,
+      876
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "子帧标注分流使用本仓选框选择器，并将 x-anchor 的帧路径传入子帧。"
   },
   {
     "name": "A6 syncNested",
@@ -274,10 +360,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      806,
-      812
+      878,
+      884
     ],
-    "change": "协议适配、删除业务、安全加固"
+    "change": "协议适配、删除业务、安全加固",
+    "kind": "adapter",
+    "reason": "子帧同步必须使用已鉴权的工具、几何和锚点命令，旧业务样式消息没有本仓接收端。"
   },
   {
     "name": "A6 scanNested",
@@ -288,10 +376,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      843,
-      866
+      915,
+      938
     ],
-    "change": "协议适配、删除业务、安全加固"
+    "change": "协议适配、删除业务、安全加固",
+    "kind": "adapter",
+    "reason": "子帧扫描要跟踪文档切换并为同源子帧绑定独立口令。"
   },
   {
     "name": "A6 startNested",
@@ -302,10 +392,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      868,
-      872
+      940,
+      944
     ],
-    "change": "安全加固"
+    "change": "安全加固",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A6 子帧信号分发",
@@ -316,10 +408,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      893,
-      948
+      965,
+      1020
     ],
-    "change": "词汇、协议适配、删除业务、安全加固"
+    "change": "词汇、协议适配、删除业务、安全加固",
+    "kind": "adapter",
+    "reason": "子帧消息需要验证来源、帧 ID 与口令，并路由本仓请求的响应。"
   },
   {
     "name": "A7 reconcileStyles",
@@ -330,10 +424,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      731,
-      751
+      803,
+      823
     ],
-    "change": "协议适配、删除业务、安全加固"
+    "change": "协议适配、删除业务、安全加固",
+    "kind": "adapter",
+    "reason": "原版使用旧样式条目和共享来源，本仓通过 CSSOM 快照与 applyStyles 校验重放。"
   },
   {
     "name": "A7 scheduleStyles",
@@ -344,38 +440,44 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      752,
-      756
+      824,
+      828
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "A8 setCanvasTool",
     "source": [
       "assets/preview-review-bridge.js",
       654,
-      672
+      660
     ],
     "target": [
       "packages/server/bridge.js",
-      339,
-      352
+      361,
+      367
     ],
-    "change": "词汇、协议适配、删除业务"
+    "change": "词汇",
+    "reason": "旧页内草稿由宿主关闭，子帧工具通过本仓请求同步。",
+    "kind": "behavior"
   },
   {
     "name": "A8 模态叠层容器",
     "source": [
       "assets/preview-review-bridge.js",
-      666,
-      671
+      664,
+      672
     ],
     "target": [
       "packages/server/bridge.js",
-      179,
-      186
+      370,
+      378
     ],
-    "change": "协议适配"
+    "change": "词汇",
+    "reason": "切换工具时保留原版弹窗分支，DOM 和 close 事件的补充提升仍独立。",
+    "kind": "behavior"
   },
   {
     "name": "B1 selector / locator / resolve / point / scrollState",
@@ -389,7 +491,9 @@
       189,
       234
     ],
-    "change": "无"
+    "change": "无",
+    "kind": "behavior",
+    "reason": ""
   },
   {
     "name": "B1 弹窗打开路径 / context",
@@ -401,23 +505,59 @@
     "target": [
       "packages/server/bridge.js",
       236,
-      258
+      257
     ],
-    "change": "安全加固"
+    "change": "安全加固",
+    "reason": "原版 unsafe 与路径记录保留，延迟回调在切换工具或更新点击后取消。",
+    "kind": "behavior"
   },
   {
-    "name": "B2 focus",
+    "name": "B2 已保存弹窗打开路径重放",
     "source": [
       "assets/preview-review-bridge.js",
-      989,
-      1029
+      1003,
+      1012
     ],
     "target": [
       "packages/server/bridge.js",
-      259,
-      310
+      272,
+      281
     ],
-    "change": "协议适配、删除业务、安全加固"
+    "change": "删除业务",
+    "kind": "behavior",
+    "reason": "去除旧定制恢复适配器，原版通用分支成为独立 if。"
+  },
+  {
+    "name": "B2 目标查找、滚动与遮挡定位",
+    "source": [
+      "assets/preview-review-bridge.js",
+      1013,
+      1025
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      282,
+      294
+    ],
+    "change": "协议适配、删除业务、安全加固",
+    "kind": "behavior",
+    "reason": "使用保存的 DOM 定位器，页面桥没有原版的内存标注表。"
+  },
+  {
+    "name": "B2 子帧定位与导航同步",
+    "source": [
+      "assets/preview-review-bridge.js",
+      994,
+      1000
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      299,
+      315
+    ],
+    "change": "协议适配、删除业务、安全加固",
+    "kind": "adapter",
+    "reason": "嵌套定位通过鉴权命令返回响应，并在子帧导航后等待新绑定。"
   },
   {
     "name": "B3 页面锚点位置报告",
@@ -428,10 +568,12 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      956,
-      987
+      1028,
+      1059
     ],
-    "change": "协议适配、删除业务"
+    "change": "协议适配、删除业务",
+    "kind": "adapter",
+    "reason": "本仓宿主绘制水滴钉，页面桥只返回 x-anchor 解析坐标以及遮挡状态。"
   },
   {
     "name": "宿主 帧口令收信与分发",
@@ -445,7 +587,9 @@
       96,
       136
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓接收带帧口令的 miyoo-bridge/1 消息，旧频道处理器无法验证这些信封。"
   },
   {
     "name": "宿主 活动工具与几何同步",
@@ -459,7 +603,9 @@
       205,
       235
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "宿主通过本仓几何请求同步活动画板，原版通过旧频道向单一评审帧发送。"
   },
   {
     "name": "宿主 画板交互门控",
@@ -473,7 +619,9 @@
       64,
       66
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓 React Flow 节点通过桥就绪态及当前工具控制 iframe 指针事件。"
   },
   {
     "name": "宿主 DeviceFrame 透传工具",
@@ -487,7 +635,9 @@
       53,
       54
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓 iframe 由 LiveFrame 负责绑定，DeviceFrame 只透传模式与交互状态。"
   },
   {
     "name": "宿主 样式选择订阅",
@@ -501,7 +651,9 @@
       82,
       92
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓从帧控制器订阅 inspect-select 并按文档口令清除过期选区。"
   },
   {
     "name": "宿主 选父命令",
@@ -515,7 +667,9 @@
       224,
       224
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓样式草稿通过帧控制器的命令请求选父，原版页面消息不能由此宿主调用。"
   },
   {
     "name": "宿主 onShortcut",
@@ -529,7 +683,9 @@
       145,
       153
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓工具切换、样式撤销重做与面板由 Workspace 状态管理。"
   },
   {
     "name": "宿主 缩放快捷键分发",
@@ -543,7 +699,9 @@
       183,
       190
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓把 iframe 快捷键订阅接到 React Flow 相机已有的缩放命令。"
   },
   {
     "name": "宿主 x-anchor 捕获",
@@ -557,7 +715,9 @@
       166,
       200
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓宿主创建草稿并保存真实坐标和可选 x-anchor，原版草稿运行在页面内桥。"
   },
   {
     "name": "宿主 列表定位",
@@ -571,7 +731,9 @@
       120,
       164
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓行点击经帧控制器定位，等待路由变化后的新绑定并回退旧坐标。"
   },
   {
     "name": "宿主 锚点投影与钉子状态过滤",
@@ -585,7 +747,9 @@
       13,
       107
     ],
-    "change": "协议适配"
+    "change": "协议适配",
+    "kind": "adapter",
+    "reason": "本仓按画板和相机投影 x-anchor，同时支持无锚点的旧记录。"
   },
   {
     "name": "宿主 标记已处理按钮",
@@ -599,7 +763,9 @@
       393,
       399
     ],
-    "change": "协议适配、删除业务"
+    "change": "协议适配、删除业务",
+    "kind": "adapter",
+    "reason": "本仓通过标注 JSON 的局部更新与版本校验写入 resolved。"
   },
   {
     "name": "宿主 侧栏未处理列表",
@@ -613,6 +779,8 @@
       500,
       517
     ],
-    "change": "协议适配、删除业务"
+    "change": "协议适配、删除业务",
+    "kind": "adapter",
+    "reason": "本仓从共享数据源过滤已处理记录，仍显示可定位的旧标注与孤立记录。"
   }
 ]

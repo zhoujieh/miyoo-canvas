@@ -41,7 +41,7 @@
 
 
   let canvas = false, canvasInteractive = false, canvasTool = 'preview', canvasZoomShortcuts = false, editTarget, editHit, canvasHover;
-  let restoring = 0, locatingElement = false;
+  let restoring = 0, locatingElement = false, mode = false, disclosureAction = 0;
   let canvasMetrics={x:0,y:0,sx:1,sy:1,dpr:window.devicePixelRatio||1};
   function nestedMetrics(record) {
     const rect=record.frame.getBoundingClientRect(), sx=rect.width/record.frame.offsetWidth, sy=rect.height/record.frame.offsetHeight;
@@ -235,15 +235,14 @@
   // Only UI disclosure actions that actually reveal an overlay are eligible for replay.
   const overlaySelector='[role="dialog"],[aria-modal="true"],dialog[open],[popover]:popover-open,[class*="modal"],[class*="Modal"],[class*="drawer"],[class*="Drawer"],[class*="popup"],[class*="Popup"],[class*="sheet"],[class*="Sheet"]';
   const overlays=()=>[...document.querySelectorAll(overlaySelector)].filter(visible);
-  let trail=[], lastRoute=cleanURL(), disclosureAction=0;
-  const unsafe = el => el.closest('form,a,button[form],[contenteditable]') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
+  let trail=[], lastRoute=cleanURL();
+  const unsafe = el => el.closest('form') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
   document.addEventListener('click', e=>{
-    if(canvasTool !== 'preview' || restoring || e.composedPath().includes(host) || !e.isTrusted) return;
+    if(mode || restoring || e.composedPath().includes(host) || !e.isTrusted) return;
     const el=e.target.closest('button,a,[role="button"],[role="tab"],[aria-controls],[tabindex]') || e.target;
-    if (!el || unsafe(el)) return;
-    const before=new Set(overlays()), route=cleanURL(), target=locator(el), action=++disclosureAction;
-    setTimeout(()=>{
-      if (action !== disclosureAction) return;
+    if (unsafe(el)) return;
+    const before=new Set(overlays()), route=cleanURL(), target=locator(el);
+    scheduleDisclosure(()=>{
       if (route!==cleanURL()) {trail=[];lastRoute=cleanURL();return;}
       const opened=overlays().filter(x=>!before.has(x));
       if(opened.length && !trail.some(a=>a.target.css===target.css)) trail.push({target,overlay:locator(opened[opened.length-1])});
@@ -256,34 +255,23 @@
     const open=overlays();
     return {route:cleanURL(),title:document.title,target:locator(el),x:(x-r.left)/r.width,y:(y-r.top)/r.height,scroll:scrollState(el),trail:open.length?trail:[],overlay:open.length?locator(open[open.length-1]):null};
   }
+
+  function scheduleDisclosure(callback, delay) {
+    const action = ++disclosureAction;
+    setTimeout(() => {
+      if (action === disclosureAction) callback();
+    }, delay);
+  }
+
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   async function focus(note,request) {
     restoring=request;
     try {
       if(cleanURL()!==note.anchor.route) return navigateAnchor(note.anchor.route);
-      if (note.anchor.frames?.length) {
-        const frame = find(note.anchor.frames[0].selector), record=nestedFrames.get(frame);
-        if (!record || !visible(frame)) throw Error('请先打开对应的组件页面');
-        frame.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
-        const child = { ...note, anchor: { ...note.anchor, route: note.anchor.frames[0].route,
-          frames: note.anchor.frames.slice(1) } };
-        const result = await nestedRequest(record,'focusAnchor',{note:child,request});
-        if (!result?.navigating) return result;
-        for (let i=0;i<20;i++) {
-          await wait(100);
-          if (restoring !== request) return;
-          if (record.synced && (await nestedRequest(record,'getState')).route === child.anchor.route) {
-            return await nestedRequest(record,'focusAnchor',{note:child,request});
-          }
-        }
-        throw Error('请先打开对应的组件页面');
-      }
+      if (note.anchor.frames?.length) return await focusNested(note,request);
       if(note.anchor.overlay && !visible(resolve(note.anchor.overlay))) {
         for(const action of note.anchor.trail||[]){
           if(restoring!==request)return;
-          if (!trail.some(observed => JSON.stringify(observed) === JSON.stringify(action))) {
-            throw Error('请先打开对应弹窗');
-          }
           let opener;
           for(let i=0;i<30;i++){opener=resolve(action.target);if(visible(opener))break;await wait(100);}
           if(!visible(opener)||unsafe(opener))throw Error('无法恢复弹窗入口，请先打开对应弹窗');
@@ -308,8 +296,27 @@
     } catch(error) {if(restoring===request) throw error;}
     finally {if(restoring===request)restoring=0;}
   }
+  async function focusNested(note,request) {
+    const frame = find(note.anchor.frames[0].selector), record=nestedFrames.get(frame);
+    if (!record || !visible(frame)) throw Error('请先打开对应的组件页面');
+    frame.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    const child = { ...note, anchor: { ...note.anchor, route: note.anchor.frames[0].route,
+      frames: note.anchor.frames.slice(1) } };
+    const result = await nestedRequest(record,'focusAnchor',{note:child,request});
+    if (!result?.navigating) return result;
+    for (let i=0;i<20;i++) {
+      await wait(100);
+      if (restoring !== request) return;
+      if (record.synced && (await nestedRequest(record,'getState')).route === child.anchor.route) {
+        return await nestedRequest(record,'focusAnchor',{note:child,request});
+      }
+    }
+    throw Error('请先打开对应的组件页面');
+  }
+
   const block = event => { if(event.cancelable)event.preventDefault();event.stopImmediatePropagation(); };
   function canvasHit(event){
+    if (canvasTool === 'preview' || space || restoring) return true;
     if(!canvasInteractive || !canvasMetrics.clip)return false;
     const points=event.touches?.length?[...event.touches]:event.changedTouches?.length?[...event.changedTouches]:[event];
     return points.every(point=>{
@@ -328,8 +335,23 @@
     });
   }
   for(const type of ['pointerdown','pointerup','pointermove','mousedown','mouseup','click','dblclick','auxclick','contextmenu','touchstart','touchmove','touchend','wheel']){
-    window.addEventListener(type,event=>{if(!canvas || canvasTool === 'preview' || space || (restoring && !event.isTrusted) || event.composedPath().includes(host))return;if(!canvasHit(event)){setCanvasHover(null);block(event);}}, {capture:true,passive:false});
+    window.addEventListener(type,event=>{if(!canvas || event.composedPath().includes(host))return;if(!canvasHit(event)){setCanvasHover(null);block(event);}}, {capture:true,passive:false});
   }
+
+  function reportContextMenu(event) {
+    if (!binding || event.defaultPrevented) return;
+    event.preventDefault();
+    signal('contextmenu', { x: event.clientX, y: event.clientY });
+  }
+
+  // 点选态先报告画板菜单，再由页面输入隔离器阻止事件。
+  window.addEventListener('contextmenu', event => {
+    if (canvasTool !== 'preview') reportContextMenu(event);
+  }, true);
+  window.addEventListener('contextmenu', event => {
+    if (canvasTool === 'preview') reportContextMenu(event);
+  });
+
   function setCanvasHover(element) {
     if (canvasHover === element) return;
     canvasHover?.removeAttribute('data-miyoo-canvas-hover');
@@ -338,18 +360,32 @@
   }
   function setCanvasTool(tool) {
     if (canvasTool === tool) return;
-    disclosureAction += 1;
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = null;
     editHit = null;
-    locatingElement = false;
     renderMeasurement();
     setCanvasHover(null);
     canvasTool = tool;
     for (const record of nestedFrames.values()) nestedPost(record,'setCanvasTool',{tool});
+    mode = tool === 'comment';
     document.documentElement.dataset.miyooCanvasTool = tool;
+    if (mode) {
+      const modal = document.querySelector('dialog:modal');
+      if (modal) modal.append(host);
+    } else if (host.parentElement !== document.body) {
+      document.body.append(host);
+    }
+  }
+
+  function changeCanvasTool(tool) {
+    if (canvasTool === tool) return;
+    disclosureAction += 1;
+    locatingElement = false;
+    suppressTouchClick = false;
+    setCanvasTool(tool);
     renderOverlay();
   }
+
   function pickedElement(event) {
     const element = event.composedPath().find(node => node instanceof Element);
     // Icons and inline spans inside a control are selected as their control.
@@ -363,8 +399,8 @@
     for (const record of nestedFrames.values()) nestedPost(record,'clearSelection');
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = el;
-    locatingElement = locating;
     editTarget.setAttribute('data-miyoo-canvas-selected','');
+    locatingElement = locating;
     mountSurface();
     renderOverlay();
     const element = describe(el, selector);
@@ -495,38 +531,63 @@
   window.addEventListener('touchstart',event=>{clearTimeout(touchReset);if(event.touches.length===1 && !multiTouch)suppressTouchClick=false;if(event.touches.length>=2)multiTouch=true;},true);
   for(const type of ['touchend','touchcancel'])window.addEventListener(type,event=>{if(!event.touches.length)touchReset=setTimeout(()=>{multiTouch=false;},0);},true);
   window.addEventListener('pointerup',event=>{if(canvas && canvasTool!=='preview' && multiTouch && event.pointerType==='touch'){suppressTouchClick=true;block(event);}},true);
-  window.addEventListener('click',event=>{if(canvas && canvasTool!=='preview' && suppressTouchClick){suppressTouchClick=false;block(event);}},true);
+  window.addEventListener('click',event=>{if(canvas && suppressTouchClick){suppressTouchClick=false;block(event);}},true);
+  window.addEventListener('pointerdown', event => {
+    if(event.pointerType==='touch')return;
+    suppressTouchClick=false;
+  }, true);
+
+  function edit(el,x,y) {
+    signal('annotation-add', { anchor: context(el,x,y), point: { x,y,width:innerWidth,height:innerHeight } });
+  }
+
+  window.addEventListener('pointermove', event => {
+    if (!canvas || canvasTool === 'preview' || space || restoring || event.composedPath().includes(host)) return;
+    const el = canvasTool === 'comment' ? pickedElement(event) : event.composedPath().find(node => node instanceof Element);
+    if (canvasHover === el) return;
+    signal('inspect-hover', { element: el ? describe(el, undefined, false) : null });
+  }, true);
+
   for (const type of ['pointerdown','pointerup','mousedown','mouseup',
-    'pointermove','click','dblclick','auxclick','dragstart','touchstart','touchmove','touchend','touchcancel','wheel']) {
+    'pointermove','click','dblclick','auxclick','contextmenu','dragstart']) {
     window.addEventListener(type, event => {
-      if (!canvas || space || canvasTool === 'preview' || (restoring && !event.isTrusted) || event.composedPath().includes(host)) return;
+      if (!canvas || canvasTool === 'preview' || restoring || event.composedPath().includes(host)) return;
       const picking = type === 'click' || (type === 'pointerup' && event.pointerType === 'touch');
       if (type !== 'pointermove' && !picking) { block(event); return; }
       if (type === 'click' && event.pointerType === 'touch') { block(event); return; }
       if(type==='pointerup' && event.pointerType==='touch'){suppressTouchClick=true;setTimeout(()=>{suppressTouchClick=false;},700);}
-      const el = pickedElement(event);
+      const el = canvasTool === 'comment' ? pickedElement(event) : event.composedPath().find(node => node instanceof Element);
       block(event);
       if (type === 'pointermove') {
-        if (canvasHover === el) return;
         setCanvasHover(el);
-        signal('inspect-hover', { element: el ? describe(el, undefined, false) : null });
       } else if (el && canvasTool === 'comment') {
         setCanvasHover(null);
-        const { clientX: x, clientY: y } = event;
-        signal('annotation-add', { anchor: context(el,x,y), point: { x,y,width:innerWidth,height:innerHeight } });
-      } else if (el) selectForHit(el);
+        edit(el,event.clientX,event.clientY);
+      } else if (el) selectForHit(pickedElement(event));
     },{capture:true,passive:false});
+  }
+
+  for (const type of ['touchstart','touchmove','touchend','touchcancel','wheel']) {
+    window.addEventListener(type, event => {
+      if (canvas && canvasTool !== 'preview' && !space) block(event);
+    }, {capture:true,passive:false});
   }
   window.addEventListener('pointerout', event => {
     if (!event.relatedTarget) setCanvasHover(null);
   },true);
-  window.addEventListener('keydown',event=>{
-    if(!canvas||!canvasInteractive||event.isComposing||event.defaultPrevented)return;
+
+  window.addEventListener('keydown', event => {
+    if (!canvasInteractive || event.code === 'Space') return;
+    forwardCanvasKey(event,signal);
+  }, true);
+
+  function forwardCanvasKey(event,send) {
+    if(!canvas||!channel||event.isComposing||event.defaultPrevented)return;
     if (event.isTrusted && !event.repeat && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
         event.key === '.' && !document.querySelector('dialog[open]')) {
       // The iframe can keep keyboard focus after the pointer moves back to the canvas.
       if (document.documentElement.matches(':hover')) block(event);
-      signal('shortcut',{key:'toggle-panels'});
+      send('shortcut',{key:'toggle-panels'});
       return;
     }
     if(event.composedPath().includes(host)) {
@@ -535,27 +596,38 @@
     const picking=canvasTool!=='preview', key=event.key.toLowerCase();
     const input=event.composedPath().some(node=>node.isContentEditable||
       node.matches?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]'));
-    if (canvasZoomShortcuts && !input && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (input && key !== 'escape') return;
+    if (canvasZoomShortcuts && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
       const zoom = key === '0' ? 'zoom-fit' : key === '-' || key === '−' ? 'zoom-out'
         : key === '+' || key === '=' ? 'zoom-in' : '';
       if (zoom) {
         block(event);
-        signal('shortcut',{key:zoom});
+        send('shortcut',{key:zoom});
         return;
       }
     }
-    if (canvasTool === 'edit' && !input && event.isTrusted && key === 'z' && !event.repeat && !event.altKey
+    if (canvasTool === 'edit' && event.isTrusted && key === 'z' && !event.repeat && !event.altKey && !event.shiftKey
       && event.ctrlKey !== event.metaKey) {
       block(event);
-      signal('shortcut',{key:'undo-style',redo:event.shiftKey});
+      send('shortcut',{key:'undo-style'});
       return;
     }
     if (event.isTrusted && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
       ((picking && key==='escape') || (!input && (key==='v'||key==='c'||(picking&&key==='z'))))) {
       block(event);
-      signal('shortcut',{key});
-    } else if (picking && !input && key!=='tab' && event.code !== 'Space' && !event.metaKey && !event.ctrlKey) block(event);
-  },true);
+      send('shortcut',{key});
+    } else if (picking && key!=='tab' && !event.metaKey && !event.ctrlKey) block(event);
+  }
+
+  window.addEventListener('keydown', event => {
+    if (!canvas || !canvasInteractive || canvasTool !== 'edit' || event.defaultPrevented ||
+        !event.isTrusted || event.isComposing || event.repeat || event.altKey || !event.shiftKey ||
+        event.ctrlKey === event.metaKey || event.key.toLowerCase() !== 'z' ||
+        event.composedPath().some(node=>node.isContentEditable||
+          node.matches?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]'))) return;
+    block(event);
+    signal('shortcut',{key:'undo-style',redo:true});
+  }, true);
   // 展开简写属性，保留混用长写与 !important 的内联声明。
   const shorthandParts = {
     padding: ['top', 'right', 'bottom', 'left'].map(side => 'padding-' + side),
@@ -866,7 +938,7 @@
   }
 
   function startNested() {
-    if (nestedObserver || sandboxed) return;
+    if (nestedObserver) return;
     nestedObserver = new MutationObserver(scanNested);
     nestedObserver.observe(document.documentElement,{childList:true,subtree:true});scanNested();
   }
@@ -1001,11 +1073,11 @@
 
   const commands = {
     setInspectMode({ active }) {
-      setCanvasTool(active ? 'edit' : 'preview');
+      changeCanvasTool(active ? 'edit' : 'preview');
     },
     setCanvasTool({ tool }) {
       if (!['preview','edit','comment'].includes(tool)) throw new Error('画布工具无效');
-      setCanvasTool(tool);
+      changeCanvasTool(tool);
     },
     'canvas-zoom-shortcuts'({ active }) {
       setCanvasZoomShortcuts(active === true);
@@ -1096,16 +1168,11 @@
     if (binding) send({ type, ...binding, ...detail });
   }
   window.addEventListener('pagehide', () => {
-    setCanvasTool('preview');
+    changeCanvasTool('preview');
     resetAllStyles();
     signal('pagehide');
     binding = undefined;
     canvas = false;
-  });
-  window.addEventListener('contextmenu', event => {
-    if (!binding || event.defaultPrevented) return;
-    event.preventDefault();
-    signal('contextmenu', { x: event.clientX, y: event.clientY });
   });
   let space = false;
   function releaseSpace() {
@@ -1135,7 +1202,7 @@
       binding = { frameId: data.frameId, token: data.token };
       canvas = true;
       mountSurface();
-      startNested();
+      if (!sandboxed) startNested();
       pageObserver ??= new MutationObserver(updatePage);
       pageObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});
       const state = snapshot();

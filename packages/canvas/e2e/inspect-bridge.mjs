@@ -279,13 +279,23 @@ try {
       document.querySelector('#modal-scroll').scrollTop === 16), '列表定位自动打开弹窗并恢复容器滚动');
     await b.wait(pin(inside.id));
     await b.click('button[aria-label="关闭标注"]');
+    const previousFrame = await latest('state');
+    await post('navigate', { action: 'reload' });
+    await waitFor(async () => (await latest('state'))?.token !== previousFrame.token, '弹窗标注页重新加载');
+    await mode('comment');
+    assert.equal(await dom(() => document.querySelector('#modal').open), false);
+    await b.click(row(inside.id));
+    await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
+      document.querySelector('#modal-scroll').scrollTop === 16), '重载后列表恢复弹窗和滚动位置');
+    await b.wait(pin(inside.id));
+    await b.click('button[aria-label="关闭标注"]');
     await dom(() => document.querySelector('#modal').close());
     const nested = await note('#child', '同源子页内标注', true);
     assert.equal(nested['x-anchor'].target.css, '#child');
     assert.deepEqual(nested['x-anchor'].frames, [{ selector: '#component', route: '/component' }]);
     await b.wait(pin(nested.id));
     assert.deepEqual((await annotations()).find(item => item.id === old.id), old);
-    console.log('实测 x-anchor 写盘、容器滚动跟随与恢复、遮挡隐藏、列表自动打开弹窗、同源子页标注、旧标注仍按坐标通过');
+    console.log('实测 x-anchor 写盘、容器滚动跟随与恢复、遮挡隐藏、重载前后列表自动打开弹窗、同源子页标注、旧标注仍按坐标通过');
     console.log('实测 四张截图 ' + shots);
   });
 } finally {
