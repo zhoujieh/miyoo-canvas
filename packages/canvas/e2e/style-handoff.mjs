@@ -10,6 +10,7 @@ import { waitFor, withBrowser } from './cdp.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4c1');
 const shots = path.join(artifacts, 'shots');
+const visualShots = path.join(tmpdir(), 'miyoo-p4d', 'shots');
 const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
 const channel = 'miyoo-bridge/1';
 const plane = '.canvas-plane';
@@ -58,7 +59,7 @@ const upstream = http.createServer((request, response) => {
   response.end(html(sandbox));
 });
 
-await mkdir(shots, { recursive: true });
+await Promise.all([mkdir(shots, { recursive: true }), mkdir(visualShots, { recursive: true })]);
 const temporary = await mkdtemp(path.join(artifacts, 'e2e-'));
 const project = path.join(temporary, 'project');
 const profile = path.join(temporary, 'profile');
@@ -116,11 +117,25 @@ try {
     const latest = (id, type) => b.evaluate((id, type) =>
       window.miyooTestReplies.findLast(reply => reply.id === id && reply.data.type === type), id, type);
     const segment = value => 'button[role="radio"][data-value="' + value + '"]';
-    const assertTab = name => b.wait(segment(name) + '[aria-checked="true"]');
-    const tab = async name => {
-      await b.click(segment(name));
-      await assertTab(name);
+    const panelTitle = ".workspace-inspector .inspector-title-label";
+    const preview = async () => {
+      await b.focus(plane);
+      await b.key("z");
+      await b.wait(plane + '[data-mode="preview"]');
+      await visibleText(panelTitle, "修改单");
     };
+    const assertPressed = label => b.evaluate(selector => {
+      const button = document.querySelector(selector);
+      const style = getComputedStyle(button);
+      const probe = document.createElement("span");
+      probe.style.cssText = "color:var(--color-background-surface);background:var(--color-text-primary)";
+      button.append(probe);
+      const expected = getComputedStyle(probe);
+      const result = button.getAttribute("aria-pressed") === "true" &&
+        style.color === expected.color && style.backgroundColor === expected.backgroundColor;
+      probe.remove();
+      return result;
+    }, button(label));
     async function clickNamed(name, scope) {
       const point = await waitFor(() => b.evaluate((name, scope) => {
         const parent = scope ? document.querySelector(scope) : document;
@@ -240,31 +255,38 @@ try {
     }
 
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
     await b.call('Page.navigate', { url: app.origin });
     await ready('checkout');
     await b.click(focus);
+    await visibleText(panelTitle, "修改单");
+    await b.wait(".inspector-title [role=combobox]");
+    await visibleText(".inspector-footer", "查看与导出");
+    await b.wait(".canvas-controls .astryx-divider[data-orientation=vertical]");
+    await b.shot(path.join(visualShots, "01-preview-handoff.png"));
     await b.focus(plane);
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
-    await assertTab('board');
+    await visibleText(panelTitle, '画板属性');
     const titleInput = '.inspector-fields input[aria-label="标题"], .inspector-fields input';
     await b.fill(titleInput, '订单配送');
     await b.key('Enter');
-    await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '订单配送', '默认画板分栏写盘');
+    await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '订单配送', '画板属性面板写盘');
     await b.wait(button('撤销属性修改') + ':not([aria-disabled="true"]):not(:disabled)');
     await b.focus(plane);
     await b.key('z', 4);
-    await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '确认订单', '默认画板分栏撤销');
-    console.log('实测 默认画板分栏的 P3 属性写盘与撤销通过');
+    await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '确认订单', '画板属性面板撤销');
+    console.log('实测 画板属性面板的 P3 属性写盘与撤销通过');
 
-    await tab('element');
-    await clickNamed('点选页面元素');
+    assert.equal(await b.query(button("点选页面元素")), false);
+    assert.equal(await b.query('[aria-label="检查器分栏"]'), false);
     const point = await hoverAt('checkout', '#checkout-link');
     assert.ok(await highlight('checkout', 'hover'));
     await b.clickAt(...point);
-    await visibleText(selected, '#checkout-link');
+    await b.wait(selected);
+    await visibleText(panelTitle, 'a');
     const picked = await latest('checkout', 'inspect-select');
+    assert.equal(picked.data.element.selector, '#checkout-link');
     assert.equal(picked.data.element.styles.fontSize.computed, '16px');
     assert.equal(picked.data.element.styles.color.inline, 'rgb(18, 52, 86)');
     assert.equal((await latest('checkout', 'state')).data.state.route, '/checkout');
@@ -290,7 +312,10 @@ try {
       document.querySelector('[data-testid="element-editor"]').closest('.inspector-content').scrollTop = 0;
     });
     await topOfInspector();
-    await shot('figma-inspector');
+    assert.ok(await assertPressed("编辑元素"));
+    await shot("figma-inspector");
+    await b.shot(path.join(visualShots, "02-edit-style-inspector.png"));
+
 
     await b.click(button('选取文字颜色'));
     const colorPlane = '.canvas-inspector-color-plane';
@@ -385,7 +410,8 @@ try {
     await b.clickAt(...blank);
     await waitFor(async () => !(await highlight('checkout', 'selected')) && !(await b.query(selected)), '画布空白清除高亮与元素状态');
     await b.clickAt(...await hoverAt('checkout', '#checkout-link'));
-    await visibleText(selected, '#checkout-link');
+    await b.wait(selected);
+    await visibleText(panelTitle, 'a');
     await rawMode(true);
     console.log('实测 六组双列检查器、HSV 拖动一次撤销、字号步进、透明度、内边距、CSS 模式、Token 键盘绑定和空白清除通过');
 
@@ -414,9 +440,9 @@ try {
     await computed('checkout', 'font-size', '22px');
     console.log('实测 点选、计算样式、三项实时覆写、非法 CSS 拒绝与样式撤销重做通过');
 
-    await tab('handoff');
+    await preview();
     await visibleText(summary, '3 属性');
-    await waitFor(async () => !(await highlight('checkout', 'selected')), '切离元素分栏清除高亮');
+    await waitFor(async () => !(await highlight('checkout', 'selected')), '回到预览后清除元素高亮');
     const note = '提高可读性 | 保留配送链接';
     await b.fill('input[placeholder="补充修改意图，将写入修改单…"]', note);
     await clickNamed('定位元素');
@@ -428,6 +454,7 @@ try {
       await visibleText(dialog, expected);
     }
     await visibleText(dialog, 'var(--brand-primary)');
+    await b.shot(path.join(visualShots, '04-handoff-dialog.png'));
     await b.click(dialog + ' ' + segment('markdown'));
     const markdown = dialog + ' pre';
     for (const expected of ['/checkout', 'src/checkout\\.jsx:2', '\\#checkout-link', '提高可读性 \\| 保留配送链接', '| 字号 (fontSize) | 16px | 22px |']) {
@@ -450,7 +477,7 @@ try {
     await b.focus(plane);
     await b.key('z');
     await b.wait(plane + '[data-mode="preview"]');
-    await clickNamed('查看样式修改单');
+    await clickNamed('查看与导出');
     await b.wait(dialog);
     await b.click(dialog + ' ' + segment('json'));
     await visibleText(dialog + ' pre', 'var(--brand-primary)');
@@ -472,7 +499,11 @@ try {
     await shot('device-selector-and-handoff');
     await chooseOption('studio-tablet · 720 × 960');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '设备预设写盘');
-    await visibleText('.workspace-inspector', '720 × 960');
+    await visibleText(device, "studio-tablet");
+    await waitFor(() => b.evaluate(selector => {
+      const frame = document.querySelector(selector);
+      return frame.offsetWidth === 720 && frame.offsetHeight === 960;
+    }, iframe("checkout")), "预设画板渲染为 720 × 960");
     await b.click(device);
     await chooseOption('自定义尺寸…');
     await visibleText('dialog[open]', '自定义画板尺寸');
@@ -494,12 +525,28 @@ try {
     await clickNamed('应用尺寸', 'dialog[open]');
     await waitFor(async () => (await savedDevice())?.w === 512 && (await savedDevice())?.h === 768, '自定义设备写盘');
     await visibleText('.workspace-inspector', '512 × 768');
+    await b.focus(plane);
+    await b.key('v');
+    await visibleText(panelTitle, '画板属性');
     await clickNamed('撤销属性修改');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '撤销自定义设备');
-    await visibleText('.workspace-inspector', '720 × 960');
+    await visibleText(device, "studio-tablet");
+    await waitFor(() => b.evaluate(selector => {
+      const frame = document.querySelector(selector);
+      return frame.offsetWidth === 720 && frame.offsetHeight === 960;
+    }, iframe("checkout")), "预设画板渲染为 720 × 960");
     await clickNamed('撤销属性修改');
     await waitFor(async () => (await savedDevice()) === undefined, '撤销设备预设');
     await visibleText('.workspace-inspector', '390 × 700');
+
+    await preview();
+    await clickNamed("编辑元素", summary);
+    await b.wait(plane + '[data-mode="edit"]');
+    await b.wait(selected);
+    assert.ok(await highlight("checkout", "selected"));
+    await preview();
+    await clickNamed("复制修改单", ".inspector-footer");
+    await visibleText(".inspector-footer", "已复制到剪贴板");
 
     const edge = button('打开场景菜单');
     await b.focus(plane);
@@ -528,14 +575,13 @@ try {
     const originalToken = (await latest('checkout', 'state')).data.token;
     assert.equal((await command('checkout', 'navigate', { action: 'reload' })).ok, true);
     await waitFor(async () => (await latest('checkout', 'state'))?.data.token !== originalToken, '页面重新握手');
-    await tab('element');
-    await visibleText('[data-testid="element-editor"]', '页面已刷新');
+    await visibleText('.workspace-inspector', '页面已刷新');
     await computed('checkout', 'font-size', '16px');
     await clickNamed('重新应用草稿');
     await computed('checkout', 'font-size', '22px');
     await computed('checkout', 'padding', '14px 20px');
     await computed('checkout', 'color', 'rgb(176, 36, 67)');
-    await tab('handoff');
+    await preview();
     await clickNamed('清空');
     const alert = 'dialog[open]';
     await visibleText(alert, '清空样式修改单？');
@@ -568,10 +614,11 @@ try {
     await ready('isolation', 'sandboxed');
     await b.click(focus);
     await clickNamed('去选择元素');
-    await assertTab('element');
+    await b.wait(plane + '[data-mode="edit"]');
     const sandboxPoint = await hoverAt('isolation', '#checkout-link');
     await b.clickAt(...sandboxPoint);
-    await visibleText(selected, '#checkout-link');
+    await b.wait(selected);
+    await visibleText(panelTitle, 'a');
     assert.equal((await latest('isolation', 'inspect-select')).origin, 'null');
     await editNumber('字号', '24');
     await computed('isolation', 'font-size', '24px');
@@ -585,16 +632,13 @@ try {
 
     await b.call('Emulation.setDeviceMetricsOverride', { width: 460, height: 800, deviceScaleFactor: 1, mobile: false });
     await waitFor(async () => !(await b.query('.workspace-inspector')), '进入窄屏抽屉布局');
-    await b.focus(plane);
-    await b.key('v');
-    await b.wait(plane + '[data-mode="edit"]');
-    await waitFor(() => b.evaluate(selector => {
-      const element = document.querySelector(selector);
+    await b.click(button("打开检查器"));
+    await waitFor(() => b.evaluate(() => {
+      const element = document.querySelector(".workspace-review-drawer .inspector-footer button");
       const rect = element?.getBoundingClientRect();
       return rect && rect.right < innerWidth &&
-        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button') === element;
-    }, segment('handoff')), '检查器抽屉就位');
-    await tab('handoff');
+        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest("button") === element;
+    }), "检查器抽屉就位");
     await clickNamed('查看与导出');
     await b.wait(dialog);
     await visibleText(dialog, '沙箱结算');

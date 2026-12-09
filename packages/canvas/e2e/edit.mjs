@@ -18,8 +18,8 @@ const hit = scene + ' .board-hit-target';
 const plane = '.canvas-plane';
 const menu = '[role="menu"][aria-label="画板操作"]';
 const liveMenu = '[popover]:popover-open ' + menu + ', ' + menu + '[popover]:popover-open';
-const composer = '.canvas-annotation-overlay form:not(.canvas-reply-composer) textarea';
-const replyComposer = '.canvas-reply-composer textarea';
+const composer = '.canvas-annotation-overlay :is(form:not(.canvas-reply-composer), .annotation-edit-form) textarea';
+const replyComposer = '.canvas-reply-composer:not(.annotation-edit-form) textarea';
 const titleInput = '.inspector-fields input[aria-label="标题"], .inspector-fields input';
 const needle = item => item.scene === 'review-order' && item.id !== 'check-total';
 const rawRead = file => readFile(file, 'utf8');
@@ -108,7 +108,10 @@ try {
     await b.key('c');
     await mode('comment');
     await visibleText('.workspace-inspector', '孤立标注（1）');
-    await b.fill('input[placeholder="我"]', '本机作者');
+    assert.equal(await b.query('.workspace-inspector input[placeholder="我"]'), false);
+    await b.click(action("设置评论作者"));
+    await b.fill('input[placeholder="我"]', "本机作者");
+    await b.key("Escape");
     await b.click(hit);
     await b.wait(composer);
     await b.key('v');
@@ -135,13 +138,20 @@ try {
     const addedRaw = await rawRead(annotations);
     const addedPin = '[data-annotation-pin-id="' + added.id + '"]';
     await b.wait(addedPin);
-    const [pinBefore, boardBefore] = await Promise.all([b.point(addedPin), b.point(scene + ' .device-content')]);
+    const pinTip = () => b.evaluate(selector => {
+      const rect = document.querySelector(selector).getBoundingClientRect();
+      return [rect.left + 6, rect.bottom - 6];
+    }, addedPin);
+    const [pinBefore, boardBefore] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
     assert.ok(Math.hypot(pinBefore[0] - boardBefore[0], pinBefore[1] - boardBefore[1]) < 2);
     await b.focus(plane);
     await b.key('=', meta);
     await waitFor(async () => (await camera())?.includes('scale('), '相机缩放');
-    await delay(70);
-    const [pinAfter, boardAfter] = await Promise.all([b.point(addedPin), b.point(scene + ' .device-content')]);
+    await waitFor(async () => {
+      const [tip, center] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
+      return Math.hypot(tip[0] - center[0], tip[1] - center[1]) < 2;
+    }, '缩放后水滴钉尖角保持对齐');
+    const [pinAfter, boardAfter] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
     assert.ok(Math.hypot(pinAfter[0] - boardAfter[0], pinAfter[1] - boardAfter[1]) < 2);
     await noteAction('编辑');
     await b.fill(composer, 'P3 已编辑');
@@ -248,12 +258,12 @@ try {
     const statusInEditor = label => statusButton(overlay, label);
     const commentRow = id => inspector + ' [data-annotation-id="' + id + '"]';
     const statusForLocalNote = label => statusButton(commentRow(localNote.id), label);
-    await b.wait(statusInEditor('标为已解决'));
+    await b.wait(statusInEditor('标记已处理'));
     await fixShot('annotation-edit');
     const openBytes = await rawRead(annotations);
     const resolvedBytes = openBytes.replace(/("text": "核对外部内容后的编辑"[\s\S]*?"status": )"open"/, '$1"resolved"');
     assert.notEqual(openBytes, resolvedBytes);
-    await b.click(statusInEditor('标为已解决'));
+    await b.click(statusInEditor('标记已处理'));
     await b.wait(statusInEditor('重新打开'));
     assert.equal(await rawRead(annotations), resolvedBytes);
     await b.key('Escape');
@@ -272,9 +282,9 @@ try {
     }, inspector);
     await fixShot('inspector-comments', inspectorClip);
     await b.click(statusForLocalNote('重新打开'));
-    await b.wait(statusForLocalNote('标为已解决'));
+    await b.wait(statusForLocalNote('标记已处理'));
     assert.equal(await rawRead(annotations), openBytes);
-    console.log('⑤ 编辑区标为已解决、检查器重新打开，双向落盘的字节差异仅是该条状态');
+    console.log('⑤ 编辑区标记已处理、检查器重新打开，双向落盘的字节差异仅是该条状态');
 
     await b.click(commentRow(remoteNote.id) + ' button');
     await b.wait(replyComposer);
@@ -352,6 +362,7 @@ try {
     await propertyShortcut(meta | shift);
     await waitFor(async () => (await rawRead(canvas)) === customDeviceBytes, '重做尺寸保留旧设备字段原字节');
     console.log('补充：自定义尺寸撤销与重做保留旧设备字段字节');
+    await b.wait(device + ":not([readonly])");
     const [statusField, themeField] = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')]
       .filter(input => ['ready', 'dark'].includes(input.value)).map(input => input.id));
     await b.fill('#' + CSSescape(statusField), 'archived');
@@ -387,7 +398,9 @@ try {
     await shot('shortcuts');
     await b.key('Escape');
     await waitFor(async () => !(await b.query('dialog[open]')), '快捷键面板关闭');
-    await b.click(action('快捷键一览'));
+    assert.equal(await b.query(action('快捷键一览')), false);
+    await b.focus(plane);
+    await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
     await b.key('Escape');
     await b.focus(plane);
@@ -541,7 +554,9 @@ try {
     assert.equal(await b.query(liveMenu), false);
     await b.click(action('画布缩放'), 'right');
     assert.equal(await b.query(liveMenu), false);
-    await b.click(action('快捷键一览'));
+    assert.equal(await b.query(action('快捷键一览')), false);
+    await b.focus(plane);
+    await b.key('?', shift);
     await b.click('dialog[open]', 'right');
     assert.equal(await b.query(liveMenu), false);
     await b.key('Escape');

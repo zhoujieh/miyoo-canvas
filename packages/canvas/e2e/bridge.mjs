@@ -324,24 +324,26 @@ try {
     await b.click('button[aria-label="关闭标注"]');
     await waitFor(async () => !(await b.query('[aria-label="标注详情"]')), '关闭标注详情');
     await mode('z', 'preview');
-    const pin = '.canvas-annotation-pin button';
+    const pin = '.canvas-screen-pin[data-annotation-pin-id]';
     const pinBefore = await b.point(pin);
     const movedBy = await command('long-board', 'scrollTo', { x: 0, y: saved.scrollY + 100 });
     const moved = await waitState('long-board', state => state.scrollY === movedBy.scrollY, '钉子随滚动');
-    const pinAfter = await b.point(pin);
     const zoom = await b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().height / 584, content('long-board'));
-    assert.ok(Math.abs(pinAfter[1] - pinBefore[1] + (moved.scrollY - saved.scrollY) * zoom) < 2);
+    await waitFor(async () => {
+      const pinAfter = await b.point(pin);
+      return Math.abs(pinAfter[1] - pinBefore[1] + (moved.scrollY - saved.scrollY) * zoom) < 2;
+    }, "滚动过渡后水滴钉跟随真实内容坐标");
     await command('long-board', 'scrollTo', { x: 0, y: moved.scrollY + 700 });
     await waitFor(async () => !(await b.query(pin)), '钉子滚出内容区后隐藏');
     await mode('c', 'comment');
-    await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button[aria-label="' + comment + '"]');
+    await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
     await waitState('long-board', state => state.scrollY === saved.scrollY, '检查器自动滚回');
     await b.wait('[aria-label="标注详情"]');
     await b.wait(pin);
     await reloadCanvas();
     assert.deepEqual((await getJson(annotationFile)).items[0], saved);
     await mode('c', 'comment');
-    await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button[aria-label="' + comment + '"]');
+    await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
     await b.wait('[aria-label="标注详情"]');
     assert.match(await b.text('[aria-label="标注详情"]'), /标注可能已漂移/);
 

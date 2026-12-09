@@ -8,6 +8,7 @@ import { waitFor, withBrowser } from './cdp.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4c2');
 const shots = path.join(artifacts, 'shots');
+const visualShots = path.join(tmpdir(), 'miyoo-p4d', 'shots');
 const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
 // Six locally generated H.264 frames in an MP4 container, with no audio track.
 const video = fileURLToPath(new URL('./fixtures/annotation.mp4', import.meta.url));
@@ -17,7 +18,7 @@ const board = '[data-board="' + scene + '"]';
 const content = board + ' .device-content';
 const hit = board + ' .board-hit-target';
 const overlay = '.canvas-annotation-overlay';
-const replyField = overlay + ' .canvas-reply-composer textarea';
+const replyField = overlay + ' .canvas-reply-composer:not(.annotation-edit-form) textarea';
 const addField = '[aria-label="新建标注"] textarea';
 const dialog = 'dialog[open]';
 const cluster = '.canvas-screen-pin[data-cluster="true"]';
@@ -44,7 +45,7 @@ const sample = {
   ],
 };
 
-await mkdir(shots, { recursive: true });
+await Promise.all([mkdir(shots, { recursive: true }), mkdir(visualShots, { recursive: true })]);
 const temp = await mkdtemp(path.join(artifacts, 'e2e-'));
 const project = path.join(temp, 'project');
 const runtime = path.join(temp, 'home');
@@ -71,7 +72,12 @@ try {
     const getReplies = async () => (await findNote('main-note'))['x-replies'];
     const enabled = selector => selector + ':not(:disabled):not([aria-disabled="true"])';
     const zoom = () => b.evaluate(() => Number(document.querySelector('.canvas-plane').style.getPropertyValue('--miyoo-camera-zoom')));
-    const hover = async selector => b.mouse('mouseMoved', ...await b.point(selector), 'none');
+    const hover = async selector => {
+      await b.wait(selector);
+      await b.evaluate(sel => Promise.all(document.querySelector(sel).getAnimations().map(animation =>
+        animation.finished.catch(() => {}))), selector);
+      await b.mouse('mouseMoved', ...await b.point(selector), 'none');
+    };
     const openMenu = async selector => {
       await b.wait(selector);
       await b.focus(selector);
@@ -88,6 +94,7 @@ try {
       await b.call('DOM.setFileInputFiles', { nodeId, files });
     }
 
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 2, mobile: false });
     await b.call('Page.navigate', { url: app.origin });
     await b.wait(board + ' .board-title');
     await b.click(action('聚焦当前页面'));
@@ -101,12 +108,17 @@ try {
     assert.equal(await b.text(cluster), '2');
     assert.equal(await b.query(pin('near-one')), false);
 
-    await hover(row('main-note'));
+    const mainPin = pin("main-note");
+    const pinWidth = () => b.evaluate(selector => document.querySelector(selector).offsetWidth, mainPin);
+    assert.equal(await pinWidth(), 28);
+    assert.equal(await b.evaluate(selector => document.querySelector(selector).offsetHeight, mainPin), 28);
+    await hover(row("main-note"));
     await b.wait(pin('main-note') + '[data-nudge="true"]');
     await hover(pin('main-note'));
     await b.wait(pin('main-note') + '[data-expanded="true"]');
     await b.wait(row('main-note') + '[data-review-highlighted="true"]');
-    assert.match(await b.text('.canvas-screen-pin-summary'), /#3.*支付方式默认选中/);
+    await waitFor(async () => await pinWidth() > 100, '水滴钉本体宽度展开');
+    assert.match(await b.text(mainPin + ' .canvas-screen-pin-summary'), /#3.*支付方式默认选中/);
     await shot('pin-hover-and-cluster');
     await b.click(cluster);
     await waitFor(async () => await zoom() >= 1, '聚合点放大到至少 100%');
@@ -123,6 +135,17 @@ try {
     await b.wait(addField);
     const draftText = '切走后依然保留的标注草稿';
     await b.fill(addField, draftText);
+    const assertComposerAppearance = async submit => {
+      const appearance = () => b.evaluate((overlay, submit) => {
+        const card = document.querySelector(overlay);
+        const button = card.querySelector(submit);
+        const actions = button.closest(".canvas-comment-actions");
+        return [card.offsetWidth, getComputedStyle(actions).position, getComputedStyle(button).backgroundColor];
+      }, overlay, action(submit));
+      await waitFor(async () => (await appearance())[2] === "rgb(149, 51, 236)", "发送按钮显示紫色");
+      assert.deepEqual(await appearance(), [320, "absolute", "rgb(149, 51, 236)"]);
+    };
+    await assertComposerAppearance("保存标注");
     await b.key('Escape');
     await waitGone(addField);
     await b.wait(parked);
@@ -134,7 +157,7 @@ try {
     await waitFor(async () => (await getNotes()).find(item => item.text === draftText), '恢复草稿后写盘');
     await waitGone(parked);
 
-    await b.click(row('main-note') + ' .annotation-row-trigger');
+    await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(more(first.id));
     assert.equal(await b.evaluate(selector => document.querySelector(selector).closest('#workspace') === null, overlay), true);
     assert.ok(await b.evaluate((selector, viewport) => {
@@ -200,7 +223,7 @@ try {
     }, content);
     await b.shot(screenshot, clip);
     await b.key('c');
-    await b.click(row('main-note') + ' .annotation-row-trigger');
+    await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(replyField);
     await b.evaluate((selector, encoded) => {
       const image = new File([Uint8Array.from(atob(encoded), char => char.charCodeAt(0))], '评审截图.png', { type: 'image/png' });
@@ -223,16 +246,43 @@ try {
     await waitGone(dialog);
     await chooseFiles([screenshot]);
     await waitFor(() => b.evaluate(() => document.querySelectorAll('[aria-label="待发送附件"] .annotation-attachment').length === 3), '同时支持文件选图');
-    await b.click(overlay + ' .annotation-attachment-chip:last-child ' + action('移除附件 评审截图.png'));
+    await b.click(overlay + ' .annotation-image-draft:last-child ' + action('移除附件 评审截图.png'));
     await waitFor(() => b.evaluate(() => document.querySelectorAll('[aria-label="待发送附件"] .annotation-attachment').length === 2), '移除重复图片');
 
     await b.fill(replyField, '换一条标注后仍保留');
     await b.click(pin('near-one'));
     await b.wait(replyField);
     assert.equal(await b.evaluate(selector => document.querySelector(selector).value, replyField), '');
-    await b.click(row('main-note') + ' .annotation-row-trigger');
-    await b.wait(preview('annotation.mp4'));
-    assert.equal(await b.evaluate(selector => document.querySelector(selector).value, replyField), '换一条标注后仍保留');
+    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.wait(preview("annotation.mp4"));
+    assert.equal(await b.evaluate(selector => document.querySelector(selector).value, replyField), "换一条标注后仍保留");
+    await assertComposerAppearance("发送回复");
+    assert.equal(await b.text(".workspace-inspector .inspector-title-label"), "评审标注");
+    assert.equal(await b.query(".workspace-inspector input"), false);
+    const commentTool = action("添加标注") + '[aria-pressed="true"]';
+    await b.wait(commentTool);
+    assert.ok(await b.evaluate(selector => {
+      const button = document.querySelector(selector);
+      const style = getComputedStyle(button);
+      const color = name => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(" + name + ")";
+        button.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      };
+      return style.backgroundColor === color("--color-text-primary") &&
+        style.color === color("--color-background-surface");
+    }, commentTool));
+    await hover(pin("near-two"));
+    await waitFor(() => b.evaluate(selector => {
+      const button = document.querySelector(selector);
+      return button.dataset.expanded === "true" && getComputedStyle(button).backgroundColor === "rgb(255, 255, 255)" &&
+        getComputedStyle(button.querySelector(".canvas-screen-pin-number")).opacity === "0" &&
+        getComputedStyle(button.querySelector(".canvas-screen-pin-summary")).opacity === "1";
+    }, pin("near-two")), "原地展开为白底摘要");
+    await b.shot(path.join(visualShots, "03-comment-pin-and-detail.png"));
     await b.focus(replyField);
     await b.evaluate(selector => document.querySelector(selector).select(), replyField);
     await b.key('Backspace');
@@ -294,7 +344,7 @@ try {
     await b.wait(plane + '[data-mode="comment"]');
     assert.equal(await b.evaluate(() => window.reviewCaptureAttempted), false);
     assert.equal(await b.query(dialog + ', [aria-label*="录音"]'), false);
-    await b.click(row('main-note') + ' .annotation-row-trigger');
+    await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(overlay);
     await b.clickAt(830, 84);
     await waitGone(overlay);
