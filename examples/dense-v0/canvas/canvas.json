@@ -1,0 +1,389 @@
+{
+  "schema": "miyoo/0",
+  "title": "商城结算与履约",
+  "defaults": {
+    "device": {
+      "w": 320,
+      "h": 400
+    }
+  },
+  "groups": [
+    {
+      "id": "flow-1",
+      "title": "下单与履约",
+      "kind": "flow"
+    },
+    {
+      "id": "flow-2",
+      "title": "注册与授权",
+      "kind": "flow"
+    },
+    {
+      "id": "flow-3",
+      "title": "浏览商品",
+      "kind": "flow"
+    },
+    {
+      "id": "flow-4",
+      "title": "商品对比",
+      "kind": "flow"
+    },
+    {
+      "id": "flow-5",
+      "title": "领取与使用优惠券及优惠叠加条件的完整操作说明",
+      "kind": "flow"
+    },
+    {
+      "id": "flow-6",
+      "title": "申请售后",
+      "kind": "flow"
+    },
+    {
+      "id": "state-1",
+      "title": "支付异常",
+      "kind": "state"
+    },
+    {
+      "id": "state-2",
+      "title": "表单校验",
+      "kind": "state"
+    },
+    {
+      "id": "state-3",
+      "title": "库存变更",
+      "kind": "state"
+    },
+    {
+      "id": "state-4",
+      "title": "地址不可用",
+      "kind": "state"
+    },
+    {
+      "id": "state-5",
+      "title": "网络恢复",
+      "kind": "state"
+    },
+    {
+      "id": "state-6",
+      "title": "退款状态",
+      "kind": "state"
+    },
+    {
+      "id": "free-1",
+      "title": "账户管理",
+      "kind": "free"
+    },
+    {
+      "id": "free-2",
+      "title": "消息中心",
+      "kind": "free"
+    },
+    {
+      "id": "free-3",
+      "title": "会员权益",
+      "kind": "free"
+    },
+    {
+      "id": "free-4",
+      "title": "静态对照",
+      "kind": "free"
+    },
+    {
+      "id": "free-5",
+      "title": "旧版归档",
+      "kind": "free"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "board-1",
+      "title": "购物车",
+      "parent": "flow-1",
+      "data": {
+        "note": "确认商品数量"
+      },
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-1.svg"
+      }
+    },
+    {
+      "id": "board-2",
+      "title": "配送方式",
+      "parent": "flow-1",
+      "data": {
+        "note": "按地址选择时段"
+      },
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-2.svg"
+      }
+    },
+    {
+      "id": "board-3",
+      "title": "确认订单",
+      "parent": "flow-1",
+      "data": {
+        "note": "核对应付金额"
+      },
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-3.svg"
+      }
+    },
+    {
+      "id": "board-4",
+      "title": "选择支付",
+      "parent": "flow-1",
+      "data": {
+        "note": "选择可用渠道"
+      },
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-4.svg"
+      }
+    },
+    {
+      "id": "board-5",
+      "title": "订单提交",
+      "parent": "flow-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-5.svg"
+      }
+    },
+    {
+      "id": "board-6",
+      "title": "支付结果",
+      "parent": "flow-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-6.svg"
+      }
+    },
+    {
+      "id": "board-7",
+      "title": "查看订单",
+      "parent": "flow-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-7.svg"
+      }
+    },
+    {
+      "id": "board-8",
+      "title": "取消订单",
+      "parent": "flow-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-8.svg"
+      }
+    },
+    {
+      "id": "board-9",
+      "title": "订单详情",
+      "parent": "flow-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-9.svg"
+      }
+    },
+    {
+      "id": "board-10",
+      "title": "配送进度",
+      "parent": "flow-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-10.svg"
+      }
+    },
+    {
+      "id": "board-11",
+      "title": "支付超时",
+      "parent": "state-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-11.svg"
+      }
+    },
+    {
+      "id": "board-12",
+      "title": "库存变更",
+      "parent": "state-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-12.svg"
+      }
+    },
+    {
+      "id": "board-13",
+      "title": "常用地址",
+      "parent": "free-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-13.svg"
+      }
+    },
+    {
+      "id": "board-14",
+      "title": "电子发票",
+      "parent": "free-1",
+      "status": "ready",
+      "source": {
+        "kind": "image",
+        "src": "assets/board-14.svg"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "link-1",
+      "kind": "navigate",
+      "from": "board-1",
+      "to": "board-2",
+      "label": "去结算"
+    },
+    {
+      "id": "link-2",
+      "kind": "navigate",
+      "from": "board-2",
+      "to": "board-3",
+      "label": "选择配送时段"
+    },
+    {
+      "id": "link-3",
+      "kind": "navigate",
+      "from": "board-3",
+      "to": "board-4",
+      "label": "校验库存后传递订单号与应付金额"
+    },
+    {
+      "id": "link-4",
+      "kind": "navigate",
+      "from": "board-4",
+      "to": "board-5",
+      "label": "确认支付"
+    },
+    {
+      "id": "link-5",
+      "kind": "navigate",
+      "from": "board-6",
+      "to": "board-7",
+      "label": "等待支付结果"
+    },
+    {
+      "id": "link-6",
+      "kind": "navigate",
+      "from": "board-7",
+      "to": "board-8",
+      "label": "查看订单详情"
+    },
+    {
+      "id": "link-7",
+      "kind": "navigate",
+      "from": "board-8",
+      "to": "board-9",
+      "label": "确认取消并返回订单列表"
+    },
+    {
+      "id": "link-8",
+      "kind": "navigate",
+      "from": "board-9",
+      "to": "board-10",
+      "label": "继续查看配送进度"
+    },
+    {
+      "id": "link-9",
+      "kind": "navigate",
+      "from": "board-5",
+      "to": "board-11",
+      "label": "支付超时重试"
+    },
+    {
+      "id": "link-10",
+      "kind": "navigate",
+      "from": "board-11",
+      "to": "board-12",
+      "label": "重新获取库存"
+    },
+    {
+      "id": "link-11",
+      "kind": "navigate",
+      "from": "board-1",
+      "to": "board-6"
+    },
+    {
+      "id": "link-12",
+      "kind": "navigate",
+      "from": "board-2",
+      "to": "board-7"
+    },
+    {
+      "id": "link-13",
+      "kind": "navigate",
+      "from": "board-3",
+      "to": "board-8"
+    },
+    {
+      "id": "link-14",
+      "kind": "navigate",
+      "from": "board-4",
+      "to": "board-9"
+    },
+    {
+      "id": "link-15",
+      "kind": "navigate",
+      "from": "board-5",
+      "to": "board-10"
+    },
+    {
+      "id": "link-16",
+      "kind": "navigate",
+      "from": "board-6",
+      "to": "board-2"
+    },
+    {
+      "id": "link-17",
+      "kind": "navigate",
+      "from": "board-7",
+      "to": "board-3"
+    },
+    {
+      "id": "link-18",
+      "kind": "navigate",
+      "from": "board-8",
+      "to": "board-4"
+    },
+    {
+      "id": "link-19",
+      "kind": "navigate",
+      "from": "board-9",
+      "to": "board-5"
+    },
+    {
+      "id": "link-20",
+      "kind": "navigate",
+      "from": "board-10",
+      "to": "board-13"
+    },
+    {
+      "id": "link-21",
+      "kind": "navigate",
+      "from": "board-13",
+      "to": "board-14"
+    }
+  ]
+}

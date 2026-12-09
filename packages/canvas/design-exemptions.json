@@ -1,0 +1,14 @@
+[
+  {
+    "selector": ".canvas-screen-pin",
+    "checks": ["color", "contrast", "radius", "size", "spacing"],
+    "source": "docs/results/P4e缺口清单.md §二 B3、B4；DESIGN.md Colors、Shapes",
+    "reason": "保留原画板的蓝色水滴钉、聚合钉和序号样式。"
+  },
+  {
+    "selector": "[data-miyoo-canvas-hover], [data-miyoo-overlay]",
+    "checks": ["color", "contrast", "radius", "size", "weight", "spacing"],
+    "source": "packages/canvas/check-verbatim.json A1、A2；docs/results/P4e缺口清单.md §一",
+    "reason": "页面桥中的悬停高亮与测量叠层原样保留。普查默认不进入页面 iframe。"
+  }
+]

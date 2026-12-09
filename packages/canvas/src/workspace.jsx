@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
@@ -23,20 +23,26 @@ import { InspectorPanel } from './inspector-panel';
 import { createSceneModel, overviewId } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
 import { ScenePanelHeader, WorkspaceHeader } from './workspace-header';
-import { ConnectionStatus, StatusBar } from './status-bar';
+import { StatusBar } from './status-bar';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace-tabs';
 import { canvasTabId } from './workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './style-inspector';
 import { ChangeSheetDialog, ChangeSheetPanel } from './style-change-sheet';
 import { useStyleDrafts } from './style-drafts';
+import { Panel, ToolButton } from './ui';
+import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-visibility.mjs';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import '@astryxdesign/theme-neutral/theme.css';
+import './tokens.css';
 import './workspace.css';
 
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
-const sidebarWidths = { defaultSize: 280, maxSize: percent(42, { max: pixel(600) }) };
+const sidebarWidths = {
+  scene: { defaultSize: 240, minSize: 200, maxSize: percent(100, { max: pixel(360) }) },
+  inspector: { defaultSize: 280, minSize: 240, maxSize: percent(100, { max: pixel(400) }) },
+};
 
 function useMediaQuery(query) {
   const [matches, setMatches] = useState(() => matchMedia(query).matches);
@@ -84,8 +90,11 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, childre
     if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
   }}>
     {!pinned && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
-    <div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left" inert={!open}>
-      <LayoutPanel padding={0} resizable={resizable} className="workspace-glass desktop-panel-surface">{children}</LayoutPanel>
+    <div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left" inert={!open}
+      data-compact-scene-panel="">
+      <LayoutPanel padding={0} resizable={resizable} className="desktop-panel-scene-resizable">
+        <Panel className="workspace-scene-surface">{children}</Panel>
+      </LayoutPanel>
       <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
     </div>
   </div>;
@@ -102,7 +111,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const firstBoard = item => item.boards.some(board => board.id === data.layout?.view?.focus)
     ? data.layout.view.focus : item.boards[0]?.id;
   const [selected, setSelected] = useState(() => firstBoard(scene));
-  const [overlays, setOverlays] = useState(true);
+  const [{ navigation: pinnedScenes, overlays }, dispatchVisibility] = useReducer(workspaceVisibility, initialWorkspaceVisibility);
   const [mode, setMode] = useState('preview');
   const [navigation, setNavigation] = useState(false);
   const [temporaryScenes, setTemporaryScenes] = useState(false);
@@ -115,8 +124,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const canvasActive = tabs.active === canvasTabId;
   const drawerLayout = useMediaQuery(matchDrawerLayout);
   const order = useSceneOrder(data.scope, storage());
-  const scenePanel = useResizable({ ...sidebarWidths, minSize: 196 });
-  const editorPanel = useResizable({ ...sidebarWidths, minSize: 240, autoSaveId: 'miyoo-canvas-editor-panel' });
+  const scenePanel = useResizable(sidebarWidths.scene);
+  const editorPanel = useResizable({ ...sidebarWidths.inspector, autoSaveId: 'miyoo-canvas-editor-panel' });
   const selectBoard = useCallback(id => {
     setSelected(id);
     setBoardFocus(null);
@@ -132,7 +141,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       styles.dismissSelection();
     }
     if (next !== "preview") {
-      setOverlays(true);
+      dispatchVisibility('show-workspace');
       setInspectorOpen(!drawerLayout || (next === "edit" && !styles.frame?.ready));
     } else {
       setInspectorOpen(false);
@@ -141,14 +150,20 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     setMode(next);
   }
 
-  function togglePanels() {
+  function toggleScenePanel() {
     if (drawerLayout) {
       setInspectorOpen(false);
       setNavigation(open => !open);
     } else {
       setTemporaryScenes(false);
-      setOverlays(!(overlays || temporaryScenes));
+      dispatchVisibility(temporaryScenes ? 'close-navigation' : 'toggle-navigation');
     }
+  }
+
+  function togglePanels() {
+    if (drawerLayout) return toggleScenePanel();
+    setTemporaryScenes(false);
+    dispatchVisibility(temporaryScenes ? 'hide-overlays' : 'toggle-overlays');
   }
 
   function closeInspector() {
@@ -232,12 +247,15 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     if (next) chooseScene(next);
   }
 
-  const sceneNavProps = { current, onSwitch: chooseScene, narrow: drawerLayout, order };
-  const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} showHeading={false} />;
+  const sceneNavProps = { current, onSwitch: chooseScene, order };
+  const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
   const device = board && <DeviceSelector key={board.id} board={board} data={data} history={history} />;
+  const compactInspector = mode === 'preview' && styles.handoff.summary.elements === 0;
+  const inspectorClose = <ToolButton label="关闭检查器" icon={X} className="workspace-inspector-close" onClick={closeInspector} />;
   const inspector = mode === "preview"
     ? <ChangeSheetPanel styles={styles} actions={device} notice={fileError || history.notice || styles.notice}
+      canPick={Boolean(board)}
       onOpen={() => setSheetOpen(true)} onPick={() => changeMode("edit")}
       onEdit={(page, target) => {
         changeMode("edit");
@@ -259,18 +277,18 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
           <BoardProperties data={data} id={selected} boards={model.boards} history={history} />
         </InspectorPanel>;
   const scenePanelContent = <>
-    <ScenePanelHeader title={title} pinned={overlays} onToggle={drawerLayout || overlays ? togglePanels : () => {
+    <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
       setTemporaryScenes(false);
-      setOverlays(true);
-    }} registry={slots} narrow={drawerLayout} status={<ConnectionStatus connected={connected} />}>{overview}</ScenePanelHeader>
+      dispatchVisibility('pin-navigation');
+    }} registry={slots} narrow={drawerLayout}>{overview}</ScenePanelHeader>
     <div className="workspace-scene-directory">{scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
-      data-desktop-scenes={!drawerLayout && overlays || undefined} style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
-      <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : overlays || temporaryScenes}
-        onToggleScenes={togglePanels} narrow={drawerLayout} />
+      data-desktop-scenes={!drawerLayout && pinnedScenes || undefined} style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
+      <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : pinnedScenes || temporaryScenes}
+        onToggleScenes={toggleScenePanel} narrow={drawerLayout} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
@@ -286,24 +304,24 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
-        {!drawerLayout && <div id="canvas-inspector" className="desktop-panel desktop-panel--right"
+        {!drawerLayout && <div id="canvas-inspector" className="desktop-panel desktop-panel--right" data-design-empty-inspector={compactInspector || undefined}
           data-viewport-edge="right" inert={!inspectorOpen}>
           <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>
           <LayoutPanel padding={0} isScrollable={false} resizable={editorPanel} role="complementary" label="检查器"
             className="workspace-glass desktop-panel-surface workspace-inspector">
             {inspector}
-            <IconButton size="sm" variant="ghost" className="workspace-inspector-close"
-              label="关闭检查器" icon={<Icon icon={X} />} onClick={closeInspector} />
+            {compactInspector ? inspectorClose : <IconButton size="sm" variant="ghost" className="workspace-inspector-close"
+              label="关闭检查器" icon={<Icon icon={X} />} onClick={closeInspector} />}
           </LayoutPanel>
         </div>}
       </section>
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={rightDockOpen} registry={slots} />
-      {!drawerLayout && <DesktopScenePanel pinned={overlays} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
+      {!drawerLayout && <DesktopScenePanel pinned={pinnedScenes} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
         resizable={scenePanel}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}
         className="workspace-glass workspace-drawer">
-        <div className="workspace-scene-drawer-content">{scenePanelContent}</div>
+        <Panel className="workspace-scene-drawer-content">{scenePanelContent}</Panel>
       </Drawer>}
       {drawerLayout && <Drawer isOpen={canvasActive && inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
         className="workspace-glass workspace-drawer workspace-review-drawer">{inspector}</Drawer>}

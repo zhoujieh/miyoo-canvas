@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Crosshair, FileDiff, Pencil, RotateCcw } from 'lucide-react';
+import { Crosshair, Pencil, RotateCcw } from 'lucide-react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
@@ -9,7 +9,6 @@ import { CodeBlock } from '@astryxdesign/core/CodeBlock';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
 import { Divider } from '@astryxdesign/core/Divider';
-import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -22,6 +21,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { InspectorPanel } from './inspector-panel';
+import { EmptyState, Panel, PanelHeader, Pill } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
@@ -62,11 +62,23 @@ function DraftCard({ page, target, styles, onEdit }) {
   </Card>;
 }
 
-export function ChangeSheetPanel({ styles, actions, notice, onOpen, onPick, onEdit }) {
+export function ChangeSheetPanel({ styles, actions, notice, canPick, onOpen, onPick, onEdit }) {
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const { summary, pages } = styles.handoff;
   const hasChanges = summary.elements > 0;
+  if (!hasChanges) return <Panel className="style-handoff ui-inspector-empty" data-design-empty-inspector="">
+    <PanelHeader title="修改单" className="inspector-title" titleClassName="inspector-title-label" actions={actions} />
+    {notice && <p className="ui-empty-notice" role="status">{notice}</p>}
+    <div data-testid="change-sheet-sidebar">
+      <EmptyState title="暂无样式修改" hint={canPick ? '去选择元素并调整样式' : '打开有画板的场景后选择元素'}
+        action={canPick ? '去选择元素' : undefined} onAction={onPick} />
+    </div>
+    <footer className="inspector-footer ui-empty-footer">
+      <Pill as="button" type="button" className="ui-empty-footer-action" onClick={onOpen}>查看与导出</Pill>
+      <Pill as="button" type="button" className="ui-empty-footer-action" disabled>复制修改单</Pill>
+    </footer>
+  </Panel>;
   return <InspectorPanel title="修改单" className="style-handoff" actions={actions} notice={notice}
     footer={<LayoutFooter padding={3} className="inspector-footer">
       <VStack gap={1}>
@@ -80,13 +92,11 @@ export function ChangeSheetPanel({ styles, actions, notice, onOpen, onPick, onEd
       </VStack>
     </LayoutFooter>}>
     <VStack padding={3} gap={3} data-testid="change-sheet-sidebar">
-      {hasChanges ? <HStack gap={0.5} wrap="wrap">
+      <HStack gap={0.5} wrap="wrap">
         <Badge label={summary.pages + " 页面"} />
         <Badge label={summary.elements + " 元素"} />
         <Badge label={summary.properties + " 属性"} variant="info" />
-      </HStack> : <EmptyState isCompact title="暂无样式修改" icon={<Icon icon={FileDiff} />}
-        description="点选页面元素并调整样式，改动会汇总在这里。"
-        actions={<Button size="sm" label="去选择元素" variant="secondary" onClick={onPick} />} />}
+      </HStack>
       {pages.map(page => <Collapsible key={page.sceneId} trigger={
         <HStack gap={1} align="center" className="handoff-page-title">
           <VStack gap={0} align="start" className="handoff-difference">

@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createCanvasTools } from '../../mcp/server.mjs';
+import { start } from '../../server/server.mjs';
+import { waitFor, withBrowser } from './cdp.mjs';
+
+export const states = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'];
+const dimensions = [[1440, 900], [1024, 720]];
+const source = new URL('../../../examples/dense-v0/', import.meta.url);
+const plane = '.canvas-plane';
+const first = '[data-board="board-1"]';
+const frame = first + ' iframe';
+const action = label => `button[aria-label="${label}"]`;
+const inspector = '#canvas-inspector:not([inert]), .workspace-review-drawer[open]';
+const draftFields = [
+  ['borderRadius', '10px'], ['color', '#344858'], ['backgroundColor', '#e2eee8'],
+  ['fontSize', '15px'], ['letterSpacing', '0.2px'],
+];
+
+async function writeDocument(project, name, data) {
+  await writeFile(path.join(project, 'canvas', name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
+}
+
+async function openInspector(b) {
+  if (!await b.query(inspector)) await b.click(action('属性 / 修改单'));
+  await b.wait(inspector);
+}
+
+async function chooseElement(b, number) {
+  const selector = '#detail-' + number;
+  await b.wait(frame + '[data-interactive="true"]');
+  const { frameTree } = await b.call('Page.getFrameTree');
+  const child = frameTree.childFrames?.find(({ frame }) => new URL(frame.url).pathname === '/inspect')?.frame;
+  const expression = `JSON.stringify(document.querySelector('${selector}').getBoundingClientRect())`;
+  let reply;
+  if (child) {
+    const { executionContextId } = await b.call('Page.createIsolatedWorld', { frameId: child.id, worldName: 'miyoo-design' });
+    reply = await b.call('Runtime.evaluate', { contextId: executionContextId, returnByValue: true, expression });
+  } else {
+    const { targetInfos } = await b.call('Target.getTargets');
+    const target = targetInfos.find(info => info.type === 'iframe' && new URL(info.url).pathname === '/inspect');
+    assert.ok(target, '载入检查器示例页');
+    const { sessionId } = await b.call('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+    try {
+      reply = await b.call('Runtime.evaluate', { returnByValue: true, expression }, sessionId);
+    } finally {
+      await b.call('Target.detachFromTarget', { sessionId });
+    }
+  }
+  assert.equal(reply.exceptionDetails, undefined);
+  const { result } = reply;
+  const rect = JSON.parse(result.value);
+  const point = await b.evaluate((frame, rect) => {
+    const node = document.querySelector(frame);
+    const bounds = node.getBoundingClientRect();
+    return [bounds.left + (rect.x + Math.min(28, rect.width / 2)) * bounds.width / node.clientWidth,
+      bounds.top + (rect.y + rect.height / 2) * bounds.height / node.clientHeight];
+  }, frame, rect);
+  // 窄屏检查器可能覆盖右半画板，使用同一行内仍可见的左侧区域。
+  assert.equal(await b.evaluate((x, y) => document.elementFromPoint(x, y)?.tagName, ...point), 'IFRAME');
+  await b.evaluate(() => { window.miyooDesignPick = null; });
+  let step = 0;
+  await waitFor(async () => {
+    await b.mouse('mouseMoved', point[0] + step++ % 2, point[1], 'none');
+    return b.evaluate(selector => window.miyooDesignHover === selector, selector);
+  }, selector + ' 悬停');
+  await b.clickAt(...point);
+  await waitFor(() => b.evaluate(selector => window.miyooDesignPick === selector, selector), selector + ' 点选');
+  await b.wait('[data-testid="selected-element"]');
+}
+
+async function editDrafts(b) {
+  await b.wait(frame + '[data-miyoo-bridge="ready"]');
+  await b.focus(plane);
+  await b.key('v');
+  await b.wait(plane + '[data-mode="edit"]');
+  for (let number = 1; number <= 6; number++) {
+    await chooseElement(b, number);
+    if (!await b.query(action('编辑 CSS 值') + '[aria-pressed="true"]')) await b.click(action('编辑 CSS 值'));
+    const fields = number < 6 ? draftFields.slice(0, 4) : draftFields;
+    for (const [prop, value] of fields) {
+      const input = `input[data-style-property="${prop}"]`;
+      await b.wait(input);
+      await b.point(input);
+      await b.fill(input, value);
+      await b.key('Tab');
+      await waitFor(() => b.evaluate((input, value) => document.querySelector(input)?.value === value, input, value), prop);
+    }
+  }
+  await b.focus(plane);
+  await b.key('z');
+  await b.wait(plane + '[data-mode="preview"]');
+  await openInspector(b);
+  const summary = '[data-testid="change-sheet-sidebar"]';
+  await waitFor(async () => /25\s*属性/.test(await b.text(summary)) && /6\s*元素/.test(await b.text(summary)), '25 项草稿和 6 个元素');
+  const exportButton = await waitFor(() => b.evaluate(() => {
+    const node = [...document.querySelectorAll('.inspector-footer button')].find(button => button.textContent.trim() === '查看与导出');
+    if (node) {
+      const bounds = node.getBoundingClientRect();
+      return [bounds.left + bounds.width / 2, bounds.top + bounds.height / 2];
+    }
+  }), '查看与导出');
+  await b.clickAt(...exportButton);
+  await b.wait('dialog[open][aria-label="样式修改单"]');
+}
+
+async function verifySlice(b, state, width, height) {
+  if (!await b.query(plane + '[data-density]')) return;
+  const visuals = await b.evaluate(() => {
+    const shown = node => node.getClientRects().length && getComputedStyle(node).visibility === 'visible';
+    const visible = selector => [...document.querySelectorAll(selector)].filter(shown);
+    const panel = selector => document.querySelector(selector)?.getBoundingClientRect().toJSON();
+    return {
+      nav: panel('#desktop-scenes:not([inert]) [data-design-panel]'),
+      inspector: panel('.ui-inspector-empty'),
+      edges: visible('.flow-link-group').length,
+      labels: visible('.flow-link-label').length,
+      subtitles: visible('.board-subtitle').length,
+      attribution: visible('.react-flow__attribution').length,
+      projectTitle: document.querySelector('.workspace-title').textContent,
+      duplicate: document.querySelector('.workspace-scene-heading')?.textContent,
+      connection: document.querySelector('[data-slot="status-left"] [role="status"]')?.textContent,
+    };
+  });
+  assert.equal(visuals.attribution, 0, '画布水印隐藏');
+  assert.match(visuals.connection, /服务已连接/);
+  assert.ok(!visuals.duplicate?.includes(visuals.projectTitle), '项目标题只显示在左上入口');
+  if (state === 'S1') {
+    assert.equal(visuals.nav, undefined);
+    assert.ok(visuals.edges > 0, '仅收起导航，连线仍存在');
+    assert.equal(visuals.labels, 0);
+    assert.equal(visuals.subtitles, 0);
+    const hover = await b.evaluate(() => {
+      for (const track of document.querySelectorAll('.flow-link-hover-track')) {
+        const position = track.getPointAtLength(track.getTotalLength() / 2).matrixTransform(track.getScreenCTM());
+        if (document.elementFromPoint(position.x, position.y) === track) return [position.x, position.y];
+      }
+    });
+    assert.ok(hover, '找到可悬停连线');
+    await b.mouse('mouseMoved', ...hover, 'none');
+    await waitFor(() => b.evaluate(() => Boolean(document.querySelector('.flow-link-group:hover .flow-link-label')?.checkVisibility({ visibilityProperty: true }))), '概览悬停显示标签');
+    await b.mouse('mouseMoved', width / 2, height - 60, 'none');
+  }
+  if (state === 'S2') {
+    assert.equal(Math.round(visuals.nav.width), 240, '导航默认宽度 240px');
+    assert.ok(visuals.labels > 0 && visuals.subtitles > 0, '工作档显示标签和副标题');
+  }
+  if (state === 'S7') {
+    assert.equal(Math.round(visuals.inspector.width), 280, '检查器默认宽度 280px');
+    assert.ok(visuals.inspector.height <= 136, '右栏空状态紧凑');
+  }
+}
+
+function cameraFor(state, width) {
+  const positions = {
+    S1: [width === 1440 ? 166 : 46, width === 1440 ? 96 : 88, 0.35, ':overview'], S2: [285, 97, 0.8, ':overview'],
+    S3: [335, 75, 1.6, 'flow-1'], S4: [295, 85, 0.8, 'flow-1'], S5: [295, 85, 0.8, 'flow-1'],
+    S6: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'], S8: [300, 100, 0.8, 'flow-1'],
+  };
+  const [x, y, zoom, sceneId] = positions[state];
+  return { sceneId, views: { [sceneId]: { x, y, zoom } } };
+}
+
+export async function runDesignStates(output, inspect, selected = states) {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
+  const project = path.join(temporary, 'dense');
+  const empty = path.join(temporary, 'empty');
+  const profile = path.join(temporary, 'profile');
+  const upstream = createServer(async (request, response) => {
+    if (new URL(request.url, 'http://localhost').pathname !== '/inspect') return response.writeHead(404).end();
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile(new URL('inspect.html', source)));
+  });
+  let app, blank;
+  try {
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    await Promise.all([cp(new URL('canvas/', source), path.join(project, 'canvas'), { recursive: true }),
+      mkdir(path.join(empty, 'canvas'), { recursive: true }), mkdir(profile)]);
+    const canvas = JSON.parse(await readFile(new URL('canvas/canvas.json', source)));
+    const firstBoard = canvas.scenes[0];
+    firstBoard.poster = firstBoard.source.src;
+    firstBoard.source = { kind: 'url', service: 'design', path: '/inspect' };
+    await Promise.all([
+      writeDocument(project, 'canvas', canvas), writeDocument(empty, 'canvas', { title: '空项目', scenes: [] }),
+      writeFile(path.join(profile, 'profile.json'), JSON.stringify({ schema: 'miyoo/0', id: 'design',
+        services: [{ id: 'design', origin: `http://127.0.0.1:${upstream.address().port}` }],
+      })),
+    ]);
+    app = await start({ port: 0, project, profile });
+    blank = await start({ port: 0, project: empty });
+    const tools = createCanvasTools({ project, server: app.origin });
+    const apps = await Promise.all([app, blank].map(async server => {
+      const response = await fetch(server.origin + '/api/canvas');
+      const data = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(data.diagnostics));
+      return { origin: server.origin, scope: data.scope };
+    }));
+    await withBrowser(path.join(temporary, 'chrome'), async b => {
+      await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {
+        if (window !== window.top) return;
+        window.addEventListener('message', event => {
+          if (event.data?.channel !== 'miyoo-bridge/1' || event.source !== document.querySelector('[data-board="board-1"] iframe')?.contentWindow) return;
+          if (event.data.type === 'inspect-hover') window.miyooDesignHover = event.data.element?.selector;
+          if (event.data.type === 'inspect-select') window.miyooDesignPick = event.data.element?.selector;
+        });
+      }.toString() + ')();' });
+      for (const [width, height] of dimensions) {
+        await b.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        for (const state of selected) {
+          try {
+            const { scope, origin } = apps[state === 'S7' ? 1 : 0];
+            const key = 'miyoo-canvas-view:' + scope;
+            const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
+              source: `if (window === window.top) localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});`,
+            });
+            await b.call('Page.navigate', { url: origin });
+            await b.wait('.workspace-zoom');
+            await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: add.identifier });
+            const zoomText = Math.round(Object.values(cameraFor(state, width).views)[0].zoom * 100) + '%';
+            await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
+            if (state !== 'S7') await b.wait(first);
+            if (state === 'S1') {
+              if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
+              await b.mouse('mouseMoved', width / 2, height - 65, 'none');
+            } else if (state === 'S4') {
+              await b.wait(frame + '[data-miyoo-bridge="ready"]');
+              await b.focus(plane);
+              await b.key('v');
+              await b.wait(plane + '[data-mode="edit"]');
+              await chooseElement(b, 1);
+            } else if (state === 'S5') await editDrafts(b);
+            else if (state === 'S6') {
+              await b.focus(plane);
+              await b.key('c');
+              await b.wait('.review-inspector');
+              assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length), 30);
+            } else if (state === 'S7') await openInspector(b);
+            else if (state === 'S8') {
+              await Promise.all(['设计', '开发', '评审'].map((name, index) => tools('canvas_set_presence', {
+                agentId: 'design-demo-' + index, name, color: ['#7434d8', '#0a7566', '#b12b68'][index],
+                boardId: 'board-1', sceneId: 'flow-1', x: 0.25 + index * 0.24, y: 0.23 + index * 0.22,
+                action: 'reviewing', label: '核对结算', ttlMs: 30000,
+              })));
+              await waitFor(() => b.evaluate(() => document.querySelectorAll('[data-agent-cursor]').length === 3), '三枚协作光标');
+              await b.wait('[data-agent-status-pill]');
+            }
+            await b.mouse('mouseMoved', width / 2, height - 60, 'none');
+            await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+            if (['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
+            await inspect(b, { state, width, height, output });
+            if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('canvas_clear_presence', { agentId: 'design-demo-' + index })));
+          } catch (error) {
+            throw new Error(`${state} ${width}×${height}：${error.message}`, { cause: error });
+          }
+        }
+      }
+    });
+  } finally {
+    await Promise.all([app?.close(), blank?.close()]);
+    upstream.close();
+    await rm(temporary, { recursive: true, force: true });
+  }
+}

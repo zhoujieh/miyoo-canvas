@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { runDesignStates, states } from './design-states.mjs';
+
+const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1A1AA',
+  'E4E4E7', 'D4D4D8', '009BFF', '9533EC', '388360', 'B7791F', 'F24822']
+  .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
+const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
+const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap'];
+for (const item of exemptions) {
+  assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
+  assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
+}
+
+function measure(state, palette, exemptions, checks) {
+  const count = () => Object.fromEntries(checks.map(check => [check, 0]));
+  const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
+  const panels = '.desktop-panel-surface, .workspace-drawer, [data-design-panel]';
+  const headers = '.inspector-title, .workspace-scene-heading, .scene-nav-heading, [data-design-panel-header]';
+  const colors = new Map();
+  const styles = new WeakMap();
+  const spacingByRegion = new Map();
+  const activeDialog = [...document.querySelectorAll('dialog:modal')].at(-1);
+  const rects = new WeakMap();
+  const colorContext = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  let checked = 0;
+
+  function css(node) {
+    if (!styles.has(node)) styles.set(node, getComputedStyle(node));
+    return styles.get(node);
+  }
+  function bounds(node) {
+    if (!rects.has(node)) rects.set(node, node.getBoundingClientRect());
+    return rects.get(node);
+  }
+  const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  function visible(node) {
+    if (node.closest('[hidden], [inert], iframe, [data-board-surface], .astryx-screen-reader-only')) return false;
+    if (css(node).visibility !== 'visible' || !node.getClientRects().length) return false;
+    const rect = bounds(node);
+    if (rect.width <= 0 || rect.height <= 0 || !intersects(rect, { left: 0, right: innerWidth, top: 0, bottom: innerHeight })) return false;
+    for (let current = node; current && current !== document.body; current = current.parentElement) {
+      const style = css(current);
+      if (Number(style.opacity) === 0 || style.clipPath === 'inset(50%)' || style.clip === 'rect(0px, 0px, 0px, 0px)') return false;
+      if (node !== current && /^(hidden|clip|auto|scroll)$/.test(style.overflowX) && !intersects(rect, bounds(current))) return false;
+    }
+    return true;
+  }
+  const labelOf = node => node.localName + (node.classList.length ? '.' + [...node.classList].slice(0, 3).join('.') : '');
+  function regionOf(node) {
+    if (node.closest('.desktop-panel--left, .workspace-drawer:not(.workspace-review-drawer), .scene-panel-region, .workspace-topbar')) return '导航';
+    if (node.closest('.flow-link-label-frame, .flow-link-label')) return '连线标签';
+    if (node.closest('.workspace-connection')) return '连接状态';
+    if (node.closest('[data-design-empty-inspector], .style-handoff:has([data-testid="change-sheet-sidebar"] [data-empty-state])')) return '右栏空状态';
+    if (node.closest('.workspace-inspector, .workspace-review-drawer')) return '右栏';
+    if (node.closest('.board-heading, .canvas-group-title')) return '画布标题';
+    if (node.closest('.react-flow__attribution')) return '画布水印';
+    return '其余外壳';
+  }
+  function issue(check, node, value) {
+    if (exemptions.some(item => item.checks.includes(check) && node.closest(item.selector))) return;
+    const region = regionOf(node);
+    (regions[region] ??= count())[check]++;
+    violations[check]++;
+    const examples = details[check] ??= [];
+    if (examples.length < 20) examples.push({ region, element: labelOf(node), value });
+  }
+
+  function parseColor(value) {
+    if (!colors.has(value)) {
+      let color = null;
+      if (/^(?:rgba?\(|color\(srgb )/.test(value)) {
+        const channels = value.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi).map(Number);
+        const rgb = value.startsWith('rgb') ? channels.slice(0, 3).map(channel => channel / 255) : channels.slice(0, 3);
+        color = [...rgb, channels[3] ?? 1];
+      } else if (CSS.supports('color', value)) {
+        // Chrome 可返回 oklab、display-p3 等形式。用 sRGB 画布统一换算。
+        colorContext.globalCompositeOperation = 'copy';
+        colorContext.fillStyle = value;
+        colorContext.fillRect(0, 0, 1, 1);
+        color = [...colorContext.getImageData(0, 0, 1, 1).data].map(channel => channel / 255);
+      }
+      colors.set(value, color);
+    }
+    return colors.get(value);
+  }
+  const linear = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  function lab(rgb) {
+    const [r, g, b] = rgb.map(linear);
+    const f = v => v > (6 / 29) ** 3 ? Math.cbrt(v) : v / (3 * (6 / 29) ** 2) + 4 / 29;
+    const x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047);
+    const y = f(0.2126729 * r + 0.7151522 * g + 0.072175 * b);
+    const z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  }
+  const references = palette.map(lab);
+  const allowed = new Map();
+  function standardColor(value) {
+    if (allowed.has(value)) return allowed.get(value);
+    const color = parseColor(value);
+    const result = Boolean(color && (color[3] === 0 || references.some(reference => {
+      const [l, a, b] = lab(color.slice(0, 3));
+      return Math.hypot(l - reference[0], a - reference[1], b - reference[2]) <= 2;
+    })));
+    allowed.set(value, result);
+    return result;
+  }
+  const blend = (front, back) => back.map((channel, index) => front[index] * front[3] + channel * (1 - front[3]));
+  const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  function contrast(node, color) {
+    if (!color) return Infinity;
+    const stack = [];
+    for (let current = node; current; current = current.parentElement) {
+      const background = parseColor(css(current).backgroundColor);
+      if (!background || background[3] === 0) continue;
+      stack.push(background);
+      if (background[3] === 1) break;
+    }
+    const background = stack.reduceRight((back, front) => blend(front, back), [1, 1, 1]);
+    const a = light(background), b = light(blend(color, background));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  const panelText = new Map();
+  const paddingAndMargin = ['padding', 'margin'].flatMap(property =>
+    ['Top', 'Right', 'Bottom', 'Left'].map(side => property + side));
+  const gaps = ['rowGap', 'columnGap'];
+  const nonConforming = [];
+  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *')]
+    .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
+  for (const node of nodes) {
+    checked++;
+    const s = css(node);
+    const hasText = [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())
+      || (node.matches('input, textarea') && Boolean(node.value || node.placeholder));
+    if (hasText) {
+      used.size.add(s.fontSize);
+      used.weight.add(s.fontWeight);
+      if (!['11px', '12px', '13px', '15px'].includes(s.fontSize)) issue('size', node, s.fontSize);
+      if (!['400', '500', '600'].includes(s.fontWeight)) issue('weight', node, s.fontWeight);
+      const ratio = contrast(node, parseColor(s.color));
+      if (ratio < 4.5) issue('contrast', node, `${ratio.toFixed(2)}:1`);
+      const panel = node.closest(panels);
+      if (panel && !node.closest(headers)) {
+        if (!panelText.has(panel)) panelText.set(panel, new Set());
+        panelText.get(panel).add(`${s.fontSize} × ${s.fontWeight} × ${s.color}`);
+      }
+    }
+    const radii = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius];
+    const radius = radii.toSorted((a, b) => parseFloat(b) - parseFloat(a))[0];
+    used.radius.add(radius);
+    if (!['0px', '4px', '8px', '12px', '9999px', '50%'].includes(radius)) issue('radius', node, radius);
+    const paints = [['color', s.color], ['backgroundColor', s.backgroundColor], ...['Top', 'Right', 'Bottom', 'Left']
+      .filter(side => parseFloat(s['border' + side + 'Width']) > 0)
+      .map(side => ['border' + side + 'Color', s['border' + side + 'Color']])];
+    for (const [property, value] of paints) {
+      if (!standardColor(value)) issue('color', node, `${property}=${value}`);
+    }
+    const region = regionOf(node);
+    const totals = spacingByRegion.get(region) ?? { total: 0, outsideGrid: 0 };
+    spacingByRegion.set(region, totals);
+    for (const prop of [...paddingAndMargin, ...(s.display.includes('grid') || s.display.includes('flex') ? gaps : [])]) {
+      const length = parseFloat(s[prop]);
+      if (!Number.isFinite(length) || length === 0 || Math.abs(length) === 1) continue;
+      const name = prop.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+      if (node.computedStyleMap?.().get(name)?.value === 'auto') continue;
+      if (exemptions.some(item => item.checks.includes('spacing') && node.closest(item.selector))) continue;
+      totals.total++;
+      if (Math.abs(length % 4) > 0.001) {
+        totals.outsideGrid++;
+        nonConforming.push({ node, region, value: `${prop}=${s[prop]}` });
+      }
+    }
+  }
+  for (const { node, value } of nonConforming) issue('spacing', node, value);
+  for (const [panel, typography] of panelText) if (typography.size > 3) issue('hierarchy', panel, [...typography]);
+  const panelGeometry = [];
+  for (const panel of nodes.filter(node => node.matches(panels) && !node.parentElement?.closest(panels))) {
+    const panelHeight = panel.clientHeight || bounds(panel).height;
+    const empty = panel.querySelector('[data-design-empty-state], [data-testid="change-sheet-sidebar"] .astryx-empty-state');
+    panelGeometry.push({ region: regionOf(panel), width: Math.round(bounds(panel).width), height: Math.round(panelHeight), empty: Boolean(empty) });
+    if (empty && panelHeight > 136.5) issue('height', panel, { actual: panelHeight, max: 136 });
+    if (empty) continue;
+    const content = panel.querySelector('.workspace-scene-directory, .inspector-content');
+    if (!content) continue;
+    const rows = content.matches('.workspace-scene-directory') ? content.querySelectorAll('.scene-nav-item, .ui-section-header') : content.children;
+    const bottom = Math.max(content.scrollHeight > content.clientHeight ? content.scrollHeight : 0,
+      ...[...rows].filter(child => child.getClientRects().length).map(child => bounds(child).bottom - bounds(content).top));
+    const fill = content.clientHeight - bottom;
+    const padding = parseFloat(css(content).paddingBlockEnd) + parseFloat(css(panel).paddingBlockEnd);
+    if (fill > padding + 1) issue('height', panel, { actual: panelHeight, excess: Math.round(fill - padding) });
+  }
+  if (['S2', 'S3'].includes(state)) {
+    const labels = nodes.filter(node => node.matches('.flow-link-label'));
+    const boards = [...document.querySelectorAll('[data-board-surface]')];
+    for (const [index, label] of labels.entries()) {
+      for (const other of [...labels.slice(index + 1), ...boards]) {
+        if (intersects(bounds(label), bounds(other))) issue('overlap', label, [label.textContent, other.textContent || labelOf(other)]);
+      }
+    }
+  }
+  const spacing = Object.fromEntries(spacingByRegion);
+  const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
+    outsideGrid: result.outsideGrid + value.outsideGrid }), { total: 0, outsideGrid: 0 });
+  return { checked, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
+    violations, details, regions, spacing, grid, panelGeometry,
+    failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
+}
+
+const args = process.argv.slice(2);
+const strict = args.includes('--strict');
+const subset = args.filter(arg => !arg.startsWith('--'));
+assert.ok(args.every(arg => arg === '--strict' || states.includes(arg)), '参数为 --strict 或 S1–S8');
+assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
+const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
+const report = [];
+await runDesignStates(directory, async (browser, { state, width, height }) => {
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks);
+  report.push({ state, width, height, ...result });
+  console.log(`${state} ${width}×${height} ${result.checked} 个元素`, JSON.stringify(result.violations));
+}, subset.length ? subset : states);
+const filename = path.join(directory, 'design-census.json');
+await writeFile(filename, JSON.stringify({ thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
+  contrast: 4.5, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
+console.log('普查报告 ' + filename);
+if (strict && report.some(result => result.failed.length)) process.exitCode = 1;

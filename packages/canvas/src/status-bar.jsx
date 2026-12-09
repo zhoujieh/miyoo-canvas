@@ -5,17 +5,17 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { HistoryActions } from './board-properties';
 import { ZoomMenu } from './canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';
+import { Pill } from './ui';
 
-export function ConnectionStatus({ connected, announce = false }) {
+export function ConnectionStatus({ connected }) {
   const connection = connected ? '服务已连接' : '服务连接中断';
-  return <span className="workspace-connection" data-connected={connected} role={announce ? 'status' : undefined}
-    aria-hidden={!announce || undefined} aria-label={announce ? connection : undefined} title={connection} />;
+  return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}>{connection}</Pill>;
 }
 
 export function StatusBar({ connected, registry, controlsRef, agents }) {
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
-      <ConnectionStatus connected={connected} announce />
+      <ConnectionStatus connected={connected} />
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
     <WorkspaceSlot name="status-right" registry={registry}>

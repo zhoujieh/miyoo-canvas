@@ -73,6 +73,7 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
         <span className="board-title-label">{board.title}</span>
         {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
       </button>
+      {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
@@ -122,7 +123,7 @@ function graphOf(scene, onFollow) {
     if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, source.w, point.y * source.h));
     return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
       zIndex: 2, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: byId.get(edge.to).title, onFollow } };
+      data: { ...edge, targetTitle: byId.get(edge.to).title, boards: scene.boards, onFollow } };
   });
   const nodes = [
     ...scene.boards.map(board => ({
@@ -146,6 +147,7 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onS
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>
       <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+        proOptions={{ hideAttribution: true }}
         defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
         onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
         nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y

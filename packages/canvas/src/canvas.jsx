@@ -25,9 +25,8 @@ function commandZoom(event) {
 }
 
 function titleGeometry(zoom) {
-  const font = Math.max(8, Math.min(14, 14 * Math.sqrt(zoom)));
-  const padding = Math.max(1, Math.min(3, 3 * zoom));
-  return { font, padding, height: Math.ceil(font * 1.2 + 2 * padding + 2) };
+  const scale = Math.max(0.8, Math.min(1.15, Math.sqrt(zoom)));
+  return { scale, height: Math.ceil(20 * scale) };
 }
 
 function fit(view, entries, ceiling) {
@@ -93,11 +92,8 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     camera.current = viewport;
     const title = titleGeometry(viewport.zoom);
     const style = area.current.style;
-    style.setProperty('--board-title-font', title.font / viewport.zoom + 'px');
-    style.setProperty('--board-title-padding', title.padding / viewport.zoom + 'px');
-    style.setProperty('--board-title-height', title.height / viewport.zoom + 'px');
-    style.setProperty('--canvas-caption-font', Math.max(16, title.font + 4) / viewport.zoom + 'px');
-    style.setProperty('--canvas-caption-gap', (title.height + Math.max(8, 12 * viewport.zoom)) / viewport.zoom + 'px');
+    style.setProperty('--board-title-scale', title.scale);
+    style.setProperty('--canvas-caption-gap', title.height + Math.max(8, 12 * viewport.zoom) + 'px');
     style.setProperty('--canvas-highlight-width', Math.max(0.9, 1.25 * viewport.zoom) + 'px');
     style.setProperty('--board-outline-width', Math.max(0.9, 1.25 * viewport.zoom) / viewport.zoom + 'px');
     style.setProperty('--board-outline-idle', 1 / viewport.zoom + 'px');
@@ -312,6 +308,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
+      data-density={zoom < 0.6 ? 'overview' : zoom > 1.5 ? 'detail' : 'working'}
       onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
       onPointerUp={event => { guides.end(event); endPan(event); }}
       onLostPointerCapture={event => {

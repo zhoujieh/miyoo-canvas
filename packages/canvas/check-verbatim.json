@@ -680,8 +680,8 @@
     ],
     "target": [
       "packages/canvas/src/workspace.jsx",
-      145,
-      153
+      177,
+      187
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -696,8 +696,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas.jsx",
-      183,
-      190
+      187,
+      194
     ],
     "change": "协议适配",
     "kind": "adapter",
