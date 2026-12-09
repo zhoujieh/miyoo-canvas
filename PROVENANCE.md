@@ -70,8 +70,8 @@
 | `src/canvas-guides.test.mjs` | 66bf89a28c960fb7dc11040042b82a886de7c8c699a913b5f27ad0f5a4331148 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 改造 | `packages/canvas/src/canvas-inspector-controls.jsx` | 沿用 Astryx 字段、数值步进及 HSV 选色交互，接入页面桥样式草稿 | 2026-12-09 |
 | `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/canvas-review.jsx` | 沿用标注草稿与停泊、提交和列表交互，锚点接入真实滚动坐标 | 2026-12-09 |
-| `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas-toolbar.jsx` | 保留 Astryx 缩放、聚焦、辅助内容开关及评论、编辑入口 | 2026-12-09 |
+| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/canvas-review.jsx` | 沿用标注草稿单框、停泊和列表结构，锚点接入真实滚动坐标 | 2026-12-09 |
+| `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas-toolbar.jsx` | 恢复原工具顺序、竖分隔和窄屏标注菜单，接入本仓缩放及模式切换 | 2026-12-09 |
 | `src/canvas-zoom-input.mjs` | 629b444148db34f7ec018cb5548563c1bdf0d09edf3cf3e2bdc05731e486aaa4 | 原样 | `packages/canvas/src/canvas-zoom-input.mjs` | 修饰键滚轮和触控捏合输入 | 2026-12-09 |
 | `src/canvas-zoom-input.test.mjs` | fed97deab3a323cf71d7ea88cd27896d36bd56b22da47d6477d62011a008b523 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas.jsx` | 84dde9fbf2936479484d7524fb0b916ea64e77c93e8ecda4d2f1a2608b84f371 | 改造 | `packages/canvas/src/canvas.jsx` | 保留相机阈值、缩放、适应视图及标题比例，接入 React Flow 适配层 | 2026-12-09 |
@@ -105,8 +105,8 @@
 | `src/review-storage/review-recordings.mjs` | 0a533ed6bb4901b614be7f8030719683b905a393d367035ff587d88afbaea525 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/review-storage/review-recordings.test.mjs` | bd11c9e5a805a60f841432aff3253ab38f181d3e4404de89424085afd55b7ce8 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/review-storage/review-videos.mjs` | 05bda8d63b7a0e46b43d261d7881727f5950b5cd8311ca024da9727dba77c74b | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 沿用检查器样式及评注钉、详情卡、评论行高亮和附件芯片，合入工作区样式 | 2026-12-09 |
-| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 改造 | `packages/canvas/src/review-tools.jsx` | 提取按键分发和键位一览，详情与附件交互参考用于画布标注 | 2026-12-09 |
+| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 恢复检查器动效、水滴钉原地展开、悬浮卡和内嵌发送框，合入工作区样式 | 2026-12-09 |
+| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 改造 | `packages/canvas/src/review-tools.jsx` | 提取按键分发和键位一览，水滴钉、详情与附件界面用于画布标注 | 2026-12-09 |
 | `src/safe-area-policy.mjs` | aad54e6f45320e52c06ac6246b49fbfc59be5b58b2226546ca4fe2e60c834f6f | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/safe-area-policy.test.mjs` | 3d2e27b402ae3ea9b32e11d87ea30cb285e6f9b5ee53134e4546941072f9d20d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/safe-viewport.mjs` | be255b1c8e598120b2df2d8b055b398aaaa1e5e627a63ec2995e45bde9fcdbd1 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
@@ -125,11 +125,11 @@
 | `src/style-handoff-data.mjs` | 308296e154431f0597dbcec0d0c1ee714cf4d7af415f2d73d44e68eab799ae48 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `src/style-handoff-data.test.mjs` | 0d4c80f42d428082e8a1e480d99babbfe27c3ac9002e07f25d37979b9e5dafff | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/style-handoff.jsx` | dec89c62211aabb04c18bf729ad30f756a18bea2bfd5ed67a739d63f0d821fdd | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
-| `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 改造 | `packages/canvas/src/style-inspector.jsx` | 迁移六组双列检查器、原始 CSS 模式与控件，接入页面点选及样式修改单 | 2026-12-09 |
+| `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 改造 | `packages/canvas/src/style-inspector.jsx` | 恢复元素标题、顶栏与六组自适应控件，接入页面桥与本仓草稿 | 2026-12-09 |
 | `src/token-picker.jsx` | 13347218c8d50b28d1147cad85a508dab7311b102647c320d9fbe06229835291 | 改造 | `packages/canvas/src/token-picker.jsx` | 迁移 Token 浮层、搜索及键盘操作，按通用 CSS 变量语义重写分组 | 2026-12-09 |
 | `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 改造 | `packages/canvas/src/workspace-header.jsx` | 保留顶部标题和窄屏切换场景，移除旧项目操作入口 | 2026-12-09 |
-| `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，接入左缘触发条与滑出动效 | 2026-12-09 |
-| `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 保留 Astryx 布局、抽屉和面板切换，接入左缘滑出、设备预设和描述数据 | 2026-12-09 |
+| `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，恢复工具栏高亮和焦点抑制规则 | 2026-12-09 |
+| `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 恢复预览、元素编辑、评审的独立面板，保留窄屏抽屉与画板属性写盘 | 2026-12-09 |
 | `style-handoff-mcp.mjs` | 7b8aa9d9c5d065b0ede28823c5cf0a44b9cbaa0ed3ff65b35e6d3a2a77e433f7 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `style-handoff-store.mjs` | 85814be0d6602795170df4a225a3d31b99bfec36b42f4cf1bf7c80c52faec941 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `style-handoff-store.test.mjs` | 8aeb8c34ff73785404168261ef1afd9282d1ba2235e0108f53e8ecdb72c4f236 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -147,4 +147,4 @@
 - `packages/canvas/src/review-position.jsx`
 - `packages/canvas/src/review-attachments.jsx`
 
-服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/review-media.mjs`。评注坐标投影使用本仓的画板和页面桥状态。端到端测试使用本机生成的六帧 H.264 视频。
+服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
