@@ -66,7 +66,7 @@ function Workspace({ data, patchDocument, fileError }) {
   const scenePanel = useResizable({ ...sidebarWidths, minSize: 196 });
   const editorPanel = useResizable({ ...sidebarWidths, minSize: 240, autoSaveId: 'miyoo-canvas-editor-panel' });
   const selectBoard = useCallback(id => setSelected(id), []);
-  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard });
+  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards });
   const history = usePropertyHistory(data, patchDocument);
 
   function changeMode(next) {

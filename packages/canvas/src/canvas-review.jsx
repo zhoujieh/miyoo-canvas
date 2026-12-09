@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
@@ -18,7 +18,7 @@ const authorKey = 'miyoo-canvas-annotation-author';
 const newId = () => 'a-' + crypto.randomUUID();
 const timestamp = () => new Date().toISOString();
 
-export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
+export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards }) {
   const items = data.annotations?.items ?? [];
   const [author, setAuthor] = useState(() => {
     try { return storage?.getItem(authorKey) ?? '我'; } catch { return '我'; }
@@ -32,6 +32,16 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
   const note = items.find(item => item.id === active);
   const identity = author.trim() || '我';
 
+  const draftTarget = draft && draft.type !== 'add' && items.find(item => item.id === draft.id);
+  const draftTargetMissing = draft && draft.type !== 'add' && (!draftTarget || !boards.has(draftTarget.scene));
+
+  useEffect(() => {
+    if (!draftTargetMissing) return;
+    setDraft(null);
+    setActive(null);
+    setMessage('目标标注已删除，草稿已关闭。');
+  }, [draftTargetMissing]);
+
   function changeAuthor(value) {
     setAuthor(value);
     try { storage?.setItem(authorKey, value); } catch { /* 本机偏好不可写时保留会话值。 */ }
@@ -39,18 +49,18 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
 
   function startDraft(value) {
     setMessage('');
-    setDraft({ etag: data.etags.annotations, ...value });
+    setDraft(value);
   }
 
   function open(item) {
-    if (busy.current || draft) return;
+    if (busy.current || (draft && !draftTargetMissing)) return;
     selectBoard(item.scene);
     setMessage('');
     setActive(item.id);
   }
 
   function add(board, point) {
-    if (busy.current || draft) return;
+    if (busy.current || (draft && !draftTargetMissing)) return;
     selectBoard(board.id);
     setActive(null);
     startDraft({ type: 'add', board, point, text: '' });
@@ -66,14 +76,15 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
     return true;
   }
 
-  async function update(body, etag, onSuccess) {
+  async function update(body, etag, onSuccess, onConflict) {
     if (busy.current) return;
     busy.current = true;
     setPending(true);
     setMessage('');
     try {
       const result = await patchDocument('annotations', body, etag);
-      if (result.ok) onSuccess();
+      if (result.status === 409 && onConflict) await onConflict(result);
+      else if (result.ok) onSuccess();
       else setMessage(writeMessage(result));
     } catch {
       setMessage('无法保存标注，请检查画板服务连接。');
@@ -97,19 +108,45 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
     } else {
       body = { op: 'reply', id: draft.id, reply: { id: newId(), text, author: identity, createdAt: timestamp() } };
     }
-    void update(body, draft.etag, () => {
+    function saved() {
       setDraft(null);
       if (body.item) setActive(body.item.id);
-    });
+    }
+
+    async function reconcile(conflict) {
+      const currentItem = result => result.data?.items?.find(item => item.id === draft.id);
+      const canReplay = draft.type === 'add' || (draft.type === 'reply' ? currentItem(conflict) :
+        currentItem(conflict)?.text === draft.baseText);
+      let result = conflict;
+      if (canReplay && conflict.etag && conflict.data) {
+        result = await patchDocument('annotations', body, conflict.etag);
+        if (result.ok) {
+          saved();
+          return;
+        }
+      }
+      if (result.status === 409 && draft.type !== 'add' && result.data && !currentItem(result)) {
+        setDraft(null);
+        setActive(null);
+        setMessage('目标标注已删除，草稿已关闭。');
+        return;
+      }
+      if (result.status === 409 && draft.type === 'edit' && currentItem(result)) {
+        setDraft(previous => previous && { ...previous, etag: result.etag, baseText: currentItem(result).text });
+        setMessage('标注在编辑期间已变化，草稿已保留。核对后可再次提交。');
+      } else setMessage(writeMessage(result));
+    }
+
+    void update(body, draft.type === 'edit' ? draft.etag : data.etags.annotations, saved, reconcile);
   }
 
   return {
     items, active, note, draft, remove, pending, message, author, changeAuthor, add, open, dismissExpanded, submit,
-    setContent: text => setDraft(previous => ({ ...previous, text })),
-    edit: () => startDraft({ type: 'edit', id: note.id, text: note.text }),
+    setContent: text => setDraft(previous => previous && { ...previous, text }),
+    edit: () => startDraft({ type: 'edit', id: note.id, text: note.text, baseText: note.text, etag: data.etags.annotations }),
     reply: () => startDraft({ type: 'reply', id: note.id, text: '' }),
-    requestDelete: () => { setMessage(''); setRemove({ id: note.id, etag: data.etags.annotations }); },
-    confirmDelete: () => update({ op: 'delete', id: remove.id }, remove.etag, () => {
+    requestDelete: () => { setMessage(''); setRemove({ id: note.id }); },
+    confirmDelete: () => update({ op: 'delete', id: remove.id }, data.etags.annotations, () => {
       setActive(null);
       setRemove(null);
     }),
@@ -215,6 +252,8 @@ export function ReviewInspector({ review, selected, boards }) {
         {item.sceneTitle || item.scene} · {item.text}
       </Text>)}
     </VStack>}
+    {review.message && !review.remove && (!review.note || !boards.has(review.note.scene)) &&
+      <Text role="status" type="caption">{review.message}</Text>}
     {review.draft?.type === 'add' && !boards.has(review.draft.board.id) &&
       <Text role="status">画板已删除，草稿仍保留。按 Esc 取消草稿。</Text>}
   </VStack>;

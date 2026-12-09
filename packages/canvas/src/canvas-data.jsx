@@ -56,6 +56,7 @@ export function useCanvasData() {
 }
 
 export function writeMessage(result) {
+  if (result.status === 428) return '文件版本校验失败。请重新加载画板后再试。';
   if (result.status === 409) return '文件已变化。请核对最新内容，再重新开始编辑。';
   return result.diagnostics?.find(item => item.level === 'error')?.message ?? '写入失败（HTTP ' + result.status + '）';
 }
