@@ -1,0 +1,140 @@
+# 来源登记
+
+来源为原画板 app 目录，无 Git 提交号。路径相对于该目录，SHA-256 以开工时的原文件为准。登记范围为 app 的源码、素材及运行时配置，构建产物、安装依赖和版本控制元数据除外。
+
+| 来源相对路径 | SHA-256 | 处理 | 仓库落地路径 | 说明 | 拷贝或核对日期 |
+| --- | --- | --- | --- | --- | --- |
+| `.gitignore` | 790e3169bc19b046fe55ba1da6d13b976c28363c8c00462a2195fe5faf260910 | 未拷 | — | 服务、配置与依赖按本仓结构建立 | 2026-12-09 |
+| `app-root.cjs` | dd1803d3279f748fabace24717343644012179607b5c0d2c0e84f09021c8a5b3 | 未拷 | — | 原运行时启动或文件持久化相关 | 2026-12-09 |
+| `app-root.test.cjs` | ac67f361bb9eefc4c483c33d5908ce0e438245248f72df0a24bfbbb2f2270bb3 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `assets/host-followed.png` | b4b2672f41e62cb2d48256d783ec59f1c65517d6adabaa907f149abd206098e3 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
+| `assets/host-home.png` | 4edd5c084d9864aa08bb3e887d1db7a165f7a2225be46736f11190ecaceb705f | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
+| `assets/host-messages.png` | 5de75f5b3efbbe8b517664bba210ec03715647f546525ed20e6f11bb4cac754b | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
+| `assets/host-platform.png` | 2276d2ea757793d989252d23f729e1dca656a05edba28b60b9e9dc09b820b4d8 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
+| `assets/host-user_active.png` | 4caa3697d26798dda3c98d13e2d635bf365903407ebfebe6e19818682a90eb57 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
+| `assets/preview-profile-status.js` | fe1862031c8a2457819df5b9682e7a2b53e57da2eb191c9f677752962ca0ae29 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `assets/preview-recording-pcm.js` | efe906aef1d9184ff6e3bb3df135bb1b44df33c3fa7da896b7a63e1358eaa246 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `assets/preview-review-bridge.js` | 2fc27be0a1c28f2a264d24cd59e7e2c5269e681c7e0eceda11a70fb1d3182a62 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `assets/scene-nav-icons.woff2` | 9d4c4a16f1a838f976aa8f9ee918526041c47c04bac2509ab152252ae030ca1c | 原样 | `packages/canvas/assets/scene-nav-icons.woff2` | 场景导航图标字体 | 2026-12-09 |
+| `assets/status-battery.svg` | 0da3b8bf8b663cda2c9e54609d5411bf2770713073f47a99f571c966aa3ba123 | 原样 | `packages/canvas/assets/status-battery.svg` | 通用状态栏电量图标 | 2026-12-09 |
+| `assets/status-cellular.svg` | 455f49b6637ce021631ec0721c95cb0331f20e14a5a4a33f90bd6562f30578c6 | 原样 | `packages/canvas/assets/status-cellular.svg` | 通用状态栏信号图标 | 2026-12-09 |
+| `assets/status-wifi.svg` | 0fd8884467ef29724e5a2def8f7c5db29fd06d9fc24b830f7919eaf86193cfc3 | 原样 | `packages/canvas/assets/status-wifi.svg` | 通用状态栏无线网络图标 | 2026-12-09 |
+| `build.mjs` | b5654e34963bb3c57ba86edec7255f936dda30764da392d0d695540043613535 | 改造 | `packages/canvas/build.mjs` | 使用 esbuild 打包入口和字体、图标并复制静态入口 | 2026-12-09 |
+| `config.mjs` | 2f189a91578103a835c83ea4085867af4f7ef5cc833bd4be2375acfc8456333a | 未拷 | — | 服务、配置与依赖按本仓结构建立 | 2026-12-09 |
+| `config.test.mjs` | 5458903dc6f879c4ef7b5766cd54502a51a9c2ac8490cd44f076bc1a76852446 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `independent-share/README.md` | 994c8bcc745dfc5ead7906dc7654d85971ca6eff36005e82bd0aa90098357a23 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `independent-share/fixture-ui.jsx` | 05fdfdfabd4b2c6be7b5f7631f99c1ecdb566d4536fdbf976d99898ca21753ac | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `independent-share/fixture.mjs` | b868c696f21e36291b10a0a2775d4ccc509ec97d640b5e9f61f6989d702fb4cf | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `independent-share/fixture.test.mjs` | c93315a77168d4267812d899ad7d48cfee9f235e3cf40582fd7c9621ab2cd44d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `independent-share/mode.test.mjs` | 727773ce48cfe651601a53a2041128ccc4d11d552647b9d069097a5a9748c500 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `independent-share/official-session.mjs` | a50be0043483058caa20af2b66ff0c7de63d57b8e1bcd00f887b7cf93c0ed02c | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `independent-share/official-session.test.mjs` | a0342b09d65e22920b022d3ce93ab25dbf49956319bd4694675e736ee9bd577a | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `independent-share/service.mjs` | 91787ff1475f2d88124ca397c4fd1fa776d55e6720c818eaceb73a9408f19a89 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `independent-share/service.test.mjs` | 9290168bad4c5199874bc7f93c685d70e5279e2cd2b0e51b29966ab34e1a689f | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `independent-share/share-result.test.mjs` | 1808b5d7d9aa4de135f7946b2f3738cdb5e085fc346397cbe0bd66068ae0ea9e | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `index.html` | 0d8fca2ae11334bf80e9730e0d029e8b1c12031587a107e808f7d4bf6025465f | 改造 | `packages/canvas/index.html` | 保留单页入口，改静态资源路由和标题 | 2026-12-09 |
+| `opaque-config.test.mjs` | 5f7e0863e2eecf44714ce1774159c47bdb642b9604ed363a40745c0bb64ecd0f | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `opaque-entry.mjs` | b9678fc076f29def03735e5578bbf77dc1a60ff9f58afc1bbde53770560d15a3 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `opaque-entry.test.mjs` | 640aad9ec3a9035e174a8e7505620fb96d0da26a851f16de198654fd7b887873 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `open-system-browser.cjs` | 83bfad5259a5d20db85b32590163e03c7b1abedc301de6ade3241bbf6d9fd252 | 未拷 | — | 原运行时启动或文件持久化相关 | 2026-12-09 |
+| `open-system-browser.test.cjs` | 1f6a5529b43fff8de18a1d67629556b8f99b4f8cccf53521a2f5ddd140988baa | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `orca-style-repair.mjs` | 8d8ee02186577c8a3602b08ab6cfb8efa42ac1dc3c62d93bc35538589540df04 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `orca-style-repair.test.mjs` | 2741146b061631da79f746e3929d376a4f40167025e0205507f3b50152a8555c | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `package-lock.json` | 375ed11befdd283e4eff29988e462eab0ff5282d3e38fd18f4ec75acb2347bb1 | 未拷 | — | 服务、配置与依赖按本仓结构建立 | 2026-12-09 |
+| `package.json` | d6e16cb1514a3b464d300b8bc58945b2e30d5e9790bd4b3e3af23af48c8482db | 未拷 | — | 服务、配置与依赖按本仓结构建立 | 2026-12-09 |
+| `preview-target.cjs` | 7443917bde2b604e789844858c96ac5a83661a0e7f65b3d17fcd4f0185d8f96e | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `runtime-version.cjs` | 424a39ccda955cdb1c359352090310187c661d9ab9b72c35bbd86d3f9a7d49dc | 未拷 | — | 原运行时启动或文件持久化相关 | 2026-12-09 |
+| `runtime-version.test.cjs` | 9bc5bfd6ff7edf16c5b00862abd053aa96e69cb64f66c1e8d2aad0b3a24fbc71 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `scene-order-file.mjs` | 8b53d293f29296abb0e49fbdc19e0b825865d56d547e31014123dee38d2eea94 | 未拷 | — | 原运行时启动或文件持久化相关 | 2026-12-09 |
+| `scene-order-file.test.mjs` | 5b6cf2795054ef0f4e943b3a815f283f89e35179d62cbcd196513d0dbc6e126a | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `server-assets.test.mjs` | 40b932c66412ad6064b77a451e282db8ea080f11bd982f18a9b921e611cc0cbe | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `server.mjs` | 6430c7e0b222beb0db6925c2e260d5a364865b3c74b8c1fed3a3cbd709c5d170 | 未拷 | — | 服务、配置与依赖按本仓结构建立 | 2026-12-09 |
+| `share/README.md` | 34843fa9ff7ed949f522a8e23ae158b9ecbe5124e5317d69855321b5fe74d763 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `share/adapter.mjs` | db1d4b9cdf873025f161e12c03fcc03df033812256860e1f35927447ad7eda50 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `share/adapter.test.mjs` | f18d384d223d2169e9ca2479f276169485ebb9e632775b1a455a520d79767101 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `share/fixture-ui.jsx` | 0cbc03cfe2ebc6f9a2dd151dd2a77d05e8a2211729cdf60709753abe4f5e56d3 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `share/integration.test.mjs` | b1578b350af19c42a805820609b2b2d1af77b0199a5ffd9beb3054cc6e397bca | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `share/server-integration.test.mjs` | 83a2d59377f0c1f6e38c6f9721dc730656cf78eed8418078be163a50b1b99dda | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `share/share-menu.css` | a3b86e20c2c07641c57c1a0951614c8626786b87403d4f8ec51d143117399301 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `share/share-menu.jsx` | 487cf16bed1f6f75fd5ed9142852bbdf06dccab7235f37f077fcb050d2e78df4 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `share/share-result.mjs` | 32c58d08ab1038dc61aae7e0a52b15069148e2541b3bb1b28363c2fb816cbe87 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `share/startup.mjs` | 3098f6c9ba76e0efb37e02015b9a538b8918b9ab9436a00fa00527d5f62c3058 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
+| `src/annotation-input.jsx` | a31c324b1703b4d53fe494bbdb82d9c9f5f1d271ad387a5dbbdc0670c49f832f | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/annotation-time.mjs` | 04b39e1bf7e20e69281119430d27d49481261bb3c6ad70add5b27abfdc840aa6 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/auth-gate-view.jsx` | fe783ac764c006c5c16e39f479ff54199183f1e176c619d1440529446ea92973 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/board-context.jsx` | b27dc495936e6cbd0b4f9e0a39f0fa3a198a44c60cb20c4291a44345f6122f79 | 改造 | `packages/canvas/src/board-context.jsx` | 保留背景、画板与参考线上下文菜单，移除嵌入页导航与桥 | 2026-12-09 |
+| `src/camera-session.mjs` | e3c9c48b902061338b1dc7fe1471c0da20133b21aecf235fe0f0494f710f8b54 | 改造 | `packages/canvas/src/camera-session.mjs` | 换本机存储前缀，保留按场景相机及最近场景 | 2026-12-09 |
+| `src/camera-session.test.mjs` | eeb2ba862ab01d8e35d54adcd6e8f1d1522c7377e23d80c42642e91465c9a382 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/canvas-guides.jsx` | c1a7a55d1dcea75b7f0c749fbdaf0009a0a65bab2b3f2dcdc0c10be10909f9f0 | 改造 | `packages/canvas/src/canvas-guides.jsx` | 接入适配层映射后的屏幕相机，保留参考线操作 | 2026-12-09 |
+| `src/canvas-guides.mjs` | a3d1b9101959420582e62cc0b18c342263fe2c65e06576e6e5c8eeeb7bbe74cb | 改造 | `packages/canvas/src/canvas-guides.mjs` | 换本机存储前缀，移除嵌入内容分支 | 2026-12-09 |
+| `src/canvas-guides.test.mjs` | 66bf89a28c960fb7dc11040042b82a886de7c8c699a913b5f27ad0f5a4331148 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas-toolbar.jsx` | 保留 Astryx 缩放、聚焦、辅助内容开关 | 2026-12-09 |
+| `src/canvas-zoom-input.mjs` | 629b444148db34f7ec018cb5548563c1bdf0d09edf3cf3e2bdc05731e486aaa4 | 原样 | `packages/canvas/src/canvas-zoom-input.mjs` | 修饰键滚轮和触控捏合输入 | 2026-12-09 |
+| `src/canvas-zoom-input.test.mjs` | fed97deab3a323cf71d7ea88cd27896d36bd56b22da47d6477d62011a008b523 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/canvas.jsx` | 84dde9fbf2936479484d7524fb0b916ea64e77c93e8ecda4d2f1a2608b84f371 | 改造 | `packages/canvas/src/canvas.jsx` | 保留相机阈值、缩放、适应视图及标题比例，接入 React Flow 适配层 | 2026-12-09 |
+| `src/color-token-usage.mjs` | e679ad6f58e6d5adf21bc525a7f653718a8be956dd8ccd05fae5ed246325f929 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/device-frame.jsx` | cf9084d7158d04fd54188da6b98707fd421058a7ac3e9aab29e6d18f809596c8 | 重写 | `packages/canvas/src/device-frame.jsx` | 只实现通用设备外壳、状态栏、安全区、静态图片和占位 | 2026-12-09 |
+| `src/devices.mjs` | 15e2d9ec7345f20f060588987063cd4140277e0e141be419e5809bc789f3b2f5 | 改造 | `packages/canvas/src/devices.mjs` | 使用 schema 设备尺寸和通用安全区，保留旧圆角比例 | 2026-12-09 |
+| `src/devices.test.mjs` | 26f085c6a3513f16c2e28dda04498d8c30c7612dfd3870b0ad631f415510d198 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/feedback-freeze.test.cjs` | 80cb5449441016bec451df708bd6516a61d7fee8e7d76c6ac51c6fc4e18b1bb5 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/flow-links.css` | 05027f8a1c93035043137f724e6a12f18099cc3b9684964d73d0d6bacc64c4e2 | 改造 | `packages/canvas/src/flow-links.css` | 保留连线颜色与描边，移除命中带和标签组件 | 2026-12-09 |
+| `src/flow-links.jsx` | 5d626c0b67f78f2af0c66f07c4b4c09ec8dce72f2350fbf1a7b4a180b18ccc56 | 改造 | `packages/canvas/src/flow-links.jsx` | 保留旧曲线比例，改用 React Flow 自定义边及单条 SVG 路径 | 2026-12-09 |
+| `src/frame-styles.jsx` | a51fb014213e186e9d394a5dbb9cfd32baa58bb63f8374347cac6abb8b1417cc | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/inspector-panel.jsx` | 68dab676c820850452d77640ef0bf21fa7a19b5f1f988f2e935156cc8fb9ecdf | 原样 | `packages/canvas/src/inspector-panel.jsx` | 检查器通用容器 | 2026-12-09 |
+| `src/ios-navigation.test.cjs` | 136c5ad0f3f64ccecc5527dbed2115f63fd945fe9453c83394068daba6965c33 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/ios-page-stack.jsx` | 644ef14e0c7ca131476e4eec5c19e2266099340c9d29e1ce1c0d5ee20bc926e6 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/opaque-frame-link.mjs` | 964f9a0667d26dc0faa5e57725490cc2442b874a61016e209684b9e2671d4ceb | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/opaque-frame-link.test.mjs` | 4a7b04556e0f0a02754c22447f137ebb4496a6d3827978f3a3d2f4e575ba44df | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/opening-page.test.cjs` | de7ed8305558c1b365794e0962f4e7ba6e6caa68b77a39ab79bc11167923f105 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/preview-dialog.jsx` | af26d9a32b19ba1aa25f53d62cee03a68ed0ab8700655e668ac67032452148bd | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/preview-recording-local.js` | ec426cd8e9e862a887df97458d9d7a0131166fc49c9402b8bcb6c383cdee750a | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/profile-obstruction.mjs` | b47d3eac8cc8826e790d4ac52fc0b3808fa4ffeb619423965beaba6d4a5edcae | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/profile-obstruction.test.mjs` | 103e8f4530b26e865ef7bef0cc947d6cbc5d2f04a407bac68d3da07740705300 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/remote-reveal.mjs` | a3d516f0f35d065afecdc8aa3a61e605a037e72c4ae2359b54af0c89b4983740 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/remote-reveal.test.mjs` | f01cfb24e021911691a38aef0d0854f963d4df19f336ece3838a1364199dcad4 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/replay-controls.jsx` | 2dca194f5a56378a12d4474d63d34f4da0caadbd946738ccaa6ae2060fef9233 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/replay-url.mjs` | 7a5ca01527bc2c0fc3d4de2047c32e1d8affda26b210f5c0bc7df416840cafbf | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/replay-url.test.mjs` | e016eeb103aaffc8c89c5f821696c5dd868091339abb32d2c586fcee480df8d4 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/request-json.mjs` | e98e3be77090b5d83dcb1178b0e2c4bd1510cbe4d350a1ceeb0159dec2b65f28 | 未拷 | — | 原运行时辅助功能，本期入口未使用 | 2026-12-09 |
+| `src/review-storage/preview-review-store.mjs` | 8bb0269f58761e128ea8f8805aa024733057255b1de2fb9508d214abcd69e925 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/review-storage/review-data.mjs` | 4dfb9095fa610ae19d7ec3ccece486960496406c5da5e8bb6e4950ca6eb67495 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/review-storage/review-images.mjs` | d430019ed1d6329d9e165708c7cce76f9830fed62bc4db58346672a9bcf7144d | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/review-storage/review-recordings.mjs` | 0a533ed6bb4901b614be7f8030719683b905a393d367035ff587d88afbaea525 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/review-storage/review-recordings.test.mjs` | bd11c9e5a805a60f841432aff3253ab38f181d3e4404de89424085afd55b7ce8 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/review-storage/review-videos.mjs` | 05bda8d63b7a0e46b43d261d7881727f5950b5cd8311ca024da9727dba77c74b | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 仅取检查器外壳边框、标题间距和内边距，合入工作区样式 | 2026-12-09 |
+| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/safe-area-policy.mjs` | aad54e6f45320e52c06ac6246b49fbfc59be5b58b2226546ca4fe2e60c834f6f | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/safe-area-policy.test.mjs` | 3d2e27b402ae3ea9b32e11d87ea30cb285e6f9b5ee53134e4546941072f9d20d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/safe-viewport.mjs` | be255b1c8e598120b2df2d8b055b398aaaa1e5e627a63ec2995e45bde9fcdbd1 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/safe-viewport.test.mjs` | 7a63bb8f06de6760c8cbe2f6731264d7ed6292b5131399e8f74f6dc58de4f217 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/scene-nav-icons.mjs` | 7358e53557bb781937c6f6c26ced7aa255ad8b5135262d5fff8f709856cc3491 | 改造 | `packages/canvas/src/scene-nav-icons.mjs` | 保留字形与默认图标，移除旧业务标题映射 | 2026-12-09 |
+| `src/scene-nav.jsx` | 085967cb77d483bfad0b9a93aecb43f2cc90480b5fd248957822085bb5df4b66 | 改造 | `packages/canvas/src/scene-nav.jsx` | 保留 Astryx、拖拽与键盘排序，导航分区按 schema 映射 | 2026-12-09 |
+| `src/scene-order.mjs` | fbe856aac5bb5f62c0c0f54c63f69859a795a433ba11cde9a26954fcb39fc4bd | 改造 | `packages/canvas/src/scene-order.mjs` | 浏览器本地排序，移除文件同步逻辑和存储前缀 | 2026-12-09 |
+| `src/scene-order.test.mjs` | 1233198c3b6de720533e83f54d20124a94897d738530bc3786f84603581d06df | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/shared-preview.mjs` | d0a062a28121bf150a183e9405a0bb081dd05c2e3f260ea2d0cd2ee3c0dd5c57 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/shared-recording.mjs` | 25729cc3d791435553f34a4cf10151656b0f21c0add1d7c07351a8863d0b1e03 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/shortcut-tooltip.jsx` | e3a546824402a61c8fe21a4673eab62c278e2a71eed47a07bffc945786d40f8b | 原样 | `packages/canvas/src/shortcut-tooltip.jsx` | 快捷键提示 | 2026-12-09 |
+| `src/state-replay.test.cjs` | f113b988d9c2d63d995abd7e57492a195bc8c4046264bcb1d51446f9b7e6cfda | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/status-tone.mjs` | ab8a3fe6e532023f21d55eb1df35f2145e902490a778445fe383d07d0e66f567 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
+| `src/status-tone.test.mjs` | 7086db253fc82d70d2f958549b7cc20ffce1ae840f6e67334d9082e99561c682 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/style-draft.mjs` | db31995e6373ada682fbd37a311a09e670501211baa3dc0862c2d85bc26923c6 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/style-handoff-data.mjs` | 308296e154431f0597dbcec0d0c1ee714cf4d7af415f2d73d44e68eab799ae48 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/style-handoff-data.test.mjs` | 0d4c80f42d428082e8a1e480d99babbfe27c3ac9002e07f25d37979b9e5dafff | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+| `src/style-handoff.jsx` | dec89c62211aabb04c18bf729ad30f756a18bea2bfd5ed67a739d63f0d821fdd | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/token-picker.jsx` | 13347218c8d50b28d1147cad85a508dab7311b102647c320d9fbe06229835291 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 改造 | `packages/canvas/src/workspace-header.jsx` | 保留顶部标题和窄屏切换场景，移除旧项目操作入口 | 2026-12-09 |
+| `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，去除无关界面样式和 will-change | 2026-12-09 |
+| `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 保留 Astryx 布局、抽屉和缩放面板，接入描述数据 | 2026-12-09 |
+| `style-handoff-mcp.mjs` | 7b8aa9d9c5d065b0ede28823c5cf0a44b9cbaa0ed3ff65b35e6d3a2a77e433f7 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `style-handoff-store.mjs` | 85814be0d6602795170df4a225a3d31b99bfec36b42f4cf1bf7c80c52faec941 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `style-handoff-store.test.mjs` | 8aeb8c34ff73785404168261ef1afd9282d1ba2235e0108f53e8ecdb72c4f236 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
+
+## 自建前端文件
+
+- `packages/canvas/src/flow-adapter.jsx`
+- `packages/canvas/src/scene-model.mjs`

@@ -1,0 +1,9 @@
+.flow-link {
+  fill: none;
+  stroke: var(--canvas-highlight);
+  stroke-width: var(--canvas-highlight-width);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}

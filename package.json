@@ -1,0 +1,20 @@
+{
+  "name": "miyoo-ux-canvas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "packages/schema",
+    "packages/canvas",
+    "packages/server"
+  ],
+  "scripts": {
+    "build": "npm run build -w @miyoo/canvas",
+    "test": "npm test --workspaces --if-present",
+    "start": "node packages/server/server.mjs",
+    "check:decoupled": "node scripts/check-decoupled.mjs"
+  }
+}

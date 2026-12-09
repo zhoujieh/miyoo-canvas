@@ -1,0 +1,133 @@
+import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import { Position, ReactFlow, useReactFlowStoreApi } from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { DeviceFrame } from './device-frame';
+import { FlowLink } from './flow-links';
+
+export const minimumZoom = 0.09;
+export const maximumZoom = 2;
+export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
+const viewportOf = ({ x, y, s }) => ({ x: -x * s, y: -y * s, zoom: s });
+
+export function useFlowAdapter(initialCamera, onViewportChange) {
+  const camera = useRef(initialCamera);
+  const instance = useRef(null);
+  const frame = useRef(0);
+  const callback = useRef(onViewportChange);
+  useLayoutEffect(() => { callback.current = onViewportChange; }, [onViewportChange]);
+  useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  return useMemo(() => {
+    function paint() {
+      frame.current = 0;
+      const viewport = viewportOf(camera.current);
+      void instance.current?.setViewport(viewport);
+      callback.current(viewport);
+    }
+    return {
+      initialViewport: viewportOf(initialCamera),
+      init(flow) {
+        instance.current = flow;
+        paint();
+      },
+      getCamera: () => camera.current,
+      setCamera(next) {
+        camera.current = { ...next, s: clampZoom(next.s) };
+        if (!frame.current) frame.current = requestAnimationFrame(paint);
+        return camera.current;
+      },
+    };
+  }, [initialCamera]);
+}
+
+// 已测量的节点使用世界坐标端口，避免尺寸观察器用空 DOM 端口覆盖。
+function PreserveStaticPorts() {
+  const { optionsStore, nodesStore } = useReactFlowStoreApi();
+  useLayoutEffect(() => {
+    const { updateNodeInternals } = optionsStore.getState();
+    optionsStore.setState({
+      updateNodeInternals: updates => {
+        const { nodeLookup } = nodesStore.getState();
+        const dynamic = new Map([...updates].filter(([id]) => !nodeLookup.get(id)?.handles?.length));
+        if (dynamic.size) updateNodeInternals(dynamic);
+      },
+    });
+    return () => optionsStore.setState({ updateNodeInternals });
+  }, [nodesStore, optionsStore]);
+  return null;
+}
+
+const Selection = createContext(null);
+const BoardNode = memo(function BoardNode({ id, data: board }) {
+  const { selected, onSelect } = useContext(Selection);
+  const pressed = id === selected;
+  return <section data-board={id} className="canvas-board" aria-label={board.title}>
+    <div className="board-heading">
+      <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}>
+        <span className="board-title-label">{board.title}</span>
+      </button>
+    </div>
+    <div data-board-surface="" className="board-surface" data-selected={pressed}
+      style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
+      <DeviceFrame board={board} />
+      {!pressed && <button className="board-hit-target" type="button"
+        aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
+    </div>
+  </section>;
+});
+
+function CaptionNode({ data }) {
+  return <h3 className="canvas-group-title" data-caption={data.id} data-kind={data.type}>{data.title}</h3>;
+}
+
+const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
+const edgeTypes = { link: FlowLink };
+const noEdges = [];
+
+const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0, height: 0 });
+
+function graphOf(scene) {
+  const ports = new Map(scene.boards.map(board => [board.id, [
+    port('in', 'target', Position.Left, 0, board.h / 2),
+    port('out', 'source', Position.Right, board.w, board.h / 2),
+  ]]));
+  const byId = new Map(scene.boards.map(board => [board.id, board]));
+  const edges = scene.edges.map(edge => {
+    const point = edge.anchor?.point;
+    const source = byId.get(edge.from);
+    const sourceHandle = point ? edge.id : 'out';
+    if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, point.x * source.w, point.y * source.h));
+    return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
+      interactionWidth: 0, selectable: false, focusable: false, data: edge };
+  });
+  const nodes = [
+    ...scene.boards.map(board => ({
+      id: board.id, type: 'board', width: board.w, height: board.h,
+      measured: { width: board.w, height: board.h }, position: { x: board.x, y: board.y },
+      handles: ports.get(board.id), data: board, ariaLabel: board.title,
+    })),
+    ...scene.captions.map(caption => ({
+      id: caption.id, type: 'caption', width: 1, height: 1,
+      position: { x: caption.x, y: caption.y }, data: caption, style: { pointerEvents: 'none' },
+    })),
+  ];
+  return { nodes, edges };
+}
+
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, overlays }) {
+  const { nodes, edges } = useMemo(() => graphOf(scene), [scene]);
+  const choice = useMemo(() => ({ selected, onSelect }), [selected, onSelect]);
+  const init = useCallback(flow => adapter.init(flow), [adapter]);
+  return <div className="flow-viewport">
+    <Selection.Provider value={choice}>
+      <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+        defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+        onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+        nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+        panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+        zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+        <PreserveStaticPorts />
+      </ReactFlow>
+    </Selection.Provider>
+  </div>;
+});

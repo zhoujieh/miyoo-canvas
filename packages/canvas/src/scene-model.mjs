@@ -1,0 +1,110 @@
+import { deviceGeometry } from './devices.mjs';
+
+export const overviewId = ':overview';
+const ungroupedId = ':ungrouped';
+const gap = 188;
+
+export function createSceneModel(canvas, layout, devices) {
+  const children = new Map();
+  const boards = new Map();
+  const graph = new Map();
+  const groupOf = new Map();
+  const positions = layout?.nodes ?? {};
+  const titleOf = item => item.title ?? item.id;
+  for (const [type, nodes] of [['group', canvas.groups], ['page', canvas.pages], ['board', canvas.scenes]]) {
+    for (const item of nodes ?? []) {
+      const siblings = children.get(item.parent) ?? [];
+      siblings.push({ ...item, type, title: titleOf(item) });
+      children.set(item.parent, siblings);
+    }
+  }
+
+  function arrange(items, kind = 'flow', root = false, stack = false) {
+    const vertical = root || kind === 'state' || stack;
+    const spacing = root || vertical ? 400 : gap;
+    const measured = items.map(item => {
+      const placed = Object.hasOwn(positions, item.id) ? positions[item.id] : undefined;
+      if (item.type === 'board') {
+        const device = deviceGeometry(item, placed, canvas.defaults, devices);
+        return { ...item, placed, device, w: device.w, h: device.h, theme: (item.theme ?? canvas.defaults?.theme) === 'dark' ? 'dark' : 'light' };
+      }
+      // 同排且固定位置的页面各自占一列，缺省子板向下排，避免侵占下一页。
+      const hasPageToRight = item.type === 'page' && placed && items.some(sibling =>
+        sibling.type === 'page' && Object.hasOwn(positions, sibling.id) &&
+        positions[sibling.id].y === placed.y && positions[sibling.id].x > placed.x);
+      const next = arrange(children.get(item.id) ?? [], item.kind ?? kind, false, hasPageToRight);
+      return { ...item, placed, children: next.items, w: placed?.w ?? next.w, h: placed?.h ?? next.h };
+    });
+    let cursor = 0, w = 0, h = 0;
+    const placedItems = measured.filter(item => item.placed).toSorted((left, right) =>
+      vertical ? left.placed.y - right.placed.y : left.placed.x - right.placed.x);
+    for (const item of measured) {
+      if (!item.placed) {
+        // 缺省位置按数组顺序，并避开同一容器内已手工指定的位置。
+        for (const existing of placedItems) {
+          const start = vertical ? existing.placed.y : existing.placed.x;
+          const end = start + (vertical ? existing.h : existing.w);
+          if (cursor < end + spacing && cursor + (vertical ? item.h : item.w) + spacing > start) cursor = end + spacing;
+        }
+      }
+      item.x = item.placed?.x ?? (vertical ? 0 : cursor);
+      item.y = item.placed?.y ?? (vertical ? cursor : 0);
+      if (!item.placed) cursor += (vertical ? item.h : item.w) + spacing;
+      w = Math.max(w, item.x + item.w);
+      h = Math.max(h, item.y + item.h);
+    }
+    return { items: measured, w, h };
+  }
+
+  function flatten(items, x, y, group, hiddenInOverview = false) {
+    const entries = [];
+    for (const item of items) {
+      const world = { ...item, x: x + item.x, y: y + item.y, hiddenInOverview };
+      entries.push(world);
+      groupOf.set(item.id, group);
+      if (item.type === 'board') boards.set(item.id, world);
+      else entries.push(...flatten(item.children, world.x, world.y, group, hiddenInOverview || Boolean(item.placed?.collapsed)));
+    }
+    return entries;
+  }
+
+  const root = children.get(undefined) ?? [];
+  const other = root.filter(item => item.type !== 'group');
+  const groups = root.filter(item => item.type === 'group');
+  if (other.length) {
+    children.set(ungroupedId, other);
+    groups.push({ id: ungroupedId, type: 'group', title: '未分组' });
+  }
+  const topLevel = arrange(groups, 'flow', true).items;
+  for (const group of topLevel) {
+    const members = flatten(group.children, group.x, group.y, group.id);
+    graph.set(group.id, members);
+    groupOf.set(group.id, group.id);
+  }
+  const overview = topLevel.flatMap(group => [
+    { ...group, hiddenInOverview: false },
+    ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => !item.hiddenInOverview)),
+  ]);
+  graph.set(overviewId, overview);
+  const navItem = group => ({ id: group.id, title: group.title, group: group.kind });
+  const navigation = [
+    { id: overviewId, hidden: true, title: '全部场景', items: [{ id: overviewId, title: '全部场景' }] },
+    { id: 'flow', title: '用户使用场景', items: topLevel.filter(group => group.kind === 'flow').map(navItem) },
+    { id: 'state', title: '交互状态展示', items: topLevel.filter(group => group.kind === 'state').map(navItem) },
+    { id: 'free', title: '场景分组', items: topLevel.filter(group => group.kind !== 'flow' && group.kind !== 'state').map(navItem) },
+  ];
+
+  return {
+    navigation, boards,
+    initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? overviewId,
+    scene(id) {
+      const items = graph.get(id) ?? [];
+      const boards = items.filter(item => item.type === 'board');
+      const ids = new Set(boards.map(item => item.id));
+      return {
+        id, boards, captions: items.filter(item => item.type !== 'board'),
+        edges: (canvas.links ?? []).filter(link => ids.has(link.from) && ids.has(link.to)),
+      };
+    },
+  };
+}
