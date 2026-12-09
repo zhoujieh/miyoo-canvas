@@ -4,7 +4,7 @@
 
 ## 目标与原因
 
-上一轮（`docs/plan/S1c2b结果.md`、`S1d结果.md`）留下两个缺口：
+上一轮（`docs/results/S1c2b结果.md`、`S1d结果.md`）留下两个缺口：
 
 1. 真实场景 A 的 35 块 H5 中 23 块因代理保留上游 `frame-ancestors` 而只剩 iframe 空壳；方案（S0-b）里 H 形态代理本来就**剥掉** `frame-ancestors` 与 `X-Frame-Options`。实时页成本因此被低估。
 2. S1d 的同站/OAC/降级对照是用合成页、纯 Canvas2D 画布、并且有另一个 worker 同时干扰的情况下测的，帧率数字不可信。

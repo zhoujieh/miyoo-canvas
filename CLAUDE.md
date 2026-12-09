@@ -6,7 +6,7 @@
 
 - **Claude 只负责规划**：读方案与现状、拆任务、写任务书、定验收标准、评审 Codex 的产出、向用户汇报。
 - **Codex 负责执行**：写代码、改配置、跑探针与脚本、生成数据、提交。
-- Claude 可以直接写或改的只有**文字类产物**：`docs/plan/` 下的方案与结果文档、`CLAUDE.md`、`AGENTS.md`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Codex 改。
+- Claude 可以直接写或改的只有**文字类产物**：`docs/` 下的方案、任务书、约定与结果文档（按场景分在 `plan/`、`tasks/`、`conventions/`、`results/`，见 `docs/conventions/分支与工作树管理约定.md` §6）、`CLAUDE.md`、`AGENTS.md`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Codex 改。
 - 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态）Claude 可以自己跑，用来评审与验收。
 - 例外：用户当次明确说「你来改」时，按用户说的办。
 
@@ -54,6 +54,7 @@ Codex 可选型号以 `~/.codex/models_cache.json` 中 `visibility` 为 `list` �
 - 看 `git diff`，跑任务书里的验收命令，核对范围是否越界、约束是否遵守、结论是否标注实测/推测。
 - 不通过就写明差距，回给 Codex 重做；通过才向用户汇报。汇报用简明中文，结论先行，如实说失败与未做的部分。
 - 只有 Claude 能核对的事（与方案 v5 是否一致、是否该改方案）由 Claude 判断并写进 `docs/plan/`。
+- 分支命名、工作树使用、回收与定期盘点按 `docs/conventions/分支与工作树管理约定.md` 办。
 
 ## 共同约束（Claude 与 Codex 都适用）
 

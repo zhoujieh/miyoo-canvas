@@ -2,7 +2,7 @@
 
 日期：2026-12-08　环境同 S1（M1、Orca 1.4.297 内置浏览器 Chromium 156、1638×1015、DPR 2、60 Hz）。
 标记：**【实测】** 本机跑出来；**【推测】** 据文档或旁证；**【未测】**。
-执行：Codex（gpt-6.2-sol / high）按 `docs/plan/任务书-S1c选型对标.md` 跑，Claude 评审。探针源码 `probes/s1c/`（`node probes/s1c/setup.mjs` 一条命令在仓库外临时目录安装、打包、起服务；**仓库内没有任何依赖与产物**）。完整汇总在本机 `probes/s1c/.summary.md`（已 `.gitignore`）。
+执行：Codex（gpt-6.2-sol / high）按 `docs/tasks/任务书-S1c选型对标.md` 跑，Claude 评审。探针源码 `probes/s1c/`（`node probes/s1c/setup.mjs` 一条命令在仓库外临时目录安装、打包、起服务；**仓库内没有任何依赖与产物**）。完整汇总在本机 `probes/s1c/.summary.md`（已 `.gitignore`）。
 候选：A `@xyflow/react`（React Flow）、B `konva`、D 对照组「Canvas2D + rbush + 自写手势」。tldraw 因许可（生产禁用）不测，Excalidraw 与 PixiJS 不展开。
 
 ## 结论（2026-12-08 用户按推荐确认；S1c-2 已验证 300 板达标，见末尾）
@@ -25,7 +25,7 @@
 
 **适配层**：S1c 实测三家适配代码只有 111~149 行，绑定很浅。我们自己的场景模型、分档调度、实时页预算、缩略图缓存都放在引擎之外，引擎只管视口、板与边的呈现、事件；真到几千板，只把全景那一层换成 Canvas 渲染（Konva 或自写 + `rbush`），不推倒重来。
 
-**S1c-2 的通过标准**（任务书 `docs/plan/任务书-S1c2-ReactFlow优化.md`）：优化后的 React Flow 在 300 板合成场景的全景/页面平移与缩放 P95 ≤ 20 ms（重复 3 次取中位数），Astryx 组件能在节点里正常构建与运行；不通过则回退 Konva（+ rbush）。真实 69 板场景作为 S1c-2b，另需用户登录一次。
+**S1c-2 的通过标准**（任务书 `docs/tasks/任务书-S1c2-ReactFlow优化.md`）：优化后的 React Flow 在 300 板合成场景的全景/页面平移与缩放 P95 ≤ 20 ms（重复 3 次取中位数），Astryx 组件能在节点里正常构建与运行；不通过则回退 Konva（+ rbush）。真实 69 板场景作为 S1c-2b，另需用户登录一次。
 
 **【实测】引擎不是瓶颈，重页面才是**：300 板挂 4 个重动画页（S1b 的 `anim` 页，同站）时，三家的画布帧间隔 P95 都在 100~134 ms，几乎一样。与 S1b 一致：实时页的**预算、降级和站点形态**（S1d）比引擎选择更决定体验。
 

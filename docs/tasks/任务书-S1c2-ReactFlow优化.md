@@ -4,7 +4,7 @@
 
 ## 目标与原因
 
-长远选型已定：以 React Flow（`@xyflow/react`，MIT）为画布引擎，外加可替换的引擎适配层，Konva 作回退（见 `docs/plan/S1c选型.md`）。S1c 里未优化的 React Flow 在 300 板全景平移/缩放 P95 为 33.5 / 33.4 ms，1000 板 66.7 ms，是主要风险。本任务回答：**优化后的 React Flow 能否在 300 板达到 P95 ≤ 20 ms；Astryx 组件能否在节点里正常构建与运行；适配层接口长什么样。** 通过则定稿；不通过则回退 Konva。
+长远选型已定：以 React Flow（`@xyflow/react`，MIT）为画布引擎，外加可替换的引擎适配层，Konva 作回退（见 `docs/results/S1c选型.md`）。S1c 里未优化的 React Flow 在 300 板全景平移/缩放 P95 为 33.5 / 33.4 ms，1000 板 66.7 ms，是主要风险。本任务回答：**优化后的 React Flow 能否在 300 板达到 P95 ≤ 20 ms；Astryx 组件能否在节点里正常构建与运行；适配层接口长什么样。** 通过则定稿；不通过则回退 Konva。
 
 ## 范围与环境
 
