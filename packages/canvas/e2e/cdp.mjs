@@ -119,9 +119,9 @@ export async function withBrowser(profile, run) {
       await evaluate(sel => document.querySelector(sel).select(), selector);
       await insert(value);
     }
-    async function shot(file) {
+    async function shot(file, clip) {
       await delay(150);
-      const { data } = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      const { data } = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip });
       await writeFile(file, Buffer.from(data, 'base64'));
     }
     await call('Runtime.enable');

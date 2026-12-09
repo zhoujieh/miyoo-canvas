@@ -45,7 +45,7 @@ const app = await start({ project, port: 0 });
 try {
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     const shot = name => b.shot(path.join(shots, name + '.png'));
-    const fixShot = name => b.shot(path.join(fixShots, name + '.png'));
+    const fixShot = (name, clip) => b.shot(path.join(fixShots, name + '.png'), clip);
     const replaceFile = async (file, raw) => {
       await writeFile(file + '.tmp', raw);
       await rename(file + '.tmp', file);
@@ -243,7 +243,11 @@ try {
     '已解决钉子颜色弱化');
     await fixShot('resolved-pin');
     await b.wait(statusForLocalNote('重新打开'));
-    await fixShot('inspector-comments');
+    const inspectorClip = await b.evaluate(selector => {
+      const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+      return { x, y, width, height, scale: 1 };
+    }, inspector);
+    await fixShot('inspector-comments', inspectorClip);
     await b.click(statusForLocalNote('重新打开'));
     await b.wait(statusForLocalNote('标为已解决'));
     assert.equal(await rawRead(annotations), openBytes);
