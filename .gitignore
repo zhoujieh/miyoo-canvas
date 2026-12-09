@@ -4,3 +4,5 @@ node_modules/
 .miyoo-local/
 
 probes/embed/.results.json
+probes/perf/.results.json
+probes/perf/.s1-summary.md
