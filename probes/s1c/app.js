@@ -1,0 +1,204 @@
+import { synthetic, validateScene, rect, extent, boardBox, intersects } from './scene.mjs';
+import { prepareThumbs, thumbCache } from './thumbs.js';
+import { liveLayer } from './live.js';
+import { viewSize, cases, path, measure } from './bench.js';
+
+const stage = document.querySelector('#stage');
+const run = document.querySelector('#run');
+const status = document.querySelector('#status');
+const query = new URLSearchParams(location.search);
+const minScale = .005, maxScale = 2;
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const say = text => { status.textContent = text; };
+
+async function save(engine, tag, data) {
+  const response = await fetch('/results', { method: 'POST',
+    body: JSON.stringify({ engine, tag, data }) });
+  if (!response.ok) throw new Error('保存结果失败：' + response.status);
+}
+
+function mount(engine, scene, photos, liveEnabled, preview = false) {
+  const surface = document.createElement('div');
+  surface.className = 'surface';
+  stage.append(surface);
+  const marks = new Map();
+  const byId = new Map(scene.boards.map(b => [b.id, b]));
+  const thumbs = thumbCache(photos, schedule);
+  const live = liveLayer(stage, query.has('heavy'));
+  const layout = new Map();
+  let size = viewSize(stage), camera = { x: 0, y: 0, s: .08 };
+  let frame, renderer, visible = 0, maxVisible = 0;
+  const move = (id, x, y, dropped) => {
+    const b = byId.get(id);
+    b.x = x;
+    b.y = y;
+    renderer.moved?.(b);
+    if (dropped) {
+      layout.set(id, { x, y });
+      say(b.title + ' 已记录落点');
+    }
+    schedule();
+  };
+  const api = {
+    camera: () => camera,
+    invalidate: schedule,
+    byId,
+    setCamera(next) {
+      camera = next;
+      schedule();
+    },
+    zoom(x, y, factor) {
+      const s = clamp(camera.s * factor, minScale, maxScale);
+      api.setCamera({ s, x: camera.x + x / camera.s - x / s, y: camera.y + y / camera.s - y / s });
+    },
+    move,
+    annotate(id, x, y) {
+      const b = byId.get(id);
+      const point = { x: clamp((x - b.x) / b.w, 0, 1), y: clamp((y - b.y) / b.h, 0, 1) };
+      marks.set(id, [...(marks.get(id) ?? []), point]);
+      say(b.title + ' 标注 ' + point.x.toFixed(3) + ', ' + point.y.toFixed(3));
+      schedule();
+    },
+  };
+
+  renderer = engine(surface, scene, api);
+  const resize = new ResizeObserver(() => {
+    const next = viewSize(stage);
+    if (size.w !== next.w || size.h !== next.h || size.dpr !== next.dpr) schedule();
+  });
+  resize.observe(stage);
+  function schedule() {
+    if (preview && frame === undefined) frame = requestAnimationFrame(() => {
+      frame = undefined;
+      render(camera);
+    });
+  }
+  function render(next, sample = false) {
+    camera = next;
+    size = viewSize(stage);
+    const box = rect(camera.x, camera.y, camera.x + size.w / camera.s, camera.y + size.h / camera.s);
+    const boards = renderer.visible?.(box) ?? scene.boards.filter(b => intersects(boardBox(b), box));
+    const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
+    const rank = b => (b.x + b.w / 2 - cx) ** 2 + (b.y + b.h / 2 - cy) ** 2;
+    const closest = camera.s >= .12 ? [...boards].sort((a, b) => rank(a) - rank(b)) : [];
+    const active = liveEnabled && camera.s >= .6 ? closest.filter(b => b.url).slice(0, 4) : [];
+    const liveIds = new Set(active.map(b => b.id));
+    thumbs.update(closest, camera, size, liveIds);
+    renderer.draw({ camera, size, box, boards, thumbs, marks, minZoom: preview ? minScale : .05 });
+    live.update(active, camera, marks);
+    visible = boards.length;
+    if (sample) {
+      maxVisible = Math.max(maxVisible, visible);
+      live.sample();
+    }
+  }
+  function center(bounds, s) {
+    const { w, h } = viewSize(stage);
+    render({ s, x: (bounds.minX + bounds.maxX - w / s) / 2,
+      y: (bounds.minY + bounds.maxY - h / s) / 2 });
+  }
+  return {
+    render,
+    focus(id) {
+      if (!byId.has(id)) throw new Error('不存在的板：' + id);
+      center(boardBox(byId.get(id)), .9);
+      return camera;
+    },
+    fitView() {
+      const bounds = extent(scene.boards);
+      const { w, h } = viewSize(stage);
+      const s = clamp(.9 * Math.min(w / (bounds.maxX - bounds.minX), h / (bounds.maxY - bounds.minY)), minScale, maxScale);
+      center(bounds, s);
+      return camera;
+    },
+    toggleMap: renderer.toggleMap,
+    state: () => ({ camera, layout: Object.fromEntries(layout), marks: Object.fromEntries(marks), visible, ...renderer.stats?.() }),
+    stats: () => ({ maxVisible, thumbs: thumbs.stats(), live: live.stats(), ...renderer.stats?.() }),
+    async dispose() {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      live.dispose();
+      renderer.dispose();
+      surface.remove();
+      await thumbs.dispose();
+    },
+  };
+}
+
+export function start(name, engine) {
+  void initialize().catch(async error => {
+    say('失败：' + error);
+    await save(name, 'init/error', String(error.stack ?? error));
+  });
+  async function initialize() {
+    const external = query.get('scene');
+    const selected = Number(query.get('n') ?? 300);
+    if (![300, 1000, 3000].includes(selected)) throw new Error('n 须为 300、1000 或 3000');
+    const fixture = external ? validateScene(await fetch(external).then(r => {
+      if (!r.ok) throw new Error('读取场景失败：' + r.status);
+      return r.json();
+    })) : synthetic(selected);
+    const photos = await prepareThumbs(say);
+    const storageKey = external ? '外部/' + fixture.boards.length : '合成';
+    let preview;
+    let running = false;
+    function showPreview() {
+      preview = mount(engine, structuredClone(fixture), photos, true, true);
+      preview.fitView();
+      document.querySelector('#focus').onclick = () => preview.focus(fixture.boards[0].id);
+      document.querySelector('#fit').onclick = () => preview.fitView();
+      document.querySelector('#minimap').hidden = !preview.toggleMap;
+      document.querySelector('#minimap').onclick = () => preview.toggleMap?.();
+      for (const button of document.querySelectorAll('#bar button')) button.disabled = false;
+      say(name + ' · 就绪 · ' + fixture.boards.length + ' 板');
+    }
+    async function suite({ sizes = [selected], modes = cases, runId = new Date().toISOString() } = {}) {
+      if (running) throw new Error('对标正在运行');
+      if (sizes.some(size => ![300, 1000, 3000].includes(size)) || modes.some(mode => !cases.includes(mode))) {
+        throw new Error('测试档位无效');
+      }
+      running = true;
+      for (const button of document.querySelectorAll('#bar button')) button.disabled = true;
+      await preview.dispose();
+      let count = 0;
+      try {
+        for (const n of external ? [fixture.boards.length] : sizes) {
+          const scene = external ? fixture : synthetic(n);
+          const bounds = extent(scene.boards);
+          for (const kind of modes) {
+            const live = kind.endsWith('-live');
+            const label = name + ' / ' + n + ' / ' + kind;
+            const data = await measure(stage, say, async () => {
+              const job = mount(engine, structuredClone(scene), photos, live);
+              const size = viewSize(stage);
+              const framePath = Array.from({ length: 201 }, (_, i) => path(kind, bounds, size, i / 200));
+              try { job.render(framePath[0]); }
+              catch (error) {
+                await job.dispose();
+                throw error;
+              }
+              return { draw: u => job.render(framePath[Math.round(u * 200)], true), stats: job.stats, dispose: job.dispose };
+            }, label);
+            await save(name, storageKey + (query.has('heavy') ? '/重页/' : '/') + n + '/' + kind, {
+              ...data, kind, count: n, edges: scene.edges.length, labels: scene.edges.filter(e => e.label).length,
+              thumbJPEGBytes: photos.sizes, ua: navigator.userAgent, url: location.href, runId,
+            });
+            count++;
+          }
+        }
+        say(name + ' · 完成 ' + count + ' 项');
+        return count;
+      } finally {
+        showPreview();
+        running = false;
+      }
+    }
+    showPreview();
+    window.miyooS1c = {
+      run: suite, ready: true, scene: { boards: fixture.boards.length, edges: fixture.edges.length },
+      focus: id => preview.focus(id), fitView: () => preview.fitView(), state: () => preview.state(),
+      setViewport: camera => preview.render(camera),
+    };
+    run.onclick = () => void suite().catch(error => say(String(error)));
+  }
+}
