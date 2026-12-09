@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>合成重页面</title>
+<style>
+body{margin:0;color:#14253e;background:#edf1f8;font:14px system-ui}
+header{position:sticky;top:0;padding:14px;color:white;background:#204975;z-index:1}
+main{padding:10px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.cards article{padding:6px;min-height:60px;border-radius:8px;background:white;box-shadow:0 2px 6px #24456a44}
+.cards span,.cards i{display:block}
+.cards i{height:4px;margin-top:6px;background:linear-gradient(90deg,#2e7eba,#ab6de3)}
+.motion{height:770px;position:relative;overflow:hidden;background:repeating-conic-gradient(#578db4 0% 25%,#342a70 0% 50%) 0/64px 64px}
+.motion b{position:absolute;width:29%;height:9%;display:grid;place-items:center;border-radius:16px;
+  color:#fff;background:#e1ecff40;backdrop-filter:blur(12px);animation:drift 1.7s ease-in-out infinite alternate}
+@keyframes drift{from{transform:translate(-8px,-6px) rotate(-6deg);box-shadow:0 2px 5px #030b1744}
+  to{transform:translate(16px,15px) rotate(9deg);box-shadow:0 15px 28px #030b17ee}}
+canvas,video{display:block;width:100%;height:auto}
+.images{columns:2;column-gap:8px}
+.images img{display:block;width:100%;margin-bottom:8px;border-radius:8px;background:#d4e1f2}
+</style>
+<header>合成重页面</header><main></main>
+<script type=module src=/heavy-page.js></script>

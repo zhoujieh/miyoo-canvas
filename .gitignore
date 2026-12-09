@@ -6,3 +6,4 @@ node_modules/
 probes/embed/.results.json
 probes/perf/.results.json
 probes/perf/.s1-summary.md
+probes/perf/.s1b-summary.md

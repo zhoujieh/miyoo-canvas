@@ -300,6 +300,10 @@ async function env() {
 window.S1 = { suiteRender, suiteLive, suiteFocus, suiteRefresh, env, makeThumbs, post, sleep };
 (async () => {
   const suite = q.get('suite'); if (!suite) { say('ready (use ?suite=env|render|live|focus|refresh)'); return; }
+  if (['heavy', 'thumbs', 'edges', 'mixed', 'bigview'].includes(suite)) {
+    await import('./s1b.js');
+    return;
+  }
   await makeThumbs();
   try {
     let r;
