@@ -328,7 +328,7 @@ function flowEngine(flags, Header, Provider) {
   };
 }
 
-export function startFlow(name, { Header, Provider = React.Fragment } = {}) {
+export function startFlow(name, { Header, Provider = React.Fragment, external = false } = {}) {
   const full = ['lod', 'memo', 'edges', 'interaction', 'contain', 'image'];
   const params = new URLSearchParams(location.search);
   const variant = params.get('opt') ?? 'full';
@@ -341,6 +341,7 @@ export function startFlow(name, { Header, Provider = React.Fragment } = {}) {
   if (!Object.hasOwn(options, variant)) throw new Error('未知优化组合：' + variant);
   const flags = Object.fromEntries([...full, 'content', 'will'].map(key => [key, options[variant].includes(key)]));
   start(name, flowEngine(flags, Header, Provider), {
+    external,
     variant: dense ? variant + '-dense' : variant,
     fixture: dense ? denseScene : undefined,
     path: dense ? densePath : undefined,

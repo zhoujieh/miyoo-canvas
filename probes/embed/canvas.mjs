@@ -33,28 +33,31 @@ function injectHtml(html, scriptSrc, mode, base) {
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + tag) : tag + html
 }
 
-function proxy(req, res, { target, mode, base }) {
+function proxy(req, res, { target, mode, base, rules = PROXY_RULES, bridgeRules = BRIDGE_RULES,
+  preserveFramePolicy = false }) {
   const UP_ORIGIN = UP_ORIGIN_OF(target)
   const u = new URL(req.url, 'http://x')
   const upPath = mode === 'P' ? u.pathname.slice(base.length) + u.search || '/' : req.url
   const logical = mode === 'P' ? (u.pathname.slice(base.length) || '/') : u.pathname
-  const rule = PROXY_RULES.find((r) => r.method === req.method && r.path === logical)
+  const rule = rules.find((r) => r.method === req.method && r.path === logical)
   if (rule) { res.writeHead(rule.status, { 'content-type': 'application/json', 'x-miyoo-mock': 'proxy' }); return res.end(JSON.stringify(rule.body)) }
   if (u.pathname === (mode === 'P' ? base : '') + '/__miyoo/bridge.js' || u.pathname === '/__miyoo/bridge.js') {
     res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' })
-    return res.end(bridgeSrc({ rules: BRIDGE_RULES, base: mode === 'P' ? base : '', mode }))
+    return res.end(bridgeSrc({ rules: bridgeRules, base: mode === 'P' ? base : '', mode }))
   }
   const headers = { ...req.headers, host: `${target.host}:${target.port}`, 'accept-encoding': 'identity' }
   if (headers.origin) headers.origin = UP_ORIGIN // 上游常校验 Origin/Referer
   if (headers.referer) headers.referer = UP_ORIGIN + new URL(headers.referer).pathname.replace(mode === 'P' ? base : '', '')
   const up = http.request({ host: target.host, port: target.port, method: req.method, path: upPath, headers }, (ur) => {
     const h = { ...ur.headers }
-    delete h['x-frame-options']
-    if (h['content-security-policy']) { const c = stripCsp(h['content-security-policy']); if (c) h['content-security-policy'] = c; else delete h['content-security-policy'] }
+    if (!preserveFramePolicy) {
+      delete h['x-frame-options']
+      if (h['content-security-policy']) { const c = stripCsp(h['content-security-policy']); if (c) h['content-security-policy'] = c; else delete h['content-security-policy'] }
+    }
     if (h.location) { const rel = h.location.startsWith(UP_ORIGIN) ? h.location.slice(UP_ORIGIN.length) : h.location; h.location = rel.startsWith('/') ? (mode === 'P' ? base : '') + rel : rel }
     if (h['set-cookie']) h['set-cookie'] = h['set-cookie'].map((c) => c.replace(/;\s*Domain=[^;]*/i, '').replace(/;\s*Path=\//i, mode === 'P' ? `; Path=${base}/` : '; Path=/'))
     const ct = String(h['content-type'] || '')
-    if (ct.startsWith('text/html')) {
+    if (req.method !== 'HEAD' && ct.startsWith('text/html')) {
       const chunks = []
       ur.on('data', (c) => chunks.push(c))
       ur.on('end', () => {
@@ -66,6 +69,19 @@ function proxy(req, res, { target, mode, base }) {
   })
   up.on('error', (e) => { res.writeHead(502).end('proxy error ' + e.message) })
   req.pipe(up)
+}
+
+// 保留上游嵌入限制。默认只转发 GET/HEAD，写入例外须匹配同源 POST 和精确路径。
+export function proxyReadOnlyHost(req, res, target, { postPaths = [], onBlocked } = {}) {
+  const { pathname, search } = new URL(req.url, 'http://localhost')
+  const allowedPost = req.method === 'POST' && !search && postPaths.includes(pathname)
+    && req.url === pathname && req.headers.origin === 'http://' + req.headers.host
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !allowedPost) {
+    onBlocked?.(req.method, pathname)
+    return res.writeHead(405, { allow: 'GET, HEAD' }).end()
+  }
+  return proxy(req, res, { target, mode: 'H', base: '', rules: [], bridgeRules: [],
+    preserveFramePolicy: true })
 }
 
 function tunnel(req, sock, head, { target, mode, base }) { // WebSocket 透传

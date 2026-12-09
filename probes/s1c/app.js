@@ -1,7 +1,8 @@
-import { synthetic, validateScene, rect, extent, boardBox, intersects } from './scene.mjs';
+import { synthetic, rect, extent, boardBox, intersects } from './scene.mjs';
 import { prepareThumbs, thumbCache } from './thumbs.js';
 import { liveLayer } from './live.js';
 import { viewSize, cases, path, measure } from './bench.js';
+import { loadScene, scenePath, scenePhotos } from './real-scene.js';
 
 const stage = document.querySelector('#stage');
 const run = document.querySelector('#run');
@@ -166,11 +167,9 @@ export function start(name, engine, options = {}) {
     const external = query.get('scene');
     const selected = Number(query.get('n') ?? 300);
     if (![300, 1000, 3000].includes(selected)) throw new Error('n 须为 300、1000 或 3000');
-    const fixture = external ? validateScene(await fetch(external).then(r => {
-      if (!r.ok) throw new Error('读取场景失败：' + r.status);
-      return r.json();
-    })) : synthetic(selected);
-    const photos = await prepareThumbs(say);
+    const real = external && (options.external || query.has('miyoo-real'));
+    const fixture = external ? await loadScene(external) : synthetic(selected);
+    const photos = real ? await scenePhotos(fixture.boards, say) : await prepareThumbs(say);
     const preparation = await options.prepare?.(photos, fixture.boards, say);
     const storageKey = external ? '外部/' + fixture.boards.length : '合成';
     let preview;
@@ -179,7 +178,8 @@ export function start(name, engine, options = {}) {
       const scene = external ? fixture : options.fixture?.(selected) ?? fixture;
       preview = mount(engine, structuredClone(scene), photos, true, true, options.resource);
       preview.fitView();
-      document.querySelector('#focus').onclick = () => preview.focus(fixture.boards[0].id);
+      const focusBoard = (real && fixture.boards.find(b => b.url)) || fixture.boards[0];
+      document.querySelector('#focus').onclick = () => preview.focus(focusBoard.id);
       document.querySelector('#fit').onclick = () => preview.fitView();
       document.querySelector('#minimap').hidden = !preview.toggleMap;
       document.querySelector('#minimap').onclick = () => preview.toggleMap?.();
@@ -207,7 +207,7 @@ export function start(name, engine, options = {}) {
                 const job = mount(engine, structuredClone(scene), photos, live, false, options.resource);
                 const size = viewSize(stage);
                 const framePath = Array.from({ length: 201 }, (_, i) =>
-                  (options.path ?? path)(kind, bounds, size, i / 200));
+                  real ? scenePath(kind, scene, size, i / 200) : (options.path ?? path)(kind, bounds, size, i / 200));
                 const started = performance.now();
                 try { job.render(framePath[0]); }
                 catch (error) {
@@ -221,11 +221,12 @@ export function start(name, engine, options = {}) {
                   : undefined;
                 return { draw: u => job.render(framePath[Math.round(u * 200)], true),
                   stats: () => options.variant ? { ...job.stats(), initialCommitMs, firstPaintOpportunityMs } : job.stats(), dispose: job.dispose };
-              }, label);
+              }, label, { strictThrottle: Boolean(real) });
               const key = storageKey + (query.has('heavy') ? '/重页/' : '/') + n + '/' + kind;
               await save(name, query.has('repeat') ? [runId, options.variant ?? '原版', key, repetition].join('/') : key, {
                 ...data, kind, count: n, edges: scene.edges.length, labels: scene.edges.filter(e => e.label).length,
-                ...preparation, thumbJPEGBytes: photos.sizes, ua: navigator.userAgent, url: location.href, runId,
+                ...photos.preparation, ...preparation, thumbJPEGBytes: photos.sizes, ua: navigator.userAgent,
+                ...(!real && { url: location.href }), runId,
               });
               count++;
             }
@@ -243,6 +244,7 @@ export function start(name, engine, options = {}) {
       run: suite, ready: true, scene: { boards: fixture.boards.length, edges: fixture.edges.length },
       focus: id => preview.focus(id), fitView: () => preview.fitView(), state: () => preview.state(),
       setViewport: camera => preview.render(camera),
+      ...(real && { interact: enabled => stage.toggleAttribute('data-miyoo-interact', enabled) }),
       ...(options.variant && { adapter: () => preview.adapter }),
     };
     run.onclick = () => void suite().catch(error => say(String(error)));

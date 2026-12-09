@@ -106,7 +106,7 @@ async function memory() {
   return { heap, rss };
 }
 
-export async function measure(stage, say, prepare, label) {
+export async function measure(stage, say, prepare, label, { strictThrottle = false } = {}) {
   const rejected = [];
   const duration = 3000;
   for (let attempt = 1; attempt <= 4; attempt++) {
@@ -124,7 +124,10 @@ export async function measure(stage, say, prepare, label) {
       } finally {
         await job.dispose();
       }
-      const throttled = timing.p50 >= 500 || timing.over900 >= 2;
+      const slowCadence = strictThrottle
+        ? timing.frameGapsMs.filter(gap => gap >= 900 && gap <= 1100).length : 0;
+      const throttled = strictThrottle ? slowCadence >= 2 && slowCadence >= timing.frames / 2
+        : timing.p50 >= 500 || timing.over900 >= 2;
       if (!throttled && !timing.resized && !timing.hidden) {
         const mib = 1024 ** 2;
         return { ...timing, ...stats, attempt, rejected, idle, duration,
