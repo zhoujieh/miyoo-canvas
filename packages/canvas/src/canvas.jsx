@@ -129,6 +129,10 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     behavior.current = 'free';
     onSelect(id);
   }, [onSelect]);
+  const follow = useCallback(id => {
+    select(id);
+    fitView('focus', id);
+  }, [select, fitView]);
 
   const pan = useCallback((dx, dy) => {
     behavior.current = 'free';
@@ -221,9 +225,9 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       guides.end(event);
       if (gesture.current?.id === event.pointerId) gesture.current = null;
     }}>
-    <BoardContext area={area} guides={guides} onFocusBoard={id => { select(id); fitView('focus', id); }}>
+    <BoardContext area={area} guides={guides} onFocusBoard={follow}>
       <div className="canvas-grid" aria-hidden="true" />
-      <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} overlays={overlays} />
+      <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays} />
       {guides.guideLayer}
     </BoardContext>
     <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}

@@ -1,5 +1,5 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
-import { Position, ReactFlow, useReactFlowStoreApi } from '@xyflow/react';
+import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { DeviceFrame } from './device-frame';
 import { FlowLink } from './flow-links';
@@ -81,12 +81,17 @@ function CaptionNode({ data }) {
 }
 
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
-const edgeTypes = { link: FlowLink };
+// S1c 总览档低于 12%，此时相机缩放不触发边组件重绘。
+const selectLinkZoom = ({ transform }) => transform[2] < 0.12 ? null : transform[2];
+const edgeTypes = { link: memo(function CanvasLink(props) {
+  const zoom = useViewportStore(selectLinkZoom);
+  return <FlowLink {...props} zoom={zoom} />;
+}) };
 const noEdges = [];
 
 const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0, height: 0 });
 
-function graphOf(scene) {
+function graphOf(scene, onFollow) {
   const ports = new Map(scene.boards.map(board => [board.id, [
     port('in', 'target', Position.Left, 0, board.h / 2),
     port('out', 'source', Position.Right, board.w, board.h / 2),
@@ -96,9 +101,10 @@ function graphOf(scene) {
     const point = edge.anchor?.point;
     const source = byId.get(edge.from);
     const sourceHandle = point ? edge.id : 'out';
-    if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, point.x * source.w, point.y * source.h));
+    if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, source.w, point.y * source.h));
     return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
-      interactionWidth: 0, selectable: false, focusable: false, data: edge };
+      zIndex: 2, interactionWidth: 0, selectable: false, focusable: false,
+      data: { ...edge, targetTitle: byId.get(edge.to).title, onFollow } };
   });
   const nodes = [
     ...scene.boards.map(board => ({
@@ -114,8 +120,8 @@ function graphOf(scene) {
   return { nodes, edges };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, overlays }) {
-  const { nodes, edges } = useMemo(() => graphOf(scene), [scene]);
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays }) {
+  const { nodes, edges } = useMemo(() => graphOf(scene, onFollow), [scene, onFollow]);
   const choice = useMemo(() => ({ selected, onSelect }), [selected, onSelect]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">

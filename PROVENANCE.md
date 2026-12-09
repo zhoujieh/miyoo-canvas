@@ -80,8 +80,8 @@
 | `src/devices.mjs` | 15e2d9ec7345f20f060588987063cd4140277e0e141be419e5809bc789f3b2f5 | 改造 | `packages/canvas/src/devices.mjs` | 使用 schema 设备尺寸和通用安全区，保留旧圆角比例 | 2026-12-09 |
 | `src/devices.test.mjs` | 26f085c6a3513f16c2e28dda04498d8c30c7612dfd3870b0ad631f415510d198 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/feedback-freeze.test.cjs` | 80cb5449441016bec451df708bd6516a61d7fee8e7d76c6ac51c6fc4e18b1bb5 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
-| `src/flow-links.css` | 05027f8a1c93035043137f724e6a12f18099cc3b9684964d73d0d6bacc64c4e2 | 改造 | `packages/canvas/src/flow-links.css` | 保留连线颜色与描边，移除命中带和标签组件 | 2026-12-09 |
-| `src/flow-links.jsx` | 5d626c0b67f78f2af0c66f07c4b4c09ec8dce72f2350fbf1a7b4a180b18ccc56 | 改造 | `packages/canvas/src/flow-links.jsx` | 保留旧曲线比例，改用 React Flow 自定义边及单条 SVG 路径 | 2026-12-09 |
+| `src/flow-links.css` | 05027f8a1c93035043137f724e6a12f18099cc3b9684964d73d0d6bacc64c4e2 | 改造 | `packages/canvas/src/flow-links.css` | 保留紫色描边、标签样式和键盘焦点环，按缩放换算命中区及焦点环 | 2026-12-09 |
+| `src/flow-links.jsx` | 5d626c0b67f78f2af0c66f07c4b4c09ec8dce72f2350fbf1a7b4a180b18ccc56 | 改造 | `packages/canvas/src/flow-links.jsx` | 将旧曲线、端点、箭头和标签移植到 React Flow 自定义边，缩放低于 12% 仅保留曲线 | 2026-12-09 |
 | `src/frame-styles.jsx` | a51fb014213e186e9d394a5dbb9cfd32baa58bb63f8374347cac6abb8b1417cc | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/inspector-panel.jsx` | 68dab676c820850452d77640ef0bf21fa7a19b5f1f988f2e935156cc8fb9ecdf | 原样 | `packages/canvas/src/inspector-panel.jsx` | 检查器通用容器 | 2026-12-09 |
 | `src/ios-navigation.test.cjs` | 136c5ad0f3f64ccecc5527dbed2115f63fd945fe9453c83394068daba6965c33 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
