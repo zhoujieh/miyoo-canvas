@@ -44,7 +44,7 @@
 {
   "schema": "miyoo/0",
   "rev": 7,
-  "title": "分享相册改版",
+  "title": "分享改版",
   "groups":  [ { "id": "flow-share", "title": "分享流程", "kind": "flow" } ],
   "pages":   [ { "id": "share-qr", "group": "flow-share", "title": "分享二维码页" } ],
   "scenes":  [ { "id": "share-qr-default", "page": "share-qr", "title": "默认",
