@@ -19,8 +19,8 @@ export const shortcutList = [
   ['Alt+↑ / Alt+↓', '场景栏内上移或下移场景'],
   ['Enter', '提交评论或属性修改'],
   ['Shift+Enter', '在评论中换行'],
-  ['⌘ / Ctrl + Z', '撤销画板属性修改'],
-  ['⌘ / Ctrl + Shift + Z', '重做画板属性修改'],
+  ['⌘ / Ctrl + Z', '撤销画板属性修改（输入框外）'],
+  ['⌘ / Ctrl + Shift + Z', '重做画板属性修改（输入框外）'],
   ['Delete / Backspace', '删除选中的辅助线'],
   ['ContextMenu / Shift+F10', '在焦点左下角打开画板操作菜单'],
   ['↑ / ↓ / Home / End', '在菜单内移动焦点'],
@@ -51,8 +51,7 @@ export function useReviewShortcuts(actions) {
       const key = event.key.toLowerCase();
       const editable = editingEvent(event);
       let handled = true;
-      if (event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' &&
-          (!editable || (event.target.closest('.inspector-fields') && !event.target.closest('[data-board-dirty]')))) {
+      if (event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
         handled = restore(event.shiftKey);
       } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
         togglePanels();

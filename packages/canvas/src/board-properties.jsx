@@ -26,7 +26,7 @@ const targetOf = (canvas, target) => target.scene
   : canvas.links?.find(item => item.id === target.link);
 
 export function usePropertyHistory(data, patchDocument) {
-  const [history, setHistory] = useState({ past: [], future: [], etag: null });
+  const [history, setHistory] = useState({ past: [], future: [] });
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
@@ -53,26 +53,25 @@ export function usePropertyHistory(data, patchDocument) {
       const saved = targetOf(result.data, target);
       const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved[key] ?? null]));
       if (!same(before, after)) {
-        setHistory(old => ({ etag: result.etag, past: [...old.past, { target, before, after }], future: [] }));
+        setHistory(old => ({ past: [...old.past, { target, before, after }], future: [] }));
       }
     }
     return result;
   }
 
   function restore(redo = false) {
-    const { past, future, etag } = history;
+    const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
     if (!entry || busy.current) return false;
     const current = targetOf(data.canvas, entry.target);
     const expected = redo ? entry.before : entry.after;
-    if (etag !== data.etags.canvas || !current || Object.entries(expected).some(([key, value]) => !same(value, current[key] ?? null))) {
+    if (!current || Object.entries(expected).some(([key, value]) => !same(value, current[key] ?? null))) {
       setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
       return true;
     }
-    void write(entry.target, redo ? entry.after : entry.before, etag).then(result => {
+    void write(entry.target, redo ? entry.after : entry.before, data.etags.canvas).then(result => {
       if (!result.ok) setNotice(writeMessage(result));
       else setHistory({
-        etag: result.etag,
         past: redo ? [...past, entry] : past.slice(0, -1),
         future: redo ? future.slice(0, -1) : [...future, entry],
       });
