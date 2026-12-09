@@ -50,6 +50,7 @@ function DraftCard({ page, target, styles }) {
             <Text size="sm" color="secondary" aria-hidden="true">→</Text>
             <Code className="handoff-after">{change.after || '—'}</Code>
           </HStack>
+          {change.token && <TokenValue token={change.token} />}
         </VStack>
         <DraftAction label={'还原' + change.label} glyph={RotateCcw} disabled={styles.pending}
           action={() => styles.edit(page, target, { [change.prop]: null })} />
@@ -102,10 +103,17 @@ export function ChangeSheetSidebar({ styles, onOpen, onPick }) {
   </VStack>;
 }
 
+function TokenValue({ token }) {
+  return <Text size="sm" color="secondary"><Code>{token.reference}</Code> · {token.value}</Text>;
+}
+
 const columns = [
   { key: 'label', header: '属性' },
   { key: 'before', header: '原值', renderCell: change => <Code className="handoff-before" color="secondary">{change.before || '—'}</Code> },
-  { key: 'after', header: '新值', renderCell: change => <Code className="handoff-after">{change.after || '—'}</Code> },
+  { key: 'after', header: '新值', renderCell: change => <VStack gap={0.5}>
+    <Code className="handoff-after">{change.after || '—'}</Code>
+    {change.token && <TokenValue token={change.token} />}
+  </VStack> },
 ];
 const codeLocation = ({ path, line }) => path + (line ? ':' + line : '');
 

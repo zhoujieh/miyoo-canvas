@@ -74,6 +74,12 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
     return true;
   }
 
+  function clearSelection() {
+    setSelection(null);
+    setLocation(null);
+    if (frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
+  }
+
   function changeTab(next) {
     dismissSelection();
     setNotice('');
@@ -180,7 +186,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
     });
   }
 
-  function edit(page, target, patch, reset = false) {
+  function edit(page, target, patch, reset = false, group) {
     return run(async () => {
       const sceneId = page.sceneId;
       const before = elementDraft(saved.current, sceneId, target.selector);
@@ -203,15 +209,16 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
       }
       const after = elementDraft(saved.current, sceneId, target.selector);
       if (JSON.stringify(draftPatch(before)) !== JSON.stringify(draftPatch(after))) {
-        saveHistory(recordHistory(steps.current, { page, target, before, after }));
+        saveHistory(recordHistory(steps.current, { page, target, before, after, group }));
       }
     });
   }
 
   function restore(redo = false) {
-    if (jobs.current || !moveHistory(steps.current, redo)) return false;
+    if (!jobs.current && !moveHistory(steps.current, redo)) return false;
     void run(async () => {
       const next = moveHistory(steps.current, redo);
+      if (!next) return;
       const { page, target, before, after } = next.action;
       const value = redo ? after : before;
       const targetFrame = bridges.get(page.sceneId);
@@ -261,7 +268,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   }
 
   return {
-    tab, changeTab, start, dismissSelection, inspecting, wantsInspect, frame, element, refreshed, reapply,
+    tab, changeTab, start, clearSelection, dismissSelection, inspecting, wantsInspect, frame, element, refreshed, reapply,
     handoff, drafts, locate, edit, note, clear, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
     selectedPage: key && board ? saved.current.get(boardId) ?? pageInfo(board, frame) : null,

@@ -1,10 +1,23 @@
 export const styleGroups = [
-  ['排版', { fontSize: '字号', fontWeight: '字重', lineHeight: '行高', color: '文字色', textAlign: '对齐' }],
-  ['间距与尺寸', { width: '宽度', height: '高度', padding: '内边距', margin: '外边距' }],
-  ['外观', { backgroundColor: '背景色', borderRadius: '圆角', border: '边框', opacity: '不透明度' }],
-  ['布局', { display: '显示方式', gap: '间距' }],
+  ['位置', { left: 'X', top: 'Y' }],
+  ['布局', { width: 'W', height: 'H', margin: '外边距', gap: '间距', padding: '内边距' }],
+  ['外观', { opacity: '不透明度', borderRadius: '圆角' }],
+  ['排版', { fontWeight: '字重', fontSize: '字号', lineHeight: '行高', letterSpacing: '字距', textAlign: '对齐' }],
+  ['填充', { color: '文字颜色', backgroundColor: '背景色', fill: '填充' }],
+  ['描边', { borderColor: '边框颜色', stroke: '描边', borderWidth: '边框宽度' }],
 ];
-const labels = Object.assign({}, ...styleGroups.map(([, props]) => props));
+const labels = Object.assign({ border: '边框', display: '显示方式' }, ...styleGroups.map(([, props]) => props));
+
+export const cssProperty = prop => prop.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
+export const colorProperties = new Set(['color', 'backgroundColor', 'borderColor', 'fill', 'stroke']);
+const safeReference = /^var\(--[a-z\d_-]+\)$/i;
+
+export function isStyleValue(prop, value) {
+  const text = value.trim();
+  return !/[;\\\x00-\x1f\x7f]|\/\*|(?:url|attr|image|expression)\s*\(|javascript\s*:/i.test(value)
+    && (!/\bvar\s*\(/i.test(text) || safeReference.test(text))
+    && CSS.supports(cssProperty(prop), text);
+}
 
 export function elementDraft(drafts, sceneId, selector) {
   return drafts.get(sceneId)?.elements.find(element => element.selector === selector);
@@ -12,7 +25,7 @@ export function elementDraft(drafts, sceneId, selector) {
 
 export function replaceDraft(drafts, page, element, changes, note) {
   const previous = elementDraft(drafts, page.sceneId, element.selector);
-  const match = change => change.before !== change.after;
+  const match = change => change.before !== change.after || change.token;
   const unique = new Map(changes.filter(match).map(change => [change.prop, change]));
   const elements = [...(drafts.get(page.sceneId)?.elements ?? [])];
   const index = previous ? elements.indexOf(previous) : elements.length;
@@ -41,7 +54,16 @@ export function historyPatch(current, target) {
 }
 
 export function recordHistory(history, action) {
-  return { undo: [...history.undo, action], redo: [] };
+  const previous = history.undo.at(-1);
+  if (!action.group || action.group !== previous?.group || action.page.sceneId !== previous.page.sceneId ||
+      action.target.selector !== previous.target.selector) {
+    return { undo: [...history.undo, action], redo: [] };
+  }
+  const undo = history.undo.slice(0, -1);
+  if (JSON.stringify(draftPatch(previous.before)) !== JSON.stringify(draftPatch(action.after))) {
+    undo.push({ ...action, before: previous.before });
+  }
+  return { undo, redo: [] };
 }
 
 export function moveHistory(history, redo) {
@@ -49,7 +71,7 @@ export function moveHistory(history, redo) {
   const to = redo ? 'undo' : 'redo';
   const action = history[from].at(-1);
   return action && {
-    action, history: { [from]: history[from].slice(0, -1), [to]: [...history[to], action] },
+    action, history: { [from]: history[from].slice(0, -1), [to]: [...history[to], { ...action, group: undefined }] },
   };
 }
 
@@ -57,7 +79,7 @@ export function buildHandoff(drafts, generatedAt = new Date().toISOString()) {
   const pages = [...drafts.values()].map(({ sceneId, sceneTitle, route, device, code, elements }) => ({
     sceneId, sceneTitle, route, device, ...(code && { code }),
     elements: elements.map(({ changes, ...element }) => ({
-      ...element, changes: changes.map(({ prop, label, before, after }) => ({ prop, label, before, after })),
+      ...element, changes: changes.map(({ prop, label, before, after, token }) => ({ prop, label, before, after, ...(token && { token }) })),
     })),
   }));
   return {
@@ -91,8 +113,9 @@ export function formatHandoffMarkdown({ generatedAt, summary, pages }) {
       if (element.text) lines.push('- 文本：' + md(element.text));
       if (element.note) lines.push('- 修改意图：' + md(element.note));
       lines.push('', '| 属性 | Before | After |', '| --- | --- | --- |');
-      for (const { prop, label, before, after } of element.changes) {
-        lines.push('| ' + md(label) + ' (' + md(prop) + ') | ' + md(before) + ' | ' + md(after) + ' |');
+      for (const { prop, label, before, after, token } of element.changes) {
+        const binding = token ? ' · ' + md(token.reference) + '（' + md(token.value) + '）' : '';
+        lines.push('| ' + md(label) + ' (' + md(prop) + ') | ' + md(before) + ' | ' + md(after) + binding + ' |');
       }
     }
   }

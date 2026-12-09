@@ -24,7 +24,7 @@ import { InspectorPanel } from './inspector-panel';
 import { createSceneModel } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
 import { WorkspaceHeader } from './workspace-header';
-import { ElementEditor } from './element-editor';
+import { StyleInspector } from './style-inspector';
 import { ChangeSheetDialog, ChangeSheetSidebar } from './style-change-sheet';
 import { useStyleDrafts } from './style-drafts';
 import '@astryxdesign/core/reset.css';
@@ -170,7 +170,7 @@ function Workspace({ data, patchDocument, fileError }) {
         </SegmentedControl>
       </VStack>
       {styles.tab === 'board' && <BoardProperties data={data} id={selected} boards={model.boards} history={history} />}
-      {styles.tab === 'element' && <ElementEditor board={board} styles={styles}
+      {styles.tab === 'element' && <StyleInspector board={board} styles={styles}
         onChooseBoard={() => styles.changeTab('board')} onPick={startPicking} />}
       {styles.tab === 'handoff' && <ChangeSheetSidebar styles={styles} onOpen={() => setSheetOpen(true)} onPick={startPicking} />}
     </>}
