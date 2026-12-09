@@ -1,140 +1,191 @@
-# 描述文件 schema v0（草案，S2 实现与评审后定稿）
+# 描述文件 schema v0（草案 2，S2 实现与验证后定稿）
 
-日期：2026-12-09　状态：**草案**，由 Claude 依据 S1～S1c-2c 的实测与真实场景 A 的字段反馈设计；Codex 在 `packages/schema/` 实现 JSON Schema 与校验器，并用手写样例和真实场景转换验证；评审通过后改为「已定稿 v0」。取代方案 v5 §3 的示意。
+日期：2026-12-09　状态：**草案 2**。草案 1 经独立评审（Opus 5.5，5 阻断 / 9 重要 / 10 建议）后重写；Codex 在 `packages/schema/` 实现 JSON Schema 与校验器、手写样例、转换真实场景 A 来验证，通过后改为「已定稿 v0」。取代方案 v5 §3 的示意。标记 **实测**（有仓库内证据）/ **推测**（待验证）。
 
 ## 0. 设计原则
 
-1. **极少必填，其余可选，未知字段原样保留**（读入后写回不丢字段、不改键序之外的内容）。层级用到哪层写哪层。
-2. **ID 稳定、与标题无关**：所有引用用 ID；改名、挪位置、重排都不换 ID；删除后 ID 不复用。
-3. **内容与布局分文件**：人与 Agent 改 `canvas.json`，画布界面改 `layout.json`；布局以 ID 为键，缺失的节点由画布自动摆放，布局里多余的键忽略。
-4. **每个文件带修订号 `rev`**，写入做比较并替换（见 §6）。
-5. **单位**：长度一律 CSS px；世界坐标原点在左上，x 向右、y 向下；归一化坐标取值 0～1，相对所属场景的视口。
-6. **只描述事实与意图，不存派生物**：缩略图、截图、元素检查结果放缓存目录（`thumbs/`），不进描述文件；可重新生成的东西不进 schema。
-7. 版本串 `miyoo/0`：同一主版本内只加可选字段；读到更高主版本时**拒绝写入**，只读打开并提示升级。
+1. **极少必填，其余可选，未知字段原样保留**。层级用到哪层写哪层。
+2. **ID 稳定、与标题无关**，所有引用用 ID；改名、挪位置、重排都不换 ID；「删除后不复用」只是**尽力而为**（工具生成的 ID 带随机后缀；人手写的语义 ID 被复用时，标注靠快照提示，见 §5）。
+3. **内容与布局分文件**是**默认分工**，不是硬隔离：人与 Agent 默认改内容，画布界面默认改布局，但两边都可能写两个文件。
+4. **并发令牌 = 磁盘上文件字节的哈希（etag）**，不是文件里的计数器；文件里**没有 `rev`**（见 §6）。
+5. **单位**：长度一律 CSS px；世界坐标原点左上，x 向右、y 向下；归一化坐标取 0～1。
+6. **只存事实与意图，不存派生物**：缩略图、截图、元素检查结果放缓存目录，不进描述文件。
+7. **严格 JSON**：不支持注释；工具写回用规范格式（2 空格缩进、键序保持、结尾换行）；校验器检测**重复键**（`JSON.parse` 会静默取最后一个）。
+8. **兼容规则**：版本串 `miyoo/0`；同一主版本内只增加**可选字段**，且新增字段必须能被旧读者安全忽略，否则升主版本；**所有枚举都是开放的**——读到未知取值给 warning 并按「回退行为」处理，不报 error；读到更高主版本时**拒绝写入**，只读打开并提示升级。
+9. **扩展命名空间**：用户或第三方自加字段必须以 `x-` 开头（可放在任意对象上，原样保留）；**不带前缀的未知字段保留给官方后续使用**，校验器给 info（`UNKNOWN_FIELD`）而非 error。
 
-## 1. 文件与目录
+## 1. 文件与信任边界
 
 ```
-~/.miyoo/projects/<project-id>/            （项目也可在 profile 里指定其他位置）
+~/.miyoo/projects/<project-id>/            只在本机，可信
   profile.json     项目身份、服务登记、代理策略
-  canvas.json      内容：分组、页面、场景、连线
-  layout.json      布局：节点位置与尺寸、折叠、视图
-  annotations.json 坐标标注（评审）：以场景 ID 为键，与内容分文件
-  thumbs/          缓存（键 = 场景 ID + 参数 + 设备 + 来源版本）
+  overrides.json   本机覆盖层（可选）
+  thumbs/          缓存，永不进项目仓、不进安装包
+<descDir>/                                 默认 ~/.miyoo/projects/<id>/canvas/，profile.canvasDir 可改（可在项目仓内）
+  canvas.json      内容
+  layout.json      布局
+  annotations.json 坐标标注（可选）
 ```
 
-## 2. `profile.json`：项目身份
+- **哪些文件可以进项目仓**：只有 `descDir` 下的三个文件。`profile.json`、`overrides.json`、`thumbs/`、`~/.miyoo/config.json` **只在本机**。
+- **信任边界**：`profile.json` 只能来自本机的 `~/.miyoo`；若在 `descDir`（项目仓）里发现 `profile.json`/`overrides.json`，校验器报 error `PROFILE_IN_REPO`，**不加载**。克隆来的仓库因此无法让代理去访问任意地址、改写策略或指定代码根。
+- 项目 ID 在本机由目录名唯一保证；创建时检测重名。
+
+## 2. `profile.json`
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
 | `schema` | 是 | `"miyoo/0"` |
-| `id` | 是 | 项目 ID，`^[a-z][a-z0-9-]{1,40}$`，创建后不改；同时是代理子域标签 `<id>.canvas.localhost` |
-| `name` | 否 | 显示名，默认等于 `id` |
-| `codeRoot` | 否 | 代码根目录（绝对路径，或相对 profile 所在目录），用于「代码位置」与过期指纹 |
-| `canvasDir` | 否 | 描述文件所在目录，默认 profile 同目录 |
-| `services[]` | 否 | 预览服务登记：`id`、`label`、`origin`（如 `http://127.0.0.1:5173`）、`command`（只记录，**不自动执行**）、`proxy`（默认 `true`：走 H 形态代理；`false`：直连，无桥） |
-| `policy` | 否 | 代理与嵌入策略：`stripFrameHeaders`（默认 `true`，剥掉 `frame-ancestors` 与 `X-Frame-Options`）、`originAgentCluster`（默认 `true`）、`liveBudget`（`{pixelRatio: 0.14, maxFrames: 4}` 起步）、`writeAllow[]`（允许经代理写入的精确路径，默认空，**只读为默认**） |
-| `devices` | 否 | 自定义设备预设，补充内置 §3.3 |
+| `id` | 是 | 项目 ID，满足 **DNS 标签规则**：`^[a-z0-9]([a-z0-9]*(-[a-z0-9]+)*)$`，长度 2～30，**不含连续连字符 `--`、不以连字符开头结尾、不以 `xn-` 开头**，保留字（`canvas`、`www`、`api`、`miyoo`）不可用；创建后不改 |
+| `name` | 否 | 显示名 |
+| `codeRoot` | 否 | 代码根，**信任锚点**：绝对路径，或相对 profile 目录的路径（可含 `..`）；校验器只规范化，不报穿越；相对路径含 `..` 时给 warning `CODEROOT_RELATIVE_ESCAPE` |
+| `canvasDir` | 否 | 描述文件目录，默认 `<profile 目录>/canvas` |
+| `services[]` | 否 | 预览服务登记，见下 |
+| `policy` | 否 | `stripFrameHeaders`（默认 `true`，剥掉 `frame-ancestors`、`X-Frame-Options`）；`stripCspSandbox`（默认 `false`）；`liveBudget` 覆盖全局默认（`{ "areaRatio": 0.14, "maxFrames": 4 }`，`areaRatio` 指占视口面积的比例） |
+| `devices` | 否 | 自定义命名设备预设 `{ "name": {w,h} }` |
 
-**安全约束**：画布代理只转发 `services[].origin` 登记过的上游，场景里出现未登记的来源，只能直连（无桥）或被拒绝（由画布设置决定），**不得让任意 URL 经代理转发**。
-
-## 3. `canvas.json`：内容
-
-```jsonc
-{
-  "schema": "miyoo/0",
-  "rev": 7,
-  "title": "分享改版",
-  "groups":  [ { "id": "flow-share", "title": "分享流程", "kind": "flow" } ],
-  "pages":   [ { "id": "share-qr", "group": "flow-share", "title": "分享二维码页" } ],
-  "scenes":  [ { "id": "share-qr-default", "page": "share-qr", "title": "默认",
-                 "source": { "kind": "url", "url": "http://127.0.0.1:5173/share?mode=qr", "service": "web" },
-                 "device": "phone", "data": { "mode": "real" }, "status": "ready" } ],
-  "links":   [ { "id": "l1", "kind": "navigate", "from": "profile-default", "to": "share-qr-default", "label": "点二维码",
-                 "anchor": { "selector": "div:has(> i.icon-qr)" } } ]
-}
-```
-
-### 3.1 层级与关系
-
-- 平铺数组 + 引用（Agent 友好、差异小、布局按 ID 对应）。`groups` ⊃ `pages` ⊃ `scenes` 通过 `group`、`page` 字段引用；**`page` 与 `group` 都可省**：场景可以直接放在分组里，也可以完全无归属（落在「未分组」）。
-- `group.kind`：`flow`（流程，有方向）、`state`（状态集合）、`free`（默认，自由）；仅影响默认排布与连线样式。
-- **区块、元素**层暂不入 v0（二期随元素检查再设计，字段预留 `blocks`，未知字段保留即可）。
-
-### 3.2 场景 `scenes[]`（画布上的一块板）
+`services[]` 每项：
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `id` | 是 | `^[a-z][a-z0-9_-]{1,63}$`，全文件唯一，跨类型也不重复（groups/pages/scenes/links 共用一个 ID 空间） |
-| `title` | 否 | 显示名 |
-| `source` | 是 | 来源，见下 |
-| `device` | 否 | 预设名（见 §3.3）或 `{ "w": 390, "h": 844 }`，默认 `phone` |
-| `params` | 否 | `{ "query": {…}, "hash": "…", "headers": {…} }`，拼进 URL 的参数，与 `source.url` 合并时 `params` 优先 |
-| `data` | 否 | `{ "mode": "real" | "mock" | "none", "note": "…" }`，默认 `real`；`mock` 的规则二期设计 |
-| `status` | 否 | `draft`（默认）/ `ready` / `todo`（待接入，画布显示占位，仍计入板数）/ `deprecated` |
-| `context` | 否 | 宿主上下文，**与 `device` 分开**：`{ "host": "browser" | "app-android" | "app-ios" | …, "safeArea": {top,bottom,left,right}, "clientType": "…", "version": "…" }`；字段自由扩展 |
-| `embed` | 否 | `{ "mode": "proxy" | "direct" | "sandboxed", "bridge": true | false }`；`sandboxed` 表示页面带沙箱（来源不透明），桥只接受 `postMessage` 的 `null` 来源，默认不做元素级检查 |
-| `ready` | 否 | 渲染就绪信号，供缩略图与桥使用：`{ "selector": "…" }` / `{ "event": "…" }` / `{ "delayMs": 800 }` |
-| `code` | 否 | 关联代码位置 `[{ "path": "src/pages/share.tsx", "line": 12 }]`，`path` 相对 `codeRoot` |
-| `fingerprint` | 否 | 代码指纹 `[{ "path": "…", "hash": "sha1:…" }]`，过期提示用（P6 才使用，由工具写入） |
-| `notes` | 否 | 自由文本 |
+| `id` | 是 | 服务 ID，同项目 ID 的 DNS 标签规则 |
+| `origin` | 是 | **纯来源**：`new URL(x).origin === x`（拒绝 userinfo、路径、尾斜杠）；**默认只允许回环地址**（`127.0.0.1`、`localhost`、`[::1]`），非回环须在 `~/.miyoo/config.json` 里 `allowNonLoopback` 显式确认；匹配一律比较解析后的 origin，**不做字符串前缀比较** |
+| `aliases` | 否 | 同一上游的其他来源写法（如 `localhost` 与 `127.0.0.1`），用于改写 `Location`、判定同服务 |
+| `label` / `command` | 否 | 显示名；启动命令（只记录，**不自动执行**） |
+| `proxy` | 否 | 默认 `true`（走 H 形态代理，有桥）；`false` 直连，无桥，且跨站会丢 `SameSite=Lax` 登录 Cookie（S0-b 实测），校验器给提示 `DIRECT_LOSES_LAX_COOKIES` |
+| `writes` | 否 | 写请求策略：`{ "mode": "block" | "allow", "allow": [ { "method": "POST", "path": "/login", "match": "exact" | "prefix" } ] }`，默认 `block`（只读）；**只覆盖经代理的同源请求**，页面直连的跨域 API 管不到；真正的保护是只读测试账号 |
+| `originAgentCluster` | 否 | 默认 `true`（S1d 实测：画布长任务降为 0，但帧率不稳）；项目不兼容时可关 |
+| `themeVia` | 否 | 怎么施加主题：`query`（`themeParam` 指定参数名）/ `bridge` / `color-scheme`；空则不支持主题 |
 
-`source`：
-- `{ "kind": "url", "url": "…", "service": "<services[].id>" }`：实时页面；`service` 可省，由 `url` 的来源匹配 profile。
-- `{ "kind": "image", "src": "<相对描述文件目录的路径或 URL>" }`：静态图（SVG/PNG/JPG）。
-- `{ "kind": "placeholder", "reason": "…" }`：待接入。
+**代理主机名（已定）**：`<服务id>--<项目id>.canvas.localhost:<固定端口>`（**单层**子域，用 `--` 连接；两个 ID 都禁用 `--`，所以可无歧义拆分）。依据：S0-b/S1c-2c 实测 `<label>.canvas.localhost` 同站成立；单层避免多层 `*.localhost` 的未测风险（**推测**多层可行，留待 P2 小探针，通过后可改为 `<服务>.<项目>.canvas.localhost`）。每个服务独立主机，Cookie 与本地存储按服务隔离。总长度每段 ≤ 63。
 
-### 3.3 内置设备预设（CSS px）
+## 3. `canvas.json`：内容
 
-`phone` 390×844、`phone-small` 360×640、`tablet` 768×1024、`desktop` 1440×900、`desktop-wide` 1920×1080；自定义写 `{w,h}` 或在 `profile.devices` 里登记命名预设。
-
-### 3.4 连线 `links[]`
-
-`id`、`kind`（`navigate` 导航 / `state` 状态变化 / `data` 数据流 / `event` 事件）、`from`、`to`（场景 ID，不能指向 group/page）、`label`、`anchor`（可选，触发元素：`{ "selector": "…", "text": "…", "route": "…", "point": {x,y} }`，其中 `point` 为归一化坐标，用于没有可靠选择器时）。
-
-## 4. `layout.json`：布局
-
-```jsonc
+```json
 {
   "schema": "miyoo/0",
-  "rev": 3,
-  "canvasRev": 7,
-  "nodes": { "share-qr-default": { "x": 480, "y": 0, "w": 390, "h": 844 } },
-  "groups": { "flow-share": { "x": -40, "y": -80, "w": 1400, "h": 1000, "collapsed": false } },
-  "view": { "x": 0, "y": 0, "zoom": 0.5, "focus": "share-qr-default" }
+  "title": "示例商城",
+  "defaults": { "device": "phone", "theme": "light" },
+  "groups": [ { "id": "flow-order", "title": "下单流程", "kind": "flow" } ],
+  "pages":  [ { "id": "confirm", "parent": "flow-order", "title": "确认订单" } ],
+  "scenes": [ { "id": "confirm-default-k3f9", "parent": "confirm", "title": "默认",
+                "source": { "kind": "url", "service": "web", "path": "/confirm?state=default#/step1" },
+                "status": "ready" } ],
+  "links":  [ { "id": "l-submit-4m2x", "kind": "navigate", "from": "confirm-default-k3f9", "to": "paid-q7d1", "label": "提交订单",
+                "anchor": { "selector": "button.submit" } } ]
 }
 ```
 
-- 键是 `canvas.json` 里的 ID；`w`/`h` 缺省取场景设备尺寸。
-- `canvasRev` 是上次对齐时的 `canvas.json` 修订号，仅供提示（布局可能落后于内容），**不阻止写入**。
-- `view` 是最近视图（世界坐标 + 缩放 + 聚焦），可选。
-- 没有位置的节点由画布按分组自动排布，不写回，除非用户拖动。
+### 3.1 层级、父子与顺序
+
+- 平铺数组 + `parent` 引用：`pages[].parent` 指向分组；`scenes[].parent` 指向页面**或**分组（**可省**，省略即无归属，落在「未分组」）；`groups[].parent` **预留**（v0 校验禁止非空，以后放开即分组嵌套，不改数据形状）。
+- **数组顺序就是同一父节点下的显示顺序**（真实源数据有分组排序，S1c-2b 实测）。
+- `group.kind`：`flow` / `state` / `free`（默认），开放枚举，未知按 `free`；只影响默认排布与连线样式。
+- 区块、元素层不进 v0（二期随元素检查设计）。
+
+### 3.2 场景 `scenes[]`
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| `id` | 是 | `^[a-z][a-z0-9_-]{1,63}$`；**groups/pages/scenes/links 共用一个 ID 空间**，全文件唯一。工具生成格式：`<标题的英文或拼音 slug>-<4～6 位 base32 随机>`；人手写可用语义 ID；**不强制类型前缀** |
+| `parent` | 否 | 见 §3.1 |
+| `title` | 否 | 纯文本 |
+| `source` | 是 | 见下 |
+| `device` | 否 | 预设名或 `{ "w": 390, "h": 844 }`，缺省取 `defaults.device`，再缺省 `phone` |
+| `theme` | 否 | `light` / `dark`（开放枚举）；缺省取 `defaults.theme`；预留 `locale`（字符串，v0 不使用） |
+| `data` | 否 | `{ "mode": "real" | "mock", "note": "…" }`，默认 `real`；`mock` 在 v0 **只占位**：渲染同 `real`，加「模拟」徽标；规则字段（`rules`）二期以新增可选字段加入；`mock` 需要桥，只对经代理的场景生效，直连给 warning |
+| `status` | 否 | **工作流状态**：`draft`（默认）/ `ready` / `todo` / `deprecated`；与 `source.kind` **互相独立**：`todo` + `url` = 实时页加「待接入」徽标；`todo` + `placeholder` = 占位框；未知值按 `draft` |
+| `context` | 否 | 宿主上下文，**与 `device` 分开**：`{ "host": "browser" | "app-android" | "app-ios" | …, "safeArea": {top,bottom,left,right}, "clientType": "…", "version": "…" }`，用户自加键用 `x-` 前缀 |
+| `embed` | 否 | **仅覆盖**：`{ "bridge": false, "inspect": false }`；**传输方式（代理/直连）由 service 决定，场景不写**；沙箱页由代理在运行时检测，不在这里声明 |
+| `readyWhen` | 否 | 渲染就绪信号：`{ "selector": "…" }` / `{ "event": "…" }` / `{ "delayMs": 800 }`（旧草案叫 `ready`，与 `status: "ready"` 易混，已改名） |
+| `poster` | 否 | 参考图（设计稿/截图）路径或 http(s) URL，属事实而非派生物；缩略图拿不到时兜底 |
+| `variantOf` | 否 | 指向另一个场景 ID，表示同一页面的不同设备/主题变体；v0 仅做关联，不影响渲染 |
+| `code` | 否 | `[ { "path": "src/pages/confirm.tsx", "line": 12, "hash": "sha1:…" } ]`，`path` 相对 `codeRoot`；`hash` 由工具写入，过期提示（P6）用 |
+| `notes` | 否 | 纯文本 |
+
+`source`（判别字段 `kind`，开放枚举；未知值按 `placeholder` 渲染）：
+
+- **`{ "kind": "url", "service": "web", "path": "/confirm?state=default#/step1" }`**：实时页。`path` 以 `/` 开头，**包含 search 与 hash**（哈希路由的参数就在 hash 里），**v0 不设 `params`**，也不允许自定义请求头（iframe 导航带不了请求头，代理按主机路由区分不了场景，且可能把令牌提交进仓库）。
+- `{ "kind": "url", "url": "http://…" }`：**仅用于未登记的来源**；直连、无桥，校验器给 warning `SOURCE_DIRECT_URL`。`service`+`path` 与 `url` **二选一**。
+- `{ "kind": "image", "src": "assets/confirm.svg" }`：静态图；`src` 为相对 `descDir` 的相对路径，或 `http(s)` URL；不得是绝对文件系统路径；相对路径**先 `realpath` 再检查**不越出 `descDir`；SVG 一律用 `<img>` 渲染，直接提供文件时加 `Content-Security-Policy: sandbox` 与 `X-Content-Type-Options: nosniff`。
+- `{ "kind": "placeholder", "reason": "…" }`：占位。
+
+**文本与注入**：`title`、`notes`、`label`、`reason`、`annotations[].text` 一律按**纯文本**渲染；描述文件来自不可信仓库时，MCP 把这些字段当**数据**返回给 Agent，不当作指令。
+
+### 3.3 内置设备预设（CSS px）
+
+`phone` 390×844、`phone-small` 360×640、`tablet` 768×1024、`desktop` 1440×900、`desktop-wide` 1920×1080。**预设名一经发布，尺寸不再修改**（改尺寸会让场景与标注一起漂移），新尺寸用新名字。
+
+### 3.4 连线 `links[]`
+
+`id`（**必填**，MCP 按它定位）、`kind`（`navigate` / `state` / `data` / `event`，开放枚举，未知按 `navigate` 样式画）、`from`、`to`（**必须是场景 ID**；全景档的分组间连线由场景连线聚合得到）、`label`、`anchor`（可选，触发元素：`{ "selector": "…", "text": "…", "route": "…", "point": {x,y} }`，`point` 为相对场景视口的归一化坐标，用于没有可靠选择器时）。
+
+## 4. `layout.json`：布局
+
+```json
+{
+  "schema": "miyoo/0",
+  "nodes": {
+    "flow-order": { "x": -40, "y": -80, "collapsed": false },
+    "confirm":    { "x": 0, "y": 0 },
+    "confirm-default-k3f9": { "x": 20, "y": 40 }
+  },
+  "view": { "x": 0, "y": 0, "zoom": 0.5, "focus": "confirm-default-k3f9" }
+}
+```
+
+- **一个 `nodes` 表，以任意 ID（分组、页面、场景）为键**；值 `{ x, y, w?, h?, collapsed? }`。
+- **子节点坐标相对其父容器的左上角**（挪动一个分组不需要改写子节点）；无父节点的节点为世界坐标。容器的 `w`/`h` 可省，省略时按子节点自动包络；场景的 `w`/`h` 缺省取设备尺寸。
+- 没有位置的节点由画布按父容器和 `kind` 自动排布，**不写回**，除非用户拖动。布局里指向不存在 ID 的键是 warning，下次写 layout 时清理。
+- `view` 是最近视图，可选。**没有 `canvasRev`**：布局是否落后于内容，靠悬空键与缺失键推断。
 
 ## 5. `annotations.json`：坐标标注
 
-`{ "schema":"miyoo/0", "rev": n, "items": [ { "id", "scene", "point": {x,y}, "text", "author", "createdAt", "status": "open|resolved", "route": "…" } ] }`：`point` 为相对该场景视口的归一化坐标；`route` 可选，用于同一页面多路由；以**场景 ID** 为键，不用路径哈希。MVP 只做这个，其他评审数据二期。
+```json
+{ "schema": "miyoo/0",
+  "items": [ { "id": "a-8h2k", "scene": "confirm-default-k3f9", "point": {"x": 0.42, "y": 0.18},
+               "text": "按钮太靠上", "author": "me", "createdAt": "2026-12-09T08:00:00Z",
+               "status": "open", "route": "#/step1",
+               "device": {"w": 390, "h": 844}, "scrollY": 0, "sceneTitle": "默认" } ] }
+```
 
-## 6. 修订号与并发写入
+- `point` 归一化，**相对创建时的设备尺寸与滚动位置**；`device`、`scrollY`、`sceneTitle` 是创建时快照：设备变了、`sceneTitle` 与现在不同时，画布提示「标注可能已漂移或已换对象」。长页面用 `scrollY`（文档坐标 = `scrollY` + 视口坐标）。
+- `status`：`open` / `resolved` / `orphaned`（开放枚举）。**场景被删除时标注不删，标为 `orphaned` 保留**。
 
-1. 读：返回内容与 `rev`。
-2. 写：调用者带 `expectedRev`，服务在文件锁内比较，一致则 `rev + 1` 写入，**写临时文件再原子重命名**；不一致返回冲突（含当前 `rev` 与差异摘要），**不自动覆盖**。
-3. 画布与 MCP 都走同一服务；直接手改文件的人也要自觉递增 `rev`（读入时发现 `rev` 小于内存里的，当作外部回滚，提示）。
-4. 内容与布局两个文件各自独立 `rev`，互不阻塞。
+## 6. 并发写入与跨文件一致
+
+1. **令牌 = 文件内容哈希**：读返回 `{ data, etag }`（`etag = sha256(文件字节)`）；写带 `expectedEtag`，在文件锁内**重新读盘算哈希再比较**，一致则写**同目录临时文件再原子 `rename`**；不一致返回冲突（含当前 etag 与差异摘要），**不自动覆盖**。外部修改（Agent 的文件编辑、`git checkout/merge`）因此一定能被发现；服务监听文件变化，发现外部修改就重新加载，**不判定为回滚**。
+2. **文件里不放计数器**：描述目录放进项目仓时，不会每次写入都改同一行造成分支冲突。
+3. **MCP 提供语义操作**（`upsertScene`、`updateLink`、`moveNodes`、`deleteNode`…），在服务端加锁后对**最新内容**执行，只在**同一实体**被并发修改时报冲突（实体级内容哈希）；MCP 进程是 HTTP 服务的**薄客户端**，不自己持文件锁。`layout.json` 的批量位置更新按键**合并**（merge patch），不做整文件比较并替换。
+4. **删除一个场景**：服务依序处理 `canvas.json`（含指向它的连线）→ `layout.json`（清键）→ `annotations.json`（标 `orphaned`）；每个文件各自比较并替换，中途崩溃只留悬空引用（warning），可自愈。
 
 ## 7. 校验
 
-分两层：**结构校验**用 JSON Schema（Draft 2020-12），放 `packages/schema/schema/`；**引用完整性**用代码检查（JSON Schema 做不到）：全局 ID 唯一且不跨类型重复；`page.group`、`scene.page`、`scene.group`、`link.from/to`、`layout` 键、标注的 `scene` 均指向存在的目标（布局和标注里的悬空键为**警告**，内容里的悬空引用为**错误**）；`source.service` 必须在 `profile.services` 里登记；`link.from/to` 必须是场景。校验输出为列表：`{ level, path, code, message }`，`code` 稳定、可测试。
+两层：**结构**用 JSON Schema（Draft 2020-12，`packages/schema/schema/`）；**引用与安全**用代码。输出列表 `{ level, path, code, message }`，`code` 稳定可测。主要检查：
+
+- error：`ID_DUPLICATE`（全局 ID 空间）、`REF_DANGLING`（`parent`、`link.from/to`、`variantOf`、`defaults` 等）、`LINK_ENDPOINT_NOT_SCENE`、`PARENT_INVALID`（场景的 parent 必须是页面或分组；页面的 parent 必须是分组；分组 parent 在 v0 必须为空）、`DUPLICATE_KEY`（重复键）、`SCHEMA_MAJOR_UNSUPPORTED`、`PROFILE_IN_REPO`、`SOURCE_BOTH_FORMS`（`service+path` 与 `url` 同时给）、`PATH_ESCAPES_BASE`（`image.src`/`code[].path` 先 `realpath` 后越出基目录，或是绝对文件系统路径）、`ORIGIN_NOT_PURE`、`ORIGIN_NOT_LOOPBACK`（未被本机配置允许）。
+- warning：`SERVICE_UNREGISTERED`（场景引用的服务不在 `profile.services`；**canvas.json 的合法性不依赖本机 profile**，渲染为占位）、`SOURCE_DIRECT_URL`、`DIRECT_LOSES_LAX_COOKIES`、`LAYOUT_KEY_DANGLING`、`ANNOTATION_SCENE_MISSING`、`ENUM_UNKNOWN`（未知枚举值及其回退行为）、`CODEROOT_RELATIVE_ESCAPE`、`MOCK_WITHOUT_BRIDGE`、`DEVICE_PRESET_UNKNOWN`。
+- info：`UNKNOWN_FIELD`（不带 `x-` 前缀的未知字段）。
 
 ## 8. 与真实场景 A 的映射（验证用）
 
-- 源「场景」→ `groups`（`kind`: `flow` 或 `state`）；源「板」→ `scenes`；源板的页面地址→ `source.url`；静态素材→ `source.kind: image`；「待接入」→ `status: todo` + `source.kind: placeholder`；源设备预设→ `device`；App 宿主/安全区→ `context`；连线端点与文案→ `links`，元素锚点→ `link.anchor`；沙箱隔离的状态页→ `embed.mode: sandboxed`。
-- 源缺失的：持久世界坐标 → 落入 `layout.json`，转换时按分组推导；统一板类型 → `source.kind`；渲染就绪信号 → `ready`（转换时留空，补于后续）；标注坐标 → `annotations.json`（转换时无）。
-- 源没有 `page` 层：转换时不生成 `pages`（场景直接挂在分组下），验证「用到哪层写哪层」。
+- 源「场景」→ `groups`（`flow`/`state`）；源「板」→ `scenes`；源页面地址→ 转换器按 `host:port` 生成 `profile.services`，场景写 `service + path`；静态素材→ `image`；「待接入」→ `status: todo` + `placeholder`；设备预设→ `device`；App 宿主、安全区、客户端类型→ `context`；连线→ `links`，元素锚点→ `anchor`；源截图素材→ `poster`；沙箱隔离状态页→ **无需字段**（运行时检测）。
+- **本机覆盖层**：真实场景有「基础配置 + 本机访客覆盖」（41 个地址的基础配置里 28 块待接入，覆盖后 8 块变成可导航 H5，S1c-2b 实测）。用 `overrides.json`（只在本机）表达：`{ "scenes": { "<场景ID>": { "source": {…}, "status": "…", "theme": "…" } } }`，**只允许覆盖这三项**，不进项目仓。
+- 源缺失的：持久世界坐标 → `layout.json`（转换时按分组推导，相对父容器）；统一板类型 → `source.kind`；就绪信号 → `readyWhen`（转换时留空）；标注坐标 → `annotations.json`（转换时无）。
+- 源没有 `page` 层：不生成 `pages`，场景直接 `parent` 到分组。
 
-## 9. 未决（S2 评审要回答）
+## 9. 服务端与代理的约束（非 schema，记入这里供 P5 使用）
 
-1. ID 的生成规则：人手写语义 ID，工具生成 `scn-` + 8 位随机；是否需要强制前缀？
-2. `params.headers` 是否要进 v0（安全与泄漏风险，可能删去）。
-3. `data.mode` 的 `mock` 在 v0 只占位，规则字段二期再定是否合适。
-4. 多项目同时运行时的代理子域冲突与 ID 规则。
-5. 是否需要 `$schema` 字段（编辑器自动补全）与 `miyoo/0` 并存。
+- **画布写接口只开在精确主机** `canvas.localhost:<端口>`，写请求同时校验 **`Origin` 精确相等 + 随机口令**，不能依赖 `SameSite`（所有项目主机都与 `canvas.localhost` 同站，被代理页面发出的请求会带上画布的 Lax Cookie，**推测**）。项目主机上只保留只读的 `/__miyoo/` 资源；**未知子域一律 404**（S0-b 探针里未匹配主机会落到画布处理，正式版不能照搬）；Host 白名单防 DNS rebinding。
+- **桥的消息校验**：父页面只在 `event.source === 该 iframe 的 contentWindow` 且消息带该帧独立的随机口令时接受；沙箱页（来源 `"null"`）同样需要这两条，否则页面里任何嵌套的沙箱 iframe 都能冒充桥。
+- **重定向**：上游 302 到外部 SSO 时 iframe 会离开代理主机（桥与 Cookie 丢失），是预期限制，写进用户文档；`aliases` 用于改写 `Location`。
+- **缩略图缓存键** = 场景 ID + 解析后的 URL + 设备 + 主题 + locale + `context` + `data.mode` + 来源版本（来源版本：服务端对上游响应的 `ETag`/`Last-Modified` 或页面就绪后的内容哈希，P5 定）。
+- **画布性能参数**（`liveBudget`、`areaRatio`）全局默认放 `~/.miyoo/config.json`，profile 只允许覆盖。
+
+## 10. 草案 1 评审 §9 五个未决问题的结论
+
+1. ID 生成：工具生成 `<slug>-<4～6 位 base32>`；不强制类型前缀；「不复用」尽力而为。
+2. `params.headers`：**删除**；`params` 整体**删除**，参数写进 `path`；需要注入请求头时以后用服务级、本机专用的 `inject.headers` 放 `profile`，不进 `canvas.json`。
+3. `data.mode: mock`：**保留占位**，三个前提见 §3.2。
+4. 子域：`<服务>--<项目>.canvas.localhost`（§2）；同一服务同时多实例（多工作区）v0 不支持，切换工作区即改本机运行时配置，需要时以后加实例标签。
+5. `$schema`：**允许**，可选，原样保留，不参与版本判断；工具只在 `descDir` 位于仓库内时写指向本地 schema 文件的相对路径，不写网络地址。
