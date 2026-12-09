@@ -14,7 +14,7 @@
   "scripts": {
     "build": "npm run build -w @miyoo/canvas",
     "test": "npm test --workspaces --if-present",
-    "test:e2e": "npm run build && node packages/canvas/e2e/edit.mjs && node packages/canvas/e2e/bridge.mjs",
+    "test:e2e": "npm run build && node packages/canvas/e2e/edit.mjs && node packages/canvas/e2e/bridge.mjs && node packages/canvas/e2e/style-handoff.mjs",
     "start": "node packages/server/server.mjs",
     "check:decoupled": "node scripts/check-decoupled.mjs"
   }

@@ -64,7 +64,7 @@ export async function withBrowser(profile, run) {
       if (result.error) entry.reject(new Error(result.error.message));
       else entry.resolve(result.result);
     });
-    function call(method, params = {}) {
+    function call(method, params = {}, sessionId) {
       return new Promise((resolve, reject) => {
         const id = ++serial;
         const timer = setTimeout(() => {
@@ -72,7 +72,7 @@ export async function withBrowser(profile, run) {
           reject(new Error('CDP 超时：' + method));
         }, 8000);
         pending.set(id, { resolve, reject, timer });
-        socket.send(JSON.stringify({ id, method, params }));
+        socket.send(JSON.stringify({ id, method, params, sessionId }));
       });
     }
     async function evaluate(fn, ...args) {
