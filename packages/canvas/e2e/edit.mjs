@@ -56,6 +56,11 @@ try {
       await replaceFile(annotations, JSON.stringify(notes, null, 2) + '\n');
     };
     const action = name => 'button[aria-label="' + name + '"]';
+    async function propertyShortcut(modifiers) {
+      const label = modifiers & shift ? '重做属性修改' : '撤销属性修改';
+      await b.wait(action(label) + ':not([aria-disabled="true"]):not(:disabled)');
+      await b.key('z', modifiers);
+    }
     const mode = value => b.wait(plane + '[data-mode="' + value + '"]');
     const camera = () => b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform);
     const focusBoard = async () => {
@@ -278,15 +283,15 @@ try {
     const titleRaw = await rawRead(canvas);
     assert.equal(titleRaw, outsideBoard.replace('"title": "确认订单"', '"title": "P3 属性修改"'));
     await b.focus(plane);
-    await b.key('z', meta);
+    await propertyShortcut(meta);
     await visibleText(titleButton, '确认订单');
     assert.equal(await rawRead(canvas), outsideBoard);
-    await b.key('z', meta | shift);
+    await propertyShortcut(meta | shift);
     await visibleText(titleButton, 'P3 属性修改');
     assert.equal(await rawRead(canvas), titleRaw);
-    await b.key('z', ctrl);
+    await propertyShortcut(ctrl);
     await visibleText(titleButton, '确认订单');
-    await b.key('z', ctrl | shift);
+    await propertyShortcut(ctrl | shift);
     await visibleText(titleButton, 'P3 属性修改');
     const unrelated = titleRaw.replace('"title": "购物车有商品"', '"title": "外部修改另一画板"');
     assert.notEqual(unrelated, titleRaw);
@@ -306,10 +311,10 @@ try {
     assert.equal(await rawRead(canvas), unrelated);
     console.log('④ 检查器未修改输入框内 ⌘Z / ⌘⇧Z 保留浏览器默认处理，画板文件字节未变');
     await b.focus(plane);
-    await b.key('z', meta);
+    await propertyShortcut(meta);
     await visibleText(titleButton, '确认订单');
     assert.equal(await rawRead(canvas), unrelated.replace('"title": "P3 属性修改"', '"title": "确认订单"'));
-    await b.key('z', meta | shift);
+    await propertyShortcut(meta | shift);
     await visibleText(titleButton, 'P3 属性修改');
     assert.equal(await rawRead(canvas), unrelated);
     console.log('③ 无关画板外部修改后仍可撤销、重做，外部字段字节保持原样');
@@ -325,9 +330,9 @@ try {
     const customDeviceBytes = await rawRead(canvas);
     assert.ok(customDeviceBytes.includes('"legacy":[ 1e2 ]'));
     await b.focus(plane);
-    await b.key('z', meta);
+    await propertyShortcut(meta);
     await waitFor(async () => (await rawRead(canvas)) === unrelated, '撤销尺寸保留旧设备字段原字节');
-    await b.key('z', meta | shift);
+    await propertyShortcut(meta | shift);
     await waitFor(async () => (await rawRead(canvas)) === customDeviceBytes, '重做尺寸保留旧设备字段原字节');
     console.log('补充：自定义尺寸撤销与重做保留旧设备字段字节');
     const [statusField, themeField] = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')]
