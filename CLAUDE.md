@@ -7,21 +7,20 @@
 - **Claude 只负责规划**：读方案与现状、拆任务、写任务书、定验收标准、评审 Codex 的产出、向用户汇报。
 - **Codex 负责执行**：写代码、改配置、跑探针与脚本、生成数据、提交。
 - Claude 可以直接写或改的只有**文字类产物**：`docs/plan/` 下的方案与结果文档、`CLAUDE.md`、`AGENTS.md`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Codex 改。
-- 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态、读 Orca 终端输出）Claude 可以自己跑，用来评审与验收。
+- 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态）Claude 可以自己跑，用来评审与验收。
 - 例外：用户当次明确说「你来改」时，按用户说的办。
 
-## 怎么把任务交给 Codex
+## 怎么把任务交给执行者（用 Orca 编排技能）
 
-用 Orca 命令行启动，在目标工作区里跑：
+凡是要派 agent 干活的场景（单个也算，多个或多种 agent 并行更是），**一律用 Orca 的编排技能**（先 `Skill` 调用 `orchestration`，再 `orca skills get orchestration` 读一次当前版本的指南），不再手工 `orca agent launch` 加读终端。要点：
 
-```
-orca agent launch --agent codex --worktree <选择器> --model <模型id> --effort <等级> \
-  --surface terminal --prompt "<任务书>" --json
-```
-
-- 用 `orca terminal read --screen` 看进度，用 `orca terminal send` 追加指令；做完后关闭终端。
-- `--effort` 必须和 `--model` 一起给。**模型 id 以 Codex 当前可选列表为准，不凭记忆写**；拿不准就先 `orca agent launch --help`、看 Codex 自己的模型选择，再定。
-- 同一时间同一个工作区只开一个执行者，避免互相覆盖。要并行就为每个任务单开工作区（`orca worktree create`）。
+- **起 worker**：`orca orchestration worker-start --environment local --spec-file <任务书路径> --worktree <current|选择器|new-child> --agent <codex|claude|antigravity|…> --model <模型id> --effort <等级> --json`。任务书用 Write 写成文件再 `--spec-file` 传入，**不用 heredoc**。`--effort` 必须和 `--model` 一起给。
+- **按任务选 agent**：写代码和跑脚本交 `codex`；需要不同视角的独立评审可再派另一种 agent（如 `claude`）只读审查，别让评审者改代码。选哪个 agent、哪个模型都要写进任务书的「选用」一行。
+- **并行**：互相独立的 worker 一次性起（上限约 4 个），读 `references/parallel-start.md` 的写法；**同一工作区同一时间只让一个 worker 改文件**，要并行改就用 `--worktree new-child --name <短名>` 给每个 worker 单开工作区，由编排技能创建，不自己建。
+- **起完就结束这一轮**，由 Orca 在 worker 汇报时唤醒；**不轮询、不挂监视器、不读 worker 的终端**。要看进度用 `orca orchestration worker-read --dispatch <id>`，要追加指令用 `orca orchestration send --to dispatch:<id> --subject … --body …`（加 `--interrupt` 可打断当前回合）。
+- worker 汇报（`worker_done`）后我评审：看 `git diff`、核对验收命令、核对约束；不通过用 `send` 让它在原会话里改，通过才向用户汇报，按「任务 → 结果 → 证据 → 未解决问题」逐项说明。
+- 失败或失联：不自行重跑，按 `references/recovery-and-cleanup.md` 处理；不确定时向用户说明不确定，不当作已退出。
+- 只开一个 worker 且不需要它回报时，才可以用 `orca-cli` 的 `worktree create --agent` 直接交接（用户自己在那个会话里继续干）。
 
 ### 模型与推理等级：按任务调整
 
@@ -33,6 +32,8 @@ orca agent launch --agent codex --worktree <选择器> --model <模型id> --effo
 | 常规实现与测试：按任务书写功能、补单测、修已定位的缺陷 | medium | 默认主力型号 |
 | 跨模块改动、疑难调试、性能调优、需要自行取舍的实现 | high | 主力或更强型号 |
 | 架构敏感、安全相关、数据与并发正确性、一次做错代价大的改动 | xhigh | 当前最强型号 |
+
+Codex 可选型号以 `~/.codex/models_cache.json` 中 `visibility` 为 `list` 的为准，不凭记忆写。
 
 每份任务书开头写一行「选用：模型 / 等级 / 理由」，评审时对照；执行中发现选低了，先停下，升一级重来，不在原会话里硬扛。
 
