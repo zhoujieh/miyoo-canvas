@@ -2,9 +2,10 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
+import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
-const limit = 1024 * 1024;
+const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const sceneFields = ['title', 'device', 'theme', 'status'];
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
@@ -44,8 +45,8 @@ function requireDevice(value, at) {
   }
 }
 
-function requireText(value, at) {
-  if (typeof value !== 'string' || !value.trim()) reject(422, 'PATCH_INVALID', at, '评论内容不能为空');
+function requireText(value, at, allowEmpty = false) {
+  if (typeof value !== 'string' || (!allowEmpty && !value.trim())) reject(422, 'PATCH_INVALID', at, '评论内容不能为空');
 }
 
 function assignFields(target, changes) {
@@ -98,12 +99,21 @@ function editLayout(data, body) {
   }
 }
 
-function editAnnotations(data, body) {
-  requireObject(body, ['op', 'id', 'item', 'changes', 'reply'], '/annotations.json');
+async function editAnnotations(data, body, media) {
+  requireObject(body, ['op', 'id', 'item', 'changes', 'reply', 'replyId', 'text'], '/annotations.json');
   if (data.items !== undefined && !Array.isArray(data.items)) {
     reject(422, 'STRUCTURE_INVALID', '/annotations.json/items', '现有标注列表格式无效');
   }
   data.items ??= [];
+  async function cleanAttachments(entry, at) {
+    if (!Object.hasOwn(entry, 'x-attachments')) return entry;
+    try {
+      return { ...entry, 'x-attachments': await media.sanitize(entry['x-attachments']) };
+    } catch (error) {
+      if (!(error instanceof MediaError)) throw error;
+      reject(422, 'PATCH_INVALID', at + '/x-attachments', error.message);
+    }
+  }
   if (body.op === 'add') {
     const at = '/annotations.json/items/' + data.items.length;
     requireObject(body.item, annotationFields, at, true);
@@ -113,7 +123,12 @@ function editAnnotations(data, body) {
     if (data.items.some(item => item?.id === body.item.id)) {
       reject(422, 'ID_DUPLICATE', '/annotations.json/items', '标注 ID 已存在');
     }
-    data.items.push(body.item);
+    const item = await cleanAttachments(body.item, at);
+    if (Array.isArray(item['x-replies'])) {
+      item['x-replies'] = await Promise.all(item['x-replies'].map((reply, index) =>
+        object(reply) ? cleanAttachments(reply, at + '/x-replies/' + index) : reply));
+    }
+    data.items.push(item);
     return;
   }
   requireId(body.id, '/annotations.json/items');
@@ -121,6 +136,8 @@ function editAnnotations(data, body) {
   if (index < 0) reject(422, 'PATCH_TARGET_MISSING', '/annotations.json/items', '标注已不存在');
   const at = '/annotations.json/items/' + index;
   const item = data.items[index];
+  const key = 'x-replies';
+  const repliesAt = at + '/' + key;
   switch (body.op) {
     case 'update':
       requireObject(body.changes, ['text', 'status'], at);
@@ -131,11 +148,11 @@ function editAnnotations(data, body) {
       data.items.splice(index, 1);
       break;
     case 'reply': {
-      const key = 'x-replies';
-      requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], at + '/' + key, true);
+      requireObject(body.reply, ['id', 'text', 'author', 'createdAt'], repliesAt, true);
       const { id, text, author, createdAt } = body.reply;
-      requireId(id, at + '/' + key);
-      requireText(text, at + '/' + key + '/text');
+      requireId(id, repliesAt);
+      const reply = await cleanAttachments(body.reply, repliesAt);
+      requireText(text, repliesAt + '/text', Boolean(reply['x-attachments']?.length));
       if (!(typeof author === 'string' &&
             typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt)))) {
         reject(422, 'PATCH_INVALID', at + '/' + key, '回复需要内容、作者和时间');
@@ -147,7 +164,22 @@ function editAnnotations(data, body) {
       if (item[key].some(reply => reply?.id === id)) {
         reject(422, 'ID_DUPLICATE', at + '/' + key, '回复 ID 已存在');
       }
-      item[key].push(body.reply);
+      item[key].push(reply);
+      break;
+    }
+    case 'editReply':
+    case 'deleteReply': {
+      requireId(body.replyId, repliesAt);
+      const replies = item[key];
+      const target = Array.isArray(replies) ? replies.findIndex(reply => reply?.id === body.replyId) : -1;
+      if (target < 0) reject(422, 'PATCH_TARGET_MISSING', repliesAt, '回复已不存在');
+      if (body.op === 'deleteReply') replies.splice(target, 1);
+      else {
+        const reply = replies[target];
+        const attachments = reply['x-attachments'];
+        requireText(body.text, repliesAt + '/' + target + '/text', Array.isArray(attachments) && attachments.length > 0);
+        reply.text = body.text;
+      }
       break;
     }
     default:
@@ -171,13 +203,15 @@ async function safeTarget(descDir, name) {
   return file;
 }
 
-async function readBody(request) {
-  if (Number(request.headers['content-length']) > limit) reject(413, 'BODY_TOO_LARGE', '', '请求体超过 1 MiB');
+async function readBody(request, size) {
+  const limit = size * MiB;
+  const tooLarge = () => reject(413, 'BODY_TOO_LARGE', '', '请求体超过 ' + size + ' MiB');
+  if (Number(request.headers['content-length']) > limit) tooLarge();
   const chunks = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     length += chunk.length;
-    if (length > limit) reject(413, 'BODY_TOO_LARGE', '', '请求体超过 1 MiB');
+    if (length > limit) tooLarge();
     chunks.push(chunk);
   }
   try {
@@ -198,7 +232,7 @@ async function latest(file) {
   }
 }
 
-export async function editDocument(request, { projectDir, profileDir, descDir, name, origin }) {
+export async function editDocument(request, { projectDir, profileDir, descDir, name, origin, media }) {
   let file;
   try {
     if (request.headers.origin !== origin) reject(403, 'ORIGIN_FORBIDDEN', '', 'Origin 不匹配');
@@ -209,30 +243,54 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
     const match = /^(?:"([a-f0-9]{64}|missing)")$/.exec(request.headers['if-match'] ?? '');
     if (!match) reject(428, 'ETAG_REQUIRED', '', 'If-Match 必须带文件 etag');
     const expectedEtag = match[1] === 'missing' ? null : match[1];
-    const body = await readBody(request);
-    file = await safeTarget(descDir, name);
-    let diagnostics;
-    const mutate = async data => {
-      await safeTarget(descDir, name);
-      const next = structuredClone(data);
-      edit[name](next, body);
-      const result = await loadProject(projectDir, profileDir, { name, data: next, original: data });
-      const errorKey = issue => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
-      const existing = new Set(result.previousDiagnostics.filter(issue => issue.level === 'error').map(errorKey));
-      const added = result.diagnostics.filter(issue => issue.level === 'error' && !existing.has(errorKey(issue)));
-      if (added.length) throw new EditError(422, added);
-      diagnostics = result.diagnostics;
-      return next;
-    };
-    let result;
-    if (expectedEtag === null && name !== 'canvas') {
-      const current = await latest(file);
-      if (current.etag !== null) return { status: 409, body: { code: 'ETAG_CONFLICT', ...current } };
-      result = await write(file, await mutate({ schema: SCHEMA_VERSION }), { expectedEtag });
-    } else {
-      result = await patch(file, mutate, { expectedEtag });
+    const body = await readBody(request, name === 'annotations' ? 6 : 1);
+    async function save() {
+      file = await safeTarget(descDir, name);
+      let diagnostics, previous;
+      const mutate = async data => {
+        await safeTarget(descDir, name);
+        previous = data;
+        const next = structuredClone(data);
+        await edit[name](next, body, media);
+        const result = await loadProject(projectDir, profileDir, { name, data: next, original: data });
+        const errorKey = issue => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
+        const existing = new Set(result.previousDiagnostics.filter(issue => issue.level === 'error').map(errorKey));
+        const added = result.diagnostics.filter(issue => issue.level === 'error' && !existing.has(errorKey(issue)));
+        if (added.length) throw new EditError(422, added);
+        diagnostics = result.diagnostics;
+        return next;
+      };
+      let result;
+      if (expectedEtag === null && name !== 'canvas') {
+        const current = await latest(file);
+        if (current.etag !== null) return { status: 409, body: { code: 'ETAG_CONFLICT', ...current } };
+        result = await write(file, await mutate({ schema: SCHEMA_VERSION }), { expectedEtag });
+      } else {
+        result = await patch(file, mutate, { expectedEtag });
+      }
+      if (name === 'annotations' && ['delete', 'deleteReply'].includes(body.op)) {
+        // Recheck references under the same file lock used by other writers.
+        try {
+          let etag = result.etag;
+          for (;;) {
+            try {
+              await patch(file, async current => {
+                await safeTarget(descDir, name);
+                await media.collect(current, previous);
+              }, { expectedEtag: etag });
+              break;
+            } catch (error) {
+              if (error.code !== 'ETAG_CONFLICT' || !error.currentEtag) throw error;
+              etag = error.currentEtag;
+            }
+          }
+        } catch (error) {
+          console.error('无法清理未引用的视频', error.message);
+        }
+      }
+      return { status: 200, body: { data: result.data, etag: result.etag, diagnostics } };
     }
-    return { status: 200, body: { data: result.data, etag: result.etag, diagnostics } };
+    return await (name === 'annotations' ? media.transaction(save) : save());
   } catch (error) {
     if (error instanceof EditError) {
       const { status, code, diagnostics } = error;

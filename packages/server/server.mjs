@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { loadProject, within } from './project.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
+import { createReviewMedia } from './review-media.mjs';
 
 const defaultPort = 47631;
 const dist = fileURLToPath(new URL('../canvas/dist/', import.meta.url));
@@ -165,6 +166,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
   let host;
   let proxyHost;
   const events = projectEvents(descDir);
+  const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
   const load = () => loadProject(projectDir, profileDir, undefined, host);
   const server = http.createServer(async (request, response) => {
@@ -174,7 +176,14 @@ export async function start({ project = defaultProject, profile, port = defaultP
       return send(response, 421, 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
+    let pathname;
+    try {
+      pathname = decodeURIComponent(request.url.split('?')[0]);
+    } catch {
+      return send(response, 400, '请求路径无效');
+    }
     if (request.headers.host !== host) {
+      if (pathname === '/api/annotations/media') return send(response, 421, 'Host 不匹配');
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
@@ -186,18 +195,12 @@ export async function start({ project = defaultProject, profile, port = defaultP
         return send(response, 502, '无法加载代理服务');
       }
     }
-    if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
-
-    let pathname;
     try {
-      pathname = decodeURIComponent(request.url.split('?')[0]);
-    } catch {
-      return send(response, 400, '请求路径无效');
-    }
-    try {
+      if (pathname === '/api/annotations/media') return await media.handle(request, response, 'http://' + host);
+      if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
       if (request.method === 'PATCH') {
         const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
-        const { status, body } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host });
+        const { status, body } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
         return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
       }
       if (pathname === '/api/canvas') {
@@ -213,7 +216,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
         const sources = routing ? frameSources(data, routing) : "'none'";
         return send(response, 200, body, {
           'Content-Type': types[path.extname(file)],
-          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; frame-src " +
+          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
             sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         });
       }

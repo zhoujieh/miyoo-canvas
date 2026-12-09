@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import http from 'node:http';
-import { cp, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, readdir, rename, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { crc32 } from 'node:zlib';
 import { start } from '../server.mjs';
 
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
@@ -12,16 +13,25 @@ const scene = 'review-order';
 const boardTitle = title => ({ scene, changes: { title } });
 
 async function fixture(t) {
-  const project = await mkdtemp(path.join(tmpdir(), 'miyoo-server-'));
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-server-'));
+  const project = path.join(temp, 'project');
+  const runtime = path.join(temp, 'home');
   const canvas = path.join(project, 'canvas');
   await cp(example, canvas, { recursive: true });
-  const app = await start({ project, port: 0 });
+  const oldHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = runtime;
+  let app;
+  try { app = await start({ project, port: 0 }); }
+  finally {
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+  }
   const { address, port } = app.server.address();
   assert.equal(address, '127.0.0.1');
   t.after(async () => {
     app.server.closeAllConnections();
     await app.close();
-    await rm(project, { recursive: true, force: true });
+    await rm(temp, { recursive: true, force: true });
   });
   const file = name => path.join(canvas, name + '.json');
   function request(url, { method = 'GET', headers, body } = {}) {
@@ -32,8 +42,10 @@ async function fixture(t) {
         const chunks = [];
         res.on('data', chunk => chunks.push(chunk));
         res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString();
-          resolve({ status: res.statusCode, body: res.headers['content-type']?.includes('json') ? JSON.parse(raw) : raw });
+          const bytes = Buffer.concat(chunks);
+          const raw = bytes.toString();
+          resolve({ status: res.statusCode, body: res.headers['content-type']?.includes('json') ? JSON.parse(raw) : raw,
+            ...(url.startsWith('/api/annotations/media') && { bytes, headers: res.headers }) });
         });
         res.on('error', reject);
       });
@@ -54,7 +66,7 @@ async function fixture(t) {
     headers: { Origin: app.origin, 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"', ...headers },
     body: raw ?? JSON.stringify(body),
   });
-  return { ...app, request, get, send, file, canvas, project };
+  return { ...app, request, get, send, file, canvas, project, runtime };
 }
 
 test('写入校验 Host、Origin、媒体类型、大小、路径与令牌', async t => {
@@ -257,4 +269,185 @@ test('设备对象仅接收正尺寸和扩展键，预设名仅用于场景', as
   const added = await send('annotations', etags.annotations, { op: 'add', item: comment({ device: snapshot }) });
   assert.equal(added.status, 200);
   assert.deepEqual(added.body.data.items.at(-1).device, snapshot);
+});
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII=', 'base64');
+function image(bytes = png, mime = 'image/png') {
+  return { id: randomUUID(), kind: 'image', name: '测试\n图片', mime, width: 1, height: 1,
+    dataUrl: 'data:' + mime + ';base64,' + bytes.toString('base64') };
+}
+
+const reply = (id, text, attachments) => ({
+  id, text, author: '评论者', createdAt: '2026-12-09T00:00:00.000Z',
+  ...(attachments && { 'x-attachments': attachments }),
+});
+
+test('仅改指定回复的文本或删除该回复，保留其他条目的原始字节', async t => {
+  const { get, send, file } = await fixture(t);
+  const first = { ...reply('first-reply', '原文'), 'x-extra': { keep: [100] } };
+  const second = reply('second-reply', '带图', [image()]);
+  const third = reply('third-reply', '请保留');
+  const raw = JSON.stringify({ schema: 'miyoo/0', items: [
+    { id: 'note-one', scene, point: { x: 0.1, y: 0.2 }, text: '主评论', 'x-replies': [first, second, third] },
+  ] }).replace('"keep":[100]', '"keep" : [ 1e2 ]');
+  await writeFile(file('annotations'), raw);
+  const edit = (text, replyId = 'first-reply', id = 'note-one') => ({ op: 'editReply', id, replyId, text });
+  const patchNote = async body => send('annotations', (await get()).etags.annotations, body);
+  for (const op of [edit('', 'first-reply'), edit('新文', 'gone-reply'), edit('新文', 'first-reply', 'gone-note'),
+    { op: 'deleteReply', id: 'note-one', replyId: 'gone-reply' }]) {
+    const result = await patchNote(op);
+    assert.equal(result.status, 422);
+    assert.equal(result.body.diagnostics[0].code, op.text === '' ? 'PATCH_INVALID' : 'PATCH_TARGET_MISSING');
+  }
+  assert.equal(await readFile(file('annotations'), 'utf8'), raw);
+  assert.equal((await patchNote(edit('改后'))).status, 200);
+  const edited = raw.replace('"原文"', '"改后"');
+  assert.equal(await readFile(file('annotations'), 'utf8'), edited);
+  assert.equal((await patchNote(edit('', second.id))).status, 200);
+  assert.equal(await readFile(file('annotations'), 'utf8'), edited.replace('"带图"', '""'));
+  assert.equal((await patchNote({ op: 'deleteReply', id: 'note-one', replyId: second.id })).status, 200);
+  assert.equal(await readFile(file('annotations'), 'utf8'), edited.replace(JSON.stringify(second) + ',', ''));
+});
+
+test('PNG 与 JPEG 校验真实头、申报尺寸、编码、大小及附件数量', async t => {
+  const { get, send } = await fixture(t);
+  const id = 'check-total';
+  const addReply = async attachments => send('annotations', (await get()).etags.annotations,
+    { op: 'reply', id, reply: reply('image-reply', '', attachments) });
+  const tooWide = Buffer.from(png);
+  tooWide.writeUInt32BE(1921, 16);
+  tooWide.writeUInt32BE(crc32(tooWide.subarray(12, 29)), 29);
+  const forgedHeader = Buffer.from(png);
+  forgedHeader[28] = 1;
+  const mismatch = { ...image(), width: 2 };
+  const wrongMime = { ...image(), mime: 'image/jpeg' };
+  const invalidB64 = image();
+  invalidB64.dataUrl += '\n';
+  const large = Buffer.concat([png, Buffer.alloc(1024 ** 2)]);
+  const one = image();
+  for (const invalid of [[], [image(Buffer.from('伪造'))], [image(forgedHeader)], [{ ...image(tooWide), width: 1921 }],
+    [mismatch], [wrongMime], [invalidB64],
+    [image(large)], [one, one], Array.from({ length: 5 }, () => image()), [{ ...image(), name: '\n' }],
+    [{ ...image(), id: '11111111-1111-1111-1111-111111111111' }]]) {
+    assert.equal((await addReply(invalid)).status, 422);
+  }
+  // 1 × 1 JPEG generated by the browser canvas encoder.
+  const jpeg = Buffer.from([
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8M',
+    'CgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQ',
+    'EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAA',
+    'AAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAA',
+    'AAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJVAA//Z',
+  ].join(''), 'base64');
+  const result = await addReply([image(), image(jpeg, 'image/jpeg')]);
+  assert.equal(result.status, 200);
+  const stored = result.body.data.items.find(item => item.id === id)['x-replies'][0];
+  assert.equal(stored.text, '');
+  assert.deepEqual(stored['x-attachments'].map(({ name, width, height, mime }) => [name, width, height, mime]), [
+    ['测试图片', 1, 1, 'image/png'], ['测试图片', 1, 1, 'image/jpeg'],
+  ]);
+
+  const nearLimit = Buffer.concat([png, Buffer.alloc(1024 ** 2 - png.length)]);
+  const next = await send('annotations', result.body.etag, {
+    op: 'reply', id, reply: reply('four-images', '', Array.from({ length: 4 }, () => image(nearLimit))),
+  });
+  assert.equal(next.status, 200);
+  assert.equal((await send('annotations', next.body.etag, {}, { 'Content-Length': 6 * 1024 ** 2 + 1 })).status, 413);
+  assert.equal((await send('layout', (await get()).etags.layout, {}, { 'Content-Length': 1024 ** 2 + 1 })).status, 413);
+});
+
+function box(type, contents) {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(contents.length + 8);
+  header.write(type, 4);
+  return Buffer.concat([header, contents]);
+}
+
+const minimalMP4 = () => Buffer.concat([
+  box('ftyp', Buffer.from('isom\0\0\0\0')), box('moov', box('free', Buffer.alloc(0))), box('mdat', Buffer.of(1)),
+]);
+
+test('MP4 同源上传、引用鉴权、范围流式播放、共享引用与孤立文件清理', async t => {
+  const { canvas, get, origin, request, runtime, send } = await fixture(t);
+  const id = randomUUID();
+  const mp4 = minimalMP4();
+  const url = '/api/annotations/media?id=' + id;
+  const upload = (body = mp4, headers, videoId = id) => request('/api/annotations/media?id=' + videoId, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'video/mp4', ...headers }, body,
+  });
+  const { scope } = await get();
+  const dir = path.join(runtime, 'review-media', scope);
+  const file = path.join(dir, id + '.mp4');
+  const projectFiles = await readdir(canvas);
+  assert.equal((await upload(mp4, { Host: 'localhost' })).status, 421);
+  assert.equal((await upload(mp4, { Host: 'demo--web.' + new URL(origin).host })).status, 421);
+  assert.equal((await upload(mp4, { Origin: undefined })).status, 403);
+  assert.equal((await upload(mp4, { Origin: 'http://external.invalid' })).status, 403);
+  assert.equal((await upload(mp4, { 'Content-Type': 'application/octet-stream' })).status, 415);
+  assert.equal((await upload(Buffer.from('fake'))).status, 400);
+  assert.equal((await upload(mp4.subarray(0, 24))).status, 400);
+  assert.equal((await upload(Buffer.alloc(0))).status, 400);
+  assert.equal((await upload(mp4, {}, 'not-a-uuid')).status, 400);
+  assert.equal((await upload(Buffer.alloc(0), { 'Content-Length': 25 * 1024 ** 2 + 1 })).status, 413);
+  assert.deepEqual((await Promise.all([upload(), upload()])).map(response => response.status), [200, 200]);
+  const changed = Buffer.from(mp4);
+  changed[changed.length - 1] = 2;
+  assert.equal((await upload(changed)).status, 409);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.deepEqual(await readFile(file), mp4);
+  assert.deepEqual(await readdir(canvas), projectFiles);
+  assert.equal((await request(url)).status, 404);
+  assert.equal((await request(url, { method: 'HEAD' })).status, 404);
+
+  const note = 'check-total';
+  const video = { id, kind: 'video', name: 'a\\b/\nc.mp4', mime: 'video/mp4' };
+  const patchNote = async body => send('annotations', (await get()).etags.annotations, body);
+  const bind = (replyId, attachments) => patchNote({ op: 'reply', id: note, reply: reply(replyId, '', attachments) });
+  assert.equal((await bind('not-uploaded', [{ ...video, id: randomUUID() }])).status, 422);
+  const bound = await bind('first-video', [video]);
+  assert.equal(bound.status, 200);
+  assert.deepEqual(bound.body.data.items.find(item => item.id === note)['x-replies'][0]['x-attachments'],
+    [{ ...video, name: 'abc.mp4' }]);
+  assert.equal((await bind('second-video', [video])).status, 200);
+
+  const full = await request(url);
+  assert.equal(full.status, 200);
+  assert.deepEqual(full.bytes, mp4);
+  assert.equal(full.headers['cache-control'], 'private, no-store');
+  assert.equal(full.headers['x-content-type-options'], 'nosniff');
+  assert.equal(full.headers['content-type'], 'video/mp4');
+  const partial = await request(url, { headers: { Range: 'bytes=0-15' } });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers['accept-ranges'], 'bytes');
+  assert.equal(partial.headers['content-range'], 'bytes 0-15/' + mp4.length);
+  assert.deepEqual(partial.bytes, mp4.subarray(0, 16));
+  const head = await request(url, { method: 'HEAD', headers: { Range: 'bytes=-5' } });
+  assert.equal(head.status, 206);
+  assert.equal(head.headers['content-length'], '5');
+  assert.equal(head.bytes.length, 0);
+  for (const Range of ['bytes=999-', 'bytes=9-0', 'bytes=-0', 'bytes=-', 'bytes=0-1,3-4', 'nonsense']) {
+    const invalid = await request(url, { headers: { Range } });
+    assert.equal(invalid.status, 416);
+    assert.equal(invalid.headers['content-range'], 'bytes */' + mp4.length);
+  }
+  assert.equal((await request(url, { headers: { Host: 'localhost' } })).status, 421);
+
+  const orphan = randomUUID(), recent = randomUUID();
+  assert.equal((await upload(mp4, {}, orphan)).status, 200);
+  assert.equal((await upload(mp4, {}, recent)).status, 200);
+  const orphanFile = path.join(dir, orphan + '.mp4');
+  const temp = path.join(dir, orphan + '.mp4.' + randomUUID() + '.tmp');
+  await writeFile(temp, mp4);
+  await Promise.all([utimes(orphanFile, 1, 1), utimes(temp, 1, 1)]);
+  assert.equal((await patchNote({ op: 'deleteReply', id: note, replyId: 'first-video' })).status, 200);
+  assert.deepEqual((await readdir(dir)).sort(), [id + '.mp4', recent + '.mp4'].sort());
+  assert.equal((await request(url)).status, 200);
+  assert.equal((await patchNote({ op: 'deleteReply', id: note, replyId: 'second-video' })).status, 200);
+  assert.deepEqual(await readdir(dir), [recent + '.mp4']);
+  assert.equal((await request(url)).status, 404);
+
+  assert.equal((await bind('third-video', [{ ...video, id: recent }])).status, 200);
+  assert.equal((await patchNote({ op: 'delete', id: note })).status, 200);
+  assert.deepEqual(await readdir(dir), []);
+  assert.deepEqual(await readdir(canvas), projectFiles);
 });

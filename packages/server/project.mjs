@@ -9,6 +9,10 @@ export function within(base, target) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
+export async function projectScope(descDir, profileDir) {
+  return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
+}
+
 export async function loadProject(projectDir, profileDir, replacement, host) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
@@ -72,7 +76,7 @@ export async function loadProject(projectDir, profileDir, replacement, host) {
   const diagnostics = await collect(documents);
   if (diagnostics.some(item => item.level === 'error')) return { diagnostics };
 
-  const scope = createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
+  const scope = await projectScope(descDir, profileDir);
   return {
     canvas,
     layout: layout ?? null,
