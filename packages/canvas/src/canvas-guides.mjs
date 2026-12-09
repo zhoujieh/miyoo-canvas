@@ -26,5 +26,9 @@ export function writeGuides(storage, scope, scene, state) {
 export function contextKind(target) {
   if (target.closest('[data-canvas-controls],[role="menu"],dialog,[popover]')) return 'native';
   if (target.closest('[data-guide-id]')) return 'guide';
-  return target.closest('[data-board]') ? 'board' : 'canvas';
+  const board = target.closest('[data-board]');
+  if (!board) return 'canvas';
+  const surface = target.closest('[data-board-surface][data-selected="true"]');
+  if (surface && target !== surface && !target.closest('.board-hit-target')) return 'native';
+  return 'board';
 }

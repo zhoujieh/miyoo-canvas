@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ContextMenu } from '@astryxdesign/core/ContextMenu';
-import { Focus, SeparatorVertical, SeparatorHorizontal, EyeOff, Eye, X, Eraser } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Focus, RefreshCw, SeparatorVertical, SeparatorHorizontal, EyeOff, Eye, X, Eraser } from 'lucide-react';
 import { contextKind } from './canvas-guides.mjs';
+import { composingEvent } from './review-tools';
 
 export function BoardContext({ area, onFocusBoard, guides, children }) {
   const [menu, setMenu] = useState(null);
@@ -15,12 +16,14 @@ export function BoardContext({ area, onFocusBoard, guides, children }) {
         event.stopPropagation();
         return;
       }
+      if (document.activeElement === document.body) plane.focus({ preventScroll: true });
       const guideId = event.target.closest('[data-guide-id]')?.dataset.guideId;
       const boardId = event.target.closest('[data-board]')?.dataset.board;
       flushSync(() => setMenu({ boardId, guideId, x: event.clientX, y: event.clientY }));
     };
     const keyboard = event => {
-      if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+      if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
+          (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))) return;
       const rect = event.target.getBoundingClientRect();
       event.preventDefault();
       event.stopPropagation();
@@ -48,8 +51,13 @@ export function BoardContext({ area, onFocusBoard, guides, children }) {
     ] : []),
   ];
   const prefix = [];
-  if (menu?.boardId) prefix.push({ label: '聚焦此画板', icon: Focus, onClick: () => onFocusBoard(menu.boardId) });
   if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: X, onClick: () => guides.remove(menu.guideId) });
+  else if (menu?.boardId) prefix.push(
+    { label: '返回上一页', icon: ArrowLeft, isDisabled: true },
+    { label: '前进', icon: ArrowRight, isDisabled: true },
+    { label: '刷新当前画板', icon: RefreshCw, isDisabled: true },
+    { label: '聚焦此画板', icon: Focus, onClick: () => onFocusBoard(menu.boardId) },
+  );
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
     items={[...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems]}>{children}</ContextMenu>;
 }

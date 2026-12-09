@@ -39,7 +39,8 @@ function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
       document.fonts?.removeEventListener('loadingdone', measure);
     };
   }, [label, selected]);
-  return <Tooltip isEnabled={truncated && !isDragging} content={label} placement="end" focusTrigger="always" hasHoverIndication={false}>
+  return <Tooltip isEnabled={(truncated || canSort) && !isDragging} content={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
+    placement="end" focusTrigger="always" hasHoverIndication={false}>
     <div ref={setRow} className="scene-nav-row" data-scene-order-id={scene.id}
       data-scene-dragging={isDragging || undefined} data-scene-reorderable={canSort || undefined}
       style={{ transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined, transition }}
@@ -68,7 +69,9 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
   }
 
   function onReorderKey(event, index) {
-    if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
+        !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
     const down = event.key === 'ArrowDown';
     const neighbor = items[index + (down ? 1 : -1)];

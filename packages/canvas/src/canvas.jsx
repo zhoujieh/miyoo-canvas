@@ -5,6 +5,7 @@ import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
+import { composingEvent, editingEvent } from './review-tools';
 
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
@@ -45,7 +46,7 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review, onOpenInspector }) {
+  mode, onMode, review, onOpenInspector, onOpenHelp }) {
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
@@ -153,10 +154,10 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     const options = { capture: true, signal: controller.signal };
     const releaseSpace = () => viewport.removeAttribute('data-space-pan');
     window.addEventListener('keydown', event => {
-      if (event.defaultPrevented || event.isComposing ||
-        event.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],dialog,[role="menu"]')) return;
+      if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
+        document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
       const command = commandZoom(event);
-      if (command && (viewport.matches(':hover') || viewport.contains(event.target))) {
+      if (command) {
         event.preventDefault();
         runZoomCommand(command);
       }
@@ -247,6 +248,6 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     </BoardContext>
     <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
       onFocus={scene.boards.length ? () => fitView('focus') : undefined} overlays={overlays} onToggleOverlays={onToggleOverlays}
-      mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} />
+      mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} onOpenHelp={onOpenHelp} />
   </section>;
 }

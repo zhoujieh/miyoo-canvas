@@ -14,6 +14,7 @@ import { Canvas } from './canvas';
 import { useCanvasData } from './canvas-data';
 import { ReviewInspector, useCanvasReview } from './canvas-review';
 import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
+import { ShortcutGuide, useReviewShortcuts } from './review-tools';
 import { createCameraSession } from './camera-session.mjs';
 import { sourceLabel } from './device-frame';
 import { InspectorPanel } from './inspector-panel';
@@ -58,6 +59,7 @@ function Workspace({ data, patchDocument, fileError }) {
   const [overlays, setOverlays] = useState(true);
   const [mode, setMode] = useState('preview');
   const [navigation, setNavigation] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
   const order = useSceneOrder(data.scope, storage());
@@ -73,6 +75,18 @@ function Workspace({ data, patchDocument, fileError }) {
     if (next === 'preview') setInspectorOpen(false);
     setMode(next);
   }
+
+  function togglePanels() {
+    if (drawerLayout) {
+      setInspectorOpen(false);
+      setNavigation(open => !open);
+    } else setOverlays(shown => !shown);
+  }
+
+  const openHelp = () => setHelpOpen(true);
+  useReviewShortcuts({
+    mode, changeMode, togglePanels, openHelp, dismissExpanded: review.dismissExpanded, restore: history.restore,
+  });
 
   useEffect(() => {
     document.title = title;
@@ -114,8 +128,9 @@ function Workspace({ data, patchDocument, fileError }) {
       content={<LayoutContent padding={0} isScrollable={false} className="workspace-center">
         <section className="canvas-scene-slot">
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={selectBoard} title={current.title}
-            overlays={overlays} onToggleOverlays={() => setOverlays(shown => !shown)}
+            overlays={overlays} onToggleOverlays={togglePanels}
             mode={mode} onMode={changeMode} review={review}
+            onOpenHelp={openHelp}
             onOpenInspector={drawerLayout && mode !== 'preview' ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
@@ -142,6 +157,7 @@ function Workspace({ data, patchDocument, fileError }) {
     </Drawer>}
     {drawerLayout && <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={3}
       className="workspace-glass workspace-drawer">{inspector}</Drawer>}
+    <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </Section>;
 }
 

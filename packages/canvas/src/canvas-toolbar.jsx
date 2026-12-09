@@ -6,7 +6,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Kbd } from '@astryxdesign/core/Kbd';
 import { ShortcutTooltip } from './shortcut-tooltip';
-import { Eye, EyeOff, Focus, MessageSquarePlus, MousePointer2, PanelRight, Scan, ZoomIn } from 'lucide-react';
+import { CircleHelp, Eye, EyeOff, Focus, MessageSquarePlus, MousePointer2, PanelRight, Scan, ZoomIn } from 'lucide-react';
 
 const zoomOptions = [25, 50, 75, 100, 125, 150, 200];
 const zoomCommands = [
@@ -31,7 +31,7 @@ function ZoomMenu({ percent, onZoom, onZoomCommand }) {
     ]} />;
 }
 
-export function CanvasToolbar({ zoom, onZoom, onZoomCommand, onFocus, overlays, onToggleOverlays, mode, onMode, onOpenInspector }) {
+export function CanvasToolbar({ zoom, onZoom, onZoomCommand, onFocus, overlays, onToggleOverlays, mode, onMode, onOpenInspector, onOpenHelp }) {
   const overlayLabel = overlays ? "隐藏侧栏和画布辅助内容" : "显示侧栏和画布辅助内容";
   return <section className="canvas-controls" data-canvas-controls="" aria-label="画布工具">
     <Card padding={1} elevation="med">
@@ -48,8 +48,10 @@ export function CanvasToolbar({ zoom, onZoom, onZoomCommand, onFocus, overlays, 
         <ShortcutTooltip label="显示全部" shortcut="⌘0"><IconButton size="md" variant="ghost" label="显示全部" aria-keyshortcuts="Meta+0" icon={<Icon icon={Scan} />} onClick={() => onZoomCommand("zoom-fit")} /></ShortcutTooltip>
         <IconButton size="md" variant="ghost" label="聚焦当前页面" tooltip="聚焦当前页面" icon={<Icon icon={Focus} />}
           isDisabled={!onFocus} onClick={onFocus} />
-        {overlays != null && <IconButton size="md" variant="ghost" label={overlayLabel} tooltip={overlayLabel}
-          icon={<Icon icon={overlays ? EyeOff : Eye} />} onClick={onToggleOverlays} />}
+        {overlays != null && <ShortcutTooltip label={overlayLabel} shortcut="⌘. / Tab"><IconButton size="md" variant="ghost" label={overlayLabel}
+          aria-keyshortcuts="Meta+. Tab" icon={<Icon icon={overlays ? EyeOff : Eye} />} onClick={onToggleOverlays} /></ShortcutTooltip>}
+        <ShortcutTooltip label="快捷键一览" shortcut="?"><IconButton size="md" variant="ghost" label="快捷键一览"
+          aria-keyshortcuts="?" icon={<Icon icon={CircleHelp} />} onClick={onOpenHelp} /></ShortcutTooltip>
       </HStack>
     </Card>
   </section>;

@@ -62,11 +62,11 @@
 | `src/annotation-input.jsx` | a31c324b1703b4d53fe494bbdb82d9c9f5f1d271ad387a5dbbdc0670c49f832f | 改造 | `packages/canvas/src/annotation-input.jsx` | 沿用 Astryx 文本域与随内容调整高度，移除旧弹层尺寸耦合 | 2026-12-09 |
 | `src/annotation-time.mjs` | 04b39e1bf7e20e69281119430d27d49481261bb3c6ad70add5b27abfdc840aa6 | 改造 | `packages/canvas/src/annotation-time.mjs` | 沿用评论时间格式，移除旧序号元数据 | 2026-12-09 |
 | `src/auth-gate-view.jsx` | fe783ac764c006c5c16e39f479ff54199183f1e176c619d1440529446ea92973 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
-| `src/board-context.jsx` | b27dc495936e6cbd0b4f9e0a39f0fa3a198a44c60cb20c4291a44345f6122f79 | 改造 | `packages/canvas/src/board-context.jsx` | 保留背景、画板与参考线上下文菜单，移除嵌入页导航与桥 | 2026-12-09 |
+| `src/board-context.jsx` | b27dc495936e6cbd0b4f9e0a39f0fa3a198a44c60cb20c4291a44345f6122f79 | 改造 | `packages/canvas/src/board-context.jsx` | 保留三类对象菜单和键盘触发，恢复占位板的禁用导航项 | 2026-12-09 |
 | `src/camera-session.mjs` | e3c9c48b902061338b1dc7fe1471c0da20133b21aecf235fe0f0494f710f8b54 | 改造 | `packages/canvas/src/camera-session.mjs` | 换本机存储前缀，保留按场景相机及最近场景 | 2026-12-09 |
 | `src/camera-session.test.mjs` | eeb2ba862ab01d8e35d54adcd6e8f1d1522c7377e23d80c42642e91465c9a382 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas-guides.jsx` | c1a7a55d1dcea75b7f0c749fbdaf0009a0a65bab2b3f2dcdc0c10be10909f9f0 | 改造 | `packages/canvas/src/canvas-guides.jsx` | 接入适配层映射后的屏幕相机，保留参考线操作 | 2026-12-09 |
-| `src/canvas-guides.mjs` | a3d1b9101959420582e62cc0b18c342263fe2c65e06576e6e5c8eeeb7bbe74cb | 改造 | `packages/canvas/src/canvas-guides.mjs` | 换本机存储前缀，移除嵌入内容分支 | 2026-12-09 |
+| `src/canvas-guides.mjs` | a3d1b9101959420582e62cc0b18c342263fe2c65e06576e6e5c8eeeb7bbe74cb | 改造 | `packages/canvas/src/canvas-guides.mjs` | 换本机存储前缀，保留选中板内容的原生菜单分支 | 2026-12-09 |
 | `src/canvas-guides.test.mjs` | 66bf89a28c960fb7dc11040042b82a886de7c8c699a913b5f27ad0f5a4331148 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
@@ -106,7 +106,7 @@
 | `src/review-storage/review-recordings.test.mjs` | bd11c9e5a805a60f841432aff3253ab38f181d3e4404de89424085afd55b7ce8 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/review-storage/review-videos.mjs` | 05bda8d63b7a0e46b43d261d7881727f5950b5cd8311ca024da9727dba77c74b | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 仅取检查器外壳边框、标题间距和内边距，合入工作区样式 | 2026-12-09 |
-| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 改造 | `packages/canvas/src/review-tools.jsx` | 提取 V、C、Z 和 Esc 模式分发，加入检查器撤销重做与键位一览 | 2026-12-09 |
 | `src/safe-area-policy.mjs` | aad54e6f45320e52c06ac6246b49fbfc59be5b58b2226546ca4fe2e60c834f6f | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/safe-area-policy.test.mjs` | 3d2e27b402ae3ea9b32e11d87ea30cb285e6f9b5ee53134e4546941072f9d20d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/safe-viewport.mjs` | be255b1c8e598120b2df2d8b055b398aaaa1e5e627a63ec2995e45bde9fcdbd1 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
