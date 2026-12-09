@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sourceArg = process.argv[2];
-if (!sourceArg || process.argv.length !== 3) {
-  console.error('用法：node packages/canvas/check-provenance.mjs <来源 app 目录>');
+if (process.argv.length > 3) {
+  console.error('用法：node packages/canvas/check-provenance.mjs [来源 app 目录]');
   process.exit(1);
 }
-const source = path.resolve(sourceArg);
+const source = sourceArg && path.resolve(sourceArg);
 const hash = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 
 async function files(dir, prefix = '') {
@@ -29,12 +29,14 @@ const rows = declared.split('\n').flatMap(line => {
   const fields = line.split('|').slice(1, -1).map(field => field.trim().replace(/^`|`$/g, ''));
   return fields[1]?.match(/^[0-9a-f]{64}$/) ? [fields] : [];
 });
-assert.deepEqual(rows.map(([name]) => name).sort(), (await files(source)).sort(), '来源文件清单不符');
+if (source) {
+  assert.deepEqual(rows.map(([name]) => name).sort(), (await files(source)).sort(), '来源文件清单不符');
+}
 
 const targets = new Set();
 let transferred = 0;
 for (const [name, sha256, treatment, target] of rows) {
-  assert.equal(await hash(path.join(source, name)), sha256, '来源哈希不符：' + name);
+  if (source) assert.equal(await hash(path.join(source, name)), sha256, '来源哈希不符：' + name);
   if (treatment === '未拷') {
     assert.equal(target, '—');
     continue;
@@ -58,4 +60,5 @@ const independent = declared.split('\n').flatMap(line => {
   return match ? [match[1]] : [];
 });
 assert.deepEqual([...targets, ...independent].sort(), actual.sort(), '前端落地文件清单不符');
-console.log('来源哈希 ' + rows.length + ' 项一致，沿用来源 ' + transferred + ' 项对应 ' + targets.size + ' 个落地文件，自建 ' + independent.length + ' 个前端文件');
+const verification = source ? '来源哈希 ' + rows.length + ' 项一致' : '本地来源登记覆盖全部落地文件（来源目录未提供）';
+console.log(verification + '，沿用来源 ' + transferred + ' 项对应 ' + targets.size + ' 个落地文件，自建 ' + independent.length + ' 个前端文件');

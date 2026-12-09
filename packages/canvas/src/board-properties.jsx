@@ -174,14 +174,14 @@ function PropertyForm({ target, item, fields, etag, devices, history, linkTitle 
   </form>;
 }
 
-export function HistoryActions({ history }) {
+export function HistoryActions({ history, subject = '属性修改' }) {
   return <>
-    <ShortcutTooltip label="撤销属性修改" shortcut="⌘ / Ctrl + Z">
-      <IconButton size="sm" variant="ghost" label="撤销属性修改" aria-keyshortcuts="Meta+Z Control+Z" icon={<Icon icon={Undo2} />}
+    <ShortcutTooltip label={'撤销' + subject} shortcut="⌘ / Ctrl + Z">
+      <IconButton size="sm" variant="ghost" label={'撤销' + subject} aria-keyshortcuts="Meta+Z Control+Z" icon={<Icon icon={Undo2} />}
         isDisabled={history.pending || !history.canUndo} onClick={() => history.restore()} />
     </ShortcutTooltip>
-    <ShortcutTooltip label="重做属性修改" shortcut="⌘ / Ctrl + Shift + Z">
-      <IconButton size="sm" variant="ghost" label="重做属性修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" icon={<Icon icon={Redo2} />}
+    <ShortcutTooltip label={'重做' + subject} shortcut="⌘ / Ctrl + Shift + Z">
+      <IconButton size="sm" variant="ghost" label={'重做' + subject} aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" icon={<Icon icon={Redo2} />}
         isDisabled={history.pending || !history.canRedo} onClick={() => history.restore(true)} />
     </ShortcutTooltip>
   </>;

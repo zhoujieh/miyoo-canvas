@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+import { Badge } from '@astryxdesign/core/Badge';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Center } from '@astryxdesign/core/Center';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
 import { Layout, LayoutContent, LayoutPanel } from '@astryxdesign/core/Layout';
@@ -22,6 +24,9 @@ import { InspectorPanel } from './inspector-panel';
 import { createSceneModel } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
 import { WorkspaceHeader } from './workspace-header';
+import { ElementEditor } from './element-editor';
+import { ChangeSheetDialog, ChangeSheetSidebar } from './style-change-sheet';
+import { useStyleDrafts } from './style-drafts';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import '@astryxdesign/theme-neutral/theme.css';
@@ -62,19 +67,38 @@ function Workspace({ data, patchDocument, fileError }) {
   const [navigation, setNavigation] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [boardFocus, setBoardFocus] = useState(null);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
   const order = useSceneOrder(data.scope, storage());
   const scenePanel = useResizable({ ...sidebarWidths, minSize: 196 });
   const editorPanel = useResizable({ ...sidebarWidths, minSize: 240, autoSaveId: 'miyoo-canvas-editor-panel' });
-  const selectBoard = useCallback(id => setSelected(id), []);
+  const selectBoard = useCallback(id => {
+    setSelected(id);
+    setBoardFocus(null);
+  }, []);
   const bridges = useBoardBridges();
   const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges });
   const history = usePropertyHistory(data, patchDocument);
+  const board = model.boards.get(selected);
+  const styles = useStyleDrafts({ bridges, board, locateBoard, mode, onPick: () => {
+    if (drawerLayout) setInspectorOpen(true);
+  } });
+  const styleTab = styles.tab !== 'board';
+
+  function startPicking() {
+    styles.start();
+    if (drawerLayout && styles.frame?.ready) setInspectorOpen(false);
+  }
 
   function changeMode(next) {
     if (next !== 'preview') setOverlays(true);
     if (next === 'edit' && drawerLayout) setInspectorOpen(true);
     if (next === 'preview') setInspectorOpen(false);
+    if (next !== 'edit') {
+      styles.dismissSelection();
+      setSheetOpen(false);
+    }
     setMode(next);
   }
 
@@ -87,7 +111,9 @@ function Workspace({ data, patchDocument, fileError }) {
 
   const openHelp = () => setHelpOpen(true);
   useReviewShortcuts({
-    mode, changeMode, togglePanels, openHelp, dismissExpanded: review.dismissExpanded, restore: history.restore,
+    mode, changeMode, togglePanels, openHelp,
+    dismissExpanded: () => (mode === 'edit' && styles.dismissSelection()) || review.dismissExpanded(),
+    restore: styleTab ? styles.restore : history.restore,
   });
 
   useEffect(() => {
@@ -105,15 +131,28 @@ function Workspace({ data, patchDocument, fileError }) {
     if (next.id === current.id) return;
     cameraSession.flush();
     cameraSession.select(next.id);
+    setBoardFocus(null);
     setSelected(firstBoard(model.scene(next.id)));
     setSceneId(next.id);
   }
 
-  const board = model.boards.get(selected);
+  function locateBoard(id) {
+    if (!model.boards.has(id)) return false;
+    if (!scene.boards.some(item => item.id === id)) {
+      const group = entries.find(item => item.id === model.groupOf(id));
+      if (!group) return false;
+      chooseScene(group);
+    }
+    setSelected(id);
+    setBoardFocus({ id });
+    return true;
+  }
+
+  const activeHistory = styleTab ? styles : history;
   const variant = model.boards.get(board?.variantOf);
   const scenes = <Scenes groups={model.navigation} current={current} onSwitch={chooseScene} narrow={drawerLayout} order={order} />;
-  const inspector = <InspectorPanel title="检查器" actions={mode === 'edit' && <HistoryActions history={history} />}
-    notice={fileError || (mode === 'edit' && history.notice) || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
+  const inspector = <InspectorPanel title="检查器" actions={mode === 'edit' && <HistoryActions history={activeHistory} subject={styleTab ? '样式修改' : '属性修改'} />}
+    notice={fileError || (mode === 'edit' && activeHistory.notice) || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
     {board && mode !== 'edit' && <VStack gap={1} className="inspector-fields">
       <Text weight="semibold">{board.title}</Text>
       <Text color="secondary">{board.w} × {board.h}</Text>
@@ -121,7 +160,20 @@ function Workspace({ data, patchDocument, fileError }) {
       {variant && <Text color="secondary">变体 · {variant.title}</Text>}
     </VStack>}
     {mode === 'comment' && <ReviewInspector review={review} selected={selected} boards={model.boards} />}
-    {mode === 'edit' && <BoardProperties data={data} id={selected} boards={model.boards} history={history} />}
+    {mode === 'edit' && <>
+      <VStack padding={2}>
+        <SegmentedControl label="检查器分栏" size="sm" layout="fill" value={styles.tab} onChange={styles.changeTab}>
+          <SegmentedControlItem value="board" label="画板" />
+          <SegmentedControlItem value="element" label="元素" />
+          <SegmentedControlItem value="handoff" label="修改单"
+            icon={styles.handoff.summary.elements > 0 ? <Badge label={styles.handoff.summary.elements} variant="info" className="handoff-tab-count" /> : undefined} />
+        </SegmentedControl>
+      </VStack>
+      {styles.tab === 'board' && <BoardProperties data={data} id={selected} boards={model.boards} history={history} />}
+      {styles.tab === 'element' && <ElementEditor board={board} styles={styles}
+        onChooseBoard={() => styles.changeTab('board')} onPick={startPicking} />}
+      {styles.tab === 'handoff' && <ChangeSheetSidebar styles={styles} onOpen={() => setSheetOpen(true)} onPick={startPicking} />}
+    </>}
   </InspectorPanel>;
   return <Section height="100dvh" padding={0} variant="transparent" className="workspace">
     <Layout height="fill" padding={0} className="workspace-shell"
@@ -132,6 +184,7 @@ function Workspace({ data, patchDocument, fileError }) {
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={selectBoard} title={current.title}
             overlays={overlays} onToggleOverlays={togglePanels}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
+            inspecting={styles.inspecting} boardFocus={boardFocus}
             onOpenHelp={openHelp}
             onOpenInspector={drawerLayout && mode !== 'preview' ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}
@@ -159,6 +212,7 @@ function Workspace({ data, patchDocument, fileError }) {
     </Drawer>}
     {drawerLayout && <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={3}
       className="workspace-glass workspace-drawer">{inspector}</Drawer>}
+    {mode === 'edit' && <ChangeSheetDialog handoff={styles.handoff} open={sheetOpen} setOpen={setSheetOpen} />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </Section>;
 }

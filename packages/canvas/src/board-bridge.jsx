@@ -48,6 +48,7 @@ function validState(state, sandboxed) {
 function connect(iframe, source, changed) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
+  const inspectionListeners = new Set();
   let binding;
   let loaded = false;
   let space = false;
@@ -112,6 +113,8 @@ function connect(iframe, source, changed) {
       clearTimeout(request.timer);
       if (data.ok === true) request.resolve(data.result);
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
+    } else if (data.type === 'inspect-select' || data.type === 'inspect-key') {
+      for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {
       setSpace(data.active);
     } else if (data.type === 'contextmenu' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
@@ -130,6 +133,12 @@ function connect(iframe, source, changed) {
   return {
     get state() { return state; },
     get ready() { return Boolean(state); },
+    get documentKey() { return state ? binding.token : undefined; },
+    supportsInspection: Boolean(source.bridgeOrigin),
+    subscribeInspection(listener) {
+      inspectionListeners.add(listener);
+      return () => inspectionListeners.delete(listener);
+    },
     request(cmd, payload) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
       const id = crypto.randomUUID();

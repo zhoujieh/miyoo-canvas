@@ -96,6 +96,7 @@ export function createSceneModel(canvas, layout, devices) {
 
   return {
     navigation, boards,
+    groupOf: id => groupOf.get(id),
     initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? overviewId,
     scene(id) {
       const items = graph.get(id) ?? [];

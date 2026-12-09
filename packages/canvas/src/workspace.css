@@ -287,3 +287,17 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .canvas-plane[data-guide-drag]::after { content: ""; position: absolute; inset: 0; z-index: 1; }
 .canvas-plane[data-space-pan]::after { z-index: 4; }
 @media (forced-colors: active) { .canvas-guide i, .canvas-guide[data-selected="true"] i { background: Highlight; forced-color-adjust: none; } }
+
+button[data-value="handoff"] > span:has(> .handoff-tab-count) { width: auto; height: auto; }
+.handoff-selector { display: block; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.handoff-difference, .handoff-page-title { min-width: 0; flex: 1; }
+.handoff-page-elements { padding-block-start: var(--spacing-1); }
+.handoff-before { text-decoration: line-through; overflow-wrap: anywhere; }
+.handoff-after { color: var(--color-text-info); font-weight: var(--text-label-weight); overflow-wrap: anywhere; }
+.element-color-swatch {
+  flex: none;
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  border: 1px solid var(--color-text-secondary);
+  border-radius: var(--radius-full);
+}

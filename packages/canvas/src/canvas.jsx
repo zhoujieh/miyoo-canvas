@@ -47,7 +47,7 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenHelp }) {
+  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenHelp, inspecting, boardFocus }) {
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
@@ -174,6 +174,14 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     fitView('focus', id);
   }, [select, fitView]);
 
+  const focused = useRef(null);
+  useLayoutEffect(() => {
+    if (boardFocus && focused.current !== boardFocus && scene.boards.some(board => board.id === boardFocus.id)) {
+      focused.current = boardFocus;
+      follow(boardFocus.id);
+    }
+  }, [boardFocus, follow, scene]);
+
   const pan = useCallback((dx, dy) => {
     behavior.current = 'free';
     const previous = adapter.getCamera();
@@ -275,7 +283,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
       <div className="canvas-grid" aria-hidden="true" />
       <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
-        onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} sources={sources} live={live} bridges={bridges} />
+        onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
       {guides.guideLayer}
       <CanvasAnnotations scene={scene} review={review} bridges={bridges} />
     </BoardContext>

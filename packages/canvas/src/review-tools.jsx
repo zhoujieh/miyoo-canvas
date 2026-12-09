@@ -7,10 +7,10 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { ShortcutTooltip } from './shortcut-tooltip';
 
 export const shortcutList = [
-  ['V', '进入编辑状态'],
+  ['V', '进入编辑状态，在「元素」点选页面元素，在「修改单」备注与导出'],
   ['C', '进入评论模式'],
   ['Z', '回到预览'],
-  ['Esc', '逐层关闭菜单、面板与评论，最后回到预览'],
+  ['Esc', '逐层关闭弹窗、元素点选与评论，最后回到预览'],
   ['⌘0', '显示全部'],
   ['⌘+ / ⌘=', '放大画布'],
   ['⌘−', '缩小画布'],
@@ -19,8 +19,8 @@ export const shortcutList = [
   ['Alt+↑ / Alt+↓', '场景栏内上移或下移场景'],
   ['Enter', '提交评论或属性修改'],
   ['Shift+Enter', '在评论中换行'],
-  ['⌘ / Ctrl + Z', '撤销画板属性修改（输入框外）'],
-  ['⌘ / Ctrl + Shift + Z', '重做画板属性修改（输入框外）'],
+  ['⌘ / Ctrl + Z', '撤销当前检查器分栏的属性或样式修改（输入框外）'],
+  ['⌘ / Ctrl + Shift + Z', '重做当前检查器分栏的属性或样式修改（输入框外）'],
   ['Delete / Backspace', '删除选中的辅助线'],
   ['ContextMenu / Shift+F10', '在焦点左下角打开画板操作菜单'],
   ['↑ / ↓ / Home / End', '在菜单内移动焦点'],

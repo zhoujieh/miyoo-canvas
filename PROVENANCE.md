@@ -142,3 +142,7 @@
 - `packages/canvas/src/board-properties.jsx`
 - `packages/canvas/src/board-bridge.jsx`
 - `packages/canvas/src/live-budget.mjs`
+- `packages/canvas/src/element-editor.jsx`
+- `packages/canvas/src/style-change-sheet.jsx`
+- `packages/canvas/src/style-drafts.jsx`
+- `packages/canvas/src/style-handoff-model.mjs`
