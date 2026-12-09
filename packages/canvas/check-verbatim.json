@@ -8,8 +8,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      159,
-      161
+      165,
+      167
     ],
     "change": "无"
   },
@@ -22,8 +22,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      162,
-      162
+      168,
+      168
     ],
     "change": "无"
   },
@@ -36,8 +36,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      375,
-      477
+      381,
+      483
     ],
     "change": "协议适配"
   },
@@ -50,8 +50,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      168,
-      168
+      174,
+      174
     ],
     "change": "词汇"
   },
@@ -64,8 +64,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      327,
-      332
+      333,
+      338
     ],
     "change": "词汇"
   },
@@ -78,8 +78,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      347,
-      352
+      353,
+      358
     ],
     "change": "无"
   },
@@ -92,8 +92,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      354,
-      367
+      360,
+      373
     ],
     "change": "词汇、协议适配"
   },
@@ -106,8 +106,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      368,
-      373
+      374,
+      379
     ],
     "change": "无"
   },
@@ -120,8 +120,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      1017,
-      1020
+      1023,
+      1026
     ],
     "change": "协议适配"
   },
@@ -134,8 +134,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      305,
-      323
+      311,
+      329
     ],
     "change": "无"
   },
@@ -148,8 +148,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      324,
-      326
+      330,
+      332
     ],
     "change": "协议适配、安全加固"
   },
@@ -162,8 +162,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      488,
-      492
+      494,
+      498
     ],
     "change": "安全加固"
   },
@@ -176,8 +176,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      493,
-      516
+      499,
+      522
     ],
     "change": "协议适配、删除业务、安全加固"
   },
@@ -190,8 +190,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      517,
-      552
+      523,
+      558
     ],
     "change": "协议适配、删除业务、安全加固"
   },
@@ -204,8 +204,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      788,
-      792
+      794,
+      798
     ],
     "change": "协议适配"
   },
@@ -218,8 +218,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      40,
-      45
+      46,
+      51
     ],
     "change": "无"
   },
@@ -232,8 +232,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      761,
-      766
+      767,
+      772
     ],
     "change": "协议适配、安全加固"
   },
@@ -246,8 +246,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      781,
-      786
+      787,
+      792
     ],
     "change": "无"
   },
@@ -260,8 +260,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      794,
-      798
+      800,
+      804
     ],
     "change": "协议适配"
   },
@@ -274,8 +274,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      800,
-      806
+      806,
+      812
     ],
     "change": "协议适配、删除业务、安全加固"
   },
@@ -288,8 +288,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      837,
-      860
+      843,
+      866
     ],
     "change": "协议适配、删除业务、安全加固"
   },
@@ -302,8 +302,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      862,
-      866
+      868,
+      872
     ],
     "change": "安全加固"
   },
@@ -316,8 +316,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      887,
-      942
+      893,
+      948
     ],
     "change": "词汇、协议适配、删除业务、安全加固"
   },
@@ -330,8 +330,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      725,
-      745
+      731,
+      751
     ],
     "change": "协议适配、删除业务、安全加固"
   },
@@ -344,8 +344,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      746,
-      750
+      752,
+      756
     ],
     "change": "无"
   },
@@ -358,8 +358,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      333,
-      346
+      339,
+      352
     ],
     "change": "词汇、协议适配、删除业务"
   },
@@ -372,8 +372,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      173,
-      180
+      179,
+      186
     ],
     "change": "协议适配"
   },
@@ -386,8 +386,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      183,
-      228
+      189,
+      234
     ],
     "change": "无"
   },
@@ -400,8 +400,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      230,
-      252
+      236,
+      258
     ],
     "change": "安全加固"
   },
@@ -414,8 +414,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      253,
-      304
+      259,
+      310
     ],
     "change": "协议适配、删除业务、安全加固"
   },
@@ -428,8 +428,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      950,
-      981
+      956,
+      987
     ],
     "change": "协议适配、删除业务"
   },
@@ -554,8 +554,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      155,
-      188
+      166,
+      200
     ],
     "change": "协议适配"
   },
@@ -568,8 +568,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      110,
-      153
+      120,
+      164
     ],
     "change": "协议适配"
   },
@@ -596,8 +596,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      380,
-      386
+      393,
+      399
     ],
     "change": "协议适配、删除业务"
   },
@@ -610,8 +610,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      487,
-      504
+      500,
+      517
     ],
     "change": "协议适配、删除业务"
   }

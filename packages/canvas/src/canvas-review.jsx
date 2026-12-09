@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
@@ -50,12 +50,14 @@ function waitForFrame(bridges, scene, route) {
 }
 
 export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards, bridges, mode, selected }) {
-  const items = (data.annotations?.items ?? emptyItems).filter(item => item.status !== 'resolved');
+  const stored = data.annotations?.items ?? emptyItems;
+  const items = useMemo(() => stored.filter(item => item.status !== 'resolved'), [stored]);
   const replies = useReplyDrafts(items);
   const [author, setAuthor] = useState(() => {
     try { return storage?.getItem(authorKey) ?? '我'; } catch { return '我'; }
   });
   const [active, setActive] = useState(null);
+  const [savedId, setSavedId] = useState(null);
   const [draft, setDraft] = useState(null);
   const [parked, setParked] = useState([]);
   const [remove, setRemove] = useState(null);
@@ -73,6 +75,13 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   const identity = author.trim() || '我';
   const noteMissing = Boolean(active && (!note || !boards.has(note.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !repliesOf(note).some(reply => reply.id === draft.replyId));
+
+  useEffect(() => {
+    if (savedId && items.some(item => item.id === savedId)) {
+      setActive(savedId);
+      setSavedId(null);
+    }
+  }, [savedId, items]);
 
   useEffect(() => {
     if (noteMissing) {
@@ -98,6 +107,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   function leave() {
     if (busy.current) return;
     closeDraft();
+    setSavedId(null);
     setActive(null);
     setMessage('');
     setInspectorMessage('');
@@ -110,6 +120,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   async function open(item, scroll = false) {
     if (busy.current) return;
     closeDraft();
+    setSavedId(null);
     selectBoard(item.scene);
     setMessage('');
     setInspectorMessage('');
@@ -155,6 +166,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   function add(board, point, domAnchor) {
     if (busy.current) return;
     closeDraft();
+    setSavedId(null);
     selectBoard(board.id);
     setMessage('');
     setInspectorMessage('');
@@ -190,6 +202,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   function resume(parkedDraft) {
     if (busy.current) return;
     closeDraft();
+    setSavedId(null);
     selectBoard(parkedDraft.anchor.scene);
     setActive(null);
     setMessage('');
@@ -198,11 +211,11 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   }
 
   function dismissExpanded() {
-    if (!remove && !draft && !active) return false;
+    if (!remove && !draft && !active && !savedId) return false;
     if (busy.current) return true;
     if (remove) setRemove(null);
     else if (draft) closeDraft();
-    else setActive(null);
+    else { setActive(null); setSavedId(null); }
     setMessage('');
     return true;
   }
@@ -260,7 +273,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
       replay,
       saved() {
         setDraft(null);
-        if (adding) setActive(id);
+        if (adding) setSavedId(id);
       },
     });
   }

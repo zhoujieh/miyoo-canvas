@@ -12,7 +12,7 @@
   const channel = 'miyoo-bridge/1';
   const sandboxed = window.origin === 'null';
   let binding;
-  let scheduled = false;
+  let scheduled = false, publishedState;
 
   const send = message => window.parent.postMessage({ channel, ...message }, canvasOrigin);
   const snapshot = () => {
@@ -29,7 +29,13 @@
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
-      if (binding) send({ type: 'state', ...binding, state: snapshot() });
+      if (!binding) return;
+      const state = snapshot();
+      const signature = JSON.stringify(state);
+      if (signature !== publishedState) {
+        publishedState = signature;
+        signal('state', { state });
+      }
     });
   }
 
@@ -1132,7 +1138,9 @@
       startNested();
       pageObserver ??= new MutationObserver(updatePage);
       pageObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});
-      signal('state', { state: snapshot() });
+      const state = snapshot();
+      publishedState = JSON.stringify(state);
+      signal('state', { state });
       return;
     }
     if (!binding || data.frameId !== binding.frameId || data.token !== binding.token ||

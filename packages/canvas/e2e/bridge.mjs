@@ -256,7 +256,8 @@ try {
       const wrongSource = { channel, type: 'space', frameId: credential.frameId, token: credential.token, active: true };
       window.dispatchEvent(new MessageEvent('message', { data: wrongSource, origin, source: window }));
     }, frame('sandbox-board'), stateChannel, { frameId: sandbox.data.frameId, token: sandbox.data.token }, sandbox.origin);
-    const pong = await latest('sandbox-board', 'response');
+    const pong = await waitFor(() => b.evaluate(() => window.miyooTestMessages.find(message =>
+      message.id === 'sandbox-board' && message.data.type === 'response' && message.data.id === 'test-ping')), '沙箱鉴权 ping');
     assert.equal(pong.data.id, 'test-ping');
     assert.equal(pong.data.result, 'pong');
     await latest('sandbox-board', 'space');
