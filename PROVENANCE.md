@@ -12,7 +12,7 @@
 | `assets/host-messages.png` | 5de75f5b3efbbe8b517664bba210ec03715647f546525ed20e6f11bb4cac754b | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
 | `assets/host-platform.png` | 2276d2ea757793d989252d23f729e1dca656a05edba28b60b9e9dc09b820b4d8 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
 | `assets/host-user_active.png` | 4caa3697d26798dda3c98d13e2d635bf365903407ebfebe6e19818682a90eb57 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
-| `assets/preview-profile-status.js` | fe1862031c8a2457819df5b9682e7a2b53e57da2eb191c9f677752962ca0ae29 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `assets/preview-profile-status.js` | fe1862031c8a2457819df5b9682e7a2b53e57da2eb191c9f677752962ca0ae29 | 改造 | `packages/server/bridge.js` | 迁入通用部分，业务专属块已删 | 2026-12-09 |
 | `assets/preview-recording-pcm.js` | efe906aef1d9184ff6e3bb3df135bb1b44df33c3fa7da896b7a63e1358eaa246 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `assets/preview-review-bridge.js` | 2fc27be0a1c28f2a264d24cd59e7e2c5269e681c7e0eceda11a70fb1d3182a62 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `assets/scene-nav-icons.woff2` | 9d4c4a16f1a838f976aa8f9ee918526041c47c04bac2509ab152252ae030ca1c | 原样 | `packages/canvas/assets/scene-nav-icons.woff2` | 场景导航图标字体 | 2026-12-09 |

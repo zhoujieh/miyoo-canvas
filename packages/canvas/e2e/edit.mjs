@@ -264,27 +264,21 @@ try {
     const resolvedBytes = openBytes.replace(/("text": "核对外部内容后的编辑"[\s\S]*?"status": )"open"/, '$1"resolved"');
     assert.notEqual(openBytes, resolvedBytes);
     await b.click(statusInEditor('标记已处理'));
-    await b.wait(statusInEditor('重新打开'));
+    const resolvedPin = '[data-annotation-pin-id="' + localNote.id + '"]';
+    await waitFor(async () => !(await b.query(overlay)) && !(await b.query(resolvedPin)) &&
+      !(await b.query(commentRow(localNote.id))), '已处理后详情、钉子和列表项消失');
     assert.equal(await rawRead(annotations), resolvedBytes);
-    await b.key('Escape');
-    await b.focus(plane);
-    await b.key('Escape');
-    const resolvedPin = '.canvas-screen-pin[data-status="resolved"]';
-    await b.wait(resolvedPin);
-    await waitFor(() => b.evaluate((resolved, open) => getComputedStyle(document.querySelector(resolved)).backgroundColor !==
-      getComputedStyle(document.querySelector(open)).backgroundColor, resolvedPin, '.canvas-screen-pin[data-status="open"]'),
-    '已解决钉子颜色弱化');
+    assert.equal(await b.query('[data-annotation-status-action="重新打开"]'), false);
     await fixShot('resolved-pin');
-    await b.wait(statusForLocalNote('重新打开'));
     const inspectorClip = await b.evaluate(selector => {
       const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
       return { x, y, width, height, scale: 1 };
     }, inspector);
     await fixShot('inspector-comments', inspectorClip);
-    await b.click(statusForLocalNote('重新打开'));
+    await replaceFile(annotations, openBytes);
     await b.wait(statusForLocalNote('标记已处理'));
     assert.equal(await rawRead(annotations), openBytes);
-    console.log('⑤ 编辑区标记已处理、检查器重新打开，双向落盘的字节差异仅是该条状态');
+    console.log('⑤ 编辑区标记已处理后消失，落盘的字节差异仅是该条状态，外部恢复后重新出现');
 
     await b.click(commentRow(remoteNote.id) + ' button');
     await b.wait(replyComposer);

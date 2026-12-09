@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>页面桥验收</title>
+<style>
+  body { margin: 16px; color: #152e40; background: #f4f7fa; font: 14px system-ui; }
+  #cards { display: flex; gap: 12px; padding: 12px; background: #e2edf6; }
+  .card { padding: 16px; background: white; flex: 1; }
+  #icon { display: block; }
+  #scroll, #modal-scroll { height: 130px; overflow: auto; background: white; }
+  .spacer { height: 55px; }
+  .tail { height: 160px; }
+  #scrolled, #modal-target { height: 32px; background: #e3efff; }
+  #component { border: 2px solid #d7e1e9; width: 100%; height: 55px; }
+  dialog { width: 235px; padding: 18px; }
+  dialog::backdrop { background: #152e4070; }
+</style>
+<body>
+<section id="cards" aria-label="卡片组">
+  <article class="card" id="card" aria-label="验收卡片">
+    <div>验收卡片</div>
+    <div id="control-group"><button id="control" aria-label="图标按钮"><svg id="icon" viewBox="0 0 16 16" width="16" height="16"><path d="M0 0H16V16H0Z" fill="#405bf1"/></svg></button></div>
+  </article>
+  <article class="card">另一张卡片</article>
+</section>
+<div id="destination"></div>
+<p><input id="input" aria-label="快捷键输入保护"> <button id="open">展开弹窗</button></p>
+<div id="scroll"><div class="spacer"></div><div id="scrolled">容器滚动目标</div><div class="tail"></div></div>
+<p><iframe id="component" title="同源子页面" src="/component"></iframe></p>
+<dialog id="modal">
+  <div id="modal-scroll"><div class="spacer"></div><div id="modal-target">弹窗标注目标</div><div class="tail"></div></div>
+  <form method="dialog"><button>关闭弹窗</button></form>
+</dialog>
+<script>
+  document.body.tabIndex = 0;
+  window.clickCount = 0;
+  document.querySelector('#control').addEventListener('click', () => window.clickCount++);
+  document.querySelector('#open').addEventListener('click', () => document.querySelector('#modal').showModal());
+</script>
+</body>
+</html>

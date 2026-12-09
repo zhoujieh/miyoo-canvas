@@ -196,8 +196,11 @@ try {
     }
 
     const highlight = (id, kind) => dom(id, kind => {
-      const box = document.querySelector('[data-miyoo-overlay] [data-highlight="' + kind + '"]');
-      return box?.style.display === 'block' && box.textContent;
+      if (kind === 'hover') {
+        const element = document.querySelector('[data-miyoo-canvas-hover]');
+        return element && getComputedStyle(element).outline === 'rgb(149, 51, 236) dashed 1px';
+      }
+      return document.querySelector('[data-miyoo-overlay]')?.shadowRoot.querySelector('.measure-label.size')?.textContent;
     }, kind);
     async function hoverAt(id, selector) {
       await b.wait(iframe(id) + '[data-interactive="true"]');

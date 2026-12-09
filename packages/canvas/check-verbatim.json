@@ -1,0 +1,618 @@
+[
+  {
+    "name": "A1 测量样式",
+    "source": [
+      "assets/preview-review-bridge.js",
+      190,
+      192
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      159,
+      161
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A1 尺寸标签颜色",
+    "source": [
+      "assets/preview-review-bridge.js",
+      193,
+      193
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      162,
+      162
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A1 renderMeasurement",
+    "source": [
+      "assets/preview-review-bridge.js",
+      698,
+      800
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      375,
+      477
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "A2 紫色虚线规则",
+    "source": [
+      "assets/preview-review-bridge.js",
+      215,
+      215
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      168,
+      168
+    ],
+    "change": "词汇"
+  },
+  {
+    "name": "A2 setCanvasHover",
+    "source": [
+      "assets/preview-review-bridge.js",
+      648,
+      653
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      327,
+      332
+    ],
+    "change": "词汇"
+  },
+  {
+    "name": "A3 pickedElement",
+    "source": [
+      "assets/preview-review-bridge.js",
+      673,
+      678
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      347,
+      352
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A3 selectForEdit",
+    "source": [
+      "assets/preview-review-bridge.js",
+      679,
+      690
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      354,
+      367
+    ],
+    "change": "词汇、协议适配"
+  },
+  {
+    "name": "A3 selectForHit",
+    "source": [
+      "assets/preview-review-bridge.js",
+      691,
+      696
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      368,
+      373
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A3 选父与选父能力",
+    "source": [
+      "assets/preview-review-bridge.js",
+      1267,
+      1270
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      1017,
+      1020
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "A4 block / canvasHit",
+    "source": [
+      "assets/preview-review-bridge.js",
+      371,
+      389
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      305,
+      323
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A4 可见边界事件拦截",
+    "source": [
+      "assets/preview-review-bridge.js",
+      390,
+      392
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      324,
+      326
+    ],
+    "change": "协议适配、安全加固"
+  },
+  {
+    "name": "A4 多指触控",
+    "source": [
+      "assets/preview-review-bridge.js",
+      803,
+      807
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      488,
+      492
+    ],
+    "change": "安全加固"
+  },
+  {
+    "name": "A4 事件隔离与落钉",
+    "source": [
+      "assets/preview-review-bridge.js",
+      822,
+      849
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      493,
+      516
+    ],
+    "change": "协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "A5 键盘转发",
+    "source": [
+      "assets/preview-review-bridge.js",
+      850,
+      886
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      517,
+      552
+    ],
+    "change": "协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "A5 缩放快捷键开关",
+    "source": [
+      "assets/preview-review-bridge.js",
+      86,
+      90
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      788,
+      792
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "A6 nestedMetrics",
+    "source": [
+      "assets/preview-review-bridge.js",
+      67,
+      72
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      40,
+      45
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A6 nestedPost",
+    "source": [
+      "assets/preview-review-bridge.js",
+      76,
+      79
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      761,
+      766
+    ],
+    "change": "协议适配、安全加固"
+  },
+  {
+    "name": "A6 nestedPoint",
+    "source": [
+      "assets/preview-review-bridge.js",
+      80,
+      85
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      781,
+      786
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A6 nestedNotes",
+    "source": [
+      "assets/preview-review-bridge.js",
+      91,
+      95
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      794,
+      798
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "A6 syncNested",
+    "source": [
+      "assets/preview-review-bridge.js",
+      96,
+      105
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      800,
+      806
+    ],
+    "change": "协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "A6 scanNested",
+    "source": [
+      "assets/preview-review-bridge.js",
+      106,
+      129
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      837,
+      860
+    ],
+    "change": "协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "A6 startNested",
+    "source": [
+      "assets/preview-review-bridge.js",
+      130,
+      134
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      862,
+      866
+    ],
+    "change": "安全加固"
+  },
+  {
+    "name": "A6 子帧信号分发",
+    "source": [
+      "assets/preview-review-bridge.js",
+      135,
+      177
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      887,
+      942
+    ],
+    "change": "词汇、协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "A7 reconcileStyles",
+    "source": [
+      "assets/preview-review-bridge.js",
+      550,
+      619
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      725,
+      745
+    ],
+    "change": "协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "A7 scheduleStyles",
+    "source": [
+      "assets/preview-review-bridge.js",
+      620,
+      624
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      746,
+      750
+    ],
+    "change": "无"
+  },
+  {
+    "name": "A8 setCanvasTool",
+    "source": [
+      "assets/preview-review-bridge.js",
+      654,
+      672
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      333,
+      346
+    ],
+    "change": "词汇、协议适配、删除业务"
+  },
+  {
+    "name": "A8 模态叠层容器",
+    "source": [
+      "assets/preview-review-bridge.js",
+      666,
+      671
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      173,
+      180
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "B1 selector / locator / resolve / point / scrollState",
+    "source": [
+      "assets/preview-review-bridge.js",
+      245,
+      291
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      183,
+      228
+    ],
+    "change": "无"
+  },
+  {
+    "name": "B1 弹窗打开路径 / context",
+    "source": [
+      "assets/preview-review-bridge.js",
+      292,
+      313
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      230,
+      252
+    ],
+    "change": "安全加固"
+  },
+  {
+    "name": "B2 focus",
+    "source": [
+      "assets/preview-review-bridge.js",
+      989,
+      1029
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      253,
+      304
+    ],
+    "change": "协议适配、删除业务、安全加固"
+  },
+  {
+    "name": "B3 页面锚点位置报告",
+    "source": [
+      "assets/preview-review-bridge.js",
+      934,
+      959
+    ],
+    "target": [
+      "packages/server/bridge.js",
+      950,
+      981
+    ],
+    "change": "协议适配、删除业务"
+  },
+  {
+    "name": "宿主 帧口令收信与分发",
+    "source": [
+      "src/canvas-review.jsx",
+      130,
+      149
+    ],
+    "target": [
+      "packages/canvas/src/board-bridge.jsx",
+      96,
+      136
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 活动工具与几何同步",
+    "source": [
+      "src/canvas-review.jsx",
+      249,
+      269
+    ],
+    "target": [
+      "packages/canvas/src/board-bridge.jsx",
+      205,
+      235
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 画板交互门控",
+    "source": [
+      "src/canvas.jsx",
+      463,
+      465
+    ],
+    "target": [
+      "packages/canvas/src/flow-adapter.jsx",
+      64,
+      66
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 DeviceFrame 透传工具",
+    "source": [
+      "src/device-frame.jsx",
+      577,
+      582
+    ],
+    "target": [
+      "packages/canvas/src/device-frame.jsx",
+      53,
+      54
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 样式选择订阅",
+    "source": [
+      "src/canvas-review.jsx",
+      143,
+      149
+    ],
+    "target": [
+      "packages/canvas/src/style-drafts.jsx",
+      82,
+      92
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 选父命令",
+    "source": [
+      "assets/preview-review-bridge.js",
+      1267,
+      1270
+    ],
+    "target": [
+      "packages/canvas/src/style-drafts.jsx",
+      224,
+      224
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 onShortcut",
+    "source": [
+      "src/review-tools.jsx",
+      384,
+      393
+    ],
+    "target": [
+      "packages/canvas/src/workspace.jsx",
+      145,
+      153
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 缩放快捷键分发",
+    "source": [
+      "src/canvas.jsx",
+      316,
+      320
+    ],
+    "target": [
+      "packages/canvas/src/canvas.jsx",
+      183,
+      190
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 x-anchor 捕获",
+    "source": [
+      "src/canvas-review.jsx",
+      149,
+      159
+    ],
+    "target": [
+      "packages/canvas/src/canvas-review.jsx",
+      155,
+      188
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 列表定位",
+    "source": [
+      "src/canvas-review.jsx",
+      368,
+      378
+    ],
+    "target": [
+      "packages/canvas/src/canvas-review.jsx",
+      110,
+      153
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 锚点投影与钉子状态过滤",
+    "source": [
+      "src/review-tools.jsx",
+      235,
+      261
+    ],
+    "target": [
+      "packages/canvas/src/review-position.jsx",
+      13,
+      107
+    ],
+    "change": "协议适配"
+  },
+  {
+    "name": "宿主 标记已处理按钮",
+    "source": [
+      "src/canvas-review.jsx",
+      473,
+      474
+    ],
+    "target": [
+      "packages/canvas/src/canvas-review.jsx",
+      380,
+      386
+    ],
+    "change": "协议适配、删除业务"
+  },
+  {
+    "name": "宿主 侧栏未处理列表",
+    "source": [
+      "src/canvas-review.jsx",
+      448,
+      479
+    ],
+    "target": [
+      "packages/canvas/src/canvas-review.jsx",
+      487,
+      504
+    ],
+    "change": "协议适配、删除业务"
+  }
+]

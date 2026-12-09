@@ -42,7 +42,7 @@ for (const [name, sha256, treatment, target] of rows) {
     continue;
   }
   assert.match(treatment, /^(原样|改造|重写)$/);
-  assert.match(target, /^packages\/canvas\//);
+  assert.ok(target.startsWith('packages/canvas/') || target === 'packages/server/bridge.js');
   const current = await hash(path.join(root, target));
   if (treatment === '原样') assert.equal(current, sha256, '原样文件哈希不符：' + target);
   targets.add(target);
@@ -51,6 +51,7 @@ for (const [name, sha256, treatment, target] of rows) {
 
 const app = path.join(root, 'packages/canvas');
 const actual = [
+  'packages/server/bridge.js',
   'packages/canvas/build.mjs', 'packages/canvas/index.html',
   ...await files(path.join(app, 'src'), 'packages/canvas/src/'),
   ...await files(path.join(app, 'assets'), 'packages/canvas/assets/'),

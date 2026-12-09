@@ -345,7 +345,9 @@ try {
     await mode('c', 'comment');
     await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
     await b.wait('[aria-label="标注详情"]');
-    assert.match(await b.text('[aria-label="标注详情"]'), /标注可能已漂移/);
+    assert.ok(saved['x-anchor']);
+    assert.equal((await state('long-board')).route, saved.route, '锚点定位恢复原页面路由');
+    assert.doesNotMatch(await b.text('[aria-label="标注详情"]'), /标注可能已漂移/);
 
     config.policy.liveBudget = { areaRatio: 0.01, maxFrames: 4 };
     await writeFile(profileFile, JSON.stringify(config));

@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { start } from '../../server/server.mjs';
+import { waitFor, withBrowser } from './cdp.mjs';
+
+const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const page = await readFile(new URL('./fixtures/inspect-bridge.html', import.meta.url));
+const upstream = http.createServer((request, response) => {
+  response.setHeader('Content-Type', 'text/html; charset=utf-8');
+  response.end(request.url === '/component' ? '<!doctype html><button id="child">同源子页按钮</button>' : page);
+});
+const artifacts = path.join(tmpdir(), 'miyoo-p4e');
+const shots = path.join(artifacts, 'shots');
+await mkdir(shots, { recursive: true });
+const temp = await mkdtemp(path.join(artifacts, 'e2e-'));
+const project = path.join(temp, 'project');
+const profile = path.join(temp, 'profile');
+const files = path.join(project, 'canvas');
+const channel = 'miyoo-bridge/1';
+const iframe = '[data-board="inspect"] .board-live-frame';
+const plane = '.canvas-plane';
+const pin = id => '[data-annotation-pin-id="' + id + '"]';
+const row = id => '[data-annotation-id="' + id + '"] button:not([aria-label])';
+const old = { id: 'legacy', scene: 'inspect', point: { x: 0.12, y: 0.8 }, scrollY: 0, device: { w: 390, h: 650 },
+  text: '旧坐标标注', author: '验收', createdAt: '2026-12-09T12:00:00.000Z', status: 'open' };
+const annotations = async () => JSON.parse(await readFile(path.join(files, 'annotations.json'), 'utf8')).items;
+let app;
+
+try {
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
+  await Promise.all([
+    writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+      schema: 'miyoo/0', id: 'review', services: [{ id: 'inspect-web', origin: 'http://127.0.0.1:' + upstream.address().port }],
+    })),
+    writeFile(path.join(files, 'canvas.json'), JSON.stringify({
+      schema: 'miyoo/0', defaults: { device: { w: 390, h: 650 } },
+      groups: [{ id: 'inspect-flow', title: '页面桥验收', kind: 'flow' }],
+      scenes: [{ id: 'inspect', title: '页面桥验收', parent: 'inspect-flow', source: { kind: 'url', service: 'inspect-web', path: '/inspect' } }],
+    })),
+    writeFile(path.join(files, 'layout.json'), JSON.stringify({
+      schema: 'miyoo/0', view: { focus: 'inspect' }, nodes: { inspect: { x: 0, y: 0 } },
+    })),
+    writeFile(path.join(files, 'annotations.json'), JSON.stringify({ schema: 'miyoo/0', items: [old] })),
+  ]);
+  app = await start({ project, profile, port: 0 });
+  await withBrowser(path.join(temp, 'chrome'), async b => {
+    await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {
+      if (window !== window.top) return;
+      window.miyooInspectMessages = [];
+      window.addEventListener('message', event => {
+        if (event.data?.channel === 'miyoo-bridge/1') window.miyooInspectMessages.push({ origin: event.origin, ...event.data });
+      });
+    } + ')();' });
+    await b.call('Page.navigate', { url: app.origin });
+    await b.wait(iframe + '[data-miyoo-bridge="ready"]');
+    const { targetInfos } = await b.call('Target.getTargets');
+    const target = targetInfos.find(info => info.type === 'iframe' && new URL(info.url).pathname === '/inspect');
+    assert.ok(target);
+    const { sessionId } = await b.call('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+
+    async function dom(fn, ...args) {
+      const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
+      const result = await b.call('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
+      return result.result.value;
+    }
+
+    const latest = (type, key) => b.evaluate((type, key) =>
+      window.miyooInspectMessages.findLast(message => message.type === type && (!key || message.key === key)), type, key);
+    async function post(cmd, payload, token) {
+      const state = await latest('state');
+      const id = randomUUID();
+      await b.evaluate((frame, origin, message) => document.querySelector(frame).contentWindow.postMessage(message, origin),
+        iframe, state.origin, { channel, frameId: state.frameId, token: token ?? state.token, type: 'request', id, cmd, payload });
+      return id;
+    }
+    async function command(cmd, payload) {
+      const id = await post(cmd, payload);
+      return waitFor(() => b.evaluate(id => window.miyooInspectMessages.find(message => message.id === id), id), cmd);
+    }
+    async function screen(selector, child = false) {
+      const [x,y,w,h] = await dom((selector, child) => {
+        const frame = child && document.querySelector('#component');
+        const { left, top, width, height } = (frame ? frame.contentDocument : document).querySelector(selector).getBoundingClientRect();
+        const bounds = frame && frame.getBoundingClientRect();
+        return [left + (selector === '#card' ? 7 : width/2) + (bounds ? bounds.left + frame.clientLeft : 0),
+          top + height/2 + (bounds ? bounds.top + frame.clientTop : 0), innerWidth, innerHeight];
+      }, selector, child);
+      return b.evaluate((iframe,x,y,w,h) => {
+        const rect = document.querySelector(iframe).getBoundingClientRect();
+        return [rect.left + x * rect.width / w, rect.top + y * rect.height / h];
+      }, iframe,x,y,w,h);
+    }
+    async function mode(name) {
+      await b.wait(plane + '[data-mode="' + name + '"]');
+      await waitFor(() => dom(name => document.documentElement.dataset.miyooCanvasTool === name, name), name);
+    }
+    async function key(key, expected, next, modifier) {
+      const count = () => b.evaluate(expected => window.miyooInspectMessages.filter(message =>
+        message.type === 'shortcut' && message.key === expected).length, expected);
+      const previous = await count();
+      await b.key(key, modifier);
+      const message = await waitFor(async () => await count() > previous && await latest('shortcut', expected), '快捷键 ' + expected);
+      assert.equal(message.key, expected);
+      if (next) await mode(next);
+    }
+    async function select(selector, expected, child) {
+      const coords = await screen(selector, child);
+      await b.clickAt(...coords);
+      const message = await waitFor(async () => {
+        const event = await latest('inspect-select');
+        return event?.element?.selector.endsWith(expected) && event.element;
+      }, expected);
+      return message;
+    }
+    const measure = () => dom(() => {
+      const shadow = document.querySelector('[data-miyoo-overlay]').shadowRoot;
+      return { size: shadow.querySelector('.measure-label.size')?.textContent,
+        gap: shadow.querySelector('.measure-label.gap')?.textContent,
+        padding: shadow.querySelectorAll('[fill="url(#measure-padding)"]').length,
+        stripes: Boolean(shadow.querySelector('#measure-gap path') && shadow.querySelector('#measure-padding path')),
+        gapWidth: Number(shadow.querySelector('[fill="url(#measure-gap)"]')?.getAttribute('width')),
+        border: shadow.querySelector('[fill="#9533ec"]')?.getAttribute('fill') };
+    });
+    const shot = name => b.shot(path.join(shots, name + '.png'));
+    const hover = async selector => {
+      let shift = 0;
+      await waitFor(async () => {
+        const [x,y] = await screen(selector);
+        await b.mouse('mouseMoved', x + shift++ % 2, y, 'none');
+        return dom(selector => getComputedStyle(document.querySelector(selector)).outline === 'rgb(149, 51, 236) dashed 1px', selector);
+      }, '紫色虚线 ' + selector);
+    };
+
+    await b.click('button[aria-label="聚焦当前页面"]');
+    await dom(() => document.body.focus());
+    await key('v', 'v', 'edit');
+    await select('#card', '#card');
+    const padding = await measure();
+    assert.match(padding.size, /^验收卡片 · \d+(\.\d+)? × \d+(\.\d+)? px$/);
+    assert.equal(padding.padding, 4);
+    assert.equal(padding.border, '#9533ec');
+    assert.equal(padding.stripes, true);
+    await select('#cards', '#cards');
+    const gap = await measure();
+    assert.equal(gap.gap, '12');
+    assert.ok(Math.abs(gap.gapWidth - 12) < 0.01);
+    await shot('01-measure-padding-gap');
+    await hover('#card');
+    await shot('02-hover-dashed');
+
+    assert.equal((await select('#icon', '#control')).tag, 'button');
+    assert.equal((await select('#icon', '#control-group')).canSelectParent, true);
+    await shot('03-select-parent');
+    assert.equal((await command('canvas-select-parent')).result.selector, '#card');
+    assert.equal(await dom(() => window.clickCount), 0);
+    async function wheel() {
+      const [x,y] = await screen('#scroll');
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaY: 80, deltaX: 0 });
+    }
+    await wheel();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(await dom(() => document.querySelector('#scroll').scrollTop), 0);
+    const child = await select('#child', '#child"]', true);
+    assert.equal(child.tag, 'button');
+    assert.ok(child.selector.startsWith('miyoo-frame:'));
+    assert.equal((await command('applyStyles', { selector: child.selector, patch: { opacity: '0.6' } })).ok, true);
+    assert.equal(await dom(() => document.querySelector('#component').contentDocument.querySelector('#child').style.opacity), '0.6');
+
+    await dom(() => document.body.focus());
+    await key('Escape', 'escape');
+    await key('.', 'toggle-panels', null, 4);
+    await key('0', 'zoom-fit', null, 4);
+    await key('c', 'c', 'comment');
+    await hover('#card');
+    await dom(() => document.querySelector('#input').focus());
+    const count = await b.evaluate(() => window.miyooInspectMessages.filter(message => message.type === 'shortcut').length);
+    await b.key('v');
+    await b.key('c');
+    assert.equal(await dom(() => document.querySelector('#input').value), 'vc');
+    assert.equal(await b.evaluate(() => window.miyooInspectMessages.filter(message => message.type === 'shortcut').length), count);
+    await dom(() => document.body.focus());
+    await key('z', 'z', 'preview');
+    await b.clickAt(...await screen('#icon'));
+    assert.equal(await dom(() => window.clickCount), 1);
+    await wheel();
+    await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop > 0), '预览滚轮放行');
+    await dom(() => document.querySelector('#scroll').scrollTop = 0);
+    console.log('实测 测量、两种工具紫色虚线、点选归并与选父、键盘、输入隔离、同源子页改样式通过', padding.size);
+
+    await dom(() => document.body.focus());
+    await b.key('v');
+    await mode('edit');
+    await select('#card', '#card');
+    await dom(() => document.querySelector('#modal').showModal());
+    await waitFor(() => dom(() => document.querySelector('dialog:modal > [data-miyoo-overlay]')?.checkVisibility()), '提升到顶层弹窗');
+    await select('#modal-target', '#modal-target');
+    await waitFor(async () => (await measure()).size?.startsWith('div · ') || (await measure()).size?.startsWith('弹窗标注目标 · '), '弹窗内尺寸标签');
+    await shot('04-modal-overlay');
+    await dom(() => document.querySelector('#modal').close());
+    await waitFor(() => dom(() => Boolean(document.querySelector('body > [data-miyoo-overlay]'))), '叠层返回 body');
+
+    assert.equal((await command('applyStyles', { selector: '#card', patch: { opacity: '0.36' } })).ok, true);
+    await dom(() => {
+      const card = document.querySelector('#card');
+      document.querySelector('#destination').append(card);
+      card.removeAttribute('style');
+    });
+    await waitFor(() => dom(() => document.querySelector('#card').style.opacity === '0.36'), 'DOM 变更后重放');
+    const invalidToken = await post('applyStyles', { selector: '#card', patch: { opacity: '0.99' } }, '其它帧口令');
+    assert.equal((await command('ping')).result, 'pong');
+    assert.equal(await b.evaluate(id => window.miyooInspectMessages.some(message => message.id === id), invalidToken), false);
+    assert.equal(await dom(() => document.querySelector('#card').style.opacity), '0.36');
+    for (const fill of ['url(/test)', 'attr(data-fill)', 'expression(test)']) {
+      assert.equal((await command('applyStyles', { selector: '#card', patch: { fill } })).ok, false);
+    }
+    console.log('实测 模态叠层提升及归位、样式重放、错误帧口令、危险 CSS 拒绝通过');
+
+    async function note(selector, content, child) {
+      await b.clickAt(...await screen(selector, child));
+      const composer = '[aria-label="新建标注"] textarea';
+      await b.wait(composer);
+      await b.fill(composer, content);
+      await b.key('Enter');
+      const saved = await waitFor(async () => (await annotations()).find(item => item.text === content), content);
+      await waitFor(async () => !await b.query(composer), '提交后关闭新建标注');
+      await b.focus(plane);
+      await b.key('Escape');
+      await mode('comment');
+      return saved;
+    }
+    await b.focus(plane);
+    await b.key('c');
+    await mode('comment');
+    await dom(() => document.querySelector('#scroll').scrollTop = 12);
+    const scrolled = await note('#scrolled', '滚动容器内标注');
+    assert.equal(scrolled['x-anchor'].target.css, '#scrolled');
+    await b.wait(pin(scrolled.id));
+    const before = await b.point(pin(scrolled.id));
+    await dom(() => document.querySelector('#scroll').scrollTop = 34);
+    await waitFor(async () => {
+      const moved = await b.point(pin(scrolled.id));
+      return Math.abs(moved[1] - before[1]) > 8;
+    }, '容器滚动后锚点跟随元素');
+    await b.click(row(scrolled.id));
+    await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop === 12), '恢复容器滚动位置');
+    await b.wait('[aria-label="标注详情"]');
+    await b.click('button[aria-label="关闭标注"]');
+    await b.wait(pin(old.id));
+    const legacy = await b.point(pin(old.id));
+    await b.focus(plane);
+    await b.key('z');
+    await mode('preview');
+    await b.clickAt(...await screen('#open'));
+    await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal')), '可信点击打开弹窗');
+    await waitFor(async () => !await b.query(pin(scrolled.id)), '遮挡后隐藏钉子');
+    assert.deepEqual(await b.point(pin(old.id)), legacy);
+    await new Promise(resolve => setTimeout(resolve, 220));
+    await b.focus(plane);
+    await b.key('c');
+    await mode('comment');
+    await dom(() => document.querySelector('#modal-scroll').scrollTop = 16);
+    const inside = await note('#modal-target', '弹窗内标注');
+    assert.equal(inside['x-anchor'].overlay.css, '#modal');
+    assert.equal(inside['x-anchor'].trail[0].target.css, '#open');
+    await dom(() => {
+      document.querySelector('#modal').close();
+      document.querySelector('#modal-scroll').scrollTop = 0;
+    });
+    await b.click(row(inside.id));
+    await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
+      document.querySelector('#modal-scroll').scrollTop === 16), '列表定位自动打开弹窗并恢复容器滚动');
+    await b.wait(pin(inside.id));
+    await b.click('button[aria-label="关闭标注"]');
+    await dom(() => document.querySelector('#modal').close());
+    const nested = await note('#child', '同源子页内标注', true);
+    assert.equal(nested['x-anchor'].target.css, '#child');
+    assert.deepEqual(nested['x-anchor'].frames, [{ selector: '#component', route: '/component' }]);
+    await b.wait(pin(nested.id));
+    assert.deepEqual((await annotations()).find(item => item.id === old.id), old);
+    console.log('实测 x-anchor 写盘、容器滚动跟随与恢复、遮挡隐藏、列表自动打开弹窗、同源子页标注、旧标注仍按坐标通过');
+    console.log('实测 四张截图 ' + shots);
+  });
+} finally {
+  if (app) await app.close();
+  upstream.closeAllConnections();
+  await new Promise(resolve => upstream.close(resolve));
+  await rm(temp, { recursive: true, force: true });
+}

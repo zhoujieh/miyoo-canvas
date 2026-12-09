@@ -352,6 +352,15 @@ try {
     await b.wait(plane + '[data-mode="edit"]');
     await waitGone('.canvas-pin-layer');
     console.log('实测 R 无采集行为，点画布空白收起详情，编辑态隐藏评注钉');
+    await b.click(board + ' .board-title');
+    await b.key('c');
+    await b.wait(row('main-note'));
+    await b.wait(pin('main-note'));
+    await b.click(row('main-note') + ' [data-annotation-status-action="标记已处理"]');
+    await waitGone(row('main-note'));
+    await waitGone(pin('main-note'));
+    assert.equal((JSON.parse(await readFile(file, 'utf8'))).items.find(item => item.id === 'main-note').status, 'resolved');
+    console.log('实测 已处理标注的钉子与侧栏项同时消失，文件保留 resolved');
   });
   console.log('实测 视觉截图 ' + shots);
 } finally {
