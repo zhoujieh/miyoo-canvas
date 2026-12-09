@@ -13,6 +13,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { Canvas } from './canvas';
 import { useCanvasData } from './canvas-data';
 import { ReviewInspector, useCanvasReview } from './canvas-review';
+import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
 import { createCameraSession } from './camera-session.mjs';
 import { sourceLabel } from './device-frame';
 import { InspectorPanel } from './inspector-panel';
@@ -57,15 +58,19 @@ function Workspace({ data, patchDocument, fileError }) {
   const [overlays, setOverlays] = useState(true);
   const [mode, setMode] = useState('preview');
   const [navigation, setNavigation] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
   const order = useSceneOrder(data.scope, storage());
   const scenePanel = useResizable({ ...sidebarWidths, minSize: 196 });
   const editorPanel = useResizable({ ...sidebarWidths, minSize: 240, autoSaveId: 'miyoo-canvas-editor-panel' });
   const selectBoard = useCallback(id => setSelected(id), []);
   const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard });
+  const history = usePropertyHistory(data, patchDocument);
 
   function changeMode(next) {
     if (next !== 'preview') setOverlays(true);
+    if (next === 'edit' && drawerLayout) setInspectorOpen(true);
+    if (next === 'preview') setInspectorOpen(false);
     setMode(next);
   }
 
@@ -91,14 +96,16 @@ function Workspace({ data, patchDocument, fileError }) {
   const board = model.boards.get(selected);
   const variant = model.boards.get(board?.variantOf);
   const scenes = <Scenes groups={model.navigation} current={current} onSwitch={chooseScene} narrow={drawerLayout} order={order} />;
-  const inspector = <InspectorPanel title="检查器" notice={fileError || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
-    {board && <VStack gap={1} className="inspector-fields">
+  const inspector = <InspectorPanel title="检查器" actions={mode === 'edit' && <HistoryActions history={history} />}
+    notice={fileError || (mode === 'edit' && history.notice) || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
+    {board && mode !== 'edit' && <VStack gap={1} className="inspector-fields">
       <Text weight="semibold">{board.title}</Text>
       <Text color="secondary">{board.w} × {board.h}</Text>
       {sourceLabel(board.source) && <Text className="board-source" color="secondary">{sourceLabel(board.source)}</Text>}
       {variant && <Text color="secondary">变体 · {variant.title}</Text>}
     </VStack>}
     {mode === 'comment' && <ReviewInspector review={review} selected={selected} boards={model.boards} />}
+    {mode === 'edit' && <BoardProperties data={data} id={selected} boards={model.boards} history={history} />}
   </InspectorPanel>;
   return <Section height="100dvh" padding={0} variant="transparent" className="workspace">
     <Layout height="fill" padding={0} className="workspace-shell"
@@ -109,6 +116,7 @@ function Workspace({ data, patchDocument, fileError }) {
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={selectBoard} title={current.title}
             overlays={overlays} onToggleOverlays={() => setOverlays(shown => !shown)}
             mode={mode} onMode={changeMode} review={review}
+            onOpenInspector={drawerLayout && mode !== 'preview' ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
         </section>
@@ -132,6 +140,8 @@ function Workspace({ data, patchDocument, fileError }) {
         header={<DrawerHeader title="场景" onOpenChange={setNavigation} hasDivider />}
         content={<LayoutContent padding={0}>{scenes}</LayoutContent>} />
     </Drawer>}
+    {drawerLayout && <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={3}
+      className="workspace-glass workspace-drawer">{inspector}</Drawer>}
   </Section>;
 }
 

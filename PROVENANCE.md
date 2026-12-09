@@ -139,3 +139,4 @@
 - `packages/canvas/src/flow-adapter.jsx`
 - `packages/canvas/src/scene-model.mjs`
 - `packages/canvas/src/canvas-data.jsx`
+- `packages/canvas/src/board-properties.jsx`

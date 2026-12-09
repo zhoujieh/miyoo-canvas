@@ -45,7 +45,7 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review }) {
+  mode, onMode, review, onOpenInspector }) {
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
@@ -247,6 +247,6 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     </BoardContext>
     <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
       onFocus={scene.boards.length ? () => fitView('focus') : undefined} overlays={overlays} onToggleOverlays={onToggleOverlays}
-      mode={mode} onMode={onMode} />
+      mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} />
   </section>;
 }
