@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildHandoff, elementDraft, formatHandoffJson, formatHandoffMarkdown,
-  historyPatch, moveHistory, recordHistory, replaceDraft,
+  historyPatch, moveHistory, recordHistory, replaceDraft, styleGroups,
 } from '../src/style-handoff-model.mjs';
 
 const page = {
@@ -61,4 +61,48 @@ test('Markdown 转义特殊字符并带源码位置，JSON 使用两空格缩进
   assert.deepEqual(parsed.pages[0].code, page.code);
   assert.equal(parsed.pages[0].elements[0].note, note);
   assert.equal(Object.hasOwn(parsed.pages[0].elements[0].changes[0], 'value'), false);
+});
+
+test('六组模型覆盖 20 项属性并保留兼容草稿', () => {
+  const keys = styleGroups.flatMap(([, props]) => Object.keys(props));
+  assert.deepEqual(styleGroups.map(([name]) => name), ['位置', '布局', '外观', '排版', '填充', '描边']);
+  assert.deepEqual(keys, [
+    'left', 'top', 'width', 'height', 'margin', 'gap', 'padding', 'opacity', 'borderRadius',
+    'fontWeight', 'fontSize', 'lineHeight', 'letterSpacing', 'textAlign',
+    'color', 'backgroundColor', 'fill', 'borderColor', 'stroke', 'borderWidth',
+  ]);
+  const values = [...keys, 'border', 'display'].map(prop => ({ ...change, prop }));
+  const handoff = buildHandoff(replaceDraft(new Map(), page, target, values));
+  assert.equal(handoff.summary.properties, 22);
+});
+
+test('连续交互只记一次撤销，重做回到最后值', () => {
+  const after = size => ({ changes: [{ ...change, after: size, value: size }] });
+  let history = { undo: [], redo: [] };
+  let before;
+  for (const size of ['18px', '20px', '24px']) {
+    const next = after(size);
+    history = recordHistory(history, { page, target, group: 'drag', before, after: next });
+    before = next;
+  }
+  assert.equal(history.undo.length, 1);
+  const undone = moveHistory(history, false);
+  assert.deepEqual(historyPatch(undone.action.after, undone.action.before), { fontSize: null });
+  assert.equal(undone.history.undo.length, 0);
+  const redone = moveHistory(undone.history, true);
+  assert.deepEqual(historyPatch(redone.action.before, redone.action.after), { fontSize: '24px' });
+  history = recordHistory(history, { page, target, group: 'drag', before, after: undefined });
+  assert.equal(history.undo.length, 0);
+});
+
+test('同值 Token 绑定仍保留引用和解析值并写入 Markdown 与 JSON', () => {
+  const token = { reference: 'var(--brand-primary)', value: '#123456' };
+  const binding = { prop: 'color', before: 'rgb(18, 52, 86)', after: 'rgb(18, 52, 86)', value: token.reference, token };
+  const drafts = replaceDraft(new Map(), page, target, [binding]);
+  const record = elementDraft(drafts, page.sceneId, target.selector);
+  assert.deepEqual(historyPatch(undefined, record), { color: token.reference });
+  const handoff = buildHandoff(drafts);
+  assert.deepEqual(JSON.parse(formatHandoffJson(handoff)).pages[0].elements[0].changes[0].token, token);
+  assert.ok(formatHandoffMarkdown(handoff).includes('var(--brand-primary)'));
+  assert.ok(formatHandoffMarkdown(handoff).includes('123456'));
 });

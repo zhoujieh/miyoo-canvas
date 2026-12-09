@@ -61,11 +61,11 @@ export function CssInput({ item, icon, onChange }) {
   </StackItem>;
 }
 
-export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled }) {
+export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled, placeholder }) {
   const interaction = useRef(null);
   return <StackItem size="fill">
     <NumberInput label={label} isLabelHidden startIcon={icon} size="sm" width="100%"
-      value={value} isDisabled={disabled}
+      value={value} isDisabled={disabled} placeholder={placeholder}
       onChange={next => { if (Number.isFinite(next)) onChange(next, interaction.current); }}
       onFocus={() => { interaction.current = crypto.randomUUID(); }}
       onBlur={() => { interaction.current = null; }}
@@ -112,6 +112,7 @@ const clamp = n => Math.min(100, Math.max(0, n));
 function ColorPicker({ initial, onChange }) {
   const [hsv, setHsv] = useState(() => hexToHsv(initial));
   const [hex, setHex] = useState(initial);
+  const committedHex = useRef(initial);
   const drag = useRef(null);
   const hexInteraction = useRef(null);
   const hueInteraction = useRef(null);
@@ -119,6 +120,7 @@ function ColorPicker({ initial, onChange }) {
     const color = hsvToHex(next);
     setHsv(next);
     setHex(color);
+    committedHex.current = color;
     onChange(color, interaction);
   }
   function track(event) {
@@ -158,11 +160,12 @@ function ColorPicker({ initial, onChange }) {
     </div>
     <TextInput label="十六进制色值" isLabelHidden size="sm" value={hex}
       onFocus={() => { hexInteraction.current = crypto.randomUUID(); }}
-      onBlur={() => { hexInteraction.current = null; setHex(hsvToHex(hsv)); }}
+      onBlur={() => { hexInteraction.current = null; setHex(committedHex.current); }}
       onChange={input => {
       setHex(input);
       if (!/^#?[\da-f]{6}$/i.test(input.trim())) return;
       const value = '#' + input.trim().replace(/^#/, '');
+      committedHex.current = value;
       setHsv(hexToHsv(value));
       onChange(value, hexInteraction.current);
     }} />

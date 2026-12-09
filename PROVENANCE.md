@@ -68,7 +68,7 @@
 | `src/canvas-guides.jsx` | c1a7a55d1dcea75b7f0c749fbdaf0009a0a65bab2b3f2dcdc0c10be10909f9f0 | 改造 | `packages/canvas/src/canvas-guides.jsx` | 接入适配层映射后的屏幕相机，保留参考线操作 | 2026-12-09 |
 | `src/canvas-guides.mjs` | a3d1b9101959420582e62cc0b18c342263fe2c65e06576e6e5c8eeeb7bbe74cb | 改造 | `packages/canvas/src/canvas-guides.mjs` | 换本机存储前缀，保留选中板内容的原生菜单分支 | 2026-12-09 |
 | `src/canvas-guides.test.mjs` | 66bf89a28c960fb7dc11040042b82a886de7c8c699a913b5f27ad0f5a4331148 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
-| `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 改造 | `packages/canvas/src/canvas-inspector-controls.jsx` | 沿用 Astryx 字段、数值步进及 HSV 选色交互，接入页面桥样式草稿 | 2026-12-09 |
 | `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/canvas-review.jsx` | 提取标注草稿、提交、显示与详情交互，锚点改为画板相对坐标 | 2026-12-09 |
 | `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas-toolbar.jsx` | 保留 Astryx 缩放、聚焦、辅助内容开关及评论、编辑入口 | 2026-12-09 |
@@ -89,7 +89,7 @@
 | `src/opaque-frame-link.mjs` | 964f9a0667d26dc0faa5e57725490cc2442b874a61016e209684b9e2671d4ceb | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/opaque-frame-link.test.mjs` | 4a7b04556e0f0a02754c22447f137ebb4496a6d3827978f3a3d2f4e575ba44df | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/opening-page.test.cjs` | de7ed8305558c1b365794e0962f4e7ba6e6caa68b77a39ab79bc11167923f105 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
-| `src/preview-dialog.jsx` | af26d9a32b19ba1aa25f53d62cee03a68ed0ab8700655e668ac67032452148bd | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/preview-dialog.jsx` | af26d9a32b19ba1aa25f53d62cee03a68ed0ab8700655e668ac67032452148bd | 改造 | `packages/canvas/src/preview-dialog.jsx` | 沿用对话框布局与底部操作区，用于自定义画板尺寸 | 2026-12-09 |
 | `src/preview-recording-local.js` | ec426cd8e9e862a887df97458d9d7a0131166fc49c9402b8bcb6c383cdee750a | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/profile-obstruction.mjs` | b47d3eac8cc8826e790d4ac52fc0b3808fa4ffeb619423965beaba6d4a5edcae | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/profile-obstruction.test.mjs` | 103e8f4530b26e865ef7bef0cc947d6cbc5d2f04a407bac68d3da07740705300 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -105,7 +105,7 @@
 | `src/review-storage/review-recordings.mjs` | 0a533ed6bb4901b614be7f8030719683b905a393d367035ff587d88afbaea525 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/review-storage/review-recordings.test.mjs` | bd11c9e5a805a60f841432aff3253ab38f181d3e4404de89424085afd55b7ce8 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/review-storage/review-videos.mjs` | 05bda8d63b7a0e46b43d261d7881727f5950b5cd8311ca024da9727dba77c74b | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 沿用检查器间距、评注钉与评论卡结构，合入工作区样式 | 2026-12-09 |
+| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 沿用检查器双列、HSV 色盘、Token 浮层、评注钉与评论卡样式，合入工作区样式 | 2026-12-09 |
 | `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 改造 | `packages/canvas/src/review-tools.jsx` | 提取 V、C、Z 和 Esc 模式分发，加入检查器撤销重做与键位一览 | 2026-12-09 |
 | `src/safe-area-policy.mjs` | aad54e6f45320e52c06ac6246b49fbfc59be5b58b2226546ca4fe2e60c834f6f | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/safe-area-policy.test.mjs` | 3d2e27b402ae3ea9b32e11d87ea30cb285e6f9b5ee53134e4546941072f9d20d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -121,15 +121,15 @@
 | `src/state-replay.test.cjs` | f113b988d9c2d63d995abd7e57492a195bc8c4046264bcb1d51446f9b7e6cfda | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/status-tone.mjs` | ab8a3fe6e532023f21d55eb1df35f2145e902490a778445fe383d07d0e66f567 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/status-tone.test.mjs` | 7086db253fc82d70d2f958549b7cc20ffce1ae840f6e67334d9082e99561c682 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
-| `src/style-draft.mjs` | db31995e6373ada682fbd37a311a09e670501211baa3dc0862c2d85bc26923c6 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/style-draft.mjs` | db31995e6373ada682fbd37a311a09e670501211baa3dc0862c2d85bc26923c6 | 改造 | `packages/canvas/src/style-handoff-model.mjs` | 沿用同组编辑合并撤销的规则，适配页面桥草稿与重做 | 2026-12-09 |
 | `src/style-handoff-data.mjs` | 308296e154431f0597dbcec0d0c1ee714cf4d7af415f2d73d44e68eab799ae48 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `src/style-handoff-data.test.mjs` | 0d4c80f42d428082e8a1e480d99babbfe27c3ac9002e07f25d37979b9e5dafff | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/style-handoff.jsx` | dec89c62211aabb04c18bf729ad30f756a18bea2bfd5ed67a739d63f0d821fdd | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
-| `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
-| `src/token-picker.jsx` | 13347218c8d50b28d1147cad85a508dab7311b102647c320d9fbe06229835291 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
+| `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 改造 | `packages/canvas/src/style-inspector.jsx` | 迁移六组双列检查器、原始 CSS 模式与控件，接入页面点选及样式修改单 | 2026-12-09 |
+| `src/token-picker.jsx` | 13347218c8d50b28d1147cad85a508dab7311b102647c320d9fbe06229835291 | 改造 | `packages/canvas/src/token-picker.jsx` | 迁移 Token 浮层、搜索及键盘操作，按通用 CSS 变量语义重写分组 | 2026-12-09 |
 | `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 改造 | `packages/canvas/src/workspace-header.jsx` | 保留顶部标题和窄屏切换场景，移除旧项目操作入口 | 2026-12-09 |
-| `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，去除无关界面样式和 will-change | 2026-12-09 |
-| `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 保留 Astryx 布局、抽屉和面板切换，接入描述数据和实时刷新 | 2026-12-09 |
+| `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，接入左缘触发条与滑出动效 | 2026-12-09 |
+| `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 保留 Astryx 布局、抽屉和面板切换，接入左缘滑出、设备预设和描述数据 | 2026-12-09 |
 | `style-handoff-mcp.mjs` | 7b8aa9d9c5d065b0ede28823c5cf0a44b9cbaa0ed3ff65b35e6d3a2a77e433f7 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `style-handoff-store.mjs` | 85814be0d6602795170df4a225a3d31b99bfec36b42f4cf1bf7c80c52faec941 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `style-handoff-store.test.mjs` | 8aeb8c34ff73785404168261ef1afd9282d1ba2235e0108f53e8ecdb72c4f236 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -142,7 +142,5 @@
 - `packages/canvas/src/board-properties.jsx`
 - `packages/canvas/src/board-bridge.jsx`
 - `packages/canvas/src/live-budget.mjs`
-- `packages/canvas/src/element-editor.jsx`
 - `packages/canvas/src/style-change-sheet.jsx`
 - `packages/canvas/src/style-drafts.jsx`
-- `packages/canvas/src/style-handoff-model.mjs`

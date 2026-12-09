@@ -45,6 +45,13 @@ export function draftPatch(element) {
   return Object.fromEntries((element?.changes ?? []).map(({ prop, value }) => [prop, value]));
 }
 
+export function sameStylePatch(a, b) {
+  const left = draftPatch(a);
+  const right = draftPatch(b);
+  const entries = Object.entries(left);
+  return entries.length === Object.keys(right).length && entries.every(([property, value]) => right[property] === value);
+}
+
 export function historyPatch(current, target) {
   const patch = { ...draftPatch(target) };
   for (const { prop } of current?.changes ?? []) {
@@ -60,7 +67,7 @@ export function recordHistory(history, action) {
     return { undo: [...history.undo, action], redo: [] };
   }
   const undo = history.undo.slice(0, -1);
-  if (JSON.stringify(draftPatch(previous.before)) !== JSON.stringify(draftPatch(action.after))) {
+  if (!sameStylePatch(previous.before, action.after)) {
     undo.push({ ...action, before: previous.before });
   }
   return { undo, redo: [] };
@@ -70,9 +77,9 @@ export function moveHistory(history, redo) {
   const from = redo ? 'redo' : 'undo';
   const to = redo ? 'undo' : 'redo';
   const action = history[from].at(-1);
-  return action && {
-    action, history: { [from]: history[from].slice(0, -1), [to]: [...history[to], { ...action, group: undefined }] },
-  };
+  if (!action) return undefined;
+  const moved = action.group ? { ...action, group: undefined } : action;
+  return { action, history: { [from]: history[from].slice(0, -1), [to]: [...history[to], moved] } };
 }
 
 export function buildHandoff(drafts, generatedAt = new Date().toISOString()) {
@@ -114,7 +121,7 @@ export function formatHandoffMarkdown({ generatedAt, summary, pages }) {
       if (element.note) lines.push('- 修改意图：' + md(element.note));
       lines.push('', '| 属性 | Before | After |', '| --- | --- | --- |');
       for (const { prop, label, before, after, token } of element.changes) {
-        const binding = token ? ' · ' + md(token.reference) + '（' + md(token.value) + '）' : '';
+        const binding = token ? ' · `' + token.reference + '`（' + md(token.value) + '）' : '';
         lines.push('| ' + md(label) + ' (' + md(prop) + ') | ' + md(before) + ' | ' + md(after) + binding + ' |');
       }
     }

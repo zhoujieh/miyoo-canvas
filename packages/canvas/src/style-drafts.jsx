@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBridgeUpdates } from './board-bridge';
-import { buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft } from './style-handoff-model.mjs';
+import { buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
 const emptyHistory = () => ({ undo: [], redo: [] });
 
@@ -208,7 +208,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
         throw new Error('页面桥尚未就绪');
       }
       const after = elementDraft(saved.current, sceneId, target.selector);
-      if (JSON.stringify(draftPatch(before)) !== JSON.stringify(draftPatch(after))) {
+      if (!sameStylePatch(before, after)) {
         saveHistory(recordHistory(steps.current, { page, target, before, after, group }));
       }
     });

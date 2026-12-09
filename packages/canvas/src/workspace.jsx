@@ -201,15 +201,15 @@ function Workspace({ data, patchDocument, fileError }) {
       {sourceLabel(board.source) && <Text className="board-source" color="secondary">{sourceLabel(board.source)}</Text>}
       {variant && <Text color="secondary">变体 · {variant.title}</Text>}
     </VStack>}
-    {board && mode === 'preview' && <VStack gap={2} className="inspector-fields">
-      <DeviceSelector key={board.id} board={board} data={data} history={history} />
-    </VStack>}
     {mode === 'preview' && <VStack gap={1} className="inspector-fields">
       <Text size="sm" color="secondary">
         {styles.handoff.summary.elements} 个元素 · {styles.handoff.summary.properties} 项属性修改
       </Text>
       <Button size="sm" icon={<Icon icon={FileDiff} />} label="查看样式修改单" variant="secondary"
         onClick={() => setSheetOpen(true)} />
+    </VStack>}
+    {board && mode === 'preview' && <VStack gap={2} className="inspector-fields">
+      <DeviceSelector key={board.id} board={board} data={data} history={history} />
     </VStack>}
     {mode === 'comment' && <ReviewInspector review={review} selected={selected} boards={model.boards} />}
     {mode === 'edit' && <>
@@ -239,7 +239,10 @@ function Workspace({ data, patchDocument, fileError }) {
       content={<LayoutContent padding={0} isScrollable={false} className="workspace-center">
         <section className="canvas-scene-slot">
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={id => {
-            if (!id && mode === 'edit') styles.clearSelection();
+            if (!id && mode === 'edit' && styles.element) {
+              styles.clearSelection();
+              return;
+            }
             selectBoard(id);
           }} title={current.title}
             overlays={overlays} onToggleOverlays={togglePanels}

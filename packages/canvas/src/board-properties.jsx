@@ -208,7 +208,7 @@ const presetLabels = {
   phone: '手机', 'phone-small': '小屏手机', tablet: '平板', desktop: '桌面', 'desktop-wide': '宽屏桌面',
 };
 const customSize = ':custom';
-const optionFor = ([id, { w, h }]) => ({ label: `${presetLabels[id] ?? id} · ${w} × ${h}`, value: id });
+const optionFor = ([id, { w, h }]) => ({ label: `${Object.hasOwn(presetLabels, id) ? presetLabels[id] : id} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
 
 function SizeDialog({ size, pending, onClose, onApply }) {
@@ -256,11 +256,8 @@ export function DeviceSelector({ data, board, history }) {
   const current = { item, etag: data.etags.canvas };
   async function apply(next, snapshot) {
     const result = await history.save({ scene: item.id }, { device: next }, snapshot);
-    if (result.ok) setBase(null);
-    else {
-      setBase(null);
-      history.report(result);
-    }
+    setBase(null);
+    if (!result.ok) history.report(result);
   }
 
   return <>

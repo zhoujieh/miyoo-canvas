@@ -43,43 +43,43 @@ const HeightMark = fieldMark('↕');
 const TrackingMark = fieldMark('↔');
 const WeightMark = fieldMark('字重');
 
-function NumberField({ item, onChange, icon, css, steppers, min, max }) {
+function NumberField({ item, onChange, icon, steppers, min, max }) {
   if (!item) return null;
   const opacity = item.property === 'opacity';
-  const percent = !opacity && item.value.endsWith('%');
+  const percent = item.value.endsWith('%');
   const unit = percent ? '%' : 'px';
-  const numeric = numericValue(item.value, opacity ? '' : unit);
-  if (css || numeric === null) return <CssInput item={item} icon={icon} onChange={onChange} />;
-  return <AxisInput icon={icon} label={item.label} units={opacity ? '%' : unit} disabled={item.disabled}
-    value={opacity ? numeric * 100 : numeric} steppers={steppers}
+  const value = item.property === 'letterSpacing' && item.value === 'normal' ? '0px' : item.value;
+  const numeric = numericValue(value, opacity && !percent ? '' : unit);
+  const keyword = { normal: '常规', auto: '自动' }[value];
+  if (numeric === null && !keyword) return <CssInput item={item} icon={icon} onChange={onChange} />;
+  return <AxisInput icon={icon} label={item.label} units={keyword ? null : opacity ? '%' : unit} disabled={item.disabled}
+    value={opacity && !percent ? numeric * 100 : numeric} placeholder={keyword} steppers={steppers}
     min={min} max={opacity ? 100 : max}
     onChange={(value, group) => onChange(opacity ? String(value / 100) : value + unit, group)} />;
 }
 
-function PaddingRow({ item, css, onChange, children }) {
+function PaddingRow({ item, onChange, children }) {
   const [perSide, setPerSide] = useState(false);
-  if (!item) return null;
   const parts = item.value.split(/\s+/);
   const [top, right = top, bottom = top, left = right] = parts;
   const compact = parts.length <= 4 && top === bottom && right === left
     && [top, right].every(part => numericValue(part) !== null);
   const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
   return <InspectorField label={item.label}>
-    {css || perSide || !compact ? <CssInput item={item} onChange={onChange} /> : <>
+    {perSide || !compact ? <CssInput item={item} onChange={onChange} /> : <>
       <AxisInput disabled={item.disabled} icon={ArrowLeftRight} label="水平内边距" min={0} value={numericValue(right)}
         onChange={(value, group) => onChange(valueFor(top, value + 'px'), group)} />
       <AxisInput disabled={item.disabled} icon={ArrowDownUp} label="垂直内边距" min={0} value={numericValue(top)}
         onChange={(value, group) => onChange(valueFor(value + 'px', right), group)} />
     </>}
-    {!css && compact && <IconButton label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
+    {compact && <IconButton label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
       variant="ghost" aria-pressed={perSide} icon={<Icon icon={SquareSquare} />}
       onClick={() => setPerSide(value => !value)} />}
     {children}
   </InspectorField>;
 }
 
-function WeightField({ item, css, onChange }) {
-  if (css) return <CssInput item={item} icon={WeightMark} onChange={onChange} />;
+function WeightField({ item, onChange }) {
   const value = { normal: '400', bold: '700' }[item.value] || item.value;
   const options = weights.includes(value) ? weights : [...weights, value];
   return <StackItem size="fill">
@@ -88,9 +88,9 @@ function WeightField({ item, css, onChange }) {
   </StackItem>;
 }
 
-function AlignmentField({ item, css, onChange }) {
+function AlignmentField({ item, onChange }) {
   const value = { left: 'start', right: 'end' }[item.value] || item.value;
-  if (css || !alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} onChange={onChange} />;
+  if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} onChange={onChange} />;
   return <StackItem size="fill">
     <SegmentedControl label={item.label} size="sm" layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}>
       {alignments.map(([id, label, icon]) => <SegmentedControlItem key={id} value={id} label={label}

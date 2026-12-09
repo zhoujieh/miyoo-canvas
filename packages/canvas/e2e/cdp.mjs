@@ -53,10 +53,17 @@ export async function withBrowser(profile, run) {
     });
     const pending = new Map();
     const pageErrors = [];
+    const consoleIssues = [];
     let serial = 0;
     socket.addEventListener('message', ({ data }) => {
       const result = JSON.parse(data);
       if (result.method === 'Runtime.exceptionThrown') pageErrors.push(result.params.exceptionDetails.exception?.description);
+      if (result.method === 'Runtime.consoleAPICalled' && ['warning', 'error'].includes(result.params.type)) {
+        consoleIssues.push({ source: 'console', text: result.params.args.map(arg => arg.value ?? arg.description).join(' ') });
+      }
+      if (result.method === 'Log.entryAdded' && ['warning', 'error'].includes(result.params.entry.level)) {
+        consoleIssues.push(result.params.entry);
+      }
       const entry = pending.get(result.id);
       if (!entry) return;
       pending.delete(result.id);
@@ -128,7 +135,7 @@ export async function withBrowser(profile, run) {
     await call('Page.enable');
     await call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 1, mobile: false });
     try {
-      await run({ call, evaluate, query, wait, focus, text, mouse, point, click, clickAt, keyEvent, key, insert, fill, shot });
+      await run({ call, evaluate, query, wait, focus, text, mouse, point, click, clickAt, keyEvent, key, insert, fill, shot, consoleIssues });
       assert.deepEqual(pageErrors, [], '浏览器运行时错误');
     } catch (error) {
       if (pageErrors.length) console.error(pageErrors.join('\n'));

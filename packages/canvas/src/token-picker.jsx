@@ -135,7 +135,7 @@ export function TokenPicker({ groups, title, boundName, getValue, onSelect }) {
   function changeOpen(next) {
     if (next) {
       const trigger = triggerRef.current;
-      const sidebar = trigger?.closest('[role="complementary"]');
+      const sidebar = trigger?.closest('.workspace-inspector');
       const edge = sidebar?.getBoundingClientRect().left || 0;
       const top = trigger?.getBoundingClientRect().top || 0;
       setAnchor(edge >= 256 ? { edge, top } : null);
