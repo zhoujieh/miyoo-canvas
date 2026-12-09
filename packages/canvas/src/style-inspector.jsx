@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeftRight,
-  Code as CodeIcon, Redo2, RotateCcw, Scan, Square, SquareSquare, Undo2 } from 'lucide-react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeftRight, BetweenHorizontalStart, Bold,
+  Code as CodeIcon, PaintBucket, Palette, Redo2, RotateCcw, Scan, Square, SquareDashed, SquareSquare, Type, Undo2 } from 'lucide-react';
 import { Button, HStack, Icon, IconButton, Selector, StackItem, Text, VStack } from './ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
@@ -35,7 +35,6 @@ const HMark = fieldMark('H');
 const SizeMark = fieldMark('Aa');
 const HeightMark = fieldMark('↕');
 const TrackingMark = fieldMark('↔');
-const WeightMark = fieldMark('字重');
 
 function NumberField({ item, onChange, icon, steppers, min, max }) {
   if (!item) return null;
@@ -59,8 +58,8 @@ function PaddingRow({ item, onChange, children, changed }) {
   const compact = parts.length <= 4 && top === bottom && right === left
     && [top, right].every(part => numericValue(part) !== null);
   const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
-  return <InspectorField label={item.label} changed={changed}>
-    {perSide || !compact ? <CssInput item={item} onChange={onChange} /> : <>
+  return <InspectorField changed={changed}>
+    {perSide || !compact ? <CssInput item={item} icon={SquareSquare} onChange={onChange} /> : <>
       <AxisInput disabled={item.disabled} icon={ArrowLeftRight} label="水平内边距" min={0} value={numericValue(right)}
         onChange={(value, group) => onChange(valueFor(top, value + 'px'), group)} />
       <AxisInput disabled={item.disabled} icon={ArrowDownUp} label="垂直内边距" min={0} value={numericValue(top)}
@@ -77,14 +76,14 @@ function WeightField({ item, onChange }) {
   const value = { normal: '400', bold: '700' }[item.value] || item.value;
   const options = weights.includes(value) ? weights : [...weights, value];
   return <StackItem size="fill">
-    <Selector label={item.label} isLabelHidden isDisabled={item.disabled} startIcon={WeightMark} size="sm" width="100%" value={value}
+    <Selector label={item.label} isLabelHidden isDisabled={item.disabled} startIcon={Bold} size="sm" width="100%" value={value}
       options={options.map(weight => ({ label: weight, value: weight }))} onChange={onChange} />
   </StackItem>;
 }
 
 function AlignmentField({ item, onChange }) {
   const value = { left: 'start', right: 'end' }[item.value] || item.value;
-  if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} onChange={onChange} />;
+  if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} icon={AlignLeft} onChange={onChange} />;
   return <StackItem size="fill">
     <Segmented label={item.label} layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}
       options={alignments.map(([value, label, icon]) => ({ value, label, icon }))} />
@@ -93,11 +92,13 @@ function AlignmentField({ item, onChange }) {
 
 const numbers = {
   left: { icon: XMark }, top: { icon: YMark }, width: { icon: WMark, min: 0 }, height: { icon: HMark, min: 0 },
-  gap: { min: 0 }, opacity: { icon: Square, min: 0 }, borderRadius: { icon: Scan, min: 0 },
+  gap: { icon: BetweenHorizontalStart, min: 0 }, opacity: { icon: Square, min: 0 }, borderRadius: { icon: Scan, min: 0 },
   fontSize: { icon: SizeMark, steppers: true, min: 0 },
   lineHeight: { icon: HeightMark, steppers: true, min: 0 },
-  letterSpacing: { icon: TrackingMark, steppers: true }, borderWidth: { min: 0 },
+  letterSpacing: { icon: TrackingMark, steppers: true }, borderWidth: { icon: Square, min: 0 },
 };
+const fieldIcons = { margin: SquareDashed, padding: SquareSquare, fontWeight: Bold, textAlign: AlignLeft,
+  color: Type, backgroundColor: PaintBucket, fill: Palette, borderColor: Square, stroke: SquareDashed };
 
 const columnPairs = {
   位置: [["left", "top"]],
@@ -141,14 +142,14 @@ function StyleSections({ css, onlyChanges, element, changes, disabled, onChange,
         }
         const number = numbers[property];
         const color = colorProperties.has(property);
-        const showLabel = css || picker || (!number?.icon && property !== 'fontWeight');
-        return <InspectorField key={property} changed={Boolean(change)} label={showLabel ? label : undefined}>
+        const icon = number?.icon ?? fieldIcons[property];
+        return <InspectorField key={property} changed={Boolean(change)} label={picker || !icon ? label : undefined}>
           {!css && color && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
-          {picker || (css ? <CssInput item={item} onChange={update} />
+          {picker || (css ? <CssInput item={item} icon={icon} color={color} onChange={update} />
             : number ? <NumberField item={item} onChange={update} {...number} />
               : property === 'fontWeight' ? <WeightField item={item} onChange={update} />
                 : property === 'textAlign' ? <AlignmentField item={item} onChange={update} />
-                  : <CssInput item={item} onChange={update} />)}
+                  : <CssInput item={item} icon={color ? undefined : icon} color={color} onChange={update} />)}
           {reset}
         </InspectorField>;
       }

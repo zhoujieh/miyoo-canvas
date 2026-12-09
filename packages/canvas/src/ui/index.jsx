@@ -45,10 +45,10 @@ export function ListRow({ text, icon, meta, stacked, actions, selected, compact,
   return actions ? <div className="ui-list-with-actions" {...containerProps}>{trigger}<div className="ui-list-actions">{actions}</div></div> : trigger;
 }
 
-export function Field({ icon, unit, changed, className, ...props }) {
+export function Field({ icon, unit, changed, className, children, ...props }) {
   return <span className={classes('ui-field', className)} data-changed={changed || undefined}>
-    {icon && <span aria-hidden="true">{icon}</span>}
-    <input {...props} />
+    {icon}
+    {children ?? <input {...props} />}
     {unit && <span aria-hidden="true">{unit}</span>}
   </span>;
 }

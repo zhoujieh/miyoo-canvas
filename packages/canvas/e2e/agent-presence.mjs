@@ -6,16 +6,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
-import { agentDisplayColor } from '../src/agent-palette.mjs';
+import { agentDisplayColor, agentPalette } from '../src/agent-palette.mjs';
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-presence-e2e-'));
 const project = path.join(temporary, 'project');
 await cp(new URL('../../../examples/schema-v0/', import.meta.url), project, { recursive: true });
 const app = await start({ project, port: 0 });
 const tools = createCanvasTools({ project, server: app.origin });
-const local = { agentId: 'codex-checkout', name: 'Codex', color: '#7434d8', boardId: 'incremental-checkout', sceneId: 'checkout-flow' };
-const remote = { agentId: 'gemini-state', name: 'Gemini', color: '#0a7566', boardId: 'incremental-state', sceneId: 'checkout-states' };
-const reviewer = { agentId: 'claude-review', name: 'Claude', color: '#b12b68', boardId: local.boardId, sceneId: local.sceneId };
+const local = { agentId: 'codex-checkout', name: 'Codex', color: agentPalette[0], boardId: 'incremental-checkout', sceneId: 'checkout-flow' };
+const remote = { agentId: 'gemini-state', name: 'Gemini', color: agentPalette[4], boardId: 'incremental-state', sceneId: 'checkout-states' };
+const reviewer = { agentId: 'claude-review', name: 'Claude', color: agentPalette[5], boardId: local.boardId, sceneId: local.sceneId };
 const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
 const board = agent => '[data-board="' + agent.boardId + '"]';
 const pill = agent => '[data-agent-follow="' + agent.agentId + '"]';
@@ -47,6 +47,8 @@ try {
     const status = '[data-slot="status-agents"] [data-agent-status-pill]';
     for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
     assert.match(await b.text(status), /3 位 Agent/);
+    const expectedColors = [local, reviewer].map(agent =>
+      'rgb(' + agentDisplayColor(agent).slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')');
     assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), pill(remote)), /异常与补充状态/);
     await b.wait(board(local) + '[data-agent-working]');
     await b.wait(cursor(local));
@@ -63,13 +65,21 @@ try {
       const pointer = nodes[0].getBoundingClientRect();
       return {
         fills: nodes.map(node => getComputedStyle(node.querySelector('path')).fill),
+        labelDots: nodes.map(node => {
+          const dot = node.querySelector('.agent-status-dot');
+          return [getComputedStyle(dot).backgroundColor, dot.offsetWidth, dot.offsetHeight];
+        }),
         pointerEvents: getComputedStyle(nodes[0]).pointerEvents,
         skeleton: getComputedStyle(document.querySelector(boardSelector + ' .agent-board-skeleton')).display,
         x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height,
       };
     }, cursor(local), cursor(reviewer), board(local));
-    assert.deepEqual(paints.fills, [local, reviewer].map(agent =>
-      'rgb(' + agentDisplayColor(agent).slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')'));
+    assert.deepEqual(paints.fills, expectedColors);
+    assert.deepEqual(paints.labelDots, expectedColors.map(color => [color, 6, 6]));
+    assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {
+      const dot = document.querySelector(sel + ' .agent-status-dot');
+      return [getComputedStyle(dot).backgroundColor, dot.offsetWidth, dot.offsetHeight];
+    }), [pill(local), pill(reviewer)]), expectedColors.map(color => [color, 6, 6]));
     assert.equal(paints.pointerEvents, 'none');
     assert.equal(paints.skeleton, 'flex');
     assert.ok(Math.abs(paints.x - 0.35) < 0.15 && Math.abs(paints.y - 0.3) < 0.02, JSON.stringify(paints));

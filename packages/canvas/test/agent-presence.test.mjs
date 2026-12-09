@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { agentDisplayColor, agentPalette } from '../src/agent-palette.mjs';
+import { agentDisplayColor, agentPalette, assignAgentColors } from '../src/agent-palette.mjs';
 
 const { outputFiles: [module] } = await build({
   entryPoints: [fileURLToPath(new URL('../src/agent-presence.jsx', import.meta.url))],
@@ -42,4 +42,17 @@ test('自定义协作者色只接受项目色板，身份回退稳定', () => {
   assert.ok(agentPalette.includes(agentDisplayColor(agent)));
   assert.equal(agentDisplayColor(agent), agentDisplayColor({ ...agent, color: '#009BFF' }));
   assert.equal(agentDisplayColor({ ...agent, color: agentPalette[4].toLowerCase() }), agentPalette[4]);
+});
+
+test('同色偏好会让位，心跳与新增成员不会改动已分配的颜色', () => {
+  const a = { agentId: 'a', color: agentPalette[2] };
+  const b = { agentId: 'b', color: agentPalette[2] };
+  const previous = assignAgentColors([a, b], []);
+  assert.equal(previous[0].displayColor, a.color);
+  assert.notEqual(previous[0].displayColor, previous[1].displayColor);
+  const next = assignAgentColors([{ ...a, x: 0.25 }, b, { agentId: 'c' }], previous);
+  assert.deepEqual(next.map(agent => agent.agentId), ['a', 'b', 'c']);
+  assert.deepEqual(next.slice(0, 2).map(agent => agent.displayColor), previous.map(agent => agent.displayColor));
+  assert.equal(new Set(next.map(agent => agent.displayColor)).size, 3);
+  assert.equal(assignAgentColors([{ ...a, color: agentPalette[4] }, b], previous)[0].displayColor, agentPalette[4]);
 });

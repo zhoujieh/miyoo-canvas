@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { agentDisplayColor } from './agent-palette.mjs';
+import { agentDisplayColor, assignAgentColors } from './agent-palette.mjs';
 
 export const noAgents = [];
 const actionText = {
@@ -10,7 +10,7 @@ export const agentAction = agent => agent.label || actionText[agent.action] || a
 
 export function useAgentPresence() {
   const [agents, setAgents] = useState(noAgents);
-  const receivePresence = useCallback(event => setAgents(readPresence(event.data)), []);
+  const receivePresence = useCallback(event => setAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
   const resetPresence = useCallback(() => setAgents(noAgents), []);
   return { agents, receivePresence, resetPresence };
 }

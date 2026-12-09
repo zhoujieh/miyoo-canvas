@@ -8,7 +8,7 @@ import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S7', 'S8', 'S9'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9'];
 const dimensions = [[1440, 900], [1024, 720]];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
@@ -17,7 +17,7 @@ const frame = first + ' iframe';
 const action = label => `button[aria-label="${label}"]`;
 const inspector = '#canvas-inspector:not([inert]), .workspace-review-drawer[open]';
 const draftFields = [
-  ['borderRadius', '10px'], ['color', '#344858'], ['backgroundColor', '#e2eee8'],
+  ['borderRadius', '10px'], ['color', '#344858'], ['backgroundColor', '#E2EEE8'],
   ['fontSize', '15px'], ['letterSpacing', '0.2px'],
 ];
 
@@ -97,6 +97,14 @@ async function editDrafts(b, exportOpen) {
   await openInspector(b);
   const summary = '[data-testid="change-sheet-sidebar"]';
   await waitFor(async () => /25\s*属性/.test(await b.text(summary)) && /6\s*元素/.test(await b.text(summary)), '25 项草稿和 6 个元素');
+  await waitFor(() => b.evaluate(() => {
+    const buttons = [...document.querySelectorAll('.style-handoff-actions button')];
+    const top = buttons[0]?.getBoundingClientRect().top;
+    return buttons.map(button => button.textContent).join('、') === '查看与导出、复制修改单、清空' && buttons.every(button => {
+      const label = button.querySelector('span');
+      return Math.abs(button.getBoundingClientRect().top - top) < 0.5 && label?.clientWidth > 0 && label.scrollWidth <= label.clientWidth;
+    });
+  }), '三项修改单操作同一行且名称完整');
   if (!exportOpen) return;
   const exportButton = await waitFor(() => b.evaluate(() => {
     const node = [...document.querySelectorAll('.inspector-footer button')].find(button => button.textContent.trim() === '查看与导出');
@@ -155,6 +163,10 @@ async function verifySlice(b, state, width, height) {
     assert.equal(Math.round(visuals.inspector.width), 280, '检查器默认宽度 280px');
     assert.ok(visuals.inspector.height <= 136, '右栏空状态紧凑');
     assert.equal(Math.round(visuals.tools.left - visuals.inspector.right), 8, '检查器与工具胶囊间距 8px');
+    assert.deepEqual(await b.evaluate(() => [...document.querySelectorAll('.ui-empty-footer-action')].map(button => {
+      const s = getComputedStyle(button);
+      return [button.disabled, s.cursor, s.color];
+    })), Array.from({ length: 2 }, () => [true, 'not-allowed', 'rgb(161, 161, 170)']));
   }
 }
 
@@ -163,7 +175,8 @@ function cameraFor(state, width) {
     S1: [width === 1440 ? 166 : 46, width === 1440 ? 96 : 88, 0.35, ':overview'], S2: [285, 97, 0.8, ':overview'],
     S3: [335, 75, 1.6, 'flow-1'], S4a: [295, 85, 0.8, 'flow-1'], S4b: [295, 85, 0.8, 'flow-1'],
     S4c: [295, 85, 0.8, 'flow-1'], S5a: [295, 85, 0.8, 'flow-1'], S5b: [295, 85, 0.8, 'flow-1'],
-    S6: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'], S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
+    S6: [290, 80, 0.8, 'flow-1'], S6b: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'],
+    S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom } } };
@@ -222,6 +235,7 @@ export async function runDesignStates(output, inspect, selected = states) {
             const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
               source: `if (window === window.top) {
                 localStorage.removeItem('miyoo-inspector-groups');
+                localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});
               }`,
             });
@@ -259,15 +273,25 @@ export async function runDesignStates(output, inspect, selected = states) {
                 for (const title of closed) await b.click(group(title));
                 assert.equal(await b.query(toggles + '[aria-expanded="false"]'), false);
                 await b.evaluate(() => { document.querySelector('.inspector-content').scrollTop = 0; });
+                assert.equal(await b.evaluate(() => {
+                  const field = document.querySelector('input[data-style-property="color"]');
+                  const style = getComputedStyle(field);
+                  return /^#[A-F\d]{6}$/.test(field.value) && style.fontSize === '11px' && style.fontFamily.includes('monospace');
+                }), true, '颜色以大写十六进制和 mono-sm 显示');
               }
             } else if (state === 'S4c') {
               await b.focus(plane);
               await b.key('v');
               await b.wait(plane + '[data-mode="edit"]');
               await openInspector(b);
-              assert.equal(await b.text('.inspector-title-label'), '画板属性');
+              assert.equal(await b.text('.inspector-title-label'), '购物车');
+              for (const title of ['基本', '设备', '连线']) {
+                await b.wait(`.ui-board-properties [aria-label="${title}"] [aria-expanded="true"]`);
+              }
+              await b.wait('.ui-board-properties [aria-label="画板宽度"]');
+              assert.match(await b.text('.ui-board-properties'), /就绪/);
             } else if (state === 'S5a' || state === 'S5b') await editDrafts(b, state === 'S5b');
-            else if (state === 'S6' || state === 'S9') {
+            else if (['S6', 'S6b', 'S9'].includes(state)) {
               await b.focus(plane);
               await b.key('c');
               await b.wait('.review-inspector');
@@ -277,20 +301,45 @@ export async function runDesignStates(output, inspect, selected = states) {
                 await b.click(`.review-inspector button[data-value="${filter}"]`);
                 await waitFor(async () => await count() === expected, '筛选结果 ' + filter);
               }
+              if (state === 'S6b') {
+                await b.click('.review-inspector button[data-value="all"]');
+                await waitFor(async () => await count() === 36, '全部评审');
+                assert.deepEqual(await b.evaluate(() => {
+                  const list = document.querySelector('.review-sidebar-list');
+                  const scroll = list.closest('.inspector-content');
+                  const boundary = list.querySelector('[data-annotation-id="note-27"]');
+                  const filter = document.querySelector('.review-inspector > .ui-segmented');
+                  scroll.scrollTop += boundary.getBoundingClientRect().top - scroll.getBoundingClientRect().top - filter.offsetHeight - 4;
+                  const bottom = scroll.getBoundingClientRect().bottom;
+                  const top = filter.getBoundingClientRect().bottom;
+                  return [...new Set([...list.querySelectorAll('.ui-list-icon svg')].filter(mark => {
+                    const rect = mark.getBoundingClientRect();
+                    return rect.top >= top && rect.bottom <= bottom;
+                  }).map(mark => mark.classList.contains('lucide-check') ? '已处理' : '未处理'))];
+                }), ['未处理', '已处理'], '同屏显示两种评审状态和筛选');
+              }
+              assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector .ui-list-icon').length), state === 'S6b' ? 36 : 0);
             } else if (state === 'S7') await openInspector(b);
             else if (state === 'S8') {
-              await Promise.all(['设计', '开发', '评审'].map((name, index) => tools('canvas_set_presence', {
-                agentId: 'design-demo-' + index, name, color: ['#7434d8', '#0a7566', '#b12b68'][index],
+              for (const [index, name] of ['设计', '开发', '评审'].entries()) await tools('canvas_set_presence', {
+                agentId: 'design-demo-' + index, name, color: ['#C83722', '#147E72', '#435AA8'][index],
                 boardId: 'board-1', sceneId: 'flow-1', x: 0.25 + index * 0.24, y: 0.23 + index * 0.22,
                 action: 'reviewing', label: '核对结算', ttlMs: 30000,
-              })));
+              });
               await waitFor(() => b.evaluate(() => document.querySelectorAll('[data-agent-cursor]').length === 3), '三枚协作光标');
               await b.wait('[data-agent-status-pill]');
               await waitFor(() => b.evaluate(() => {
+                const statuses = [...document.querySelectorAll('.agent-status-button')];
+                const names = statuses.map(node => node.querySelector('.agent-status-name').textContent).join('、');
                 const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(node => node.getBoundingClientRect());
-                return pins.length > 0 && [...document.querySelectorAll('.agent-cursor-title')].every(node => {
+                return names === '设计、开发、评审' && statuses.every(node => node.querySelector('.agent-status-dot').offsetWidth === 6)
+                  && pins.length > 0 && [...document.querySelectorAll('.agent-cursor-title')].every(node => {
                   const label = node.getBoundingClientRect();
-                  return pins.every(pin => label.right <= pin.left || label.left >= pin.right
+                  const cursor = node.previousElementSibling.getBoundingClientRect();
+                  const dx = Math.max(0, label.left - cursor.right, cursor.left - label.right);
+                  const dy = Math.max(0, label.top - cursor.bottom, cursor.top - label.bottom);
+                  return node.checkVisibility({ visibilityProperty: true }) && Math.hypot(dx, dy) <= 8
+                    && pins.every(pin => label.right <= pin.left || label.left >= pin.right
                     || label.bottom <= pin.top || label.top >= pin.bottom);
                 });
               }), '协作者标签避开可见标注钉');
@@ -306,6 +355,13 @@ export async function runDesignStates(output, inspect, selected = states) {
               await b.mouse('mouseMoved', ...await b.point('.review-sidebar-list .ui-list-row'), 'none');
               await b.focus(tool);
               await waitFor(() => b.evaluate(() => Boolean(document.querySelector('.review-sidebar-list .ui-list-with-actions:hover .ui-list-actions')?.checkVisibility({ opacityProperty: true }))), '真实评审行悬停显示操作');
+              assert.equal(await b.evaluate(() => {
+                const row = document.querySelector('.review-sidebar-list .ui-list-with-actions:hover');
+                const text = row.querySelector('.ui-list-text');
+                return getComputedStyle(text).textOverflow === 'ellipsis' &&
+                  text.scrollWidth > text.clientWidth &&
+                  text.getBoundingClientRect().right <= row.querySelector('.ui-list-actions').getBoundingClientRect().left;
+              }), true, '悬停时长正文先省略再给行内操作让位');
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }

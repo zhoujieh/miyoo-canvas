@@ -1,4 +1,6 @@
-const clearance = 24;
+const clearance = 48;
+// 35% 概览的竖向通道仍留至少 16 个视口像素。
+const boardMargin = 46;
 const headingReserve = 68;
 const same = (a, b) => a.x === b.x && a.y === b.y;
 const length = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -30,10 +32,33 @@ function sharing(a, b, c, d) {
   return 0;
 }
 
+function nearBoardSide(a, b, board) {
+  const vertical = a.x === b.x;
+  const start = vertical ? board.y : board.x;
+  const end = start + (vertical ? board.h : board.w);
+  const along = vertical ? [a.y, b.y] : [a.x, b.x];
+  if (Math.max(...along) <= start || Math.min(...along) >= end) return false;
+  const edge = vertical ? board.x : board.y;
+  const far = edge + (vertical ? board.w : board.h);
+  const position = vertical ? a.x : a.y;
+  return Math.min(Math.abs(position - edge), Math.abs(position - far)) < boardMargin;
+}
+
+function verticalChannels(boards) {
+  return boards.flatMap(left => boards.flatMap(right => {
+    const start = left.x + left.w;
+    const top = Math.max(left.y, right.y), bottom = Math.min(left.y + left.h, right.y + right.h);
+    if (right.x - start < 2 * boardMargin || top >= bottom) return [];
+    return [{ x: (right.x + start) / 2, start, end: right.x, top, bottom }];
+  }));
+}
+
 export function routeEdge(source, target, boards, anchor, prior = []) {
   const starts = sides(source, center(target), anchor), ends = sides(target, center(source));
   const obstacles = boards.map(board => ({ ...board, y: board.y - headingReserve, h: board.h + headingReserve }));
-  const xs = obstacles.flatMap(board => [board.x - clearance, board.x + board.w + clearance]);
+  const channels = verticalChannels(boards);
+  const xs = [...new Set([...channels.map(channel => channel.x),
+    ...obstacles.flatMap(board => [board.x - clearance, board.x + board.w + clearance])])];
   const ys = obstacles.flatMap(board => [board.y - clearance, board.y + board.h + clearance]);
   const occupied = prior.flatMap(route => route.points.slice(1).map((point, index) => [route.points[index], point]));
   for (const [a, b] of occupied) if (a.y === b.y) ys.push(a.y - 12, a.y + 12);
@@ -48,8 +73,18 @@ export function routeEdge(source, target, boards, anchor, prior = []) {
       const crossing = new Set();
       let distance = 0;
       let shared = 0;
+      let nearSide = 0;
+      let fromCenter = 0;
       for (let index = 1; index < path.length; index++) {
-        distance += length(path[index - 1], path[index]);
+        const from = path[index - 1], to = path[index];
+        distance += length(from, to);
+        for (const board of boards) if (nearBoardSide(from, to, board)) nearSide++;
+        if (from.x === to.x) {
+          const channel = channels.filter(lane => from.x > lane.start && from.x < lane.end
+            && Math.min(from.y, to.y) < lane.bottom && Math.max(from.y, to.y) > lane.top)
+            .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
+          if (channel) fromCenter += Math.abs(from.x - channel.x);
+        }
         for (const board of obstacles) {
           if ((index === 1 && board.id === source.id) || (index === path.length - 1 && board.id === target.id)) continue;
           if (intersects(path[index - 1], path[index], board, 2)) crossing.add(board.id);
@@ -59,7 +94,7 @@ export function routeEdge(source, target, boards, anchor, prior = []) {
           for (const [a, b] of occupied) shared += sharing(path[index - 1], path[index], a, b);
         }
       }
-      const score = distance + path.length * 12 + crossing.size * 100000 + shared * 30;
+      const score = distance + path.length * 12 + crossing.size * 100000 + nearSide * 20000 + shared * 30 + fromCenter * 3;
       if (!best || score < best.score) best = { path, score, crossing: [...crossing].filter(id => id !== source.id && id !== target.id) };
     }
   }

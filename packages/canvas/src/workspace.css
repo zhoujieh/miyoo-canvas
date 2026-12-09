@@ -12,6 +12,7 @@ html[data-input-modality="pointer"] .astryx-selector:focus-within { outline: non
 html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline: none !important; }
 .workspace {
   --workspace-gutter: var(--spacing-lg);
+  --workspace-bottom-clearance: calc(var(--workspace-gutter) + var(--tool-button-size) + var(--spacing-sm));
   --workspace-header-height: 62px;
   --workspace-panel-start: calc(var(--workspace-gutter) + var(--panel-header-height) + var(--spacing-sm));
   --workspace-toolbar-width: calc(var(--tool-button-size) + 2 * var(--spacing-xs));
@@ -20,8 +21,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   --workspace-dot: var(--colors-border);
   --workspace-border: var(--colors-border);
   --workspace-shadow: var(--elevation-floating);
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
   block-size: 100dvh;
   position: relative;
   min-inline-size: 0;
@@ -32,6 +31,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .workspace-core {
   --workspace-panel-max: calc((100% - var(--workspace-toolbar-width) - var(--workspace-dock-width) - 64px) / 2);
   position: relative;
+  block-size: 100%;
   isolation: isolate;
   min-block-size: 0;
   background: radial-gradient(circle, var(--workspace-dot) .8px, transparent 1px) 0 0 / 18px 18px;
@@ -96,6 +96,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-group-title[data-kind="group"] { top: calc(-1 * var(--spacing-sm)); }
 .canvas-plane[data-density="overview"] .canvas-group-title[data-kind="page"] { display: none; }
 .canvas-plane:active { cursor: grabbing; }
+.canvas-plane:focus-visible { outline: none; }
 .canvas-plane[data-space-pan]::after {
   content: ""; position: absolute; inset: 0; z-index: 4; cursor: grab;
 }
@@ -311,15 +312,18 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 
 .workspace-statusbar {
-  position: relative;
+  position: absolute;
+  inset: auto 0 var(--workspace-gutter);
+  z-index: 3;
+  pointer-events: none;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: var(--spacing-2);
-  min-block-size: 44px;
   padding-inline: var(--workspace-gutter);
   padding-block-end: env(safe-area-inset-bottom);
 }
+.workspace-statusbar :is(button, a, [role="button"], [data-agent-status-pill]) { pointer-events: auto; }
 .workspace-statusbar [data-slot="status-agents"] { grid-column: 2; }
 .workspace-statusbar [data-slot="status-right"] { grid-column: 3; justify-self: end; }
 .workspace-status-controls { display: flex; align-items: center; gap: var(--spacing-1); }
@@ -362,7 +366,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .desktop-panel--right {
   inset-block: var(--workspace-panel-start) auto;
   right: calc(var(--workspace-gutter) + var(--spacing-sm) + var(--workspace-toolbar-width) + var(--workspace-dock-width));
-  max-block-size: calc(100% - var(--workspace-panel-start) - var(--workspace-gutter));
+  max-block-size: calc(100% - var(--workspace-panel-start) - var(--workspace-bottom-clearance));
 }
 .desktop-panel-surface { position: relative; max-inline-size: 100%; min-inline-size: 0; }
 .desktop-panel--left .desktop-panel-scene-resizable {
@@ -438,7 +442,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   cursor: pointer;
 }
 .ui-empty-footer-action:hover:not(:disabled) { background: var(--colors-surface-hover); color: var(--colors-text); }
-.ui-empty-footer-action:disabled { cursor: default; }
 :is(.workspace-inspector, .workspace-review-drawer) .inspector-title {
   flex-shrink: 0;
   box-sizing: border-box;
@@ -565,7 +568,7 @@ html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { out
 .canvas-plane[data-mode="comment"] .board-hit-target { cursor: crosshair; }
 
 .scene-panel-region {
-  position: absolute; z-index: 3; inset: var(--workspace-panel-start) 0 var(--workspace-gutter);
+  position: absolute; z-index: 3; inset: var(--workspace-panel-start) 0 var(--workspace-bottom-clearance);
   pointer-events: none;
 }
 .scene-panel-region .desktop-panel:not([inert]) { pointer-events: auto; }

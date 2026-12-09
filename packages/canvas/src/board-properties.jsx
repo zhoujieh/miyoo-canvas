@@ -1,19 +1,24 @@
 import React, { useId, useRef, useState } from 'react';
 import { Button, HStack, Icon, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
-import { Redo2, Undo2 } from 'lucide-react';
+import { Activity, Link2, Monitor, Palette, Redo2, Type, Undo2 } from 'lucide-react';
 import { writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { devicePresets } from './devices.mjs';
 import { PreviewDialog } from './preview-dialog';
+import { Field } from './ui';
+import { InspectorSection } from './canvas-inspector-controls';
+import { usePanelState } from './ui/use-panel-state';
+import { boardStatusLabels } from './board-status.mjs';
 
-const builtinDevices = Object.keys(devicePresets);
 const scenesFields = {
-  title: { label: '标题' },
-  device: { label: '设备', placeholder: '预设名或宽 × 高' },
-  status: { label: '状态', options: ['draft', 'ready', 'todo', 'deprecated'] },
-  theme: { label: '主题', options: ['light', 'dark'] },
+  title: { label: '标题', icon: Type },
+  device: { label: '设备', icon: Monitor },
+  status: { label: '状态', icon: Activity, options: boardStatusLabels },
+  theme: { label: '主题', icon: Palette, options: { light: '浅色', dark: '深色' } },
 };
-const linkFields = { label: { label: '连线标签' } };
+const linkFields = { label: { label: '连线标签', icon: Link2 } };
+const customProperty = ':custom-property';
+const boardGroups = ['基本', '设备', '连线'];
 
 const asText = value => value && typeof value === 'object' ? value.w + ' × ' + value.h : value ?? '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -96,7 +101,31 @@ function deviceValue(text) {
   return { w, h };
 }
 
-function PropertyForm({ target, item, fields, etag, devices, history, linkTitle }) {
+function BoardField({ field, value, onChange, pending, error, describedBy }) {
+  const id = useId();
+  const [custom, setCustom] = useState(false);
+  const options = field.options && Object.entries(field.options).map(([value, label]) => ({ value, label }));
+  const input = <Field icon={<field.icon aria-hidden="true" />} id={id} aria-label={field.label} value={value} readOnly={pending}
+    aria-invalid={Boolean(error) || undefined} aria-describedby={describedBy} onChange={event => onChange(event.target.value)} />;
+  if (!options) return input;
+  const known = Object.hasOwn(field.options, value);
+  return <VStack gap={1}>
+    <Field icon={<field.icon aria-hidden="true" />} className="ui-board-select">
+      <Selector label={field.label} aria-label={field.label} isLabelHidden size="sm" variant="ghost" value={!value || known ? value : customProperty}
+        width="100%" options={[{ value: '', label: '未设置' }, ...options, { value: customProperty, label: '自定义…' }]}
+        isDisabled={pending} onChange={next => {
+          setCustom(next === customProperty);
+          if (next !== customProperty) onChange(next);
+        }} />
+    </Field>
+    {(custom || (value && !known)) && <>
+      {input}
+      <Text type="caption" color="tertiary">可保存自定义值，显示时使用默认样式。</Text>
+    </>}
+  </VStack>;
+}
+
+function PropertyForm({ target, item, fields, etag, history, children }) {
   const [draft, setDraft] = useState(null);
   const [errors, setErrors] = useState({});
   const dirty = Boolean(draft && Object.keys(draft.values).length);
@@ -142,24 +171,35 @@ function PropertyForm({ target, item, fields, etag, devices, history, linkTitle 
     setErrors(next);
   }
 
+  const value = key => draft?.values[key] ?? asText(draft?.base.item[key] ?? item[key]);
+  function field(key) {
+    const errorId = (target.scene ?? target.link) + '-' + key + '-error';
+    return <VStack gap={1}>
+      <BoardField field={fields[key]} value={value(key)} onChange={next => change(key, next)}
+        pending={history.pending} error={errors[key]} describedBy={errors[key] ? errorId : undefined} />
+      {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
+    </VStack>;
+  }
+  function device({ board, data, onSelect }) {
+    const raw = draft?.values.device;
+    const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
+    return <VStack gap={1}>
+      <DeviceSelector data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
+        disabled={history.pending || dirty} onSelect={onSelect} />
+      <HStack className="ui-board-dimensions" gap={1}>
+        <Field icon={<span aria-hidden="true">W</span>} unit="px" aria-label="画板宽度" inputMode="decimal" value={w}
+          readOnly={history.pending} onChange={event => change('device', event.target.value + ' × ' + h)} />
+        <Field icon={<span aria-hidden="true">H</span>} unit="px" aria-label="画板高度" inputMode="decimal" value={h ?? board.h}
+          readOnly={history.pending} onChange={event => change('device', w + ' × ' + event.target.value)} />
+      </HStack>
+      {errors.device && <Text type="caption" role="alert">{errors.device}</Text>}
+    </VStack>;
+  }
   return <form data-board-dirty={dirty || undefined} onSubmit={submit} onKeyDown={event => {
     if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
   }}>
-    <VStack gap={2}>
-      {linkTitle && <Text type="caption" color="secondary">{linkTitle}</Text>}
-      {Object.entries(fields).map(([key, field]) => {
-        const value = draft?.values[key] ?? asText(draft?.base.item[key] ?? item[key]);
-        const options = key === 'device' ? devices : field.options;
-        const unknown = options && value.trim() && !options.includes(value.trim()) &&
-          !(key === 'device' && /^[+\d.\-].*[x×]/i.test(value));
-        const hint = options && (unknown ? (key === 'device' ? '自定义预设名，未注册时使用默认尺寸。' : '可保存自定义值，显示时使用默认样式。')
-          : '可用值 · ' + options.join(' / '));
-        return <VStack key={key} gap={0.5}>
-          <TextInput label={field.label} value={value} placeholder={field.placeholder} onChange={text => change(key, text)}
-            aria-invalid={errors[key] ? true : undefined} isReadOnly={history.pending} />
-          {(errors[key] || hint) && <Text type="caption" color="secondary" role={errors[key] ? 'alert' : undefined}>{errors[key] || hint}</Text>}
-        </VStack>;
-      })}
+    <VStack gap={1}>
+      {children({ field, device })}
       {(errors.form || changedOutside) && <Text role="status" type="caption">{errors.form || '文件已变化，草稿已保留。取消后可按最新内容重新编辑。'}</Text>}
       {(dirty || history.pending) && <HStack gap={1}>
         <ShortcutTooltip label="保存" shortcut="Enter">
@@ -185,15 +225,46 @@ export function HistoryActions({ history, subject = '属性修改' }) {
 }
 
 export function BoardProperties({ data, id, boards, history }) {
+  const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
+  const [customPreset, setCustomPreset] = useState(false);
+  const [sizeDialog, setSizeDialog] = useState(null);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
   if (!item) return null;
   const etag = data.etags.canvas;
-  const devices = [...new Set([...builtinDevices, ...Object.keys(data.devices)])];
+  const board = boards.get(id);
   const links = (data.canvas.links ?? []).filter(link => link.from === id || link.to === id);
-  return <VStack gap={3} className="inspector-fields">
-    <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} devices={devices} history={history} />
-    {links.map(link => <PropertyForm key={link.id} target={{ link: link.id }} item={link} fields={linkFields} etag={etag} history={history}
-      linkTitle={(boards.get(link.from)?.title ?? link.from) + ' → ' + (boards.get(link.to)?.title ?? link.to)} />)}
+  const section = (title, content) => <InspectorSection title={title} expanded={expanded.includes(title)}
+    onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}>
+    {content}
+  </InspectorSection>;
+  async function saveDevice(device, base) {
+    const result = await history.save({ scene: id }, { device }, base);
+    setSizeDialog(null);
+    if (!result.ok) history.report(result);
+  }
+  function selectDevice(next) {
+    const base = { item, etag };
+    setCustomPreset(next === customPresetOption);
+    if (next === customPresetOption) return;
+    if (next === customSize) setSizeDialog(base);
+    else void saveDevice(next, base);
+  }
+  return <VStack gap={0} className="inspector-fields ui-board-properties">
+    <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
+      {({ field, device }) => <>
+        {section('基本', <>{field('title')}<HStack gap={1} className="ui-board-dimensions">{field('status')}{field('theme')}</HStack></>)}
+        {section('设备', <>{device({ board, data, onSelect: selectDevice })}{customPreset && field('device')}</>)}
+      </>}
+    </PropertyForm>
+    {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
+      item={link} fields={linkFields} etag={etag} history={history}>
+      {({ field }) => <>
+        <Text type="caption" color="tertiary">{(boards.get(link.from)?.title ?? link.from) + ' → ' + (boards.get(link.to)?.title ?? link.to)}</Text>
+        {field('label')}
+      </>}
+    </PropertyForm>) : <Text type="caption" color="tertiary">暂无连线</Text>)}
+    {sizeDialog && <SizeDialog size={board} pending={history.pending} onClose={() => setSizeDialog(null)}
+      onApply={next => saveDevice(next, sizeDialog)} />}
   </VStack>;
 }
 
@@ -201,6 +272,7 @@ const presetLabels = {
   phone: '手机', 'phone-small': '小屏手机', tablet: '平板', desktop: '桌面', 'desktop-wide': '宽屏桌面',
 };
 const customSize = ':custom';
+const customPresetOption = ':custom-preset';
 const presetName = id => Object.hasOwn(presetLabels, id) ? presetLabels[id] : id;
 const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
@@ -231,11 +303,7 @@ function SizeDialog({ size, pending, onClose, onApply }) {
   </PreviewDialog>;
 }
 
-export function DeviceSelector({ data, board, history }) {
-  const [base, setBase] = useState(null);
-  const item = data.canvas.scenes?.find(scene => scene.id === board.id);
-  if (!item) return null;
-  const device = item.device ?? data.canvas.defaults?.device ?? 'phone';
+function DeviceSelector({ data, device, disabled, onSelect }) {
   const defaults = Object.entries(devicePresets);
   const profile = Object.entries(data.devices).filter(([id]) => !Object.hasOwn(devicePresets, id));
   const sections = [
@@ -244,25 +312,14 @@ export function DeviceSelector({ data, board, history }) {
     ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
     { type: 'divider' },
     { value: customSize, label: '自定义尺寸…' },
+    { value: customPresetOption, label: '输入预设名…' },
   ];
   const value = typeof device === 'string' && (Object.hasOwn(devicePresets, device) || Object.hasOwn(data.devices, device))
     ? device : '';
-  const current = { item, etag: data.etags.canvas };
-  async function apply(next, snapshot) {
-    const result = await history.save({ scene: item.id }, { device: next }, snapshot);
-    setBase(null);
-    if (!result.ok) history.report(result);
-  }
-
-  return <>
-    <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" value={value} options={sections}
+  return <Field icon={<Monitor aria-hidden="true" />} className="ui-board-select">
+    <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
       renderValue={option => presetName(option.value)}
       placeholder={typeof device === 'string' ? device : `${device.w} × ${device.h}`}
-      isDisabled={history.pending} onChange={next => {
-        if (next === customSize) setBase({ ...current, size: { w: board.w, h: board.h } });
-        else void apply(next, current);
-      }} />
-    {base && <SizeDialog size={base.size} pending={history.pending} onClose={() => setBase(null)}
-      onApply={next => apply(next, base)} />}
-  </>;
+      isDisabled={disabled} onChange={onSelect} />
+  </Field>;
 }

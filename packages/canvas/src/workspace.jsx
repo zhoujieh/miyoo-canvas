@@ -7,7 +7,7 @@ import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
 import { AgentStatusPill } from './agent-status-pill';
 import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review';
-import { BoardProperties, DeviceSelector, HistoryActions, usePropertyHistory } from './board-properties';
+import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
 import { createCameraSession } from './camera-session.mjs';
 import { InspectorPanel } from './inspector-panel';
@@ -242,11 +242,10 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const sceneNavProps = { current, onSwitch: chooseScene, order };
   const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
-  const device = board && <DeviceSelector key={board.id} board={board} data={data} history={history} />;
   const compactInspector = mode === 'preview' && styles.handoff.summary.elements === 0;
   const inspectorClose = <ToolButton label="关闭检查器" icon={X} className="workspace-inspector-close" onClick={closeInspector} />;
   const inspector = mode === "preview"
-    ? <ChangeSheetPanel styles={styles} actions={device} notice={fileError || history.notice || styles.notice}
+    ? <ChangeSheetPanel styles={styles} notice={fileError || history.notice || styles.notice}
       canPick={Boolean(board)}
       onOpen={() => setSheetOpen(true)} onPick={() => changeMode("edit")}
       onEdit={(page, target) => {
@@ -261,12 +260,12 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       : styles.element
         ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
           styles={styles} notice={fileError || styles.notice} />
-        : <InspectorPanel title="画板属性" actions={<>{device}<HistoryActions history={history} /></>}
+        : <InspectorPanel title={board?.title ?? '画板属性'} actions={board && <HistoryActions history={history} />}
           notice={fileError || styles.notice || history.notice ||
             (!board ? (scene.boards.length ? "选择画板以查看信息" : "当前场景没有画板") : undefined)}>
           <DraftRefresh styles={styles} />
-          {styles.frame?.ready && <Text className="inspector-fields" color="secondary" type="caption">点击页面内元素编辑样式</Text>}
-          <BoardProperties data={data} id={selected} boards={model.boards} history={history} />
+          {styles.frame?.ready && <Text className="inspector-fields ui-board-hint" color="tertiary" type="caption">点击页面内元素编辑样式</Text>}
+          {board && <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />}
         </InspectorPanel>;
   const scenePanelContent = <>
     <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {

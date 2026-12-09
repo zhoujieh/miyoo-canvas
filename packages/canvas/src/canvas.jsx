@@ -326,7 +326,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       </BoardContext>
       <AgentCursorsLayer agents={sceneAgents} scene={scene} />
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 &&
-        <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="从左侧选择场景或导入设计稿。" /></div>}
+        <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="当前项目暂无可显示的设计稿。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}

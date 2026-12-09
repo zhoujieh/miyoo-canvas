@@ -25,8 +25,8 @@
 }
 .agent-cursor-title {
   position: absolute;
-  top: 18px;
-  left: 14px;
+  top: 0;
+  left: 0;
   display: flex;
   gap: var(--spacing-1);
   width: max-content;
@@ -47,6 +47,7 @@
   text-overflow: ellipsis;
 }
 .agent-cursor-title strong { flex: 0 1 auto; font-weight: 600; }
+.agent-cursor-title .agent-status-dot { align-self: center; }
 .agent-cursor-title span { opacity: 0.88; }
 .agent-cursor[data-action="generating"] .agent-pointer,
 .agent-status-button[data-action="generating"] .agent-status-dot { animation: agent-breathe 1.6s ease-in-out infinite; }
@@ -142,12 +143,14 @@
   max-width: 11rem;
 }
 .agent-status-dot {
+  display: inline-block;
   flex: none;
-  width: var(--spacing-sm);
-  height: var(--spacing-sm);
+  width: var(--presence-dot-size);
+  height: var(--presence-dot-size);
   border-radius: 50%;
-  background: var(--colors-text-tertiary);
+  background: var(--agent-color);
 }
+.agent-status-button .agent-status-dot { margin-inline-end: var(--spacing-xs); vertical-align: middle; }
 @keyframes agent-breathe { 50% { opacity: 0.48; } }
 @media (prefers-reduced-motion: reduce) {
   .agent-cursors-layer *, .canvas-board[data-agent-working]::after, .agent-board-skeleton *, .agent-status-dot {

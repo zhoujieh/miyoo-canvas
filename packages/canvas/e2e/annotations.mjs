@@ -156,6 +156,7 @@ try {
     await b.key('Enter');
     await waitFor(async () => (await getNotes()).find(item => item.text === draftText), '恢复草稿后写盘');
     await waitGone(parked);
+    await waitGone(addField);
 
     await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(more(first.id));

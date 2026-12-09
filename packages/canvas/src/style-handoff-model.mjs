@@ -3,8 +3,8 @@ export const styleGroups = [
   ['布局', { width: 'W', height: 'H', margin: '外边距', gap: '间距', padding: '内边距' }],
   ['外观', { opacity: '不透明度', borderRadius: '圆角' }],
   ['排版', { fontWeight: '字重', fontSize: '字号', lineHeight: '行高', letterSpacing: '字距', textAlign: '对齐' }],
-  ['填充', { color: '文字颜色', backgroundColor: '背景色', fill: '填充' }],
-  ['描边', { borderColor: '边框颜色', stroke: '描边', borderWidth: '边框宽度' }],
+  ['填充', { color: '文字颜色', backgroundColor: '背景色', fill: '图形填色' }],
+  ['描边', { borderColor: '边框颜色', stroke: '图形描色', borderWidth: '边框宽度' }],
 ];
 const labels = Object.assign({ border: '边框', display: '显示方式' }, ...styleGroups.map(([, props]) => props));
 

@@ -205,21 +205,26 @@ export function CanvasPins({ projection, review, onZoomCluster }) {
 
 export function AnnotationOverlay({ point, bounds, label, compact = false, children }) {
   const surface = useRef(null);
-  const [height, setHeight] = useState(0);
-  useLayoutEffect(() => {
-    function measure() { setHeight(surface.current?.offsetHeight ?? 0); }
-    const observer = new ResizeObserver(measure);
-    observer.observe(surface.current);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   const padding = 8, gap = 18;
   const width = Math.max(0, Math.min(320, innerWidth - padding * 2, bounds.right - bounds.left - padding * 2));
   const maxHeight = Math.max(0, bounds.bottom - bounds.top - padding * 2);
   const left = point.x + gap + width + padding <= bounds.right ? point.x + gap : point.x - gap - width;
+  const position = useRef(null);
+  position.current = { top: bounds.top + padding, bottom: bounds.bottom - padding, y: point.y };
+  function fitHeight(node) {
+    const { top, bottom, y } = position.current;
+    // 在布局与 ResizeObserver 回调内直接定位，避免 React 下一次提交前绘制出界的详情卡。
+    node.style.top = clamp(y, top, bottom - node.offsetHeight) + 'px';
+  }
+  useLayoutEffect(() => { fitHeight(surface.current); });
+  useLayoutEffect(() => {
+    const node = surface.current;
+    const observer = new ResizeObserver(() => fitHeight(node));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   return <section ref={surface} className="canvas-annotation-overlay" data-canvas-controls="" aria-label={label}
-    style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding),
-      top: clamp(point.y, bounds.top + padding, bounds.bottom - Math.min(height, maxHeight) - padding) }}>
+    style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding) }}>
     <Card padding={compact ? 1 : 3} elevation={compact ? 'high' : 'med'} className="canvas-annotation-card">{children}</Card>
   </section>;
 }

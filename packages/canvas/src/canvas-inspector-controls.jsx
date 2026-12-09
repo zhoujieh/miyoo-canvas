@@ -21,24 +21,26 @@ export function InspectorField({ label, children, changed }) {
   </VStack>;
 }
 
-export function CssInput({ item, icon, onChange }) {
-  const [draft, setDraft] = useState(item.value);
+export function CssInput({ item, icon, color, onChange }) {
+  const displayValue = color ? toHex(item.value)?.toUpperCase() ?? item.value : item.value;
+  const [draft, setDraft] = useState(displayValue);
   const [invalid, setInvalid] = useState(false);
   const interaction = useRef(null);
   useEffect(() => {
     if (!interaction.current) {
-      setDraft(item.value);
+      setDraft(displayValue);
       setInvalid(false);
     }
-  }, [item.value]);
+  }, [displayValue]);
   return <StackItem size="fill">
     <TextInput label={item.label} isLabelHidden startIcon={icon} size="sm" width="100%" value={draft}
+      title={color && displayValue !== item.value ? item.value : undefined}
       placeholder={item.original} statusVariant="tooltip" isDisabled={item.disabled} data-style-property={item.property}
       status={invalid ? { type: 'error', message: '请输入有效的 CSS 值' } : undefined}
       onFocus={() => { interaction.current = crypto.randomUUID(); }}
       onBlur={() => {
         interaction.current = null;
-        setDraft(item.value);
+        setDraft(displayValue);
         setInvalid(false);
       }}
       onChange={input => {

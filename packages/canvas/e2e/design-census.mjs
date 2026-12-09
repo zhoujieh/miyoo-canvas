@@ -3,12 +3,14 @@ import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runDesignStates, states } from './design-states.mjs';
+import { agentPalette } from '../src/agent-palette.mjs';
 
 const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1A1AA',
-  'E4E4E7', 'D4D4D8', '009BFF', '9533EC', '388360', 'B7791F', 'F24822']
+  'E4E4E7', 'D4D4D8', '009BFF', '9533EC', '388360', 'B7791F', 'F24822', ...agentPalette.map(hex => hex.slice(1))]
   .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
-const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'lineOverTitle', 'lineOverLabel'];
+const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'lineOverTitle', 'lineOverLabel',
+  'lineNearBoard', 'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -141,7 +143,9 @@ function measure(state, palette, exemptions, checks) {
       if (!['11px', '12px', '13px', '15px'].includes(s.fontSize)) issue('size', node, s.fontSize);
       if (!['400', '500', '600'].includes(s.fontWeight)) issue('weight', node, s.fontWeight);
       const ratio = contrast(node, parseColor(s.color));
-      if (ratio < 4.5) issue('contrast', node, `${ratio.toFixed(2)}:1`);
+      const disabledText = node.matches(':disabled, [aria-disabled="true"]') &&
+        s.color === 'rgb(161, 161, 170)' && s.cursor === 'not-allowed';
+      if (ratio < 4.5 && !disabledText) issue('contrast', node, `${ratio.toFixed(2)}:1`);
       const panel = node.closest(panels);
       if (panel && !node.closest(headers)) {
         if (!panelText.has(panel)) panelText.set(panel, new Set());
@@ -172,6 +176,43 @@ function measure(state, palette, exemptions, checks) {
         totals.outsideGrid++;
         nonConforming.push({ node, region, value: `${prop}=${s[prop]}` });
       }
+    }
+  }
+  const plane = document.querySelector('.canvas-plane');
+  if (Math.abs(bounds(plane).bottom - innerHeight) > 0.5) issue('canvasBottom', plane, bounds(plane).bottom);
+  for (const node of [...document.querySelectorAll('.workspace, .workspace *')].filter(visible)) {
+    const box = bounds(node);
+    if (box.left > 1 || box.right < innerWidth - 1 || node.textContent.trim()) continue;
+    const s = css(node);
+    const painted = parseColor(s.backgroundColor)?.[3] > 0;
+    if ((box.height <= 2 && painted) || (node.matches('hr, [role="separator"]') && box.height <= 2) ||
+        ['Top', 'Bottom'].some(side => parseFloat(s['border' + side + 'Width']) > 0 && parseColor(s['border' + side + 'Color'])?.[3] > 0) ||
+        (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 && parseColor(s.outlineColor)?.[3] > 0)) {
+      issue('fullWidthLine', node, { ...box.toJSON(), outline: s.outline, borders: [s.borderTop, s.borderBottom] });
+    }
+  }
+  if (state === 'S4c') {
+    const title = document.querySelector('.ui-board-properties')?.closest('.ui-inspector')?.querySelector('.ui-panel-title');
+    if (!title || title.scrollWidth > title.clientWidth) issue('boardTitle', title ?? plane, title?.textContent);
+  }
+  if (state === 'S5a' || state === 'S5b') {
+    function headings(selector) {
+      return [...document.querySelectorAll(selector + ' [data-draft-heading]')].map(heading => {
+        return [heading.dataset.draftHeading, ...[...heading.children].map(child => ({
+          role: ['name', 'identifier', 'count'].find(part => child.hasAttribute('data-draft-' + part)),
+          text: child.textContent.trim(), type: child.dataset.type || child.tagName,
+        }))];
+      });
+    }
+    const sidebar = headings('[data-testid="change-sheet-sidebar"]');
+    const dialog = headings('[data-testid="change-sheet-structured"]');
+    for (const [selector, name, id, count] of sidebar) {
+      if (!name?.text || name.role !== 'name' || name.type !== 'title' ||
+          !id?.text.endsWith(' · ' + selector) || id.role !== 'identifier' || id.type !== 'mono' ||
+          count?.role !== 'count' || !/^\d+$/.test(count.text)) issue('draftHeading', plane, { selector, name, id, count });
+    }
+    if (!sidebar.length || (state === 'S5b' && JSON.stringify(sidebar) !== JSON.stringify(dialog))) {
+      issue('draftHeading', plane, { sidebar, dialog });
     }
   }
   for (const { node, value } of nonConforming) issue('spacing', node, value);
@@ -236,6 +277,7 @@ function measure(state, palette, exemptions, checks) {
         }
       }
       const hits = new Set();
+      const closeSides = new Set();
       let from = route.getPointAtLength(0).matrixTransform(matrix);
       for (let distance = step; distance < total + step; distance += step) {
         const to = route.getPointAtLength(Math.min(distance, total)).matrixTransform(matrix);
@@ -243,6 +285,22 @@ function measure(state, palette, exemptions, checks) {
           if (!hits.has(target) && crosses(from, to, target.box)) {
             hits.add(target);
             issue(target.check, route, { link: group.dataset.linkId, text: target.node.textContent });
+          }
+        }
+        const vertical = Math.abs(from.x - to.x) < 0.001 && Math.abs(from.y - to.y) > 0.2;
+        const horizontal = Math.abs(from.y - to.y) < 0.001 && Math.abs(from.x - to.x) > 0.2;
+        if (vertical || horizontal) for (const board of boards) {
+          const box = bounds(board);
+          const along = vertical ? [from.y, to.y, box.top, box.bottom] : [from.x, to.x, box.left, box.right];
+          if (Math.max(along[0], along[1]) <= along[2] || Math.min(along[0], along[1]) >= along[3]) continue;
+          for (const side of vertical ? ['left', 'right'] : ['top', 'bottom']) {
+            const gap = Math.abs((vertical ? from.x : from.y) - box[side]);
+            const id = board.closest('[data-board]')?.dataset.board;
+            const key = id + ':' + side;
+            if (gap < 12 && !closeSides.has(key)) {
+              closeSides.add(key);
+              issue('lineNearBoard', route, { link: group.dataset.linkId, board: id, side, gap });
+            }
           }
         }
         from = to;
@@ -260,7 +318,7 @@ function measure(state, palette, exemptions, checks) {
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
 const subset = args.filter(arg => !arg.startsWith('--'));
-assert.ok(args.every(arg => arg === '--strict' || states.includes(arg)), '参数为 --strict 或 S1–S8');
+assert.ok(args.every(arg => arg === '--strict' || states.includes(arg)), '参数为 --strict 或截图状态');
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];

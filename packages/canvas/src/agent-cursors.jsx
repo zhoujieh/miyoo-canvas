@@ -6,25 +6,30 @@ import './agent-presence.css';
 
 const AgentCursor = memo(function AgentCursor({ id, name, color, action, label, x, y }) {
   const element = useRef(null);
+  const pointer = useRef(null);
   const title = useRef(null);
   const smoothing = useRef(null);
 
   useLayoutEffect(() => {
     const node = title.current;
-    let frame, previousX = 0, previousY = 0;
+    let frame;
     function place() {
-      const rect = node.getBoundingClientRect();
-      const x = rect.left - previousX, y = rect.top - previousY;
+      const cursor = pointer.current.getBoundingClientRect();
+      const origin = element.current.getBoundingClientRect();
+      const w = node.offsetWidth, h = node.offsetHeight, gap = 4;
       const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(pin => pin.getBoundingClientRect());
-      const candidates = [[0, 0], [0, -rect.height - 24], [0, 32], [-rect.width - 24, 0], [32, 0], [0, 64], [0, -80]];
-      const [dx, dy] = candidates.find(([dx, dy]) => x + dx >= 0 && x + dx + rect.width <= innerWidth
-        && y + dy >= 0 && y + dy + rect.height <= innerHeight
-        && pins.every(pin => x + dx + rect.width <= pin.left - 4 || x + dx >= pin.right + 4
-          || y + dy + rect.height <= pin.top - 4 || y + dy >= pin.bottom + 4)) ?? [0, 0];
-      if (dx !== previousX || dy !== previousY) {
-        node.style.translate = `${dx}px ${dy}px`;
-        previousX = dx;
-        previousY = dy;
+      const candidates = [
+        ...[cursor.top, cursor.bottom - h, cursor.top + (cursor.height - h) / 2]
+          .flatMap(y => [[cursor.right + gap, y], [cursor.left - w - gap, y]]),
+        ...[cursor.left, cursor.right - w, cursor.left + (cursor.width - w) / 2]
+          .flatMap(x => [[x, cursor.bottom + gap], [x, cursor.top - h - gap]]),
+      ];
+      const position = candidates.find(([x, y]) => x >= 0 && x + w <= innerWidth && y >= 0 && y + h <= innerHeight
+        && pins.every(pin => x + w <= pin.left - gap || x >= pin.right + gap || y + h <= pin.top - gap || y >= pin.bottom + gap));
+      node.style.visibility = position ? '' : 'hidden';
+      if (position) {
+        const [x, y] = position;
+        node.style.translate = `${x - origin.left}px ${y - origin.top}px`;
       }
       frame = requestAnimationFrame(place);
     }
@@ -70,10 +75,10 @@ const AgentCursor = memo(function AgentCursor({ id, name, color, action, label, 
   useLayoutEffect(() => { smoothing.current([x, y]); }, [x, y]);
 
   return <div ref={element} className="agent-cursor" data-agent-cursor={id} data-action={action} style={{ '--agent-color': color }}>
-    <svg className="agent-pointer" width="22" height="24" viewBox="0 0 22 24" fill="none">
+    <svg ref={pointer} className="agent-pointer" width="22" height="24" viewBox="0 0 22 24" fill="none">
       <path d="M2 2.5 19.3 11l-8 1.8-3.6 7.5L2 2.5Z" strokeLinejoin="round" />
     </svg>
-    <span className="agent-cursor-title" ref={title}><strong>{name}</strong><span>{agentAction({ action, label })}</span></span>
+    <span className="agent-cursor-title" ref={title}><i className="agent-status-dot" /><strong>{name}</strong><span>{agentAction({ action, label })}</span></span>
   </div>;
 });
 

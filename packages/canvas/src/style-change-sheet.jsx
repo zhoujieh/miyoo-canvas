@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Crosshair, Pencil, RotateCcw } from 'lucide-react';
-import { AlertDialog, Badge, Button, Code, CodeBlock, Collapsible, Dialog, DialogHeader, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, LayoutHeader, MetadataList, MetadataListItem, Text, TextInput, VStack } from './ui/controls';
+import { AlertDialog, Badge, Button, Code, CodeBlock, Collapsible, Dialog, DialogHeader, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, LayoutHeader, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
 import { EmptyState, Panel, PanelHeader, Pill, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
@@ -10,40 +10,49 @@ function DraftAction({ label, glyph, action, disabled }) {
     icon={<Icon icon={glyph} />} onClick={action} />;
 }
 
+function DraftHeading({ target }) {
+  return <header className="ui-draft-heading" data-draft-heading={target.selector}>
+    <Text type="title" data-draft-name="">{target.text?.trim() || '所选元素'}</Text>
+    <Code color="tertiary" data-draft-identifier="">{target.tag} · {target.selector}</Code>
+    <span className="ui-draft-count" data-draft-count="">{target.changes.length}</span>
+  </header>;
+}
+
 function DraftCard({ page, target, styles, onEdit }) {
   return <section className="ui-draft-group" aria-label={target.selector}>
     <VStack gap={1}>
-      <HStack gap={0.5} justify="between" align="center">
-        <Badge label={target.tag} />
-        <HStack gap={0} align="center">
+      <DraftHeading target={target} />
+      {target.changes.map(change => <div key={change.prop} className="ui-diff-action">
+        <Difference change={change} />
+        <DraftAction label={'还原' + change.label} glyph={RotateCcw} disabled={styles.pending}
+          action={() => styles.edit(page, target, { [change.prop]: null })} />
+      </div>)}
+      <HStack gap={1} align="center">
+        <StackItem size="fill">
+          <TextInput label="修改意图" isLabelHidden size="sm" value={target.note} width="100%" title={target.note || '补充修改意图，将写入修改单'}
+            placeholder="补充修改意图，将写入修改单…" onChange={value => styles.note(page, target, value)} />
+        </StackItem>
+        <HStack gap={0} align="center" className="ui-draft-actions">
           <DraftAction label="定位元素" glyph={Crosshair} action={() => styles.locate(page, target)} />
           <DraftAction label="编辑元素" glyph={Pencil} action={() => onEdit(page, target)} />
           <DraftAction label="还原元素" glyph={RotateCcw} disabled={styles.pending}
             action={() => styles.edit(page, target, {}, true)} />
         </HStack>
       </HStack>
-      <Code className="handoff-selector" title={target.selector}>{target.selector}</Code>
-      {target.changes.map(change => <div key={change.prop} className="ui-diff-action">
-        <Difference change={change} />
-        <DraftAction label={'还原' + change.label} glyph={RotateCcw} disabled={styles.pending}
-          action={() => styles.edit(page, target, { [change.prop]: null })} />
-      </div>)}
-      <TextInput label="修改意图" isLabelHidden size="sm" value={target.note} width="100%"
-        placeholder="补充修改意图，将写入修改单…" onChange={value => styles.note(page, target, value)} />
     </VStack>
   </section>;
 }
 
-export function ChangeSheetPanel({ styles, actions, notice, canPick, onOpen, onPick, onEdit }) {
+export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEdit }) {
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const { summary, pages } = styles.handoff;
   const hasChanges = summary.elements > 0;
   if (!hasChanges) return <Panel className="style-handoff ui-inspector-empty" data-design-empty-inspector="">
-    <PanelHeader title="修改单" className="inspector-title" titleClassName="inspector-title-label" actions={actions} />
+    <PanelHeader title="修改单" className="inspector-title" titleClassName="inspector-title-label" />
     {notice && <p className="ui-empty-notice" role="status">{notice}</p>}
     <div data-testid="change-sheet-sidebar">
-      <EmptyState title="暂无样式修改" hint={canPick ? '去选择元素并调整样式' : '打开有画板的场景后选择元素'}
+      <EmptyState title="暂无样式修改" hint={canPick ? '去选择元素并调整样式' : '项目暂无可修改的元素'}
         action={canPick ? '去选择元素' : undefined} onAction={onPick} />
     </div>
     <footer className="inspector-footer ui-empty-footer">
@@ -51,16 +60,16 @@ export function ChangeSheetPanel({ styles, actions, notice, canPick, onOpen, onP
       <Pill as="button" type="button" className="ui-empty-footer-action" disabled>复制修改单</Pill>
     </footer>
   </Panel>;
-  return <InspectorPanel title="修改单" className="style-handoff" actions={actions} notice={notice}
-    footer={<LayoutFooter padding={3} className="inspector-footer">
+  return <InspectorPanel title="修改单" className="style-handoff" notice={notice}
+    footer={<LayoutFooter padding={0} className="inspector-footer style-handoff-footer">
       <VStack gap={1}>
         {hasChanges && message && <Text type="caption" role="status" className="inspector-feedback">{message}</Text>}
-        <HStack gap={1} wrap="wrap">
+        <div className="style-handoff-actions">
           <Button size="sm" label="查看与导出" variant="primary" onClick={onOpen} />
           <Button size="sm" label="复制修改单" variant="secondary" isDisabled={!hasChanges}
             onClick={async () => setMessage(await copyText(formatHandoffMarkdown(styles.handoff)) ? "已复制到剪贴板" : "复制失败，可下载文件")} />
           {hasChanges && <Button size="sm" label="清空" variant="ghost" isDisabled={styles.pending} onClick={() => setConfirm(true)} />}
-        </HStack>
+        </div>
       </VStack>
     </LayoutFooter>}>
     <VStack padding={3} gap={3} data-testid="change-sheet-sidebar">
@@ -125,11 +134,7 @@ function StructuredSheet({ pages }) {
         </MetadataListItem>)}
       </MetadataList>
       {page.elements.map(target => <section key={target.id} className="ui-draft-group" aria-label={'样式差异 ' + target.selector}>
-        <header className="ui-draft-heading">
-          <Text type="title">{target.text?.trim() || '所选元素'}</Text>
-          <Code color="tertiary">{target.tag} · {target.selector}</Code>
-          <Badge label={target.changes.length} />
-        </header>
+        <DraftHeading target={target} />
         {target.note && <Text size="sm" className="ui-draft-note">{target.note}</Text>}
         {target.changes.map(change => <Difference key={change.prop} change={change} />)}
       </section>)}

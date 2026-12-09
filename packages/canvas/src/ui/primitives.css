@@ -42,15 +42,15 @@
   margin: 0;
   padding: 0 var(--spacing-sm);
   border: 0;
-  color: var(--colors-text-tertiary);
+  color: var(--colors-text-secondary);
   background: var(--colors-surface);
-  font: var(--typography-caption);
+  font: var(--typography-label-strong);
   text-align: start;
 }
 button.ui-section-header { cursor: pointer; }
 .ui-section-header svg { inline-size: var(--spacing-md); block-size: var(--spacing-md); }
 .ui-section-title { flex: 1; }
-.ui-section-count { font-variant-numeric: tabular-nums; }
+.ui-section-count { color: var(--colors-text-tertiary); font-variant-numeric: tabular-nums; }
 .ui-list-row {
   display: flex;
   align-items: center;
@@ -74,9 +74,13 @@ button.ui-section-header { cursor: pointer; }
 .ui-list-icon { flex: none; inline-size: var(--spacing-lg); text-align: center; }
 .ui-list-text { flex: 1; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-list-meta { color: var(--colors-text-tertiary); font: var(--typography-body-sm); text-align: end; font-variant-numeric: tabular-nums; }
-.ui-list-with-actions { display: flex; align-items: center; }
-.ui-list-actions { opacity: 0; pointer-events: none; }
-.ui-list-with-actions:is(:hover, :focus-within) .ui-list-actions { opacity: 1; pointer-events: auto; }
+.ui-list-with-actions { display: flex; align-items: flex-start; position: relative; }
+.ui-list-actions { position: absolute; inset: 0 0 auto auto; opacity: 0; pointer-events: none; flex: none; }
+.ui-list-with-actions:is(:hover, :focus-within) .ui-list-actions {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
 .ui-field {
   position: relative;
   display: flex;
@@ -91,6 +95,8 @@ button.ui-section-header { cursor: pointer; }
   font: var(--typography-body);
 }
 .ui-field input { inline-size: 100%; min-inline-size: 0; border: 0; background: transparent; color: inherit; font: inherit; }
+.ui-field > svg { inline-size: var(--spacing-lg); block-size: var(--spacing-lg); flex: none; color: var(--colors-text-secondary); }
+.ui-field > [aria-hidden] { flex: none; }
 .ui-field[data-changed]::before {
   content: '';
   position: absolute;

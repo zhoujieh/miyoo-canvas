@@ -20,7 +20,7 @@ const menu = '[role="menu"][aria-label="画板操作"]';
 const liveMenu = '[popover]:popover-open ' + menu + ', ' + menu + '[popover]:popover-open';
 const composer = '.canvas-annotation-overlay :is(form:not(.canvas-reply-composer), .annotation-edit-form) textarea';
 const replyComposer = '.canvas-reply-composer:not(.annotation-edit-form) textarea';
-const titleInput = '.inspector-fields input[aria-label="标题"], .inspector-fields input';
+const titleInput = '.inspector-fields input[aria-label="标题"]';
 const needle = item => item.scene === 'review-order' && item.id !== 'check-total';
 const rawRead = file => readFile(file, 'utf8');
 const parse = async file => JSON.parse(await rawRead(file));
@@ -219,21 +219,18 @@ try {
     const addedRaw = await rawRead(annotations);
     const addedPin = '[data-annotation-pin-id="' + added.id + '"]';
     await b.wait(addedPin);
-    const pinTip = () => b.evaluate(selector => {
-      const rect = document.querySelector(selector).getBoundingClientRect();
-      return [rect.left + 6, rect.bottom - 6];
-    }, addedPin);
-    const [pinBefore, boardBefore] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
-    assert.ok(Math.hypot(pinBefore[0] - boardBefore[0], pinBefore[1] - boardBefore[1]) < 2);
+    const pinOffset = () => b.evaluate((pin, board) => {
+      const tip = document.querySelector(pin).getBoundingClientRect();
+      const box = document.querySelector(board).getBoundingClientRect();
+      return Math.hypot(tip.left + 6 - (box.left + box.width / 2), tip.bottom - 6 - (box.top + box.height / 2));
+    }, addedPin, scene + ' .device-content');
+    assert.ok(await pinOffset() < 2);
+    const beforeZoom = await camera();
     await b.focus(plane);
     await b.key('=', meta);
-    await waitFor(async () => (await camera())?.includes('scale('), '相机缩放');
-    await waitFor(async () => {
-      const [tip, center] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
-      return Math.hypot(tip[0] - center[0], tip[1] - center[1]) < 2;
-    }, '缩放后水滴钉尖角保持对齐');
-    const [pinAfter, boardAfter] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
-    assert.ok(Math.hypot(pinAfter[0] - boardAfter[0], pinAfter[1] - boardAfter[1]) < 2);
+    await waitFor(async () => (await camera()) !== beforeZoom && (await camera())?.includes('scale('), '相机缩放');
+    await waitFor(async () => await pinOffset() < 2, '缩放后水滴钉尖角保持对齐');
+    assert.ok(await pinOffset() < 2);
     await noteAction('编辑');
     await b.fill(composer, 'P3 已编辑');
     await b.key('Enter');
@@ -427,12 +424,15 @@ try {
     await visibleText(titleButton, 'P3 属性修改');
     assert.equal(await rawRead(canvas), unrelated);
     console.log('③ 无关画板外部修改后仍可撤销、重做，外部字段字节保持原样');
-    const device = 'input[placeholder="预设名或宽 × 高"]';
-    await b.fill(device, '0 × 844');
+    const deviceWidth = 'input[aria-label="画板宽度"]';
+    const deviceHeight = 'input[aria-label="画板高度"]';
+    await b.fill(deviceWidth, '0');
+    await b.fill(deviceHeight, '844');
     await b.key('Enter');
     await visibleText('[role="alert"]', '宽和高必须大于 0');
     assert.equal(await rawRead(canvas), unrelated);
-    await b.fill(device, '400 × 700');
+    await b.fill(deviceWidth, '400');
+    await b.fill(deviceHeight, '700');
     await b.key('Enter');
     await waitFor(async () => (await parse(canvas)).scenes.find(item => item.id === 'review-order').device?.h === 700, '自定义设备写盘');
     await waitFor(async () => !(await b.query('[data-board-dirty]')), '设备表单提交完毕');
@@ -444,11 +444,22 @@ try {
     await propertyShortcut(meta | shift);
     await waitFor(async () => (await rawRead(canvas)) === customDeviceBytes, '重做尺寸保留旧设备字段原字节');
     console.log('补充：自定义尺寸撤销与重做保留旧设备字段字节');
-    await b.wait(device + ":not([readonly])");
-    const [statusField, themeField] = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')]
-      .filter(input => ['ready', 'dark'].includes(input.value)).map(input => input.id));
-    await b.fill('#' + CSSescape(statusField), 'archived');
-    await b.fill('#' + CSSescape(themeField), 'contrast');
+    await b.wait(deviceWidth + ":not([readonly])");
+    const enumControl = name => `.ui-board-properties [role="combobox"][aria-label="${name}"]`;
+    await visibleText(enumControl('状态'), '就绪');
+    await visibleText(enumControl('主题'), '深色');
+    for (const [name, value] of [['状态', 'archived'], ['主题', 'contrast']]) {
+      await b.click(enumControl(name));
+      const option = await waitFor(() => b.evaluate(() => {
+        const item = [...document.querySelectorAll('[popover]:popover-open [role="option"]')]
+          .find(option => option.textContent.trim() === '自定义…');
+        if (!item) return;
+        const box = item.getBoundingClientRect();
+        return [box.left + box.width / 2, box.top + box.height / 2];
+      }), name + '自定义选项');
+      await b.clickAt(...option);
+      await b.fill(`.ui-board-properties input[aria-label="${name}"]`, value);
+    }
     await visibleText('.inspector-fields form', '可保存自定义值');
     await b.key('Enter');
     await waitFor(async () => (await parse(canvas)).scenes.some(item => item.id === 'review-order' &&

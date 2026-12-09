@@ -282,15 +282,16 @@ try {
     await b.click(focus);
     await openInspector();
     await visibleText(panelTitle, "修改单");
-    await b.wait(".inspector-title [role=combobox]");
+    assert.equal(await b.query(".inspector-title [role=combobox]"), false);
     await visibleText(".inspector-footer", "查看与导出");
     await b.wait(".canvas-controls .astryx-divider[data-orientation=horizontal]");
     await b.shot(path.join(visualShots, "01-preview-handoff.png"));
     await b.focus(plane);
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
-    await visibleText(panelTitle, '画板属性');
-    const titleInput = '.inspector-fields input[aria-label="标题"], .inspector-fields input';
+    await visibleText(panelTitle, '确认订单');
+    await b.wait('.ui-board-properties [aria-label="设备"] [role="combobox"]');
+    const titleInput = '.inspector-fields input[aria-label="标题"]';
     await b.fill(titleInput, '订单配送');
     await b.key('Enter');
     await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '订单配送', '画板属性面板写盘');
@@ -384,17 +385,32 @@ try {
     await b.wait('input[data-style-property="padding"]');
     await rawMode(true);
     assert.equal(await b.evaluate(() => document.querySelectorAll('input[data-style-property]').length), 20);
-    await edit('color', '#a02346');
+    await edit('color', 'rgb(160, 35, 70)');
     await computed('checkout', 'color', 'rgb(160, 35, 70)');
     await edit('color', '#b02346');
     await computed('checkout', 'color', 'rgb(176, 35, 70)');
     await b.focus(plane);
     await b.key('z', 4);
     await computed('checkout', 'color', 'rgb(18, 52, 86)');
+    await waitFor(() => b.evaluate(selector => document.querySelector(selector).value === '#123456', field('color')),
+      '撤销后颜色框显示十六进制');
     await rawMode(false);
 
     const search = 'input[aria-label="搜索 Token"]';
-    await b.click(button('为布局选择 Token'));
+    async function openTokenPicker(label) {
+      const selector = button(label);
+      await waitFor(() => b.evaluate((selector, search) => {
+        if (document.querySelector(search)) return false;
+        const node = document.querySelector(selector);
+        if (!node || node.matches(':disabled, [aria-disabled="true"]')) return false;
+        node.scrollIntoView({ block: 'center', inline: 'nearest' });
+        node.focus({ preventScroll: true });
+        return document.activeElement === node;
+      }, selector, search), label + ' 入口可聚焦');
+      await b.key('Enter');
+      await b.wait(search);
+    }
+    await openTokenPicker('为布局选择 Token');
     await b.click('[popover]:popover-open button[role="combobox"]');
     await chooseOption('内边距');
     await b.fill(search, 'space-4');
@@ -405,8 +421,7 @@ try {
     await b.key('z', 4);
     await computed('checkout', 'padding', '14px 20px');
 
-    await b.click(button('为填充选择 Token'));
-    await b.wait(search);
+    await openTokenPicker('为填充选择 Token');
     await b.fill(search, 'brand');
     await visibleText('.canvas-token-options', '状态与品牌');
     const openToken = '[popover]:popover-open .canvas-token-picker--sidebar';
@@ -560,7 +575,12 @@ try {
     await b.key('Escape');
     await waitFor(async () => !(await b.query(dialog)), 'Esc 关闭修改单弹窗');
     await b.wait(plane + '[data-mode="preview"]');
-    const device = '.workspace-inspector button[role="combobox"]';
+    assert.equal(await b.query('.workspace-inspector .inspector-title button[role="combobox"]'), false);
+    await b.focus(plane);
+    await b.key('v');
+    await b.wait(plane + '[data-mode="edit"]');
+    await visibleText(panelTitle, '确认订单');
+    const device = '.workspace-inspector [aria-label="设备"] button[role="combobox"]';
     const savedDevice = async () => JSON.parse(await readFile(canvasPath)).scenes[0].device;
     await b.click(device);
     await visibleText('[popover]:popover-open [role="listbox"]', '项目预设');
@@ -595,7 +615,7 @@ try {
     await visibleText('.workspace-inspector', '512 × 768');
     await b.focus(plane);
     await b.key('v');
-    await visibleText(panelTitle, '画板属性');
+    await visibleText(panelTitle, '确认订单');
     await clickNamed('撤销属性修改');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '撤销自定义设备');
     await visibleText(device, "studio-tablet");
@@ -739,11 +759,23 @@ try {
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
     await openWebTab();
     const unlistedOriginUrl = new URL('/checkout?workspace-tab=fallback', origin).href;
-    await b.fill(address, unlistedOriginUrl);
+    const activeAddress = '.workspace-tab-content:not([hidden]) ' + address;
+    await b.evaluate(() => {
+      window.miyooFrameViolations = [];
+      document.addEventListener('securitypolicyviolation', event => {
+        if (event.effectiveDirective === 'frame-src') window.miyooFrameViolations.push(event.blockedURI);
+      });
+    });
+    await b.fill(activeAddress, unlistedOriginUrl);
+    await b.focus(activeAddress);
     await b.key('Enter');
+    await waitFor(() => b.evaluate((selector, url) => document.querySelector('.workspace-tab-content:not([hidden]) ' + selector)?.src === url,
+      embedded, unlistedOriginUrl), '未登记来源已提交到当前网页标签');
+    await waitFor(() => b.evaluate(origin => window.miyooFrameViolations.some(uri => uri.startsWith(origin)),
+      new URL(unlistedOriginUrl).origin), '收到该来源的 frame-src 拒绝事件');
     await waitFor(() => b.consoleIssues.some(entry => entry.text?.includes('frame-src') && entry.text.includes('Content Security Policy')),
       '宿主 CSP 阻止未登记来源内嵌');
-    await b.click(fallback);
+    await b.click('.workspace-tab-content:not([hidden]) ' + fallback);
     const opened = await waitFor(async () => (await b.call('Target.getTargets')).targetInfos
       .find(target => target.type === 'page' && target.url === unlistedOriginUrl), '新窗口兜底链接');
     await b.call('Target.closeTarget', { targetId: opened.targetId });

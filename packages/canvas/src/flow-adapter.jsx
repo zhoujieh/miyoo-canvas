@@ -3,6 +3,7 @@ import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xy
 import '@xyflow/react/dist/style.css';
 import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
+import { boardStatusLabels } from './board-status.mjs';
 import { FlowLink } from './flow-links';
 import { distributeLabels, roundedEdgePath, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
@@ -76,7 +77,7 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
       </button>
       {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
       <span className="board-detail">{board.device.w} × {board.device.h} px
-        {board.status && <span> · {{ ready: '就绪', draft: '草稿', pending: '待完成' }[board.status] ?? board.status}</span>}
+        {board.status && <span> · {Object.hasOwn(boardStatusLabels, board.status) ? boardStatusLabels[board.status] : board.status}</span>}
       </span>
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}

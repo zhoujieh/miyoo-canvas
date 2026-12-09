@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button, Tooltip } from './ui/controls';
 import { agentAction } from './agent-presence';
+import { agentDisplayColor } from './agent-palette.mjs';
 import './agent-presence.css';
 import { Pill } from './ui';
 
@@ -15,7 +16,7 @@ export function AgentStatusPill({ agents, onFollow }) {
           <Button type="button" size="sm" variant="ghost" className="agent-status-button"
             data-agent-follow={agent.agentId} data-action={agent.action}
             label={agent.name + ' · ' + detail} onClick={() => onFollow(agent)}>
-            <span className="agent-status-dot" style={{ '--agent-color': agent.color }} />
+            <span className="agent-status-dot" aria-hidden="true" style={{ '--agent-color': agentDisplayColor(agent) }} />
             <span className="agent-status-name">{agent.name}</span>
           </Button>
         </Tooltip>;

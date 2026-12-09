@@ -23,6 +23,7 @@
   --typography-title: 600 13px/20px var(--typography-family);
   --typography-body: 400 13px/20px var(--typography-family);
   --typography-label: 500 12px/16px var(--typography-family);
+  --typography-label-strong: 600 12px/16px var(--typography-family);
   --typography-body-sm: 400 12px/16px var(--typography-family);
   --typography-caption: 500 11px/14px var(--typography-family);
   --typography-caption-letter-spacing: .02em;
@@ -58,6 +59,7 @@
   --divider-height: 1px;
   --edge-label-max-width: 96px;
   --inspect-marker-size: 6px;
+  --presence-dot-size: 6px;
   --empty-state-max-height: 96px;
 }
 
