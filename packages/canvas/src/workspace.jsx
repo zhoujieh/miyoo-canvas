@@ -11,6 +11,8 @@ import { Section } from '@astryxdesign/core/Section';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Canvas } from './canvas';
+import { useCanvasData } from './canvas-data';
+import { ReviewInspector, useCanvasReview } from './canvas-review';
 import { createCameraSession } from './camera-session.mjs';
 import { sourceLabel } from './device-frame';
 import { InspectorPanel } from './inspector-panel';
@@ -41,23 +43,31 @@ function storage() {
   try { return window.localStorage; } catch { return undefined; }
 }
 
-function Workspace({ data }) {
+function Workspace({ data, patchDocument, fileError }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
   const [cameraSession] = useState(() => createCameraSession(data.scope, entries, storage()));
-  const [current, setCurrent] = useState(() => entries.find(item => item.id === (cameraSession.initialScene ?? model.initialGroup)));
+  const [sceneId, setSceneId] = useState(() => cameraSession.initialScene ?? model.initialGroup);
+  const current = entries.find(item => item.id === sceneId) ?? entries[0];
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const firstBoard = item => item.boards.some(board => board.id === data.layout?.view?.focus)
     ? data.layout.view.focus : item.boards[0]?.id;
   const [selected, setSelected] = useState(() => firstBoard(scene));
   const [overlays, setOverlays] = useState(true);
+  const [mode, setMode] = useState('preview');
   const [navigation, setNavigation] = useState(false);
   const drawerLayout = useMediaQuery(matchDrawerLayout);
   const order = useSceneOrder(data.scope, storage());
   const scenePanel = useResizable({ ...sidebarWidths, minSize: 196 });
   const editorPanel = useResizable({ ...sidebarWidths, minSize: 240, autoSaveId: 'miyoo-canvas-editor-panel' });
   const selectBoard = useCallback(id => setSelected(id), []);
+  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard });
+
+  function changeMode(next) {
+    if (next !== 'preview') setOverlays(true);
+    setMode(next);
+  }
 
   useEffect(() => {
     document.title = title;
@@ -75,12 +85,21 @@ function Workspace({ data }) {
     cameraSession.flush();
     cameraSession.select(next.id);
     setSelected(firstBoard(model.scene(next.id)));
-    setCurrent(next);
+    setSceneId(next.id);
   }
 
   const board = model.boards.get(selected);
   const variant = model.boards.get(board?.variantOf);
   const scenes = <Scenes groups={model.navigation} current={current} onSwitch={chooseScene} narrow={drawerLayout} order={order} />;
+  const inspector = <InspectorPanel title="检查器" notice={fileError || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
+    {board && <VStack gap={1} className="inspector-fields">
+      <Text weight="semibold">{board.title}</Text>
+      <Text color="secondary">{board.w} × {board.h}</Text>
+      {sourceLabel(board.source) && <Text className="board-source" color="secondary">{sourceLabel(board.source)}</Text>}
+      {variant && <Text color="secondary">变体 · {variant.title}</Text>}
+    </VStack>}
+    {mode === 'comment' && <ReviewInspector review={review} selected={selected} boards={model.boards} />}
+  </InspectorPanel>;
   return <Section height="100dvh" padding={0} variant="transparent" className="workspace">
     <Layout height="fill" padding={0} className="workspace-shell"
       header={<WorkspaceHeader title={title} scenesOpen={navigation}
@@ -89,6 +108,7 @@ function Workspace({ data }) {
         <section className="canvas-scene-slot">
           <Canvas key={scene.id} scene={scene} selected={selected} onSelect={selectBoard} title={current.title}
             overlays={overlays} onToggleOverlays={() => setOverlays(shown => !shown)}
+            mode={mode} onMode={changeMode} review={review}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
         </section>
@@ -103,14 +123,7 @@ function Workspace({ data }) {
       <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>
       <LayoutPanel padding={0} isScrollable={false} resizable={editorPanel} role="complementary" label="检查器"
         className="workspace-glass desktop-panel-surface workspace-inspector">
-        <InspectorPanel title="检查器" notice={!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined}>
-          {board && <VStack gap={1} className="inspector-fields">
-            <Text weight="semibold">{board.title}</Text>
-            <Text color="secondary">{board.w} × {board.h}</Text>
-            {sourceLabel(board.source) && <Text className="board-source" color="secondary">{sourceLabel(board.source)}</Text>}
-            {variant && <Text color="secondary">变体 · {variant.title}</Text>}
-          </VStack>}
-        </InspectorPanel>
+        {inspector}
       </LayoutPanel>
     </div>}
     {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={3}
@@ -123,19 +136,10 @@ function Workspace({ data }) {
 }
 
 function App() {
-  const [state, setState] = useState({});
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/canvas', { signal: controller.signal }).then(async response => {
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
-      setState({ data });
-    }).catch(error => { if (error.name !== 'AbortError') setState({ error: error.message }); });
-    return () => controller.abort();
-  }, []);
+  const state = useCanvasData();
 
   return <Theme theme={neutralTheme} mode="light">
-    {state.data ? <Workspace key={state.data.scope} data={state.data} /> : <Center axis="both" minHeight="100dvh" padding={4}>
+    {state.data ? <Workspace key={state.data.scope} data={state.data} patchDocument={state.patchDocument} fileError={state.error} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
     </Center>}
   </Theme>;

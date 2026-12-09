@@ -215,6 +215,22 @@ html[data-input-modality="pointer"] :where(button, a, input, textarea, select, [
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 68%, transparent);
 }
 .inspector-fields { padding: var(--spacing-3); }
+.canvas-plane[data-mode="comment"] .board-hit-target { cursor: crosshair; }
+.canvas-annotations { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.canvas-annotation-pin, .canvas-annotation-overlay {
+  --miyoo-anchor-x: calc(var(--miyoo-camera-x, 0px) + var(--miyoo-point-x) * var(--miyoo-camera-zoom, 1));
+  --miyoo-anchor-y: calc(var(--miyoo-camera-y, 0px) + var(--miyoo-point-y) * var(--miyoo-camera-zoom, 1));
+  position: absolute; pointer-events: auto; cursor: auto;
+}
+.canvas-annotation-pin { left: var(--miyoo-anchor-x); top: var(--miyoo-anchor-y); translate: -50% -50%; }
+.canvas-annotation-overlay {
+  --miyoo-note-width: min(19rem, calc(100% - 2 * var(--spacing-3)));
+  width: var(--miyoo-note-width);
+  left: clamp(var(--spacing-3), calc(var(--miyoo-anchor-x) + var(--spacing-3)), calc(100% - var(--miyoo-note-width) - var(--spacing-3)));
+  top: clamp(var(--spacing-3), calc(var(--miyoo-anchor-y) + var(--spacing-3)), max(var(--spacing-3), 100% - 15rem));
+}
+.canvas-annotation-card { max-block-size: min(15rem, 65vh); overflow: auto; overscroll-behavior: contain; }
+.canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .desktop-panel, .desktop-panel[inert] { transition: none; }
 }

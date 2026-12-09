@@ -59,8 +59,8 @@
 | `share/share-menu.jsx` | 487cf16bed1f6f75fd5ed9142852bbdf06dccab7235f37f077fcb050d2e78df4 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
 | `share/share-result.mjs` | 32c58d08ab1038dc61aae7e0a52b15069148e2541b3bb1b28363c2fb816cbe87 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
 | `share/startup.mjs` | 3098f6c9ba76e0efb37e02015b9a538b8918b9ab9436a00fa00527d5f62c3058 | 未拷 | — | 共享或独立分享模块 | 2026-12-09 |
-| `src/annotation-input.jsx` | a31c324b1703b4d53fe494bbdb82d9c9f5f1d271ad387a5dbbdc0670c49f832f | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/annotation-time.mjs` | 04b39e1bf7e20e69281119430d27d49481261bb3c6ad70add5b27abfdc840aa6 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/annotation-input.jsx` | a31c324b1703b4d53fe494bbdb82d9c9f5f1d271ad387a5dbbdc0670c49f832f | 改造 | `packages/canvas/src/annotation-input.jsx` | 沿用 Astryx 文本域与随内容调整高度，移除旧弹层尺寸耦合 | 2026-12-09 |
+| `src/annotation-time.mjs` | 04b39e1bf7e20e69281119430d27d49481261bb3c6ad70add5b27abfdc840aa6 | 改造 | `packages/canvas/src/annotation-time.mjs` | 沿用评论时间格式，移除旧序号元数据 | 2026-12-09 |
 | `src/auth-gate-view.jsx` | fe783ac764c006c5c16e39f479ff54199183f1e176c619d1440529446ea92973 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/board-context.jsx` | b27dc495936e6cbd0b4f9e0a39f0fa3a198a44c60cb20c4291a44345f6122f79 | 改造 | `packages/canvas/src/board-context.jsx` | 保留背景、画板与参考线上下文菜单，移除嵌入页导航与桥 | 2026-12-09 |
 | `src/camera-session.mjs` | e3c9c48b902061338b1dc7fe1471c0da20133b21aecf235fe0f0494f710f8b54 | 改造 | `packages/canvas/src/camera-session.mjs` | 换本机存储前缀，保留按场景相机及最近场景 | 2026-12-09 |
@@ -70,7 +70,7 @@
 | `src/canvas-guides.test.mjs` | 66bf89a28c960fb7dc11040042b82a886de7c8c699a913b5f27ad0f5a4331148 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
+| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/canvas-review.jsx` | 提取标注草稿、提交、显示与详情交互，锚点改为画板相对坐标 | 2026-12-09 |
 | `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas-toolbar.jsx` | 保留 Astryx 缩放、聚焦、辅助内容开关 | 2026-12-09 |
 | `src/canvas-zoom-input.mjs` | 629b444148db34f7ec018cb5548563c1bdf0d09edf3cf3e2bdc05731e486aaa4 | 原样 | `packages/canvas/src/canvas-zoom-input.mjs` | 修饰键滚轮和触控捏合输入 | 2026-12-09 |
 | `src/canvas-zoom-input.test.mjs` | fed97deab3a323cf71d7ea88cd27896d36bd56b22da47d6477d62011a008b523 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -138,3 +138,4 @@
 
 - `packages/canvas/src/flow-adapter.jsx`
 - `packages/canvas/src/scene-model.mjs`
+- `packages/canvas/src/canvas-data.jsx`

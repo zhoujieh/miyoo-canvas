@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BoardContext } from './board-context';
+import { CanvasAnnotations } from './canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
@@ -43,7 +44,8 @@ function fit(view, entries, ceiling) {
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title }) {
+export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
+  mode, onMode, review }) {
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
@@ -74,6 +76,9 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     style.setProperty('--board-outline-idle', 1 / viewport.zoom + 'px');
     style.setProperty('--grid-x', (viewport.x % 18 + 18) % 18 + 'px');
     style.setProperty('--grid-y', (viewport.y % 18 + 18) % 18 + 'px');
+    style.setProperty('--miyoo-camera-x', viewport.x + 'px');
+    style.setProperty('--miyoo-camera-y', viewport.y + 'px');
+    style.setProperty('--miyoo-camera-zoom', viewport.zoom);
     setZoom(viewport.zoom);
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
@@ -88,14 +93,16 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     adapter.setCamera(fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current));
   }, [adapter, scene, selected]);
 
+  const fitRef = useRef(fitView);
+  useLayoutEffect(() => { fitRef.current = fitView; }, [fitView]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
-      if (behavior.current !== 'free') fitView(behavior.current);
+      if (behavior.current !== 'free') fitRef.current(behavior.current);
     });
     observer.observe(area.current);
     for (const panel of document.querySelectorAll('.desktop-panel')) observer.observe(panel);
     return () => observer.disconnect();
-  }, [fitView, overlays]);
+  }, [overlays]);
 
   const zoomAt = useCallback((resolveZoom, x, y, dx = 0, dy = 0) => {
     behavior.current = 'free';
@@ -218,7 +225,13 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     }
   }
 
-  return <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'}
+  function addAnnotation(board, point) {
+    if (area.current.hasAttribute('data-space-pan')) return;
+    behavior.current = 'free';
+    review.add(board, point);
+  }
+
+  return <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
     onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
     onPointerUp={event => { guides.end(event); endPan(event); }}
     onLostPointerCapture={event => {
@@ -227,10 +240,13 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     }}>
     <BoardContext area={area} guides={guides} onFocusBoard={follow}>
       <div className="canvas-grid" aria-hidden="true" />
-      <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays} />
+      <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
+        onAnnotate={mode === 'comment' ? addAnnotation : undefined} />
       {guides.guideLayer}
+      <CanvasAnnotations scene={scene} review={review} />
     </BoardContext>
     <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
-      onFocus={scene.boards.length ? () => fitView('focus') : undefined} overlays={overlays} onToggleOverlays={onToggleOverlays} />
+      onFocus={scene.boards.length ? () => fitView('focus') : undefined} overlays={overlays} onToggleOverlays={onToggleOverlays}
+      mode={mode} onMode={onMode} />
   </section>;
 }

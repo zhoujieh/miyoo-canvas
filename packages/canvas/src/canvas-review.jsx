@@ -1,0 +1,214 @@
+import React, { useRef, useState } from 'react';
+import { AlertDialog } from '@astryxdesign/core/AlertDialog';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
+import { ArrowUp, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
+import { AnnotationInput } from './annotation-input';
+import { formatAnnotationTime } from './annotation-time.mjs';
+import { writeMessage } from './canvas-data';
+import { ShortcutTooltip } from './shortcut-tooltip';
+
+const authorKey = 'miyoo-canvas-annotation-author';
+const newId = () => 'a-' + crypto.randomUUID();
+const timestamp = () => new Date().toISOString();
+
+export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
+  const items = data.annotations?.items ?? [];
+  const [author, setAuthor] = useState(() => storage?.getItem(authorKey) ?? '我');
+  const [active, setActive] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [remove, setRemove] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const busy = useRef(false);
+  const note = items.find(item => item.id === active);
+  const identity = author.trim() || '我';
+
+  function changeAuthor(value) {
+    setAuthor(value);
+    try { storage?.setItem(authorKey, value); } catch { /* 本机偏好不可写时保留会话值。 */ }
+  }
+
+  function startDraft(value) {
+    setMessage('');
+    setDraft({ etag: data.etags.annotations, ...value });
+  }
+
+  function open(item) {
+    if (busy.current || draft) return;
+    selectBoard(item.scene);
+    setMessage('');
+    setActive(item.id);
+  }
+
+  function add(board, point) {
+    if (busy.current || draft) return;
+    selectBoard(board.id);
+    setActive(null);
+    startDraft({ type: 'add', board, point, text: '' });
+  }
+
+  function dismissExpanded() {
+    if (busy.current) return Boolean(remove || draft || active);
+    if (remove) setRemove(null);
+    else if (draft) setDraft(null);
+    else if (active) setActive(null);
+    else return false;
+    setMessage('');
+    return true;
+  }
+
+  async function update(body, etag, onSuccess) {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setMessage('');
+    try {
+      const result = await patchDocument('annotations', body, etag);
+      if (result.ok) onSuccess();
+      else setMessage(writeMessage(result));
+    } catch {
+      setMessage('无法保存标注，请检查画板服务连接。');
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    const text = draft?.text.trim();
+    if (!text || text.length > 2000) return;
+    let body;
+    if (draft.type === 'add') {
+      const { board, point } = draft;
+      body = { op: 'add', item: { id: newId(), scene: board.id, point, text, author: identity, createdAt: timestamp(),
+        status: 'open', device: { w: board.w, h: board.h }, sceneTitle: board.title } };
+    } else if (draft.type === 'edit') {
+      body = { op: 'update', id: draft.id, changes: { text } };
+    } else {
+      body = { op: 'reply', id: draft.id, reply: { id: newId(), text, author: identity, createdAt: timestamp() } };
+    }
+    void update(body, draft.etag, () => {
+      setDraft(null);
+      if (body.item) setActive(body.item.id);
+    });
+  }
+
+  return {
+    items, active, note, draft, remove, pending, message, author, changeAuthor, add, open, dismissExpanded, submit,
+    setContent: text => setDraft(previous => ({ ...previous, text })),
+    edit: () => startDraft({ type: 'edit', id: note.id, text: note.text }),
+    reply: () => startDraft({ type: 'reply', id: note.id, text: '' }),
+    requestDelete: () => { setMessage(''); setRemove({ id: note.id, etag: data.etags.annotations }); },
+    confirmDelete: () => update({ op: 'delete', id: remove.id }, remove.etag, () => {
+      setActive(null);
+      setRemove(null);
+    }),
+  };
+}
+
+function Composer({ review }) {
+  const { draft, pending } = review;
+  const label = { add: '标注内容', edit: '编辑标注内容', reply: '回复内容' }[draft.type];
+  return <form className="canvas-comment-composer" onSubmit={review.submit} onKeyDown={event => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.target.tagName !== 'TEXTAREA') return;
+    if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) review.submit(event);
+  }}>
+    <VStack gap={1}>
+      <AnnotationInput label={label} placeholder={draft.type === 'reply' ? '添加回复' : '添加标注'} value={draft.text}
+        hasAutoFocus isDisabled={pending} onChange={review.setContent} />
+      <HStack gap={1} justify="end">
+        <ShortcutTooltip label="取消" shortcut="Esc"><IconButton size="sm" variant="ghost" label="取消"
+          icon={<Icon icon={X} />} isDisabled={pending} onClick={review.dismissExpanded} /></ShortcutTooltip>
+        <ShortcutTooltip label="保存" shortcut="Enter · Shift+Enter 换行"><IconButton size="sm" variant="primary"
+          type="submit" label="保存" icon={<Icon icon={ArrowUp} />} isDisabled={!draft.text.trim() || pending} /></ShortcutTooltip>
+      </HStack>
+    </VStack>
+  </form>;
+}
+
+function AnnotationText({ item }) {
+  const time = formatAnnotationTime(item.createdAt);
+  return <VStack gap={0.5}>
+    {(item.author || time) && <Text type="caption" color="secondary">{[item.author, time].filter(Boolean).join(' · ')}</Text>}
+    <Text className="canvas-annotation-message">{item.text}</Text>
+  </VStack>;
+}
+
+function Detail({ review, board }) {
+  const note = review.note;
+  const replies = Array.isArray(note['x-replies']) ? note['x-replies'].filter(reply => typeof reply?.text === 'string') : [];
+  const changed = (note.sceneTitle !== undefined && note.sceneTitle !== board.title) ||
+    (note.device && (note.device.w !== board.w || note.device.h !== board.h));
+  return <VStack gap={2}>
+    {review.draft?.type === 'edit' ? <Composer review={review} /> : <AnnotationText item={note} />}
+    {changed && <Text type="caption" color="secondary">画板标题或尺寸已变更，请核对标注位置。</Text>}
+    {replies.map((item, index) => <AnnotationText key={index} item={item} />)}
+    {review.draft?.type === 'reply' && <Composer review={review} />}
+    {!review.draft && <HStack gap={1} align="center">
+      <Button size="sm" variant="secondary" onClick={review.reply}>回复</Button>
+      <IconButton size="sm" variant="ghost" label="编辑标注" tooltip="编辑标注" icon={<Icon icon={Pencil} />} onClick={review.edit} />
+      <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Icon icon={Trash2} />} onClick={review.requestDelete} />
+      <ShortcutTooltip label="关闭标注" shortcut="Esc"><IconButton size="sm" variant="ghost" label="关闭标注"
+        icon={<Icon icon={X} />} onClick={review.dismissExpanded} /></ShortcutTooltip>
+    </HStack>}
+  </VStack>;
+}
+
+function pointStyle(board, point) {
+  return { '--miyoo-point-x': (board.x + point.x * board.w) + 'px', '--miyoo-point-y': (board.y + point.y * board.h) + 'px' };
+}
+
+export function CanvasAnnotations({ scene, review }) {
+  const boards = new Map(scene.boards.map(board => [board.id, board]));
+  const target = review.draft?.type === 'add'
+    ? { scene: review.draft.board.id, point: review.draft.point }
+    : review.note;
+  const board = boards.get(target?.scene);
+  return <section className="canvas-annotations" aria-label="画板标注">
+    {review.items.map((item, index) => {
+      const owner = boards.get(item.scene);
+      if (!owner) return null;
+      return <span key={item.id} className="canvas-annotation-pin" style={pointStyle(owner, item.point)}>
+        <IconButton size="sm" label={'打开标注 ' + (index + 1)} tooltip={item.text} variant={review.active === item.id ? 'primary' : 'secondary'}
+          icon={<Icon icon={MessageSquare} />} onClick={() => review.open(item)} />
+      </span>;
+    })}
+    {board && <section className="canvas-annotation-overlay" data-canvas-controls="" aria-label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}
+      style={pointStyle(board, target.point)}>
+      <Card padding={2} elevation="med" className="canvas-annotation-card">
+        {review.draft?.type === 'add' ? <Composer review={review} /> : <Detail review={review} board={board} />}
+        {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}
+      </Card>
+    </section>}
+    {review.remove && <AlertDialog isOpen onOpenChange={open => { if (!open) review.dismissExpanded(); }}
+      title="删除标注？" description={review.message || '这条标注及其回复将被删除。'} actionLabel="删除" cancelLabel="取消"
+      isActionLoading={review.pending} onAction={review.confirmDelete} />}
+  </section>;
+}
+
+export function ReviewInspector({ review, selected, boards }) {
+  const notes = review.items.filter(item => item.scene === selected);
+  const orphaned = review.items.filter(item => !boards.has(item.scene) || item.status === 'orphaned');
+  return <VStack gap={2} className="inspector-fields">
+    <TextInput label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />
+    <Text weight="semibold">当前画板评论</Text>
+    {!notes.length && <Text type="caption" color="secondary">暂无评论</Text>}
+    {notes.map(item => <Button key={item.id} size="sm" variant="ghost" onClick={() => review.open(item)}>{item.text}</Button>)}
+    {!!orphaned.length && <VStack gap={1}>
+      <Text weight="semibold">孤立标注（{orphaned.length}）</Text>
+      {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">
+        {item.sceneTitle || item.scene} · {item.text}
+      </Text>)}
+    </VStack>}
+    {review.draft?.type === 'add' && !boards.has(review.draft.board.id) &&
+      <Text role="status">画板已删除，草稿仍保留。按 Esc 取消草稿。</Text>}
+  </VStack>;
+}

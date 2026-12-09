@@ -59,7 +59,7 @@ function PreserveStaticPorts() {
 
 const Selection = createContext(null);
 const BoardNode = memo(function BoardNode({ id, data: board }) {
-  const { selected, onSelect } = useContext(Selection);
+  const { selected, onSelect, onAnnotate } = useContext(Selection);
   const pressed = id === selected;
   return <section data-board={id} className="canvas-board" aria-label={board.title}>
     <div className="board-heading">
@@ -70,8 +70,15 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
       <DeviceFrame board={board} />
-      {!pressed && <button className="board-hit-target" type="button"
-        aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
+      {(!pressed || onAnnotate) && <button className="board-hit-target" type="button"
+        aria-label={(onAnnotate ? '在画板上标注 ' : '选中 ') + board.title} onClick={event => {
+          if (!onAnnotate) return onSelect(id);
+          const rect = event.currentTarget.getBoundingClientRect();
+          const clamp = value => Math.min(1, Math.max(0, value));
+          const point = event.detail ? { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) }
+            : { x: 0.5, y: 0.5 };
+          onAnnotate(board, point);
+        }} />}
     </div>
   </section>;
 });
@@ -120,9 +127,9 @@ function graphOf(scene, onFollow) {
   return { nodes, edges };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate }) {
   const { nodes, edges } = useMemo(() => graphOf(scene, onFollow), [scene, onFollow]);
-  const choice = useMemo(() => ({ selected, onSelect }), [selected, onSelect]);
+  const choice = useMemo(() => ({ selected, onSelect, onAnnotate }), [selected, onSelect, onAnnotate]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>

@@ -6,7 +6,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Kbd } from '@astryxdesign/core/Kbd';
 import { ShortcutTooltip } from './shortcut-tooltip';
-import { Eye, EyeOff, Focus, Scan, ZoomIn } from 'lucide-react';
+import { Eye, EyeOff, Focus, MessageSquarePlus, Scan, ZoomIn } from 'lucide-react';
 
 const zoomOptions = [25, 50, 75, 100, 125, 150, 200];
 const zoomCommands = [
@@ -31,11 +31,14 @@ function ZoomMenu({ percent, onZoom, onZoomCommand }) {
     ]} />;
 }
 
-export function CanvasToolbar({ zoom, onZoom, onZoomCommand, onFocus, overlays, onToggleOverlays }) {
+export function CanvasToolbar({ zoom, onZoom, onZoomCommand, onFocus, overlays, onToggleOverlays, mode, onMode }) {
   const overlayLabel = overlays ? "隐藏侧栏和画布辅助内容" : "显示侧栏和画布辅助内容";
   return <section className="canvas-controls" data-canvas-controls="" aria-label="画布工具">
     <Card padding={1} elevation="med">
       <HStack gap={0.5} align="center" role="group" aria-label="画布工具">
+        <ShortcutTooltip label="评论" shortcut="C"><IconButton size="md" variant={mode === 'comment' ? 'secondary' : 'ghost'}
+          label="评论" aria-keyshortcuts="C" aria-pressed={mode === 'comment'} icon={<Icon icon={MessageSquarePlus} />}
+          onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} /></ShortcutTooltip>
         <ZoomMenu percent={Math.round(zoom * 100)} onZoom={onZoom} onZoomCommand={onZoomCommand} />
         <ShortcutTooltip label="显示全部" shortcut="⌘0"><IconButton size="md" variant="ghost" label="显示全部" aria-keyshortcuts="Meta+0" icon={<Icon icon={Scan} />} onClick={() => onZoomCommand("zoom-fit")} /></ShortcutTooltip>
         <IconButton size="md" variant="ghost" label="聚焦当前页面" tooltip="聚焦当前页面" icon={<Icon icon={Focus} />}
