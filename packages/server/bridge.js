@@ -30,9 +30,13 @@
   }
 
   const properties = Object.fromEntries([
-    'fontSize', 'fontWeight', 'lineHeight', 'color', 'textAlign', 'width', 'height',
-    'padding', 'margin', 'backgroundColor', 'borderRadius', 'border', 'opacity', 'display', 'gap',
+    'left', 'top', 'width', 'height', 'margin', 'gap', 'padding', 'opacity', 'borderRadius',
+    'fontWeight', 'fontSize', 'lineHeight', 'letterSpacing', 'textAlign',
+    'color', 'backgroundColor', 'fill', 'borderColor', 'stroke', 'borderWidth', 'border', 'display',
   ].map(prop => [prop, prop.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase())]));
+  const tokenName = /^--[a-z\d_-]+$/i;
+  const tokenReference = /^var\((--[a-z\d_-]+)\)$/i;
+  const unsafeValue = /[;\\\x00-\x1f\x7f]|\/\*|(?:url|attr|image|expression)\s*\(|javascript\s*:/i;
   const originals = new WeakMap();
   const modified = new Set();
   let inspecting = false;
@@ -76,7 +80,47 @@
     return null;
   }
 
-  function describe(element, selector = selectorOf(element)) {
+  function collectTokens(element, computed) {
+    const tokens = new Map();
+    const names = new Set();
+    const visited = new Set();
+    let budget = 8192;
+    const canScan = () => tokens.size < 256 && budget > 0;
+    function scanStyle(style) {
+      for (let i = 0; style && i < style.length && canScan(); i += 1) {
+        budget -= 1;
+        const name = style.item(i);
+        if (!tokenName.test(name) || names.has(name)) continue;
+        names.add(name);
+        const value = computed.getPropertyValue(name).trim();
+        if (value && !/\bvar\s*\(/i.test(value)) tokens.set(name, value);
+      }
+    }
+    function scanRules(rules) {
+      for (let i = 0; rules && i < rules.length && canScan(); i += 1) {
+        budget -= 1;
+        const rule = rules[i];
+        scanStyle(rule.style);
+        if (rule.cssRules) scanRules(rule.cssRules);
+        if (rule.styleSheet) scanSheet(rule.styleSheet);
+      }
+    }
+    function scanSheet(sheet) {
+      if (visited.has(sheet)) return;
+      visited.add(sheet);
+      try { scanRules(sheet.cssRules); } catch { /* 跨域样式表不可读。 */ }
+    }
+    scanStyle(element.style);
+    scanStyle(document.documentElement.style);
+    for (const sheet of document.styleSheets) {
+      if (!canScan()) break;
+      budget -= 1;
+      scanSheet(sheet);
+    }
+    return [...tokens].map(([name, value]) => ({ name, value }));
+  }
+
+  function describe(element, selector = selectorOf(element), includeTokens = true) {
     if (!selector || !element.isConnected) return null;
     const { x, y, width: w, height: h } = element.getBoundingClientRect();
     const computed = getComputedStyle(element);
@@ -86,6 +130,7 @@
       selector, tag: element.localName, id: element.id, classes: [...element.classList],
       text,
       rect: { x, y, w, h },
+      ...(includeTokens && { tokens: collectTokens(element, computed) }),
       styles: Object.fromEntries(Object.entries(properties).map(([prop, css]) => [prop, {
         computed: computed.getPropertyValue(css), inline: element.style?.getPropertyValue(css) ?? '',
       }])),
@@ -156,7 +201,7 @@
         if (hovered === element) return;
         hovered = element;
         renderOverlay();
-        signal('inspect-hover', { element: hovered ? describe(hovered) : null });
+        signal('inspect-hover', { element: hovered ? describe(hovered, undefined, false) : null });
       });
     } else if (event.type === 'click' && event.button === 0) {
       signal('inspect-select', { element: select(targetAt(event.clientX, event.clientY)) });
@@ -196,23 +241,35 @@
     padding: ['top', 'right', 'bottom', 'left'].map(side => 'padding-' + side),
     margin: ['top', 'right', 'bottom', 'left'].map(side => 'margin-' + side),
     borderRadius: ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(corner => 'border-' + corner + '-radius'),
+    borderColor: ['top', 'right', 'bottom', 'left'].map(side => 'border-' + side + '-color'),
+    borderWidth: ['top', 'right', 'bottom', 'left'].map(side => 'border-' + side + '-width'),
     border: ['top', 'right', 'bottom', 'left'].flatMap(side =>
       ['width', 'style', 'color'].map(part => 'border-' + side + '-' + part))
       .concat(['source', 'slice', 'width', 'outset', 'repeat'].map(part => 'border-image-' + part)),
     gap: ['row-gap', 'column-gap'],
   };
 
-  function restore(style, css, original) {
-    if (original.parts) {
-      for (const [name] of original.parts) style.removeProperty(name);
-      for (const [name, value, priority] of original.parts) {
-        if (value) style.setProperty(name, value, priority);
-      }
-    } else if (original.hadInline) {
-      style.setProperty(css, original.prevValue, original.prevPriority);
-    } else {
-      style.removeProperty(css);
-    }
+  const styleFamily = prop => ['border', 'borderWidth', 'borderColor'].includes(prop) ? 'border' : prop;
+  const relatedShorthands = {
+    border: ['border-color', 'border-width', 'border-style', 'border-top', 'border-right',
+      'border-bottom', 'border-left', 'border-image'],
+  };
+
+  function snapshotInline(style, family) {
+    const css = properties[family];
+    const shorthands = [css, ...(relatedShorthands[family] ?? [])];
+    const parts = shorthandParts[family];
+    const names = parts ? [...shorthands, ...parts] : [css];
+    // 含变量的简写会将长写留在 CSSOM 的待替换状态，需要保留原始简写。
+    const declarations = (parts ? [...shorthands.filter(name => /\bvar\s*\(/i.test(style.getPropertyValue(name))), ...parts] : names)
+      .map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])
+      .filter(([, value]) => value);
+    return { names, declarations };
+  }
+
+  function restore(style, { names, declarations }) {
+    for (const name of names) style.removeProperty(name);
+    for (const [name, value, priority] of declarations) style.setProperty(name, value, priority);
   }
 
   function applyStyles({ selector, patch = {}, reset = false }) {
@@ -220,41 +277,54 @@
     if (!element?.style) return null;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('样式草稿格式无效');
     const entries = Object.entries(patch);
+    const style = element.style;
+    const computed = getComputedStyle(element);
+    function validValue(css, value) {
+      if (typeof value !== 'string' || unsafeValue.test(value) || !CSS.supports(css, value)) return false;
+      if (!/\bvar\s*\(/i.test(value)) return true;
+      const name = tokenReference.exec(value.trim())?.[1];
+      if (!name) return false;
+      const resolved = computed.getPropertyValue(name).trim();
+      return resolved !== '' && !unsafeValue.test(resolved) && !/\bvar\s*\(/i.test(resolved) && CSS.supports(css, resolved);
+    }
     for (const [prop, value] of entries) {
       if (!Object.hasOwn(properties, prop) || (value !== null && value !== '' &&
-          (typeof value !== 'string' || /[;\\\x00-\x1f\x7f]|\/\*|url\s*\(|expression\s*\(|javascript\s*:/i.test(value) ||
-          !CSS.supports(properties[prop], value)))) throw new Error('样式值或属性无效：' + prop);
+          !validValue(properties[prop], value))) throw new Error('样式值或属性无效：' + prop);
     }
-    const style = element.style;
-    const tracked = originals.get(element) ?? new Map();
-    const computed = getComputedStyle(element);
-    // 同一批次所有属性的基线都在写入前读取。
-    for (const [prop, value] of entries) {
-      if (reset || !value || tracked.has(prop)) continue;
-      const css = properties[prop];
-      const prevValue = style.getPropertyValue(css);
-      tracked.set(prop, {
-        hadInline: prevValue !== '',
-        prevValue,
-        prevPriority: style.getPropertyPriority(css),
-        baselineComputed: computed.getPropertyValue(css),
-        parts: shorthandParts[prop]?.map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]),
-      });
+    const { tracked, inline } = originals.get(element) ?? { tracked: new Map(), inline: new Map() };
+    const updates = reset ? [...tracked.keys()].map(prop => [prop, null]) : entries;
+    const affected = new Set(updates.map(([prop]) => styleFamily(prop)));
+    for (const family of affected) {
+      if (inline.has(family)) restore(style, inline.get(family));
     }
-    for (const [prop, value] of (reset ? [...tracked.keys()].map(prop => [prop, null]) : entries)) {
-      const original = tracked.get(prop);
-      if (!original) continue;
-      const css = properties[prop];
-      if (value && value.trim() !== original.baselineComputed) {
-        style.setProperty(css, value, 'important');
-        original.value = value;
-        if (computed.getPropertyValue(css) !== original.baselineComputed) continue;
+    // 相互覆盖的简写与长写共享内联基线，撤销一项后重放同组仍生效的草稿。
+    for (const [prop, value] of updates) {
+      const family = styleFamily(prop);
+      if (!value) {
+        tracked.delete(prop);
+        continue;
       }
-      restore(style, css, original);
-      tracked.delete(prop);
+      if (!inline.has(family)) inline.set(family, snapshotInline(style, family));
+      const before = tracked.get(prop)?.before ?? computed.getPropertyValue(properties[prop]);
+      tracked.set(prop, { before, value });
+    }
+    for (const family of affected) {
+      const group = [...tracked].filter(([prop]) => styleFamily(prop) === family);
+      // 兼容旧版 border 草稿，颜色与宽度的显式修改优先。
+      group.sort(([a], [b]) => Number(b === 'border') - Number(a === 'border'));
+      for (const [prop, { before, value }] of group) {
+        const css = properties[prop];
+        style.setProperty(css, value, 'important');
+        const hasToken = tokenReference.test(value.trim());
+        if (!hasToken && group.length === 1 && computed.getPropertyValue(css) === before) {
+          restore(style, inline.get(family));
+          tracked.delete(prop);
+        }
+      }
+      if (!group.some(([prop]) => tracked.has(prop))) inline.delete(family);
     }
     if (tracked.size) {
-      originals.set(element, tracked);
+      originals.set(element, { tracked, inline });
       modified.add(element);
     } else {
       modified.delete(element);
@@ -262,14 +332,18 @@
     }
     renderOverlay();
     const snapshot = describe(element, selector);
-    return { element: snapshot, changes: [...tracked].map(([prop, original]) => ({
-      prop, before: original.baselineComputed, after: snapshot.styles[prop].computed, value: original.value,
-    })) };
+    return { element: snapshot, changes: [...tracked].map(([prop, { before, value }]) => {
+      const token = tokenReference.exec(value.trim());
+      return {
+        prop, before, after: snapshot.styles[prop].computed, value,
+        ...(token && { token: { reference: token[0], value: computed.getPropertyValue(token[1]).trim() } }),
+      };
+    }) };
   }
 
   function resetAllStyles() {
     for (const element of modified) {
-      for (const [prop, original] of originals.get(element)) restore(element.style, properties[prop], original);
+      for (const original of originals.get(element).inline.values()) restore(element.style, original);
       originals.delete(element);
     }
     modified.clear();
