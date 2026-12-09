@@ -8,13 +8,17 @@ export function within(base, target) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-export async function loadProject(projectDir, profileDir) {
+export async function loadProject(projectDir, profileDir, replacement) {
   const descDir = path.join(projectDir, 'canvas');
   const diagnostics = [];
+  const etags = { canvas: null, layout: null, annotations: null };
   const issue = (name, code, message) => diagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
   async function document(dir, name, optional = false) {
     try {
-      return (await read(path.join(dir, name + '.json'))).data;
+      if (replacement?.name === name) return replacement.data;
+      const result = await read(path.join(dir, name + '.json'));
+      if (Object.hasOwn(etags, name)) etags[name] = result.etag;
+      return result.data;
     } catch (error) {
       if (optional && error.code === 'ENOENT') return undefined;
       if (error instanceof StoreError) issue(name, error.code, error.message);
@@ -61,6 +65,6 @@ export async function loadProject(projectDir, profileDir) {
     annotations: annotations ?? null,
     view: applyOverrides(canvas, overrides),
     devices: profile?.devices ?? {},
-    diagnostics, scope,
+    diagnostics, scope, etags,
   };
 }

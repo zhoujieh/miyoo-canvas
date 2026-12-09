@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import os from 'node:os';
@@ -7,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { loadProject, within } from './project.mjs';
+import { editDocument, writable } from './edits.mjs';
 
-const port = 47631;
-const host = 'canvas.localhost:' + port;
+const defaultPort = 47631;
 const dist = fileURLToPath(new URL('../canvas/dist/', import.meta.url));
 const defaultProject = fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url));
 const types = {
@@ -25,6 +26,8 @@ const send = (response, status, body, headers = {}) => {
   response.writeHead(status, headers);
   response.end(body);
 };
+const json = (response, status, body, headers) => send(response, status, JSON.stringify(body),
+  { 'Content-Type': 'application/json; charset=utf-8', ...headers });
 
 function pidAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -36,7 +39,7 @@ function pidAlive(pid) {
   }
 }
 
-async function acquireLock() {
+async function acquireLock(port) {
   const runtime = path.join(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'runtime');
   const lock = path.join(runtime, 'server.lock');
   await mkdir(runtime, { recursive: true });
@@ -109,18 +112,62 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-async function start() {
-  const { values } = parseArgs({ options: { project: { type: 'string' }, profile: { type: 'string' } } });
-  const projectDir = values.project === undefined ? defaultProject : path.resolve(values.project);
-  const profileDir = values.profile === undefined ? undefined : path.resolve(values.profile);
+function projectEvents(descDir) {
+  const clients = new Set();
+  let snapshot;
+  let reading = false;
+  async function poll() {
+    if (!clients.size || reading) return;
+    reading = true;
+    try {
+      const etags = Object.fromEntries(await Promise.all(writable.map(async name => {
+        const file = path.join(descDir, name + '.json');
+        try {
+          if ((await lstat(file)).isFile()) {
+            return [name, createHash('sha256').update(await readFile(file)).digest('hex')];
+          }
+        } catch { /* 文件在外部保存时可能短暂不存在。 */ }
+        return [name, null];
+      })));
+      const next = JSON.stringify(etags);
+      if (next !== snapshot) {
+        snapshot = next;
+        for (const client of clients) {
+          if (!client.write('data: ' + snapshot + '\n\n')) client.destroy();
+        }
+      }
+    } finally {
+      reading = false;
+    }
+  }
+  const timer = setInterval(poll, 400).unref();
+  return {
+    connect(response) {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      response.write('data: ' + (snapshot ?? 'null') + '\n\n');
+      clients.add(response);
+      response.on('close', () => clients.delete(response));
+      void poll();
+    },
+    close() {
+      clearInterval(timer);
+      for (const client of clients) client.end();
+    },
+  };
+}
+
+export async function start({ project = defaultProject, profile, port = defaultPort } = {}) {
+  const projectDir = await realpath(project);
+  const profileDir = profile === undefined ? undefined : path.resolve(profile);
   const descDir = path.join(projectDir, 'canvas');
-  await readFile(path.join(dist, 'index.html'));
   let release;
+  let host;
+  const events = projectEvents(descDir);
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'no-store');
     if (request.headers.host !== host) return send(response, 421, 'Host 不匹配');
-    if (request.method !== 'GET') return send(response, 405, '只支持 GET', { Allow: 'GET' });
+    if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
     if (!release) return send(response, 503, '服务正在启动');
 
     let pathname;
@@ -130,10 +177,16 @@ async function start() {
       return send(response, 400, '请求路径无效');
     }
     try {
+      if (request.method === 'PATCH') {
+        const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
+        const { status, body } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host });
+        return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
+      }
       if (pathname === '/api/canvas') {
         const data = await loadProject(projectDir, profileDir);
-        return send(response, data.canvas ? 200 : 422, JSON.stringify(data), { 'Content-Type': 'application/json; charset=utf-8' });
+        return json(response, data.canvas ? 200 : 422, data);
       }
+      if (pathname === '/api/events') return events.connect(response);
       if (pathname.startsWith('/assets/')) return await serveAsset(response, descDir, pathname.slice(8).split('/'));
       if (pathname === '/' || /^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
         const file = path.join(dist, pathname === '/' ? 'index.html' : pathname.slice(4));
@@ -148,7 +201,7 @@ async function start() {
       if (response.headersSent) return response.destroy();
       if (error.code === 'ENOENT') return send(response, 404, '文件不存在');
       console.error(error.message);
-      return send(response, 500, '读取失败');
+      return send(response, 500, '文件操作失败');
     }
   });
 
@@ -157,16 +210,37 @@ async function start() {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolve);
     });
-    release = await acquireLock();
+    host = 'canvas.localhost:' + server.address().port;
+    release = port === defaultPort ? await acquireLock(port) : async () => {};
   } catch (error) {
+    events.close();
     if (server.listening) server.close();
     throw error;
   }
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close(() => void release()));
-  console.log('画板服务 http://' + host);
+  return {
+    server,
+    origin: 'http://' + host,
+    async close() {
+      events.close();
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await release();
+    },
+  };
 }
 
-start().catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+async function main() {
+  await readFile(path.join(dist, 'index.html'));
+  const { values } = parseArgs({ options: { project: { type: 'string' }, profile: { type: 'string' }, port: { type: 'string' } } });
+  const port = values.port === undefined ? defaultPort : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
+  const app = await start({ ...values, port });
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void app.close());
+  console.log('画板服务 ' + app.origin);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
