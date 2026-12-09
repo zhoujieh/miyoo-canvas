@@ -32,11 +32,15 @@ function bridge() {
   const inherited = style({ '--brand-primary': 'blue', '--empty': '', '--unresolved': 'var(--absent)', '--unsafe': 'url(/paint)' });
   const documentElement = {
     hasAttribute: () => false, setAttribute() {},
+    append() {},
     style: style({ '--brand-primary': 'blue' }), scrollWidth: 50, scrollHeight: 20,
   };
   const document = {
     documentElement, currentScript: { dataset: { miyooCanvasOrigin: origin } },
     querySelector: selector => selector === '#target' ? element : null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
     styleSheets: [
       { get cssRules() { throw new Error('跨域'); } },
       { cssRules: [{ cssRules: [{ style: inherited }] }] },
@@ -44,7 +48,8 @@ function bridge() {
   };
   const window = { parent, addEventListener: (name, fn) => listeners.set(name, fn) };
   runInNewContext(source, {
-    window, document, location: { href: origin, pathname: '/' }, history: {},
+    window, document, MutationObserver: class { observe() {} }, requestAnimationFrame() {}, location: { href: origin, pathname: '/' }, history: {},
+    devicePixelRatio: 1,
     CSS: { supports: (prop, value) => prop !== 'color' || /^(red|blue|var\()/.test(value) },
     getComputedStyle: () => ({
       getPropertyValue(name) {
@@ -87,7 +92,7 @@ test('危险或无效样式值使整个桥接补丁被拒绝', async () => {
   await bind();
   for (const [prop, value] of [
     ['fill', 'var(--unsafe)'], ['color', 'var(--missing)'], ['color', 'var(--brand-primary,red)'],
-    ['fill', 'image(red)'], ['fill', 'attr(data-color)'], ['fill', 'expression(foo)'],
+    ['fill', 'url(/paint)'], ['fill', 'image(red)'], ['fill', 'attr(data-color)'], ['fill', 'expression(foo)'],
     ['fill', 'javascript:foo'], ['fill', 'blue;display:none'], ['fill', 'blue/* */'],
     ['fill', 'red\u0000'], ['fill', 'u\\72l(/foo)'], ['color', '12px'],
   ]) {
