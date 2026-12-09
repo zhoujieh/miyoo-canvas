@@ -57,6 +57,39 @@ test('创建新文件使用规范格式，增删属性保留原有成员字节�
   assert.equal(modified.raw, '{\n  "schema": "miyoo/0",\n  "x-data": {\n    "one": true,\n    "two": 2\n  }\n}\n');
 });
 
+for (const [name, key] of [['annotations.json', 'items'], ['canvas.json', 'scenes']]) {
+  test(name + ' 对象数组按 ID 保留移动条目的字节', async t => {
+    const file = await fileIn(t, name);
+    const first = '{ "id": "first", "x-raw": [ 1e2 ] }';
+    const second = '{\r\n    "id" : "second",\r\n    "x-raw": { "literal" : "\\u0061" }\r\n  }';
+    const raw = '{"schema":"miyoo/0","' + key + '":[\r\n  ' + first + ',\r\n  ' + second + '\r\n]}\r\n';
+    await writeFile(file, raw);
+    const initial = await read(file);
+    const reordered = await patch(file, draft => { draft[key].reverse(); }, { expectedEtag: initial.etag });
+    assert.equal(reordered.raw, raw.replace(first, '\u0000').replace(second, first).replace('\u0000', second));
+    const deleted = await patch(file, draft => { draft[key].shift(); }, { expectedEtag: reordered.etag });
+    assert.equal(deleted.raw, raw.replace(first + ',\r\n  ' + second, first));
+    const inserted = await patch(file, draft => { draft[key].unshift({ id: 'inserted' }); }, { expectedEtag: deleted.etag });
+    assert.deepEqual(inserted.data[key].map(item => item.id), ['inserted', 'first']);
+    assert.ok(inserted.raw.endsWith(',\r\n  ' + first + '\r\n]}\r\n'));
+  });
+}
+
+test('对象数组存在重复 ID、无 ID 或非字符串 ID 时按下标匹配', async t => {
+  const file = await fileIn(t);
+  for (const [left, right] of [
+    ['"id":"same",', '"id":"same",'],
+    ['', ''],
+    ['"id":"valid",', '"id":42,'],
+  ]) {
+    const raw = '{"schema":"miyoo/0","x-items":[{' + left + '"value": 1},{' + right + '"value" : 2}]}';
+    await writeFile(file, raw);
+    const { etag } = await read(file);
+    const updated = await patch(file, draft => { draft['x-items'].reverse(); }, { expectedEtag: etag });
+    assert.equal(updated.raw, '{"schema":"miyoo/0","x-items":[{' + right + '"value": 2},{' + left + '"value" : 1}]}');
+  }
+});
+
 test('两个独立写进程持有同一基线时只有一个能更新', async t => {
   const file = await fileIn(t);
   const original = await write(file, { schema, title: '基线' }, { expectedEtag: null });

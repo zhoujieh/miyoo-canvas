@@ -67,6 +67,16 @@ export function parseJson(raw) {
   return { data, root, duplicates };
 }
 
+function positionsById(items) {
+  const positions = new Map();
+  for (const [index, item] of items.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        typeof item.id !== 'string' || positions.has(item.id)) return null;
+    positions.set(item.id, index);
+  }
+  return positions;
+}
+
 export function updateJson(raw, { data, root }, next, intended) {
   function render(node, before, after, input, depth) {
     // 原始 JSON 数字可超出 JS 数值范围，序列化会把无穷值变为 null、把 -0 变为 0。
@@ -79,6 +89,7 @@ export function updateJson(raw, { data, root }, next, intended) {
 
     const entries = node.entries;
     const addresses = new Map(entries.map((entry, index) => [String(entry.key), index]));
+    const identities = !node.object && positionsById(after) && positionsById(before);
     const keys = entries.filter(entry => Object.hasOwn(after, entry.key)).map(entry => String(entry.key));
     keys.push(...Object.keys(after).filter(key => !addresses.has(key)));
     if (keys.length === 0) {
@@ -90,9 +101,14 @@ export function updateJson(raw, { data, root }, next, intended) {
     let result = raw[node.start];
     let previous = -1;
     for (const [index, key] of keys.entries()) {
-      const position = addresses.get(key);
+      const position = identities ? identities.get(after[key].id) : addresses.get(key);
       const entry = entries[position];
-      if (index === 0) {
+      if (identities && entry) {
+        const prefix = position === 0 ? raw.slice(node.start + 1, entry.start)
+          : raw.slice(entries[position - 1].node.end, entry.start);
+        result += position === 0 ? (index ? ',' : '') + prefix
+          : index ? prefix : prefix.replace(',', '');
+      } else if (index === 0) {
         result += entries.length && position === 0 ? raw.slice(node.start + 1, entry.start) : childIndent;
       } else {
         result += position !== undefined && previous === position - 1 && previous >= 0
@@ -101,7 +117,7 @@ export function updateJson(raw, { data, root }, next, intended) {
       }
       if (entry) {
         result += raw.slice(entry.start, entry.node.start) +
-          render(entry.node, before[key], after[key], input?.[key], depth + 1);
+          render(entry.node, before[entry.key], after[key], input?.[key], depth + 1);
       } else {
         const value = JSON.stringify(after[key], null, 2).replaceAll('\n', childIndent);
         result += node.object ? JSON.stringify(key) + ': ' + value : value;
