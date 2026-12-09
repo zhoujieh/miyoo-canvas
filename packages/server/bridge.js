@@ -80,9 +80,11 @@
     if (!selector || !element.isConnected) return null;
     const { x, y, width: w, height: h } = element.getBoundingClientRect();
     const computed = getComputedStyle(element);
+    const text = element.getClientRects().length && computed.visibility === 'visible'
+      ? (element.innerText ?? element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) : '';
     return {
       selector, tag: element.localName, id: element.id, classes: [...element.classList],
-      text: (element.innerText ?? element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80),
+      text,
       rect: { x, y, w, h },
       styles: Object.fromEntries(Object.entries(properties).map(([prop, css]) => [prop, {
         computed: computed.getPropertyValue(css), inline: element.style?.getPropertyValue(css) ?? '',
@@ -201,9 +203,15 @@
   };
 
   function restore(style, css, original) {
-    style.removeProperty(css);
-    for (const [name, value, priority] of original.declarations) {
-      style.setProperty(name, value, priority);
+    if (original.parts) {
+      for (const [name] of original.parts) style.removeProperty(name);
+      for (const [name, value, priority] of original.parts) {
+        if (value) style.setProperty(name, value, priority);
+      }
+    } else if (original.hadInline) {
+      style.setProperty(css, original.prevValue, original.prevPriority);
+    } else {
+      style.removeProperty(css);
     }
   }
 
@@ -224,12 +232,13 @@
     for (const [prop, value] of entries) {
       if (reset || !value || tracked.has(prop)) continue;
       const css = properties[prop];
+      const prevValue = style.getPropertyValue(css);
       tracked.set(prop, {
+        hadInline: prevValue !== '',
+        prevValue,
+        prevPriority: style.getPropertyPriority(css),
         baselineComputed: computed.getPropertyValue(css),
-        declarations: (shorthandParts[prop] ?? [css]).flatMap(name => {
-          const previous = style.getPropertyValue(name);
-          return previous ? [[name, previous, style.getPropertyPriority(name)]] : [];
-        }),
+        parts: shorthandParts[prop]?.map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]),
       });
     }
     for (const [prop, value] of (reset ? [...tracked.keys()].map(prop => [prop, null]) : entries)) {
