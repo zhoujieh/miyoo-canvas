@@ -1,0 +1,14 @@
+{
+  "schema": "miyoo/0",
+  "scenes": [
+    {
+      "id": "sc-a",
+      "source": {
+        "kind": "url",
+        "service": "shop-web",
+        "path": "/checkout",
+        "url": "https://example.invalid/checkout"
+      }
+    }
+  ]
+}

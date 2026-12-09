@@ -3,20 +3,28 @@
   "$id": "urn:miyoo:schema:v0:canvas",
   "type": "object",
   "required": [
-    "schema",
-    "rev"
+    "schema"
   ],
   "properties": {
     "schema": {
       "const": "miyoo/0"
     },
-    "rev": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 9007199254740991
+    "$schema": {
+      "type": "string"
     },
     "title": {
       "type": "string"
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "$ref": "#/$defs/device"
+        },
+        "theme": {
+          "type": "string"
+        }
+      }
     },
     "groups": {
       "type": "array",
@@ -33,10 +41,19 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
-              "flow",
-              "state",
-              "free"
+            "type": "string"
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/id"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "const": ""
+              }
             ]
           }
         }
@@ -53,7 +70,7 @@
           "id": {
             "$ref": "#/$defs/id"
           },
-          "group": {
+          "parent": {
             "$ref": "#/$defs/id"
           },
           "title": {
@@ -74,119 +91,29 @@
           "id": {
             "$ref": "#/$defs/id"
           },
-          "page": {
-            "$ref": "#/$defs/id"
-          },
-          "group": {
+          "parent": {
             "$ref": "#/$defs/id"
           },
           "title": {
             "type": "string"
           },
           "source": {
-            "oneOf": [
-              {
-                "type": "object",
-                "required": [
-                  "kind",
-                  "url"
-                ],
-                "properties": {
-                  "kind": {
-                    "const": "url"
-                  },
-                  "url": {
-                    "type": "string",
-                    "format": "miyoo-http-url"
-                  },
-                  "service": {
-                    "$ref": "#/$defs/id"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "kind",
-                  "src"
-                ],
-                "properties": {
-                  "kind": {
-                    "const": "image"
-                  },
-                  "src": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "const": "placeholder"
-                  },
-                  "reason": {
-                    "type": "string"
-                  }
-                }
-              }
-            ]
+            "$ref": "#/$defs/source"
           },
           "device": {
-            "oneOf": [
-              {
-                "type": "string",
-                "minLength": 1
-              },
-              {
-                "type": "object",
-                "required": [
-                  "w",
-                  "h"
-                ],
-                "properties": {
-                  "w": {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  },
-                  "h": {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  }
-                }
-              }
-            ]
+            "$ref": "#/$defs/device"
           },
-          "params": {
-            "type": "object",
-            "properties": {
-              "query": {
-                "type": "object"
-              },
-              "hash": {
-                "type": "string"
-              },
-              "headers": {
-                "type": "object",
-                "additionalProperties": {
-                  "type": "string"
-                }
-              }
-            }
+          "theme": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
           },
           "data": {
             "type": "object",
             "properties": {
               "mode": {
-                "enum": [
-                  "real",
-                  "mock",
-                  "none"
-                ]
+                "type": "string"
               },
               "note": {
                 "type": "string"
@@ -194,19 +121,13 @@
             }
           },
           "status": {
-            "enum": [
-              "draft",
-              "ready",
-              "todo",
-              "deprecated"
-            ]
+            "type": "string"
           },
           "context": {
             "type": "object",
             "properties": {
               "host": {
-                "type": "string",
-                "minLength": 1
+                "type": "string"
               },
               "safeArea": {
                 "type": "object",
@@ -240,19 +161,15 @@
           "embed": {
             "type": "object",
             "properties": {
-              "mode": {
-                "enum": [
-                  "proxy",
-                  "direct",
-                  "sandboxed"
-                ]
-              },
               "bridge": {
+                "type": "boolean"
+              },
+              "inspect": {
                 "type": "boolean"
               }
             }
           },
-          "ready": {
+          "readyWhen": {
             "type": "object",
             "properties": {
               "selector": {
@@ -267,6 +184,13 @@
               }
             }
           },
+          "poster": {
+            "type": "string",
+            "minLength": 1
+          },
+          "variantOf": {
+            "$ref": "#/$defs/id"
+          },
           "code": {
             "type": "array",
             "items": {
@@ -279,21 +203,10 @@
                 "line": {
                   "type": "integer",
                   "minimum": 1
-                }
-              }
-            }
-          },
-          "fingerprint": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "path": {
-                  "type": "string",
-                  "minLength": 1
                 },
                 "hash": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }
@@ -310,7 +223,6 @@
         "type": "object",
         "required": [
           "id",
-          "kind",
           "from",
           "to"
         ],
@@ -319,12 +231,7 @@
             "$ref": "#/$defs/id"
           },
           "kind": {
-            "enum": [
-              "navigate",
-              "state",
-              "data",
-              "event"
-            ]
+            "type": "string"
           },
           "from": {
             "$ref": "#/$defs/id"
@@ -376,6 +283,128 @@
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+    },
+    "device": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "w",
+            "h"
+          ],
+          "properties": {
+            "w": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "h": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          }
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "url"
+            },
+            "service": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 30,
+              "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "not": {
+                "pattern": "^(?:canvas|www|api|miyoo)$"
+              }
+            },
+            "path": {
+              "type": "string",
+              "format": "miyoo-service-path"
+            },
+            "url": {
+              "type": "string",
+              "format": "miyoo-http-url"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "service",
+                "path"
+              ]
+            },
+            {
+              "required": [
+                "url"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "src"
+          ],
+          "properties": {
+            "kind": {
+              "const": "image"
+            },
+            "src": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "placeholder"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "not": {
+                "anyOf": [
+                  {
+                    "const": "url"
+                  },
+                  {
+                    "const": "image"
+                  },
+                  {
+                    "const": "placeholder"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

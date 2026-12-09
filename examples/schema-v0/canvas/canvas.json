@@ -1,6 +1,5 @@
 {
   "schema": "miyoo/0",
-  "rev": 1,
   "title": "下单流程",
   "groups": [
     {
@@ -17,46 +16,48 @@
   "pages": [
     {
       "id": "cart-page",
-      "group": "checkout-flow",
-      "title": "购物车"
+      "title": "购物车",
+      "parent": "checkout-flow"
     },
     {
       "id": "confirm-page",
-      "group": "checkout-flow",
-      "title": "确认与支付"
+      "title": "确认与支付",
+      "parent": "checkout-flow"
     }
   ],
   "scenes": [
     {
       "id": "cart-ready",
-      "page": "cart-page",
       "title": "购物车有商品",
       "source": {
         "kind": "url",
-        "url": "http://127.0.0.1:5173/cart",
-        "service": "shop-web"
+        "service": "shop-web",
+        "path": "/cart"
       },
       "device": "phone",
-      "status": "ready"
+      "status": "ready",
+      "parent": "cart-page"
     },
     {
       "id": "cart-empty",
-      "page": "cart-page",
       "title": "购物车清空",
       "source": {
         "kind": "url",
-        "url": "http://127.0.0.1:5173/cart?state=empty"
+        "service": "shop-web",
+        "path": "/cart?state=empty"
       },
       "device": "phone",
-      "status": "ready"
+      "status": "ready",
+      "parent": "cart-page",
+      "variantOf": "cart-ready"
     },
     {
       "id": "review-order",
-      "page": "confirm-page",
       "title": "确认订单",
       "source": {
         "kind": "url",
-        "url": "http://127.0.0.1:5173/checkout"
+        "service": "shop-web",
+        "path": "/checkout"
       },
       "device": "phone-small",
       "status": "ready",
@@ -66,67 +67,81 @@
           "top": 24,
           "bottom": 16
         }
-      }
+      },
+      "parent": "confirm-page",
+      "theme": "dark",
+      "readyWhen": {
+        "selector": "[data-ready='order']"
+      },
+      "code": [
+        {
+          "path": "src/checkout.mjs",
+          "line": 2,
+          "hash": "sha1:521e73b1221aa6504dffd1da46c0368dfaff7ee5"
+        }
+      ]
     },
     {
       "id": "choose-payment",
-      "page": "confirm-page",
       "title": "选择支付方式",
       "source": {
         "kind": "url",
-        "url": "http://127.0.0.1:5174/pay",
-        "service": "payment-web"
+        "service": "payment-web",
+        "path": "/pay#/methods"
       },
       "status": "draft",
       "embed": {
-        "mode": "sandboxed",
-        "bridge": false
-      }
+        "bridge": false,
+        "inspect": false
+      },
+      "parent": "confirm-page"
     },
     {
       "id": "order-placed",
-      "page": "confirm-page",
       "title": "订单提交成功",
       "source": {
         "kind": "url",
-        "url": "http://127.0.0.1:5173/orders/complete"
+        "service": "shop-web",
+        "path": "/orders/complete"
       },
       "device": {
         "w": 400,
         "h": 860
       },
-      "status": "ready"
+      "status": "ready",
+      "parent": "confirm-page",
+      "poster": "http://127.0.0.1:5173/preview/order-success.png"
     },
     {
       "id": "payment-timeout",
-      "group": "checkout-states",
       "title": "支付超时提示",
       "source": {
         "kind": "image",
         "src": "assets/payment-timeout.svg"
       },
       "device": "phone-small",
-      "status": "draft"
+      "status": "draft",
+      "parent": "checkout-states"
     },
     {
       "id": "stock-change",
-      "group": "checkout-states",
       "title": "库存变化",
       "source": {
         "kind": "placeholder",
         "reason": "待接入库存失效状态"
       },
-      "status": "todo"
+      "status": "todo",
+      "parent": "checkout-states"
     },
     {
       "id": "payment-legacy",
-      "group": "checkout-states",
       "title": "旧版支付确认",
       "source": {
-        "kind": "placeholder",
-        "reason": "供回归时核对"
+        "kind": "url",
+        "url": "https://example.invalid/checkout/archive"
       },
-      "status": "deprecated"
+      "status": "deprecated",
+      "parent": "checkout-states"
     }
   ],
   "links": [
@@ -167,5 +182,9 @@
       "to": "order-placed",
       "label": "支付成功回调"
     }
-  ]
+  ],
+  "defaults": {
+    "device": "phone",
+    "theme": "light"
+  }
 }

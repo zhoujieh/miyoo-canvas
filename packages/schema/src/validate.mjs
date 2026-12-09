@@ -1,20 +1,39 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
+import { parseJson, pointerPart } from './json.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
-const files = ['profile', 'canvas', 'layout', 'annotations'];
+const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides'];
 const devices = new Set(['phone', 'phone-small', 'tablet', 'desktop', 'desktop-wide']);
-const unsafeUrlCharacters = /[\s\p{Cc}]/u;
+const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
+const overrideKeys = ['source', 'status', 'theme'];
+const unsafeUrlCharacters = /[\s\p{Cc}\\]/u;
 
-function httpUrl(value) {
-  if (!/^https?:\/\//i.test(value) || unsafeUrlCharacters.test(value) || value.includes('\\')) return null;
-  return URL.parse(value);
+const enums = {
+  'group.kind': [['flow', 'state', 'free'], 'free'],
+  'source.kind': [['url', 'image', 'placeholder'], 'placeholder'],
+  'scene.status': [['draft', 'ready', 'todo', 'deprecated'], 'draft'],
+  theme: [['light', 'dark'], 'light'],
+  'data.mode': [['real', 'mock'], 'real'],
+  'context.host': [['browser', 'app-android', 'app-ios'], 'browser'],
+  'link.kind': [['navigate', 'state', 'data', 'event'], 'navigate'],
+  'annotation.status': [['open', 'resolved', 'orphaned'], 'open'],
+  'writes.mode': [['block', 'allow'], 'block'],
+  'writes.match': [['exact', 'prefix'], 'exact'],
+  themeVia: [['query', 'bridge', 'color-scheme'], undefined],
+};
+
+export function effectiveEnum(field, value) {
+  if (!Object.hasOwn(enums, field)) throw new TypeError('未知的枚举字段');
+  const [known, fallback] = enums[field];
+  return known.includes(value) ? value : fallback;
 }
 
-function serviceOrigin(value) {
-  const url = httpUrl(value);
-  return url && /^https?:\/\/[^/?#@]+\/?$/i.test(value) ? url.origin : null;
+function httpUrl(value) {
+  if (!/^https?:\/\//i.test(value) || unsafeUrlCharacters.test(value)) return null;
+  const url = URL.parse(value);
+  return url && !url.username && !url.password ? url : null;
 }
 
 function dateTime(value) {
@@ -25,160 +44,361 @@ function dateTime(value) {
 
 const ajv = new Ajv2020({ allErrors: true, ownProperties: true });
 ajv.addFormat('miyoo-http-url', value => httpUrl(value) !== null);
-ajv.addFormat('miyoo-origin', value => serviceOrigin(value) !== null);
 ajv.addFormat('miyoo-date-time', dateTime);
-const validators = Object.fromEntries(files.map(file => [
-  file,
-  ajv.compile(JSON.parse(readFileSync(new URL(`../schema/${file}.schema.json`, import.meta.url), 'utf8'))),
-]));
+ajv.addFormat('miyoo-service-path', value => value.startsWith('/') &&
+  !value.startsWith('//') && !unsafeUrlCharacters.test(value));
+
+const schemas = Object.fromEntries(names.map(name => {
+  const schema = JSON.parse(readFileSync(new URL('../schema/' + name + '.schema.json', import.meta.url), 'utf8'));
+  ajv.addSchema(schema);
+  return [name, schema];
+}));
+const validators = Object.fromEntries(names.map(name => [name, ajv.getSchema(schemas[name].$id)]));
 
 export function hasUnsupportedMajor(data) {
-  return typeof data?.schema === 'string' &&
-    /^miyoo\/\d+$/.test(data.schema) &&
-    data.schema !== SCHEMA_VERSION;
+  return typeof data?.schema === 'string' && /^miyoo\/\d+$/.test(data.schema) && data.schema !== SCHEMA_VERSION;
 }
 
-function pointerPart(key) {
-  return key.replaceAll('~', '~0').replaceAll('/', '~1');
+function issue(level, path, code, message) {
+  return { level, path, code, message };
 }
 
-export function validateDocument(file, data) {
-  if (!Object.hasOwn(validators, file)) throw new TypeError('未知的描述文件类型');
-  const root = `/${file}.json`;
-  if (hasUnsupportedMajor(data)) {
-    return [{ level: 'error', path: `${root}/schema`, code: 'SCHEMA_MAJOR_UNSUPPORTED', message: '此 schema 主版本需要升级工具' }];
+function checkStructure(name, input, at) {
+  let data = input;
+  if (typeof input === 'string') {
+    let parsed;
+    try {
+      parsed = parseJson(input);
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+      return { issues: [issue('error', at, 'STRUCTURE_INVALID', '文件不是有效的 JSON')] };
+    }
+    if (parsed.duplicates.length) {
+      return { issues: parsed.duplicates.map(key => issue('error', at + key, 'DUPLICATE_KEY', 'JSON 属性重复')) };
+    }
+    data = parsed.data;
   }
-  const check = validators[file];
-  if (check(data)) return [];
-  return check.errors.map(error => ({
-    level: 'error',
-    path: root + error.instancePath +
-      (error.keyword === 'required' ? `/${pointerPart(error.params.missingProperty)}` : ''),
-    code: 'STRUCTURE_INVALID',
-    message: `字段不符合 schema 约束（${error.keyword}）`,
-  }));
+  if (hasUnsupportedMajor(data)) {
+    return { issues: [issue('error', at + '/schema', 'SCHEMA_MAJOR_UNSUPPORTED', '此 schema 主版本需要升级工具')] };
+  }
+  const check = validators[name];
+  if (check(data)) return { issues: [], data };
+  return {
+    issues: check.errors.map(error => issue('error', at + error.instancePath +
+      (error.keyword === 'required' ? '/' + pointerPart(error.params.missingProperty) : ''),
+    'STRUCTURE_INVALID', '字段不符合 schema 约束（' + error.keyword + '）')),
+  };
 }
 
-function hasParentSegment(value) {
-  return value.split(/[\\/]/).includes('..');
+export function validateDocument(name, input) {
+  if (!Object.hasOwn(validators, name)) throw new TypeError('未知的描述文件类型');
+  return checkStructure(name, input, '/' + name + '.json').issues;
+}
+
+function checkFields(value, schema, root, at, report) {
+  if (schema.$ref) {
+    const [id, fragment] = schema.$ref.split('#');
+    const target = id ? schemas[id.split(':').at(-1)] : root;
+    checkFields(value, target.$defs[fragment.split('/').at(-1)], target, at, report);
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (schema.items) value.forEach((item, index) => checkFields(item, schema.items, root, at + '/' + index, report));
+    return;
+  }
+  if (value === null || typeof value !== 'object') return;
+
+  let properties = schema.properties ?? {};
+  if (schema.oneOf) {
+    const selected = Object.hasOwn(properties, 'kind')
+      ? schema.oneOf.find(branch => branch.properties?.kind?.const === value.kind)
+      : schema.oneOf.find(branch => branch.type === 'object');
+    properties = { ...properties, ...selected?.properties };
+  }
+  for (const [key, child] of Object.entries(value)) {
+    const childPath = at + '/' + pointerPart(key);
+    if (Object.hasOwn(properties, key)) {
+      checkFields(child, properties[key], root, childPath, report);
+    } else if (typeof schema.additionalProperties === 'object') {
+      checkFields(child, schema.additionalProperties, root, childPath, report);
+    } else if (!key.startsWith('x-')) {
+      report('info', childPath, 'UNKNOWN_FIELD', '未知字段将保留，扩展字段请使用 x- 前缀');
+    }
+  }
 }
 
 function absoluteOnAnyPlatform(value) {
-  return path.posix.isAbsolute(value) || path.win32.isAbsolute(value);
+  return path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[a-z]:/i.test(value);
 }
 
-function staysBelow(base, value) {
-  if (absoluteOnAnyPlatform(value) || /^[a-z]:/i.test(value) || /\p{Cc}/u.test(value)) return false;
-  const relative = path.relative(base, path.resolve(base, value.replaceAll('\\', '/')));
-  return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+function within(base, target) {
+  const relative = path.relative(base, target);
+  return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-export function validateProject(project, { projectDir = '.', policy = {} } = {}) {
+function pathSegments(value) {
+  return value.replaceAll('\\', '/');
+}
+
+function sourceIsRelativeUrl(source) {
+  return source?.kind === 'url' && source.url === undefined;
+}
+
+export function applyOverrides(canvas, overrides) {
+  if (!canvas.scenes || !overrides?.scenes) return canvas;
+  return {
+    ...canvas,
+    scenes: canvas.scenes.map(scene => {
+      if (!Object.hasOwn(overrides.scenes, scene.id)) return scene;
+      const change = overrides.scenes[scene.id];
+      return {
+        ...scene,
+        ...Object.fromEntries(overrideKeys.filter(key => Object.hasOwn(change, key)).map(key => [key, change[key]])),
+      };
+    }),
+  };
+}
+
+export async function validate(project, {
+  origin = 'repo', allowNonLoopback = false, profileDir = '.', descDir = '.', realpath,
+} = {}) {
+  if (origin !== 'local' && origin !== 'repo') throw new TypeError('origin 必须是 local 或 repo');
   const issues = [];
-  const valid = {};
-  for (const file of files) {
-    const data = project[file];
-    if (data === undefined && (file === 'layout' || file === 'annotations')) continue;
-    const errors = validateDocument(file, data);
-    issues.push(...errors);
-    if (errors.length === 0) valid[file] = data;
-  }
-
-  const { profile, canvas, layout, annotations } = valid;
-  const report = (level, path, code, message) => issues.push({ level, path, code, message });
+  const report = (level, at, code, message) => issues.push(issue(level, at, code, message));
   const error = (...details) => report('error', ...details);
   const warning = (...details) => report('warning', ...details);
+  const tasks = [];
+  const valid = {};
+
+  for (const name of names) {
+    if (project[name] === undefined && name !== 'canvas') continue;
+    const at = '/' + name + '.json';
+    if (origin === 'repo' && (name === 'profile' || name === 'overrides')) {
+      error(at, 'PROFILE_IN_REPO', '本机配置不得从描述目录加载');
+      continue;
+    }
+    const result = checkStructure(name, project[name], at);
+    issues.push(...result.issues);
+    if (!result.issues.length) {
+      valid[name] = result.data;
+      // 覆盖项有单独的键白名单，避免同一误写同时产生 info 与 error。
+      const document = name === 'overrides' ? { ...result.data, scenes: undefined } : result.data;
+      checkFields(document, schemas[name], schemas[name], at, report);
+    }
+  }
+
+  const { profile, canvas, layout, annotations, overrides } = valid;
+  const trustedProfileSupplied = origin === 'local' && project.profile !== undefined;
   const services = new Map();
+  const origins = new Set();
+
+  function enumValue(field, value, at) {
+    if (value === undefined) return;
+    const effective = effectiveEnum(field, value);
+    if (effective !== value) {
+      warning(at, 'ENUM_UNKNOWN', '未知枚举值，回退为' + (effective ?? '不启用'));
+    }
+  }
+
+  function registerOrigin(value, at) {
+    const url = httpUrl(value);
+    if (!url || url.origin !== value) {
+      error(at, 'ORIGIN_NOT_PURE', '服务地址必须是规范的 HTTP(S) 来源');
+    } else {
+      if (allowNonLoopback !== true && !loopback.has(url.hostname)) {
+        error(at, 'ORIGIN_NOT_LOOPBACK', '非回环服务来源需要本机显式允许');
+      }
+      origins.add(url.origin);
+    }
+  }
 
   if (profile) {
-    if (profile.codeRoot && !absoluteOnAnyPlatform(profile.codeRoot) && hasParentSegment(profile.codeRoot)) {
+    if (profile.codeRoot && !absoluteOnAnyPlatform(profile.codeRoot) && pathSegments(profile.codeRoot).split('/').includes('..')) {
       warning('/profile.json/codeRoot', 'CODEROOT_RELATIVE_ESCAPE', '相对代码根目录含上级路径，请确认来源可信');
     }
     for (const [index, service] of (profile.services ?? []).entries()) {
-      if (services.has(service.id)) {
-        error(`/profile.json/services/${index}/id`, 'ID_DUPLICATE', '服务 ID 重复');
+      const at = '/profile.json/services/' + index;
+      if (services.has(service.id)) error(at + '/id', 'ID_DUPLICATE', '服务 ID 重复');
+      services.set(service.id, service);
+      registerOrigin(service.origin, at + '/origin');
+      (service.aliases ?? []).forEach((alias, number) => registerOrigin(alias, at + '/aliases/' + number));
+      if (service.proxy === false) {
+        warning(at + '/proxy', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连可能无法携带 SameSite=Lax Cookie');
       }
-      services.set(service.id, serviceOrigin(service.origin));
+      enumValue('themeVia', service.themeVia, at + '/themeVia');
+      enumValue('writes.mode', service.writes?.mode, at + '/writes/mode');
+      (service.writes?.allow ?? []).forEach((rule, number) => enumValue('writes.match', rule.match, at + '/writes/allow/' + number + '/match'));
     }
   }
+  if (canvas && !trustedProfileSupplied && project.profile === undefined) {
+    report('info', '/profile.json', 'LOCAL_PROFILE_MISSING', '未指定可信本机配置，跳过服务登记检查');
+  }
 
-  // 布局和标注引用依赖一份结构有效的内容文件。
-  if (!canvas) return issues;
   const ids = new Map();
-  for (const type of ['groups', 'pages', 'scenes', 'links']) {
-    for (const [index, { id }] of (canvas[type] ?? []).entries()) {
-      if (ids.has(id)) {
-        error(`/canvas.json/${type}/${index}/id`, 'ID_DUPLICATE', '内容 ID 重复');
+  if (canvas) {
+    for (const type of ['groups', 'pages', 'scenes', 'links']) {
+      (canvas[type] ?? []).forEach(({ id }, index) => {
+        if (ids.has(id)) error('/canvas.json/' + type + '/' + index + '/id', 'ID_DUPLICATE', '内容 ID 重复');
+        else ids.set(id, type);
+      });
+    }
+  }
+
+  function contentRef(id, at, types, wrongTypeCode = 'REF_DANGLING') {
+    if (id === undefined) return;
+    if (!ids.has(id)) error(at, 'REF_DANGLING', '引用的 ID 不存在');
+    else if (!types.includes(ids.get(id))) error(at, wrongTypeCode, '引用目标的类型不符');
+  }
+
+  function devicePreset(value, at) {
+    if (typeof value === 'string' && !devices.has(value) && !Object.hasOwn(profile?.devices ?? {}, value) && profile) {
+      warning(at, 'DEVICE_PRESET_UNKNOWN', '设备预设未登记，回退为默认设备');
+    }
+  }
+
+  function asset(value, at, base, permitsUrl, resolveFile = true) {
+    if (value === undefined) return;
+    if (permitsUrl && /^https?:/i.test(value)) {
+      if (!httpUrl(value)) error(at, 'STRUCTURE_INVALID', '图片 URL 格式无效');
+      return;
+    }
+    const normalized = pathSegments(value);
+    const target = path.resolve(base, normalized);
+    if (absoluteOnAnyPlatform(value) || /\p{Cc}/u.test(value) || !within(base, target)) {
+      error(at, 'PATH_ESCAPES_BASE', '路径必须指向基目录内的文件');
+      return;
+    }
+    if (permitsUrl && /^[a-z][a-z0-9+.-]*:/i.test(value)) {
+      error(at, 'STRUCTURE_INVALID', '图片 URL 只支持 HTTP(S)');
+      return;
+    }
+    if (realpath && resolveFile) tasks.push({ base, target, at });
+  }
+
+  const imageBase = path.resolve(descDir);
+  const codeBase = path.resolve(profileDir, profile?.codeRoot ?? '.');
+
+  function checkSource(source, at) {
+    if (!source) return;
+    enumValue('source.kind', source.kind, at + '/kind');
+    if (source.kind === 'image') asset(source.src, at + '/src', imageBase, true);
+    if (source.kind !== 'url') return;
+    if (source.url !== undefined) {
+      if (source.service !== undefined || source.path !== undefined) {
+        error(at, 'SOURCE_BOTH_FORMS', '服务路径与绝对 URL 只能填一种');
+      } else if (origins.has(httpUrl(source.url).origin)) {
+        warning(at + '/url', 'SOURCE_URL_MATCHES_SERVICE', '来源已登记，请改用 service 和 path');
       } else {
-        ids.set(id, type);
+        warning(at + '/url', 'SOURCE_DIRECT_URL', '绝对 URL 使用无桥直连');
       }
+    } else if (profile && !services.has(source.service)) {
+      warning(at + '/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
     }
   }
 
-  function checkRef(id, at, type, level = 'error') {
-    if (id === undefined || (ids.has(id) && (type === undefined || ids.get(id) === type))) return;
-    report(level, at, 'REF_DANGLING', '引用找不到对应类型的节点');
-  }
-
-  for (const [index, page] of (canvas.pages ?? []).entries()) {
-    checkRef(page.group, `/canvas.json/pages/${index}/group`, 'groups');
-  }
-
-  const canvasDir = path.resolve(projectDir, profile?.canvasDir ?? '.');
-  const codeRoot = path.resolve(projectDir, profile?.codeRoot ?? '.');
-  const origins = new Set(services.values());
-  for (const [index, scene] of (canvas.scenes ?? []).entries()) {
-    const at = `/canvas.json/scenes/${index}`;
-    checkRef(scene.page, `${at}/page`, 'pages');
-    checkRef(scene.group, `${at}/group`, 'groups');
-    const { source, device } = scene;
-    if (profile && typeof device === 'string' && !devices.has(device) && !Object.hasOwn(profile.devices ?? {}, device)) {
-      error(`${at}/device`, 'DEVICE_UNREGISTERED', '设备预设未登记');
-    }
-    if (profile && source.kind === 'url') {
-      if (source.service !== undefined && !services.has(source.service)) {
-        error(`${at}/source/service`, 'REF_DANGLING', '引用的服务未登记');
-      }
-      if (!origins.has(httpUrl(source.url).origin)) {
-        report(policy.unregisteredService === 'error' ? 'error' : 'warning',
-          `${at}/source/url`, 'SERVICE_UNREGISTERED', '场景 URL 的来源未登记');
-      }
-    }
-    if (source.kind === 'image') {
-      if (/^https?:/i.test(source.src)) {
-        if (!httpUrl(source.src)) error(`${at}/source/src`, 'STRUCTURE_INVALID', '图片 URL 格式无效');
-      } else if (!staysBelow(canvasDir, source.src)) {
-        error(`${at}/source/src`, 'PATH_OUTSIDE_BASE', '图片路径必须位于描述文件目录下');
-      }
-    }
-    for (const [codeIndex, location] of (scene.code ?? []).entries()) {
-      if (location.path !== undefined && !staysBelow(codeRoot, location.path)) {
-        error(`${at}/code/${codeIndex}/path`, 'PATH_OUTSIDE_BASE', '代码路径必须位于代码根目录下');
-      }
+  function mockBridge(scene, at) {
+    if (scene.data?.mode !== 'mock') return;
+    const source = scene.source;
+    const service = sourceIsRelativeUrl(source) ? services.get(source.service) : undefined;
+    if (scene.embed?.bridge === false || !sourceIsRelativeUrl(source) || (profile && (!service || service.proxy === false))) {
+      warning(at + '/data/mode', 'MOCK_WITHOUT_BRIDGE', '模拟状态需要桥，当前回退为真实渲染');
     }
   }
 
-  for (const [index, link] of (canvas.links ?? []).entries()) {
-    for (const end of ['from', 'to']) {
-      const at = `/canvas.json/links/${index}/${end}`;
-      if (ids.has(link[end]) && ids.get(link[end]) !== 'scenes') {
-        error(at, 'LINK_ENDPOINT_NOT_SCENE', '连线端点必须是场景');
-      } else {
-        checkRef(link[end], at, 'scenes');
+  if (canvas) {
+    devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
+    enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
+    for (const [index, group] of (canvas.groups ?? []).entries()) {
+      const at = '/canvas.json/groups/' + index;
+      enumValue('group.kind', group.kind, at + '/kind');
+      if (group.parent) error(at + '/parent', 'PARENT_INVALID', 'v0 分组不能有父节点');
+    }
+    for (const [index, page] of (canvas.pages ?? []).entries()) {
+      contentRef(page.parent, '/canvas.json/pages/' + index + '/parent', ['groups'], 'PARENT_INVALID');
+    }
+    for (const [index, scene] of (canvas.scenes ?? []).entries()) {
+      const at = '/canvas.json/scenes/' + index;
+      contentRef(scene.parent, at + '/parent', ['pages', 'groups'], 'PARENT_INVALID');
+      contentRef(scene.variantOf, at + '/variantOf', ['scenes']);
+      if (scene.variantOf === scene.id) error(at + '/variantOf', 'VARIANT_SELF_REFERENCE', '变体必须引用另一场景');
+      devicePreset(scene.device, at + '/device');
+      enumValue('scene.status', scene.status, at + '/status');
+      enumValue('theme', scene.theme, at + '/theme');
+      enumValue('data.mode', scene.data?.mode, at + '/data/mode');
+      enumValue('context.host', scene.context?.host, at + '/context/host');
+      checkSource(scene.source, at + '/source');
+      mockBridge(scene, at);
+      asset(scene.poster, at + '/poster', imageBase, true);
+      (scene.code ?? []).forEach((location, number) => {
+        asset(location.path, at + '/code/' + number + '/path', codeBase, false, Boolean(profile));
+      });
+    }
+    for (const [index, link] of (canvas.links ?? []).entries()) {
+      const at = '/canvas.json/links/' + index;
+      enumValue('link.kind', link.kind, at + '/kind');
+      for (const end of ['from', 'to']) contentRef(link[end], at + '/' + end, ['scenes'], 'LINK_ENDPOINT_NOT_SCENE');
+    }
+
+    function layoutRef(id, at) {
+      if (id !== undefined && (!ids.has(id) || ids.get(id) === 'links')) {
+        warning(at, 'LAYOUT_KEY_DANGLING', '布局引用的节点不存在');
       }
     }
+    for (const id of Object.keys(layout?.nodes ?? {})) layoutRef(id, '/layout.json/nodes/' + pointerPart(id));
+    layoutRef(layout?.view?.focus, '/layout.json/view/focus');
   }
 
-  if (layout) {
-    for (const collection of ['nodes', 'groups']) {
-      for (const id of Object.keys(layout[collection] ?? {})) {
-        checkRef(id, `/layout.json/${collection}/${pointerPart(id)}`, undefined, 'warning');
-      }
-    }
-    checkRef(layout.view?.focus, '/layout.json/view/focus', undefined, 'warning');
-  }
   for (const [index, annotation] of (annotations?.items ?? []).entries()) {
-    checkRef(annotation.scene, `/annotations.json/items/${index}/scene`, 'scenes', 'warning');
+    const at = '/annotations.json/items/' + index;
+    enumValue('annotation.status', annotation.status, at + '/status');
+    if (canvas && ids.get(annotation.scene) !== 'scenes') {
+      warning(at + '/scene', 'ANNOTATION_SCENE_MISSING', '标注的场景不存在，渲染为孤立标注');
+    }
   }
-  return issues;
+
+  for (const [id, overlay] of Object.entries(overrides?.scenes ?? {})) {
+    const at = '/overrides.json/scenes/' + pointerPart(id);
+    for (const key of Object.keys(overlay)) {
+      if (!overrideKeys.includes(key)) error(at + '/' + pointerPart(key), 'OVERRIDE_KEY_NOT_ALLOWED', '只能覆盖 source、status 或 theme');
+    }
+    if (canvas && ids.get(id) !== 'scenes') warning(at, 'OVERRIDE_SCENE_MISSING', '覆盖项的场景不存在');
+    enumValue('scene.status', overlay.status, at + '/status');
+    enumValue('theme', overlay.theme, at + '/theme');
+    checkSource(overlay.source, at + '/source');
+    if (overlay.source) {
+      checkFields(overlay.source, schemas.canvas.$defs.source, schemas.canvas, at + '/source', report);
+    }
+    if (overlay.source && ids.get(id) === 'scenes') {
+      const scene = canvas.scenes.find(item => item.id === id);
+      mockBridge({ ...scene, source: overlay.source }, at);
+    }
+  }
+
+  const filesystemIssues = await Promise.all(tasks.map(async ({ base, target, at }) => {
+    try {
+      const basePath = await realpath(base);
+      // 目标尚未建立时，仍检查已存在的父目录是否经符号链接指到基目录之外。
+      let candidate = target;
+      while (candidate !== base) {
+        try {
+          const resolved = await realpath(candidate);
+          if (!within(basePath, resolved) && (candidate === target || resolved !== basePath)) {
+            return issue('error', at, 'PATH_ESCAPES_BASE', '实际文件路径越出基目录');
+          }
+          if (candidate === target) return undefined;
+          break;
+        } catch (failure) {
+          if (failure.code !== 'ENOENT' && failure.code !== 'ENOTDIR') throw failure;
+          candidate = path.dirname(candidate);
+        }
+      }
+      return issue('warning', at, 'PATH_MISSING', '路径尚无可解析的文件');
+    } catch (failure) {
+      if (failure.code === 'ENOENT' || failure.code === 'ENOTDIR') {
+        return issue('warning', at, 'PATH_MISSING', '路径尚无可解析的文件');
+      }
+      return issue('error', at, 'PATH_CHECK_FAILED', '无法验证实际文件路径');
+    }
+  }));
+  return issues.concat(filesystemIssues.filter(Boolean));
 }

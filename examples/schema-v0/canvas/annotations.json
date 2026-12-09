@@ -1,6 +1,5 @@
 {
   "schema": "miyoo/0",
-  "rev": 1,
   "items": [
     {
       "id": "check-total",
@@ -13,11 +12,17 @@
       "author": "示例评审员",
       "createdAt": "2026-12-09T12:00:00Z",
       "status": "open",
-      "route": "/checkout"
+      "route": "/checkout",
+      "device": {
+        "w": 360,
+        "h": 640
+      },
+      "scrollY": 0,
+      "sceneTitle": "确认订单"
     },
     {
       "id": "check-retry",
-      "scene": "payment-timeout",
+      "scene": "retry-retired",
       "point": {
         "x": 0.5,
         "y": 0.61
@@ -25,7 +30,13 @@
       "text": "已核对重试提示",
       "author": "示例评审员",
       "createdAt": "2026-12-09T12:15:00Z",
-      "status": "resolved"
+      "status": "orphaned",
+      "device": {
+        "w": 360,
+        "h": 640
+      },
+      "scrollY": 180,
+      "sceneTitle": "旧版支付重试"
     }
   ]
 }

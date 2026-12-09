@@ -1,2 +1,2 @@
-export { SCHEMA_VERSION, validateDocument, validateProject } from './validate.mjs';
-export { patch, read, StoreError, write } from './store.mjs';
+export { applyOverrides, effectiveEnum, SCHEMA_VERSION, validate, validateDocument } from './validate.mjs';
+export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';

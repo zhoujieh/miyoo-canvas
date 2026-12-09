@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { applyOverrides, effectiveEnum, validate, validateDocument } from '../src/index.mjs';
+
+const header = { schema: 'miyoo/0' };
+const profile = { ...header, id: 'sample-shop' };
+const first = { id: 'scene-one', source: { kind: 'placeholder' } };
+const canvas = { ...header, scenes: [first] };
+const local = { origin: 'local' };
+const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
+const examples = fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url));
+function urlScene(source, fields = {}) {
+  return { ...canvas, scenes: [{ ...first, ...fields, source: { kind: 'url', ...source } }] };
+}
+function check(issues, code, level, at) {
+  assert.ok(issues.some(item => item.code === code && item.level === level &&
+    (at === undefined || item.path === at)), JSON.stringify(issues));
+}
+function errors(issues) {
+  return issues.filter(item => item.level === 'error');
+}
+
+const fixtures = {
+  'bad-status': 'STRUCTURE_INVALID',
+  'both-source-forms': 'SOURCE_BOTH_FORMS',
+  dangling: 'REF_DANGLING',
+  duplicate: 'ID_DUPLICATE',
+  'duplicate-key': 'DUPLICATE_KEY',
+  'endpoint-type': 'LINK_ENDPOINT_NOT_SCENE',
+  'future-major': 'SCHEMA_MAJOR_UNSUPPORTED',
+  'image-traversal': 'PATH_ESCAPES_BASE',
+  'parent-type': 'PARENT_INVALID',
+  'repo-profile': 'PROFILE_IN_REPO',
+};
+
+for (const [fixture, code] of Object.entries(fixtures)) {
+  test('CLI 反例 ' + fixture + ' => ' + code, () => {
+    const result = spawnSync(process.execPath, [cli, path.join(examples, 'invalid', fixture)], { encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(errors(JSON.parse(result.stdout)).map(item => item.code), [code]);
+  });
+}
+
+test('CLI 校验中性样例，显式本机配置单独加载', () => {
+  const portable = JSON.parse(execFileSync(process.execPath, [cli, examples], { encoding: 'utf8' }));
+  check(portable, 'LOCAL_PROFILE_MISSING', 'info');
+  check(portable, 'SOURCE_DIRECT_URL', 'warning');
+  check(portable, 'ANNOTATION_SCENE_MISSING', 'warning');
+  const trusted = JSON.parse(execFileSync(process.execPath, [cli, path.join(examples, 'canvas'),
+    '--profile', path.join(examples, 'local')], { encoding: 'utf8' }));
+  check(trusted, 'DIRECT_LOSES_LAX_COOKIES', 'warning');
+  assert.ok(!trusted.some(item => ['LOCAL_PROFILE_MISSING', 'SERVICE_UNREGISTERED', 'PATH_MISSING'].includes(item.code)));
+});
+
+test('CLI 读取失败时输出诊断', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-cli-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [cli, dir], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  check(JSON.parse(result.stdout), 'FILE_READ_ERROR', 'error', '/canvas.json');
+});
+
+test('CLI 不从描述目录的子目录加载本机配置', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-cli-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const nested = path.join(dir, 'nested');
+  await mkdir(nested);
+  await Promise.all([
+    writeFile(path.join(dir, 'canvas.json'), JSON.stringify(canvas)),
+    writeFile(path.join(nested, 'profile.json'), '无效内容'),
+  ]);
+  const result = spawnSync(process.execPath, [cli, dir, '--profile', nested], { encoding: 'utf8' });
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(errors(JSON.parse(result.stdout)).map(item => item.code), ['PROFILE_IN_REPO']);
+});
+
+test('重复键识别转义等价名、嵌套和数组，不混淆兄弟对象', async () => {
+  const raw = String.raw`{"schema":"miyoo/0","x-a":[{"a/b":0,"\u0061/b":1},{"a/b":2}],"x-b":{"~a":1,"~a":2}}`;
+  const result = await validate({ canvas: raw });
+  assert.deepEqual(errors(result).map(item => [item.code, item.path]), [
+    ['DUPLICATE_KEY', '/canvas.json/x-a/0/a~1b'],
+    ['DUPLICATE_KEY', '/canvas.json/x-b/~0a'],
+  ]);
+  assert.deepEqual(validateDocument('canvas', '{"schema":"miyoo/0","x-a":[1,]}')[0].code, 'STRUCTURE_INVALID');
+});
+
+test('未知字段和开放枚举产生 info 或 warning，保留原始值', async () => {
+  const source = { kind: 'future-kind', other: 'future-data' };
+  const data = { ...canvas, 'x-project': { arbitrary: true }, scenes: [{
+    ...first, source, theme: 'other-theme', status: 'another-status', context: { 'x-context': 1, unknownChild: true },
+  }] };
+  const issues = await validate({ canvas: data });
+  assert.deepEqual(errors(issues), []);
+  check(issues, 'ENUM_UNKNOWN', 'warning', '/canvas.json/scenes/0/source/kind');
+  check(issues, 'ENUM_UNKNOWN', 'warning', '/canvas.json/scenes/0/theme');
+  check(issues, 'ENUM_UNKNOWN', 'warning', '/canvas.json/scenes/0/status');
+  check(issues, 'UNKNOWN_FIELD', 'info', '/canvas.json/scenes/0/context/unknownChild');
+  check(issues, 'UNKNOWN_FIELD', 'info', '/canvas.json/scenes/0/source/other');
+  assert.ok(!issues.some(item => item.path.includes('/x-')));
+  assert.equal(data.scenes[0].source.kind, 'future-kind');
+  assert.equal(effectiveEnum('source.kind', 'future-kind'), 'placeholder');
+  assert.equal(effectiveEnum('writes.mode', 'future-writes'), 'block');
+});
+
+test('profile 不可信时不参与解析或服务匹配', async () => {
+  const project = { profile: '{"invalid JSON', overrides: '{"invalid}', canvas: urlScene({ service: 'sample-web', path: '/' }) };
+  const issues = await validate(project);
+  assert.deepEqual(errors(issues).map(item => item.code), ['PROFILE_IN_REPO', 'PROFILE_IN_REPO']);
+  assert.ok(!issues.some(item => item.code === 'SERVICE_UNREGISTERED'));
+  const portable = await validate({ canvas: project.canvas });
+  assert.deepEqual(portable.map(item => item.code), ['LOCAL_PROFILE_MISSING']);
+  const trusted = await validate({ profile, canvas: project.canvas }, local);
+  check(trusted, 'SERVICE_UNREGISTERED', 'warning');
+});
+
+test('纯来源、回环限制和所有 aliases 各自校验', async () => {
+  const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173' };
+  const registered = services => ({ ...profile, services });
+  for (const origin of ['http://127.0.0.1/', 'http://user@127.0.0.1', 'http://127.0.0.1:80', 'http://127.0.0.1/x', 'ws://localhost']) {
+    check(await validate({ canvas, profile: registered([{ ...service, origin }]) }, local),
+      'ORIGIN_NOT_PURE', 'error', '/profile.json/services/0/origin');
+  }
+  const alias = 'https://example.invalid';
+  const prof = registered([{ ...service, aliases: [alias] }]);
+  const data = { profile: prof, canvas: urlScene({ url: alias + '/checkout' }) };
+  check(await validate(data, local), 'ORIGIN_NOT_LOOPBACK', 'error', '/profile.json/services/0/aliases/0');
+  const permitted = await validate(data, { ...local, allowNonLoopback: true });
+  assert.deepEqual(errors(permitted), []);
+  check(permitted, 'SOURCE_URL_MATCHES_SERVICE', 'warning');
+  check(await validate(data, { ...local, allowNonLoopback: 'false' }), 'ORIGIN_NOT_LOOPBACK', 'error');
+  const lookalike = await validate({ profile: prof, canvas: urlScene({ url: 'https://example.invalid.evil.invalid/' }) },
+    { ...local, allowNonLoopback: true });
+  check(lookalike, 'SOURCE_DIRECT_URL', 'warning');
+  assert.ok(!lookalike.some(item => item.code === 'SOURCE_URL_MATCHES_SERVICE'));
+  const good = await validate({ canvas, profile: registered([{ ...service, aliases: ['http://localhost', 'http://[::1]'] }]) }, local);
+  assert.deepEqual(good, []);
+});
+
+test('DNS 标签规则适用于项目、服务和服务引用', () => {
+  for (const id of ['x','-web','web-','we--b','xn-preview','canvas','www','api','miyoo','a'.repeat(31),'we_b','web\n']) {
+    check(validateDocument('profile', { ...profile, id }), 'STRUCTURE_INVALID', 'error', '/profile.json/id');
+    check(validateDocument('profile', { ...profile, services: [{ id, origin: 'http://localhost' }] }),
+      'STRUCTURE_INVALID', 'error', '/profile.json/services/0/id');
+  }
+  assert.deepEqual(validateDocument('profile', { ...profile, id: '12-shop' }), []);
+  for (const invalid of ['//example.invalid/', '/\\example.invalid', '/has space', 'relative']) {
+    check(validateDocument('canvas', urlScene({ service: 'sample-web', path: invalid })), 'STRUCTURE_INVALID', 'error');
+  }
+});
+
+test('内容引用、设备预设、布局悬空键与孤立标注独立校验', async () => {
+  const data = { ...canvas, defaults: { device: 'future-phone' },
+    scenes: [{ ...first, variantOf: first.id }, { id: 'scene-two', source: first.source, parent: 'missing-page' }],
+    groups: [{ id: 'group-one', parent: 'group-two' }], pages: [{ id: 'page-one' }],
+    links: [{ id: 'link-one', from: first.id, to: first.id }],
+  };
+  const layout = { ...header, nodes: { 'page-one': { x: 1, y: 2 }, 'link-one': { x: 3, y: 4 } }, view: { focus: 'missing-view' } };
+  const annotations = { ...header, items: [{ id: 'note-one', scene: 'missing-scene', point: { x: 0, y: 1 }, text: '示例' }] };
+  const issues = await validate({ canvas: data, layout, annotations, profile }, local);
+  check(issues, 'VARIANT_SELF_REFERENCE', 'error', '/canvas.json/scenes/0/variantOf');
+  check(issues, 'REF_DANGLING', 'error', '/canvas.json/scenes/1/parent');
+  check(issues, 'PARENT_INVALID', 'error', '/canvas.json/groups/0/parent');
+  check(issues, 'DEVICE_PRESET_UNKNOWN', 'warning', '/canvas.json/defaults/device');
+  check(issues, 'LAYOUT_KEY_DANGLING', 'warning', '/layout.json/view/focus');
+  check(issues, 'LAYOUT_KEY_DANGLING', 'warning', '/layout.json/nodes/link-one');
+  assert.ok(!issues.some(item => item.path === '/layout.json/nodes/page-one'));
+  check(issues, 'ANNOTATION_SCENE_MISSING', 'warning', '/annotations.json/items/0/scene');
+});
+
+test('直连、显式关闭桥和未知服务影响 mock，代码根只提示', async () => {
+  const service = { id: 'sample-web', origin: 'http://127.0.0.1:5173', proxy: false };
+  const issues = await validate({
+    profile: { ...profile, codeRoot: '../code', services: [service] },
+    canvas: urlScene({ service: service.id, path: '/' }, { data: { mode: 'mock' } }),
+  }, local);
+  check(issues, 'MOCK_WITHOUT_BRIDGE', 'warning');
+  check(issues, 'CODEROOT_RELATIVE_ESCAPE', 'warning');
+  check(issues, 'DIRECT_LOSES_LAX_COOKIES', 'warning');
+  assert.deepEqual(errors(issues), []);
+});
+
+test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-path-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const descDir = path.join(dir, 'desc');
+  const codeRoot = path.join(dir, 'code');
+  const outside = path.join(dir, 'outside.txt');
+  await Promise.all([mkdir(descDir), mkdir(codeRoot), writeFile(outside, 'sample')]);
+  await Promise.all([symlink(outside, path.join(descDir, 'image.svg')), symlink(outside, path.join(codeRoot, 'source.mjs')),
+    symlink(dir, path.join(descDir, 'escape')), writeFile(path.join(descDir, 'ok.svg'), '<svg/>')]);
+  const issues = await validate({
+    profile: { ...profile, codeRoot },
+    canvas: { ...canvas, scenes: [{ ...first, source: { kind: 'image', src: 'image.svg' },
+      poster: 'foo/../ok.svg', code: [{ path: 'source.mjs' }, { path: 'new.mjs' }, { path: 'C:\\outside.mjs' }] },
+    { ...first, id: 'scene-two', poster: 'escape/absent.svg' },
+    { ...first, id: 'scene-three', poster: 'file:///tmp/example.png' }] },
+  }, { ...local, descDir, profileDir: dir, realpath });
+  check(issues, 'PATH_ESCAPES_BASE', 'error', '/canvas.json/scenes/0/source/src');
+  check(issues, 'PATH_ESCAPES_BASE', 'error', '/canvas.json/scenes/0/code/0/path');
+  check(issues, 'PATH_MISSING', 'warning', '/canvas.json/scenes/0/code/1/path');
+  check(issues, 'PATH_ESCAPES_BASE', 'error', '/canvas.json/scenes/0/code/2/path');
+  check(issues, 'PATH_ESCAPES_BASE', 'error', '/canvas.json/scenes/1/poster');
+  check(issues, 'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/2/poster');
+  assert.ok(!issues.some(item => item.path === '/canvas.json/scenes/0/poster'));
+  const failure = await validate({ canvas: { ...canvas, scenes: [{ ...first, poster: 'ok.svg' }] } },
+    { descDir, realpath: async () => { throw Object.assign(new Error('blocked'), { code: 'EACCES' }); } });
+  check(failure, 'PATH_CHECK_FAILED', 'error');
+});
+
+test('覆盖层仅改变白名单字段、整体替换 source，忽略不存在的场景', async () => {
+  const override = { ...header, scenes: {
+    [first.id]: { source: { kind: 'url', service: 'sample-web', path: '/path?q=one#/state' }, status: 'ready', theme: 'dark', title: '越界字段' },
+    'missing-scene': { status: 'ready' },
+  } };
+  const data = { ...canvas, scenes: [{ ...first, source: { kind: 'placeholder', reason: '等待' }, title: '原场景' }] };
+  const result = applyOverrides(data, override);
+  assert.deepEqual(result.scenes, [{ id: first.id, title: '原场景', source: override.scenes[first.id].source,
+    status: 'ready', theme: 'dark' }]);
+  assert.equal(data.scenes[0].source.kind, 'placeholder');
+  assert.equal(override.scenes[first.id].title, '越界字段');
+  const issues = await validate({ canvas: data, profile, overrides: JSON.stringify(override) }, local);
+  check(issues, 'OVERRIDE_KEY_NOT_ALLOWED', 'error', '/overrides.json/scenes/scene-one/title');
+  check(issues, 'OVERRIDE_SCENE_MISSING', 'warning', '/overrides.json/scenes/missing-scene');
+  check(issues, 'SERVICE_UNREGISTERED', 'warning', '/overrides.json/scenes/scene-one/source/service');
+});

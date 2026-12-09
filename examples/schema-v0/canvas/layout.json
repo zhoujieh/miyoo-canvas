@@ -1,24 +1,6 @@
 {
   "schema": "miyoo/0",
-  "rev": 1,
-  "canvasRev": 1,
   "nodes": {
-    "cart-ready": {
-      "x": 0,
-      "y": 0
-    },
-    "review-order": {
-      "x": 448,
-      "y": 0
-    },
-    "choose-payment": {
-      "x": 896,
-      "y": 0,
-      "w": 390,
-      "h": 844
-    }
-  },
-  "groups": {
     "checkout-flow": {
       "x": -40,
       "y": -80
@@ -27,6 +9,28 @@
       "x": 0,
       "y": 960,
       "collapsed": true
+    },
+    "cart-page": {
+      "x": 20,
+      "y": 70
+    },
+    "confirm-page": {
+      "x": 468,
+      "y": 70
+    },
+    "cart-ready": {
+      "x": 0,
+      "y": 0
+    },
+    "review-order": {
+      "x": 0,
+      "y": 0
+    },
+    "choose-payment": {
+      "x": 448,
+      "y": 0,
+      "w": 390,
+      "h": 844
     }
   },
   "view": {

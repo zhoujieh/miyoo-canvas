@@ -1,0 +1,14 @@
+{
+  "schema": "miyoo/0",
+  "scenes": {
+    "stock-change": {
+      "source": {
+        "kind": "url",
+        "service": "shop-web",
+        "path": "/checkout#/preview/stock-change"
+      },
+      "status": "ready",
+      "theme": "dark"
+    }
+  }
+}

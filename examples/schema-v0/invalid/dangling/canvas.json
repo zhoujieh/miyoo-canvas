@@ -1,13 +1,12 @@
 {
   "schema": "miyoo/0",
-  "rev": 1,
   "scenes": [
     {
       "id": "sc-a",
       "source": {
         "kind": "placeholder"
       },
-      "page": "missing-page"
+      "parent": "missing-page"
     }
   ]
 }

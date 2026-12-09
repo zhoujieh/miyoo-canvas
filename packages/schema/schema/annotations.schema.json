@@ -3,17 +3,14 @@
   "$id": "urn:miyoo:schema:v0:annotations",
   "type": "object",
   "required": [
-    "schema",
-    "rev"
+    "schema"
   ],
   "properties": {
     "schema": {
       "const": "miyoo/0"
     },
-    "rev": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 9007199254740991
+    "$schema": {
+      "type": "string"
     },
     "items": {
       "type": "array",
@@ -64,12 +61,33 @@
             "format": "miyoo-date-time"
           },
           "status": {
-            "enum": [
-              "open",
-              "resolved"
-            ]
+            "type": "string"
           },
           "route": {
+            "type": "string"
+          },
+          "device": {
+            "type": "object",
+            "required": [
+              "w",
+              "h"
+            ],
+            "properties": {
+              "w": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "h": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          },
+          "scrollY": {
+            "type": "number",
+            "minimum": 0
+          },
+          "sceneTitle": {
             "type": "string"
           }
         }

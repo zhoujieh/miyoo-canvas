@@ -1,8 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { link, open, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseJson, updateJson } from './json.mjs';
 import { hasUnsupportedMajor, SCHEMA_VERSION } from './validate.mjs';
 
 const staleAfterMs = 5_000;
@@ -18,24 +19,36 @@ export class StoreError extends Error {
   }
 }
 
-function validRev(rev) {
-  return Number.isSafeInteger(rev) && rev >= 1;
-}
-
 function checkEnvelope(data, writing) {
   if (hasUnsupportedMajor(data)) {
     if (writing) throw new StoreError('SCHEMA_MAJOR_UNSUPPORTED', '此 schema 主版本只能读取');
   } else if (data?.schema !== SCHEMA_VERSION) {
     throw new StoreError('STRUCTURE_INVALID', '缺少有效的 schema 版本');
   }
-  if (!validRev(data.rev)) throw new StoreError('STRUCTURE_INVALID', 'rev 必须为正的安全整数');
+}
+
+function etagOf(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function decode(bytes) {
+  let parsed;
+  try {
+    const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    parsed = { ...parseJson(raw), raw, etag: etagOf(bytes) };
+  } catch (error) {
+    throw new StoreError('STRUCTURE_INVALID', '文件不是有效的 UTF-8 JSON', { cause: error });
+  }
+  if (parsed.duplicates.length) {
+    throw new StoreError('DUPLICATE_KEY', '描述文件存在重复键', { paths: parsed.duplicates });
+  }
+  checkEnvelope(parsed.data, false);
+  return parsed;
 }
 
 export async function read(file) {
-  const raw = await readFile(file, 'utf8');
-  const data = JSON.parse(raw);
-  checkEnvelope(data, false);
-  return { data, rev: data.rev, raw };
+  const { data, etag, raw } = decode(await readFile(file));
+  return { data, etag, raw };
 }
 
 async function unlinkIfPresent(file) {
@@ -48,8 +61,8 @@ async function unlinkIfPresent(file) {
 
 async function tryLock(file, owner) {
   const candidate = path.join(path.dirname(file), `.miyoo-lock-${owner.token}.tmp`);
+  await writeFile(candidate, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
   try {
-    await writeFile(candidate, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
     // 独占发布完整的锁元数据。连结目标已存在时返回 EEXIST。
     await link(candidate, file);
     return true;
@@ -130,68 +143,72 @@ async function withLock(file, update) {
   }
 }
 
-async function currentFile(file) {
+async function currentBytes(file) {
   try {
-    return await read(file);
+    return await readFile(file);
   } catch (error) {
-    if (error.code === 'ENOENT') return { data: undefined, rev: 0, raw: undefined };
+    if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
 
-function withoutRev({ rev, ...data }) {
-  return data;
-}
-
-function changedKeys(current, incoming) {
+function difference(bytes, incoming) {
+  if (!incoming) return null;
+  let current;
+  try {
+    current = bytes ? decode(bytes).data : {};
+  } catch (error) {
+    if (error instanceof StoreError) return null;
+    throw error;
+  }
   const keys = new Set([...Object.keys(current), ...Object.keys(incoming)]);
-  return [...keys].filter(key => key !== 'rev' && (
+  return [...keys].filter(key =>
     Object.hasOwn(current, key) !== Object.hasOwn(incoming, key) ||
     !isDeepStrictEqual(current[key], incoming[key])
-  )).sort();
+  ).sort();
 }
 
-function replaceRawRev(raw, rev) {
-  // 匹配完整 JSON 字符串，避免把嵌套字段、字符串内容或转义键误当成顶层修订号。
-  const tokens = /"(?:[^"\\]|\\[\s\S])*"|[{}\[\]:,]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g;
-  let depth = 0;
-  let lastRev;
-  for (const token of raw.matchAll(tokens)) {
-    if (token[0] === '{' || token[0] === '[') depth++;
-    if (token[0] === '}' || token[0] === ']') depth--;
-    if (depth === 1 && token[0].startsWith('"') && JSON.parse(token[0]) === 'rev') {
-      const afterKey = token.index + token[0].length;
-      const match = /^\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(raw.slice(afterKey));
-      if (match) lastRev = [afterKey + match[0].length - match[1].length, afterKey + match[0].length];
-    }
+function conflict(expectedEtag, currentEtag, bytes, incoming) {
+  return new StoreError('ETAG_CONFLICT', '文件内容已变化', {
+    currentEtag,
+    expectedEtag,
+    diff: { changedKeys: difference(bytes, incoming) },
+  });
+}
+
+async function save(file, incoming, expectedEtag, mutator, compare = true) {
+  if (compare && expectedEtag !== null &&
+      (typeof expectedEtag !== 'string' || !/^[a-f0-9]{64}$/.test(expectedEtag))) {
+    throw new TypeError('expectedEtag 必须是 SHA-256 十六进制摘要，创建文件时传 null');
   }
-  return raw.slice(0, lastRev[0]) + rev + raw.slice(lastRev[1]);
-}
-
-async function save(file, data, expectedRev, mutator) {
-  if (expectedRev !== 0 && !validRev(expectedRev)) throw new TypeError('expectedRev 必须为非负的安全整数');
   return withLock(file, async (target, temporary) => {
-    const current = await currentFile(target);
-    if (current.data) checkEnvelope(current.data, true);
-    if (current.rev !== expectedRev) {
-      throw new StoreError('REV_CONFLICT', '文件修订号冲突', {
-        currentRev: current.rev,
-        expectedRev,
-        diff: data ? { changedKeys: changedKeys(current.data ?? {}, data) } : { changedKeys: null },
-      });
-    }
+    const bytes = await currentBytes(target);
+    const currentEtag = bytes && etagOf(bytes);
+    if (compare && currentEtag !== expectedEtag) throw conflict(expectedEtag, currentEtag, bytes, incoming);
+    const current = bytes && decode(bytes);
+    if (current) checkEnvelope(current.data, true);
+    let data = incoming;
     if (mutator) {
-      if (!current.data) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
+      if (!current) throw new StoreError('FILE_MISSING', '待修改的描述文件不存在');
       const draft = structuredClone(current.data);
       data = await mutator(draft) ?? draft;
     }
 
-    const rev = current.rev + 1;
-    const next = { ...data, rev };
-    checkEnvelope(next, true);
-    const unchanged = current.data && isDeepStrictEqual(withoutRev(current.data), withoutRev(next));
-    const raw = unchanged ? replaceRawRev(current.raw, rev) : `${JSON.stringify(next, null, 2)}\n`;
-    const mode = current.data ? (await stat(target)).mode & 0o777 : 0o600;
+    checkEnvelope(data, true);
+    const formatted = JSON.stringify(data, null, 2);
+    const serialized = JSON.parse(formatted);
+    checkEnvelope(serialized, true);
+    const raw = current ? updateJson(current.raw, current, serialized, data) : formatted + '\n';
+    async function confirmUnchanged() {
+      const latest = await currentBytes(target);
+      const latestEtag = latest && etagOf(latest);
+      if (latestEtag !== currentEtag) throw conflict(currentEtag, latestEtag, latest, data);
+    }
+    if (raw === current?.raw) {
+      await confirmUnchanged();
+      return { data: current.data, etag: current.etag, raw };
+    }
+    const mode = current ? (await stat(target)).mode & 0o777 : 0o600;
     try {
       const handle = await open(temporary, 'wx', mode);
       try {
@@ -200,19 +217,41 @@ async function save(file, data, expectedRev, mutator) {
       } finally {
         await handle.close();
       }
+      await confirmUnchanged();
       await rename(temporary, target);
     } finally {
       await unlinkIfPresent(temporary);
     }
-    return { data: JSON.parse(raw), rev, raw };
+    return { data: JSON.parse(raw), etag: etagOf(raw), raw };
   });
 }
 
-export function write(file, data, { expectedRev } = {}) {
-  return save(file, data, expectedRev);
+export function write(file, data, { expectedEtag } = {}) {
+  return save(file, data, expectedEtag);
 }
 
-export function patch(file, mutator, { expectedRev } = {}) {
+export function patch(file, mutator, { expectedEtag } = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
-  return save(file, undefined, expectedRev, mutator);
+  return save(file, undefined, expectedEtag, mutator);
+}
+
+function object(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function merge(target, changes) {
+  if (!object(changes)) return changes;
+  const entries = new Map(Object.entries(object(target) ? target : {}));
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) entries.delete(key);
+    else entries.set(key, merge(entries.get(key), value));
+  }
+  return Object.fromEntries(entries);
+}
+
+export function mergePatchLayout(file, nodeChanges) {
+  if (!object(nodeChanges)) throw new TypeError('布局补丁必须是以节点 ID 为键的对象');
+  return save(file, undefined, undefined, layout => {
+    layout.nodes = merge(layout.nodes, nodeChanges);
+  }, false);
 }
