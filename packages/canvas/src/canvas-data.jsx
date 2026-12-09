@@ -5,6 +5,7 @@ const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name
 
 export function useCanvasData() {
   const [state, setState] = useState({});
+  const [connected, setConnected] = useState(false);
   const current = useRef(null);
   const failed = useRef(false);
   const sequence = useRef(0);
@@ -30,7 +31,11 @@ export function useCanvasData() {
   useEffect(() => {
     const controller = new AbortController();
     const events = new EventSource('/api/events');
-    events.onopen = () => void refresh(controller.signal);
+    events.onopen = () => {
+      setConnected(true);
+      void refresh(controller.signal);
+    };
+    events.onerror = () => setConnected(false);
     events.onmessage = event => {
       if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
     };
@@ -52,7 +57,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, patchDocument };
+  return { ...state, connected, patchDocument };
 }
 
 export function writeMessage(result) {

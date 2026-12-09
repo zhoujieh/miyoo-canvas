@@ -11,7 +11,7 @@ function pageInfo(board, frame) {
   };
 }
 
-export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
+export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, active }) {
   useBridgeUpdates(bridges);
   const [selection, setSelection] = useState(null);
   const [location, setLocation] = useState(null);
@@ -24,12 +24,13 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   const applied = useRef(new Map());
   const queue = useRef(Promise.resolve());
   const jobs = useRef(0);
+  const resume = useRef(null);
 
   const boardId = board?.id;
   const frame = bridges.get(boardId);
   const key = frame?.documentKey;
   const element = key && selection?.key === key ? selection.element : null;
-  const wantsInspect = mode === 'edit' && Boolean(key);
+  const wantsInspect = active && mode === 'edit' && Boolean(key);
   const inspecting = wantsInspect;
   const refreshed = Boolean(key && drafts.has(boardId) && applied.current.get(boardId) !== key);
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
@@ -137,6 +138,33 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
       await replay(boardId, frame);
     });
   }
+
+  useLayoutEffect(() => {
+    if (!active && key && !resume.current) {
+      resume.current = { boardId, key, route: frame.state.route, selector: element?.selector };
+    }
+  }, [active, boardId, key, frame, element]);
+
+  useEffect(() => {
+    const previous = resume.current;
+    if (!active || !previous) return;
+    if (previous.boardId !== boardId) {
+      resume.current = null;
+      return;
+    }
+    if (!key) return;
+    resume.current = null;
+    if (key === previous.key || frame.state.route !== previous.route) return;
+    if (!previous.selector && !saved.current.has(boardId)) return;
+    void run(async () => {
+      if (frame.documentKey !== key) return;
+      await replay(boardId, frame);
+      if (!wantsInspect || !previous.selector || location) return;
+      const found = await frame.request('selectElement', { selector: previous.selector });
+      if (found && frame.documentKey === key) setSelection(current =>
+        current && current.key !== previous.key ? current : { key, element: found });
+    });
+  }, [active, boardId, key, frame, location, wantsInspect]);
 
   function edit(page, target, patch, reset = false, group) {
     return run(async () => {

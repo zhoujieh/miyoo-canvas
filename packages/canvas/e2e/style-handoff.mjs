@@ -118,17 +118,35 @@ try {
       window.miyooTestReplies.findLast(reply => reply.id === id && reply.data.type === type), id, type);
     const segment = value => 'button[role="radio"][data-value="' + value + '"]';
     const panelTitle = ".workspace-inspector .inspector-title-label";
+    async function openInspector() {
+      const trigger = button('属性 / 修改单');
+      if (!await b.query(trigger + '[aria-expanded="true"]')) await b.click(trigger);
+      await b.wait('#canvas-inspector:not([inert])');
+    }
+    async function openWebTab() {
+      await b.click(button('新建标签页'));
+      const point = await waitFor(() => b.evaluate(() => {
+        const option = [...document.querySelectorAll('[popover]:popover-open [role="menuitem"]')]
+          .find(node => node.textContent.trim() === '网页');
+        if (!option) return;
+        const { x, y, width, height } = option.getBoundingClientRect();
+        return [x + width / 2, y + height / 2];
+      }), '网页菜单项');
+      await b.clickAt(...point);
+      await b.wait('input[aria-label="网页地址"]');
+    }
     const preview = async () => {
       await b.focus(plane);
       await b.key("z");
       await b.wait(plane + '[data-mode="preview"]');
+      await openInspector();
       await visibleText(panelTitle, "修改单");
     };
     const assertPressed = label => b.evaluate(selector => {
       const button = document.querySelector(selector);
       const style = getComputedStyle(button);
       const probe = document.createElement("span");
-      probe.style.cssText = "color:var(--color-background-surface);background:var(--color-text-primary)";
+      probe.style.cssText = "color:white;background:#18181b";
       button.append(probe);
       const expected = getComputedStyle(probe);
       const result = button.getAttribute("aria-pressed") === "true" &&
@@ -262,10 +280,11 @@ try {
     await b.call('Page.navigate', { url: app.origin });
     await ready('checkout');
     await b.click(focus);
+    await openInspector();
     await visibleText(panelTitle, "修改单");
     await b.wait(".inspector-title [role=combobox]");
     await visibleText(".inspector-footer", "查看与导出");
-    await b.wait(".canvas-controls .astryx-divider[data-orientation=vertical]");
+    await b.wait(".canvas-controls .astryx-divider[data-orientation=horizontal]");
     await b.shot(path.join(visualShots, "01-preview-handoff.png"));
     await b.focus(plane);
     await b.key('v');
@@ -441,7 +460,48 @@ try {
     await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.value === '16px', field('fontSize')), '重做已同步到表单');
     await edit('fontSize', '22px');
     await computed('checkout', 'font-size', '22px');
+    const statusHistory = label => '[data-slot="status-right"] ' + button(label);
+    await b.click(statusHistory('撤销样式修改'));
+    await computed('checkout', 'font-size', '16px');
+    await b.click(statusHistory('重做样式修改'));
+    await computed('checkout', 'font-size', '22px');
     console.log('实测 点选、计算样式、三项实时覆写、非法 CSS 拒绝与样式撤销重做通过');
+
+    const viewport = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
+    const savedCamera = await viewport();
+    const webUrl = await b.evaluate(sel => {
+      const url = new URL(document.querySelector(sel).src);
+      url.searchParams.set('workspace-tab', '1');
+      return url.href;
+    }, iframe('checkout'));
+    await openWebTab();
+    const address = 'input[aria-label="网页地址"]';
+    await waitFor(async () => !await b.query('.board-live-frame'), '切离画布时暂停实时 iframe 预算');
+    await b.fill(address, 'javascript:alert(1)');
+    await b.key('Enter');
+    await visibleText('.workspace-webpage [role="alert"]', 'http:// 或 https://');
+    await b.fill(address, webUrl);
+    await b.key('Enter');
+    const embedded = '.workspace-webpage iframe[sandbox="allow-scripts allow-forms"]';
+    await b.wait(embedded);
+    await waitFor(async () => {
+      const { targetInfos } = await b.call('Target.getTargets');
+      const { frameTree } = await b.call('Page.getFrameTree');
+      return targetInfos.some(target => target.type === 'iframe' && target.url === webUrl) ||
+        frameTree.childFrames?.some(({ frame }) => frame.url === webUrl && !frame.unreachableUrl);
+    }, '已登记来源的网页实际内嵌');
+    await visibleText('.workspace-webpage', '如果网站限制内嵌');
+    const fallback = '.workspace-webpage a[target="_blank"][rel="noopener noreferrer"]';
+    assert.equal(await b.evaluate(sel => document.querySelector(sel).href, fallback), webUrl);
+    await shot('p5a-webpage');
+    await b.click('#workspace-tab-canvas');
+    await b.click('.workspace-tab[data-active="false"] button[aria-label^="关闭 "]');
+    await ready('checkout');
+    await b.wait(selected);
+    await waitFor(() => highlight('checkout', 'selected'), '切回画布恢复元素点选');
+    await computed('checkout', 'font-size', '22px');
+    assert.equal(await viewport(), savedCamera);
+    console.log('实测 网页标签地址校验与已登记来源内嵌、切离画布暂停实时帧、切回恢复相机与元素选中及样式草稿通过');
 
     await preview();
     await visibleText(summary, '3 属性');
@@ -480,6 +540,7 @@ try {
     await b.focus(plane);
     await b.key('z');
     await b.wait(plane + '[data-mode="preview"]');
+    await openInspector();
     await clickNamed('查看与导出');
     await b.wait(dialog);
     await b.click(dialog + ' ' + segment('json'));
@@ -616,6 +677,7 @@ try {
     await b.click('[data-scene-order-id="sandbox-flow"] .scene-nav-item');
     await ready('isolation', 'sandboxed');
     await b.click(focus);
+    await openInspector();
     await clickNamed('去选择元素');
     await b.wait(plane + '[data-mode="edit"]');
     const sandboxPoint = await hoverAt('isolation', '#checkout-link');
@@ -635,6 +697,18 @@ try {
 
     await b.call('Emulation.setDeviceMetricsOverride', { width: 460, height: 800, deviceScaleFactor: 1, mobile: false });
     await waitFor(async () => !(await b.query('.workspace-inspector')), '进入窄屏抽屉布局');
+    await b.click('.workspace-scene-trigger');
+    const sceneDrawer = 'dialog[open][aria-label="场景"]';
+    await b.wait(sceneDrawer + ' [data-slot="left-entry"]');
+    const drawerScene = sceneDrawer + ' [data-scene-order-id="sandbox-flow"] .scene-nav-item';
+    await waitFor(() => b.evaluate(selector => {
+      const element = document.querySelector(selector);
+      const rect = element?.getBoundingClientRect();
+      return rect && element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    }, drawerScene), '窄屏场景抽屉就位');
+    await shot('p5a-narrow-scenes');
+    await b.click(drawerScene);
+    await waitFor(async () => !await b.query(sceneDrawer), '窄屏场景抽屉选择后关闭');
     await b.click(button("打开检查器"));
     await waitFor(() => b.evaluate(() => {
       const element = document.querySelector(".workspace-review-drawer .inspector-footer button");
@@ -654,7 +728,21 @@ try {
       entry.text.includes('409 (Conflict)');
     assert.equal(b.consoleIssues.filter(expectedConflict).length, 1, '预期的 If-Match 409');
     assert.deepEqual(b.consoleIssues.filter(entry => !expectedConflict(entry)), [], '浏览器控制台无其他警告及错误');
-    console.log('实测 除并发用例预期的 HTTP 409，控制台警告与错误 0 条，4 张视觉截图：' + shots);
+    console.log('实测 除并发用例预期的 HTTP 409，既有样式回归控制台警告与错误 0 条，4 张视觉截图：' + shots);
+    await b.key('Escape');
+    await waitFor(async () => !await b.query(dialog), '关闭窄屏修改单');
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
+    await openWebTab();
+    const unlistedOriginUrl = new URL('/checkout?workspace-tab=fallback', origin).href;
+    await b.fill(address, unlistedOriginUrl);
+    await b.key('Enter');
+    await waitFor(() => b.consoleIssues.some(entry => entry.text?.includes('frame-src') && entry.text.includes('Content Security Policy')),
+      '宿主 CSP 阻止未登记来源内嵌');
+    await b.click(fallback);
+    const opened = await waitFor(async () => (await b.call('Target.getTargets')).targetInfos
+      .find(target => target.type === 'page' && target.url === unlistedOriginUrl), '新窗口兜底链接');
+    await b.call('Target.closeTarget', { targetId: opened.targetId });
+    console.log('实测 未登记来源被宿主 CSP 拦截后，兜底链接实际打开新窗口');
   });
 } finally {
   await app?.close();

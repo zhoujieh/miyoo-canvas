@@ -91,9 +91,10 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
   </SideNavSection>;
 }
 
-export function Scenes({ groups, current, onSwitch, narrow, order }) {
-  return <SideNav className={narrow ? "scene-nav scene-nav--drawer" : "scene-nav"} aria-label="场景列表"
-    header={!narrow && <HStack className="scene-nav-heading" align="center">
+export function Scenes({ groups, current, onSwitch, narrow, order, showHeading = !narrow }) {
+  return <SideNav className={narrow ? "scene-nav scene-nav--drawer" : "scene-nav"}
+    aria-label={groups[0]?.hidden ? '场景入口' : '场景列表'}
+    header={showHeading && <HStack className="scene-nav-heading" align="center">
       <Heading level={2} className="panel-title">场景</Heading>
     </HStack>}>
     {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>

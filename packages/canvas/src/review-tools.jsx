@@ -10,12 +10,12 @@ export const shortcutList = [
   ['V', '编辑元素，直接在页面内点选'],
   ['C', '添加标注'],
   ['Z', '回到预览'],
-  ['Esc', '逐层关闭弹窗、元素点选与评论，最后回到预览'],
+  ['Esc', '逐层关闭弹窗、元素点选、评论与检查器'],
   ['⌘0', '显示全部'],
   ['⌘+ / ⌘=', '放大画布'],
   ['⌘−', '缩小画布'],
   ['Space + 拖动', '平移画布'],
-  ['⌘. / Tab', '收放两侧面板（Tab 在画布或空白处）'],
+  ['⌘. / Tab', '收放场景菜单（Tab 在画布或空白处）'],
   ['Alt+↑ / Alt+↓', '场景栏内上移或下移场景'],
   ['Enter', '提交评论或属性修改'],
   ['Shift+Enter', '在评论中换行'],
@@ -47,24 +47,26 @@ export function useReviewShortcuts(actions) {
   useEffect(() => {
     function keydown(event) {
       if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey || openLayer()) return;
-      const { mode, changeMode, togglePanels, openHelp, dismissExpanded, restore } = latest.current;
+      const { active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore } = latest.current;
       const key = event.key.toLowerCase();
       const editable = editingEvent(event);
       let handled = true;
-      if (event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
+      if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
         handled = restore(event.shiftKey);
       } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
         togglePanels();
       } else if (event.metaKey || event.ctrlKey) return;
+      else if (key === 'tab' && !event.shiftKey && !editable && !event.target.closest?.('button,a,summary,[tabindex]:not([tabindex="-1"])')) {
+        togglePanels();
+      } else if (!active) return;
       else if (key === 'escape' && !event.shiftKey) {
-        if (!dismissExpanded()) {
+        if (!dismissExpanded() && !dismissInspector()) {
           if (mode === 'preview') return;
           changeMode('preview');
         }
       } else if (editable) return;
       else if (key === '?') openHelp();
       else if (event.shiftKey) return;
-      else if (key === 'tab' && !event.target.closest?.('button,a,summary,[tabindex]:not([tabindex="-1"])')) togglePanels();
       else if (key === 'v') changeMode('edit');
       else if (key === 'c') changeMode('comment');
       else if (key === 'z' && mode !== 'preview') changeMode('preview');

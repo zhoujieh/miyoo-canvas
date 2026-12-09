@@ -266,14 +266,14 @@ try {
       const style = getComputedStyle(button);
       const color = name => {
         const probe = document.createElement("span");
-        probe.style.color = "var(" + name + ")";
+        probe.style.color = name;
         button.append(probe);
         const value = getComputedStyle(probe).color;
         probe.remove();
         return value;
       };
-      return style.backgroundColor === color("--color-text-primary") &&
-        style.color === color("--color-background-surface");
+      return style.backgroundColor === color("#18181B") &&
+        style.color === color("white");
     }, commentTool));
     await hover(pin("near-two"));
     await waitFor(() => b.evaluate(selector => {

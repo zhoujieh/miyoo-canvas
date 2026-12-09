@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace-registry.mjs';
+import { visibleViewport } from '../src/viewport-insets.mjs';
+
+test('标签页注册、不可关闭的画布和关闭后的相邻标签', () => {
+  const registry = createTabRegistry();
+  registry.register({ kind: canvasTabId, label: '画布' });
+  registry.register({ kind: 'markdown', label: '需求文档' });
+  registry.register({ kind: 'webpage', label: '网页' });
+  assert.deepEqual(registry.addable().map(type => type.kind), ['markdown', 'webpage']);
+  assert.throws(() => registry.register({ kind: 'markdown', label: '重复' }), /重复/);
+  assert.equal(registry.create('unknown', 'x'), null);
+  assert.equal(registry.create(canvasTabId, 'x'), null);
+  const canvas = { id: canvasTabId };
+  const markdown = registry.create('markdown', 'document');
+  const webpage = registry.create('webpage', 'website');
+  const state = { tabs: [canvas, markdown, webpage], active: webpage.id };
+  assert.deepEqual(markdown, { id: 'document', kind: 'markdown', title: '需求文档' });
+  assert.equal(closeWorkspaceTab(state, canvasTabId), state);
+  assert.deepEqual(closeWorkspaceTab(state, webpage.id), { tabs: [canvas, markdown], active: markdown.id });
+  assert.deepEqual(closeWorkspaceTab(state, markdown.id), { tabs: [canvas, webpage], active: webpage.id });
+});
+
+test('插槽默认空白，同名扩展只在同一插槽内冲突', () => {
+  const empty = createSlotRegistry();
+  for (const slot of slotNames) assert.deepEqual(empty.entries(slot), []);
+  const extension = { slot: 'status-agents', id: 'agents', render: () => '代理' };
+  const registry = createSlotRegistry([extension, { ...extension, slot: 'right-dock' }]);
+  assert.deepEqual(registry.entries('status-agents'), [['agents', extension.render]]);
+  assert.equal(registry.has('right-dock'), true);
+  assert.equal(registry.has('left-entry'), false);
+  assert.throws(() => createSlotRegistry([extension, extension]), /重复/);
+  assert.throws(() => createSlotRegistry([{ ...extension, slot: 'unknown' }]), /无效/);
+});
+
+test('网页入口仅接受显式的 HTTP(S) 地址，并拒绝 URL 中的凭据', () => {
+  assert.equal(webpageUrl(' https://example.com '), 'https://example.com/');
+  assert.equal(webpageUrl('http://localhost:8080/'), 'http://localhost:8080/');
+  for (const input of ['example.com', 'https://', 'https://u:p@example.com/', '//example.com', 'javascript:alert(1)']) {
+    assert.equal(webpageUrl(input), null, input);
+  }
+});
+
+test('视口结合四边多个浮层，忽略零面积和视口外元素，且顺序无关', () => {
+  const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
+  const plane = rect(0, 0, 1200, 800);
+  const screen = rect(0, 5, 1150, 780);
+  const obstacles = [
+    { edge: 'left', rect: rect(12, 60, 270, 730) },
+    { edge: 'top', rect: rect(490, 10, 690, 56) },
+    { edge: 'right', rect: rect(1070, 200, 1120, 500) },
+    { edge: 'right', rect: rect(810, 66, 1058, 720) },
+    { edge: 'right', rect: rect(700, 80, 700, 700) },
+    { edge: 'bottom', rect: rect(900, 750, 1130, 785) },
+    { edge: 'bottom', rect: rect(0, 805, 1150, 825) },
+  ];
+  const expected = rect(270, 56, 810, 750);
+  assert.deepEqual(visibleViewport(plane, obstacles, screen), expected);
+  assert.deepEqual(visibleViewport(plane, obstacles.reverse(), screen), expected);
+  assert.deepEqual(visibleViewport(plane, [], screen), screen);
+});

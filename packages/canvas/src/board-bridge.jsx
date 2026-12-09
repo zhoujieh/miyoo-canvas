@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { measureViewport } from './viewport-insets.mjs';
 
 const channel = 'miyoo-bridge/1';
 
@@ -212,16 +213,11 @@ export function LiveFrame({ board, source, interactive, mode, bridges }) {
     let animation, prior;
     function measure() {
       const rect = node.getBoundingClientRect();
-      const plane = node.closest('.canvas-plane').getBoundingClientRect();
-      const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-      const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
+      const { bounds } = measureViewport(node.closest('.canvas-plane'));
       const metrics = {
         x: rect.left, y: rect.top, sx: rect.width / node.clientWidth, sy: rect.height / node.clientHeight,
         dpr: window.devicePixelRatio || 1,
-        clip: {
-          left: Math.max(0, plane.left, left?.right ?? 0), right: Math.min(innerWidth, plane.right, right?.left ?? innerWidth),
-          top: Math.max(0, plane.top), bottom: Math.min(innerHeight, plane.bottom),
-        },
+        clip: bounds,
       };
       const signature = JSON.stringify(metrics);
       if (signature !== prior) {

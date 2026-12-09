@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BoardContext } from './board-context';
 import { CanvasAnnotations } from './canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
@@ -7,6 +8,8 @@ import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
 import { composingEvent, editingEvent } from './review-tools';
 import { liveFrames, liveSource } from './live-budget.mjs';
+import { CanvasStatusActions } from './status-bar';
+import { measureViewport, viewportObstacle } from './viewport-insets.mjs';
 
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
@@ -31,29 +34,27 @@ function fit(view, entries, ceiling) {
   const minTop = Math.min(...entries.map(entry => entry.y));
   const width = Math.max(1, ...entries.map(entry => entry.x + (entry.type === 'board' ? entry.w : 1) - minLeft));
   const height = Math.max(1, ...entries.map(entry => entry.y + (entry.type === 'board' ? entry.h : 1) - minTop));
-  const rect = view.getBoundingClientRect();
-  const leftPanel = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-  const rightPanel = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-  const leftInset = leftPanel ? Math.max(0, leftPanel.right - rect.left) : 0;
-  const rightInset = rightPanel ? Math.max(0, rect.right - rightPanel.left) : 0;
-  const availableWidth = Math.max(44, view.clientWidth - leftInset - rightInset);
-  const top = 90;
-  const usable = view.clientHeight - 94 - top;
+  const { local } = measureViewport(view);
+  const availableWidth = Math.max(44, local.right - local.left);
+  const top = local.top + 36;
+  const usable = local.bottom - 22 - top;
   const initial = clampZoom(Math.min(ceiling, (availableWidth - 44) / width, usable / height));
   const zoom = clampZoom(Math.min(initial, (usable - titleGeometry(initial).height) / height));
-  const x = leftInset + (availableWidth - width * zoom) / 2 - minLeft * zoom;
+  const x = local.left + (availableWidth - width * zoom) / 2 - minLeft * zoom;
   const y = Math.max(top, (usable - height * zoom + titleGeometry(zoom).height) / 2 + top) - minTop * zoom;
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenReview, inspecting, boardFocus }) {
+export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, title,
+  mode, onMode, review, bridges, runtime, mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
+  statusControls, history, styleHistory, onHelp }) {
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
   useLayoutEffect(() => () => cancelAnimationFrame(clusterZoom.current), []);
+  useLayoutEffect(() => { if (!active) cancelAnimationFrame(clusterZoom.current); }, [active]);
   const [saved] = useState(() => cameraSession.view(scene.id));
   const [initialCamera] = useState(() => {
     if (saved) return { x: -saved.x / saved.zoom, y: -saved.y / saved.zoom, s: saved.zoom };
@@ -75,21 +76,17 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   }, [scene, runtime]);
   const [live, setLive] = useState(() => new Set());
   const updateLive = useCallback(() => {
-    if (!sources.size) {
+    if (!active || !sources.size) {
       setLive(previous => previous.size ? new Set() : previous);
       return;
     }
-    const bounds = area.current.getBoundingClientRect();
-    const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-    const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-    const next = liveFrames(scene.boards, sources, {
-      left: Math.max(0, left ? left.right - bounds.left : 0), top: 0,
-      right: Math.min(bounds.width, right ? right.left - bounds.left : bounds.width), bottom: bounds.height,
-    }, camera.current, selected, runtime?.policy.liveBudget);
+    const { local } = measureViewport(area.current);
+    const next = liveFrames(scene.boards, sources, local, camera.current, selected, runtime?.policy.liveBudget);
     setLive(previous => previous.size === next.size && [...next].every(id => previous.has(id)) ? previous : next);
-  }, [runtime, scene, selected, sources]);
-  useLayoutEffect(updateLive, [updateLive, overlays]);
+  }, [active, runtime, scene, selected, sources]);
+  useLayoutEffect(updateLive, [updateLive]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
+    if (!area.current) return;
     camera.current = viewport;
     const title = titleGeometry(viewport.zoom);
     const style = area.current.style;
@@ -122,17 +119,27 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   }, [adapter, scene, selected]);
 
   const fitRef = useRef(fitView);
+  const measured = useRef(null);
   useLayoutEffect(() => { fitRef.current = fitView; }, [fitView]);
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(() => {
-      const viewport = area.current;
-      if (behavior.current !== 'free') fitRef.current(behavior.current);
+    if (!active) return;
+    const viewport = area.current;
+    function measure() {
+      const rect = viewport.getBoundingClientRect();
+      const size = rect.width + '×' + rect.height;
+      if (size !== measured.current && behavior.current !== 'free') fitRef.current(behavior.current);
+      measured.current = size;
       updateLive();
-    });
-    observer.observe(area.current);
-    for (const panel of document.querySelectorAll('.desktop-panel')) observer.observe(panel);
-    return () => observer.disconnect();
-  }, [overlays, updateLive]);
+    }
+    const observer = new ResizeObserver(measure);
+    const visibility = new MutationObserver(measure);
+    observer.observe(viewport);
+    for (const panel of viewport.closest('.workspace').querySelectorAll(viewportObstacle)) {
+      observer.observe(panel);
+      visibility.observe(panel, { attributes: true, attributeFilter: ['inert', 'hidden'] });
+    }
+    return () => { observer.disconnect(); visibility.disconnect(); };
+  }, [active, mobile, updateLive]);
 
   const zoomAt = useCallback((resolveZoom, x, y, dx = 0, dy = 0) => {
     behavior.current = 'free';
@@ -146,13 +153,8 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   }, [adapter]);
   const zoomAroundCenter = useCallback(resolveZoom => {
     cancelAnimationFrame(clusterZoom.current);
-    const viewport = area.current;
-    const rect = viewport.getBoundingClientRect();
-    const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-    const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-    const leftInset = Math.max(0, left ? left.right - rect.left : 0);
-    const rightInset = Math.max(0, right ? rect.right - right.left : 0);
-    zoomAt(resolveZoom, (viewport.clientWidth + leftInset - rightInset) / 2, viewport.clientHeight / 2);
+    const { local } = measureViewport(area.current);
+    zoomAt(resolveZoom, (local.left + local.right) / 2, (local.top + local.bottom) / 2);
   }, [zoomAt]);
 
   function expandCluster({ x, y }) {
@@ -183,11 +185,11 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   const selectedFrame = bridges.get(selected);
   const selectedDocument = selectedFrame?.documentKey;
   useEffect(() => {
-    if (!selectedDocument) return;
+    if (!active || !selectedDocument) return;
     return selectedFrame.subscribeInspection(message => {
       if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) runZoomCommand(message.key);
     });
-  }, [selectedFrame, selectedDocument, runZoomCommand]);
+  }, [active, selectedFrame, selectedDocument, runZoomCommand]);
 
   const select = useCallback(id => {
     behavior.current = 'free';
@@ -215,6 +217,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   }, [adapter]);
 
   useEffect(() => {
+    if (!active) return;
     const viewport = area.current;
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
@@ -265,7 +268,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       },
     });
     return () => { controller.abort(); stopZoom(); releaseSpace(); };
-  }, [pan, runZoomCommand, zoomAt]);
+  }, [active, pan, runZoomCommand, zoomAt]);
 
   function beginPan(event) {
     const space = area.current.hasAttribute('data-space-pan');
@@ -315,12 +318,14 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
-      <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
+      <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
-        overlays={overlays} onToggleOverlays={onToggleOverlays}
-        mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} onOpenReview={onOpenReview} />
+        mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}
+        onToggleInspector={onToggleInspector} onOpenReview={onOpenReview} />
     </section>
     <CanvasAnnotations scene={scene} review={review} bridges={bridges} area={area}
-      visible={overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+      visible={active && overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+    {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
+      zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;
 }

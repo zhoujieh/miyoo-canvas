@@ -1,26 +1,33 @@
 import React from 'react';
-import { ChevronDown } from 'lucide-react';
-import { Button } from '@astryxdesign/core/Button';
+import { Menu, Pin, PinOff, X } from 'lucide-react';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
-import { LayoutHeader } from '@astryxdesign/core/Layout';
-import { VStack } from '@astryxdesign/core/VStack';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { WorkspaceSlot } from './workspace-slots';
 
-export function WorkspaceHeader({ title, onToggleScenes, scenesOpen }) {
-  return <LayoutHeader padding={0} className="workspace-topbar">
-    <HStack className="workspace-header" align="center" justify="between" gap={2}>
-      <HStack align="center" gap={2} className="workspace-project">
-        <VStack gap={0} className="workspace-project-text">
-          <Heading level={1} maxLines={onToggleScenes ? undefined : 1} className="workspace-title">
-            {onToggleScenes
-              ? <Button size="sm" variant="ghost" label={title} className="workspace-scene-trigger"
-                  aria-label={`${title} · 切换场景`} aria-haspopup="dialog" aria-expanded={scenesOpen}
-                  endContent={<Icon icon={ChevronDown} />} onClick={onToggleScenes} />
-              : title}
-          </Heading>
-        </VStack>
-      </HStack>
+export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow }) {
+  return <header className="workspace-topbar workspace-pill" data-viewport-edge="top">
+    <HStack align="center" gap={1}>
+      <IconButton size="sm" variant="ghost" label={narrow ? title + ' · 切换场景' : '切换场景菜单'}
+        className="workspace-scene-trigger" icon={<Icon icon={Menu} />} onClick={onToggleScenes}
+        aria-keyshortcuts="Meta+. Tab" aria-haspopup={narrow ? 'dialog' : undefined}
+        aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
+      <Heading level={1} maxLines={1} className="workspace-title">{title}</Heading>
     </HStack>
-  </LayoutHeader>;
+  </header>;
+}
+
+export function ScenePanelHeader({ title, pinned, onToggle, registry, narrow, status, children }) {
+  return <header className="workspace-scene-heading">
+    <HStack align="center" gap={1} justify="between">
+      <HStack align="center" gap={1} className="workspace-scene-project">
+        <Heading level={2} maxLines={1} className="panel-title">{title}</Heading>
+        {status}
+      </HStack>
+      <IconButton size="sm" variant="ghost" label={narrow ? '关闭场景菜单' : pinned ? '收起场景菜单' : '钉住场景菜单'}
+        icon={<Icon icon={narrow ? X : pinned ? PinOff : Pin} />} onClick={onToggle} />
+    </HStack>
+    <WorkspaceSlot name="left-entry" registry={registry}>{children}</WorkspaceSlot>
+  </header>;
 }

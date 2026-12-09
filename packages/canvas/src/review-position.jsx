@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Card } from '@astryxdesign/core/Card';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { formatAnnotationTime } from './annotation-time.mjs';
+import { measureViewport } from './viewport-insets.mjs';
 
 const pinSize = 28;
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
@@ -25,14 +26,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       const viewport = area.current;
       if (!viewport) return;
       const { scene, review, bridges } = latest.current;
-      const plane = viewport.getBoundingClientRect();
-      const leftPanel = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-      const rightPanel = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-      const bounds = {
-        left: Math.max(0, plane.left, leftPanel?.right ?? 0),
-        right: Math.min(innerWidth, plane.right, rightPanel?.left ?? innerWidth),
-        top: Math.max(0, plane.top), bottom: Math.min(innerHeight, plane.bottom),
-      };
+      const { bounds } = measureViewport(viewport);
       const boards = new Map(scene.boards.map(board => [board.id, board]));
       const geometry = new Map();
       const anchors = new Map();
