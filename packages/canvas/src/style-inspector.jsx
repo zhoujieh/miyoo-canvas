@@ -1,20 +1,16 @@
 import React, { useState } from 'react';
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeftRight,
   Code as CodeIcon, Redo2, RotateCcw, Scan, Square, SquareSquare, Undo2 } from 'lucide-react';
-import { Button } from '@astryxdesign/core/Button';
-import { HStack, StackItem } from '@astryxdesign/core/Layout';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Text } from '@astryxdesign/core/Text';
-import { Selector } from '@astryxdesign/core/Selector';
-import { VStack } from '@astryxdesign/core/VStack';
+import { Button, HStack, Icon, IconButton, Selector, StackItem, Text, VStack } from './ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
 import { AxisInput, CssInput, InspectorField, InspectorSection, numericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
+import { changedFields, defaultInspectorGroups } from './ui/panel-state.mjs';
+import { usePanelState } from './ui/use-panel-state';
+import { Segmented, EmptyState } from './ui';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
 const alignments = [
@@ -27,7 +23,7 @@ function fieldMark(mark) {
   return function FieldMark(props) {
     return <svg {...props} viewBox="0 0 16 16" aria-hidden="true">
       <text x="8" y="8" textAnchor="middle" dominantBaseline="central" fill="currentColor"
-        fontSize={mark.length === 1 ? 12 : 8}>{mark}</text>
+        className="ui-field-mark">{mark}</text>
     </svg>;
   };
 }
@@ -56,14 +52,14 @@ function NumberField({ item, onChange, icon, steppers, min, max }) {
     onChange={(value, group) => onChange(opacity ? String(value / 100) : value + unit, group)} />;
 }
 
-function PaddingRow({ item, onChange, children }) {
+function PaddingRow({ item, onChange, children, changed }) {
   const [perSide, setPerSide] = useState(false);
   const parts = item.value.split(/\s+/);
   const [top, right = top, bottom = top, left = right] = parts;
   const compact = parts.length <= 4 && top === bottom && right === left
     && [top, right].every(part => numericValue(part) !== null);
   const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
-  return <InspectorField label={item.label}>
+  return <InspectorField label={item.label} changed={changed}>
     {perSide || !compact ? <CssInput item={item} onChange={onChange} /> : <>
       <AxisInput disabled={item.disabled} icon={ArrowLeftRight} label="水平内边距" min={0} value={numericValue(right)}
         onChange={(value, group) => onChange(valueFor(top, value + 'px'), group)} />
@@ -90,10 +86,8 @@ function AlignmentField({ item, onChange }) {
   const value = { left: 'start', right: 'end' }[item.value] || item.value;
   if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} onChange={onChange} />;
   return <StackItem size="fill">
-    <SegmentedControl label={item.label} size="sm" layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}>
-      {alignments.map(([id, label, icon]) => <SegmentedControlItem key={id} value={id} label={label}
-        isLabelHidden icon={<Icon icon={icon} size="sm" />} />)}
-    </SegmentedControl>
+    <Segmented label={item.label} layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}
+      options={alignments.map(([value, label, icon]) => ({ value, label, icon }))} />
   </StackItem>;
 }
 
@@ -112,7 +106,8 @@ const columnPairs = {
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
 };
 
-function StyleSections({ css, element, changes, disabled, onChange, onRestore }) {
+function StyleSections({ css, onlyChanges, element, changes, disabled, onChange, onRestore }) {
+  const [expanded, setExpanded] = usePanelState('miyoo-inspector-groups', defaultInspectorGroups);
   const getValue = property => {
     const style = element.styles[property];
     const authored = changes.find(change => change.prop === property)?.value ?? style.inline;
@@ -121,9 +116,14 @@ function StyleSections({ css, element, changes, disabled, onChange, onRestore })
   const bind = (property, token) => onChange(property, tokenReference(token));
 
   return <VStack gap={0} data-testid="selected-element">
+    {onlyChanges && !changes.length && <EmptyState title="暂无已改动字段" hint="关闭仅看已改动，可查看全部属性。" />}
     {styleGroups.map(([title, props]) => {
       const groups = tokenGroups(element.tokens ?? [], props);
+      const changed = changedFields(changes, props);
+      if (onlyChanges && !changed.size) return null;
+      const open = css || onlyChanges || expanded.includes(title);
       function field(property) {
+        if (onlyChanges && !changed.has(property)) return null;
         const style = element.styles[property];
         const value = getValue(property);
         const label = props[property];
@@ -137,12 +137,12 @@ function StyleSections({ css, element, changes, disabled, onChange, onRestore })
         const picker = !css && token && !disabled && <TokenPicker title={label} groups={[group]}
           boundName={token.name} getValue={getValue} onSelect={bind} />;
         if (!css && !picker && property === 'padding') {
-          return <PaddingRow key={property} item={item} onChange={update}>{reset}</PaddingRow>;
+          return <PaddingRow key={property} item={item} onChange={update} changed={Boolean(change)}>{reset}</PaddingRow>;
         }
         const number = numbers[property];
         const color = colorProperties.has(property);
         const showLabel = css || picker || (!number?.icon && property !== 'fontWeight');
-        return <InspectorField key={property} label={showLabel ? label : undefined}>
+        return <InspectorField key={property} changed={Boolean(change)} label={showLabel ? label : undefined}>
           {!css && color && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
           {picker || (css ? <CssInput item={item} onChange={update} />
             : number ? <NumberField item={item} onChange={update} {...number} />
@@ -154,7 +154,8 @@ function StyleSections({ css, element, changes, disabled, onChange, onRestore })
       }
       const pairs = columnPairs[title] ?? [];
       const paired = pairs.flat();
-      return <InspectorSection key={title} title={title}
+      return <InspectorSection key={title} title={title} count={changed.size ? '已改 ' + changed.size : undefined}
+        expanded={open} onToggle={css || onlyChanges ? undefined : () => setExpanded(open ? expanded.filter(item => item !== title) : [...expanded, title])}
         action={!disabled && <TokenPicker title={title} groups={groups} getValue={getValue} onSelect={bind} />}>
         {pairs.map(pair => <HStack key={pair[0]} className="canvas-inspector-columns">{pair.map(field)}</HStack>)}
         {Object.keys(props).filter(name => !paired.includes(name)).map(field)}
@@ -172,6 +173,7 @@ export function DraftRefresh({ styles }) {
 
 export function StyleInspector({ styles, notice }) {
   const [css, setCss] = useState(false);
+  const [onlyChanges, setOnlyChanges] = useState(false);
   const { frame, element, selectedPage, refreshed, pending } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
   return <InspectorPanel title={element.label || element.tag} className="canvas-style-inspector" notice={notice} actions={<>
@@ -189,7 +191,9 @@ export function StyleInspector({ styles, notice }) {
   </>}>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
-      <StyleSections key={frame.documentKey + ":" + element.selector} css={css} element={element}
+      <label className="ui-change-filter"><input type="checkbox" checked={onlyChanges}
+        onChange={event => setOnlyChanges(event.target.checked)} />仅看已改动</label>
+      <StyleSections key={frame.documentKey + ":" + element.selector} css={css} element={element} onlyChanges={onlyChanges}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
     </VStack>

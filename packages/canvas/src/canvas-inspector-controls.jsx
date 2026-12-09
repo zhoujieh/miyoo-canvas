@@ -1,28 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
-import { NumberInput } from '@astryxdesign/core/NumberInput';
-import { Popover } from '@astryxdesign/core/Popover';
-import { Section } from '@astryxdesign/core/Section';
-import { Slider } from '@astryxdesign/core/Slider';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { HStack, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { isStyleValue } from './style-handoff-model.mjs';
+import { SectionHeader } from './ui';
 
-export function InspectorSection({ title, action, children }) {
-  return <Section paddingInline={3} paddingBlock={2} variant="transparent" dividers={['bottom']} aria-label={title}
-    className="canvas-inspector-section">
-    <VStack gap={1.5}>
-      <HStack gap={1} vAlign="center" justify="between" className="canvas-inspector-section-title">
-        <Text type="label" size="sm" weight="semibold" className="canvas-inspector-heading">{title}</Text>
+export function InspectorSection({ title, action, count, expanded = true, onToggle, children }) {
+  const id = useId();
+  return <section aria-label={title} className="canvas-inspector-section">
+      <HStack gap={1} vAlign="center" className="canvas-inspector-section-title">
+        <SectionHeader title={title} count={count} expanded={expanded} controls={id} onToggle={onToggle} />
         {action}
       </HStack>
-      {children}
-    </VStack>
-  </Section>;
+      <VStack id={id} gap={1} className="ui-inspector-fields" hidden={!expanded}>{children}</VStack>
+  </section>;
 }
 
-export function InspectorField({ label, children }) {
-  return <VStack gap={0.5} className="canvas-inspector-field">
+export function InspectorField({ label, children, changed }) {
+  return <VStack gap={0.5} className="canvas-inspector-field" data-changed={changed || undefined}>
     {label && <Text type="caption" size="sm" color="secondary" maxLines={1}>{label}</Text>}
     <HStack gap={1} vAlign="center">{children}</HStack>
   </VStack>;

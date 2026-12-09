@@ -192,7 +192,7 @@ function measure(state, palette, exemptions, checks) {
     const padding = parseFloat(css(content).paddingBlockEnd) + parseFloat(css(panel).paddingBlockEnd);
     if (fill > padding + 1) issue('height', panel, { actual: panelHeight, excess: Math.round(fill - padding) });
   }
-  if (['S2', 'S3'].includes(state)) {
+  if (['S1', 'S2', 'S3'].includes(state)) {
     const labels = nodes.filter(node => node.matches('.flow-link-label'));
     const boards = [...document.querySelectorAll('[data-board-surface]')];
     for (const [index, label] of labels.entries()) {

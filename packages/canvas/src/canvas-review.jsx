@@ -1,18 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { List, ListItem } from '@astryxdesign/core/List';
-import { Popover } from '@astryxdesign/core/Popover';
-import { TextInput } from '@astryxdesign/core/TextInput';
-import { Text } from '@astryxdesign/core/Text';
-import { VStack } from '@astryxdesign/core/VStack';
-import { Theme } from '@astryxdesign/core/theme';
-import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { ArrowUp, Check, Ellipsis, ImagePlus, Pencil, Trash2, X } from 'lucide-react';
+import { AlertDialog, DropdownMenu, HStack, Icon, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
+import { EmptyState, ListRow, Segmented } from './ui';
+import { ArrowUp, Check, Ellipsis, ImagePlus, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
@@ -71,7 +61,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   const busy = useRef(false);
   const frame = bridges.get(selected);
   const documentKey = frame?.documentKey;
-  const note = items.find(item => item.id === active);
+  const note = stored.find(item => item.id === active);
   const identity = author.trim() || '我';
   const noteMissing = Boolean(active && (!note || !boards.has(note.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !repliesOf(note).some(reply => reply.id === draft.replyId));
@@ -294,7 +284,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   }
 
   return {
-    items, active, note, draft, parked, remove, pending, message, inspectorMessage, author, replies,
+    items, stored, active, note, draft, parked, remove, pending, message, inspectorMessage, author, replies,
     rowHighlight: rowPointer ?? rowFocus, pinHighlight: pinPointer ?? pinFocus,
     setRowPointer, setRowFocus, setPinPointer, setPinFocus,
     changeAuthor, add, open, leave, resume, dismissExpanded, submit, sendReply, edit,
@@ -391,7 +381,7 @@ function metadata(item, number) {
 }
 
 function StatusAction({ item, review, inInspector = false }) {
-  if (item.status === 'orphaned') return null;
+  if (item.status === 'orphaned' || item.status === 'resolved') return null;
   const label = "标记已处理";
   return <IconButton size="sm" variant="ghost" label={label} tooltip={label}
     icon={<Icon icon={Check} />} data-annotation-status-action={label}
@@ -474,15 +464,18 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
 
 function ReviewRow({ item, review }) {
   const id = item.id;
-  return <ListItem data-annotation-id={id} onClick={() => review.open(item, true)} isSelected={review.active === id}
-    data-review-highlighted={review.pinHighlight === id || review.rowHighlight === id}
+  const status = item.status === 'resolved' ? '已处理' : '未处理';
+  const time = formatAnnotationTime(item.createdAt);
+  return <ListRow compact onClick={() => review.open(item, true)} selected={review.active === id}
+    containerProps={{ 'data-annotation-id': id, 'data-review-highlighted': review.pinHighlight === id || review.rowHighlight === id }}
     onMouseEnter={() => review.setRowPointer(id)} onMouseLeave={() => review.setRowPointer(null)}
     onFocus={() => review.setRowFocus(id)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) review.setRowFocus(null);
     }}
-    label={<Text type="body" maxLines={3} className="canvas-annotation-message">{item.text}</Text>}
-    description={<Text type="caption" color="secondary">{metadata(item, review.items.indexOf(item) + 1)}</Text>}
-    endContent={<HStack gap={0.5} className="inspector-row-actions">
+    icon={<Icon icon={item.status === 'resolved' ? Check : MessageSquare} />}
+    title={[item.text, metadata(item), status].join(' · ')}
+    text={item.text} meta={<span title={[status, item.author, time].filter(Boolean).join(' · ')}>{status}</span>}
+    actions={<HStack gap={0.5} className="inspector-row-actions">
       <StatusAction item={item} review={review} inInspector />
       <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Icon icon={Trash2} />}
         isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.requestDelete(item); }} />
@@ -498,12 +491,16 @@ export function ReviewAuthor({ review }) {
 }
 
 export function ReviewInspector({ review, selected, boards }) {
-  const notes = review.items.filter(item => item.scene === selected && item.status !== 'orphaned');
+  const [filter, setFilter] = useState('open');
+  const notes = review.stored.filter(item => item.scene === selected && item.status !== 'orphaned'
+    && (filter === 'all' || (filter === 'resolved') === (item.status === 'resolved')));
   const orphaned = review.items.filter(item => !boards.has(item.scene) || item.status === 'orphaned');
-  return <VStack gap={3} className="review-inspector">
-    {notes.length ? <List density="compact" edge="flush" hasDividers className="review-sidebar-list" aria-label="标注">
+  return <VStack gap={1} className="review-inspector">
+    <Segmented label="筛选评审" layout="fill" value={filter} onChange={setFilter}
+      options={[{ value: 'all', label: '全部' }, { value: 'open', label: '未处理' }, { value: 'resolved', label: '已处理' }]} />
+    {notes.length ? <div className="review-sidebar-list" aria-label="标注">
       {notes.map(item => <ReviewRow key={item.id} item={item} review={review} />)}
-    </List> : <Text type="caption" color="secondary">暂无标注</Text>}
+    </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? '按 C 后点击画板添加。' : '切换筛选查看其他标注。'} />}
     {!!orphaned.length && <VStack gap={1}>
       <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
       {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">

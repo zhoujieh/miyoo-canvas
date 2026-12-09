@@ -13,6 +13,8 @@ import { measureViewport, viewportObstacle } from './viewport-insets.mjs';
 import { AgentCursorsLayer } from './agent-cursors';
 import { agentInScene, animateAgentFocus } from './agent-presence';
 
+import { canvasDensity } from './ui/panel-state.mjs';
+
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
 const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
@@ -308,7 +310,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
-      data-density={zoom < 0.6 ? 'overview' : zoom > 1.5 ? 'detail' : 'working'}
+      data-density={canvasDensity(zoom)}
       onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
       onPointerUp={event => { guides.end(event); endPan(event); }}
       onLostPointerCapture={event => {

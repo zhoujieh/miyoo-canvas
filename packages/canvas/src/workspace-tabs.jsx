@@ -1,14 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import { Button } from '@astryxdesign/core/Button';
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { Markdown } from '@astryxdesign/core/Markdown';
-import { Text } from '@astryxdesign/core/Text';
-import { TextArea } from '@astryxdesign/core/TextArea';
-import { TextInput } from '@astryxdesign/core/TextInput';
+import { Button, DropdownMenu, HStack, Icon, IconButton, Markdown, Text, TextArea, TextInput } from './ui/controls';
 import { canvasTabId, closeWorkspaceTab, createTabRegistry, webpageUrl } from './workspace-registry.mjs';
 
 function MarkdownTab({ title, onTitle }) {

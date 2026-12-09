@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
+import { SegmentedControl, SegmentedControlItem, Icon } from './controls';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
@@ -17,16 +17,16 @@ export function PanelHeader({ as: Element = 'h2', title, actions, className, tit
   </header>;
 }
 
-export function SectionHeader({ title, count, expanded, controls, onToggle }) {
+export function SectionHeader({ title, count, expanded, controls, onToggle, ...props }) {
   const label = <><span className="ui-section-title">{title}</span>{count !== undefined && <span className="ui-section-count">{count}</span>}</>;
   if (!onToggle) return <h3 className="ui-section-header">{label}</h3>;
   const Chevron = expanded ? ChevronDown : ChevronRight;
-  return <button className="ui-section-header" type="button" aria-expanded={expanded} aria-controls={controls} onClick={onToggle}>
+  return <button className="ui-section-header" type="button" aria-expanded={expanded} aria-controls={controls} onClick={onToggle} {...props}>
     <Chevron aria-hidden="true" />{label}
   </button>;
 }
 
-export function ListRow({ text, icon, meta, actions, selected, compact, className, tooltip, ...props }) {
+export function ListRow({ text, icon, meta, actions, selected, compact, className, tooltip, containerProps, ...props }) {
   const row = <button className={classes('ui-list-row', className)} type="button" aria-current={selected || undefined}
     data-selected={selected || undefined} data-compact={compact || undefined} {...props}>
     {icon && <span className="ui-list-icon" aria-hidden="true">{icon}</span>}
@@ -34,7 +34,7 @@ export function ListRow({ text, icon, meta, actions, selected, compact, classNam
     {meta !== undefined && <span className="ui-list-meta">{meta}</span>}
   </button>;
   const trigger = tooltip ? <Tooltip content={tooltip} placement="end" focusTrigger="always" hasHoverIndication={false}>{row}</Tooltip> : row;
-  return actions ? <div className="ui-list-with-actions">{trigger}<div className="ui-list-actions">{actions}</div></div> : trigger;
+  return actions ? <div className="ui-list-with-actions" {...containerProps}>{trigger}<div className="ui-list-actions">{actions}</div></div> : trigger;
 }
 
 export function Field({ icon, unit, changed, className, ...props }) {
@@ -55,7 +55,10 @@ export function EdgeLabel({ text, className, ...props }) {
 
 export function ToolCapsule({ className, groups }) {
   return <div className={classes('ui-tool-capsule', className)}>
-    {groups.map(({ id, label, actions }) => <div key={id} role="group" aria-label={label}>{actions}</div>)}
+    {groups.map(({ id, label, actions }, index) => <React.Fragment key={id}>
+      {index > 0 && <hr className="ui-tool-divider astryx-divider" data-orientation="horizontal" />}
+      <div role="group" aria-label={label}>{actions}</div>
+    </React.Fragment>)}
   </div>;
 }
 
@@ -67,14 +70,15 @@ export function ToolButton({ label, shortcut, icon: Icon, selected, className, .
 }
 
 export function Segmented({ options, ...props }) {
-  return <SegmentedControl size="sm" {...props}>
-    {options.map(({ value, label }) => <SegmentedControlItem key={value} value={value} label={label} />)}
+  return <SegmentedControl size="sm" className="ui-segmented" {...props}>
+    {options.map(({ value, label, icon }) => <SegmentedControlItem key={value} value={value} label={label}
+      isLabelHidden={Boolean(icon)} icon={icon && <Icon icon={icon} size="sm" />} />)}
   </SegmentedControl>;
 }
 
 export function EmptyState({ title, hint, action, onAction }) {
   return <div className="ui-empty-state" data-design-empty-state="">
-    <div>{title}</div>
+    <div className="ui-empty-title">{title}</div>
     {action ? <button type="button" className="ui-empty-action" aria-label={action} onClick={onAction}>{hint}</button> : <div>{hint}</div>}
   </div>;
 }

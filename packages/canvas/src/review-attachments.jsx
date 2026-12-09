@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
+import { Dialog, DialogHeader, Icon, IconButton } from './ui/controls';
 import { Film, ImagePlus, X } from 'lucide-react';
 
 const MiB = 1024 ** 2;

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ContextMenu } from '@astryxdesign/core/ContextMenu';
+import { ContextMenu } from './ui/controls';
 import { ArrowLeft, ArrowRight, Focus, RefreshCw, SeparatorVertical, SeparatorHorizontal, EyeOff, Eye, X, Eraser } from 'lucide-react';
 import { contextKind } from './canvas-guides.mjs';
 import { composingEvent } from './review-tools';

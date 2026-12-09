@@ -1,16 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Theme } from '@astryxdesign/core/theme';
-import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { Icon } from '@astryxdesign/core/Icon';
+import { Center, Drawer, Icon, IconButton, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
 import { ChevronRight, X } from 'lucide-react';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { Center } from '@astryxdesign/core/Center';
-import { Drawer } from '@astryxdesign/core/Drawer';
-import { LayoutPanel } from '@astryxdesign/core/Layout';
-import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
-import { percent, pixel } from '@astryxdesign/core/Resizable/utils';
-import { Text } from '@astryxdesign/core/Text';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
@@ -37,6 +28,7 @@ import '@astryxdesign/core/astryx.css';
 import '@astryxdesign/theme-neutral/theme.css';
 import './tokens.css';
 import './workspace.css';
+import './ui/shell.css';
 
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
 const sidebarWidths = {

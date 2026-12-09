@@ -1,12 +1,12 @@
 import React from 'react';
-import { Button } from '@astryxdesign/core/Button';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { Button, Tooltip } from './ui/controls';
 import { agentAction } from './agent-presence';
 import './agent-presence.css';
+import { Pill } from './ui';
 
 export function AgentStatusPill({ agents, onFollow }) {
   if (!agents.length) return null;
-  return <aside data-agent-status-pill="" aria-label="活跃 Agent">
+  return <Pill as="aside" data-agent-status-pill="" aria-label="活跃 Agent">
     <span className="agent-status-count">{agents.length} 位 Agent</span>
     <div className="agent-status-list">
       {agents.map(agent => {
@@ -21,5 +21,5 @@ export function AgentStatusPill({ agents, onFollow }) {
         </Tooltip>;
       })}
     </div>
-  </aside>;
+  </Pill>;
 }

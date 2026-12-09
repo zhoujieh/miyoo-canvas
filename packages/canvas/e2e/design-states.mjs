@@ -8,7 +8,7 @@ import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S5', 'S6', 'S7', 'S8'];
 const dimensions = [[1440, 900], [1024, 720]];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
@@ -117,6 +117,7 @@ async function verifySlice(b, state, width, height) {
     return {
       nav: panel('#desktop-scenes:not([inert]) [data-design-panel]'),
       inspector: panel('.ui-inspector-empty'),
+      tools: panel('.canvas-controls'),
       edges: visible('.flow-link-group').length,
       labels: visible('.flow-link-label').length,
       subtitles: visible('.board-subtitle').length,
@@ -152,13 +153,14 @@ async function verifySlice(b, state, width, height) {
   if (state === 'S7') {
     assert.equal(Math.round(visuals.inspector.width), 280, '检查器默认宽度 280px');
     assert.ok(visuals.inspector.height <= 136, '右栏空状态紧凑');
+    assert.equal(Math.round(visuals.tools.left - visuals.inspector.right), 8, '检查器与工具胶囊间距 8px');
   }
 }
 
 function cameraFor(state, width) {
   const positions = {
     S1: [width === 1440 ? 166 : 46, width === 1440 ? 96 : 88, 0.35, ':overview'], S2: [285, 97, 0.8, ':overview'],
-    S3: [335, 75, 1.6, 'flow-1'], S4: [295, 85, 0.8, 'flow-1'], S5: [295, 85, 0.8, 'flow-1'],
+    S3: [335, 75, 1.6, 'flow-1'], S4a: [295, 85, 0.8, 'flow-1'], S4b: [295, 85, 0.8, 'flow-1'], S5: [295, 85, 0.8, 'flow-1'],
     S6: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'], S8: [300, 100, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
@@ -216,7 +218,10 @@ export async function runDesignStates(output, inspect, selected = states) {
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
             const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
-              source: `if (window === window.top) localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});`,
+              source: `if (window === window.top) {
+                localStorage.removeItem('miyoo-inspector-groups');
+                localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});
+              }`,
             });
             await b.call('Page.navigate', { url: origin });
             await b.wait('.workspace-zoom');
@@ -227,18 +232,43 @@ export async function runDesignStates(output, inspect, selected = states) {
             if (state === 'S1') {
               if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
               await b.mouse('mouseMoved', width / 2, height - 65, 'none');
-            } else if (state === 'S4') {
+            } else if (state === 'S4a' || state === 'S4b') {
               await b.wait(frame + '[data-miyoo-bridge="ready"]');
               await b.focus(plane);
               await b.key('v');
               await b.wait(plane + '[data-mode="edit"]');
               await chooseElement(b, 1);
+              const cssMode = action('编辑 CSS 值');
+              await b.click(cssMode);
+              const changed = 'input[data-style-property="fontSize"]';
+              await b.point(changed);
+              await b.fill(changed, '15px');
+              await b.key('Tab');
+              await b.wait('.canvas-inspector-section[aria-label="排版"] [data-changed="true"]');
+              await b.click(cssMode);
+              const toggles = '.canvas-inspector-section button.ui-section-header[aria-expanded][aria-controls]';
+              const group = title => `.canvas-inspector-section[aria-label="${title}"] button.ui-section-header`;
+              await b.wait(group('布局') + '[aria-expanded="true"]');
+              await b.wait(group('排版') + '[aria-expanded="true"]');
+              const closed = await b.evaluate(sel => [...document.querySelectorAll(sel + '[aria-expanded="false"]')]
+                .map(node => node.closest('section').getAttribute('aria-label')), toggles);
+              assert.equal(closed.length, 4);
+              if (state === 'S4a') {
+                for (const title of closed) await b.click(group(title));
+                assert.equal(await b.query(toggles + '[aria-expanded="false"]'), false);
+                await b.evaluate(() => { document.querySelector('.inspector-content').scrollTop = 0; });
+              }
             } else if (state === 'S5') await editDrafts(b);
             else if (state === 'S6') {
               await b.focus(plane);
               await b.key('c');
               await b.wait('.review-inspector');
-              assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length), 30);
+              const count = () => b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length);
+              assert.equal(await count(), 30);
+              for (const [filter, expected] of [['all', 36], ['resolved', 6], ['open', 30]]) {
+                await b.click(`.review-inspector button[data-value="${filter}"]`);
+                await waitFor(async () => await count() === expected, '筛选结果 ' + filter);
+              }
             } else if (state === 'S7') await openInspector(b);
             else if (state === 'S8') {
               await Promise.all(['设计', '开发', '评审'].map((name, index) => tools('canvas_set_presence', {

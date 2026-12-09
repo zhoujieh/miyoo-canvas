@@ -1,6 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Card } from '@astryxdesign/core/Card';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { Card, Tooltip } from './ui/controls';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { measureViewport } from './viewport-insets.mjs';
 

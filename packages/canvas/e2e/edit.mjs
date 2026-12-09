@@ -57,8 +57,19 @@ try {
       await replaceFile(annotations, JSON.stringify(notes, null, 2) + '\n');
     };
     const action = name => 'button[aria-label="' + name + '"]';
+    const clickProjected = async selector => {
+      await b.wait(selector);
+      const point = await waitFor(async () => {
+        const xy = await b.point(selector);
+        await b.mouse('mouseMoved', ...xy, 'none');
+        return await b.evaluate((selector, x, y) => new Promise(resolve => requestAnimationFrame(() => {
+          resolve(document.elementFromPoint(x, y)?.closest(selector) === document.querySelector(selector));
+        })), selector, ...xy) && xy;
+      }, '相机移动后浮动控件可点击：' + selector);
+      await b.clickAt(...point);
+    };
     const noteAction = async label => {
-      await b.click(action('标注操作'));
+      await clickProjected(action('标注操作'));
       await selectMenuItem(label);
     };
     const selectMenuItem = async label => {
@@ -242,7 +253,7 @@ try {
     await b.wait(titleButton);
     await focusBoard();
     await b.wait(action('打开标注 3'));
-    await b.click(action('打开标注 3'));
+    await clickProjected(action('打开标注 3'));
     await visibleText('.canvas-annotation-overlay', 'P3 回复');
     await noteAction('删除');
     await b.wait('dialog[open]');

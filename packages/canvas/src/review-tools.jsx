@@ -1,9 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
-import { Text } from '@astryxdesign/core/Text';
-import { VStack } from '@astryxdesign/core/VStack';
+import { Dialog, DialogHeader, HStack, Layout, LayoutContent, Text, VStack } from './ui/controls';
 import { ShortcutTooltip } from './shortcut-tooltip';
 
 export const shortcutList = [

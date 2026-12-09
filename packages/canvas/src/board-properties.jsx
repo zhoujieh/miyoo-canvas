@@ -1,12 +1,5 @@
 import React, { useId, useRef, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { Selector } from '@astryxdesign/core/Selector';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
-import { VStack } from '@astryxdesign/core/VStack';
+import { Button, HStack, Icon, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
 import { Redo2, Undo2 } from 'lucide-react';
 import { writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';

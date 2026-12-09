@@ -616,8 +616,8 @@
     ],
     "target": [
       "packages/canvas/src/flow-adapter.jsx",
-      64,
-      66
+      65,
+      67
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -632,8 +632,8 @@
     ],
     "target": [
       "packages/canvas/src/device-frame.jsx",
-      53,
-      54
+      52,
+      53
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -680,8 +680,8 @@
     ],
     "target": [
       "packages/canvas/src/workspace.jsx",
-      177,
-      187
+      169,
+      179
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -696,8 +696,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas.jsx",
-      187,
-      194
+      189,
+      196
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -712,8 +712,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      166,
-      200
+      156,
+      190
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -728,8 +728,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      120,
-      164
+      110,
+      154
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -744,8 +744,8 @@
     ],
     "target": [
       "packages/canvas/src/review-position.jsx",
-      13,
-      107
+      12,
+      106
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -760,8 +760,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      393,
-      399
+      383,
+      390
     ],
     "change": "协议适配、删除业务",
     "kind": "adapter",
@@ -776,8 +776,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      500,
-      517
+      493,
+      514
     ],
     "change": "协议适配、删除业务",
     "kind": "adapter",

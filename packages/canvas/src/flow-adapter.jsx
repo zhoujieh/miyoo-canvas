@@ -4,6 +4,7 @@ import '@xyflow/react/dist/style.css';
 import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { FlowLink } from './flow-links';
+import { distributeLabels, roundedEdgePath, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
@@ -74,6 +75,9 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
         {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
       </button>
       {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
+      <span className="board-detail">{board.device.w} × {board.device.h} px
+        {board.status && <span> · {{ ready: '就绪', draft: '草稿', pending: '待完成' }[board.status] ?? board.status}</span>}
+      </span>
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
@@ -116,14 +120,25 @@ function graphOf(scene, onFollow) {
     port('out', 'source', Position.Right, board.w, board.h / 2),
   ]]));
   const byId = new Map(scene.boards.map(board => [board.id, board]));
-  const edges = scene.edges.map(edge => {
+  const routes = scene.edges.map(edge => ({ ...edge,
+    route: routeEdge(byId.get(edge.from), byId.get(edge.to), scene.boards, edge.anchor?.point),
+  }));
+  let lastZoom, lastLabels;
+  const labels = zoom => {
+    if (zoom !== lastZoom) {
+      lastZoom = zoom;
+      lastLabels = distributeLabels(routes, scene.boards, zoom);
+    }
+    return lastLabels;
+  };
+  const edges = routes.map(edge => {
     const point = edge.anchor?.point;
     const source = byId.get(edge.from);
     const sourceHandle = point ? edge.id : 'out';
     if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, source.w, point.y * source.h));
     return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
       zIndex: 2, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: byId.get(edge.to).title, boards: scene.boards, onFollow } };
+      data: { ...edge, path: roundedEdgePath(edge.route.points), targetTitle: byId.get(edge.to).title, labels, onFollow } };
   });
   const nodes = [
     ...scene.boards.map(board => ({

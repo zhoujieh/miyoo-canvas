@@ -317,6 +317,8 @@ try {
 
     for (const title of ['位置', '布局', '外观', '排版', '填充', '描边']) {
       await b.wait('.canvas-inspector-section[aria-label="' + title + '"]');
+      const group = '.canvas-inspector-section[aria-label="' + title + '"] .ui-section-header';
+      if (await b.query(group + '[aria-expanded="false"]')) await b.click(group);
     }
     assert.equal(Object.keys(picked.data.element.styles).length, 22);
     const tokens = new Map(picked.data.element.tokens.map(({ name, value }) => [name, value]));

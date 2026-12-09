@@ -1,12 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Button } from '@astryxdesign/core/Button';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { HStack, VStack } from '@astryxdesign/core/Layout';
-import { Popover } from '@astryxdesign/core/Popover';
-import { Selector, useCombobox } from '@astryxdesign/core/Selector';
-import { Text } from '@astryxdesign/core/Text';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { Button, HStack, Icon, IconButton, Popover, Selector, Text, Tooltip, VStack, useCombobox } from './ui/controls';
 import { Check, LayoutGrid, Search, X } from 'lucide-react';
 import { colorProperties, isStyleValue } from './style-handoff-model.mjs';
 

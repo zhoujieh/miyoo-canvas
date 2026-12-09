@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Text } from '@astryxdesign/core/Text';
+import { HStack, Text } from './ui/controls';
 import cellular from '../assets/status-cellular.svg';
 import wifi from '../assets/status-wifi.svg';
 import battery from '../assets/status-battery.svg';

@@ -1,7 +1,6 @@
 import React from 'react';
 import { CircleHelp } from 'lucide-react';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
+import { Icon, IconButton } from './ui/controls';
 import { HistoryActions } from './board-properties';
 import { ZoomMenu } from './canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';

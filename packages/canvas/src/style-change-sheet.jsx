@@ -1,27 +1,8 @@
 import React, { useState } from 'react';
 import { Crosshair, Pencil, RotateCcw } from 'lucide-react';
-import { AlertDialog } from '@astryxdesign/core/AlertDialog';
-import { Badge } from '@astryxdesign/core/Badge';
-import { Button } from '@astryxdesign/core/Button';
-import { Card } from '@astryxdesign/core/Card';
-import { Code } from '@astryxdesign/core/Code';
-import { CodeBlock } from '@astryxdesign/core/CodeBlock';
-import { Collapsible } from '@astryxdesign/core/Collapsible';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { Divider } from '@astryxdesign/core/Divider';
-import { Heading } from '@astryxdesign/core/Heading';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { Layout, LayoutContent, LayoutFooter, LayoutHeader } from '@astryxdesign/core/Layout';
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
-import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { Table } from '@astryxdesign/core/Table';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
-import { VStack } from '@astryxdesign/core/VStack';
+import { AlertDialog, Badge, Button, Code, CodeBlock, Collapsible, Dialog, DialogHeader, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, LayoutHeader, MetadataList, MetadataListItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
-import { EmptyState, Panel, PanelHeader, Pill } from './ui';
+import { EmptyState, Panel, PanelHeader, Pill, SectionHeader, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
@@ -30,8 +11,8 @@ function DraftAction({ label, glyph, action, disabled }) {
 }
 
 function DraftCard({ page, target, styles, onEdit }) {
-  return <Card padding={2}>
-    <VStack gap={1.5}>
+  return <section className="ui-draft-group" aria-label={target.selector}>
+    <VStack gap={1}>
       <HStack gap={0.5} justify="between" align="center">
         <Badge label={target.tag} />
         <HStack gap={0} align="center">
@@ -42,24 +23,15 @@ function DraftCard({ page, target, styles, onEdit }) {
         </HStack>
       </HStack>
       <Code className="handoff-selector" title={target.selector}>{target.selector}</Code>
-      <Divider />
-      {target.changes.map(change => <HStack key={change.prop} gap={0.5} align="start" justify="between">
-        <VStack gap={0.5} className="handoff-difference">
-          <Text size="sm" weight="semibold">{change.label}</Text>
-          <HStack gap={0.5} align="baseline" wrap="wrap">
-            <Code color="secondary" className="handoff-before">{change.before || '—'}</Code>
-            <Text size="sm" color="secondary" aria-hidden="true">→</Text>
-            <Code className="handoff-after">{change.after || '—'}</Code>
-          </HStack>
-          {change.token && <TokenValue token={change.token} />}
-        </VStack>
+      {target.changes.map(change => <div key={change.prop} className="ui-diff-action">
+        <Difference change={change} />
         <DraftAction label={'还原' + change.label} glyph={RotateCcw} disabled={styles.pending}
           action={() => styles.edit(page, target, { [change.prop]: null })} />
-      </HStack>)}
+      </div>)}
       <TextInput label="修改意图" isLabelHidden size="sm" value={target.note} width="100%"
         placeholder="补充修改意图，将写入修改单…" onChange={value => styles.note(page, target, value)} />
     </VStack>
-  </Card>;
+  </section>;
 }
 
 export function ChangeSheetPanel({ styles, actions, notice, canPick, onOpen, onPick, onEdit }) {
@@ -121,14 +93,15 @@ function TokenValue({ token }) {
   return <Text size="sm" color="secondary"><Code>{token.reference}</Code> · {token.value}</Text>;
 }
 
-const columns = [
-  { key: 'label', header: '属性' },
-  { key: 'before', header: '原值', renderCell: change => <Code className="handoff-before" color="secondary">{change.before || '—'}</Code> },
-  { key: 'after', header: '新值', renderCell: change => <VStack gap={0.5}>
-    <Code className="handoff-after">{change.after || '—'}</Code>
-    {change.token && <TokenValue token={change.token} />}
-  </VStack> },
-];
+function Difference({ change }) {
+  return <div className="ui-diff-row">
+    <Text size="sm" title={change.label}>{change.label}</Text>
+    <Code className="handoff-before" title={change.before}>{change.before || '—'}</Code>
+    <span aria-hidden="true" className="ui-diff-arrow">→</span>
+    <Code className="handoff-after" title={change.after}>{change.after || '—'}</Code>
+    {change.token && <div className="ui-diff-token"><TokenValue token={change.token} /></div>}
+  </div>;
+}
 const codeLocation = ({ path, line }) => path + (line ? ':' + line : '');
 
 function StructuredSheet({ pages }) {
@@ -142,18 +115,11 @@ function StructuredSheet({ pages }) {
           <Code>{codeLocation(location)}</Code>
         </MetadataListItem>)}
       </MetadataList>
-      {page.elements.map(target => <Card key={target.id} padding={2}>
-        <VStack gap={2}>
-          <HStack gap={1} align="center">
-            <Badge label={target.tag} />
-            <Code className="handoff-selector" title={target.selector}>{target.selector}</Code>
-          </HStack>
-          {target.note && <MetadataList label={{ position: 'top' }}>
-            <MetadataListItem label="修改意图">{target.note}</MetadataListItem>
-          </MetadataList>}
-          <Table aria-label={'样式差异 ' + target.selector} data={target.changes} columns={columns} density="compact" />
-        </VStack>
-      </Card>)}
+      {page.elements.map(target => <section key={target.id} className="ui-draft-group" aria-label={'样式差异 ' + target.selector}>
+        <SectionHeader title={target.selector} count={target.changes.length} />
+        {target.note && <Text size="sm" className="ui-draft-note">{target.note}</Text>}
+        {target.changes.map(change => <Difference key={change.prop} change={change} />)}
+      </section>)}
     </VStack>)}
   </VStack>;
 }
@@ -211,12 +177,8 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
       content={<LayoutContent padding={3} isScrollable>
         <VStack gap={3}>
           <HStack justify="between" align="center" gap={1} wrap="wrap">
-            <SegmentedControl label="修改单格式" size="sm" value={view}
-              onChange={value => { setView(value); setMessage(''); }}>
-              <SegmentedControlItem value="structured" label="结构化清单" />
-              <SegmentedControlItem value="markdown" label="Markdown" />
-              <SegmentedControlItem value="json" label="JSON" />
-            </SegmentedControl>
+            <Segmented label="修改单格式" value={view} onChange={value => { setView(value); setMessage(''); }}
+              options={[{ value: 'structured', label: '结构化清单' }, { value: 'markdown', label: 'Markdown' }, { value: 'json', label: 'JSON' }]} />
             <Badge variant="info" label={handoff.summary.elements + ' 个元素 · ' + handoff.summary.properties + ' 项属性'} />
           </HStack>
           {view === 'structured' ? <StructuredSheet pages={handoff.pages} /> :

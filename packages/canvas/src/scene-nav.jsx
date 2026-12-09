@@ -4,6 +4,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-
 import { sceneNavCharacter } from './scene-nav-icons.mjs';
 import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
 import { ListRow, SectionHeader } from './ui';
+import { usePanelState } from './ui/use-panel-state';
 
 export function useSceneOrder(scope, storage) {
   const [store] = useState(() => createSceneOrder(scope, storage));
@@ -29,14 +30,13 @@ function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
     </div>;
 }
 
-function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
+function SceneGroup({ title, hidden, items, current, onSwitch, onReorder, expanded, onToggle }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
   );
   const canSort = items.length > 1;
   const key = useId();
-  const [expanded, setExpanded] = useState(true);
 
   function onDragEnd({ active, over }) {
     if (!over || over.id === active.id) return;
@@ -60,7 +60,7 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
   }
 
   return <section className="scene-nav-group" aria-label={hidden ? undefined : title}>
-    {!hidden && <SectionHeader title={title} count={items.length} expanded={expanded} controls={key} onToggle={() => setExpanded(value => !value)} />}
+    {!hidden && <SectionHeader title={title} count={items.length} expanded={expanded} controls={key} onToggle={onToggle} />}
     <div id={key} hidden={!expanded}>
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
       <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
@@ -73,9 +73,11 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
 }
 
 export function Scenes({ groups, current, onSwitch, order }) {
+  const [collapsed, setCollapsed] = usePanelState('miyoo-scene-groups', []);
   return <nav className="scene-nav" aria-label={groups[0]?.hidden ? '场景入口' : '场景列表'}>
     {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>
       <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}
+        expanded={!collapsed.includes(id)} onToggle={() => setCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])}
         current={current} onSwitch={onSwitch} onReorder={next => order.reorder(id, next)} />)}
   </nav>;
 }
