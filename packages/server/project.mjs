@@ -10,9 +10,9 @@ export function within(base, target) {
 
 export async function loadProject(projectDir, profileDir, replacement) {
   const descDir = path.join(projectDir, 'canvas');
-  const diagnostics = [];
+  const readDiagnostics = [];
   const etags = { canvas: null, layout: null, annotations: null };
-  const issue = (name, code, message) => diagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
+  const issue = (name, code, message) => readDiagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
   async function document(dir, name, optional = false) {
     try {
       if (replacement?.name === name) return replacement.data;
@@ -36,7 +36,7 @@ export async function loadProject(projectDir, profileDir, replacement) {
   }
 
   let profile, overrides;
-  if (profileDir && !diagnostics.length) {
+  if (profileDir && !readDiagnostics.length) {
     try {
       if (within(await realpath(descDir), await realpath(profileDir))) {
         issue('profile', 'PROFILE_IN_REPO', '本机配置目录必须与描述目录分离');
@@ -52,10 +52,17 @@ export async function loadProject(projectDir, profileDir, replacement) {
   const canvas = await document(descDir, 'canvas');
   const layout = await document(descDir, 'layout', true);
   const annotations = await document(descDir, 'annotations', true);
-  const validated = await validate({ canvas, layout, annotations, profile, overrides }, {
-    origin: profileDir ? 'local' : 'repo', profileDir, descDir, realpath,
-  });
-  diagnostics.push(...validated.filter(item => !diagnostics.some(prior => prior.path === item.path)));
+  const documents = { canvas, layout, annotations, profile, overrides };
+  const options = { origin: profileDir ? 'local' : 'repo', profileDir, descDir, realpath };
+  const collect = async input => [
+    ...readDiagnostics,
+    ...(await validate(input, options)).filter(item => !readDiagnostics.some(prior => prior.path === item.path)),
+  ];
+  if (replacement && Object.hasOwn(replacement, 'original')) {
+    const before = { ...documents, [replacement.name]: replacement.original };
+    return { diagnostics: await collect(documents), previousDiagnostics: await collect(before) };
+  }
+  const diagnostics = await collect(documents);
   if (diagnostics.some(item => item.level === 'error')) return { diagnostics };
 
   const scope = createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
