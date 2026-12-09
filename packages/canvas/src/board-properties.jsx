@@ -69,7 +69,13 @@ export function usePropertyHistory(data, patchDocument) {
       setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
       return true;
     }
-    void write(entry.target, redo ? entry.after : entry.before, data.etags.canvas).then(result => {
+    const changes = { ...(redo ? entry.after : entry.before) };
+    if (changes.device && typeof changes.device === 'object' && current.device && typeof current.device === 'object') {
+      // 旧设备对象里的未知键会在服务端合并时保留，无需重新送入白名单校验。
+      changes.device = Object.fromEntries(Object.entries(changes.device).filter(([key, value]) =>
+        key === 'w' || key === 'h' || key.startsWith('x-') || !same(value, current.device[key])));
+    }
+    void write(entry.target, changes, data.etags.canvas).then(result => {
       if (!result.ok) setNotice(writeMessage(result));
       else setHistory({
         past: redo ? [...past, entry] : past.slice(0, -1),

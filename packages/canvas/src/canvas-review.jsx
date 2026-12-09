@@ -188,10 +188,11 @@ function AnnotationText({ item }) {
 
 function StatusAction({ item, review, inInspector = false }) {
   if (item.status === 'orphaned') return null;
-  return <Button size="sm" variant="secondary" isDisabled={review.pending}
-    onClick={() => review.toggleStatus(item, inInspector)}>
-    {item.status === 'resolved' ? '重新打开' : '标为已解决'}
-  </Button>;
+  const label = item.status === 'resolved' ? '重新打开' : '标为已解决';
+  return <HStack justify="end">
+    <Button size="sm" variant="secondary" data-annotation-status-action={label} isDisabled={review.pending}
+      onClick={() => review.toggleStatus(item, inInspector)}>{label}</Button>
+  </HStack>;
 }
 
 function Detail({ review, board }) {
@@ -202,7 +203,7 @@ function Detail({ review, board }) {
   return <VStack gap={2}>
     {review.draft?.type === 'edit' ? <>
       <Composer review={review} />
-      <HStack justify="end"><StatusAction item={note} review={review} /></HStack>
+      <StatusAction item={note} review={review} />
     </> : <AnnotationText item={note} />}
     {changed && <Text type="caption" color="secondary">画板标题或尺寸已变更，请核对标注位置。</Text>}
     {replies.map((item, index) => <AnnotationText key={index} item={item} />)}
@@ -233,7 +234,7 @@ export function CanvasAnnotations({ scene, review }) {
       if (!owner) return null;
       return <span key={item.id} className="canvas-annotation-pin" style={pointStyle(owner, item.point)}>
         <Button size="sm" label={'打开标注 ' + (index + 1)} tooltip={item.text} aria-pressed={review.active === item.id}
-          variant="primary" className="canvas-screen-pin" data-status={item.status} onClick={() => review.open(item)}>{index + 1}</Button>
+          variant={item.status === 'resolved' ? 'secondary' : 'primary'} className="canvas-screen-pin" data-status={item.status} onClick={() => review.open(item)}>{index + 1}</Button>
       </span>;
     })}
     {board && review.draft?.type === 'add' &&
@@ -258,11 +259,11 @@ export function ReviewInspector({ review, selected, boards }) {
     <TextInput label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />
     <Text weight="semibold">当前画板评论</Text>
     {!notes.length && <Text type="caption" color="secondary">暂无评论</Text>}
-    {notes.map(item => <VStack key={item.id} gap={0.5}>
+    {notes.map(item => <VStack key={item.id} gap={0.5} data-annotation-id={item.id}>
       <Button size="sm" variant="ghost" label={item.text} onClick={() => review.open(item)}>
         <Text maxLines={2} className="canvas-annotation-message">{item.text}</Text>
       </Button>
-      {item.status !== 'orphaned' && <HStack justify="end"><StatusAction item={item} review={review} inInspector /></HStack>}
+      <StatusAction item={item} review={review} inInspector />
     </VStack>)}
     {!!orphaned.length && <VStack gap={1}>
       <Text weight="semibold">孤立标注（{orphaned.length}）</Text>
