@@ -345,8 +345,12 @@ export async function validate(project, {
     layoutRef(layout?.view?.focus, '/layout.json/view/focus');
   }
 
+  const annotationIds = new Set();
   for (const [index, annotation] of (annotations?.items ?? []).entries()) {
     const at = '/annotations.json/items/' + index;
+    if (annotationIds.has(annotation.id)) error(at + '/id', 'ID_DUPLICATE', '标注 ID 重复');
+    annotationIds.add(annotation.id);
+    if (!annotation.text.trim()) warning(at + '/text', 'ANNOTATION_TEXT_EMPTY', '标注内容为空');
     enumValue('annotation.status', annotation.status, at + '/status');
     if (canvas && ids.get(annotation.scene) !== 'scenes') {
       warning(at + '/scene', 'ANNOTATION_SCENE_MISSING', '标注的场景不存在，渲染为孤立标注');

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { parseJson, updateJson } from '../src/json.mjs';
 import { mergePatchLayout, patch, read, write } from '../src/index.mjs';
 
 const run = promisify(execFile);
@@ -216,4 +217,57 @@ test('过期时间不会授权回收仍活着的写者锁', { timeout: 12000 }, 
   await utimes(file + '.lock', older, older);
   await assert.rejects(write(file, { schema }, { expectedEtag: null }), { code: 'LOCK_TIMEOUT' });
   assert.equal(await readFile(file + '.lock', 'utf8'), existing);
+});
+
+for (const [label, indent, newline] of [['2 空格', '  ', '\n'], ['4 空格', '    ', '\n'], ['制表符', '\t', '\r\n']]) {
+  test(label + '数组删除、头插与尾插保留缩进和未修改条目字节', async t => {
+    const file = await fileIn(t, 'annotations.json');
+    const kept = '{"id" : "kept", "x-raw": [1e999, -0, "\\u0061"]}';
+    function document(entries) {
+      return ['{', indent + '"schema": "miyoo/0",', indent + '"items": [',
+        entries.map(entry => indent.repeat(2) + entry).join(',' + newline), indent + ']', '}', ''].join(newline);
+    }
+    const initial = document(['{"id":"discard-head"}', kept, '{"id":"discard-tail"}']);
+    await writeFile(file, initial);
+    const { etag } = await read(file);
+    const head = { id: 'added-head', point: { x: 0, y: 1 } };
+    const tail = { id: 'added-tail', text: '新增' };
+    await patch(file, draft => { draft.items = [head, draft.items[1], tail]; }, { expectedEtag: etag });
+    const format = entry => JSON.stringify(entry, null, indent).replaceAll('\n', newline + indent.repeat(2));
+    assert.equal(await readFile(file, 'utf8'), document([format(head), kept, format(tail)]));
+  });
+}
+
+test('可复现随机数组变更 384 例保留幸存条目的字节', () => {
+  let seed = 42;
+  const pick = count => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor(seed / 2 ** 32 * count);
+  };
+  for (let sample = 0; sample < 384; sample++) {
+    const indent = ['  ', '    ', '\t'][sample % 3];
+    const before = Array.from({ length: pick(8) + 1 }, (_, i) => ({ id: 'old-' + i, n: 100 }));
+    const raw = JSON.stringify({ schema, items: before }, null, indent).replaceAll('"n": 100', '"n" : 1e2');
+    const items = [...before];
+    for (let i = 0; i < 8; i++) {
+      const index = pick(items.length);
+      switch (pick(6)) {
+        case 0: items.splice(index, 1); break;
+        case 1: items.unshift({ id: 'head-' + i }); break;
+        case 2: items.push({ id: 'tail-' + i }); break;
+        case 3: if (items[index]) items[index] = { ...items[index], n: i }; break;
+        case 4: items.reverse(); break;
+        case 5: items.length = 0; break;
+      }
+    }
+    const next = { schema, items };
+    const updated = updateJson(raw, parseJson(raw), next, next);
+    assert.deepEqual(JSON.parse(updated), next, '随机例 ' + sample);
+    const retained = items.filter(item => before.includes(item));
+    for (const item of retained) {
+      const original = JSON.stringify(item, null, indent).replaceAll('\n', '\n' + indent.repeat(2))
+        .replace('"n": 100', '"n" : 1e2');
+      assert.ok(updated.includes(original), '随机例 ' + sample + ' 未保留 ' + item.id);
+    }
+  }
 });

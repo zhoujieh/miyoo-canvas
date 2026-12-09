@@ -260,3 +260,25 @@ test('覆盖层设备和上下文沿用场景的结构与预设校验', async ()
   assert.deepEqual(issues.filter(item => item.code === 'UNKNOWN_FIELD').map(item => item.path),
     ['/overrides.json/scenes/scene-one/context/unknownKey']);
 });
+
+test('标注 ID 在本文件内唯一，允许与场景 ID 同名', async () => {
+  const note = { id: first.id, scene: first.id, point: { x: 0, y: 1 }, text: ' 正常 ' };
+  for (const [items, paths] of [
+    [[note, { ...note, id: 'another-note' }], []],
+    [[note, { ...note }], ['/annotations.json/items/1/id']],
+  ]) {
+    const issues = await validate({ canvas, annotations: { ...header, items } });
+    assert.deepEqual(errors(issues).map(({ path, code }) => [path, code]), paths.map(path => [path, 'ID_DUPLICATE']));
+  }
+});
+
+test('历史标注空文本只报 warning，非空文本可含首尾空白', async () => {
+  const items = ['', ' \t\n', ' 有内容 '].map((text, i) => ({
+    id: 'note-' + i, scene: first.id, point: { x: 0, y: 1 }, text,
+  }));
+  const issues = await validate({ canvas, annotations: { ...header, items } });
+  assert.deepEqual(errors(issues), []);
+  assert.deepEqual(issues.filter(item => item.code === 'ANNOTATION_TEXT_EMPTY').map(({ level, path }) => [level, path]), [
+    ['warning', '/annotations.json/items/0/text'], ['warning', '/annotations.json/items/1/text'],
+  ]);
+});

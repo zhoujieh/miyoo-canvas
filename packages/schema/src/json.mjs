@@ -78,6 +78,15 @@ function positionsById(items) {
 }
 
 export function updateJson(raw, { data, root }, next, intended) {
+  function lineIndent(start) {
+    const lineBreak = raw.lastIndexOf('\n', start - 1);
+    const indent = raw.slice(lineBreak + 1, start);
+    return lineBreak >= 0 && /^[ \t]*$/.test(indent) ? indent : undefined;
+  }
+
+  const fileIndent = root.entries?.map(entry => lineIndent(entry.start)).find(Boolean) ?? '  ';
+  const lineBreak = raw.includes('\r\n') ? '\r\n' : '\n';
+
   function render(node, before, after, input, depth) {
     // 原始 JSON 数字可超出 JS 数值范围，序列化会把无穷值变为 null、把 -0 变为 0。
     if (isDeepStrictEqual(before, after) || (typeof before === 'number' && Object.is(before, input))) {
@@ -97,7 +106,12 @@ export function updateJson(raw, { data, root }, next, intended) {
       return node.object ? '{}' : '[]';
     }
 
-    const childIndent = '\n' + '  '.repeat(depth + 1);
+    const arrayParentIndent = node.object ? undefined : lineIndent(node.end - 1) ?? fileIndent.repeat(depth);
+    const arrayChildIndent = node.object ? undefined : entries.map(entry => lineIndent(entry.start)).find(indent => indent !== undefined);
+    const arrayIndentUnit = arrayChildIndent?.startsWith(arrayParentIndent)
+      ? arrayChildIndent.slice(arrayParentIndent.length) || fileIndent : fileIndent;
+    const childIndent = node.object ? '\n' + '  '.repeat(depth + 1)
+      : lineBreak + (arrayChildIndent ?? arrayParentIndent + arrayIndentUnit);
     let result = raw[node.start];
     let previous = -1;
     for (const [index, key] of keys.entries()) {
@@ -119,13 +133,14 @@ export function updateJson(raw, { data, root }, next, intended) {
         result += raw.slice(entry.start, entry.node.start) +
           render(entry.node, before[entry.key], after[key], input?.[key], depth + 1);
       } else {
-        const value = JSON.stringify(after[key], null, 2).replaceAll('\n', childIndent);
+        const value = JSON.stringify(after[key], null, node.object ? 2 : arrayIndentUnit).replaceAll('\n', childIndent);
         result += node.object ? JSON.stringify(key) + ': ' + value : value;
       }
       previous = position;
     }
     const last = entries.at(-1);
-    const tail = last ? raw.slice(last.node.end, node.end - 1) : '\n' + '  '.repeat(depth);
+    const tail = last ? raw.slice(last.node.end, node.end - 1)
+      : node.object ? '\n' + '  '.repeat(depth) : lineBreak + arrayParentIndent;
     return result + tail + raw[node.end - 1];
   }
 
