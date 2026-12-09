@@ -10,7 +10,7 @@
 
 - 在 `probes/s1c/` 上扩展（沿用 S1c 的 `setup.mjs`、场景、缩略图、实时页、采样与有效性判据），新分支 `s1c2-flow`（从当前分支 `s1c-engine` 切出）。**不改 S1c 已有候选（A/B/D）的行为**；新增文件加后缀或前缀区分（如 `flow-opt.jsx`、`engine-adapter.js`）。
 - 评测依赖只装在仓库外的临时目录 `$TMPDIR/miyoo-s1c/`，由 `setup.mjs` 安装；**仓库内不得有 `node_modules`、`package-lock.json`、构建产物**；`@astryxdesign/core`、`@astryxdesign/theme-neutral`、`@stylexjs/stylex` 等也只装在临时目录。装前用 `npm view` 核对许可证与版本并写进汇报。
-- 不许碰：`docs/plan/`、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录（临时目录除外）。**不要读取、访问或引用 `/Users/vikes/Documents/code/` 下任何其他项目。**
+- 不许碰：`docs/plan/`、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录（临时目录除外）。**不要读取、访问或引用 本机上本仓以外的其他项目目录。**
 - 浏览器测量：用 Orca 内置浏览器，沿用 S1c 的做法（可见分栏、`orca tab show`、视口统一 1638×1015、DPR 2）。有效性判据沿用：**只有「约 1 秒一帧」才是降频、丢弃重测；P50 高但无 1 秒间隔是真实卡顿，必须保留并标注。**
 
 ## 任务一：优化 React Flow（消融）

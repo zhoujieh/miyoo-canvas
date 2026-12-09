@@ -21,7 +21,7 @@
 
 - 评测台源码放仓库内 `probes/s1c/`：只放**源码与一个 `setup.mjs`**（把源码复制到临时目录 `$TMPDIR/miyoo-s1c/`，在那里 `npm install` 依赖并用 esbuild 打包，再起服务）。**不要把 `node_modules`、`package-lock.json`、构建产物提交进仓库**，仓库里也不要出现 `package.json` 里的这些依赖（`package.json` 放临时目录里，由 `setup.mjs` 生成）。
 - 依赖只在临时目录安装，装前用 `npm view <包> license version dist.unpackedSize time.modified` 核对并写进汇报。
-- 不许碰：`docs/plan/`（含本任务书）、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录（临时目录除外）。**不要读取、访问或引用 `/Users/vikes/Documents/code/` 下任何其他项目。**
+- 不许碰：`docs/plan/`（含本任务书）、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录（临时目录除外）。**不要读取、访问或引用 本机上本仓以外的其他项目目录。**
 - 页面用 Orca 内置浏览器测，**每次测之前 `orca tab show --page <id>` 切前台**，沿用 S1 的降频保护（等帧率恢复、中位数 > 25 ms 丢弃重测）。基线：60 Hz、DPR 2、画布区域 1638×1015。S1 的探针（`probes/perf/render.js`）里的相机路径、帧间隔记录、重试逻辑可以直接参考或复用。
 - 起步前确认 S1b 已结束（Codex 终端里的 S1b 任务已汇报），否则两边抢 Orca 浏览器会互相污染数据。
 

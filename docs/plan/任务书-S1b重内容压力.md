@@ -9,7 +9,7 @@ S1 的结论只对廉价内容成立（400 节点静态页、9 KB 合成缩略�
 ## 范围
 
 - 在 `probes/perf/` 下扩展：重页面路由、新套件、必要的探针改动。**不改动 S1 已有套件的行为**（`render` / `live` / `focus` / `refresh`），新增的放新套件名，结果键用 `s1b/` 前缀，**不覆盖** `render/*`、`live/*`、`suite/*` 里已有的键。
-- 不许碰：`docs/plan/`（含本任务书）、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录。**不要读取、访问或引用 `/Users/vikes/Documents/code/` 下任何其他项目。**
+- 不许碰：`docs/plan/`（含本任务书）、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录。**不要读取、访问或引用 本机上本仓以外的其他项目目录。**
 - 不引入 npm 依赖；用 Node 内置模块与浏览器内置能力。不下载外部资源（图片、视频都由页面在客户端用 canvas 生成）。
 - 分支 `s1b-heavy`（Claude 已建好并切到）。
 

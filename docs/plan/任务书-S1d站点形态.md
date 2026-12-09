@@ -17,7 +17,7 @@ S1b 实测：画布与项目页「同站」（`canvas.localhost` + `*.canvas.loc
 - 画布页用 A2（React Flow 优化版，见 `docs/plan/S1c选型.md` 末尾）或 S1 的纯探针画布，二选一并写明；测量动作沿用 S1b：同屏 K=4 个实时 iframe，重页面 CPU 占比 0/10/30/60%，记录画布帧间隔 P50/P95/P99、长任务数。
 - 依赖只装在仓库外临时目录 `$TMPDIR/miyoo-s1d/`；仓库内不得有 `node_modules`、`package-lock.json`、构建产物。能用 Node 内置模块就不装依赖。
 - 端口只用 **47740–47749**；其他端口（47710/47720/47730 与 47750–47759）属于别的任务，不得占用或停止。
-- 不许碰：`docs/plan/`、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录（临时目录除外）。**不要读取、访问或引用 `/Users/vikes/Documents/code/` 下任何其他项目。**
+- 不许碰：`docs/plan/`、`CLAUDE.md`、`AGENTS.md`、`main`、本仓以外的目录（临时目录除外）。**不要读取、访问或引用 本机上本仓以外的其他项目目录。**
 
 ## 与另一个 worker 共用浏览器：测量锁（重要）
 
