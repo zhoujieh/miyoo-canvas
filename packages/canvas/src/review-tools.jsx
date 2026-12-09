@@ -80,7 +80,7 @@ export function useReviewShortcuts(actions) {
 export function ShortcutGuide({ open, setOpen }) {
   return <Dialog isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览" width={540}>
     <Layout header={<DialogHeader title="快捷键一览" onOpenChange={setOpen} />}
-      content={<LayoutContent padding={0} isScrollable>
+      content={<LayoutContent padding={3} isScrollable>
         <VStack gap={1}>
           {shortcutList.map(([keys, label]) => <HStack key={keys} align="center" justify="between" gap={2}>
             <Text>{label}</Text>

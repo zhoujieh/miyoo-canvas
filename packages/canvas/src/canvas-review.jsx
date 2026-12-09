@@ -206,7 +206,9 @@ export function ReviewInspector({ review, selected, boards }) {
     <TextInput label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />
     <Text weight="semibold">当前画板评论</Text>
     {!notes.length && <Text type="caption" color="secondary">暂无评论</Text>}
-    {notes.map(item => <Button key={item.id} size="sm" variant="ghost" onClick={() => review.open(item)}>{item.text}</Button>)}
+    {notes.map(item => <Button key={item.id} size="sm" variant="ghost" label={item.text} onClick={() => review.open(item)}>
+      <Text maxLines={2} className="canvas-annotation-message">{item.text}</Text>
+    </Button>)}
     {!!orphaned.length && <VStack gap={1}>
       <Text weight="semibold">孤立标注（{orphaned.length}）</Text>
       {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">
