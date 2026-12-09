@@ -25,9 +25,9 @@ async function fixture(t) {
   const file = name => path.join(canvas, name + '.json');
   function request(url, { method = 'GET', headers, body } = {}) {
     return new Promise((resolve, reject) => {
-      const req = http.request({ host: address, port, path: url, method, headers: {
-        Host: new URL(app.origin).host, ...headers,
-      } }, res => {
+    const req = http.request({ host: address, port, path: url, method,
+      headers: Object.fromEntries(Object.entries({ Host: new URL(app.origin).host, ...headers }).filter(([, value]) => value !== undefined)),
+    }, res => {
         const chunks = [];
         res.on('data', chunk => chunks.push(chunk));
         res.on('end', () => {
@@ -63,7 +63,7 @@ test('写入校验 Host、Origin、媒体类型、大小、路径与令牌', asy
   const headers = { 'Content-Length': 1024 ** 2 + 1 };
   for (const [name, values, status, raw] of [
     ['canvas', { Host: 'localhost' }, 421],
-    ['canvas', { Origin: '' }, 403],
+    ['canvas', { Origin: undefined }, 403],
     ['canvas', { Origin: 'http://external.invalid' }, 403],
     ['canvas', { 'Content-Type': 'application/x-www-form-urlencoded' }, 415],
     ['canvas', headers, 413],

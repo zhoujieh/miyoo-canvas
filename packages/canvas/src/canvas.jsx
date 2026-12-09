@@ -98,6 +98,12 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   useLayoutEffect(() => { fitRef.current = fitView; }, [fitView]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
+      const viewport = area.current;
+      const bounds = viewport.getBoundingClientRect();
+      const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
+      const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
+      viewport.style.setProperty('--miyoo-note-left', Math.max(0, left ? left.right - bounds.left : 0) + 'px');
+      viewport.style.setProperty('--miyoo-note-right', Math.max(0, right ? bounds.right - right.left : 0) + 'px');
       if (behavior.current !== 'free') fitRef.current(behavior.current);
     });
     observer.observe(area.current);
@@ -161,7 +167,8 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
         event.preventDefault();
         runZoomCommand(command);
       }
-      if (!isSpaceKey(event) || event.altKey || event.ctrlKey || event.metaKey || !viewport.matches(':hover') ||
+      if (!isSpaceKey(event) || event.altKey || event.ctrlKey || event.metaKey ||
+          (!viewport.matches(':hover') && !viewport.contains(event.target)) ||
           event.target.closest?.('button,a,[role="button"]')) return;
       event.preventDefault();
       viewport.setAttribute('data-space-pan', '');

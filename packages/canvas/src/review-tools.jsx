@@ -37,7 +37,8 @@ export function composingEvent(event) {
 }
 
 function openLayer() {
-  return document.querySelector('dialog[open], [popover]:popover-open:not([role="tooltip"])');
+  const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
+  return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role);
 }
 
 export function useReviewShortcuts(actions) {

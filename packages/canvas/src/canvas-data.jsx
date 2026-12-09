@@ -6,6 +6,7 @@ const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name
 export function useCanvasData() {
   const [state, setState] = useState({});
   const current = useRef(null);
+  const failed = useRef(false);
   const sequence = useRef(0);
 
   const refresh = useCallback(async signal => {
@@ -16,9 +17,11 @@ export function useCanvasData() {
       if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
       if (sequence.current !== revision) return;
       if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
+      failed.current = false;
       setState(old => old.data === current.current && !old.error ? old : { data: current.current });
     } catch (error) {
       if (error.name !== 'AbortError' && sequence.current === revision) {
+        failed.current = true;
         setState({ data: current.current, error: error.message });
       }
     }
@@ -29,7 +32,7 @@ export function useCanvasData() {
     const events = new EventSource('/api/events');
     events.onopen = () => void refresh(controller.signal);
     events.onmessage = event => {
-      if (!sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
+      if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
     };
     void refresh(controller.signal);
     return () => {

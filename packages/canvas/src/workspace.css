@@ -223,10 +223,28 @@ html[data-input-modality="pointer"] :where(button, a, input, textarea, select, [
   position: absolute; pointer-events: auto; cursor: auto;
 }
 .canvas-annotation-pin { left: var(--miyoo-anchor-x); top: var(--miyoo-anchor-y); translate: -50% -50%; }
+.canvas-annotation-pin .canvas-screen-pin, .canvas-annotation-anchor {
+  color: var(--color-background-card);
+  background: var(--canvas-highlight);
+  border: 2px solid var(--color-background-card);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-sm);
+  min-inline-size: var(--size-element-sm);
+}
+.canvas-annotation-pin .canvas-screen-pin[aria-pressed="true"] {
+  outline: 2px solid var(--canvas-highlight);
+}
+.canvas-annotation-anchor {
+  min-inline-size: 0;
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  pointer-events: none;
+}
 .canvas-annotation-overlay {
-  --miyoo-note-width: min(19rem, calc(100% - 2 * var(--spacing-3)));
+  --miyoo-note-start: calc(var(--miyoo-note-left, 0px) + var(--spacing-3));
+  --miyoo-note-end: calc(var(--miyoo-note-right, 0px) + var(--spacing-3));
+  --miyoo-note-width: clamp(10rem, calc(100% - var(--miyoo-note-start) - var(--miyoo-note-end)), 19rem);
   width: var(--miyoo-note-width);
-  left: clamp(var(--spacing-3), calc(var(--miyoo-anchor-x) + var(--spacing-3)), calc(100% - var(--miyoo-note-width) - var(--spacing-3)));
+  left: clamp(var(--miyoo-note-start), calc(var(--miyoo-anchor-x) + var(--spacing-3)), calc(100% - var(--miyoo-note-width) - var(--miyoo-note-end)));
   top: clamp(var(--spacing-3), calc(var(--miyoo-anchor-y) + var(--spacing-3)), max(var(--spacing-3), 100% - 15rem));
 }
 .canvas-annotation-card { max-block-size: min(15rem, 65vh); overflow: auto; overscroll-behavior: contain; }

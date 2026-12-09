@@ -8,7 +8,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
-import { ArrowUp, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowUp, Pencil, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
@@ -20,7 +20,9 @@ const timestamp = () => new Date().toISOString();
 
 export function useCanvasReview({ data, storage, patchDocument, selectBoard }) {
   const items = data.annotations?.items ?? [];
-  const [author, setAuthor] = useState(() => storage?.getItem(authorKey) ?? '我');
+  const [author, setAuthor] = useState(() => {
+    try { return storage?.getItem(authorKey) ?? '我'; } catch { return '我'; }
+  });
   const [active, setActive] = useState(null);
   const [draft, setDraft] = useState(null);
   const [remove, setRemove] = useState(null);
@@ -135,9 +137,10 @@ function Composer({ review }) {
 }
 
 function AnnotationText({ item }) {
-  const time = formatAnnotationTime(item.createdAt);
+  const time = typeof item.createdAt === 'string' ? formatAnnotationTime(item.createdAt) : '';
+  const author = typeof item.author === 'string' ? item.author : '';
   return <VStack gap={0.5}>
-    {(item.author || time) && <Text type="caption" color="secondary">{[item.author, time].filter(Boolean).join(' · ')}</Text>}
+    {(author || time) && <Text type="caption" color="secondary">{[author, time].filter(Boolean).join(' · ')}</Text>}
     <Text className="canvas-annotation-message">{item.text}</Text>
   </VStack>;
 }
@@ -177,10 +180,12 @@ export function CanvasAnnotations({ scene, review }) {
       const owner = boards.get(item.scene);
       if (!owner) return null;
       return <span key={item.id} className="canvas-annotation-pin" style={pointStyle(owner, item.point)}>
-        <IconButton size="sm" label={'打开标注 ' + (index + 1)} tooltip={item.text} variant={review.active === item.id ? 'primary' : 'secondary'}
-          icon={<Icon icon={MessageSquare} />} onClick={() => review.open(item)} />
+        <Button size="sm" label={'打开标注 ' + (index + 1)} tooltip={item.text} aria-pressed={review.active === item.id}
+          variant="primary" className="canvas-screen-pin" onClick={() => review.open(item)}>{index + 1}</Button>
       </span>;
     })}
+    {board && review.draft?.type === 'add' &&
+      <span className="canvas-annotation-pin canvas-annotation-anchor" style={pointStyle(board, target.point)} aria-hidden="true" />}
     {board && <section className="canvas-annotation-overlay" data-canvas-controls="" aria-label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}
       style={pointStyle(board, target.point)}>
       <Card padding={2} elevation="med" className="canvas-annotation-card">
