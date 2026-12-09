@@ -1,4 +1,4 @@
-const presets = {
+export const devicePresets = {
   phone: { w: 390, h: 844, kind: 'phone', insets: [47, 34] },
   'phone-small': { w: 360, h: 640, kind: 'phone', insets: [20, 0] },
   tablet: { w: 768, h: 1024, kind: 'tablet', insets: [24, 0] },
@@ -11,10 +11,10 @@ const radiusRatio = { phone: 0.075, tablet: 0.023, pc: 0.012, none: 0.02 };
 export function deviceGeometry(scene, layout, defaults, devices) {
   function resolve(value) {
     if (typeof value === 'object' && value) return value;
-    if (Object.hasOwn(presets, value)) return presets[value];
+    if (Object.hasOwn(devicePresets, value)) return devicePresets[value];
     if (Object.hasOwn(devices, value)) return devices[value];
   }
-  const size = resolve(scene.device) ?? resolve(defaults?.device) ?? presets.phone;
+  const size = resolve(scene.device) ?? resolve(defaults?.device) ?? devicePresets.phone;
   const w = layout?.w ?? size.w;
   const h = layout?.h ?? size.h;
   const kind = size.kind ?? 'none';

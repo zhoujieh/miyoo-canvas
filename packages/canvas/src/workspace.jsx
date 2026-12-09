@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
+import { ChevronRight, FileDiff } from 'lucide-react';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Center } from '@astryxdesign/core/Center';
 import { Drawer, DrawerHeader } from '@astryxdesign/core/Drawer';
@@ -16,7 +19,7 @@ import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
 import { ReviewInspector, useCanvasReview } from './canvas-review';
-import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
+import { BoardProperties, DeviceSelector, HistoryActions, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
 import { createCameraSession } from './camera-session.mjs';
 import { sourceLabel } from './device-frame';
@@ -49,6 +52,45 @@ function useMediaQuery(query) {
 
 function storage() {
   try { return window.localStorage; } catch { return undefined; }
+}
+
+function SceneEdgeTrigger({ open, onOpen, trigger }) {
+  return <button ref={trigger} type="button" className="scene-edge-trigger"
+    aria-label="打开场景菜单" aria-expanded={open} aria-controls="desktop-scenes"
+    onFocus={onOpen} onClick={onOpen}
+    onPointerEnter={event => { if (event.pointerType === 'mouse' && event.buttons === 0) onOpen(); }}>
+      <Icon icon={ChevronRight} className="scene-edge-mark" aria-hidden="true" />
+  </button>;
+}
+
+function DesktopScenePanel({ pinned, resizable, children }) {
+  const [temporary, setTemporary] = useState(false);
+  const trigger = useRef(null);
+  const region = useRef(null);
+  useEffect(() => { if (pinned) setTemporary(false); }, [pinned]);
+  useEffect(() => {
+    if (pinned || !temporary) return;
+    function escape(event) {
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')) return;
+      if (region.current?.contains(document.activeElement)) trigger.current?.focus();
+      event.preventDefault();
+      setTemporary(false);
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [pinned, temporary]);
+  const open = pinned || temporary;
+  return <div ref={region} className="scene-panel-region" data-temporary={pinned ? undefined : ''} onPointerLeave={event => {
+    if (event.pointerType === 'mouse') setTemporary(false);
+  }} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
+  }}>
+    {!pinned && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
+    <div id="desktop-scenes" className="desktop-panel desktop-panel--left" inert={!open}>
+      <LayoutPanel padding={0} resizable={resizable} className="workspace-glass desktop-panel-surface">{children}</LayoutPanel>
+      <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
+    </div>
+  </div>;
 }
 
 function Workspace({ data, patchDocument, fileError }) {
@@ -151,13 +193,23 @@ function Workspace({ data, patchDocument, fileError }) {
   const activeHistory = styleTab ? styles : history;
   const variant = model.boards.get(board?.variantOf);
   const scenes = <Scenes groups={model.navigation} current={current} onSwitch={chooseScene} narrow={drawerLayout} order={order} />;
-  const inspector = <InspectorPanel title="检查器" actions={mode === 'edit' && <HistoryActions history={activeHistory} subject={styleTab ? '样式修改' : '属性修改'} />}
-    notice={fileError || (mode === 'edit' && activeHistory.notice) || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
+  const inspector = <InspectorPanel title="检查器" actions={mode !== 'comment' && <HistoryActions history={activeHistory} subject={styleTab ? '样式修改' : '属性修改'} />}
+    notice={fileError || (mode !== 'comment' && activeHistory.notice) || (!board ? (scene.boards.length ? '选择画板以查看信息' : '当前场景没有画板') : undefined)}>
     {board && mode !== 'edit' && <VStack gap={1} className="inspector-fields">
       <Text weight="semibold">{board.title}</Text>
       <Text color="secondary">{board.w} × {board.h}</Text>
       {sourceLabel(board.source) && <Text className="board-source" color="secondary">{sourceLabel(board.source)}</Text>}
       {variant && <Text color="secondary">变体 · {variant.title}</Text>}
+    </VStack>}
+    {board && mode === 'preview' && <VStack gap={2} className="inspector-fields">
+      <DeviceSelector key={board.id} board={board} data={data} history={history} />
+    </VStack>}
+    {mode === 'preview' && <VStack gap={1} className="inspector-fields">
+      <Text size="sm" color="secondary">
+        {styles.handoff.summary.elements} 个元素 · {styles.handoff.summary.properties} 项属性修改
+      </Text>
+      <Button size="sm" icon={<Icon icon={FileDiff} />} label="查看样式修改单" variant="secondary"
+        onClick={() => setSheetOpen(true)} />
     </VStack>}
     {mode === 'comment' && <ReviewInspector review={review} selected={selected} boards={model.boards} />}
     {mode === 'edit' && <>
@@ -169,7 +221,12 @@ function Workspace({ data, patchDocument, fileError }) {
             icon={styles.handoff.summary.elements > 0 ? <Badge label={styles.handoff.summary.elements} variant="info" className="handoff-tab-count" /> : undefined} />
         </SegmentedControl>
       </VStack>
-      {styles.tab === 'board' && <BoardProperties data={data} id={selected} boards={model.boards} history={history} />}
+      {styles.tab === 'board' && <>
+        {board && <VStack className="inspector-fields">
+          <DeviceSelector key={board.id} board={board} data={data} history={history} />
+        </VStack>}
+        <BoardProperties data={data} id={selected} boards={model.boards} history={history} />
+      </>}
       {styles.tab === 'element' && <StyleInspector board={board} styles={styles}
         onChooseBoard={() => styles.changeTab('board')} onPick={startPicking} />}
       {styles.tab === 'handoff' && <ChangeSheetSidebar styles={styles} onOpen={() => setSheetOpen(true)} onPick={startPicking} />}
@@ -181,22 +238,20 @@ function Workspace({ data, patchDocument, fileError }) {
         onToggleScenes={drawerLayout ? () => setNavigation(open => !open) : undefined} />}
       content={<LayoutContent padding={0} isScrollable={false} className="workspace-center">
         <section className="canvas-scene-slot">
-          <Canvas key={scene.id} scene={scene} selected={selected} onSelect={selectBoard} title={current.title}
+          <Canvas key={scene.id} scene={scene} selected={selected} onSelect={id => {
+            if (!id && mode === 'edit') styles.clearSelection();
+            selectBoard(id);
+          }} title={current.title}
             overlays={overlays} onToggleOverlays={togglePanels}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
             inspecting={styles.inspecting} boardFocus={boardFocus}
             onOpenHelp={openHelp}
-            onOpenInspector={drawerLayout && mode !== 'preview' ? () => setInspectorOpen(true) : undefined}
+            onOpenInspector={drawerLayout ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
         </section>
       </LayoutContent>} />
-    {!drawerLayout && <div className="scene-panel-region">
-      <div className="desktop-panel desktop-panel--left" inert={!overlays}>
-        <LayoutPanel padding={0} resizable={scenePanel} className="workspace-glass desktop-panel-surface">{scenes}</LayoutPanel>
-        <ResizeHandle resizable={scenePanel} label="调整场景栏宽度"><></></ResizeHandle>
-      </div>
-    </div>}
+    {!drawerLayout && <DesktopScenePanel pinned={overlays} resizable={scenePanel}>{scenes}</DesktopScenePanel>}
     {!drawerLayout && <div className="desktop-panel desktop-panel--right" inert={!overlays}>
       <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>
       <LayoutPanel padding={0} isScrollable={false} resizable={editorPanel} role="complementary" label="检查器"
@@ -212,7 +267,7 @@ function Workspace({ data, patchDocument, fileError }) {
     </Drawer>}
     {drawerLayout && <Drawer isOpen={inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={3}
       className="workspace-glass workspace-drawer">{inspector}</Drawer>}
-    {mode === 'edit' && <ChangeSheetDialog handoff={styles.handoff} open={sheetOpen} setOpen={setSheetOpen} />}
+    {mode !== 'comment' && <ChangeSheetDialog handoff={styles.handoff} open={sheetOpen} setOpen={setSheetOpen} />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </Section>;
 }

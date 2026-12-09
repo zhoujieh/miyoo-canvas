@@ -420,3 +420,33 @@ button[data-value="handoff"] > span:has(> .handoff-tab-count) { width: auto; hei
   border-radius: var(--radius-full); box-shadow: 0 0 0 1px var(--color-border-emphasized); pointer-events: none;
   translate: -50% -50%; background: var(--inspector-color); content: '';
 }
+
+.scene-edge-trigger {
+  position: absolute; inset: 0 auto 0 0; inline-size: var(--size-element-lg);
+  display: flex; align-items: center; padding: 0 0 0 var(--spacing-1);
+  border: 0; background: transparent; color: inherit;
+  cursor: pointer; pointer-events: auto; touch-action: manipulation;
+}
+.scene-edge-trigger .scene-edge-mark {
+  box-sizing: content-box; inline-size: var(--spacing-3); block-size: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-0-5);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-text-primary) 8%, var(--color-background-card));
+  color: var(--color-text-secondary);
+}
+.scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; }
+.scene-edge-trigger:focus-visible .scene-edge-mark {
+  opacity: 1; outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+}
+.scene-edge-trigger:focus-visible { outline: none; }
+.scene-panel-region[data-temporary] .desktop-panel--left {
+  transition: opacity var(--duration-fast-min) var(--ease-standard),
+    translate var(--duration-fast-min) var(--ease-standard), visibility 0s;
+}
+.scene-panel-region[data-temporary] .desktop-panel--left[inert] {
+  translate: -100% 0;
+  transition-delay: 0s, 0s, var(--duration-fast-min);
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene-panel-region[data-temporary] .desktop-panel--left { transition: none; }
+}

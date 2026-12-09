@@ -1,16 +1,19 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack } from '@astryxdesign/core/HStack';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
+import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Redo2, Undo2 } from 'lucide-react';
 import { writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
+import { devicePresets } from './devices.mjs';
+import { PreviewDialog } from './preview-dialog';
 
-const builtinDevices = ['phone', 'phone-small', 'tablet', 'desktop', 'desktop-wide'];
+const builtinDevices = Object.keys(devicePresets);
 const scenesFields = {
   title: { label: '标题' },
   device: { label: '设备', placeholder: '预设名或宽 × 高' },
@@ -85,7 +88,8 @@ export function usePropertyHistory(data, patchDocument) {
     return true;
   }
 
-  return { save, restore, canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice };
+  return {
+    save, restore, report: result => setNotice(writeMessage(result)), canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice };
 }
 
 function deviceValue(text) {
@@ -198,4 +202,75 @@ export function BoardProperties({ data, id, boards, history }) {
     {links.map(link => <PropertyForm key={link.id} target={{ link: link.id }} item={link} fields={linkFields} etag={etag} history={history}
       linkTitle={(boards.get(link.from)?.title ?? link.from) + ' → ' + (boards.get(link.to)?.title ?? link.to)} />)}
   </VStack>;
+}
+
+const presetLabels = {
+  phone: '手机', 'phone-small': '小屏手机', tablet: '平板', desktop: '桌面', 'desktop-wide': '宽屏桌面',
+};
+const customSize = ':custom';
+const optionFor = ([id, { w, h }]) => ({ label: `${presetLabels[id] ?? id} · ${w} × ${h}`, value: id });
+const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
+
+function SizeDialog({ size, pending, onClose, onApply }) {
+  const id = useId();
+  const [width, setWidth] = useState(() => String(Math.round(size.w)));
+  const [height, setHeight] = useState(() => String(Math.round(size.h)));
+  const [validate, setValidate] = useState(false);
+  const status = { type: 'error', message: '请输入 1 到 4096 的整数。' };
+  return <PreviewDialog title="自定义画板尺寸" onClose={onClose} purpose="form" width={360}
+    footer={<>
+      <Button label="取消" size="sm" onClick={onClose} />
+      <Button label="应用尺寸" size="sm" type="submit" form={id} variant="primary" isLoading={pending} />
+    </>}>
+    <form id={id} onSubmit={event => {
+      event.preventDefault();
+      setValidate(true);
+      if (!pending && isSize(width) && isSize(height)) void onApply({ w: Number(width), h: Number(height) });
+    }}>
+      <HStack gap={2} align="start">
+        <TextInput label="宽度（px）" inputMode="numeric" width="100%" value={width} onChange={setWidth}
+          status={validate && !isSize(width) ? status : undefined} statusVariant="detached" />
+        <TextInput label="高度（px）" inputMode="numeric" width="100%" value={height} onChange={setHeight}
+          status={validate && !isSize(height) ? status : undefined} statusVariant="detached" />
+      </HStack>
+    </form>
+  </PreviewDialog>;
+}
+
+export function DeviceSelector({ data, board, history }) {
+  const [base, setBase] = useState(null);
+  const item = data.canvas.scenes?.find(scene => scene.id === board.id);
+  if (!item) return null;
+  const device = item.device ?? data.canvas.defaults?.device ?? 'phone';
+  const defaults = Object.entries(devicePresets);
+  const profile = Object.entries(data.devices).filter(([id]) => !Object.hasOwn(devicePresets, id));
+  const sections = [
+    { type: 'section', title: '手机与平板', options: defaults.filter(([, preset]) => preset.kind !== 'pc').map(optionFor) },
+    { type: 'section', title: '桌面', options: defaults.filter(([, preset]) => preset.kind === 'pc').map(optionFor) },
+    ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
+    { type: 'divider' },
+    { value: customSize, label: '自定义尺寸…' },
+  ];
+  const value = typeof device === 'string' && (Object.hasOwn(devicePresets, device) || Object.hasOwn(data.devices, device))
+    ? device : '';
+  const current = { item, etag: data.etags.canvas };
+  async function apply(next, snapshot) {
+    const result = await history.save({ scene: item.id }, { device: next }, snapshot);
+    if (result.ok) setBase(null);
+    else {
+      setBase(null);
+      history.report(result);
+    }
+  }
+
+  return <>
+    <Selector label="设备尺寸" size="sm" width="100%" value={value} options={sections}
+      placeholder={typeof device === 'string' ? device : `自定义 · ${device.w} × ${device.h}`}
+      isDisabled={history.pending} onChange={next => {
+        if (next === customSize) setBase({ ...current, size: { w: board.w, h: board.h } });
+        else void apply(next, current);
+      }} />
+    {base && <SizeDialog size={base.size} pending={history.pending} onClose={() => setBase(null)}
+      onApply={next => apply(next, base)} />}
+  </>;
 }
