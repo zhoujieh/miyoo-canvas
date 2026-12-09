@@ -7,7 +7,7 @@ import { MediaError } from './review-media.mjs';
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
-const sceneFields = ['title', 'device', 'theme', 'status'];
+const sceneFields = ['title', 'device', 'theme', 'status', 'x-agent-status'];
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
 const annotationFields = ['id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
   'route', 'device', 'scrollY', 'sceneTitle'];
@@ -71,6 +71,9 @@ function editCanvas(data, body) {
   if (!target) reject(422, 'PATCH_TARGET_MISSING', at, '目标已不存在');
   // 自定义设备尺寸的局部修改保留该设备对象里的扩展字段。
   const changes = { ...body.changes };
+  if (Object.hasOwn(changes, 'x-agent-status') && ![null, 'building', 'ready'].includes(changes['x-agent-status'])) {
+    reject(422, 'PATCH_INVALID', at, '画板构建状态无效');
+  }
   if (changes.device !== undefined && changes.device !== null &&
       (typeof changes.device !== 'string' || changes.device === '')) {
     requireDevice(changes.device, at + '/' + index + '/device');
@@ -288,7 +291,9 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
           console.error('无法清理未引用的视频', error.message);
         }
       }
-      return { status: 200, body: { data: result.data, etag: result.etag, diagnostics } };
+      const targets = name === 'canvas' && body.scene ? [body.scene]
+        : name === 'layout' ? Object.keys(body.nodes).filter(id => body.nodes[id] !== null) : undefined;
+      return { status: 200, body: { data: result.data, etag: result.etag, diagnostics }, targets };
     }
     return await (name === 'annotations' ? media.transaction(save) : save());
   } catch (error) {

@@ -69,6 +69,28 @@ async function fixture(t) {
   return { ...app, request, get, send, file, canvas, project, runtime };
 }
 
+test('成功的画板和布局 PATCH 合成光标，失败的写入不广播', async t => {
+  const { get, send, request, file } = await fixture(t);
+  const { etags } = await get();
+  const headers = { 'X-Miyoo-Agent': 'agent:edit', 'X-Miyoo-Agent-Name': encodeURIComponent('Codex · 首页'),
+    'X-Miyoo-Agent-Action': 'generating', 'X-Miyoo-Agent-Color': '#345abc' };
+  const agents = async () => (await request('/api/presence')).body.agents;
+  const failed = await send('canvas', etags.canvas, { scene, changes: { 'x-agent-status': 'unknown' } }, headers);
+  assert.equal(failed.status, 422);
+  assert.deepEqual(await agents(), []);
+  assert.equal((await send('canvas', etags.canvas, { scene, changes: { 'x-agent-status': 'building' } }, headers)).status, 200);
+  const [agent] = await agents();
+  assert.deepEqual({ ...agent, expiresAt: undefined }, {
+    agentId: 'agent:edit', name: 'Codex · 首页', color: '#345abc', boardId: scene, action: 'generating', ttlMs: 6000,
+    expiresAt: undefined,
+  });
+  assert.equal((await send('layout', etags.layout, {
+    nodes: { 'checkout-flow': { x: 3 }, [scene]: { x: 50, y: 5 } },
+  }, { 'X-Miyoo-Agent': 'agent:layout' })).status, 200);
+  assert.equal((await agents()).find(agent => agent.agentId === 'agent:layout').boardId, scene);
+  for (const name of ['canvas', 'layout']) assert.doesNotMatch(await readFile(file(name), 'utf8'), /agentId|agent:edit|agent:layout/);
+});
+
 test('写入校验 Host、Origin、媒体类型、大小、路径与令牌', async t => {
   const { get, send, file, project, canvas } = await fixture(t);
   const { etags } = await get();

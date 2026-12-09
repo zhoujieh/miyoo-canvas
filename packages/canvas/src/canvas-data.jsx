@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAgentPresence } from './agent-presence';
 
 const documents = ['canvas', 'layout', 'annotations'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
 
 export function useCanvasData() {
+  const { agents, receivePresence, resetPresence } = useAgentPresence();
   const [state, setState] = useState({});
   const current = useRef(null);
   const failed = useRef(false);
@@ -30,6 +32,8 @@ export function useCanvasData() {
   useEffect(() => {
     const controller = new AbortController();
     const events = new EventSource('/api/events');
+    events.addEventListener('presence', receivePresence);
+    events.addEventListener('error', resetPresence);
     events.onopen = () => void refresh(controller.signal);
     events.onmessage = event => {
       if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
@@ -39,7 +43,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh]);
+  }, [refresh, receivePresence, resetPresence]);
 
   async function patchDocument(name, body, etag) {
     const response = await fetch('/api/' + name, {
@@ -52,7 +56,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, patchDocument };
+  return { ...state, agents, patchDocument };
 }
 
 export function writeMessage(result) {

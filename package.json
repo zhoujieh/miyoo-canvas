@@ -9,7 +9,8 @@
   "workspaces": [
     "packages/schema",
     "packages/canvas",
-    "packages/server"
+    "packages/server",
+    "packages/mcp"
   ],
   "scripts": {
     "build": "npm run build -w @miyoo/canvas",

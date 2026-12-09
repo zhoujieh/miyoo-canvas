@@ -7,6 +7,8 @@ import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
 import { composingEvent, editingEvent } from './review-tools';
 import { liveFrames, liveSource } from './live-budget.mjs';
+import { AgentCursorsLayer } from './agent-cursors';
+import { agentInScene, animateAgentFocus } from './agent-presence';
 
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
@@ -47,7 +49,8 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenReview, inspecting, boardFocus }) {
+  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenReview, inspecting, boardFocus, agents }) {
+  const sceneAgents = useMemo(() => agents.filter(agent => agentInScene(agent, scene)), [agents, scene]);
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
@@ -114,11 +117,14 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays });
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
 
-  const fitView = useCallback((which, id = selected) => {
+  const fitView = useCallback((which, id = selected, animate = false) => {
     const target = scene.boards.find(board => board.id === id) ?? scene.boards[0];
     const focus = which === 'focus' && Boolean(target);
     behavior.current = focus ? 'focus' : 'fit';
-    adapter.setCamera(fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current));
+    const next = fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current);
+    if (!animate) return adapter.setCamera(next);
+    behavior.current = 'free';
+    animateAgentFocus(adapter, next, clusterZoom, () => { behavior.current = 'focus'; });
   }, [adapter, scene, selected]);
 
   const fitRef = useRef(fitView);
@@ -193,17 +199,17 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     behavior.current = 'free';
     onSelect(id);
   }, [onSelect]);
-  const follow = useCallback(id => {
+  const follow = useCallback((id, animate) => {
     cancelAnimationFrame(clusterZoom.current);
     select(id);
-    fitView('focus', id);
+    fitView('focus', id, animate);
   }, [select, fitView]);
 
   const focused = useRef(null);
   useLayoutEffect(() => {
     if (boardFocus && focused.current !== boardFocus && scene.boards.some(board => board.id === boardFocus.id)) {
       focused.current = boardFocus;
-      follow(boardFocus.id);
+      follow(boardFocus.id, boardFocus.animate);
     }
   }, [boardFocus, follow, scene]);
 
@@ -311,10 +317,11 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
+        <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
+      <AgentCursorsLayer agents={sceneAgents} scene={scene} />
       <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
         overlays={overlays} onToggleOverlays={onToggleOverlays}

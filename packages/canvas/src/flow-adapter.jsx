@@ -4,6 +4,7 @@ import '@xyflow/react/dist/style.css';
 import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { FlowLink } from './flow-links';
+import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
@@ -60,20 +61,24 @@ function PreserveStaticPorts() {
 
 const Selection = createContext(null);
 const BoardNode = memo(function BoardNode({ id, data: board }) {
-  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges } = useContext(Selection);
+  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents } = useContext(Selection);
+  const work = boardWork(board, agents);
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
-  return <section data-board={id} className="canvas-board" aria-label={board.title}>
+  return <section data-board={id} className="canvas-board" aria-label={board.title} data-agent-working={work ? '' : undefined}
+    style={work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }}>
     <div className="board-heading">
       <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}>
         <span className="board-title-label">{board.title}</span>
+        {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
       </button>
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
       <DeviceFrame board={board} source={sources.get(id)} live={live.has(id)}
         interactive={pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
+        {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
         {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
         aria-label={'在画板上标注 ' + board.title} onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -133,10 +138,10 @@ function graphOf(scene, onFollow) {
   return { nodes, edges };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents }) {
   const { nodes, edges } = useMemo(() => graphOf(scene, onFollow), [scene, onFollow]);
-  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges }),
-    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges]);
+  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents }),
+    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>

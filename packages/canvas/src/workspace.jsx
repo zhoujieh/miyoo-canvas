@@ -14,6 +14,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
+import { AgentStatusPill } from './agent-status-pill';
 import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review';
 import { BoardProperties, DeviceSelector, HistoryActions, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
@@ -88,7 +89,7 @@ function DesktopScenePanel({ pinned, resizable, children }) {
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError }) {
+function Workspace({ data, patchDocument, fileError, agents }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
@@ -186,7 +187,7 @@ function Workspace({ data, patchDocument, fileError }) {
     setSceneId(next.id);
   }
 
-  function locateBoard(id) {
+  function locateBoard(id, animate = false) {
     if (!model.boards.has(id)) return false;
     if (!scene.boards.some(item => item.id === id)) {
       const group = entries.find(item => item.id === model.groupOf(id));
@@ -194,8 +195,14 @@ function Workspace({ data, patchDocument, fileError }) {
       chooseScene(group);
     }
     setSelected(id);
-    setBoardFocus({ id });
+    setBoardFocus({ id, animate });
     return true;
+  }
+  const agentScene = agent => entries.find(item => item.id === (model.groupOf(agent.boardId) ?? agent.sceneId));
+  function locateAgent(agent) {
+    if (locateBoard(agent.boardId, true)) return;
+    const next = agentScene(agent);
+    if (next) chooseScene(next);
   }
 
   const scenes = <Scenes groups={model.navigation} current={current} onSwitch={chooseScene} narrow={drawerLayout} order={order} />;
@@ -228,7 +235,7 @@ function Workspace({ data, patchDocument, fileError }) {
         onToggleScenes={drawerLayout ? () => setNavigation(open => !open) : undefined} />}
       content={<LayoutContent padding={0} isScrollable={false} className="workspace-center">
         <section className="canvas-scene-slot">
-          <Canvas key={scene.id} scene={scene} selected={selected} onSelect={id => {
+          <Canvas key={scene.id} scene={scene} agents={agents} selected={selected} onSelect={id => {
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
           }} title={current.title}
@@ -239,6 +246,7 @@ function Workspace({ data, patchDocument, fileError }) {
             onOpenInspector={drawerLayout ? () => setInspectorOpen(true) : undefined}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
+          <AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />
         </section>
       </LayoutContent>} />
     {!drawerLayout && <DesktopScenePanel pinned={overlays} resizable={scenePanel}>{scenes}</DesktopScenePanel>}
@@ -266,7 +274,7 @@ function App() {
   const state = useCanvasData();
 
   return <Theme theme={neutralTheme} mode="light">
-    {state.data ? <Workspace key={state.data.scope} data={state.data} patchDocument={state.patchDocument} fileError={state.error} /> : <Center axis="both" minHeight="100dvh" padding={4}>
+    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} patchDocument={state.patchDocument} fileError={state.error} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
     </Center>}
   </Theme>;
