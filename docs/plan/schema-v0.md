@@ -151,6 +151,7 @@
 
 - `point` 归一化，**相对创建时的设备尺寸与滚动位置**；`device`、`scrollY`、`sceneTitle` 是创建时快照：设备变了、`sceneTitle` 与现在不同时，画布提示「标注可能已漂移或已换对象」。长页面用 `scrollY`（文档坐标 = `scrollY` + 视口坐标）。
 - `status`：`open` / `resolved` / `orphaned`（开放枚举）。**场景被删除时标注不删，标为 `orphaned` 保留**。
+- **`items[].id` 在本文件内唯一**（与 `canvas.json` 的 ID 空间相互独立，不要求跨文件唯一）。重复是 error `ID_DUPLICATE`（2026-12-09 P3 评审后补定）。`text` 必须是去掉首尾空白后非空的字符串（空评论由写接口拒绝，校验器对既有文件只报 warning）。
 
 ## 6. 并发写入与跨文件一致
 
