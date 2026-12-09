@@ -22,7 +22,9 @@ npm start
 代理默认只允许 `GET`、`HEAD`、`OPTIONS`。`writes.mode: "allow"` 仅放行同源写入。配置 `writes.allow` 后，还需匹配其中的方法和路径规则。`policy.liveBudget` 默认使用视口面积的 14% 并限制为 4 个实时页，选中的大画板可以单独使用超过面积预算的空间。
 
 - 按 `C` 后点击画板添加评论，按 `V` 打开属性编辑，按 `?` 查看快捷键。评论写入项目的 `canvas/annotations.json`，属性写入 `canvas/canvas.json`。
+- 悬停或聚焦评注钉可预览摘要，点击聚合钉可放大。评论写到一半时按 `Esc` 可停泊，点击「…」可继续撰写。
+- 每条回复可以选取最多 4 个附件。PNG/JPEG 支持粘贴，单张不超过 1 MiB 且宽高均不超过 1920px。MP4 单段不超过 25 MiB，存于本机的 `${MIYOO_HOME:-~/.miyoo}/review-media/<scope>/`。点击已发送附件可预览，删除最后一条视频引用时会清理对应文件。
 - 要试改示例，可以先把 `examples/schema-v0` 复制到临时目录，再用 `--project` 打开副本。
-- `npm run test:e2e` 使用 Chrome、临时示例副本和临时端口测试评论、属性、实时页面代理、桥接及滚动标注。需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
+- `npm run test:e2e` 使用 Chrome、临时示例副本和临时端口测试属性编辑、实时页面桥接、样式交接、评注钉和评论附件。需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
 
 解耦检查使用 `MIYOO_DECOUPLE_WORDLIST=/path/to/wordlist.txt npm run check:decoupled`，也可将词表放在被 Git 忽略的 `docs/local/decouple-words.txt` 后直接运行。词表每行一个词。

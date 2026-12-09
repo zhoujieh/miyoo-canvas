@@ -52,6 +52,8 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   const gesture = useRef(null);
   const lastPointer = useRef(null);
   const guidePaint = useRef(null);
+  const clusterZoom = useRef(0);
+  useLayoutEffect(() => () => cancelAnimationFrame(clusterZoom.current), []);
   const [saved] = useState(() => cameraSession.view(scene.id));
   const [initialCamera] = useState(() => {
     if (saved) return { x: -saved.x / saved.zoom, y: -saved.y / saved.zoom, s: saved.zoom };
@@ -124,11 +126,6 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
       const viewport = area.current;
-      const bounds = viewport.getBoundingClientRect();
-      const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-      const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-      viewport.style.setProperty('--miyoo-note-left', Math.max(0, left ? left.right - bounds.left : 0) + 'px');
-      viewport.style.setProperty('--miyoo-note-right', Math.max(0, right ? bounds.right - right.left : 0) + 'px');
       if (behavior.current !== 'free') fitRef.current(behavior.current);
       updateLive();
     });
@@ -148,6 +145,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     });
   }, [adapter]);
   const zoomAroundCenter = useCallback(resolveZoom => {
+    cancelAnimationFrame(clusterZoom.current);
     const viewport = area.current;
     const rect = viewport.getBoundingClientRect();
     const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
@@ -157,8 +155,25 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     zoomAt(resolveZoom, (viewport.clientWidth + leftInset - rightInset) / 2, viewport.clientHeight / 2);
   }, [zoomAt]);
 
+  function expandCluster({ x, y }) {
+    cancelAnimationFrame(clusterZoom.current);
+    const bounds = area.current.getBoundingClientRect();
+    const initial = adapter.getCamera().s;
+    const target = Math.max(1, Math.min(1.5, initial * 2));
+    const apply = scale => zoomAt(() => scale, x - bounds.left, y - bounds.top);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return apply(target);
+    const start = performance.now();
+    const animate = now => {
+      const t = Math.min(1, (now - start) / 200);
+      apply(initial + (target - initial) * (1 - (1 - t) ** 3));
+      if (t < 1) clusterZoom.current = requestAnimationFrame(animate);
+    };
+    clusterZoom.current = requestAnimationFrame(animate);
+  }
+
   const runZoomCommand = useCallback(action => {
     if (action === 'zoom-fit') {
+      cancelAnimationFrame(clusterZoom.current);
       fitCeiling.current = 0.9;
       fitView('fit');
     } else if (action === 'zoom-out') zoomAroundCenter(previous => previous / zoomStep);
@@ -170,6 +185,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     onSelect(id);
   }, [onSelect]);
   const follow = useCallback(id => {
+    cancelAnimationFrame(clusterZoom.current);
     select(id);
     fitView('focus', id);
   }, [select, fitView]);
@@ -183,6 +199,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   }, [boardFocus, follow, scene]);
 
   const pan = useCallback((dx, dy) => {
+    cancelAnimationFrame(clusterZoom.current);
     behavior.current = 'free';
     const previous = adapter.getCamera();
     adapter.setCamera({ ...previous, x: previous.x - dx / previous.s, y: previous.y - dy / previous.s });
@@ -222,6 +239,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
         if (hit && viewport.contains(hit) && !hit.closest('[data-canvas-controls]')) return point;
       },
       zoom({ x, y, factor, dx, dy }) {
+        cancelAnimationFrame(clusterZoom.current);
         const rect = viewport.getBoundingClientRect();
         zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
       },
@@ -243,7 +261,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   function beginPan(event) {
     const space = area.current.hasAttribute('data-space-pan');
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
-        (!space && event.target.closest('button,a,[data-board-surface],[data-guide-id]'))) return;
+        (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
     if (space) event.preventDefault();
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, blank: !space };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -262,6 +280,7 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     if (previous?.id !== event.pointerId) return;
     gesture.current = null;
     if (previous.blank && !previous.moved) {
+      review.leave();
       onSelect(null);
       guides.setSelected(null);
     }
@@ -273,23 +292,26 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     review.add(board, point);
   }
 
-  return <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
-    onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
-    onPointerUp={event => { guides.end(event); endPan(event); }}
-    onLostPointerCapture={event => {
-      guides.end(event);
-      if (gesture.current?.id === event.pointerId) gesture.current = null;
-    }}>
-    <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
-      <div className="canvas-grid" aria-hidden="true" />
-      <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
-        onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
-      {guides.guideLayer}
-      <CanvasAnnotations scene={scene} review={review} bridges={bridges} />
-    </BoardContext>
-    <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
-      onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
-      overlays={overlays} onToggleOverlays={onToggleOverlays}
-      mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} onOpenHelp={onOpenHelp} />
-  </section>;
+  return <>
+    <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
+      onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
+      onPointerUp={event => { guides.end(event); endPan(event); }}
+      onLostPointerCapture={event => {
+        guides.end(event);
+        if (gesture.current?.id === event.pointerId) gesture.current = null;
+      }}>
+      <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
+        <div className="canvas-grid" aria-hidden="true" />
+        <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
+          onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
+        {guides.guideLayer}
+      </BoardContext>
+      <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
+        onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
+        overlays={overlays} onToggleOverlays={onToggleOverlays}
+        mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} onOpenHelp={onOpenHelp} />
+    </section>
+    <CanvasAnnotations scene={scene} review={review} bridges={bridges} area={area}
+      visible={overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+  </>;
 }

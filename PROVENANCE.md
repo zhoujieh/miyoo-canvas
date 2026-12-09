@@ -70,7 +70,7 @@
 | `src/canvas-guides.test.mjs` | 66bf89a28c960fb7dc11040042b82a886de7c8c699a913b5f27ad0f5a4331148 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/canvas-inspector-controls.jsx` | 749a57f598a0331e2bd8b4a49d192b242710138256e1c879b10bc014c06add46 | 改造 | `packages/canvas/src/canvas-inspector-controls.jsx` | 沿用 Astryx 字段、数值步进及 HSV 选色交互，接入页面桥样式草稿 | 2026-12-09 |
 | `src/canvas-recording.jsx` | 3b0cb575346f9c8ee10280afe832ea2e808ca893f580f46ba9a4e2d6c77a2226 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/canvas-review.jsx` | 提取标注草稿、提交、显示与详情交互，锚点改为画板相对坐标 | 2026-12-09 |
+| `src/canvas-review.jsx` | 3c4ea4449093233bfd0b5f216b9a5a03429f3a702aac548c61fab9c46822fb8a | 改造 | `packages/canvas/src/canvas-review.jsx` | 沿用标注草稿与停泊、提交和列表交互，锚点接入真实滚动坐标 | 2026-12-09 |
 | `src/canvas-toolbar.jsx` | cae653f162f526c45465ec7a64c02d25bff1a13ad7e25657c51db6383515cbea | 改造 | `packages/canvas/src/canvas-toolbar.jsx` | 保留 Astryx 缩放、聚焦、辅助内容开关及评论、编辑入口 | 2026-12-09 |
 | `src/canvas-zoom-input.mjs` | 629b444148db34f7ec018cb5548563c1bdf0d09edf3cf3e2bdc05731e486aaa4 | 原样 | `packages/canvas/src/canvas-zoom-input.mjs` | 修饰键滚轮和触控捏合输入 | 2026-12-09 |
 | `src/canvas-zoom-input.test.mjs` | fed97deab3a323cf71d7ea88cd27896d36bd56b22da47d6477d62011a008b523 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -105,8 +105,8 @@
 | `src/review-storage/review-recordings.mjs` | 0a533ed6bb4901b614be7f8030719683b905a393d367035ff587d88afbaea525 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/review-storage/review-recordings.test.mjs` | bd11c9e5a805a60f841432aff3253ab38f181d3e4404de89424085afd55b7ce8 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/review-storage/review-videos.mjs` | 05bda8d63b7a0e46b43d261d7881727f5950b5cd8311ca024da9727dba77c74b | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 沿用检查器双列、HSV 色盘、Token 浮层、评注钉与评论卡样式，合入工作区样式 | 2026-12-09 |
-| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 改造 | `packages/canvas/src/review-tools.jsx` | 提取 V、C、Z 和 Esc 模式分发，加入检查器撤销重做与键位一览 | 2026-12-09 |
+| `src/review-tools.css` | 4e70b40217dea5b1216cf9d658a8dcd73bf273d5217cb3b345f8e07656fbf614 | 改造 | `packages/canvas/src/workspace.css` | 沿用检查器样式及评注钉、详情卡、评论行高亮和附件芯片，合入工作区样式 | 2026-12-09 |
+| `src/review-tools.jsx` | e0184c3b0f43d449690326519292fd5777f370989e59a5e9e5aaec2d804e10bf | 改造 | `packages/canvas/src/review-tools.jsx` | 提取按键分发和键位一览，详情与附件交互参考用于画布标注 | 2026-12-09 |
 | `src/safe-area-policy.mjs` | aad54e6f45320e52c06ac6246b49fbfc59be5b58b2226546ca4fe2e60c834f6f | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/safe-area-policy.test.mjs` | 3d2e27b402ae3ea9b32e11d87ea30cb285e6f9b5ee53134e4546941072f9d20d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/safe-viewport.mjs` | be255b1c8e598120b2df2d8b055b398aaaa1e5e627a63ec2995e45bde9fcdbd1 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
@@ -144,3 +144,7 @@
 - `packages/canvas/src/live-budget.mjs`
 - `packages/canvas/src/style-change-sheet.jsx`
 - `packages/canvas/src/style-drafts.jsx`
+- `packages/canvas/src/review-position.jsx`
+- `packages/canvas/src/review-attachments.jsx`
+
+服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/review-media.mjs`。评注坐标投影使用本仓的画板和页面桥状态。端到端测试使用本机生成的六帧 H.264 视频。

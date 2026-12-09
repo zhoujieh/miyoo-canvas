@@ -1,0 +1,188 @@
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { Card } from '@astryxdesign/core/Card';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { formatAnnotationTime } from './annotation-time.mjs';
+
+const pinSize = 28;
+const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
+export const contentSize = ({ device }) => ({
+  w: device.w - device.left - device.right,
+  h: device.h - device.top - device.bottom,
+});
+
+export function useReviewProjection({ scene, review, bridges, area, visible }) {
+  const [projection, setProjection] = useState(null);
+  const latest = useRef(null);
+  latest.current = { scene, review, bridges };
+  useLayoutEffect(() => {
+    if (!visible) {
+      setProjection(null);
+      return;
+    }
+    let frame, prior;
+    function measure() {
+      const viewport = area.current;
+      if (!viewport) return;
+      const { scene, review, bridges } = latest.current;
+      const plane = viewport.getBoundingClientRect();
+      const leftPanel = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
+      const rightPanel = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
+      const bounds = {
+        left: Math.max(0, plane.left, leftPanel?.right ?? 0),
+        right: Math.min(innerWidth, plane.right, rightPanel?.left ?? innerWidth),
+        top: Math.max(0, plane.top), bottom: Math.min(innerHeight, plane.bottom),
+      };
+      const boards = new Map(scene.boards.map(board => [board.id, board]));
+      const geometry = new Map();
+      function point(item, keepOffscreen = false) {
+        if (!item || !boards.has(item.scene)) return null;
+        if (!geometry.has(item.scene)) {
+          const node = viewport.querySelector('[data-board="' + CSS.escape(item.scene) + '"] .device-content');
+          const size = contentSize(boards.get(item.scene));
+          geometry.set(item.scene, node && {
+            rect: node.getBoundingClientRect(), size, scroll: Math.max(0, bridges.get(item.scene)?.state?.scrollY ?? 0),
+          });
+        }
+        const owner = geometry.get(item.scene);
+        if (!owner?.rect.width || !owner?.rect.height) return null;
+        const { rect, size, scroll } = owner;
+        const localY = (item.scrollY ?? 0) + item.point.y * (item.device?.h ?? size.h) - scroll;
+        const x = rect.left + item.point.x * rect.width;
+        const y = rect.top + clamp(localY / size.h, 0, 1) * rect.height;
+        const inside = localY >= 0 && localY <= size.h && x >= rect.left && x <= rect.right &&
+          x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+        return inside || keepOffscreen ? { x, y, scene: item.scene } : null;
+      }
+      const pins = [], parked = [];
+      for (const item of review.items) {
+        const screen = point(item);
+        if (screen) pins.push({ ...screen, id: item.id });
+      }
+      for (const draft of review.parked) {
+        const screen = point(draft.anchor);
+        if (screen) parked.push({ ...screen, id: draft.id });
+      }
+      const adding = review.draft?.type === 'add';
+      const anchor = point(adding ? review.draft.anchor : review.note, true);
+      const next = { bounds, pins, parked, anchor, draft: adding ? point(review.draft.anchor) : null,
+        zoom: Number(viewport.style.getPropertyValue('--miyoo-camera-zoom')) || 1 };
+      const signature = JSON.stringify(next);
+      if (signature !== prior) {
+        prior = signature;
+        setProjection(next);
+      }
+      frame = requestAnimationFrame(measure);
+    }
+    frame = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(frame);
+  }, [area, visible]);
+  return projection;
+}
+
+function groupPins(pins, zoom, active) {
+  const groups = [];
+  const remaining = [...pins];
+  while (remaining.length) {
+    const group = [remaining.shift()];
+    const first = group[0];
+    if (zoom < 0.999 && first.id !== active) {
+      // A cluster grows through neighboring pins on the same board.
+      for (const member of group) {
+        for (let index = remaining.length - 1; index >= 0; index--) {
+          const next = remaining[index];
+          if (next.id !== active && next.scene === member.scene && Math.hypot(next.x - member.x, next.y - member.y) < pinSize) {
+            group.push(remaining.splice(index, 1)[0]);
+          }
+        }
+      }
+    }
+    groups.push(group);
+  }
+  return groups;
+}
+
+function pinPosition(point, bounds) {
+  return {
+    left: clamp(point.x, bounds.left + pinSize / 2, bounds.right - pinSize / 2),
+    top: clamp(point.y, bounds.top + pinSize / 2, bounds.bottom - pinSize / 2),
+  };
+}
+
+function ScreenPin({ note, number, review, group, bounds, onZoomCluster }) {
+  const id = group[0].id;
+  const cluster = group.length > 1;
+  const expanded = !cluster && review.pinHighlight === id && review.active !== id;
+  const nudge = group.some(point => point.id === review.rowHighlight);
+  const center = {
+    x: group.reduce((sum, point) => sum + point.x, 0) / group.length,
+    y: group.reduce((sum, point) => sum + point.y, 0) / group.length,
+  };
+  const position = pinPosition(center, bounds);
+  const openRight = bounds.right - position.left >= position.left - bounds.left;
+  const width = Math.min(256, Math.max(28, (openRight ? bounds.right - position.left : position.left - bounds.left) + pinSize / 2));
+  const time = formatAnnotationTime(note.createdAt);
+  return <span className="canvas-annotation-pin" style={position} data-expanded={expanded}>
+    <button type="button" className="canvas-screen-pin"
+      data-nudge={nudge} data-cluster={cluster} data-expanded={expanded} data-status={note.status}
+      data-annotation-pin-id={cluster ? undefined : id}
+      aria-label={cluster ? group.length + ' 条标注，放大查看' : '打开标注 ' + number}
+      aria-description={cluster ? undefined : note.text}
+      aria-pressed={!cluster && review.active === id}
+      onPointerEnter={() => { if (!cluster) review.setPinPointer(id); }}
+      onPointerLeave={() => review.setPinPointer(previous => previous === id ? null : previous)}
+      onFocus={() => { if (!cluster) review.setPinFocus(id); }}
+      onBlur={() => review.setPinFocus(previous => previous === id ? null : previous)}
+      onClick={() => {
+        if (cluster) onZoomCluster(center);
+        else void review.open(note);
+      }}>
+      {cluster ? group.length : number}
+    </button>
+    {expanded && <span className="canvas-screen-pin-summary" aria-hidden="true" style={{ width }}
+      data-side={openRight ? 'right' : 'left'} data-below={position.top - bounds.top < 94}>
+      <span className="canvas-screen-pin-meta">#{number}{time && ' · ' + time}</span>
+      <span className="canvas-screen-pin-content">{note.text}</span>
+    </span>}
+  </span>;
+}
+
+export function CanvasPins({ projection, review, onZoomCluster }) {
+  const { pins, bounds, zoom, parked, draft } = projection;
+  const indexed = new Map(review.items.map((note, index) => [note.id, { note, number: index + 1 }]));
+  const parkedById = new Map(review.parked.map(entry => [entry.id, entry]));
+  return <section className="canvas-pin-layer" data-canvas-controls="" aria-label="画板标注">
+    {groupPins(pins.filter(pin => indexed.has(pin.id)), zoom, review.active).map(group =>
+      <ScreenPin key={group.map(pin => pin.id).sort().join('|')} group={group}
+        {...indexed.get(group[0].id)} bounds={bounds} review={review} onZoomCluster={onZoomCluster} />)}
+    {draft && <span className="canvas-annotation-pin" style={pinPosition(draft, bounds)}>
+      <span className="canvas-screen-pin canvas-screen-pin-draft" role="img" aria-label="标注草稿" />
+    </span>}
+    {parked.map(pin => parkedById.has(pin.id) && <span key={pin.id} className="canvas-parked-pin" style={pinPosition(pin, bounds)}>
+      <Tooltip content="恢复未提交标注" hasHoverIndication={false}>
+        <button type="button" className="canvas-screen-pin" aria-label="恢复未提交标注"
+          onClick={() => review.resume(parkedById.get(pin.id))}>…</button>
+      </Tooltip>
+    </span>)}
+  </section>;
+}
+
+export function AnnotationOverlay({ point, bounds, label, children }) {
+  const surface = useRef(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    function measure() { setHeight(surface.current?.offsetHeight ?? 0); }
+    const observer = new ResizeObserver(measure);
+    observer.observe(surface.current);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  const padding = 8, gap = 20;
+  const width = Math.max(0, Math.min(344, bounds.right - bounds.left - padding * 2));
+  const maxHeight = Math.max(0, bounds.bottom - bounds.top - padding * 2);
+  const left = point.x + gap + width + padding <= bounds.right ? point.x + gap : point.x - gap - width;
+  return <section ref={surface} className="canvas-annotation-overlay" data-canvas-controls="" aria-label={label}
+    style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding),
+      top: clamp(point.y - 10, bounds.top + padding, bounds.bottom - Math.min(height, maxHeight) - padding) }}>
+    <Card padding={2} elevation="med" className="canvas-annotation-card">{children}</Card>
+  </section>;
+}

@@ -134,6 +134,7 @@ function Workspace({ data, patchDocument, fileError }) {
   }
 
   function changeMode(next) {
+    if (next !== mode) review.leave();
     if (next !== 'preview') setOverlays(true);
     if (next === 'edit' && drawerLayout) setInspectorOpen(true);
     if (next === 'preview') setInspectorOpen(false);
@@ -171,6 +172,7 @@ function Workspace({ data, patchDocument, fileError }) {
   function chooseScene(next) {
     setNavigation(false);
     if (next.id === current.id) return;
+    review.leave();
     cameraSession.flush();
     cameraSession.select(next.id);
     setBoardFocus(null);

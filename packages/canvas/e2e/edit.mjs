@@ -18,7 +18,8 @@ const hit = scene + ' .board-hit-target';
 const plane = '.canvas-plane';
 const menu = '[role="menu"][aria-label="画板操作"]';
 const liveMenu = '[popover]:popover-open ' + menu + ', ' + menu + '[popover]:popover-open';
-const composer = '.canvas-annotation-overlay textarea';
+const composer = '.canvas-annotation-overlay form:not(.canvas-reply-composer) textarea';
+const replyComposer = '.canvas-reply-composer textarea';
 const titleInput = '.inspector-fields input[aria-label="标题"], .inspector-fields input';
 const needle = item => item.scene === 'review-order' && item.id !== 'check-total';
 const rawRead = file => readFile(file, 'utf8');
@@ -56,6 +57,21 @@ try {
       await replaceFile(annotations, JSON.stringify(notes, null, 2) + '\n');
     };
     const action = name => 'button[aria-label="' + name + '"]';
+    const noteAction = async label => {
+      await b.click(action('标注操作'));
+      await selectMenuItem(label);
+    };
+    const selectMenuItem = async label => {
+      const menuItem = '[popover]:popover-open [role="menuitem"]';
+      await b.wait(menuItem);
+      const target = await b.evaluate((selector, text) => {
+        const item = [...document.querySelectorAll(selector)].find(node => node.textContent.trim() === text);
+        return item && [(item.getBoundingClientRect().left + item.getBoundingClientRect().right) / 2,
+          (item.getBoundingClientRect().top + item.getBoundingClientRect().bottom) / 2];
+      }, menuItem, label);
+      assert.ok(target, '标注菜单项：' + label);
+      await b.clickAt(...target);
+    };
     async function propertyShortcut(modifiers) {
       const label = modifiers & shift ? '重做属性修改' : '撤销属性修改';
       await b.wait(action(label) + ':not([aria-disabled="true"]):not(:disabled)');
@@ -117,27 +133,27 @@ try {
     assert.deepEqual([added.text, added.author], ['P3 首行\n第二行', '本机作者']);
     assert.ok(Math.abs(added.point.x - 0.5) < 0.01 && Math.abs(added.point.y - 0.5) < 0.01);
     const addedRaw = await rawRead(annotations);
-    const [pinBefore, boardBefore] = await Promise.all([b.point('.canvas-annotation-pin:last-of-type button'), b.point(scene + ' .device-content')]);
+    const addedPin = '[data-annotation-pin-id="' + added.id + '"]';
+    await b.wait(addedPin);
+    const [pinBefore, boardBefore] = await Promise.all([b.point(addedPin), b.point(scene + ' .device-content')]);
     assert.ok(Math.hypot(pinBefore[0] - boardBefore[0], pinBefore[1] - boardBefore[1]) < 2);
     await b.focus(plane);
     await b.key('=', meta);
     await waitFor(async () => (await camera())?.includes('scale('), '相机缩放');
     await delay(70);
-    const [pinAfter, boardAfter] = await Promise.all([b.point('.canvas-annotation-pin:last-of-type button'), b.point(scene + ' .device-content')]);
+    const [pinAfter, boardAfter] = await Promise.all([b.point(addedPin), b.point(scene + ' .device-content')]);
     assert.ok(Math.hypot(pinAfter[0] - boardAfter[0], pinAfter[1] - boardAfter[1]) < 2);
-    await b.click(action('编辑标注'));
+    await noteAction('编辑');
     await b.fill(composer, 'P3 已编辑');
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.find(needle).text === 'P3 已编辑', '编辑评论写盘');
     await waitFor(async () => !(await b.query(composer)), '编辑评论收起输入框');
     const editedRaw = await rawRead(annotations);
     assert.equal(editedRaw, addedRaw.replace('"P3 首行\\n第二行"', '"P3 已编辑"'));
-    await b.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent === '回复').focus());
-    await b.key('Enter');
-    await b.fill(composer, 'P3 回复');
+    await b.fill(replyComposer, 'P3 回复');
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.find(needle)['x-replies']?.length, '回复写盘');
-    await waitFor(async () => !(await b.query(composer)), '回复收起输入框');
+    await waitFor(() => b.evaluate(selector => document.querySelector(selector)?.value === '', replyComposer), '回复发送后清空');
     await visibleText('.canvas-annotation-overlay', 'P3 回复');
     const replied = (await parse(annotations)).items.find(needle);
     assert.deepEqual([replied['x-replies'][0].text, replied['x-replies'][0].author], ['P3 回复', '本机作者']);
@@ -148,12 +164,12 @@ try {
     await b.wait(action('打开标注 3'));
     await b.click(action('打开标注 3'));
     await visibleText('.canvas-annotation-overlay', 'P3 回复');
-    await b.click(action('删除标注'));
+    await noteAction('删除');
     await b.wait('dialog[open]');
     await b.key('Escape');
     await waitFor(async () => !(await b.query('dialog[open]')), 'Esc 关闭删除对话框');
     assert.equal((await parse(annotations)).items.length, 3);
-    await b.click(action('删除标注'));
+    await noteAction('删除');
     await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent === '删除').focus());
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.length === 2, '删除评论');
@@ -163,6 +179,7 @@ try {
     await b.key('c');
     await focusBoard();
     await b.click(hit);
+    await b.wait(composer);
     await b.fill(composer, '保留中的草稿');
     const previousCamera = await camera();
     const previousSelection = await b.evaluate(() => document.querySelector('[data-selected="true"][data-board-surface]').closest('[data-board]').dataset.board);
@@ -186,6 +203,7 @@ try {
     await b.key('c');
     await mode('comment');
     await b.click(hit);
+    await b.wait(composer);
     await b.fill(composer, '并发追加时的本机草稿');
     const remoteNote = { id: 'external-note', scene: 'review-order', point: { x: 0.3, y: 0.3 },
       text: '外部追加评论', status: 'open' };
@@ -199,14 +217,14 @@ try {
     await waitFor(async () => !(await b.query(composer)), '新建草稿提交成功');
     console.log('① 起草期间外部追加后，首提交成功，两条评论均在文件中');
 
-    await b.click(action('编辑标注'));
+    await noteAction('编辑');
     await b.fill(composer, '原文不变时自动重放');
     await externalNotes(items => { items[2].author = '外部作者'; });
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.find(item => item.id === localNote.id).text ===
       '原文不变时自动重放', '编辑 409 后自动重放');
     await waitFor(async () => !(await b.query(composer)), '重放成功后的编辑关闭');
-    await b.click(action('编辑标注'));
+    await noteAction('编辑');
     await b.fill(composer, '与外部编辑冲突的草稿');
     await externalNotes(items => { items.find(item => item.id === localNote.id).text = '外部修改了原文'; });
     await visibleText('.workspace-inspector', '外部修改了原文');
@@ -222,7 +240,7 @@ try {
     await waitFor(async () => !(await b.query(composer)), '冲突解决后编辑关闭');
     console.log('补充：编辑 409 在原文不变时自动重放，原文变化时保留草稿并可再次提交');
 
-    await b.click(action('编辑标注'));
+    await noteAction('编辑');
     await b.wait(composer);
     const statusButton = (where, label) => where + ' button[data-annotation-status-action="' + label + '"]';
     const overlay = '.canvas-annotation-overlay';
@@ -259,9 +277,8 @@ try {
     console.log('⑤ 编辑区标为已解决、检查器重新打开，双向落盘的字节差异仅是该条状态');
 
     await b.click(commentRow(remoteNote.id) + ' button');
-    await b.evaluate(() => [...document.querySelectorAll('.canvas-annotation-overlay button')].find(node => node.textContent === '回复').focus());
-    await b.key('Enter');
-    await b.fill(composer, '目标将被外部删除的回复');
+    await b.wait(replyComposer);
+    await b.fill(replyComposer, '目标将被外部删除的回复');
     await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
     await visibleText('.workspace-inspector', '目标标注已删除，草稿已关闭。');
     assert.equal(await b.query(composer), false);
