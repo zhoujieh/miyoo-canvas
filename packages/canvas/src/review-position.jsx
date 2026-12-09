@@ -20,6 +20,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       return;
     }
     let frame, prior;
+    const synced = new Map();
     function measure() {
       const viewport = area.current;
       if (!viewport) return;
@@ -34,7 +35,29 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       };
       const boards = new Map(scene.boards.map(board => [board.id, board]));
       const geometry = new Map();
-      function point(item, keepOffscreen = false) {
+      const anchors = new Map();
+      function include(item, id = item?.id) {
+        if (!item?.['x-anchor'] || !boards.has(item.scene)) return;
+        if (!anchors.has(item.scene)) anchors.set(item.scene, []);
+        anchors.get(item.scene).push({ id, anchor: item['x-anchor'] });
+      }
+      for (const item of review.items) include(item);
+      for (const draft of review.parked) include(draft.anchor, draft.id);
+      if (review.draft?.type === 'add') include(review.draft.anchor, review.draft.id);
+      for (const id of boards.keys()) {
+        const bridge = bridges.get(id);
+        if (!bridge?.ready) { synced.delete(id); continue; }
+        const notes = anchors.get(id) ?? [];
+        if (!notes.length && !synced.has(id)) continue;
+        const signature = bridge.documentKey + JSON.stringify(notes);
+        if (synced.get(id) !== signature) {
+          synced.set(id, signature);
+          void bridge.request('syncAnchors', { notes }).catch(() => {
+            if (synced.get(id) === signature) synced.delete(id);
+          });
+        }
+      }
+      function point(item, keepOffscreen = false, id = item?.id) {
         if (!item || !boards.has(item.scene)) return null;
         if (!geometry.has(item.scene)) {
           const node = viewport.querySelector('[data-board="' + CSS.escape(item.scene) + '"] .device-content');
@@ -46,8 +69,12 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
         const owner = geometry.get(item.scene);
         if (!owner?.rect.width || !owner?.rect.height) return null;
         const { rect, size, scroll } = owner;
-        const localY = (item.scrollY ?? 0) + item.point.y * (item.device?.h ?? size.h) - scroll;
-        const x = rect.left + item.point.x * rect.width;
+        const anchored = item['x-anchor'] && bridges.get(item.scene)?.anchorPoints[id];
+        if (anchored === null) return null;
+        const localY = anchored ? anchored.y / anchored.height * size.h
+          : (item.scrollY ?? 0) + item.point.y * (item.device?.h ?? size.h) - scroll;
+        const localX = anchored ? anchored.x / anchored.width : item.point.x;
+        const x = rect.left + localX * rect.width;
         const y = rect.top + clamp(localY / size.h, 0, 1) * rect.height;
         const inside = localY >= 0 && localY <= size.h && x >= rect.left && x <= rect.right &&
           x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
@@ -59,12 +86,12 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
         if (screen) pins.push({ ...screen, id: item.id });
       }
       for (const draft of review.parked) {
-        const screen = point(draft.anchor);
+        const screen = point(draft.anchor, false, draft.id);
         if (screen) parked.push({ ...screen, id: draft.id });
       }
       const adding = review.draft?.type === 'add';
-      const anchor = point(adding ? review.draft.anchor : review.note, true);
-      const next = { bounds, pins, parked, anchor, draft: adding ? point(review.draft.anchor) : null,
+      const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id);
+      const next = { bounds, pins, parked, anchor, draft: adding ? point(review.draft.anchor, false, review.draft.id) : null,
         zoom: Number(viewport.style.getPropertyValue('--miyoo-camera-zoom')) || 1 };
       const signature = JSON.stringify(next);
       if (signature !== prior) {

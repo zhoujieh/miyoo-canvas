@@ -12,7 +12,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { ArrowUp, Check, Ellipsis, ImagePlus, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowUp, Check, Ellipsis, ImagePlus, Pencil, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
@@ -28,8 +28,29 @@ const repliesOf = note => Array.isArray(note?.['x-replies'])
   ? note['x-replies'].filter(reply => typeof reply?.id === 'string' && typeof reply.text === 'string')
   : emptyItems;
 
-export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards, bridges }) {
-  const items = data.annotations?.items ?? emptyItems;
+function waitForFrame(bridges, scene, route) {
+  function ready() {
+    const frame = bridges.get(scene);
+    return frame?.ready && (!route || frame.state.route === route) ? frame : null;
+  }
+  const frame = ready();
+  if (frame) return Promise.resolve(frame);
+  return new Promise(resolve => {
+    function finish(frame) {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(frame);
+    }
+    const unsubscribe = bridges.subscribe(() => {
+      const frame = ready();
+      if (frame) finish(frame);
+    });
+    const timer = setTimeout(() => finish(null), 2000);
+  });
+}
+
+export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards, bridges, mode, selected }) {
+  const items = (data.annotations?.items ?? emptyItems).filter(item => item.status !== 'resolved');
   const replies = useReplyDrafts(items);
   const [author, setAuthor] = useState(() => {
     try { return storage?.getItem(authorKey) ?? '我'; } catch { return '我'; }
@@ -46,6 +67,8 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   const [pinPointer, setPinPointer] = useState(null);
   const [pinFocus, setPinFocus] = useState(null);
   const busy = useRef(false);
+  const frame = bridges.get(selected);
+  const documentKey = frame?.documentKey;
   const note = items.find(item => item.id === active);
   const identity = author.trim() || '我';
   const noteMissing = Boolean(active && (!note || !boards.has(note.scene)));
@@ -91,12 +114,37 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     setMessage('');
     setInspectorMessage('');
     const frame = bridges.get(item.scene);
-    if (scroll && frame?.ready && item.scrollY !== undefined) {
+    if (!scroll) {
+      setActive(item.id);
+      return;
+    }
+    if (item['x-anchor'] || frame?.ready && item.scrollY !== undefined) {
       busy.current = true;
       try {
-        await frame.request('scrollTo', { x: frame.state.scrollX, y: item.scrollY });
+        let target = frame;
+        let located = false;
+        if (item['x-anchor']) {
+          target = await waitForFrame(bridges, item.scene);
+          if (target?.ready) {
+            try {
+              const result = await target.request('focusAnchor', { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
+              if (result?.navigating) {
+                target = await waitForFrame(bridges, item.scene, item['x-anchor'].route);
+                if (target) {
+                  const after = await target.request('focusAnchor', { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
+                  located = after?.located === true;
+                }
+              } else located = result?.located === true;
+            } catch (error) {
+              setInspectorMessage(error.message);
+            }
+          }
+        }
+        if (!located && target?.ready && item.scrollY !== undefined) {
+          await target.request('scrollTo', { x: target.state.scrollX, y: item.scrollY });
+        }
       } catch {
-        setMessage('无法滚动到标注位置。');
+        setInspectorMessage('无法滚动到标注位置。');
       } finally {
         busy.current = false;
       }
@@ -104,7 +152,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     setActive(item.id);
   }
 
-  function add(board, point) {
+  function add(board, point, domAnchor) {
     if (busy.current) return;
     closeDraft();
     selectBoard(board.id);
@@ -114,8 +162,30 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     const state = bridges.get(board.id)?.state;
     const anchor = { scene: board.id, point, device: state?.viewport ?? contentSize(board),
       scrollY: Math.max(0, state?.scrollY ?? 0), sceneTitle: board.title, ...(state && { route: state.route }) };
-    setDraft({ type: 'add', id: newId(), anchor, text: '' });
+    if (domAnchor) anchor['x-anchor'] = domAnchor;
+    const id = newId();
+    setDraft({ type: 'add', id, anchor, text: '' });
+    const frame = bridges.get(board.id);
+    if (!domAnchor && frame?.ready) {
+      void frame.request('captureAnchor', { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then(result => {
+        if (result) setDraft(previous => previous?.id === id
+          ? { ...previous, anchor: { ...previous.anchor, 'x-anchor': result } } : previous);
+      }).catch(() => {});
+    }
   }
+
+  const addFromFrame = useRef(null);
+  addFromFrame.current = add;
+  useEffect(() => {
+    if (!documentKey || mode !== 'comment') return;
+    return frame.subscribeInspection(message => {
+      const { point, anchor } = message;
+      const board = boards.get(selected);
+      if (message.type === 'annotation-add' && board && point?.width > 0 && point?.height > 0) {
+        addFromFrame.current(board, { x: point.x / point.width, y: point.y / point.height }, anchor);
+      }
+    });
+  }, [frame, documentKey, mode, selected, boards]);
 
   function resume(parkedDraft) {
     if (busy.current) return;
@@ -217,8 +287,16 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     changeAuthor, add, open, leave, resume, dismissExpanded, submit, sendReply, edit,
     setContent: text => setDraft(previous => previous && { ...previous, text }),
     toggleStatus: (item, inInspector) => update({
-      op: 'update', id: item.id, changes: { status: item.status === 'resolved' ? 'open' : 'resolved' },
-    }, data.etags.annotations, { messageTo: inInspector ? setInspectorMessage : setMessage }),
+      op: 'update', id: item.id, changes: { status: 'resolved' },
+    }, data.etags.annotations, {
+      messageTo: inInspector ? setInspectorMessage : setMessage,
+      saved() {
+        if (item.id === active) {
+          setActive(null);
+          setDraft(null);
+        }
+      },
+    }),
     requestDelete: (item, reply) => { setMessage(''); setRemove({ id: item.id, replyId: reply?.id }); },
     confirmDelete: () => {
       const { id, replyId } = remove;
@@ -296,15 +374,14 @@ function ReplyComposer({ review, onPreview }) {
 
 function metadata(item, number) {
   const time = typeof item.createdAt === 'string' ? formatAnnotationTime(item.createdAt) : '';
-  return [number && '#' + number, item.author, time, item.status === 'resolved' && '已解决'].filter(Boolean).join(' · ');
+  return [number && '#' + number, item.author, time].filter(Boolean).join(' · ');
 }
 
 function StatusAction({ item, review, inInspector = false }) {
   if (item.status === 'orphaned') return null;
-  const resolved = item.status === 'resolved';
-  const label = resolved ? "重新打开" : "标记已处理";
+  const label = "标记已处理";
   return <IconButton size="sm" variant="ghost" label={label} tooltip={label}
-    icon={<Icon icon={resolved ? RotateCcw : Check} />} data-annotation-status-action={label}
+    icon={<Icon icon={Check} />} data-annotation-status-action={label}
     isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.toggleStatus(item, inInspector); }} />;
 }
 

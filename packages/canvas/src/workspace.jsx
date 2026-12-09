@@ -115,7 +115,7 @@ function Workspace({ data, patchDocument, fileError }) {
     setBoardFocus(null);
   }, []);
   const bridges = useBoardBridges();
-  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges });
+  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected });
   const history = usePropertyHistory(data, patchDocument);
   const board = model.boards.get(selected);
   const styles = useStyleDrafts({ bridges, board, locateBoard, mode, onPick: () => {
@@ -138,6 +138,25 @@ function Workspace({ data, patchDocument, fileError }) {
       setNavigation(open => !open);
     } else setOverlays(shown => !shown);
   }
+
+  const frame = styles.frame;
+  const frameKey = frame?.documentKey;
+  const frameShortcut = useRef(null);
+  frameShortcut.current = function runShortcut(key, redo) {
+    if (key === 'toggle-panels') return togglePanels();
+    if (key === 'undo-style' && mode === 'edit') return styles.restore(redo);
+    if (key === 'escape' && (styles.dismissSelection() || review.dismissExpanded())) return true;
+    if ((key === 'escape' || key === 'z') && mode !== 'preview') return changeMode('preview');
+    if (key === 'v') return changeMode('edit');
+    if (key === 'c') return changeMode('comment');
+    return false;
+  };
+  useEffect(() => {
+    if (!frameKey) return;
+    return frame.subscribeInspection(message => {
+      if (message.type === 'shortcut') frameShortcut.current(message.key, message.redo);
+    });
+  }, [frame, frameKey]);
 
   const openHelp = () => setHelpOpen(true);
   useReviewShortcuts({

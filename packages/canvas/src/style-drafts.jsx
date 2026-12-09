@@ -13,7 +13,6 @@ function pageInfo(board, frame) {
 
 export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   useBridgeUpdates(bridges);
-  const [enabledKey, setEnabledKey] = useState(null);
   const [selection, setSelection] = useState(null);
   const [location, setLocation] = useState(null);
   const [drafts, setDrafts] = useState(() => new Map());
@@ -31,7 +30,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
   const key = frame?.documentKey;
   const element = key && selection?.key === key ? selection.element : null;
   const wantsInspect = mode === 'edit' && Boolean(key);
-  const inspecting = wantsInspect && enabledKey === key;
+  const inspecting = wantsInspect;
   const refreshed = Boolean(key && drafts.has(boardId) && applied.current.get(boardId) !== key);
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
 
@@ -80,30 +79,14 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
     setLocation(previous => previous?.boardId === boardId ? previous : null);
   }, [boardId]);
 
-  useLayoutEffect(() => {
-    if (!key || !wantsInspect) return;
-    let active = true;
-    void frame.request('setInspectMode', { active: true }).then(() => {
-      if (active) setEnabledKey(key);
-    }).catch(error => { if (active) setNotice(error.message); });
-    return () => {
-      active = false;
-      setEnabledKey(null);
-      if (frame.documentKey === key) void frame.request('setInspectMode', { active: false }).catch(() => {});
-    };
-  }, [frame, key, wantsInspect]);
-
   const shortcuts = useRef(null);
-  shortcuts.current = { dismissSelection, restore, onPick };
+  shortcuts.current = { onPick };
   useEffect(() => {
     if (!key) return;
     return frame.subscribeInspection(message => {
       if (message.type === 'inspect-select' && wantsInspect) {
         setSelection({ key, element: message.element });
         if (message.element) shortcuts.current.onPick();
-      } else if (message.type === 'inspect-key') {
-        if (message.key === 'escape') shortcuts.current.dismissSelection();
-        if (message.key === 'z' && wantsInspect) shortcuts.current.restore(message.redo);
       }
     });
   }, [frame, key, wantsInspect]);
@@ -238,6 +221,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode }) {
 
   return {
     dismissSelection, inspecting, frame, element, refreshed, reapply,
+    selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
     handoff, drafts, locate, edit, note, clear, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
     selectedPage: key && board ? saved.current.get(boardId) ?? pageInfo(board, frame) : null,

@@ -1,6 +1,7 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { FlowLink } from './flow-links';
 
@@ -61,6 +62,8 @@ const Selection = createContext(null);
 const BoardNode = memo(function BoardNode({ id, data: board }) {
   const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges } = useContext(Selection);
   const pressed = id === selected;
+  const frameDocument = useBridgeDocument(bridges, id);
+  const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
   return <section data-board={id} className="canvas-board" aria-label={board.title}>
     <div className="board-heading">
       <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}>
@@ -70,8 +73,8 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
       <DeviceFrame board={board} source={sources.get(id)} live={live.has(id)}
-        interactive={pressed && (mode === 'preview' || inspecting)} bridges={bridges}>
-        {onAnnotate && <button className="board-hit-target" type="button"
+        interactive={pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
+        {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
         aria-label={'在画板上标注 ' + board.title} onClick={event => {
           const rect = event.currentTarget.getBoundingClientRect();
           const clamp = value => Math.min(1, Math.max(0, value));

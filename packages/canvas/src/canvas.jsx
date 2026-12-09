@@ -180,6 +180,15 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     else if (action === 'zoom-in') zoomAroundCenter(previous => previous * zoomStep);
   }, [fitView, zoomAroundCenter]);
 
+  const selectedFrame = bridges.get(selected);
+  const selectedDocument = selectedFrame?.documentKey;
+  useEffect(() => {
+    if (!selectedDocument) return;
+    return selectedFrame.subscribeInspection(message => {
+      if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) runZoomCommand(message.key);
+    });
+  }, [selectedFrame, selectedDocument, runZoomCommand]);
+
   const select = useCallback(id => {
     behavior.current = 'free';
     onSelect(id);

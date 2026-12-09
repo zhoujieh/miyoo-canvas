@@ -36,7 +36,7 @@ function BoardContent({ board, source }) {
   </section>;
 }
 
-export function DeviceFrame({ board, source, live, interactive, bridges, children }) {
+export function DeviceFrame({ board, source, live, interactive, mode, bridges, children }) {
   const { w, h, kind, top, bottom, left, right, island } = board.device;
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     style={{ '--screen-width': w + 'px', width: w, height: h }}>
@@ -50,7 +50,7 @@ export function DeviceFrame({ board, source, live, interactive, bridges, childre
       </>}
     </div>}
     <div className="device-content" style={{ width: w - left - right, marginLeft: left, height: h - top - bottom }}>
-      {live ? <LiveFrame key={source.url} board={board} source={source} interactive={interactive} bridges={bridges} />
+      {live ? <LiveFrame key={source.url} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges} />
         : <BoardContent key={board.source.src ?? board.poster ?? board.source.kind} board={board} source={source} />}
       {children}
     </div>

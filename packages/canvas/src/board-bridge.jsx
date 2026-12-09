@@ -38,6 +38,10 @@ export function useBridgeUpdates(bridges) {
   useSyncExternalStore(bridges.subscribe, bridges.version);
 }
 
+export function useBridgeDocument(bridges, id) {
+  return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.documentKey);
+}
+
 function validState(state, sandboxed) {
   return state && state.sandboxed === sandboxed && typeof state.route === 'string' &&
     Number.isFinite(state.scrollX) && Number.isFinite(state.scrollY) &&
@@ -54,6 +58,7 @@ function connect(iframe, source, changed) {
   let space = false;
   let state;
   let appliedTheme;
+  let anchorPoints = {};
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
@@ -68,6 +73,7 @@ function connect(iframe, source, changed) {
     binding = undefined;
     state = undefined;
     appliedTheme = undefined;
+    anchorPoints = {};
     setSpace(false);
     for (const request of pending.values()) {
       clearTimeout(request.timer);
@@ -113,7 +119,9 @@ function connect(iframe, source, changed) {
       clearTimeout(request.timer);
       if (data.ok === true) request.resolve(data.result);
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
-    } else if (data.type === 'inspect-select' || data.type === 'inspect-key') {
+    } else if (data.type === 'anchor-points' && data.points && typeof data.points === 'object') {
+      anchorPoints = data.points;
+    } else if (['inspect-select', 'shortcut', 'annotation-add'].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {
       setSpace(data.active);
@@ -132,6 +140,7 @@ function connect(iframe, source, changed) {
 
   return {
     get state() { return state; },
+    get anchorPoints() { return anchorPoints; },
     get ready() { return Boolean(state); },
     get documentKey() { return state ? binding.token : undefined; },
     supportsInspection: Boolean(source.bridgeOrigin),
@@ -146,7 +155,7 @@ function connect(iframe, source, changed) {
         const timer = setTimeout(() => {
           pending.delete(id);
           reject(new Error('页面桥响应超时'));
-        }, 1500);
+        }, cmd === 'focusAnchor' ? 16000 : 1500);
         pending.set(id, { resolve, reject, timer });
         send({ type: 'request', id, cmd, payload });
       });
@@ -171,7 +180,7 @@ function connect(iframe, source, changed) {
   };
 }
 
-export function LiveFrame({ board, source, interactive, bridges }) {
+export function LiveFrame({ board, source, interactive, mode, bridges }) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
   const controller = useRef(null);
@@ -192,6 +201,38 @@ export function LiveFrame({ board, source, interactive, bridges }) {
   useLayoutEffect(() => {
     controller.current?.applyTheme(board.theme);
   }, [board.theme]);
+
+  const key = useBridgeDocument(bridges, board.id);
+  useLayoutEffect(() => {
+    const frame = controller.current;
+    if (!key) return;
+    void frame.request('setCanvasTool', { tool: interactive ? mode : 'preview' }).catch(() => {});
+    void frame.request('canvas-zoom-shortcuts', { active: interactive }).catch(() => {});
+    const node = ref.current;
+    let animation, prior;
+    function measure() {
+      const rect = node.getBoundingClientRect();
+      const plane = node.closest('.canvas-plane').getBoundingClientRect();
+      const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
+      const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
+      const metrics = {
+        x: rect.left, y: rect.top, sx: rect.width / node.clientWidth, sy: rect.height / node.clientHeight,
+        dpr: window.devicePixelRatio || 1,
+        clip: {
+          left: Math.max(0, plane.left, left?.right ?? 0), right: Math.min(innerWidth, plane.right, right?.left ?? innerWidth),
+          top: Math.max(0, plane.top), bottom: Math.min(innerHeight, plane.bottom),
+        },
+      };
+      const signature = JSON.stringify(metrics);
+      if (signature !== prior) {
+        prior = signature;
+        void frame.request('canvas-metrics', { active: interactive, metrics }).catch(() => {});
+      }
+      if (interactive) animation = requestAnimationFrame(measure);
+    }
+    measure();
+    return () => cancelAnimationFrame(animation);
+  }, [key, interactive, mode]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={source.url}
     tabIndex={interactive ? 0 : -1} data-interactive={interactive} />;

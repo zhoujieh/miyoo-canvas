@@ -354,10 +354,6 @@ html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { out
 .canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
 .canvas-screen-pin[data-cluster="true"] { border-radius: 50%; }
-.canvas-screen-pin[data-status="resolved"]:not([data-expanded="true"]) {
-  background: var(--color-background-muted);
-  color: var(--color-text-secondary);
-}
 .canvas-plane[data-mode="comment"] .board-hit-target { cursor: crosshair; }
 
 @media (prefers-reduced-motion: reduce) {
