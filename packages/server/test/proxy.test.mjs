@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import http from 'node:http';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { start } from '../server.mjs';
+import { frameSources, proxyRuntime } from '../proxy.mjs';
+
+const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
+const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+async function fixture(t, serve = (req, res) => res.end(req.url)) {
+  const base = await mkdtemp(path.join(tmpdir(), 'miyoo-proxy-'));
+  const project = path.join(base, 'project');
+  const desc = path.join(project, 'canvas');
+  const profileDir = path.join(base, 'profile');
+  await Promise.all([cp(example, desc, { recursive: true }), mkdir(profileDir)]);
+  const upstream = http.createServer(serve);
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const port = upstream.address().port;
+  const origin = 'http://127.0.0.1:' + port;
+  const service = { id: 'shop-web', origin, aliases: ['http://localhost:' + port] };
+  const profile = { schema: 'miyoo/0', id: 'demo', services: [service] };
+  const configure = () => writeFile(path.join(profileDir, 'profile.json'), JSON.stringify(profile));
+  await configure();
+  const app = await start({ project, profile: profileDir, port: 0 });
+  const address = app.server.address();
+  const canvasHost = new URL(app.origin).host;
+  const host = 'shop-web--demo.' + canvasHost;
+  const proxyOrigin = 'http://' + host;
+
+  t.after(async () => {
+    app.server.closeAllConnections();
+    upstream.closeAllConnections();
+    await Promise.all([app.close(), new Promise(resolve => upstream.close(resolve))]);
+    await rm(base, { recursive: true, force: true });
+  });
+  function open(url, { method = 'GET', headers, body } = {}) {
+    return new Promise((resolve, reject) => {
+      const request = http.request({ host: address.address, port: address.port, path: url, method,
+        headers: { Host: host, ...headers },
+      }, resolve);
+      request.on('error', reject);
+      request.end(body);
+    });
+  }
+  async function request(url, options) {
+    const response = await open(url, options);
+    const chunks = [];
+    for await (const chunk of response) chunks.push(chunk);
+    return { status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) };
+  }
+  return { app, desc, upstream, origin, address, proxyOrigin, host, canvasHost, service, profile, configure, open, request };
+}
+
+test('代理 Host 精确匹配、请求头改写、响应错误与回环监听', async t => {
+  const f = await fixture(t, (req, res) => res.end(JSON.stringify({ headers: req.headers, url: req.url })));
+  assert.equal(f.address.address, '127.0.0.1');
+  const result = await f.request('/items?q=1', { headers: {
+    Origin: f.proxyOrigin, Referer: f.proxyOrigin + '/ref?q=2', 'Accept-Encoding': 'gzip',
+  } });
+  assert.equal(result.status, 200);
+  const { headers, url } = JSON.parse(result.body);
+  assert.equal(headers.host, new URL(f.origin).host);
+  assert.equal(headers.origin, f.origin);
+  assert.equal(headers.referer, f.origin + '/ref?q=2');
+  assert.equal(headers['accept-encoding'], 'identity');
+  assert.equal(url, '/items?q=1');
+  for (const host of ['localhost:' + f.address.port, f.host + '1', 'sub.' + f.host, 'other--demo.' + f.canvasHost]) {
+    assert.equal((await f.request('/', { headers: { Host: host } })).status, 421);
+  }
+  f.service.proxy = false;
+  await f.configure();
+  assert.equal((await f.request('/')).status, 421);
+  f.service.proxy = true;
+  await f.configure();
+  await new Promise(resolve => f.upstream.close(resolve));
+  assert.equal((await f.request('/')).status, 502);
+});
+
+test('来源和别名跨服务重叠拒绝，非回环来源拒绝代理', async t => {
+  const f = await fixture(t);
+  const config = () => f.request('/api/canvas', { headers: { Host: f.canvasHost } });
+  f.profile.services.push({ id: 'other', origin: f.service.aliases[0] });
+  await f.configure();
+  assert.equal((await f.request('/')).status, 421);
+  let result = await config();
+  assert.equal(result.status, 422);
+  assert.ok(JSON.parse(result.body).diagnostics.some(item => item.code === 'SERVICE_ORIGIN_OVERLAP'));
+  f.profile.services.pop();
+  f.service.origin = 'http://external.invalid';
+  await f.configure();
+  assert.equal((await f.request('/')).status, 421);
+  result = await config();
+  assert.equal(result.status, 422);
+  assert.ok(JSON.parse(result.body).diagnostics.some(item => item.code === 'ORIGIN_NOT_LOOPBACK'));
+});
+
+test('多策略 CSP、隔离头、Cookie 与保留其余响应指令', async t => {
+  const f = await fixture(t, (req, res) => {
+    res.writeHead(200, {
+      'X-Frame-Options': 'DENY', 'Origin-Agent-Cluster': '?0',
+      'Content-Security-Policy': ["script-src 'self'; frame-ancestors 'none'; sandbox allow-scripts",
+        "frame-ancestors 'none', default-src 'none'; style-src 'self'"],
+      'Set-Cookie': ['first=1; DoMain=localhost; SameSite=Lax', 'second=2; Path=/; domain=localhost; HttpOnly'],
+    }).end();
+  });
+  let { headers } = await f.request('/');
+  assert.equal(headers['x-frame-options'], undefined);
+  assert.equal(headers['content-security-policy'], "script-src 'self'; sandbox allow-scripts, default-src 'none'; style-src 'self'");
+  assert.equal(headers['origin-agent-cluster'], '?1');
+  assert.deepEqual(headers['set-cookie'], ['first=1; SameSite=Lax', 'second=2; Path=/; HttpOnly']);
+  f.profile.policy = { stripFrameHeaders: false, stripCspSandbox: true };
+  f.service.originAgentCluster = false;
+  await f.configure();
+  ({ headers } = await f.request('/'));
+  assert.equal(headers['x-frame-options'], 'DENY');
+  assert.equal(headers['content-security-policy'], "script-src 'self'; frame-ancestors 'none', frame-ancestors 'none', default-src 'none'; style-src 'self'");
+  assert.equal(headers['origin-agent-cluster'], undefined);
+});
+
+test('仅改写本服务或别名重定向，外部 Location 原样透传', async t => {
+  const f = await fixture(t, (req, res) => {
+    const location = {
+      '/go/relative': '../items?q=1#top',
+      '/origin': f.origin + '/items?q=1#top',
+      '/alias': f.service.aliases[0] + '/items?q=1#top',
+      '/outside': 'https://external.invalid/items?q=1#top',
+      '/other-port': 'http://localhost:1/items?q=1#top',
+    }[req.url];
+    res.writeHead(302, { Location: location }).end();
+  });
+  for (const route of ['/go/relative', '/origin', '/alias']) {
+    const result = await f.request(route);
+    assert.equal(result.status, 302);
+    assert.equal(result.headers.location, f.proxyOrigin + '/items?q=1#top');
+  }
+  assert.equal((await f.request('/outside')).headers.location, 'https://external.invalid/items?q=1#top');
+  assert.equal((await f.request('/other-port')).headers.location, 'http://localhost:1/items?q=1#top');
+});
+
+test('仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端点只读', async t => {
+  let calls = 0;
+  const f = await fixture(t, (req, res) => {
+    calls += 1;
+    res.setHeader('Content-Type', 'text/html');
+    if (req.url === '/encoded') res.setHeader('Content-Encoding', 'gzip');
+    if (req.url === '/nonce') res.setHeader('Content-Security-Policy', "default-src 'nonce-dGVzdCs='");
+    if (req.url === '/markup') return res.end("<script nonce='a\"<&'>void 0</script>");
+    if (req.url === '/empty-csp') res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+    res.end('<!doctype html><html><!-- <head> --><head data-test=">"><title>标题</title></head></html>');
+  });
+  const { body, headers } = await f.request('/nonce');
+  assert.match(body.toString(), /<head data-test=">"><script src="\/__miyoo\/bridge.js" [^>]+ nonce="dGVzdCs="><\/script><title>标题/);
+  assert.equal(headers['transfer-encoding'], undefined);
+  assert.equal(Number(headers['content-length']), body.length);
+  assert.match((await f.request('/markup')).body.toString(), /nonce="a&quot;&lt;&amp;"><\/script><script/);
+  assert.equal((await f.request('/empty-csp')).headers['content-security-policy'], undefined);
+  assert.doesNotMatch((await f.request('/encoded')).body.toString(), /__miyoo/);
+  assert.equal((await f.request('/nonce', { method: 'HEAD' })).body.length, 0);
+  const expected = calls;
+  const script = await f.request('/__miyoo/bridge.js');
+  assert.match(script.headers['content-type'], /^text\/javascript; charset=utf-8/);
+  assert.equal(script.headers['cache-control'], 'no-store');
+  assert.equal(script.headers['x-content-type-options'], 'nosniff');
+  assert.match(script.body.toString(), /miyoo-bridge\/1/);
+  assert.equal((await f.request('/__miyoo/bridge.js', { method: 'HEAD' })).body.length, 0);
+  assert.equal((await f.request('/__miyoo/bridge.js', { method: 'OPTIONS' })).status, 405);
+  assert.equal(calls, expected);
+});
+
+test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等上游结束', { timeout: 5000 }, async t => {
+  let finish;
+  const binary = Buffer.from([0, 1, 0xff, 0x80]);
+  const f = await fixture(t, (req, res) => {
+    if (req.url === '/json') return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+    if (req.url === '/binary') return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(binary);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: first\n\n');
+    finish = () => res.end('data: second\n\n');
+  });
+  assert.equal((await f.request('/json')).body.toString(), '{"ok":true}');
+  assert.deepEqual((await f.request('/binary')).body, binary);
+  const stream = await f.open('/events');
+  t.after(() => stream.destroy());
+  const chunks = stream[Symbol.asyncIterator]();
+  try {
+    assert.equal((await chunks.next()).value.toString(), 'data: first\n\n');
+    finish();
+    assert.equal((await chunks.next()).value.toString(), 'data: second\n\n');
+    assert.equal((await chunks.next()).done, true);
+  } finally {
+    stream.destroy();
+  }
+});
+
+test('写请求默认阻止，放行规则按同源、方法和规范路径边界匹配', async t => {
+  const f = await fixture(t, (req, res) => {
+    req.pipe(res);
+  });
+  const post = (url, origin = f.proxyOrigin, method = 'POST') => f.request(url, {
+    method, headers: { Origin: origin, 'Content-Length': 2 }, body: 'ok',
+  });
+  const blocked = await post('/api');
+  assert.equal(blocked.status, 405);
+  assert.equal(blocked.headers.allow, 'GET, HEAD, OPTIONS');
+  assert.equal((await f.request('/api', { method: 'OPTIONS' })).status, 200);
+  f.service.writes = { mode: 'allow', allow: [
+    { method: 'POST', path: '/exact', match: 'exact' },
+    { method: 'POST', path: '/api', match: 'prefix' },
+  ] };
+  await f.configure();
+  for (const url of ['/exact?one=1', '/api', '/api/nested', '/temp/../api']) {
+    const result = await post(url);
+    assert.equal(result.status, 200, url);
+    assert.equal(result.body.toString(), 'ok');
+  }
+  for (const url of ['/unknown', '/exact/child', '/api2', '/api/../unknown', '/api%2fchild', '/api/%252e%252e/other']) {
+    assert.equal((await post(url)).status, 405, url);
+  }
+  assert.equal((await post('/api', f.origin)).status, 405);
+  assert.equal((await post('/api', f.proxyOrigin, 'DELETE')).status, 405);
+  delete f.service.writes.allow;
+  await f.configure();
+  assert.equal((await post('/anything')).status, 200);
+  assert.equal((await post('/anything', f.origin)).status, 405);
+});
+
+test('WebSocket 升级校验 Host，改写上游来源并双向传输帧', { timeout: 5000 }, async t => {
+  const f = await fixture(t);
+  const key = Buffer.alloc(16, 1).toString('base64');
+  const accept = createHash('sha1').update(key + protocolKey).digest('base64');
+  let seen;
+  f.upstream.on('upgrade', (req, socket) => {
+    seen = req.headers;
+    socket.on('end', () => socket.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    socket.once('data', data => {
+      const mask = data.subarray(2, 6);
+      const echo = data.subarray(6).map((byte, index) => byte ^ mask[index % 4]);
+      socket.write(Buffer.concat([Buffer.from([0x81, echo.length]), echo]));
+    });
+  });
+  function connect(host) {
+    return new Promise((resolve, reject) => {
+      const req = http.get({ hostname: f.address.address, port: f.address.port, path: '/hmr', headers: {
+        Host: host, Origin: f.proxyOrigin, Connection: 'Upgrade', Upgrade: 'websocket',
+        'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13',
+      } });
+      req.on('upgrade', (res, socket) => resolve({ res, socket }));
+      req.on('response', res => { res.resume(); reject(new Error('升级返回 ' + res.statusCode)); });
+      req.on('error', reject);
+    });
+  }
+  await assert.rejects(connect(f.canvasHost), { code: 'ECONNRESET' });
+  await assert.rejects(connect('other--demo.' + f.canvasHost), { code: 'ECONNRESET' });
+  const { res, socket } = await connect(f.host);
+  try {
+    assert.equal(res.statusCode, 101);
+    assert.equal(seen.origin, f.origin);
+    assert.equal(seen.host, new URL(f.origin).host);
+    const mask = Buffer.from([1, 2, 3, 4]);
+    const payload = Buffer.from('hmr');
+    const echo = once(socket, 'data');
+    socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, payload.map((byte, i) => byte ^ mask[i % 4])]));
+    assert.deepEqual((await echo)[0], Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
+  } finally {
+    socket.destroy();
+  }
+});
+
+test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配置', async t => {
+  const f = await fixture(t);
+  f.profile.codeRoot = path.join(f.desc, 'private');
+  f.profile.services.push({ id: 'direct', proxy: false, origin: 'http://127.0.0.1:4321', command: 'local-only' });
+  const canvasFile = path.join(f.desc, 'canvas.json');
+  const canvas = JSON.parse(await readFile(canvasFile));
+  canvas.scenes.push({ id: 'direct-board', source: { kind: 'url', service: 'direct', path: '/' } });
+  await writeFile(canvasFile, JSON.stringify(canvas));
+  await f.configure();
+  const data = await f.request('/api/canvas', { headers: { Host: f.canvasHost } });
+  assert.equal(data.status, 200);
+  const { runtime } = JSON.parse(data.body);
+  assert.equal(runtime.id, 'demo');
+  assert.deepEqual(runtime.policy.liveBudget, { areaRatio: 0.14, maxFrames: 4 });
+  assert.doesNotMatch(JSON.stringify(runtime), /codeRoot|local-only|private|aliases/);
+  assert.deepEqual(frameSources({ view: canvas }, proxyRuntime(f.profile, f.canvasHost)).split(' ').sort(),
+    [f.proxyOrigin, 'http://127.0.0.1:4321', 'https://example.invalid:443'].sort());
+  assert.equal(frameSources({ view: { scenes: [] } }, proxyRuntime(undefined, f.canvasHost)), "'none'");
+});

@@ -112,13 +112,13 @@ try {
     assert.deepEqual([added.text, added.author], ['P3 首行\n第二行', '本机作者']);
     assert.ok(Math.abs(added.point.x - 0.5) < 0.01 && Math.abs(added.point.y - 0.5) < 0.01);
     const addedRaw = await rawRead(annotations);
-    const [pinBefore, boardBefore] = await Promise.all([b.point('.canvas-annotation-pin:last-of-type button'), b.point(scene + ' [data-board-surface]')]);
+    const [pinBefore, boardBefore] = await Promise.all([b.point('.canvas-annotation-pin:last-of-type button'), b.point(scene + ' .device-content')]);
     assert.ok(Math.hypot(pinBefore[0] - boardBefore[0], pinBefore[1] - boardBefore[1]) < 2);
     await b.focus(plane);
     await b.key('=', meta);
     await waitFor(async () => (await camera())?.includes('scale('), '相机缩放');
     await delay(70);
-    const [pinAfter, boardAfter] = await Promise.all([b.point('.canvas-annotation-pin:last-of-type button'), b.point(scene + ' [data-board-surface]')]);
+    const [pinAfter, boardAfter] = await Promise.all([b.point('.canvas-annotation-pin:last-of-type button'), b.point(scene + ' .device-content')]);
     assert.ok(Math.hypot(pinAfter[0] - boardAfter[0], pinAfter[1] - boardAfter[1]) < 2);
     await b.click(action('编辑标注'));
     await b.fill(composer, 'P3 已编辑');
