@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { applyOverrides, read, StoreError, validate } from '@miyoo/schema';
+import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
 
 export function within(base, target) {
   const relative = path.relative(base, target);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
-export async function loadProject(projectDir, profileDir, replacement) {
+export async function loadProject(projectDir, profileDir, replacement, host) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
   const etags = { canvas: null, layout: null, annotations: null };
@@ -54,10 +55,16 @@ export async function loadProject(projectDir, profileDir, replacement) {
   const annotations = await document(descDir, 'annotations', true);
   const documents = { canvas, layout, annotations, profile, overrides };
   const options = { origin: profileDir ? 'local' : 'repo', profileDir, descDir, realpath };
-  const collect = async input => [
-    ...readDiagnostics,
-    ...(await validate(input, options)).filter(item => !readDiagnostics.some(prior => prior.path === item.path)),
-  ];
+  const collect = async input => {
+    const diagnostics = [
+      ...readDiagnostics,
+      ...(await validate(input, options)).filter(item => !readDiagnostics.some(prior => prior.path === item.path)),
+    ];
+    if (profile?.services && !diagnostics.some(item => item.level === 'error' && item.path.startsWith('/profile.json'))) {
+      diagnostics.push(...serviceDiagnostics(profile.services));
+    }
+    return diagnostics;
+  };
   if (replacement && Object.hasOwn(replacement, 'original')) {
     const before = { ...documents, [replacement.name]: replacement.original };
     return { diagnostics: await collect(documents), previousDiagnostics: await collect(before) };
@@ -73,5 +80,6 @@ export async function loadProject(projectDir, profileDir, replacement) {
     view: applyOverrides(canvas, overrides),
     devices: profile?.devices ?? {},
     diagnostics, scope, etags,
+    ...(host && { routing: proxyRuntime(profile, host) }),
   };
 }

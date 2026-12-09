@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { loadProject, within } from './project.mjs';
 import { editDocument, writable } from './edits.mjs';
+import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
 
 const defaultPort = 47631;
 const dist = fileURLToPath(new URL('../canvas/dist/', import.meta.url));
@@ -162,13 +163,30 @@ export async function start({ project = defaultProject, profile, port = defaultP
   const descDir = path.join(projectDir, 'canvas');
   let release;
   let host;
+  let proxyHost;
   const events = projectEvents(descDir);
+  const proxyResponses = new Set();
+  const load = () => loadProject(projectDir, profileDir, undefined, host);
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'no-store');
-    if (request.headers.host !== host) return send(response, 421, 'Host 不匹配');
-    if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
+    if (!host || (request.headers.host !== host && !proxyHost.test(request.headers.host ?? ''))) {
+      return send(response, 421, 'Host 不匹配');
+    }
     if (!release) return send(response, 503, '服务正在启动');
+    if (request.headers.host !== host) {
+      proxyResponses.add(response);
+      response.once('close', () => proxyResponses.delete(response));
+      try {
+        const { routing } = await load();
+        const service = routing?.services.get(request.headers.host);
+        return proxyRequest(request, response, service, routing);
+      } catch {
+        if (response.headersSent) return response.destroy();
+        return send(response, 502, '无法加载代理服务');
+      }
+    }
+    if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
 
     let pathname;
     try {
@@ -183,17 +201,20 @@ export async function start({ project = defaultProject, profile, port = defaultP
         return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
       }
       if (pathname === '/api/canvas') {
-        const data = await loadProject(projectDir, profileDir);
-        return json(response, data.canvas ? 200 : 422, data);
+        const { routing, ...data } = await load();
+        return json(response, data.canvas ? 200 : 422, { ...data, runtime: routing?.summary });
       }
       if (pathname === '/api/events') return events.connect(response);
       if (pathname.startsWith('/assets/')) return await serveAsset(response, descDir, pathname.slice(8).split('/'));
       if (pathname === '/' || /^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
         const file = path.join(dist, pathname === '/' ? 'index.html' : pathname.slice(4));
         const body = await readFile(file);
+        const { routing, ...data } = pathname === '/' ? await load() : {};
+        const sources = routing ? frameSources(data, routing) : "'none'";
         return send(response, 200, body, {
           'Content-Type': types[path.extname(file)],
-          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: http: https:; style-src 'self' 'unsafe-inline'; frame-src " +
+            sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         });
       }
       return send(response, 404, '路径不存在');
@@ -204,6 +225,19 @@ export async function start({ project = defaultProject, profile, port = defaultP
       return send(response, 500, '文件操作失败');
     }
   });
+  const upgrades = new Set();
+  server.on('upgrade', async (request, socket, head) => {
+    if (!release || !proxyHost.test(request.headers.host ?? '')) return socket.destroy();
+    upgrades.add(socket);
+    socket.once('close', () => upgrades.delete(socket));
+    socket.on('error', () => socket.destroy());
+    try {
+      const { routing } = await load();
+      proxyUpgrade(request, socket, head, routing?.services.get(request.headers.host), routing?.policy);
+    } catch {
+      socket.destroy();
+    }
+  });
 
   try {
     await new Promise((resolve, reject) => {
@@ -211,6 +245,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
       server.listen(port, '127.0.0.1', resolve);
     });
     host = 'canvas.localhost:' + server.address().port;
+    proxyHost = new RegExp('^[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.canvas\\.localhost:' + server.address().port + '$');
     release = port === defaultPort ? await acquireLock(port) : async () => {};
   } catch (error) {
     events.close();
@@ -222,6 +257,8 @@ export async function start({ project = defaultProject, profile, port = defaultP
     origin: 'http://' + host,
     async close() {
       events.close();
+      for (const response of proxyResponses) response.destroy();
+      for (const socket of upgrades) socket.destroy();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       await release();
     },
