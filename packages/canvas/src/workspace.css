@@ -233,6 +233,10 @@ html[data-input-modality="pointer"] :where(button, a, input, textarea, select, [
 .canvas-annotation-pin .canvas-screen-pin[aria-pressed="true"] {
   outline: 2px solid var(--canvas-highlight);
 }
+.canvas-annotation-pin .canvas-screen-pin[data-status="resolved"] {
+  color: var(--color-text-secondary);
+  background: var(--color-background-muted);
+}
 .canvas-annotation-anchor {
   min-inline-size: 0;
   inline-size: var(--spacing-3);
