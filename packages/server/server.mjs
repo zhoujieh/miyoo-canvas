@@ -11,6 +11,7 @@ import { loadProject, within } from './project.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
 import { createReviewMedia } from './review-media.mjs';
+import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 
 const defaultPort = 47631;
 const dist = fileURLToPath(new URL('../canvas/dist/', import.meta.url));
@@ -116,6 +117,13 @@ async function serveAsset(response, descDir, parts) {
 
 function projectEvents(descDir) {
   const clients = new Set();
+  const broadcast = message => {
+    for (const client of clients) {
+      if (!client.write(message)) client.destroy();
+    }
+  };
+  const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
+  const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   let snapshot;
   let reading = false;
   async function poll() {
@@ -134,9 +142,7 @@ function projectEvents(descDir) {
       const next = JSON.stringify(etags);
       if (next !== snapshot) {
         snapshot = next;
-        for (const client of clients) {
-          if (!client.write('data: ' + snapshot + '\n\n')) client.destroy();
-        }
+        broadcast('data: ' + snapshot + '\n\n');
       }
     } finally {
       reading = false;
@@ -144,15 +150,18 @@ function projectEvents(descDir) {
   }
   const timer = setInterval(poll, 400).unref();
   return {
+    presence,
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
+      response.write(presenceEvent(presence.snapshot()));
       clients.add(response);
       response.on('close', () => clients.delete(response));
       void poll();
     },
     close() {
       clearInterval(timer);
+      presence.close();
       for (const client of clients) client.end();
     },
   };
@@ -197,10 +206,18 @@ export async function start({ project = defaultProject, profile, port = defaultP
     }
     try {
       if (pathname === '/api/annotations/media') return await media.handle(request, response, 'http://' + host);
+      if (pathname === '/api/presence' || pathname.startsWith('/api/presence/')) {
+        const { status, body, headers } = await handlePresence(events.presence, request, pathname, 'http://' + host);
+        return json(response, status, body, headers);
+      }
       if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
       if (request.method === 'PATCH') {
         const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
-        const { status, body } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
+        const { status, body, targets } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
+        if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
+          const boards = name === 'layout' ? (await load().catch(() => null))?.canvas?.scenes : body.data.scenes;
+          announceWrite(events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
+        }
         return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
       }
       if (pathname === '/api/canvas') {

@@ -12,12 +12,12 @@ export function ConnectionStatus({ connected, announce = false }) {
     aria-hidden={!announce || undefined} aria-label={announce ? connection : undefined} title={connection} />;
 }
 
-export function StatusBar({ connected, registry, controlsRef }) {
+export function StatusBar({ connected, registry, controlsRef, agents }) {
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
       <ConnectionStatus connected={connected} announce />
     </WorkspaceSlot>
-    <WorkspaceSlot name="status-agents" registry={registry} />
+    <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
     <WorkspaceSlot name="status-right" registry={registry}>
       <div ref={controlsRef} className="workspace-status-controls" data-viewport-edge="bottom" />
     </WorkspaceSlot>

@@ -14,6 +14,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
+import { AgentStatusPill } from './agent-status-pill';
 import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review';
 import { BoardProperties, DeviceSelector, HistoryActions, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
@@ -90,7 +91,7 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, childre
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError, connected, slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, fileError, connected, agents = [], slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
@@ -212,16 +213,23 @@ function Workspace({ data, patchDocument, fileError, connected, slots = workspac
     setSceneId(next.id);
   }
 
-  function locateBoard(id) {
+  function locateBoard(id, animate = false) {
     if (!model.boards.has(id)) return false;
+    tabs.activate(canvasTabId);
     if (!scene.boards.some(item => item.id === id)) {
       const group = entries.find(item => item.id === model.groupOf(id));
       if (!group) return false;
       chooseScene(group);
     }
     setSelected(id);
-    setBoardFocus({ id });
+    setBoardFocus({ id, animate });
     return true;
+  }
+  const agentScene = agent => entries.find(item => item.id === (model.groupOf(agent.boardId) ?? agent.sceneId));
+  function locateAgent(agent) {
+    if (locateBoard(agent.boardId, true)) return;
+    const next = agentScene(agent);
+    if (next) chooseScene(next);
   }
 
   const sceneNavProps = { current, onSwitch: chooseScene, narrow: drawerLayout, order };
@@ -266,7 +274,7 @@ function Workspace({ data, patchDocument, fileError, connected, slots = workspac
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
-        <Canvas key={scene.id} scene={scene} selected={selected} onSelect={id => {
+        <Canvas key={scene.id} scene={scene} agents={agents} selected={selected} onSelect={id => {
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
           }} title={current.title}
@@ -300,7 +308,8 @@ function Workspace({ data, patchDocument, fileError, connected, slots = workspac
       {drawerLayout && <Drawer isOpen={canvasActive && inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
         className="workspace-glass workspace-drawer workspace-review-drawer">{inspector}</Drawer>}
     </main>
-    <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} />
+    <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls}
+      agents={<AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />} />
     {mode !== 'comment' && <ChangeSheetDialog handoff={styles.handoff} open={canvasActive && sheetOpen} setOpen={setSheetOpen} />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </div>;
@@ -310,7 +319,7 @@ function App() {
   const state = useCanvasData();
 
   return <Theme theme={neutralTheme} mode="light">
-    {state.data ? <Workspace key={state.data.scope} data={state.data} patchDocument={state.patchDocument} fileError={state.error}
+    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} patchDocument={state.patchDocument} fileError={state.error}
       connected={state.connected} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
     </Center>}

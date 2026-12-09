@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAgentPresence } from './agent-presence';
 
 const documents = ['canvas', 'layout', 'annotations'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
 
 export function useCanvasData() {
+  const { agents, receivePresence, resetPresence } = useAgentPresence();
   const [state, setState] = useState({});
   const [connected, setConnected] = useState(false);
   const current = useRef(null);
@@ -31,11 +33,15 @@ export function useCanvasData() {
   useEffect(() => {
     const controller = new AbortController();
     const events = new EventSource('/api/events');
+    events.addEventListener('presence', receivePresence);
     events.onopen = () => {
       setConnected(true);
       void refresh(controller.signal);
     };
-    events.onerror = () => setConnected(false);
+    events.onerror = () => {
+      setConnected(false);
+      resetPresence();
+    };
     events.onmessage = event => {
       if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
     };
@@ -44,7 +50,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh]);
+  }, [refresh, receivePresence, resetPresence]);
 
   async function patchDocument(name, body, etag) {
     const response = await fetch('/api/' + name, {
@@ -57,7 +63,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, patchDocument };
+  return { ...state, connected, agents, patchDocument };
 }
 
 export function writeMessage(result) {

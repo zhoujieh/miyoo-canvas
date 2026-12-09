@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createCanvasTools } from '../../mcp/server.mjs';
+import { start } from '../../server/server.mjs';
+import { waitFor, withBrowser } from './cdp.mjs';
+
+const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-presence-e2e-'));
+const project = path.join(temporary, 'project');
+await cp(new URL('../../../examples/schema-v0/', import.meta.url), project, { recursive: true });
+const app = await start({ project, port: 0 });
+const tools = createCanvasTools({ project, server: app.origin });
+const local = { agentId: 'codex-checkout', name: 'Codex', color: '#7434d8', boardId: 'incremental-checkout', sceneId: 'checkout-flow' };
+const remote = { agentId: 'gemini-state', name: 'Gemini', color: '#0a7566', boardId: 'incremental-state', sceneId: 'checkout-states' };
+const reviewer = { agentId: 'claude-review', name: 'Claude', color: '#b12b68', boardId: local.boardId, sceneId: local.sceneId };
+const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
+const board = agent => '[data-board="' + agent.boardId + '"]';
+const pill = agent => '[data-agent-follow="' + agent.agentId + '"]';
+const set = (agent, patch = {}) => tools('canvas_set_presence', { ...agent, ...patch });
+const clear = agent => tools('canvas_clear_presence', { agentId: agent.agentId });
+const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
+
+try {
+  await withBrowser(path.join(temporary, 'chrome'), async b => {
+    await b.call('Page.navigate', { url: app.origin });
+    await b.wait('[data-board="cart-ready"]');
+    assert.equal(await b.query('[data-agent-status-pill]'), false);
+    await Promise.all([
+      tools('canvas_upsert_board', { boardId: local.boardId, parent: local.sceneId, title: '增量结算页',
+        x: 2500, y: 130, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: local.agentId,
+        agentName: local.name, label: '构建结算页' }),
+      tools('canvas_upsert_board', { boardId: remote.boardId, parent: remote.sceneId, title: '支付异常页',
+        x: 2800, y: 100, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: remote.agentId,
+        agentName: remote.name, label: '补齐异常状态' }),
+    ]);
+    for (const x of [0.15, 0.25, 0.35]) {
+      await Promise.all([
+        set(local, { x, y: 0.3, action: 'generating', label: '构建结算页' }),
+        set(remote, { x, y: 0.3, action: 'generating', label: '补齐异常状态' }),
+        set(reviewer, { x: 1 - x, y: 0.6, action: 'reviewing', label: '核对结算' }),
+      ]);
+      await delay(65);
+    }
+    const status = '[data-slot="status-agents"] [data-agent-status-pill]';
+    for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
+    assert.match(await b.text(status), /3 位 Agent/);
+    assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), pill(remote)), /异常与补充状态/);
+    await b.wait(board(local) + '[data-agent-working]');
+    await b.wait(cursor(local));
+    await b.wait(cursor(reviewer));
+    assert.equal(await b.query(cursor(remote)), false);
+    assert.equal(await b.query(board(remote)), false);
+    assert.match(await b.text(cursor(local)), /Codex.*构建结算页/);
+    assert.match(await b.text(cursor(reviewer)), /Claude.*核对结算/);
+    assert.match(await b.text(board(local) + ' .agent-board-badge'), /Claude.*评审中/);
+    assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').outlineStyle, board(local)), 'solid');
+    const paints = await b.evaluate((a, c, boardSelector) => {
+      const nodes = [document.querySelector(a), document.querySelector(c)];
+      const box = document.querySelector(boardSelector + ' [data-board-surface]').getBoundingClientRect();
+      const pointer = nodes[0].getBoundingClientRect();
+      return {
+        fills: nodes.map(node => getComputedStyle(node.querySelector('path')).fill),
+        pointerEvents: getComputedStyle(nodes[0]).pointerEvents,
+        skeleton: getComputedStyle(document.querySelector(boardSelector + ' .agent-board-skeleton')).display,
+        x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height,
+      };
+    }, cursor(local), cursor(reviewer), board(local));
+    assert.deepEqual(paints.fills, ['rgb(116, 52, 216)', 'rgb(177, 43, 104)']);
+    assert.equal(paints.pointerEvents, 'none');
+    assert.equal(paints.skeleton, 'flex');
+    assert.ok(Math.abs(paints.x - 0.35) < 0.15 && Math.abs(paints.y - 0.3) < 0.02, JSON.stringify(paints));
+    await b.evaluate(sel => {
+      window.agentCursorFrames = [];
+      function collect() {
+        window.agentCursorFrames.push(document.querySelector(sel)?.style.getPropertyValue('--agent-world-x'));
+        if (window.agentCursorFrames.length < 60) requestAnimationFrame(collect);
+      }
+      requestAnimationFrame(collect);
+    }, cursor(local));
+    await delay(150);
+    await set(local, { x: 0.8, y: 0.3, action: 'generating', label: '构建结算页' });
+    await waitFor(() => b.evaluate(() => new Set(window.agentCursorFrames.filter(Boolean)).size >= 4), '光标样条插值的中间帧');
+    console.log('实测 同场景两枚彩色光标、异场景可见状态、构建描边及占位、坐标投影和样条中间帧通过');
+
+    await b.click('button[aria-label="新建标签页"]');
+    await b.click('[role="menuitem"]');
+    await b.wait('#workspace-panel-canvas[inert]');
+    await b.click(pill(local));
+    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '点击 Agent 胶囊从扩展标签切回画布');
+    await waitFor(() => b.evaluate(sel => document.querySelector(sel + ' button')?.getAttribute('aria-pressed') === 'true', board(local)), '同场景选中');
+    await b.evaluate(() => {
+      window.agentCameraFrames = [];
+      let count = 0;
+      function collect() {
+        window.agentCameraFrames.push(document.querySelector('.canvas-plane')?.style.getPropertyValue('--miyoo-camera-x'));
+        if (++count < 45) requestAnimationFrame(collect);
+      }
+      requestAnimationFrame(collect);
+    });
+    await b.click(pill(remote));
+    const positioned = async () => b.evaluate(sel => {
+      const node = document.querySelector(sel);
+      const title = node?.querySelector('button');
+      if (title?.getAttribute('aria-pressed') !== 'true') return false;
+      const plane = document.querySelector('.canvas-plane').getBoundingClientRect();
+      const visible = edge => [...document.querySelectorAll('[data-viewport-edge="' + edge + '"]')]
+        .filter(item => !item.closest('[hidden], [inert]') && getComputedStyle(item).visibility === 'visible')
+        .map(item => item.getBoundingClientRect());
+      const left = Math.max(plane.left, ...visible('left').map(item => item.right));
+      const right = Math.min(plane.right, ...visible('right').map(item => item.left));
+      const box = node.getBoundingClientRect();
+      return Math.abs(box.x + box.width / 2 - (left + right) / 2) < 35 && box.y > 35;
+    }, board(remote));
+    await waitFor(positioned, '跨场景平滑聚焦');
+    await b.wait(cursor(remote));
+    assert.equal(await b.query(cursor(local)), false);
+    assert.equal(await b.query(cursor(reviewer)), false);
+    assert.ok(await b.evaluate(() => new Set(window.agentCameraFrames.filter(Boolean)).size >= 4), '跨场景相机有多个中间帧');
+    console.log('实测 点击胶囊在当前场景选中，并跨场景平滑定位目标画板');
+
+    await tools('canvas_upsert_board', { boardId: remote.boardId, 'x-agent-status': 'ready',
+      source: { kind: 'image', src: 'assets/payment-timeout.svg' } });
+    await waitFor(() => b.evaluate(sel => !document.querySelector(sel + ' .agent-board-skeleton'), board(remote)), '完成态撤下骨架');
+    await waitFor(() => b.evaluate(sel => document.querySelector(sel + ' img.board-image')?.naturalWidth > 0, board(remote)), '真实源图像就绪');
+    const before = await snapshot();
+    await Promise.all([clear(local), clear(reviewer), set(remote, { x: 0.35, y: 0.3, ttlMs: 1000 })]);
+    await waitFor(async () => !await b.query(pill(local)) && !await b.query(pill(reviewer)), 'DELETE 清除两位 Agent');
+    await waitFor(async () => !await b.query(status) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与胶囊', 3500);
+    await waitFor(async () => !await b.query(board(remote) + '[data-agent-working]'), '就绪画板撤下描边');
+    assert.deepEqual(await snapshot(), before);
+    for (const file of before) assert.doesNotMatch(file, /agentId|expiresAt|codex-checkout|gemini-state|claude-review/);
+    assert.deepEqual(b.consoleIssues.filter(issue => issue.source === 'console'), []);
+    console.log('实测 完成态切换、TTL 与 DELETE 回收、项目描述文件字节无 Presence 残留通过');
+  });
+} finally {
+  await app.close();
+  await rm(temporary, { recursive: true, force: true });
+}
