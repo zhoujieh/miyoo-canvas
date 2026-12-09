@@ -14,6 +14,7 @@ import { AgentCursorsLayer } from './agent-cursors';
 import { agentInScene, animateAgentFocus } from './agent-presence';
 
 import { canvasDensity } from './ui/panel-state.mjs';
+import { EmptyState } from './ui';
 
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
@@ -324,6 +325,8 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
         {guides.guideLayer}
       </BoardContext>
       <AgentCursorsLayer agents={sceneAgents} scene={scene} />
+      {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 &&
+        <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="从左侧选择场景或导入设计稿。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}

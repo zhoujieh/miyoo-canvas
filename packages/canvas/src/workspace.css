@@ -739,6 +739,13 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   color: var(--colors-text-secondary);
 }
 .scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; }
+.scene-edge-trigger .scene-edge-mark {
+  opacity: 0;
+  inline-size: max-content;
+  white-space: nowrap;
+  font: var(--typography-caption);
+}
+.scene-edge-trigger:hover .scene-edge-mark { opacity: 1; }
 .scene-edge-trigger:focus-visible .scene-edge-mark {
   opacity: 1; outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
 }

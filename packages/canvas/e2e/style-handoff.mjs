@@ -306,7 +306,8 @@ try {
     assert.ok(await highlight('checkout', 'hover'));
     await b.clickAt(...point);
     await b.wait(selected);
-    await visibleText(panelTitle, 'a');
+    await visibleText(panelTitle, '查看配送方式');
+    await visibleText('.workspace-inspector .ui-panel-subtitle', 'a · #checkout-link');
     const picked = await latest('checkout', 'inspect-select');
     assert.equal(picked.data.element.selector, '#checkout-link');
     assert.equal(picked.data.element.styles.fontSize.computed, '16px');
@@ -435,7 +436,8 @@ try {
     await waitFor(async () => !(await highlight('checkout', 'selected')) && !(await b.query(selected)), '画布空白清除高亮与元素状态');
     await b.clickAt(...await hoverAt('checkout', '#checkout-link'));
     await b.wait(selected);
-    await visibleText(panelTitle, 'a');
+    await visibleText(panelTitle, '查看配送方式');
+    await visibleText('.workspace-inspector .ui-panel-subtitle', 'a · #checkout-link');
     await rawMode(true);
     console.log('实测 六组双列检查器、HSV 拖动一次撤销、字号步进、透明度、内边距、CSS 模式、Token 键盘绑定和空白清除通过');
 
@@ -685,7 +687,8 @@ try {
     const sandboxPoint = await hoverAt('isolation', '#checkout-link');
     await b.clickAt(...sandboxPoint);
     await b.wait(selected);
-    await visibleText(panelTitle, 'a');
+    await visibleText(panelTitle, '查看配送方式');
+    await visibleText('.workspace-inspector .ui-panel-subtitle', 'a · #checkout-link');
     assert.equal((await latest('isolation', 'inspect-select')).origin, 'null');
     await editNumber('字号', '24');
     await computed('isolation', 'font-size', '24px');

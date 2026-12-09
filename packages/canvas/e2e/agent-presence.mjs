@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
+import { agentDisplayColor } from '../src/agent-palette.mjs';
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-presence-e2e-'));
 const project = path.join(temporary, 'project');
@@ -67,7 +68,8 @@ try {
         x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height,
       };
     }, cursor(local), cursor(reviewer), board(local));
-    assert.deepEqual(paints.fills, ['rgb(116, 52, 216)', 'rgb(177, 43, 104)']);
+    assert.deepEqual(paints.fills, [local, reviewer].map(agent =>
+      'rgb(' + agentDisplayColor(agent).slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')'));
     assert.equal(paints.pointerEvents, 'none');
     assert.equal(paints.skeleton, 'flex');
     assert.ok(Math.abs(paints.x - 0.35) < 0.15 && Math.abs(paints.y - 0.3) < 0.02, JSON.stringify(paints));

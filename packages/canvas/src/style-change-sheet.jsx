@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Crosshair, Pencil, RotateCcw } from 'lucide-react';
 import { AlertDialog, Badge, Button, Code, CodeBlock, Collapsible, Dialog, DialogHeader, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, LayoutHeader, MetadataList, MetadataListItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
-import { EmptyState, Panel, PanelHeader, Pill, SectionHeader, Segmented } from './ui';
+import { EmptyState, Panel, PanelHeader, Pill, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
@@ -47,7 +47,7 @@ export function ChangeSheetPanel({ styles, actions, notice, canPick, onOpen, onP
         action={canPick ? '去选择元素' : undefined} onAction={onPick} />
     </div>
     <footer className="inspector-footer ui-empty-footer">
-      <Pill as="button" type="button" className="ui-empty-footer-action" onClick={onOpen}>查看与导出</Pill>
+      <Pill as="button" type="button" className="ui-empty-footer-action" disabled>查看与导出</Pill>
       <Pill as="button" type="button" className="ui-empty-footer-action" disabled>复制修改单</Pill>
     </footer>
   </Panel>;
@@ -93,12 +93,21 @@ function TokenValue({ token }) {
   return <Text size="sm" color="secondary"><Code>{token.reference}</Code> · {token.value}</Text>;
 }
 
+function StyleValue({ property, value }) {
+  const color = /color/i.test(property) && CSS.supports('color', value);
+  return <>{color && <svg className="ui-diff-swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+    <rect width="12" height="12" rx="2" fill={value} />
+  </svg>}{value || '—'}</>;
+}
+
 function Difference({ change }) {
   return <div className="ui-diff-row">
     <Text size="sm" title={change.label}>{change.label}</Text>
-    <Code className="handoff-before" title={change.before}>{change.before || '—'}</Code>
-    <span aria-hidden="true" className="ui-diff-arrow">→</span>
-    <Code className="handoff-after" title={change.after}>{change.after || '—'}</Code>
+    <div className="ui-diff-values">
+      <Code className="handoff-before" title={change.before}><StyleValue property={change.prop} value={change.before} /></Code>
+      <span aria-hidden="true" className="ui-diff-arrow">→</span>
+      <Code className="handoff-after" title={change.after}><StyleValue property={change.prop} value={change.after} /></Code>
+    </div>
     {change.token && <div className="ui-diff-token"><TokenValue token={change.token} /></div>}
   </div>;
 }
@@ -116,7 +125,11 @@ function StructuredSheet({ pages }) {
         </MetadataListItem>)}
       </MetadataList>
       {page.elements.map(target => <section key={target.id} className="ui-draft-group" aria-label={'样式差异 ' + target.selector}>
-        <SectionHeader title={target.selector} count={target.changes.length} />
+        <header className="ui-draft-heading">
+          <Text type="title">{target.text?.trim() || '所选元素'}</Text>
+          <Code color="tertiary">{target.tag} · {target.selector}</Code>
+          <Badge label={target.changes.length} />
+        </header>
         {target.note && <Text size="sm" className="ui-draft-note">{target.note}</Text>}
         {target.changes.map(change => <Difference key={change.prop} change={change} />)}
       </section>)}
@@ -170,8 +183,8 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
   };
   return <Dialog isOpen={open} onOpenChange={changeOpen} aria-label={title}
     width="min(760px, calc(100vw - 2 * var(--spacing-3)))" maxHeight="90dvh" padding={0}>
-    <Layout height="fill" padding={0} defaultHasDividers
-      header={<LayoutHeader padding={3} hasDivider>
+    <Layout height="fill" padding={0}
+      header={<LayoutHeader padding={3}>
         <DialogHeader title={title} onOpenChange={changeOpen} />
       </LayoutHeader>}
       content={<LayoutContent padding={3} isScrollable>

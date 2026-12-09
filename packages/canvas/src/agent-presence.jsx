@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { agentDisplayColor } from './agent-palette.mjs';
 
 export const noAgents = [];
 const actionText = {
@@ -39,7 +40,7 @@ export function agentInScene(agent, scene) {
 export function boardWork(board, agents) {
   const active = agents.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
   const agent = active.at(-1);
-  if (agent) return { color: agent.color, text: agent.name + ' · ' + actionText[agent.action], title: active.map(item => item.name).join('、') };
+  if (agent) return { color: agentDisplayColor(agent), text: agent.name + ' · ' + actionText[agent.action], title: active.map(item => item.name).join('、') };
   if (board['x-agent-status'] === 'building') return { text: '构建中' };
 }
 

@@ -1,4 +1,5 @@
 const clearance = 24;
+const headingReserve = 68;
 const same = (a, b) => a.x === b.x && a.y === b.y;
 const length = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -11,7 +12,6 @@ function sides(board, toward, anchor) {
   return [
     { point: { x, y: midY }, out: { x: x - clearance, y: midY } },
     { point: { x: right, y: midY }, out: { x: right + clearance, y: midY } },
-    { point: { x: midX, y }, out: { x: midX, y: y - clearance } },
     { point: { x: midX, y: bottom }, out: { x: midX, y: bottom + clearance } },
   ];
 }
@@ -23,10 +23,20 @@ function intersects(a, b, board, trim = 0) {
   return a.y > top && a.y < bottom && Math.min(a.x, b.x) < right && Math.max(a.x, b.x) > left;
 }
 
-export function routeEdge(source, target, boards, anchor) {
+function sharing(a, b, c, d) {
+  if (a.y === b.y && c.y === d.y && a.y === c.y) {
+    return Math.max(0, Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) - Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)));
+  }
+  return 0;
+}
+
+export function routeEdge(source, target, boards, anchor, prior = []) {
   const starts = sides(source, center(target), anchor), ends = sides(target, center(source));
-  const xs = boards.flatMap(board => [board.x - clearance, board.x + board.w + clearance]);
-  const ys = boards.flatMap(board => [board.y - clearance, board.y + board.h + clearance]);
+  const obstacles = boards.map(board => ({ ...board, y: board.y - headingReserve, h: board.h + headingReserve }));
+  const xs = obstacles.flatMap(board => [board.x - clearance, board.x + board.w + clearance]);
+  const ys = obstacles.flatMap(board => [board.y - clearance, board.y + board.h + clearance]);
+  const occupied = prior.flatMap(route => route.points.slice(1).map((point, index) => [route.points[index], point]));
+  for (const [a, b] of occupied) if (a.y === b.y) ys.push(a.y - 12, a.y + 12);
   let best;
   for (const start of starts) for (const end of ends) {
     if (source === target && (same(start.point, end.point) || same(start.out, end.out))) continue;
@@ -37,14 +47,19 @@ export function routeEdge(source, target, boards, anchor) {
       const path = [start.point, a, ...joint, b, end.point].filter((point, index, points) => !index || !same(point, points[index - 1]));
       const crossing = new Set();
       let distance = 0;
+      let shared = 0;
       for (let index = 1; index < path.length; index++) {
         distance += length(path[index - 1], path[index]);
-        for (const board of boards) {
-          if ((index === 1 && board === source) || (index === path.length - 1 && board === target)) continue;
+        for (const board of obstacles) {
+          if ((index === 1 && board.id === source.id) || (index === path.length - 1 && board.id === target.id)) continue;
           if (intersects(path[index - 1], path[index], board, 2)) crossing.add(board.id);
         }
+        // 同一端点可以保留短接头，其余水平段优先占用独立通道。
+        if (index > 1 && index < path.length - 1) {
+          for (const [a, b] of occupied) shared += sharing(path[index - 1], path[index], a, b);
+        }
       }
-      const score = distance + path.length * 12 + crossing.size * 100000;
+      const score = distance + path.length * 12 + crossing.size * 100000 + shared * 30;
       if (!best || score < best.score) best = { path, score, crossing: [...crossing].filter(id => id !== source.id && id !== target.id) };
     }
   }
@@ -74,6 +89,8 @@ export function distributeLabels(routes, boards, zoom) {
   const halfHeight = 12 / zoom, gap = 4 / zoom;
   const placed = new Map();
   const occupied = boards.map(board => ({ x: board.x, y: board.y - 32 / zoom, w: board.w, h: board.h + 32 / zoom }));
+  const segments = routes.flatMap(({ id, route }) => route.points.slice(1).map((point, index) =>
+    ({ id, from: route.points[index], to: point })));
   for (const { id, route, label } of routes) {
     if (!label) continue;
     const halfWidth = Math.min(96, Array.from(label).length * 12 + 10) / (2 * zoom);
@@ -82,12 +99,17 @@ export function distributeLabels(routes, boards, zoom) {
       const start = route.points[index];
       for (const fraction of [0.5, 0.25, 0.75, 0.125, 0.875]) {
         const x = start.x + fraction * (end.x - start.x), y = start.y + fraction * (end.y - start.y);
+        const minLead = (start.y === end.y ? halfWidth : halfHeight) + 4;
+        if (Math.min(length(start, { x, y }), length(end, { x, y })) < minLead) continue;
         candidates.push({ x, y, score: length(start, end) * (1 - Math.abs(fraction - 0.5)) });
       }
     }
-    const point = candidates.toSorted((a, b) => b.score - a.score).find(({ x, y }) =>
-      !occupied.some(board => x - halfWidth - gap < board.x + board.w && x + halfWidth + gap > board.x
-        && y - halfHeight - gap < board.y + board.h && y + halfHeight + gap > board.y));
+    const point = candidates.toSorted((a, b) => b.score - a.score).find(({ x, y }) => {
+      const box = { x: x - halfWidth - gap, y: y - halfHeight - gap, w: 2 * (halfWidth + gap), h: 2 * (halfHeight + gap) };
+      return !occupied.some(board => box.x < board.x + board.w && box.x + box.w > board.x
+        && box.y < board.y + board.h && box.y + box.h > board.y)
+        && !segments.some(segment => segment.id !== id && intersects(segment.from, segment.to, box, 2));
+    });
     if (!point) continue;
     occupied.push({ x: point.x - halfWidth, y: point.y - halfHeight, w: halfWidth * 2, h: halfHeight * 2 });
     placed.set(id, point);

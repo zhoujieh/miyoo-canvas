@@ -8,7 +8,7 @@ import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S5', 'S6', 'S7', 'S8'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S7', 'S8', 'S9'];
 const dimensions = [[1440, 900], [1024, 720]];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
@@ -73,7 +73,7 @@ async function chooseElement(b, number) {
   await b.wait('[data-testid="selected-element"]');
 }
 
-async function editDrafts(b) {
+async function editDrafts(b, exportOpen) {
   await b.wait(frame + '[data-miyoo-bridge="ready"]');
   await b.focus(plane);
   await b.key('v');
@@ -97,6 +97,7 @@ async function editDrafts(b) {
   await openInspector(b);
   const summary = '[data-testid="change-sheet-sidebar"]';
   await waitFor(async () => /25\s*属性/.test(await b.text(summary)) && /6\s*元素/.test(await b.text(summary)), '25 项草稿和 6 个元素');
+  if (!exportOpen) return;
   const exportButton = await waitFor(() => b.evaluate(() => {
     const node = [...document.querySelectorAll('.inspector-footer button')].find(button => button.textContent.trim() === '查看与导出');
     if (node) {
@@ -143,7 +144,7 @@ async function verifySlice(b, state, width, height) {
     });
     assert.ok(hover, '找到可悬停连线');
     await b.mouse('mouseMoved', ...hover, 'none');
-    await waitFor(() => b.evaluate(() => Boolean(document.querySelector('.flow-link-group:hover .flow-link-label')?.checkVisibility({ visibilityProperty: true }))), '概览悬停显示标签');
+    await b.wait('.flow-link-label-frame .flow-link-label');
     await b.mouse('mouseMoved', width / 2, height - 60, 'none');
   }
   if (state === 'S2') {
@@ -160,8 +161,9 @@ async function verifySlice(b, state, width, height) {
 function cameraFor(state, width) {
   const positions = {
     S1: [width === 1440 ? 166 : 46, width === 1440 ? 96 : 88, 0.35, ':overview'], S2: [285, 97, 0.8, ':overview'],
-    S3: [335, 75, 1.6, 'flow-1'], S4a: [295, 85, 0.8, 'flow-1'], S4b: [295, 85, 0.8, 'flow-1'], S5: [295, 85, 0.8, 'flow-1'],
-    S6: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'], S8: [300, 100, 0.8, 'flow-1'],
+    S3: [335, 75, 1.6, 'flow-1'], S4a: [295, 85, 0.8, 'flow-1'], S4b: [295, 85, 0.8, 'flow-1'],
+    S4c: [295, 85, 0.8, 'flow-1'], S5a: [295, 85, 0.8, 'flow-1'], S5b: [295, 85, 0.8, 'flow-1'],
+    S6: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'], S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom } } };
@@ -258,8 +260,14 @@ export async function runDesignStates(output, inspect, selected = states) {
                 assert.equal(await b.query(toggles + '[aria-expanded="false"]'), false);
                 await b.evaluate(() => { document.querySelector('.inspector-content').scrollTop = 0; });
               }
-            } else if (state === 'S5') await editDrafts(b);
-            else if (state === 'S6') {
+            } else if (state === 'S4c') {
+              await b.focus(plane);
+              await b.key('v');
+              await b.wait(plane + '[data-mode="edit"]');
+              await openInspector(b);
+              assert.equal(await b.text('.inspector-title-label'), '画板属性');
+            } else if (state === 'S5a' || state === 'S5b') await editDrafts(b, state === 'S5b');
+            else if (state === 'S6' || state === 'S9') {
               await b.focus(plane);
               await b.key('c');
               await b.wait('.review-inspector');
@@ -278,10 +286,29 @@ export async function runDesignStates(output, inspect, selected = states) {
               })));
               await waitFor(() => b.evaluate(() => document.querySelectorAll('[data-agent-cursor]').length === 3), '三枚协作光标');
               await b.wait('[data-agent-status-pill]');
+              await waitFor(() => b.evaluate(() => {
+                const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(node => node.getBoundingClientRect());
+                return pins.length > 0 && [...document.querySelectorAll('.agent-cursor-title')].every(node => {
+                  const label = node.getBoundingClientRect();
+                  return pins.every(pin => label.right <= pin.left || label.left >= pin.right
+                    || label.bottom <= pin.top || label.top >= pin.bottom);
+                });
+              }), '协作者标签避开可见标注钉');
             }
             await b.mouse('mouseMoved', width / 2, height - 60, 'none');
             await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
             if (['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
+            if (state === 'S9') {
+              const tool = action('添加标注');
+              await b.mouse('mouseMoved', ...await b.point(tool), 'none');
+              await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
+                .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '真实工具悬停显示快捷键');
+              await b.mouse('mouseMoved', ...await b.point('.review-sidebar-list .ui-list-row'), 'none');
+              await b.focus(tool);
+              await waitFor(() => b.evaluate(() => Boolean(document.querySelector('.review-sidebar-list .ui-list-with-actions:hover .ui-list-actions')?.checkVisibility({ opacityProperty: true }))), '真实评审行悬停显示操作');
+              await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
+                .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
+            }
             await inspect(b, { state, width, height, output });
             if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('canvas_clear_presence', { agentId: 'design-demo-' + index })));
           } catch (error) {

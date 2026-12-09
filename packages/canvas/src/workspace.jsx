@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Center, Drawer, Icon, IconButton, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
-import { ChevronRight, X } from 'lucide-react';
+import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
+import { X } from 'lucide-react';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
@@ -21,7 +21,7 @@ import { canvasTabId } from './workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './style-inspector';
 import { ChangeSheetDialog, ChangeSheetPanel } from './style-change-sheet';
 import { useStyleDrafts } from './style-drafts';
-import { Panel, ToolButton } from './ui';
+import { Panel, PanelClose, ToolButton } from './ui';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-visibility.mjs';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
@@ -57,7 +57,7 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
     aria-label="打开场景菜单" aria-expanded={open} aria-controls="desktop-scenes"
     onFocus={onOpen} onClick={onOpen}
     onPointerEnter={event => { if (event.pointerType === 'mouse' && event.buttons === 0) onOpen(); }}>
-      <Icon icon={ChevronRight} className="scene-edge-mark" aria-hidden="true" />
+      <span className="scene-edge-mark">场景目录</span>
   </button>;
 }
 
@@ -301,9 +301,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
           <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>
           <LayoutPanel padding={0} isScrollable={false} resizable={editorPanel} role="complementary" label="检查器"
             className="workspace-glass desktop-panel-surface workspace-inspector">
-            {inspector}
-            {compactInspector ? inspectorClose : <IconButton size="sm" variant="ghost" className="workspace-inspector-close"
-              label="关闭检查器" icon={<Icon icon={X} />} onClick={closeInspector} />}
+            <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
           </LayoutPanel>
         </div>}
       </section>

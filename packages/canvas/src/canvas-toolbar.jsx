@@ -28,7 +28,7 @@ export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
 }
 
 function ModeTool({ label, shortcut, selected, icon, onClick }) {
-  return <ShortcutTooltip label={label} shortcut={shortcut}>
+  return <ShortcutTooltip label={label} shortcut={shortcut} keepFocus>
     <ToolButton label={label} shortcut={shortcut} aria-keyshortcuts={shortcut} selected={selected} icon={icon} onClick={onClick} />
   </ShortcutTooltip>;
 }

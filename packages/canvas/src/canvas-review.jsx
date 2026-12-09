@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertDialog, DropdownMenu, HStack, Icon, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
 import { EmptyState, ListRow, Segmented } from './ui';
-import { ArrowUp, Check, Ellipsis, ImagePlus, MessageSquare, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowUp, Check, Ellipsis, ImagePlus, MessageSquare, Paperclip, Pencil, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
-import { formatAnnotationTime } from './annotation-time.mjs';
+import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
 import { AnnotationOverlay, CanvasPins, contentSize, useReviewProjection } from './review-position';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog, submitAttachments, useReplyDrafts } from './review-attachments';
@@ -462,19 +462,22 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
   </Theme>, document.body);
 }
 
-function ReviewRow({ item, review }) {
+function ReviewRow({ item, review, showStatus, number }) {
   const id = item.id;
   const status = item.status === 'resolved' ? '已处理' : '未处理';
-  const time = formatAnnotationTime(item.createdAt);
-  return <ListRow compact onClick={() => review.open(item, true)} selected={review.active === id}
+  const count = attachmentsOf(item).length + (item['x-replies'] ?? []).reduce((total, reply) => total + attachmentsOf(reply).length, 0);
+  return <ListRow stacked compact onClick={() => review.open(item, true)} selected={review.active === id}
     containerProps={{ 'data-annotation-id': id, 'data-review-highlighted': review.pinHighlight === id || review.rowHighlight === id }}
     onMouseEnter={() => review.setRowPointer(id)} onMouseLeave={() => review.setRowPointer(null)}
     onFocus={() => review.setRowFocus(id)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) review.setRowFocus(null);
     }}
-    icon={<Icon icon={item.status === 'resolved' ? Check : MessageSquare} />}
-    title={[item.text, metadata(item), status].join(' · ')}
-    text={item.text} meta={<span title={[status, item.author, time].filter(Boolean).join(' · ')}>{status}</span>}
+    icon={showStatus && <Icon icon={item.status === 'resolved' ? Check : MessageSquare} />}
+    title={[item.text, metadata(item, number), showStatus && status].filter(Boolean).join(' · ')}
+    text={item.text} meta={<>
+      {['#' + number, item.author || '未署名', relativeAnnotationTime(item.createdAt)].filter(Boolean).join(' · ')}
+      {count > 0 && <span className="ui-review-attachments" aria-label={count + ' 个附件'}><Paperclip aria-hidden="true" />{count}</span>}
+    </>}
     actions={<HStack gap={0.5} className="inspector-row-actions">
       <StatusAction item={item} review={review} inInspector />
       <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Icon icon={Trash2} />}
@@ -492,14 +495,20 @@ export function ReviewAuthor({ review }) {
 
 export function ReviewInspector({ review, selected, boards }) {
   const [filter, setFilter] = useState('open');
-  const notes = review.stored.filter(item => item.scene === selected && item.status !== 'orphaned'
-    && (filter === 'all' || (filter === 'resolved') === (item.status === 'resolved')));
+  const all = review.stored.filter(item => item.scene === selected && item.status !== 'orphaned');
+  const resolved = all.filter(item => item.status === 'resolved');
+  const open = all.filter(item => item.status !== 'resolved');
+  const notes = { all, open, resolved }[filter];
+  const order = new Map([...review.items, ...review.stored.filter(item => item.status === 'resolved')]
+    .map((item, index) => [item.id, index + 1]));
   const orphaned = review.items.filter(item => !boards.has(item.scene) || item.status === 'orphaned');
   return <VStack gap={1} className="review-inspector">
     <Segmented label="筛选评审" layout="fill" value={filter} onChange={setFilter}
-      options={[{ value: 'all', label: '全部' }, { value: 'open', label: '未处理' }, { value: 'resolved', label: '已处理' }]} />
+      options={[{ value: 'all', label: '全部 ' + all.length }, { value: 'open', label: '未处理 ' + open.length },
+        { value: 'resolved', label: '已处理 ' + resolved.length }]} />
     {notes.length ? <div className="review-sidebar-list" aria-label="标注">
-      {notes.map(item => <ReviewRow key={item.id} item={item} review={review} />)}
+      {notes.map(item => <ReviewRow key={item.id} item={item} review={review} showStatus={filter === 'all'}
+        number={order.get(item.id)} />)}
     </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? '按 C 后点击画板添加。' : '切换筛选查看其他标注。'} />}
     {!!orphaned.length && <VStack gap={1}>
       <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>

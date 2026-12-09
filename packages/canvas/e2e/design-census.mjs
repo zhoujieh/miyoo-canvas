@@ -8,7 +8,7 @@ const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1
   'E4E4E7', 'D4D4D8', '009BFF', '9533EC', '388360', 'B7791F', 'F24822']
   .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
-const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap'];
+const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'lineOverTitle', 'lineOverLabel'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -128,7 +128,7 @@ function measure(state, palette, exemptions, checks) {
     ['Top', 'Right', 'Bottom', 'Left'].map(side => property + side));
   const gaps = ['rowGap', 'columnGap'];
   const nonConforming = [];
-  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *')]
+  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *')]
     .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
   for (const node of nodes) {
     checked++;
@@ -198,6 +198,54 @@ function measure(state, palette, exemptions, checks) {
     for (const [index, label] of labels.entries()) {
       for (const other of [...labels.slice(index + 1), ...boards]) {
         if (intersects(bounds(label), bounds(other))) issue('overlap', label, [label.textContent, other.textContent || labelOf(other)]);
+      }
+    }
+    const titles = nodes.filter(node => node.matches('.board-title-label, .board-subtitle')).map(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = range.getBoundingClientRect();
+      const box = bounds(node);
+      return { node, box: { left: Math.max(text.left, box.left), right: Math.min(text.right, box.right),
+        top: Math.max(text.top, box.top), bottom: Math.min(text.bottom, box.bottom) } };
+    });
+    function crosses(a, b, box) {
+      let low = 0, high = 1;
+      for (const [start, end, min, max] of [[a.x, b.x, box.left, box.right], [a.y, b.y, box.top, box.bottom]]) {
+        const delta = end - start;
+        if (!delta) {
+          if (start <= min || start >= max) return false;
+          continue;
+        }
+        const p = (min - start) / delta, q = (max - start) / delta;
+        low = Math.max(low, Math.min(p, q));
+        high = Math.min(high, Math.max(p, q));
+        if (low >= high) return false;
+      }
+      return true;
+    }
+    for (const route of document.querySelectorAll('.flow-link-group [data-route]')) {
+      const group = route.closest('[data-link-id]');
+      const matrix = route.getScreenCTM();
+      if (!matrix) continue;
+      const total = route.getTotalLength();
+      const step = 0.75 / Math.hypot(matrix.a, matrix.b);
+      const targets = titles.map(({ node, box }) => ({ node, box, check: 'lineOverTitle' }));
+      if (state !== 'S1') for (const label of labels) {
+        if (label.closest('[data-link-label-for]')?.dataset.linkLabelFor !== group.dataset.linkId) {
+          targets.push({ node: label, box: bounds(label), check: 'lineOverLabel' });
+        }
+      }
+      const hits = new Set();
+      let from = route.getPointAtLength(0).matrixTransform(matrix);
+      for (let distance = step; distance < total + step; distance += step) {
+        const to = route.getPointAtLength(Math.min(distance, total)).matrixTransform(matrix);
+        for (const target of targets) {
+          if (!hits.has(target) && crosses(from, to, target.box)) {
+            hits.add(target);
+            issue(target.check, route, { link: group.dataset.linkId, text: target.node.textContent });
+          }
+        }
+        from = to;
       }
     }
   }

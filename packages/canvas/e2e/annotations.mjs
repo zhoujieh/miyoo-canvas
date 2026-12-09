@@ -211,7 +211,21 @@ try {
     assert.equal(await currentSource(), edited.replace(/,\n        \{\n          "id": "remove-this",[\s\S]*?\n        \}/, ''));
     console.log('实测 Esc 停泊并恢复提交、菜单完整键盘导航、行内取消／编辑及单条回复删除的字节差异通过');
 
-    await b.click(action('关闭标注'));
+    const closeAnnotation = async () => {
+      await waitFor(async () => {
+        const selector = action('关闭标注');
+        const point = await b.point(selector);
+        if (!point) return false;
+        await b.mouse('mouseMoved', ...point, 'none');
+        const hits = await b.evaluate((selector, x, y) => new Promise(resolve => requestAnimationFrame(() => {
+          resolve(Boolean(document.elementFromPoint(x, y)?.closest(selector)));
+        })), selector, ...point);
+        if (!hits) return false;
+        await b.clickAt(...point);
+        return true;
+      }, '关闭标注按钮可点击');
+    };
+    await closeAnnotation();
     await waitGone(overlay);
     await b.focus(plane);
     await b.key('v');
@@ -326,9 +340,10 @@ try {
     await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent === '删除').click());
     await waitFor(async () => !(await readdir(media)).length, '视频磁盘回收');
     assert.equal((await fetch(app.origin + location)).status, 404);
+    await waitGone(dialog);
     console.log('实测 粘贴／选取附件、跨标注记忆、纯附件发送、发送前后预览和删除回收通过，视频 HTTP ' + status);
 
-    await b.click(action('关闭标注'));
+    await closeAnnotation();
     await waitGone(overlay);
     await b.focus(plane);
     await b.evaluate(() => {

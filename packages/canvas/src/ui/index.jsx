@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { SegmentedControl, SegmentedControlItem, Icon } from './controls';
@@ -10,10 +10,16 @@ export function Panel({ as: Element = 'section', className, children, ...props }
   return <Element className={classes('ui-panel', className)} data-design-panel="" {...props}>{children}</Element>;
 }
 
-export function PanelHeader({ as: Element = 'h2', title, actions, className, titleClassName }) {
+export const PanelClose = createContext(null);
+
+export function PanelHeader({ as: Element = 'h2', title, subtitle, actions, className, titleClassName }) {
+  const close = useContext(PanelClose);
   return <header className={classes('ui-panel-header', className)} data-design-panel-header="">
-    <Element className={classes('ui-panel-title', titleClassName)} title={title}>{title}</Element>
-    {actions && <div className="ui-panel-actions">{actions}</div>}
+    <div className="ui-panel-heading">
+      <Element className={classes('ui-panel-title', titleClassName)} title={title}>{title}</Element>
+      {subtitle && <code className="ui-panel-subtitle" title={subtitle}>{subtitle}</code>}
+    </div>
+    {(actions || close) && <div className="ui-panel-actions">{actions}{close}</div>}
   </header>;
 }
 
@@ -26,12 +32,14 @@ export function SectionHeader({ title, count, expanded, controls, onToggle, ...p
   </button>;
 }
 
-export function ListRow({ text, icon, meta, actions, selected, compact, className, tooltip, containerProps, ...props }) {
+export function ListRow({ text, icon, meta, stacked, actions, selected, compact, className, tooltip, containerProps, ...props }) {
   const row = <button className={classes('ui-list-row', className)} type="button" aria-current={selected || undefined}
     data-selected={selected || undefined} data-compact={compact || undefined} {...props}>
     {icon && <span className="ui-list-icon" aria-hidden="true">{icon}</span>}
-    <span className="ui-list-text">{text}</span>
-    {meta !== undefined && <span className="ui-list-meta">{meta}</span>}
+    {stacked ? <span className="ui-list-stack">
+      <span className="ui-list-text">{text}</span><span className="ui-list-meta">{meta}</span>
+    </span> : <><span className="ui-list-text">{text}</span>
+      {meta !== undefined && <span className="ui-list-meta">{meta}</span>}</>}
   </button>;
   const trigger = tooltip ? <Tooltip content={tooltip} placement="end" focusTrigger="always" hasHoverIndication={false}>{row}</Tooltip> : row;
   return actions ? <div className="ui-list-with-actions" {...containerProps}>{trigger}<div className="ui-list-actions">{actions}</div></div> : trigger;

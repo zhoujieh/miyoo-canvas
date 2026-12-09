@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { agentDisplayColor, agentPalette } from '../src/agent-palette.mjs';
 
 const { outputFiles: [module] } = await build({
   entryPoints: [fileURLToPath(new URL('../src/agent-presence.jsx', import.meta.url))],
@@ -28,8 +29,17 @@ test('画板工作态支持多个 Agent、构建占位和完成态', () => {
   const board = { id: 'page-one', 'x-agent-status': 'building' };
   const agent = { boardId: board.id, name: 'Codex', action: 'editing', color: '#123456' };
   assert.deepEqual(boardWork(board, []), { text: '构建中' });
-  assert.deepEqual(boardWork(board, [agent, { ...agent, name: 'Gemini', action: 'reviewing' }]), {
-    color: agent.color, text: 'Gemini · 评审中', title: 'Codex、Gemini',
+  const reviewer = { ...agent, name: 'Gemini', action: 'reviewing' };
+  assert.deepEqual(boardWork(board, [agent, reviewer]), {
+    color: agentDisplayColor(reviewer), text: 'Gemini · 评审中', title: 'Codex、Gemini',
   });
   assert.equal(boardWork({ ...board, 'x-agent-status': 'ready' }, [{ ...agent, action: 'idle' }]), undefined);
+});
+
+test('自定义协作者色只接受项目色板，身份回退稳定', () => {
+  const agent = { agentId: 'alpha', color: '#9533EC' };
+  assert.equal(agentPalette.length, 6);
+  assert.ok(agentPalette.includes(agentDisplayColor(agent)));
+  assert.equal(agentDisplayColor(agent), agentDisplayColor({ ...agent, color: '#009BFF' }));
+  assert.equal(agentDisplayColor({ ...agent, color: agentPalette[4].toLowerCase() }), agentPalette[4]);
 });

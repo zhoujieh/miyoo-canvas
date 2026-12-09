@@ -120,9 +120,11 @@ function graphOf(scene, onFollow) {
     port('out', 'source', Position.Right, board.w, board.h / 2),
   ]]));
   const byId = new Map(scene.boards.map(board => [board.id, board]));
-  const routes = scene.edges.map(edge => ({ ...edge,
-    route: routeEdge(byId.get(edge.from), byId.get(edge.to), scene.boards, edge.anchor?.point),
-  }));
+  const routes = [];
+  for (const edge of scene.edges) {
+    const route = routeEdge(byId.get(edge.from), byId.get(edge.to), scene.boards, edge.anchor?.point, routes.map(item => item.route));
+    routes.push({ ...edge, route });
+  }
   let lastZoom, lastLabels;
   const labels = zoom => {
     if (zoom !== lastZoom) {

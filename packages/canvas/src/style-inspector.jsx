@@ -66,7 +66,7 @@ function PaddingRow({ item, onChange, children, changed }) {
       <AxisInput disabled={item.disabled} icon={ArrowDownUp} label="垂直内边距" min={0} value={numericValue(top)}
         onChange={(value, group) => onChange(valueFor(value + 'px', right), group)} />
     </>}
-    {compact && <IconButton label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
+    {compact && <IconButton className="ui-padding-edit" label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
       variant="ghost" aria-pressed={perSide} icon={<Icon icon={SquareSquare} />}
       onClick={() => setPerSide(value => !value)} />}
     {children}
@@ -176,23 +176,28 @@ export function StyleInspector({ styles, notice }) {
   const [onlyChanges, setOnlyChanges] = useState(false);
   const { frame, element, selectedPage, refreshed, pending } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
-  return <InspectorPanel title={element.label || element.tag} className="canvas-style-inspector" notice={notice} actions={<>
+  const redo = styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut="⌘ / Ctrl + Shift + Z">
+    <IconButton size="sm" variant="ghost" label="重做样式修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z"
+      isDisabled={pending} icon={<Icon icon={Redo2} />} onClick={() => styles.restore(true)} />
+  </ShortcutTooltip>;
+  const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
+  return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
+    className="canvas-style-inspector" notice={notice} actions={<>
     <ShortcutTooltip label="撤销样式修改" shortcut="⌘ / Ctrl + Z">
       <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
         aria-disabled={pending || !styles.canUndo || undefined} icon={<Icon icon={Undo2} />}
         onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />
     </ShortcutTooltip>
-    {styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut="⌘ / Ctrl + Shift + Z">
-      <IconButton size="sm" variant="ghost" label="重做样式修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z"
-        isDisabled={pending} icon={<Icon icon={Redo2} />} onClick={() => styles.restore(true)} />
-    </ShortcutTooltip>}
     <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
       icon={<Icon icon={CodeIcon} />} onClick={() => setCss(value => !value)} />
   </>}>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
-      <label className="ui-change-filter"><input type="checkbox" checked={onlyChanges}
-        onChange={event => setOnlyChanges(event.target.checked)} />仅看已改动</label>
+      <div className="ui-change-filter">
+        <Segmented label="字段筛选" value={onlyChanges ? 'changed' : 'all'} onChange={value => setOnlyChanges(value === 'changed')}
+          options={[{ value: 'all', label: '全部字段' }, { value: 'changed', label: '仅看已改动' }]} />
+        {redo}
+      </div>
       <StyleSections key={frame.documentKey + ":" + element.selector} css={css} element={element} onlyChanges={onlyChanges}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />

@@ -696,8 +696,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas.jsx",
-      189,
-      196
+      190,
+      197
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -776,8 +776,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      493,
-      514
+      496,
+      523
     ],
     "change": "协议适配、删除业务",
     "kind": "adapter",

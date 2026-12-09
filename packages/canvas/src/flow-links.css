@@ -24,12 +24,9 @@
   vector-effect: non-scaling-stroke;
   pointer-events: stroke;
 }
-.flow-link-label-frame { overflow: visible; pointer-events: none; }
-.flow-link-label-box { display: grid; place-items: center; inline-size: 100%; block-size: 100%; }
+.flow-viewport .react-flow__edgelabel-renderer { z-index: 3; }
+.flow-link-label-frame { position: absolute; translate: -50% -50%; pointer-events: none; }
 .flow-link-label { zoom: calc(1 / var(--miyoo-camera-zoom)); pointer-events: auto; }
-.canvas-plane[data-density="overview"] .flow-link-group:not(:hover, :focus-within) .flow-link-label-frame {
-  visibility: hidden;
-}
 
 /*! @xyflow/react
 MIT License
