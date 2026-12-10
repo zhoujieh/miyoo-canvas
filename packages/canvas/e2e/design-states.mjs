@@ -3,7 +3,9 @@ import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
+import { build } from "esbuild";
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
@@ -308,7 +310,11 @@ export async function hoverDesignLink(browser, id) {
       const steps = Math.ceil(length * Math.abs(matrix.a) / 3);
       for (let i = 0; i <= steps; i++) {
         const p = target.getPointAtLength(length * i / steps).matrixTransform(matrix);
-        if (document.elementFromPoint(p.x, p.y) === target) return [p.x, p.y];
+        // 紧邻连线的命中轨迹可能覆盖中心线，继续寻找仍可命中的描边像素。
+        for (const [dx, dy] of [[0, 0], [0, -4], [0, 4], [-4, 0], [4, 0], [0, -5], [0, 5], [-5, 0], [5, 0]]) {
+          const x = Math.round(p.x + dx), y = Math.round(p.y + dy);
+          if (document.elementFromPoint(x, y) === target) return [x, y];
+        }
       }
     }
   }, id);
@@ -329,8 +335,8 @@ async function verifyFollowLink(b, state) {
   if (state === 'S1') {
     const result = await b.evaluate(selector => {
       const hit = document.querySelector(selector);
-      const width = getComputedStyle(hit).strokeWidth;
       const length = hit.getTotalLength(), matrix = hit.getScreenCTM();
+      const width = parseFloat(getComputedStyle(hit).strokeWidth) * Math.hypot(matrix.a, matrix.b);
       const [start, tip, end] = [0, length / 2, length].map(offset => hit.getPointAtLength(offset).matrixTransform(matrix));
       function distance(a, b, x, y) {
         const dx = b.x - a.x, dy = b.y - a.y;
@@ -346,7 +352,7 @@ async function verifyFollowLink(b, state) {
       }
       return { width, tip: tip.toJSON(), hit: document.elementFromPoint(tip.x, tip.y)?.outerHTML.slice(0, 250) };
     }, arrow);
-    assert.equal(result.width, '12px');
+    assert.ok(Math.abs(result.width - 12) < 0.01, '箭头透明命中区屏幕宽度为 12px');
     assert.ok(result.point, '箭头旁的 12px 透明区域可独立命中 ' + JSON.stringify(result));
     await b.clickAt(...result.point);
   } else {
@@ -441,14 +447,45 @@ export async function sampleGlassEdges(browser, selectors) {
   }
 }
 
+// 400% 超出产品相机上限，只在专用普查构建中放宽上限。
+async function buildLinkZoomProbe() {
+  const root = new URL("../", import.meta.url);
+  const limits = {
+    "flow-adapter.jsx": ["const maximumZoom = 2;", "const maximumZoom = 4;"],
+    "camera-session.mjs": ["value.zoom <= 2", "value.zoom <= 4"],
+  };
+  const { outputFiles } = await build({
+    absWorkingDir: fileURLToPath(root), entryPoints: ["src/workspace.jsx"], bundle: true,
+    publicPath: "/ui", loader: { ".svg": "file", ".woff2": "file", ".woff": "file", ".ttf": "file" },
+    outfile: "dist/workspace.js", write: false,
+    plugins: [{ name: "design-link-zoom", setup(builder) {
+      builder.onLoad({ filter: /(?:flow-adapter\.jsx|camera-session\.mjs)$/ }, async ({ path: filename }) => {
+        const [before, after] = limits[path.basename(filename)];
+        const contents = await readFile(filename, "utf8");
+        assert.ok(contents.includes(before), "连线普查相机上限探针须匹配生产源码");
+        return { contents: contents.replace(before, after), loader: filename.endsWith(".jsx") ? "jsx" : "js" };
+      });
+    } }],
+  });
+  return outputFiles.find(file => path.basename(file.path) === "workspace.js").contents;
+}
+
+export async function runLinkZoomStates(output, inspect, { theme = "light", zooms = [0.09, 0.25, 0.5, 1, 2, 4] } = {}) {
+  const probe = zooms.includes(4) ? await buildLinkZoomProbe() : undefined;
+  await runDesignStates(output, inspect, ["S2"], { theme, sizes: [[1440, 900]], linkZooms: zooms, linkZoomProbe: probe });
+}
+
 export async function runDesignStates(output, inspect, selected = states, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, panelVariants = false,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
   const empty = path.join(temporary, 'empty');
   const profile = path.join(temporary, 'profile');
   const upstream = createServer(async (request, response) => {
+    if (linkZoomProbe && request.url === "/link-zoom.js") {
+      return response.writeHead(200, { "Content-Type": "text/javascript" }).end(linkZoomProbe);
+    }
     if (new URL(request.url, 'http://localhost').pathname !== '/inspect') return response.writeHead(404).end();
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile(new URL('inspect.html', source)));
   });
@@ -488,6 +525,35 @@ export async function runDesignStates(output, inspect, selected = states, {
           if (event.data.type === 'inspect-select') window.miyooDesignPick = event.data.element?.selector;
         });
       }.toString() + ')();' });
+      if (linkZooms) {
+        const { origin, scope } = apps[0];
+        const [width, height] = sizes[0];
+        await b.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await b.call("Emulation.setEmulatedMedia", { features: [
+          { name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: theme },
+        ] });
+        await b.call("Page.setBypassCSP", { enabled: true });
+        // 用生产页面机位把同一对互连端口放在视口中央，400% 单独加载探针脚本。
+        const html = await (await fetch(origin)).text();
+        const probeURL = "http://127.0.0.1:" + upstream.address().port + "/link-zoom.js";
+        for (const zoom of linkZooms) {
+          await b.call("Page.navigate", { url: origin + "/link-zoom-fixture" });
+          await waitFor(() => b.evaluate(url => location.href === url, origin + "/link-zoom-fixture"), "连线量测入口");
+          await b.evaluate((scope, zoom, html, probeURL) => {
+            localStorage.removeItem("miyoo-theme");
+            localStorage.setItem("miyoo-canvas-view:" + scope, JSON.stringify({ sceneId: "flow-1",
+              views: { "flow-1": { x: 720 - 439 * zoom, y: 450 - 272 * zoom, zoom } } }));
+            document.open();
+            document.write(zoom === 4 ? html.replace("/ui/workspace.js", probeURL) : html);
+            document.close();
+          }, scope, zoom, html, probeURL);
+          await waitFor(async () => (await b.text(".workspace-zoom"))?.trim() === Math.round(zoom * 100) + "%", "连线量测缩放 " + zoom);
+          await b.wait(".react-flow__edge[data-id=link-1] path.flow-link");
+          await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+          await inspect(b, { state: "link-zoom", width, height, theme, zoom, output });
+        }
+        return;
+      }
       const layouts = sizes.map(([width, height]) => ({ width, height, drawer: false }));
       if (selected.includes('S13') && !sizes.some(([width]) => width === 560)) layouts.push({ width: 560, height: 720, drawer: false });
       if (drawers) layouts.push({ width: 1024, height: 720, drawer: true });

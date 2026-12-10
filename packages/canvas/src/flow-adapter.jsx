@@ -105,8 +105,7 @@ function CaptionNode({ data }) {
 }
 
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
-// S1c 总览档低于 12%，此时相机缩放不触发边组件重绘。
-const selectLinkZoom = ({ transform }) => transform[2] < 0.12 ? null : transform[2];
+const selectLinkZoom = ({ transform }) => transform[2];
 const HoverLink = createContext(null);
 const edgeTypes = { link: memo(function CanvasLink(props) {
   const zoom = useViewportStore(selectLinkZoom);

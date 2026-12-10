@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hoverDesignLink, runDesignStates, sampleGlassEdges, states } from './design-states.mjs';
+import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
 import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
@@ -17,6 +17,7 @@ const designPalette = new Set([...lightTokens, ...darkTokens]);
 const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
+  'linkStrokeConstant', 'linkEndpointRoles',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'glassBoundary', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments'];
 for (const item of exemptions) {
@@ -530,8 +531,11 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   const paths = [...document.querySelectorAll('path.flow-link[data-link-from], [data-link-from] > path.flow-link:first-child')];
   for (const path of paths) {
     const d = path.getAttribute('d');
-    const { stroke } = css(path);
-    if (!/^M [^A-Z]+(?: C [^A-Z]+)+$/.test(d) || stroke !== highlightColor) issue('linkStyle', path, { d, stroke, highlightColor });
+    const { stroke, strokeLinecap, strokeLinejoin } = css(path);
+    if (!/^M [^A-Z]+(?: C [^A-Z]+)+$/.test(d) || stroke !== highlightColor ||
+        strokeLinecap !== 'round' || strokeLinejoin !== 'round') {
+      issue('linkStyle', path, { d, stroke, highlightColor, strokeLinecap, strokeLinejoin });
+    }
   }
   const labels = nodes.filter(node => node.matches('.flow-link-label'));
   const zoom = Number(css(plane).getPropertyValue('--miyoo-camera-zoom'));
@@ -605,6 +609,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       const edgeId = path.closest(".react-flow__edge")?.dataset.id;
       const adornment = document.querySelector(`[data-link-adornment="${CSS.escape(edgeId)}"]`);
       const arrow = adornment?.querySelector(".flow-link-hit");
+      // 沿用 P12 的曲线切向采样长度，独立于箭头的显示尺寸。
       const chord = Math.min(length, 1.8 * Math.max(2.8, 3.5 * zoom) / zoom);
       const vector = (a, b) => [b.x - a.x, b.y - a.y];
       const a = vector(start, path.getPointAtLength(chord));
@@ -630,17 +635,33 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
         others.push({ y: port.y, outgoing, edgeId });
         ports.set(key, others);
       }
+      if (zoom >= 0.12 && !adornment) issue("linkEndpointRoles", path, { edgeId, reason: "缺少端点" });
       if (adornment) {
         const dots = [...adornment.querySelectorAll("circle")];
-        if (dots.length !== 2 || [start, end].some((port, i) => {
-          const dot = dots[i], board = i === 0 ? source : target;
-          const edge = board[(i === 0) === back ? "left" : "right"];
-          return port.y < board.y || port.y > board.bottom ||
-            Math.abs(dot.cx.baseVal.value - edge) > 0.01 || Math.abs(dot.cy.baseVal.value - port.y) > 0.01;
-        })) issue("linkAdornments", path, { edgeId, reason: "圆心偏离端口" });
-        // 用实际浏览器命中检测非缩放描边，坐标按屏幕像素采样。
-        const screenEnd = end.matrixTransform(arrow.getScreenCTM());
-        for (let depth = 4.25; depth <= 14; depth += 0.25) {
+        const [dot] = dots;
+        const sourceEdge = back ? source.left : source.right;
+        const targetEdge = back ? target.right : target.left;
+        const visibleArrows = adornment.querySelectorAll("path.flow-link");
+        if (dots.length !== 1 || visibleArrows.length !== 1 || coords?.length !== 6 ||
+            !/^M .+ L [^A-Z]+$/.test(visibleArrows[0]?.getAttribute("d")) ||
+            Math.hypot(dot.cx.baseVal.value - start.x, dot.cy.baseVal.value - start.y) > 0.01 ||
+            Math.hypot(coords[2] - end.x, coords[3] - end.y) > 0.01) {
+          issue("linkEndpointRoles", path, { edgeId, reason: "起点应只有圆点，终点应只有开口箭头" });
+        }
+        if (dot && (start.y < source.y || start.y > source.bottom ||
+            Math.abs(dot.cx.baseVal.value - sourceEdge) > 0.01)) {
+          issue("linkAdornments", path, { edgeId, reason: "起点圆心偏离画板边缘" });
+        }
+        if (end.y < target.y || end.y > target.bottom || Math.abs(end.x - targetEdge) > 0.01) {
+          issue("linkAdornments", path, { edgeId, reason: "终点偏离画板边缘" });
+        }
+        if (dot && (!samePaint(parseColor(css(dot).fill), tokenColor("colors-white")) ||
+            css(dot).stroke !== highlightColor)) {
+          issue("linkStyle", dot, { fill: css(dot).fill, stroke: css(dot).stroke });
+        }
+        // 坐标按屏幕像素采样，验证箭头命中区没有深入画板。
+        const screenEnd = arrow && end.matrixTransform(arrow.getScreenCTM());
+        for (let depth = 4.25; screenEnd && depth <= 14; depth += 0.25) {
           if ([-2, -1, 0, 1, 2].some(y =>
             document.elementFromPoint(screenEnd.x + direction * depth, screenEnd.y + y) === arrow)) {
             issue("linkAdornments", path, { edgeId, depth, reason: "箭头命中区深入画板" });
@@ -886,10 +907,62 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
   report.push({ theme, state, width, height, drawer, variant, ...result });
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }
+async function inspectLinkZoom(browser, { state, width, height, zoom }) {
+  const measurements = await browser.evaluate(() => {
+    const paths = document.querySelectorAll("path.flow-link[data-link-from], [data-link-from] > path.flow-link:first-child");
+    return [...paths].map(path => {
+      const id = path.closest(".react-flow__edge").dataset.id;
+      const ends = document.querySelector(`[data-link-adornment="${CSS.escape(id)}"]`);
+      const scale = node => { const { a, b } = node.getScreenCTM(); return Math.hypot(a, b); };
+      const stroke = node => parseFloat(getComputedStyle(node).strokeWidth) * scale(node);
+      const dot = ends?.querySelector("circle");
+      const arrow = ends?.querySelector("path.flow-link");
+      const hit = ends?.querySelector(".flow-link-hit");
+      const track = path.closest("[data-link-from]").querySelector(".flow-link-hover-track");
+      // 购物车正向连线为水平直线，对浏览器 SVG 描边按屏幕像素二分采样。
+      let sampledStroke;
+      if (id === "link-1") {
+        const mid = path.getPointAtLength(path.getTotalLength() / 2);
+        let inside = 0, outside = 24;
+        for (let step = 0; step < 16; step++) {
+          const offset = (inside + outside) / 2;
+          if (path.isPointInStroke(new DOMPoint(mid.x, mid.y + offset / scale(path)))) inside = offset;
+          else outside = offset;
+        }
+        sampledStroke = inside + outside;
+      }
+      return { id, zoom: scale(path), stroke: stroke(path), sampledStroke, dots: ends?.querySelectorAll("circle").length ?? 0,
+        arrows: ends?.querySelectorAll("path.flow-link").length ?? 0,
+        radius: dot?.getBoundingClientRect().width / 2,
+        dotStroke: dot && stroke(dot), arrowStroke: arrow && stroke(arrow),
+        arrowHeight: arrow?.getBoundingClientRect().height, arrowWidth: arrow?.getBoundingClientRect().width,
+        hit: hit && stroke(hit), hover: track && stroke(track) };
+    });
+  });
+  assert.ok(measurements.some(({ id }) => id === "link-1"), "各档须渲染同一条购物车连线");
+  const shown = zoom >= 0.12;
+  const close = (value, expected, tolerance) => Math.abs(value - expected) <= tolerance;
+  const details = {
+    linkStrokeConstant: measurements.filter(m => !close(m.zoom, zoom, 0.0001) ||
+      !close(m.stroke, 1.5, 0.25) || (m.sampledStroke !== undefined && !close(m.sampledStroke, 1.5, 0.25)) ||
+      (shown && (!close(m.radius, 4, 0.5) ||
+        !close(m.dotStroke, 1.5, 0.25) || !close(m.arrowStroke, 1.5, 0.25) ||
+        !close(m.arrowHeight, 7, 0.25) || !close(m.arrowWidth, 6.3, 0.25) || !close(m.hit, 12, 0.25))) ||
+      (m.hover !== null && !close(m.hover, 12, 0.25))),
+    linkEndpointRoles: measurements.filter(m => m.dots !== Number(shown) || m.arrows !== Number(shown)),
+  };
+  const violations = Object.fromEntries(Object.entries(details).map(([check, items]) => [check, items.length]));
+  const failed = Object.keys(violations).filter(check => violations[check]);
+  report.push({ theme, state, width, height, zoom, measurements, violations, failed, details });
+  console.log(`${theme} 连线缩放 ${Math.round(zoom * 100)}%`,
+    JSON.stringify({ ...measurements.find(({ id }) => id === "link-1"), violations }));
+}
+
 await runDesignStates(directory, inspectState, subset.length ? subset : states, {
   drawers: true, theme, verifyLinks: strict, panelVariants: true,
 });
 if (strict) {
+  await runLinkZoomStates(directory, inspectLinkZoom, { theme });
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true });
 }
