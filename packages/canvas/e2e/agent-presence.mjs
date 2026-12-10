@@ -19,8 +19,8 @@ const reviewer = { agentId: 'claude-review', name: 'Claude', color: agentPalette
 const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
 const board = agent => '[data-board="' + agent.boardId + '"]';
 const pill = agent => '[data-agent-follow="' + agent.agentId + '"]';
-const set = (agent, patch = {}) => tools('canvas_set_presence', { ...agent, ...patch });
-const clear = agent => tools('canvas_clear_presence', { agentId: agent.agentId });
+const set = (agent, patch = {}) => tools('miyoo_set_presence', { ...agent, ...patch });
+const clear = agent => tools('miyoo_clear_presence', { agentId: agent.agentId });
 const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
 
 try {
@@ -29,10 +29,10 @@ try {
     await b.wait('[data-board="cart-ready"]');
     assert.equal(await b.query('[data-agent-status-pill]'), false);
     await Promise.all([
-      tools('canvas_upsert_board', { boardId: local.boardId, parent: local.sceneId, title: '增量结算页',
+      tools('miyoo_upsert_board', { boardId: local.boardId, parent: local.sceneId, title: '增量结算页',
         x: 2500, y: 130, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: local.agentId,
         agentName: local.name, label: '构建结算页' }),
-      tools('canvas_upsert_board', { boardId: remote.boardId, parent: remote.sceneId, title: '支付异常页',
+      tools('miyoo_upsert_board', { boardId: remote.boardId, parent: remote.sceneId, title: '支付异常页',
         x: 2800, y: 100, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: remote.agentId,
         agentName: remote.name, label: '补齐异常状态' }),
     ]);
@@ -132,7 +132,7 @@ try {
     assert.ok(await b.evaluate(() => new Set(window.agentCameraFrames.filter(Boolean)).size >= 4), '跨场景相机有多个中间帧');
     console.log('实测 点击胶囊在当前场景选中，并跨场景平滑定位目标画板');
 
-    await tools('canvas_upsert_board', { boardId: remote.boardId, 'x-agent-status': 'ready',
+    await tools('miyoo_upsert_board', { boardId: remote.boardId, 'x-agent-status': 'ready',
       source: { kind: 'image', src: 'assets/payment-timeout.svg' } });
     await waitFor(() => b.evaluate(sel => !document.querySelector(sel + ' .agent-board-skeleton'), board(remote)), '完成态撤下骨架');
     await waitFor(() => b.evaluate(sel => document.querySelector(sel + ' img.board-image')?.naturalWidth > 0, board(remote)), '真实源图像就绪');

@@ -1067,7 +1067,7 @@ async function runDesignSession(output, inspect, selected, {
               await waitReviewPanelReady(b, { drawer, expectedRows: state === 'S6b' ? 36 : 30 });
             } else if (state === 'S7') await openInspector(b);
             else if (state === 'S8') {
-              for (const [index, name] of ['设计', '开发', '评审'].entries()) await tools('canvas_set_presence', {
+              for (const [index, name] of ['设计', '开发', '评审'].entries()) await tools('miyoo_set_presence', {
                 agentId: 'design-demo-' + index, name, color: ['#C83722', '#147E72', '#435AA8'][index],
                 boardId: 'board-1', sceneId: 'flow-1', x: 0.25 + index * 0.24, y: 0.23 + index * 0.22,
                 action: 'reviewing', label: '核对结算', ttlMs: 30000,
@@ -1178,7 +1178,7 @@ async function runDesignSession(output, inspect, selected, {
             if (verifyLinks && !drawer && ['S1', 'S2'].includes(state)) {
               await verifyFollowLink(b, state);
             }
-            if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('canvas_clear_presence', { agentId: 'design-demo-' + index })));
+            if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('miyoo_clear_presence', { agentId: 'design-demo-' + index })));
           } catch (error) {
             throw new Error(`${state} ${width}×${height}${drawer ? ' 抽屉' : ''}：${error.message}`, { cause: error });
           }

@@ -19,15 +19,15 @@ const p17 = args.includes('--p17');
 const p13 = args.includes('--p13');
 const p8Before = args.includes('--p8-before');
 const p8 = args.includes('--p8') || p8Before;
-const directory = p19 ? fileURLToPath(new URL('../../../docs/results/p19-shots/', import.meta.url))
-  : p18 ? fileURLToPath(new URL('../../../docs/results/p18-shots/', import.meta.url))
-  : p17 ? fileURLToPath(new URL('../../../docs/results/p17-shots/', import.meta.url))
-  : p13 ? fileURLToPath(new URL('../../../docs/results/p13-shots/', import.meta.url))
-  : p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
-  : p6b ? fileURLToPath(new URL('../../../docs/results/p6b-shots/', import.meta.url))
-  : p6e ? fileURLToPath(new URL('../../../docs/results/p6e-shots/', import.meta.url))
-  : integration ? fileURLToPath(new URL('../../../docs/results/p6-integrate-shots/', import.meta.url))
-  : p8 ? fileURLToPath(new URL('../../../docs/results/p8-shots/', import.meta.url))
+const directory = p19 ? fileURLToPath(new URL('../../../.artifacts/shots/p19-shots/', import.meta.url))
+  : p18 ? fileURLToPath(new URL('../../../.artifacts/shots/p18-shots/', import.meta.url))
+  : p17 ? fileURLToPath(new URL('../../../.artifacts/shots/p17-shots/', import.meta.url))
+  : p13 ? fileURLToPath(new URL('../../../.artifacts/shots/p13-shots/', import.meta.url))
+  : p6d ? fileURLToPath(new URL('../../../.artifacts/shots/p6d-shots/', import.meta.url))
+  : p6b ? fileURLToPath(new URL('../../../.artifacts/shots/p6b-shots/', import.meta.url))
+  : p6e ? fileURLToPath(new URL('../../../.artifacts/shots/p6e-shots/', import.meta.url))
+  : integration ? fileURLToPath(new URL('../../../.artifacts/shots/p6-integrate-shots/', import.meta.url))
+  : p8 ? fileURLToPath(new URL('../../../.artifacts/shots/p8-shots/', import.meta.url))
   : await mkdtemp(path.join(tmpdir(), 'miyoo-design-screens-'));
 await mkdir(directory, { recursive: true });
 console.log('截图目录 ' + directory);

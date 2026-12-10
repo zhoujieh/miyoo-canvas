@@ -5,7 +5,7 @@ import { runDesignStates, states } from './design-states.mjs';
 
 const phase = process.argv[2];
 if (!['before', 'after'].includes(phase)) throw new Error('参数为 before 或 after');
-const output = fileURLToPath(new URL('../../../docs/results/p20-shots/', import.meta.url));
+const output = fileURLToPath(new URL('../../../.artifacts/shots/p20-shots/', import.meta.url));
 const photographed = ['S1', 'S4a', 'S6', 'S13', 'S14', 'S16', 'S17'];
 await mkdir(output, { recursive: true });
 const entries = new Map();

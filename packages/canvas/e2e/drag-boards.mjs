@@ -5,7 +5,7 @@ import { runDesignStates } from './design-states.mjs';
 
 const args = process.argv.slice(2);
 assert.ok(args.length === 0 || args.length === 1 && args[0] === '--shots');
-const output = fileURLToPath(new URL('../../../docs/results/p16-shots/', import.meta.url));
+const output = fileURLToPath(new URL('../../../.artifacts/shots/p16-shots/', import.meta.url));
 const captureDrag = args.length ? (browser, name) => browser.shot(output + name + '.png') : undefined;
 if (captureDrag) await mkdir(output, { recursive: true });
 await runDesignStates(output, () => {}, ['S15'], {

@@ -229,6 +229,6 @@ async function run(directory) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   assert.ok(!process.argv[2] || process.argv[2] === '--shots', '参数仅支持 --shots');
-  const directory = process.argv[2] && fileURLToPath(new URL('../../../docs/results/p7-shots/', import.meta.url));
+  const directory = process.argv[2] && fileURLToPath(new URL('../../../.artifacts/shots/p7-shots/', import.meta.url));
   await run(directory);
 }

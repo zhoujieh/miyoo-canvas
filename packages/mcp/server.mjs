@@ -17,8 +17,8 @@ const tool = (name, description, properties = {}, required = []) => ({
 });
 
 const tools = [
-  tool('canvas_get_state', '读取画板项目的分组、页面、画板及父节点内的布局坐标。'),
-  tool('canvas_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源。提供坐标时写入相对父节点的布局。', {
+  tool('miyoo_get_state', '读取画板项目的分组、页面、画板及父节点内的布局坐标。'),
+  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源。提供坐标时写入相对父节点的布局。', {
     boardId,
     title: { type: 'string' },
     parent: { ...boardId, description: '已有分组或页面的 ID。' },
@@ -28,7 +28,7 @@ const tools = [
     'x-agent-status': enumeration('building', 'ready'),
     agentId, agentName: name, label,
   }, ['boardId']),
-  tool('canvas_set_presence', '更新本机画布中的 Agent 光标。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标。', {
+  tool('miyoo_set_presence', '更新本机画布中的 Agent 光标。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标。', {
     agentId, name, label,
     color: { type: 'string', pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$' },
     sceneId: { type: 'string', minLength: 1, maxLength: 128 },
@@ -37,7 +37,7 @@ const tools = [
     action: enumeration('thinking', 'generating', 'editing', 'reviewing', 'idle'),
     ttlMs: { type: 'integer', minimum: 1000, maximum: 60000 },
   }, ['agentId', 'name']),
-  tool('canvas_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
+  tool('miyoo_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
 ];
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -173,10 +173,10 @@ export function createCanvasTools({ project, server }) {
     const spec = tools.find(entry => entry.name === name);
     if (!spec) throw new Error('未知工具：' + name);
     checkArguments(spec.inputSchema, args);
-    if (name === 'canvas_set_presence') return report(args);
-    if (name === 'canvas_clear_presence') return report(args, true);
+    if (name === 'miyoo_set_presence') return report(args);
+    if (name === 'miyoo_clear_presence') return report(args, true);
     const file = await projectFiles(project);
-    if (name === 'canvas_get_state') return getState(file);
+    if (name === 'miyoo_get_state') return getState(file);
     const writing = pendingWrite.then(() => upsertBoard(file, args));
     pendingWrite = writing.catch(() => {});
     const result = await writing;

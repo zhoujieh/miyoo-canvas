@@ -91,9 +91,9 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   assert.equal((await c.rpc('unknown')).error.code, -32601);
   assert.equal((await c.rpc('tools/call', {})).error.code, -32602);
   assert.deepEqual((await c.rpc('tools/list')).result.tools.map(tool => tool.name), [
-    'canvas_get_state', 'canvas_upsert_board', 'canvas_set_presence', 'canvas_clear_presence',
+    'miyoo_get_state', 'miyoo_upsert_board', 'miyoo_set_presence', 'miyoo_clear_presence',
   ]);
-  const prior = await c.tool('canvas_get_state', {});
+  const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
   const response = await fetch(app.origin + '/api/events', { signal: AbortSignal.timeout(8000) });
   const next = await eventReader(response);
@@ -101,24 +101,24 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   const boardId = 'generated-board';
   const upsert = { boardId, title: '实时新增', parent: 'checkout-flow', device: { w: 320, h: 640 },
     x: 21, y: -40, 'x-agent-status': 'building', agentId: 'mcp-alpha', agentName: 'Codex', label: '构建中' };
-  const result = await c.tool('canvas_upsert_board', upsert);
+  const result = await c.tool('miyoo_upsert_board', upsert);
   assert.deepEqual(result.board.source, { kind: 'placeholder' });
   assert.deepEqual(result.position, { x: 21, y: -40 });
   assert.equal((await next())[0].agentId, 'mcp-alpha');
   const newDevice = { w: 360, h: 720 };
   await Promise.all([
-    c.tool('canvas_upsert_board', { boardId, title: '实时更新', device: newDevice, x: 88, 'x-agent-status': 'ready' }),
-    c.tool('canvas_upsert_board', { boardId: 'parallel-board', title: '另一块', x: 2100, y: 356 }),
+    c.tool('miyoo_upsert_board', { boardId, title: '实时更新', device: newDevice, x: 88, 'x-agent-status': 'ready' }),
+    c.tool('miyoo_upsert_board', { boardId: 'parallel-board', title: '另一块', x: 2100, y: 356 }),
   ]);
   await Promise.all([
-    c.tool('canvas_set_presence', { agentId: 'mcp-beta', name: 'Gemini', boardId, x: 0.1, y: 0.9 }),
-    c.tool('canvas_set_presence', { agentId: 'mcp-gamma', name: 'Claude', x: -210, y: 140 }),
+    c.tool('miyoo_set_presence', { agentId: 'mcp-beta', name: 'Gemini', boardId, x: 0.1, y: 0.9 }),
+    c.tool('miyoo_set_presence', { agentId: 'mcp-gamma', name: 'Claude', x: -210, y: 140 }),
   ]);
   assert.equal((await next()).length, 2);
   assert.deepEqual((await next()).map(agent => agent.agentId).sort(), ['mcp-alpha', 'mcp-beta', 'mcp-gamma']);
-  await c.tool('canvas_clear_presence', { agentId: 'mcp-beta' });
+  await c.tool('miyoo_clear_presence', { agentId: 'mcp-beta' });
   assert.deepEqual((await next()).map(agent => agent.agentId), ['mcp-alpha', 'mcp-gamma']);
-  const state = await c.tool('canvas_get_state', {});
+  const state = await c.tool('miyoo_get_state', {});
   assert.equal(state.boards.length, prior.boards.length + 2);
   assert.deepEqual(state.boards.find(board => board.id === boardId), {
     id: boardId, title: '实时更新', parent: 'checkout-flow', position: { x: 88, y: -40 },
@@ -126,8 +126,8 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   });
   assert.deepEqual((await readJson(layout)).nodes['parallel-board'], { x: 2100, y: 356 });
   const beforeInvalid = await Promise.all([readFile(canvas, 'utf8'), readFile(layout, 'utf8')]);
-  assert.match(await c.tool('canvas_upsert_board', { boardId, parent: 'missing-parent', x: 72 }, true), /parent/);
-  assert.match(await c.tool('canvas_upsert_board', { boardId, device: { w: -1, h: 720 } }, true), /device/);
+  assert.match(await c.tool('miyoo_upsert_board', { boardId, parent: 'missing-parent', x: 72 }, true), /parent/);
+  assert.match(await c.tool('miyoo_upsert_board', { boardId, device: { w: -1, h: 720 } }, true), /device/);
   assert.deepEqual(await Promise.all([readFile(canvas, 'utf8'), readFile(layout, 'utf8')]), beforeInvalid);
   for (const content of beforeInvalid) assert.doesNotMatch(content, /mcp-(?:alpha|beta|gamma)|agentId|expiresAt/);
 });
@@ -141,8 +141,8 @@ test('MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画板并�
   const app = await start({ project, port: 0 });
   await app.close();
   const c = launch(t, [], { ...process.env, MIYOO_PROJECT: project, MIYOO_SERVER: app.origin });
-  const result = await c.tool('canvas_upsert_board', { boardId: 'offline-board', x: 15, agentId: 'offline' });
+  const result = await c.tool('miyoo_upsert_board', { boardId: 'offline-board', x: 15, agentId: 'offline' });
   assert.equal(result.board.id, 'offline-board');
   assert.deepEqual((await readJson(file)).nodes['offline-board'], { x: 15, y: 0 });
-  assert.match(await c.tool('canvas_set_presence', { agentId: 'offline', name: 'Codex' }, true), /fetch failed/);
+  assert.match(await c.tool('miyoo_set_presence', { agentId: 'offline', name: 'Codex' }, true), /fetch failed/);
 });

@@ -10,7 +10,7 @@ import { frameSummary } from './fixtures/frame-intervals.mjs';
 const args = process.argv.slice(2);
 const shots = args.includes('--shots');
 const menuCounterexample = args.includes('--self-test-menu');
-const output = shots ? fileURLToPath(new URL('../../../docs/results/p20-shots/', import.meta.url))
+const output = shots ? fileURLToPath(new URL('../../../.artifacts/shots/p20-shots/', import.meta.url))
   : await mkdtemp(path.join(tmpdir(), 'miyoo-motion-'));
 await mkdir(output, { recursive: true });
 const report = [];
@@ -278,8 +278,8 @@ async function inspect(browser, { tools, project, width }, reduced) {
   await sample('主题切换', '.workspace', () => activate(action('主题：浅色')), { evidence: 'theme' });
 
   const agent = { agentId: 'motion-census', name: '动效普查', boardId: 'board-1', sceneId: 'flow-1', x: .5, y: .6 };
-  await sample('协作者进入', '.ui-agent-presence', () => tools('canvas_set_presence', agent));
-  await sample('协作者离开', '.ui-agent-presence', () => tools('canvas_clear_presence', { agentId: agent.agentId }), { duration: 120 });
+  await sample('协作者进入', '.ui-agent-presence', () => tools('miyoo_set_presence', agent));
+  await sample('协作者离开', '.ui-agent-presence', () => tools('miyoo_clear_presence', { agentId: agent.agentId }), { duration: 120 });
   await sample('错误提示', '.workspace-statusbar [data-motion-presence="notice"]', async () => {
     await browser.evaluate(() => {
       const original = window.fetch;

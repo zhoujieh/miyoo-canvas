@@ -5,7 +5,7 @@ import { runDesignStates } from './design-states.mjs';
 
 const phase = process.argv[2];
 if (!['before', 'after'].includes(phase)) throw new Error('参数为 before 或 after');
-const output = fileURLToPath(new URL('../../../docs/results/p21b-shots/', import.meta.url));
+const output = fileURLToPath(new URL('../../../.artifacts/shots/p21b-shots/', import.meta.url));
 const targets = ['S4a', 'S8', 'S13', 'S14', 'S16', 'S17'];
 await mkdir(output, { recursive: true });
 for (const theme of ['light', 'dark']) {
