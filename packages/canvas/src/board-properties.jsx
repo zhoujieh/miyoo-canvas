@@ -1,6 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
-import { Button, HStack, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
+import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
 import { writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { devicePresets } from './devices.mjs';
@@ -16,7 +16,7 @@ const scenesFields = {
   status: { label: '状态', icon: 'Activity', options: boardStatusLabels },
   theme: { label: '主题', icon: 'Palette', options: { light: '浅色', dark: '深色' } },
 };
-const linkFields = { label: { label: '连线标签', icon: 'Link2' } };
+const linkFields = { label: { label: '连线标签', placeholder: '添加连线标签' } };
 const customProperty = ':custom-property';
 const boardGroups = ['基本', '设备', '连线'];
 
@@ -105,7 +105,7 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
   const id = useId();
   const [custom, setCustom] = useState(false);
   const options = field.options && Object.entries(field.options).map(([value, label]) => ({ value, label }));
-  const input = <Field icon={<Glyph name={field.icon} />} id={id} aria-label={field.label} value={value} readOnly={pending}
+  const input = <Field icon={field.icon && <Glyph name={field.icon} />} id={id} aria-label={field.label} placeholder={field.placeholder} value={value} readOnly={pending}
     aria-invalid={Boolean(error) || undefined} aria-describedby={describedBy} onChange={event => onChange(event.target.value)} />;
   if (!options) return input;
   const known = Object.hasOwn(field.options, value);
@@ -222,6 +222,16 @@ export function HistoryActions({ history, subject = '属性修改' }) {
         isDisabled={history.pending || !history.canRedo} onClick={() => history.restore(true)} />
     </ShortcutTooltip>
   </>;
+}
+
+export function BoardHistoryMenu({ history }) {
+  return <DropdownMenu placement="below" alignment="end" presentation="popover"
+    renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost" label="属性修改记录"
+      icon={<Glyph name="Ellipsis" />} />}
+    items={[
+      { label: "撤销属性修改", icon: <Glyph name="Undo2" />, isDisabled: history.pending || !history.canUndo, onClick: () => history.restore() },
+      { label: "重做属性修改", icon: <Glyph name="Redo2" />, isDisabled: history.pending || !history.canRedo, onClick: () => history.restore(true) },
+    ]} />;
 }
 
 export function BoardProperties({ data, id, boards, history }) {

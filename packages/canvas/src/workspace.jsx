@@ -6,7 +6,7 @@ import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
 import { AgentStatusPill } from './agent-status-pill';
 import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review';
-import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
+import { BoardHistoryMenu, BoardProperties, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
 import { createCameraSession } from './camera-session.mjs';
 import { inspectorPinKey, useFloatingPanel } from './floating-panel';
@@ -290,9 +290,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       : styles.element
         ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
           styles={styles} notice={fileError || styles.notice} />
-        : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
+        : board && <InspectorPanel title={board.title} actions={<BoardHistoryMenu history={history} />} notice={fileError || styles.notice || history.notice}>
           <DraftRefresh styles={styles} />
-          <HistoryActions history={history} />
           <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />
         </InspectorPanel>;
   const scenePanelContent = <>

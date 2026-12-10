@@ -384,7 +384,17 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   background: transparent;
 }
 .workspace-scene-surface, .workspace-scene-drawer-content { inline-size: 100%; padding: var(--spacing-lg); }
-.workspace-scene-directory .ui-list-row, .workspace-scene-heading .ui-list-row { padding-inline: 0; }
+/* 滚动区向两侧扩展，留出行底色和焦点轮廓的空间。 */
+.workspace-scene-directory { margin-inline: calc(-1 * var(--spacing-sm)); padding-inline: var(--spacing-sm); }
+.workspace-scene-surface .scene-nav-item,
+.workspace-scene-drawer-content .scene-nav-item,
+.scene-nav-group-heading {
+  inline-size: calc(100% + 2 * var(--spacing-sm));
+  margin-inline: calc(-1 * var(--spacing-sm));
+  padding-inline: var(--spacing-sm);
+}
+.scene-nav-group-heading { border-radius: var(--rounded-md); }
+.scene-nav-group-heading:hover { background-color: var(--colors-surface-hover); }
 .workspace-drawer:not(.workspace-review-drawer) { block-size: fit-content; max-block-size: calc(100dvh - 2 * var(--workspace-gutter)); }
 .workspace-scene-heading { flex: none; }
 .workspace-scene-directory { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; margin-block-start: var(--spacing-lg); }

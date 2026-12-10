@@ -8,22 +8,13 @@ import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
 import { iconNetwork, morphKinds, verifyIconState } from './icon-motion.mjs';
 
-const cssTokens = await readFile(new URL('../src/tokens.css', import.meta.url), 'utf8');
-const tokensIn = rule => Object.fromEntries([...rule.matchAll(
-  /(--[\w-]+):\s*(#[\da-f]+|rgba?\([^;]+\)|transparent|var\(--[\w-]+\));/gi)]
-  .map(([, name, value]) => [name, value]));
-function colorTokens(declarations) {
-  function resolve(value) {
-    return value?.startsWith('var(') ? resolve(declarations[value.slice(4, -1)]) : value;
-  }
-  return Object.fromEntries(Object.entries(declarations).map(([name, value]) => [name, resolve(value)])
-    .filter(([, value]) => value));
-}
-const lightDeclarations = tokensIn(cssTokens.match(/^:root \{([^}]+)\}/m)[1]);
-const darkDeclarations = tokensIn(cssTokens.match(/^:root\[data-theme="dark"\] \{([^}]+)\}/m)[1]);
-const lightTokens = colorTokens(lightDeclarations);
-const darkTokens = colorTokens({ ...lightDeclarations, ...darkDeclarations });
-const palette = [...new Set([...Object.values(lightTokens), ...Object.values(darkTokens), ...agentPalette])];
+// 固定快照，取自 DESIGN.md 的 colors 前置表和 Dark mode 表。
+const lightTokens = ["#F6F6F7", "#FFFFFF", "#F4F4F5", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",
+  "#E4E4E7", "#D4D4D8", "#009BFF", "#9533EC", "#388360", "#B7791F", "#F24822"];
+const darkTokens = ["#0E0E10", "#1A1A1D", "#26262B", "#F4F4F5", "#A8A8B3", "#8E8E99", "#5C5C66",
+  "#2E2E34", "#44444C", "#18181B", "#3DB0FF", "#B684FF", "#4FB285", "#D9A441", "#FF7050"];
+const designPalette = new Set([...lightTokens, ...darkTokens]);
+const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
@@ -32,6 +23,16 @@ for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
 }
+
+// 检查调色板声明，避免未使用的新变量绕过运行时检查。
+function unexpectedTokens(css) {
+  return [...css.matchAll(/(--[\w-]+):\s*(#[\da-f]{6})\s*;/gi)]
+    .map(([, token, value]) => ({ token, value: value.toUpperCase() }))
+    .filter(({ token, value }) => !designPalette.has(value) &&
+      !exemptions.some(item => item.value === value && item.tokens?.includes(token)));
+}
+const cssTokens = await readFile(new URL("../src/tokens.css", import.meta.url), "utf8");
+const tokenViolations = unexpectedTokens(cssTokens);
 
 function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
@@ -80,7 +81,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
     return '其余外壳';
   }
   function issue(check, node, value) {
-    if (exemptions.some(item => item.checks.includes(check) && node.closest(item.selector))) return;
+    if (exemptions.some(item => !item.value && item.checks.includes(check) && node.closest(item.selector))) return;
     const region = regionOf(node);
     (regions[region] ??= count())[check]++;
     violations[check]++;
@@ -206,7 +207,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
     for (const row of nodes.filter(node => node.matches('.scene-nav-group .scene-nav-item'))) {
       const id = row.closest('[data-scene-order-id]').dataset.sceneOrderId;
       const type = row.closest('.scene-nav-group').getAttribute('aria-label');
-      const defaultIcon = { 用户使用场景: 'Link2', 交互状态展示: 'FileText', 场景分组: 'Folder' }[type];
+      const defaultIcon = { 用户使用场景: 'Workflow', 交互状态展示: 'FileText', 场景分组: 'Folder' }[type];
       const expected = id === 'flow-1' ? sceneIcons.daohang : defaultIcon;
       const glyph = row.querySelector('[data-glyph]')?.dataset.glyph;
       if (!expected || expected !== glyph) issue('sceneIconMap', row, { id, glyph, expected });
@@ -270,7 +271,9 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
       .filter(side => parseFloat(s['border' + side + 'Width']) > 0)
       .map(side => ['border' + side + 'Color', s['border' + side + 'Color']])];
     for (const [property, value] of paints) {
-      if (!standardColor(value)) issue('color', node, `${property}=${value}`);
+      const exemptPaint = exemptions.some(item => item.value && item.checks.includes("color") &&
+        node.closest(item.selector) && String(parseColor(value)) === String(parseColor(item.value)));
+      if (!standardColor(value) && !exemptPaint) issue('color', node, `${property}=${value}`);
     }
     const region = regionOf(node);
     const totals = spacingByRegion.get(region) ?? { total: 0, outsideGrid: 0 };
@@ -386,13 +389,17 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
     }
     const current = nodes.find(node => panel?.contains(node) && node.matches('.scene-nav-item[data-selected]'));
     const marker = current && getComputedStyle(current, '::before');
+    const first = current?.querySelector(".ui-list-icon, .ui-list-text");
+    const markerRight = marker && bounds(current).left + parseFloat(marker.left) + parseFloat(marker.width);
+    const contentLeft = first && bounds(first).left;
+    const clearance = first ? contentLeft - markerRight : null;
     const markerColor = current && css(current).getPropertyValue('--colors-primary').trim();
     sceneNavHierarchy = { typography, directoryLevels: panelText.get(panel)?.size ?? 0,
-      marker: marker && { width: marker.inlineSize, offset: marker.insetInlineStart, color: marker.backgroundColor } };
+      marker: marker && { width: marker.inlineSize, offset: marker.insetInlineStart, color: marker.backgroundColor, markerRight, contentLeft, clearance } };
     if (!distinct(['overview', 'group', 'item', 'count']) ||
         (state === 'S9' && (!distinct(['group', 'item', 'selected', 'count']) ||
           typography.selected[0].split(' × ')[1] === typography.item[0].split(' × ')[1])) ||
-        !marker || marker.content === 'none' || marker.inlineSize !== '2px' || marker.insetInlineStart !== '0px' ||
+        !marker || marker.content === 'none' || marker.inlineSize !== '2px' || !(clearance >= 4) ||
         String(parseColor(marker.backgroundColor)) !== String(parseColor(markerColor))) {
       issue('sceneNavHierarchy', panel ?? plane, sceneNavHierarchy);
     }
@@ -477,6 +484,13 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
 }
 
 const args = process.argv.slice(2);
+const counterexample = args.find(arg => ["--self-test-marker", "--self-test-palette"].includes(arg));
+if (counterexample === "--self-test-palette") {
+  const violation = { token: "--colors-p9-counterexample", value: "#FF00FF" };
+  const actual = unexpectedTokens(cssTokens + "\n:root { " + violation.token + ": " + violation.value + "; }");
+  assert.deepEqual(actual, [violation]);
+  tokenViolations.push(...actual);
+}
 const strict = args.includes('--strict');
 let theme = 'light';
 const subset = [];
@@ -485,7 +499,7 @@ for (let index = 0; index < args.length; index++) {
   if (arg === '--theme') {
     theme = args[++index];
     assert.ok(['light', 'dark'].includes(theme), '--theme 须指定 light 或 dark');
-  } else if (arg !== '--strict') {
+  } else if (arg !== counterexample && arg !== '--strict') {
     assert.ok(states.includes(arg), '参数为 --strict、--theme light|dark 或截图状态');
     subset.push(arg);
   }
@@ -497,7 +511,31 @@ const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
 await runDesignStates(directory, async (browser, { state, width, height, drawer, variant }) => {
+  const markerProbe = counterexample === "--self-test-marker" && state === "S2";
+  const paletteProbe = counterexample === "--self-test-palette" && state === "S2";
+  if (markerProbe || paletteProbe) {
+    await browser.evaluate(markerProbe => {
+      const style = document.createElement("style");
+      style.id = "p9-census-counterexample";
+      style.textContent = markerProbe
+        ? ".scene-nav-item[data-selected] { margin-inline: 0 !important; padding-inline: 0 !important; }"
+        : ":root { --colors-p9-counterexample: #FF00FF; } .scene-nav-overview-item { background: var(--colors-p9-counterexample) !important; }";
+      document.head.append(style);
+    }, markerProbe);
+  }
   const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons);
+  if (markerProbe || paletteProbe) {
+    await browser.evaluate(() => document.getElementById("p9-census-counterexample").remove());
+  }
+  if (markerProbe) {
+    assert.ok(result.failed.includes("sceneNavHierarchy") && result.sceneNavHierarchy.marker.clearance < 4);
+    console.log("反例竖条", JSON.stringify(result.sceneNavHierarchy.marker));
+  }
+  if (paletteProbe) {
+    const detail = result.details.color?.find(item => item.value === "backgroundColor=rgb(255, 0, 255)");
+    assert.ok(detail, "渲染色须命中固定色表违例");
+    console.log("反例渲染色", JSON.stringify(detail));
+  }
   if (iconSource.length) {
     result.violations.iconSource = iconSource.length;
     result.details.iconSource = iconSource;
@@ -516,8 +554,9 @@ await runDesignStates(directory, async (browser, { state, width, height, drawer,
 }, subset.length ? subset : states, { drawers: true, theme });
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
-await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette },
+await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette }, tokenViolations,
   thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
     contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, sceneDirectoryHierarchy: 4, emptyHeight: 136 }, report }, null, 2) + '\n');
+if (tokenViolations.length) console.log("色表违例", JSON.stringify(tokenViolations));
 console.log('普查报告 ' + filename);
-if (strict && report.some(result => result.failed.length)) process.exitCode = 1;
+if (tokenViolations.length || (strict || counterexample) && report.some(result => result.failed.length)) process.exitCode = 1;

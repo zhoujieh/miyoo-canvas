@@ -21,7 +21,7 @@ for (const [configured, icon] of Object.entries(configuredIcons)) {
   });
 }
 test('默认类型图标区分流程、页面和分组', () => {
-  for (const [kind, icon] of Object.entries({ flow: 'Link2', page: 'FileText', section: 'Folder' })) {
+  for (const [kind, icon] of Object.entries({ flow: 'Workflow', page: 'FileText', section: 'Folder' })) {
     for (const config of [undefined, null, '', 123, 'icon-missing', 'icon-__proto__']) {
       assert.equal(sceneNavGlyph(kind, config), icon);
     }

@@ -159,7 +159,7 @@ try {
       const point = await waitFor(async () => {
         const target = await b.evaluate((name, scope) => {
           const parent = scope ? document.querySelector(scope) : document;
-          const node = [...(parent?.querySelectorAll('button,a,[role="button"]') ?? [])].find(node =>
+          const node = [...(parent?.querySelectorAll('button,a,[role="button"],[role="menuitem"]') ?? [])].find(node =>
             node.getClientRects().length && (node.getAttribute('aria-label') === name || node.textContent.trim() === name));
           if (!node || node.matches(':disabled, [aria-disabled="true"]')) return;
           node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -624,14 +624,16 @@ try {
     await b.focus(plane);
     await b.key('v');
     await visibleText(panelTitle, '确认订单');
-    await clickNamed('撤销属性修改');
+    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-header');
+    await clickNamed('撤销属性修改', '[popover]:popover-open');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '撤销自定义设备');
     await visibleText(device, "studio-tablet");
     await waitFor(() => b.evaluate(selector => {
       const frame = document.querySelector(selector);
       return frame.offsetWidth === 720 && frame.offsetHeight === 960;
     }, iframe("checkout")), "预设画板渲染为 720 × 960");
-    await clickNamed('撤销属性修改');
+    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-header');
+    await clickNamed('撤销属性修改', '[popover]:popover-open');
     await waitFor(async () => (await savedDevice()) === undefined, '撤销设备预设');
     await visibleText('.workspace-inspector', '390 × 700');
 
@@ -774,6 +776,11 @@ try {
         if (event.effectiveDirective === 'frame-src') window.miyooFrameViolations.push(event.blockedURI);
       });
     });
+    const enterUrl = new URL("/checkout?workspace-tab=enter", origin).href;
+    await b.fill(activeAddress, enterUrl);
+    await b.key("Enter");
+    await waitFor(() => b.evaluate((selector, url) => document.querySelector(".workspace-tab-content:not([hidden]) " + selector)?.src === url,
+      embedded, enterUrl), "地址栏 Enter 提交到当前网页标签");
     await b.fill(activeAddress, unlistedOriginUrl);
     await clickNamed('加载', '.workspace-tab-content:not([hidden])');
     await waitFor(() => b.evaluate((selector, url) => document.querySelector('.workspace-tab-content:not([hidden]) ' + selector)?.src === url,
@@ -786,7 +793,7 @@ try {
     const opened = await waitFor(async () => (await b.call('Target.getTargets')).targetInfos
       .find(target => target.type === 'page' && target.url === unlistedOriginUrl), '新窗口兜底链接');
     await b.call('Target.closeTarget', { targetId: opened.targetId });
-    console.log('实测 未登记来源被宿主 CSP 拦截后，兜底链接实际打开新窗口');
+    console.log('实测 地址栏 Enter 和加载按钮均提交，未登记来源被宿主 CSP 拦截后，兜底链接实际打开新窗口');
   });
 } finally {
   await app?.close();

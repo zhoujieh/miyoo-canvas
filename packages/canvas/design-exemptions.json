@@ -10,5 +10,77 @@
     "checks": ["color", "contrast", "radius", "size", "weight", "spacing"],
     "source": "packages/canvas/check-verbatim.json A1、A2；docs/results/P4e缺口清单.md §一",
     "reason": "页面桥中的悬停高亮与测量叠层原样保留。普查默认不进入页面 iframe。"
+  },
+  {
+    "selector": ".canvas-guide[data-selected] i",
+    "checks": [
+      "color"
+    ],
+    "value": "#0D99FF",
+    "tokens": [
+      "--colors-review-guide"
+    ],
+    "source": "4d0d961 迁入 packages/canvas/src/tokens.css 的既有外观",
+    "reason": "选中的参考线沿用原画板的蓝色。"
+  },
+  {
+    "selector": ".device-screen, .device-screen .device-content",
+    "checks": [
+      "color"
+    ],
+    "value": "#1C2026",
+    "tokens": [
+      "--colors-device-dark"
+    ],
+    "source": "4d0d961 迁入 packages/canvas/src/tokens.css 的既有外观",
+    "reason": "保留深色设备外框及设备状态文字。"
+  },
+  {
+    "selector": ".device-screen .device-island",
+    "checks": [
+      "color"
+    ],
+    "value": "#08090A",
+    "tokens": [
+      "--colors-device-cutout"
+    ],
+    "source": "4d0d961 迁入 packages/canvas/src/tokens.css 的既有外观",
+    "reason": "保留设备开孔的近黑底色。"
+  },
+  {
+    "selector": ".canvas-screen-pin[data-expanded]",
+    "checks": [
+      "color"
+    ],
+    "value": "#D5DBE4",
+    "tokens": [
+      "--colors-pin-summary-border"
+    ],
+    "source": "4d0d961 迁入 packages/canvas/src/tokens.css 的既有外观",
+    "reason": "保留浅色标注摘要的边框。"
+  },
+  {
+    "selector": ".canvas-screen-pin[data-expanded]",
+    "checks": [
+      "color"
+    ],
+    "value": "#1C2026",
+    "tokens": [
+      "--colors-pin-summary-text"
+    ],
+    "source": "4d0d961 迁入 packages/canvas/src/tokens.css 的既有外观",
+    "reason": "保留浅色标注摘要的文字色。"
+  },
+  {
+    "selector": ".canvas-inspector-color-plane",
+    "checks": [
+      "color"
+    ],
+    "value": "#000000",
+    "tokens": [
+      "--colors-black"
+    ],
+    "source": "4d0d961 迁入 packages/canvas/src/tokens.css 的既有外观",
+    "reason": "颜色选择平面的明度渐变需要纯黑端点。"
   }
 ]

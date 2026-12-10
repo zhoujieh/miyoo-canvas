@@ -50,8 +50,8 @@ export function sceneFromAddress() {
 
 export function ScenePanelHeader({ pinned, onToggle, registry, narrow, children }) {
   return <div className="workspace-scene-heading">
-    <PanelHeader title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '收起场景菜单' : '钉住场景菜单'}
-      icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} onClick={onToggle} />} />
+    <PanelHeader title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '取消固定场景菜单' : '固定场景菜单'}
+      icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} selected={narrow ? undefined : pinned} onClick={onToggle} />} />
     <WorkspaceSlot name="left-entry" registry={registry}>{children}</WorkspaceSlot>
   </div>;
 }

@@ -1,4 +1,4 @@
-const defaultIcons = { flow: 'Link2', page: 'FileText', section: 'Folder' };
+const defaultIcons = { flow: 'Workflow', page: 'FileText', section: 'Folder' };
 
 export const sceneNavIcons = Object.freeze({
   daohang: 'Navigation',

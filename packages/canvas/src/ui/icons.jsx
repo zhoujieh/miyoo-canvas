@@ -8,7 +8,7 @@ import {
   LockKeyhole, MessageSquare, MessageSquarePlus, MessagesSquare, Monitor, Moon, MousePointer2, Navigation,
   PaintBucket, PaintbrushVertical, Palette, PanelRight, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Plus,
   Redo2, RefreshCw, RotateCcw, Scan, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, SquareDashed,
-  SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users,
+  SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users, Workflow,
 } from 'lucide-react';
 import {
   Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Moon as MoonData,
@@ -27,7 +27,7 @@ export const icons = Object.freeze({
   MousePointer2, Navigation, PaintbrushVertical, PaintBucket, Palette, PanelRight, Paperclip, PictureInPicture2,
   Pencil, Pin, PinOff, Plus, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search',
   SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Square: 'stop', SquareDashed, SquareSquare, Sun,
-  Tags, Trash2, Type, Undo2, User, Users, X: 'close',
+  Tags, Trash2, Type, Undo2, User, Users, Workflow, X: 'close',
 });
 
 export const iconTheme = {
