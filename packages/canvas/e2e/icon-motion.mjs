@@ -5,7 +5,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { waitFor } from './cdp.mjs';
-import { runDesignStates } from './design-states.mjs';
+import { runDesignStates } from '../audit/design-states.mjs';
 
 export const iconStates = ['S1', 'S2', 'S4a', 'S5a'];
 export const morphKinds = ['disclosure', 'theme', 'pin', 'drawer', 'visibility', 'copy'];

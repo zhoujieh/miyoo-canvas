@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { allocateEdgeEndpoints, arrowPathOf, boardBounds, edgeEndpoints, horizontalChords, placeEdgeLabel, routeEdge } from '../src/edge-routing.mjs';
+import { allocateEdgeEndpoints, arrowPathOf, boardBounds, edgeEndpoints, horizontalChords, placeEdgeLabel, routeEdge } from '../src/flow/edge-routing.mjs';
 
 const board = (id, x, y, w = 140, h = 180) => ({ id, x, y, w, h });
 const first = board('a', 0, 0);

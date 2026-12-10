@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node e2e/icon-source.mjs && node e2e/ui-boundary.mjs && node --test test/*.test.mjs"
+    "test": "node audit/icon-source.mjs && node audit/ui-boundary.mjs && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "0.7.11",

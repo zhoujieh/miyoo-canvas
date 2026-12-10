@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAgentPresence } from '../agents/agent-presence';
+import { boardLocalPosition, nearestBoardPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
+import { createSceneModel } from '../workspace/scene-model.mjs';
+
+export const historyOrder = () => performance.timeOrigin + performance.now();
+
+const coordinate = node => node ? { x: node.x, y: node.y } : null;
+function readBoardMoves(key) {
+  try {
+    const data = JSON.parse(sessionStorage.getItem(key));
+    const point = value => value === null || Number.isFinite(value?.x) && Number.isFinite(value?.y);
+    const stack = entries => Array.isArray(entries) && entries.every(entry =>
+      typeof entry?.id === 'string' && point(entry.before) && point(entry.after) && Number.isFinite(entry.order));
+    if (stack(data?.past) && stack(data.future)) return data;
+  } catch { /* 本机会话存储不可用时使用内存。 */ }
+  return { past: [], future: [] };
+}
+
+export function useBoardMoves(data, model, patchDocument) {
+  const key = 'miyoo-board-moves:' + data.scope;
+  const [history, setHistory] = useState(() => readBoardMoves(key));
+  const [notice, setNotice] = useState('');
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const { layout, etags } = data;
+
+  function fits(id, target) {
+    const nodes = { ...layout?.nodes };
+    if (target) nodes[id] = { ...nodes[id], ...target };
+    else delete nodes[id];
+    const { boards } = createSceneModel(data.view, { ...layout, nodes }, data.devices);
+    const board = boards.get(id);
+    const others = [...boards.values()].filter(item => item.id !== id);
+    return sameBoardPosition(nearestBoardPosition(board, board, others, false), board);
+  }
+
+  async function save(entry, etag, redo) {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setNotice('');
+    try {
+      const node = redo === false ? entry.before : entry.after;
+      const result = await patchDocument('layout', { nodes: { [entry.id]: node } }, etag);
+      if (!result.ok) {
+        setNotice('画板移动未保存。' + writeMessage(result));
+        return;
+      }
+      const next = setBoardMove(history, entry, redo, historyOrder());
+      setHistory(next);
+      try { sessionStorage.setItem(key, JSON.stringify(next)); } catch { /* 本机会话存储是可选的。 */ }
+    } catch {
+      setNotice('画板移动未保存。请检查画板服务连接。');
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  function move(board, previous, position, etag) {
+    const current = model.boards.get(board.id);
+    if (etags.layout !== etag || !current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
+        current.w !== board.w || current.h !== board.h) {
+      setNotice('画板布局已变化，请重新拖动。');
+      return;
+    }
+    const after = boardLocalPosition(model, board, position);
+    if (!fits(board.id, after)) {
+      setNotice('此位置会与自动排布的画板重叠，本次移动已回退。');
+      return;
+    }
+    return save({ id: board.id, parent: board.parent, before: previous, after, order: historyOrder() }, etag);
+  }
+
+  function restore(redo) {
+    const entry = (redo ? history.future : history.past).at(-1);
+    if (!entry) return false;
+    if (busy.current) return true;
+    const node = layout?.nodes?.[entry.id];
+    const target = redo ? entry.after : entry.before;
+    const valid = model.boards.get(entry.id)?.parent === entry.parent && model.boards.has(entry.id) &&
+      sameBoardPosition(coordinate(node), redo ? entry.before : entry.after) &&
+      (target || !node || Object.keys(node).length === 2);
+    if (valid && fits(entry.id, target)) {
+      void save(entry, etags.layout, redo);
+      return true;
+    }
+    setNotice('布局已变化，无法安全地' + (redo ? '重做' : '撤销') + '这次移动。');
+    return true;
+  }
+
+  return { move, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
+    undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
+}
+
+const documents = ['canvas', 'layout', 'annotations'];
+const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
+
+export function useCanvasData() {
+  const { agents, receivePresence, resetPresence } = useAgentPresence();
+  const [state, setState] = useState({});
+  const [connected, setConnected] = useState(false);
+  const current = useRef(null);
+  const failed = useRef(false);
+  const sequence = useRef(0);
+  const latestRefresh = useRef(null);
+
+  const refresh = useCallback(signal => {
+    const revision = ++sequence.current;
+    async function load() {
+      try {
+        const response = await fetch('/api/canvas', { signal });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
+        if (sequence.current !== revision) return;
+        if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
+        failed.current = false;
+        setState(old => old.data === current.current && !old.error ? old : { data: current.current });
+      } catch (error) {
+        if (error.name !== 'AbortError' && sequence.current === revision) {
+          failed.current = true;
+          setState({ data: current.current, error: error.message });
+        }
+      }
+    }
+    const request = load();
+    latestRefresh.current = request;
+    return request;
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const events = new EventSource('/api/events');
+    events.addEventListener('presence', receivePresence);
+    events.onopen = () => {
+      setConnected(true);
+      void refresh(controller.signal);
+    };
+    events.onerror = () => {
+      setConnected(false);
+      resetPresence();
+    };
+    events.onmessage = event => {
+      if (failed.current || !sameEtags(current.current?.etags, JSON.parse(event.data))) void refresh(controller.signal);
+    };
+    void refresh(controller.signal);
+    return () => {
+      controller.abort();
+      events.close();
+    };
+  }, [refresh, receivePresence, resetPresence]);
+
+  async function patchDocument(name, body, etag) {
+    const response = await fetch('/api/' + name, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (response.ok || response.status === 409) {
+      // An SSE refresh can supersede this request before the saved layout reaches the canvas.
+      let request = refresh();
+      await request;
+      while (latestRefresh.current !== request) {
+        request = latestRefresh.current;
+        await request;
+      }
+    }
+    return { ...result, ok: response.ok, status: response.status };
+  }
+
+  return { ...state, connected, agents, patchDocument };
+}
+
+export function writeMessage(result) {
+  if (result.status === 428) return '文件版本校验失败。请重新加载画板后再试。';
+  if (result.status === 409) return '文件已变化。请核对最新内容，再重新开始编辑。';
+  return result.diagnostics?.find(item => item.level === 'error')?.message ?? '写入失败（HTTP ' + result.status + '）';
+}

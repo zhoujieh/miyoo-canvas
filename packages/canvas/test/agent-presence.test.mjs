@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { agentDisplayColor, agentPalette, assignAgentColors } from '../src/agent-palette.mjs';
+import { agentDisplayColor, agentPalette, assignAgentColors } from '../src/agents/agent-palette.mjs';
 
 const { outputFiles: [module] } = await build({
-  entryPoints: [fileURLToPath(new URL('../src/agent-presence.jsx', import.meta.url))],
+  entryPoints: [fileURLToPath(new URL('../src/agents/agent-presence.jsx', import.meta.url))],
   bundle: true, format: 'esm', write: false,
 });
 const { readPresence, cursorWorldPoint, boardWork } = await import('data:text/javascript;base64,' +

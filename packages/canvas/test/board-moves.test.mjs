@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boardAlignment, boardDragPosition, boardLocalPosition, nearestBoardPosition, setBoardMove } from '../src/canvas-guides.mjs';
-import { createSceneModel } from '../src/scene-model.mjs';
+import { boardAlignment, boardDragPosition, boardLocalPosition, nearestBoardPosition, setBoardMove } from '../src/canvas/canvas-guides.mjs';
+import { createSceneModel } from '../src/workspace/scene-model.mjs';
 
 test('画板位移按缩放换算，默认吸附 4px，Alt 保留原始坐标', () => {
   const origin = { x: 10, y: -9 }, delta = { x: 2.4, y: 3.2 };

@@ -583,7 +583,7 @@
       149
     ],
     "target": [
-      "packages/canvas/src/board-bridge.jsx",
+      "packages/canvas/src/board/board-bridge.jsx",
       96,
       136
     ],
@@ -599,7 +599,7 @@
       269
     ],
     "target": [
-      "packages/canvas/src/board-bridge.jsx",
+      "packages/canvas/src/board/board-bridge.jsx",
       205,
       235
     ],
@@ -615,7 +615,7 @@
       465
     ],
     "target": [
-      "packages/canvas/src/flow-adapter.jsx",
+      "packages/canvas/src/flow/flow-adapter.jsx",
       65,
       67
     ],
@@ -631,7 +631,7 @@
       582
     ],
     "target": [
-      "packages/canvas/src/device-frame.jsx",
+      "packages/canvas/src/board/device-frame.jsx",
       52,
       53
     ],
@@ -647,7 +647,7 @@
       149
     ],
     "target": [
-      "packages/canvas/src/style-drafts.jsx",
+      "packages/canvas/src/inspector/style-drafts.jsx",
       82,
       92
     ],
@@ -663,7 +663,7 @@
       1270
     ],
     "target": [
-      "packages/canvas/src/style-drafts.jsx",
+      "packages/canvas/src/inspector/style-drafts.jsx",
       224,
       224
     ],
@@ -695,7 +695,7 @@
       320
     ],
     "target": [
-      "packages/canvas/src/canvas.jsx",
+      "packages/canvas/src/canvas/canvas.jsx",
       190,
       197
     ],
@@ -711,7 +711,7 @@
       159
     ],
     "target": [
-      "packages/canvas/src/canvas-review.jsx",
+      "packages/canvas/src/review/canvas-review.jsx",
       156,
       190
     ],
@@ -727,7 +727,7 @@
       378
     ],
     "target": [
-      "packages/canvas/src/canvas-review.jsx",
+      "packages/canvas/src/review/canvas-review.jsx",
       110,
       154
     ],
@@ -743,7 +743,7 @@
       261
     ],
     "target": [
-      "packages/canvas/src/review-position.jsx",
+      "packages/canvas/src/review/review-position.jsx",
       12,
       106
     ],
@@ -759,7 +759,7 @@
       474
     ],
     "target": [
-      "packages/canvas/src/canvas-review.jsx",
+      "packages/canvas/src/review/canvas-review.jsx",
       383,
       390
     ],
@@ -775,7 +775,7 @@
       479
     ],
     "target": [
-      "packages/canvas/src/canvas-review.jsx",
+      "packages/canvas/src/review/canvas-review.jsx",
       496,
       523
     ],
@@ -786,8 +786,8 @@
   {
     "name": "画布连线 FlowLink",
     "sourceRef": "p5a-shell",
-    "source": ["packages/canvas/src/flow-links.jsx", 1, 52],
-    "target": ["packages/canvas/src/flow-links.jsx", 1, 54],
+    "source": ["packages/canvas/src/flow/flow-links.jsx", 1, 52],
+    "target": ["packages/canvas/src/flow/flow-links.jsx", 1, 54],
     "change": "概览档标签显示策略",
     "kind": "behavior",
     "reason": "曲线、端点、箭头与标签的几何和绘制沿用原版。"
@@ -795,8 +795,8 @@
   {
     "name": "画布连线样式",
     "sourceRef": "p5a-shell",
-    "source": ["packages/canvas/src/flow-links.css", 1, 29],
-    "target": ["packages/canvas/src/flow-links.css", 1, 29],
+    "source": ["packages/canvas/src/flow/flow-links.css", 1, 29],
+    "target": ["packages/canvas/src/flow/flow-links.css", 1, 29],
     "change": "主题色适配",
     "kind": "behavior",
     "reason": "白色端点与标签文字接入主题 token，几何与概览档的可见性及悬停命中规则沿用 P6a。"

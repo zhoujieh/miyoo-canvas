@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as lucide from 'lucide-react';
-import { sceneNavGlyph, sceneNavIcons } from '../src/scene-nav-icons.mjs';
+import { sceneNavGlyph, sceneNavIcons } from '../src/workspace/scene-nav-icons.mjs';
 
 const configuredIcons = {
   daohang: 'Navigation', ren: 'User', duoren: 'Users', xiaochuanghuifu: 'PictureInPicture2',

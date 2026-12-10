@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { floatingPanelPosition } from '../src/floating-panel.mjs';
+import { floatingPanelPosition } from '../src/workspace/floating-panel.mjs';
 
 const box = (left, top, right, bottom) => ({ left, top, right, bottom });
 const viewport = box(0, 0, 1000, 720);

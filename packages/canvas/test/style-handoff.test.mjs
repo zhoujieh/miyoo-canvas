@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   buildHandoff, elementDraft, formatHandoffJson, formatHandoffMarkdown,
   historyPatch, moveHistory, recordHistory, replaceDraft, styleGroups,
-} from '../src/style-handoff-model.mjs';
+} from '../src/inspector/style-handoff-model.mjs';
 
 const page = {
   sceneId: 'checkout', sceneTitle: '订单 [确认]', route: '/checkout?from=a&step=2',

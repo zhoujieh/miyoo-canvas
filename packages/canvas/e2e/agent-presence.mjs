@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
-import { agentDisplayColor, agentPalette } from '../src/agent-palette.mjs';
+import { agentDisplayColor, agentPalette } from '../src/agents/agent-palette.mjs';
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-presence-e2e-'));
 const project = path.join(temporary, 'project');

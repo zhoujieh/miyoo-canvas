@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mock } from 'node:test';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
-import { runDesignStates } from './design-states.mjs';
+import { runDesignStates } from '../audit/design-states.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4a');
 const shots = path.join(artifacts, 'shots');

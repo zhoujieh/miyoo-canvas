@@ -37,7 +37,7 @@ const targets = new Set();
 let transferred = 0;
 for (const [name, sha256, treatment, target] of rows) {
   if (source) assert.equal(await hash(path.join(source, name)), sha256, '来源哈希不符：' + name);
-  if (treatment === '未拷') {
+  if (treatment === '未拷' || treatment === '已移除') {
     assert.equal(target, '—');
     continue;
   }

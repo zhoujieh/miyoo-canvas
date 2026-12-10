@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { capacity, liveFrames } from '../src/live-budget.mjs';
+import { capacity, liveFrames } from '../src/board/live-budget.mjs';
 
 test('右、上、下窄条中超出优先区的画板仍分配快照', () => {
   const narrow = [{ id: 'right', x: 970, y: 100 }, { id: 'top', x: 100, y: -70 }, { id: 'bottom', x: 100, y: 974 }]

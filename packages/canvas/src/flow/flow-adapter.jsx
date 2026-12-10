@@ -1,0 +1,210 @@
+import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { useBridgeDocument } from '../board/board-bridge';
+import { DeviceFrame } from '../board/device-frame';
+import { boardStatusLabels } from '../board/board-status.mjs';
+import { FlowLink, flowLabelPositions } from './flow-links';
+import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
+import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
+
+export const minimumZoom = 0.09;
+export const maximumZoom = 2;
+export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
+const viewportOf = ({ x, y, s }) => ({ x: -x * s, y: -y * s, zoom: s });
+
+export function useFlowAdapter(initialCamera, onViewportChange) {
+  const camera = useRef(initialCamera);
+  const instance = useRef(null);
+  const frame = useRef(0);
+  const callback = useRef(onViewportChange);
+  useLayoutEffect(() => { callback.current = onViewportChange; }, [onViewportChange]);
+  useLayoutEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  return useMemo(() => {
+    function paint() {
+      frame.current = 0;
+      const viewport = viewportOf(camera.current);
+      void instance.current?.setViewport(viewport);
+      callback.current(viewport);
+    }
+    return {
+      initialViewport: viewportOf(initialCamera),
+      init(flow) {
+        instance.current = flow;
+        paint();
+      },
+      getCamera: () => camera.current,
+      setCamera(next) {
+        camera.current = { ...next, s: clampZoom(next.s) };
+        if (!frame.current) frame.current = requestAnimationFrame(paint);
+        return camera.current;
+      },
+    };
+  }, [initialCamera]);
+}
+
+// 已测量的节点使用世界坐标端口，避免尺寸观察器用空 DOM 端口覆盖。
+function PreserveStaticPorts() {
+  const { optionsStore, nodesStore } = useReactFlowStoreApi();
+  useLayoutEffect(() => {
+    const { updateNodeInternals } = optionsStore.getState();
+    optionsStore.setState({
+      updateNodeInternals: updates => {
+        const { nodeLookup } = nodesStore.getState();
+        const dynamic = new Map([...updates].filter(([id]) => !nodeLookup.get(id)?.handles?.length));
+        if (dynamic.size) updateNodeInternals(dynamic);
+      },
+    });
+    return () => optionsStore.setState({ updateNodeInternals });
+  }, [nodesStore, optionsStore]);
+  return null;
+}
+
+const Selection = createContext(null);
+
+function showTruncatedBoardTitle(event) {
+  const button = event.currentTarget;
+  const label = button.querySelector('.board-title-label');
+  if (label.scrollWidth > label.clientWidth) button.title = label.textContent;
+  else button.removeAttribute('title');
+}
+
+const BoardNode = memo(function BoardNode({ id, data: board }) {
+  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards } = useContext(Selection);
+  const work = boardWork(board, agents);
+  const pressed = id === selected;
+  const frameDocument = useBridgeDocument(bridges, id);
+  const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
+  return <section data-board={id} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
+    style={{ '--board-radius': board.device.radius + 'px',
+      ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
+    <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
+      <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
+        onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
+        <span className="board-title-label">{board.title}</span>
+        {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
+      </button>
+      {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
+      <span className="board-detail">{board.device.w} × {board.device.h} px
+        {board.status && <span> · {Object.hasOwn(boardStatusLabels, board.status) ? boardStatusLabels[board.status] : board.status}</span>}
+      </span>
+    </div>
+    <div data-board-surface="" className="board-surface" data-selected={pressed}
+      style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
+      <DeviceFrame board={board} source={sources.get(id)} display={live.get(id)}
+        interactive={pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
+        {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
+        {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
+        aria-label={'在画板上标注 ' + board.title} onClick={event => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const clamp = value => Math.min(1, Math.max(0, value));
+          const point = event.detail ? { x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height) }
+            : { x: 0.5, y: 0.5 };
+          onAnnotate(board, point);
+        }} />}
+      </DeviceFrame>
+      {!pressed && !onAnnotate && <button className="board-hit-target" type="button"
+        aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
+    </div>
+    <span className="ui-board-selection" aria-hidden="true" />
+    {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
+      {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}
+    </div>}
+  </section>;
+});
+
+function CaptionNode({ data }) {
+  return <h3 className="canvas-group-title" data-caption={data.id} data-kind={data.type}>{data.title}</h3>;
+}
+
+const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
+const selectLinkZoom = ({ transform }) => transform[2];
+const HoverLink = createContext(null);
+const edgeTypes = { link: memo(function CanvasLink(props) {
+  const zoom = useViewportStore(selectLinkZoom);
+  const [hovered, setHovered] = useContext(HoverLink);
+  return <FlowLink {...props} zoom={zoom} hovered={hovered === props.data.id} setHovered={setHovered} />;
+}) };
+const noEdges = [];
+
+const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0, height: 0 });
+
+const noLabel = () => undefined;
+function graphOf(scene, onFollow, moving) {
+  const ports = new Map(scene.boards.map(board => [board.id, [
+    port("in", "target", Position.Left, 0, board.h / 2),
+    port("out", "source", Position.Right, board.w, board.h / 2),
+    port("back-out", "source", Position.Left, 0, board.h / 2),
+    port("back-in", "target", Position.Right, board.w, board.h / 2),
+  ]]));
+  const endpoints = allocateEdgeEndpoints(scene.boards, scene.edges);
+  const entries = new Map();
+  const entryKey = ({ target, end }) => JSON.stringify([target.id, end.x, end.y]);
+  for (const endpoint of endpoints) {
+    if (endpoint.source === endpoint.target) continue;
+    const key = entryKey(endpoint);
+    entries.set(key, (entries.get(key) ?? 0) + 1);
+  }
+  const edges = endpoints.map(endpoint => {
+    const { edge, source, target, start, end, back } = endpoint;
+    const sharedEntry = entries.get(entryKey(endpoint)) > 1;
+    const route = moving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
+      : routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
+    const sourceY = start.y - source.y, targetY = end.y - target.y;
+    const sourceHandle = sourceY === source.h / 2 ? (back ? "back-out" : "out") : edge.id;
+    const targetHandle = targetY === target.h / 2 ? (back ? "back-in" : "in") : edge.id;
+    if (sourceHandle === edge.id) {
+      ports.get(source.id).push(port(sourceHandle, "source", back ? Position.Left : Position.Right, start.x - source.x, sourceY));
+    }
+    if (targetHandle === edge.id) {
+      ports.get(target.id).push(port(targetHandle, "target", Position.Right, end.x - target.x, targetY));
+    }
+    return { id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
+      zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
+      data: { ...edge, targetTitle: target.title, onFollow, route } };
+  });
+  const labelAt = moving ? noLabel : flowLabelPositions(edges, scene.boards);
+  for (const edge of edges) edge.data.labelAt = labelAt;
+  const nodes = [
+    ...scene.boards.map(board => ({
+      id: board.id, type: 'board', width: board.w, height: board.h,
+      measured: { width: board.w, height: board.h }, position: { x: board.x, y: board.y },
+      handles: ports.get(board.id), data: board, ariaLabel: board.title,
+      ...(moving === board.id && { zIndex: 1 }),
+    })),
+    ...scene.captions.map(caption => ({
+      id: caption.id, type: 'caption', width: 1, height: 1,
+      position: { x: caption.x, y: caption.y }, data: caption, style: { pointerEvents: 'none' },
+    })),
+  ];
+  // 复用 React Flow 的 SVG 边容器，只在画板上方绘制端点和箭头。
+  const adornments = edges.map(edge => ({
+    ...edge, id: `:adornment:${edge.id}`, zIndex: 2, data: { ...edge.data, adornment: true },
+  }));
+  return { nodes, edges: [...edges, ...adornments] };
+}
+
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, moving, canMoveBoards }) {
+  const { nodes, edges } = useMemo(() => graphOf(scene, onFollow, moving), [scene, onFollow, moving]);
+  const [hovered, setHovered] = useState(null);
+  const hover = useMemo(() => [hovered, setHovered], [hovered]);
+  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards }),
+    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards]);
+  const init = useCallback(flow => adapter.init(flow), [adapter]);
+  return <div className="flow-viewport">
+    <Selection.Provider value={choice}>
+      <HoverLink.Provider value={hover}>
+        <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+          proOptions={{ hideAttribution: true }}
+          defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+          onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+          nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+          panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+          zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+          <PreserveStaticPorts />
+        </ReactFlow>
+      </HoverLink.Provider>
+    </Selection.Provider>
+  </div>;
+});

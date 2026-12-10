@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runDesignStates } from './design-states.mjs';
+import { runDesignStates } from '../audit/design-states.mjs';
 import { waitFor } from './cdp.mjs';
 
 const images = process.argv.includes('--images');

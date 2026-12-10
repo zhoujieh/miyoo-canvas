@@ -3,8 +3,8 @@ import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { deviceGeometry } from '../canvas/src/devices.mjs';
-import { liveSource } from '../canvas/src/live-budget.mjs';
+import { deviceGeometry } from '../canvas/src/board/devices.mjs';
+import { liveSource } from '../canvas/src/board/live-budget.mjs';
 
 const cacheLifetime = 60_000;
 const browserIdle = 30_000;

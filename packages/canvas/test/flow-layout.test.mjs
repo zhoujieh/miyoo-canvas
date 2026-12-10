@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { flowLayout } from '../src/flow-layout.mjs';
+import { flowLayout } from '../src/flow/flow-layout.mjs';
 
 const link = ([from, to]) => ({ from, to });
 const board = (id, parent) => ({ id, parent, w: 200, h: 100 });

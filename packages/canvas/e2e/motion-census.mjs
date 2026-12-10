@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runDesignStates } from './design-states.mjs';
-import { uiBoundaryViolations } from './ui-boundary.mjs';
+import { runDesignStates } from '../audit/design-states.mjs';
+import { uiBoundaryViolations } from '../audit/ui-boundary.mjs';
 import { frameSummary } from './fixtures/frame-intervals.mjs';
 
 const args = process.argv.slice(2);

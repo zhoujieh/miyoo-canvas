@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace-registry.mjs';
-import { visibleViewport } from '../src/viewport-insets.mjs';
+import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace/workspace-registry.mjs';
+import { visibleViewport } from '../src/workspace/viewport-insets.mjs';
 
 test('标签页注册、不可关闭的画布和关闭后的相邻标签', () => {
   const registry = createTabRegistry();

@@ -1,0 +1,44 @@
+import React from 'react';
+import { Glyph } from '../ui/icons';
+import { HStack, IconButton } from '../ui/controls';
+import { HistoryActions } from '../board/board-properties';
+import { ShortcutTooltip } from './shortcut-tooltip';
+import { ZoomMenu } from '../canvas/canvas-toolbar';
+import { WorkspaceSlot } from './workspace-slots';
+import { Presence } from '../ui/motion';
+import { Pill } from '../ui';
+import { ThemeToggle } from './theme-toggle';
+
+export function ConnectionStatus({ connected }) {
+  const connection = connected ? '服务已连接' : '服务连接中断';
+  return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}><span key={connection}>{connection}</span></Pill>;
+}
+
+export function StatusBar({ connected, registry, controlsRef, agents, message }) {
+  return <footer className="workspace-statusbar" aria-label="工作区状态">
+    <WorkspaceSlot name="status-left" registry={registry}>
+      <HStack align="center" gap={0.5}>
+        <ConnectionStatus connected={connected} />
+        <ThemeToggle />
+      </HStack>
+      <span role="status"><Presence show={Boolean(message)} as="span" motion="notice"><Pill className="workspace-pill">{message}</Pill></Presence></span>
+    </WorkspaceSlot>
+    <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
+    <WorkspaceSlot name="status-right" registry={registry}>
+      <div ref={controlsRef} className="workspace-status-controls" data-viewport-edge="bottom" />
+    </WorkspaceSlot>
+  </footer>;
+}
+
+export function CanvasStatusActions({ history, styleHistory, zoom, onZoom, onZoomCommand, onHelp }) {
+  return <>
+    <div className="workspace-pill workspace-history">
+      <HistoryActions history={history} subject={history === styleHistory ? '样式修改' : '属性修改'} />
+    </div>
+    <ZoomMenu percent={Math.round(zoom * 100)} onZoom={onZoom} onZoomCommand={onZoomCommand} />
+    <ShortcutTooltip label="快捷键一览" shortcut="?">
+      <IconButton className="workspace-pill" size="sm" variant="ghost" label="打开快捷键一览"
+        aria-keyshortcuts="?" icon={<Glyph name="CircleHelp" />} onClick={onHelp} />
+    </ShortcutTooltip>
+  </>;
+}

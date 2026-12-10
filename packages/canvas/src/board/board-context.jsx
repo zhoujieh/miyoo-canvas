@@ -1,0 +1,73 @@
+import React, { useEffect, useState } from 'react';
+import { Glyph, MorphGlyph } from '../ui/icons';
+import { flushSync } from 'react-dom';
+import { ContextMenu } from '../ui/controls';
+import { contextKind } from '../canvas/canvas-guides.mjs';
+import { composingEvent } from '../review/review-tools';
+import { useBridgeUpdates } from './board-bridge';
+
+export function BoardContext({ area, onFocusBoard, guides, bridges, children }) {
+  const [menu, setMenu] = useState(null);
+  useBridgeUpdates(bridges);
+  useEffect(() => {
+    const plane = area.current;
+    const context = event => {
+      if (event.defaultPrevented) return;
+      const kind = contextKind(event.target);
+      if (kind === 'native') {
+        event.stopPropagation();
+        return;
+      }
+      if (document.activeElement === document.body) plane.focus({ preventScroll: true });
+      const guideId = event.target.closest('[data-guide-id]')?.dataset.guideId;
+      const boardId = event.target.closest('[data-board]')?.dataset.board;
+      flushSync(() => setMenu({ boardId, guideId, x: event.clientX, y: event.clientY }));
+    };
+    const keyboard = event => {
+      if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
+          (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))) return;
+      const rect = event.target.getBoundingClientRect();
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom, button: 2,
+      }));
+    };
+    plane.addEventListener('contextmenu', context, true);
+    plane.addEventListener('keydown', keyboard, true);
+    return () => {
+      plane.removeEventListener('contextmenu', context, true);
+      plane.removeEventListener('keydown', keyboard, true);
+    };
+  }, [area]);
+  const add = axis => {
+    const rect = area.current.getBoundingClientRect();
+    guides.add(axis, menu?.x ?? rect.left + rect.width / 2, menu?.y ?? rect.top + rect.height / 2);
+  };
+  const guideItems = [
+    { label: '添加竖向辅助线', icon: 'SeparatorVertical', onClick: () => add('x') },
+    { label: '添加横向辅助线', icon: 'SeparatorHorizontal', onClick: () => add('y') },
+    ...(guides.state.lines.length ? [
+      { id: 'guide-visibility', label: guides.state.visible ? '隐藏辅助线' : '显示辅助线',
+        icon: <MorphGlyph kind="visibility" name={guides.state.visible ? 'EyeOff' : 'Eye'} />, onClick: guides.toggle },
+      { label: '清空辅助线', icon: 'Eraser', onClick: guides.clear },
+    ] : []),
+  ];
+  const prefix = [];
+  const frame = bridges.get(menu?.boardId);
+  const navigate = action => {
+    if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});
+    else if (action === 'reload') frame?.reload();
+  };
+  if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });
+  else if (menu?.boardId) prefix.push(
+    { label: '返回上一页', icon: 'ArrowLeft', isDisabled: !frame?.ready, onClick: () => navigate('back') },
+    { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
+    { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame, onClick: () => navigate('reload') },
+    { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
+  );
+  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems].map(item =>
+    typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
+  return <ContextMenu label="画板操作" menuWidth={180} size="sm"
+    items={items}>{children}</ContextMenu>;
+}

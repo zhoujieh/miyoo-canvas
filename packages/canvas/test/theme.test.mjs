@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createThemeStore } from '../src/theme.mjs';
+import { createThemeStore } from '../src/workspace/theme.mjs';
 
 function environment(saved, dark = false) {
   const media = new EventTarget();

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const checker = fileURLToPath(new URL('../e2e/icon-source.mjs', import.meta.url));
+const checker = fileURLToPath(new URL('../audit/icon-source.mjs', import.meta.url));
 
 test('图标检查只允许图标入口直接引用图标库', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-icon-source-'));
