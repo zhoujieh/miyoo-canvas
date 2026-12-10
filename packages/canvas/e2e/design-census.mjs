@@ -734,7 +734,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       if (nearest < 48) issue('dragRoute', viewport, { board: board.id, clearance: nearest });
       if (!content || overlaps || Math.abs(content.top - viewportBounds.top - board.y * transform.d) > 0.05 ||
           Math.abs(content.left - viewportBounds.left - board.x * transform.a) > 0.05) {
-        issue('boardDraggable', viewport, { overlaps, board, content,
+        issue('boardDraggable', viewport, { overlaps, board, content: content && { left: content.left, top: content.top },
           viewport: { left: viewportBounds.left, top: viewportBounds.top, zoom: transform.a }, reason: '松手后的位置须写盘且不重叠' });
       }
     }

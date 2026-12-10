@@ -206,6 +206,9 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   function dismissExpanded() {
     if (!remove && !draft && !active && !savedId) return false;
     if (busy.current) return true;
+    if (!remove && (!draft || draft.type === 'add') && document.activeElement?.closest('.canvas-annotation-overlay')) {
+      document.querySelector('#workspace-panel-canvas .canvas-plane')?.focus({ preventScroll: true });
+    }
     if (remove) setRemove(null);
     else if (draft) closeDraft();
     else { setActive(null); setSavedId(null); }

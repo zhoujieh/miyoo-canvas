@@ -376,8 +376,33 @@ try {
     await b.wait(plane + '[data-mode="edit"]');
     await waitGone('.canvas-pin-layer');
     console.log('实测 R 无采集行为，点画布空白收起详情，编辑态隐藏评注钉');
-    await b.focus(board + ' .board-title');
-    await b.key('Enter');
+    const titleHit = () => b.evaluate(selector => {
+      const title = document.querySelector(selector);
+      const rect = title.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
+      for (const fraction of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+        const x = rect.left + rect.width * fraction;
+        if (title.contains(document.elementFromPoint(x, y))) return [x, y];
+      }
+    }, board + ' .board-title');
+    let titlePoint = await titleHit();
+    if (!titlePoint) {
+      const transform = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
+      const before = await transform();
+      const [x, y] = background;
+      await b.focus(plane);
+      await b.keyEvent(' ');
+      await b.wait(plane + '[data-space-pan]');
+      await b.mouse('mouseMoved', x, y, 'none');
+      await b.mouse('mousePressed', x, y, 'left', 1);
+      await b.mouse('mouseMoved', x, y + 140, 'left', 1);
+      await b.mouse('mouseReleased', x, y + 140);
+      await b.keyEvent(' ', 0, 'keyUp');
+      await waitFor(async () => await transform() !== before, '空格拖动把画板标题移入视口');
+      titlePoint = await titleHit();
+    }
+    assert.ok(titlePoint, '标题露出的区域可用鼠标点击');
+    await b.clickAt(...titlePoint);
     await b.wait(board + '[data-board-selected]');
     await b.click(action('添加标注'));
     await b.wait(plane + '[data-mode="comment"]');

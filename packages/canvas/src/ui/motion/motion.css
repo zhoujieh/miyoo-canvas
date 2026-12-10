@@ -5,7 +5,7 @@
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 .desktop-panel--left { --motion-from: translateX(-8px); }
-.desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: translateX(8px); }
+.desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: none; }
 [data-motion-presence="anchor"] { --motion-from: scale(.96); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
 [data-motion-presence="notice"] { --motion-from: translateY(-8px); }
@@ -18,11 +18,7 @@
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
   pointer-events: none;
 }
-.desktop-panel[inert] {
-  /* Visibility follows opacity to preserve paint during the exit. */
-  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in),
-    visibility var(--motion-exit) allow-discrete;
-}
+:is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
   [data-motion-presence]:not([data-motion-initial="false"]), .desktop-panel:not([inert]) {
     opacity: 0;
@@ -56,6 +52,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   --motion-from: none;
   transition-duration: var(--motion-fast);
 }
+:is([role="tooltip"], [popover]:has([role="tooltip"])) { pointer-events: none; }
 :is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
   opacity: 0;
   transition: opacity var(--motion-exit), display var(--motion-exit) allow-discrete,
@@ -118,6 +115,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
     transition: opacity var(--motion-fast), visibility var(--motion-fast) allow-discrete,
       display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
   }
+  .desktop-panel, .desktop-panel[inert] { transition: opacity var(--motion-fast); }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
   :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button) { transition: none; }
   .workspace-connection > span { animation-duration: var(--motion-fast); }

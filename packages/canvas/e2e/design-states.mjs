@@ -579,7 +579,7 @@ export async function runDesignStates(output, inspect, selected = states, option
 }
 
 async function runDesignSession(output, inspect, selected, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false, motionPreference = 'reduce', motionDrag,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, measureDragPerformance = dragChecks, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false, motionPreference = 'reduce', motionDrag,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -716,7 +716,7 @@ async function runDesignSession(output, inspect, selected, {
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(camera))});
-                if (${state === 'S19'}) {
+                if (${state === 'S19' || reboundChecks}) {
                   window.EventSource = class extends EventSource {
                     constructor(url) { super(url); window.p20Events = this; }
                   };
@@ -810,7 +810,7 @@ async function runDesignSession(output, inspect, selected, {
                 });
                 continue;
               }
-              if (dragChecks) console.log('画板拖动帧耗时 ' + JSON.stringify(await measureDragFrames(b)));
+              if (measureDragPerformance) console.log('画板拖动帧耗时 ' + JSON.stringify(await measureDragFrames(b)));
               try {
                 await verifyBoardDrag(b, { file, full: dragChecks, theme, snapshot: cameraZoom < 0.25,
                   capture: captureDrag && (name => captureDrag(b, name)), motion: motionDrag && ((name, run) => motionDrag(b, name, run)),
@@ -1009,7 +1009,18 @@ async function runDesignSession(output, inspect, selected, {
                 return control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
               }), '评审抽屉筛选按钮可点击');
               for (const [filter, expected] of [['all', 36], ['resolved', 6], ['open', 30]]) {
-                await b.click(`.review-inspector button[data-value="${filter}"]`);
+                const selector = `.review-inspector button[data-value="${filter}"]`;
+                if (state === 'S9' && !drawer) {
+                  const hit = await b.evaluate(selector => {
+                    const button = document.querySelector(selector);
+                    const box = button.getBoundingClientRect();
+                    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+                    const target = document.elementFromPoint(x, y);
+                    return { x, y, ready: button.contains(target), element: target?.outerHTML.slice(0, 160) };
+                  }, selector);
+                  assert.ok(hit.ready, '筛选按钮立即可点击 ' + JSON.stringify(hit));
+                  await b.clickAt(hit.x, hit.y);
+                } else await b.click(selector);
                 await waitFor(async () => await count() === expected, '筛选结果 ' + filter);
               }
               if (state === 'S6b') {

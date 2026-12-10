@@ -286,6 +286,8 @@ try {
     await b.key('Escape');
     await waitFor(async () => !await b.query(composer), '输入退场完成');
     await mode('comment');
+    assert.ok(await b.evaluate(selector => document.activeElement?.matches(selector), plane),
+      '关闭标注草稿立即交还画布焦点');
     await b.key('Escape');
     await mode('preview');
     console.log('评论增删改回、重载、输入法保护、版面锚点和外部刷新通过（' + elapsed + ' ms，相机、选中、草稿保留）');

@@ -104,23 +104,29 @@ export function useCanvasData() {
   const current = useRef(null);
   const failed = useRef(false);
   const sequence = useRef(0);
+  const latestRefresh = useRef(null);
 
-  const refresh = useCallback(async signal => {
+  const refresh = useCallback(signal => {
     const revision = ++sequence.current;
-    try {
-      const response = await fetch('/api/canvas', { signal });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
-      if (sequence.current !== revision) return;
-      if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
-      failed.current = false;
-      setState(old => old.data === current.current && !old.error ? old : { data: current.current });
-    } catch (error) {
-      if (error.name !== 'AbortError' && sequence.current === revision) {
-        failed.current = true;
-        setState({ data: current.current, error: error.message });
+    async function load() {
+      try {
+        const response = await fetch('/api/canvas', { signal });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
+        if (sequence.current !== revision) return;
+        if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
+        failed.current = false;
+        setState(old => old.data === current.current && !old.error ? old : { data: current.current });
+      } catch (error) {
+        if (error.name !== 'AbortError' && sequence.current === revision) {
+          failed.current = true;
+          setState({ data: current.current, error: error.message });
+        }
       }
     }
+    const request = load();
+    latestRefresh.current = request;
+    return request;
   }, []);
 
   useEffect(() => {
@@ -152,7 +158,15 @@ export function useCanvasData() {
       body: JSON.stringify(body),
     });
     const result = await response.json().catch(() => ({}));
-    if (response.ok || response.status === 409) await refresh();
+    if (response.ok || response.status === 409) {
+      // An SSE refresh can supersede this request before the saved layout reaches the canvas.
+      let request = refresh();
+      await request;
+      while (latestRefresh.current !== request) {
+        request = latestRefresh.current;
+        await request;
+      }
+    }
     return { ...result, ok: response.ok, status: response.status };
   }
 

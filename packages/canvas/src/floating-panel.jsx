@@ -5,10 +5,15 @@ import { viewportObstacle, visibleViewport } from './viewport-insets.mjs';
 export const inspectorPinKey = 'miyoo-inspector-pinned';
 
 export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) {
+  const boardId = board?.id;
+  const targetX = board && board.x + (elementRect ? elementRect.x + board.device.left : 0);
+  const targetY = board && board.y + (elementRect ? elementRect.y + board.device.top : 0);
+  const targetWidth = elementRect?.w ?? board?.w;
+  const targetHeight = elementRect?.h ?? board?.h;
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
-    if (!enabled || !board) {
+    if (!enabled || !boardId) {
       delete panel.dataset.floatingSide;
       motion.play(panel);
       return;
@@ -48,10 +53,9 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
       const { origin, bounds, avoid, height } = geometry;
       // Only the inline transform changes during pan and zoom.
       const camera = new DOMMatrixReadOnly(flow?.style.transform || undefined);
-      const rect = elementRect ?? { x: 0, y: 0, w: board.w, h: board.h };
-      const left = origin.left + camera.e + (board.x + rect.x + (elementRect ? board.device.left : 0)) * camera.a;
-      const top = origin.top + camera.f + (board.y + rect.y + (elementRect ? board.device.top : 0)) * camera.d;
-      const target = { left, top, right: left + rect.w * camera.a, bottom: top + rect.h * camera.d };
+      const left = origin.left + camera.e + targetX * camera.a;
+      const top = origin.top + camera.f + targetY * camera.d;
+      const target = { left, top, right: left + targetWidth * camera.a, bottom: top + targetHeight * camera.d };
       const position = floatingPanelPosition(target, bounds, avoid, { width, height });
       panel.style.setProperty('--floating-x', position.left - origin.left + 'px');
       panel.style.setProperty('--floating-y', position.top - origin.top + 'px');
@@ -82,5 +86,5 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
       visibility.disconnect();
       layoutChanges.disconnect();
     };
-  }, [panelRef, enabled, board, elementRect, motion]);
+  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion]);
 }

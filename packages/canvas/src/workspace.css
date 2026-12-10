@@ -299,7 +299,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   max-inline-size: var(--workspace-panel-max);
   min-inline-size: 0;
 }
-.desktop-panel[inert] { visibility: hidden; pointer-events: none; }
 .desktop-panel--left { left: var(--workspace-gutter); inset-block: 0 auto; max-block-size: 100%; }
 .desktop-panel--right {
   inset-block: var(--workspace-panel-start) auto;
@@ -673,6 +672,7 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .board-move-border [data-board-move-handle="right"] { left: 100%; }
 .board-move-notice {
   position: absolute; inset: auto var(--spacing-4) var(--spacing-4) auto; z-index: 3;
+  pointer-events: none;
   font: var(--typography-caption); color: var(--colors-text);
   background: var(--colors-surface); padding: var(--spacing-2) var(--spacing-3);
 }
