@@ -3,7 +3,7 @@ import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from
 
 const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 
-export function useGuides({ scope, scene, camera, area, overlaysVisible }) {
+export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment }) {
   const [state, setState] = useState(() => readGuides(getStorage(), scope, scene));
   const [selected, setSelected] = useState(null);
   const layer = useRef(null);
@@ -17,16 +17,27 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible }) {
   };
   const paint = () => {
     const ratio = window.devicePixelRatio || 1;
-    layer.current?.querySelectorAll('[data-guide-id]').forEach(node => {
-      const line = latest.current.lines.find(item => item.id === node.dataset.guideId);
+    layer.current?.querySelectorAll('[data-guide-id],[data-board-alignment]').forEach(node => {
+      const line = node.hasAttribute('data-board-alignment')
+        ? alignment?.find(item => item.axis === node.dataset.guideAxis)
+        : latest.current.lines.find(item => item.id === node.dataset.guideId);
       if (!line) return;
       const rect = area.current.getBoundingClientRect();
       const position = guideScreenPosition(line, camera.current, 0, ratio, line.axis === 'x' ? rect.left : rect.top);
       node.style.setProperty('--guide-position', position + 'px');
       node.style.setProperty('--guide-scale', String(1 / ratio));
+      if (line.from !== undefined) {
+        const vertical = line.axis === 'x';
+        const span = guide => guideScreenPosition({ axis: vertical ? 'y' : 'x', value: guide },
+          camera.current, 0, ratio, vertical ? rect.top : rect.left);
+        const start = Math.max(8, span(line.from) - 8);
+        const end = Math.min((vertical ? rect.height : rect.width) - 8, span(line.to) + 8);
+        node.style.setProperty('--board-guide-start', start + 'px');
+        node.style.setProperty('--board-guide-length', Math.max(0, end - start) + 'px');
+      }
     });
   };
-  useLayoutEffect(paint, [state, selected, overlaysVisible]);
+  useLayoutEffect(paint, [state, selected, overlaysVisible, alignment]);
   const paintRef = useRef(paint); paintRef.current = paint;
   useEffect(() => {
     let media, lastRatio = window.devicePixelRatio || 1;
@@ -83,7 +94,8 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible }) {
   const guideLayer = <section ref={layer} className="canvas-guides" aria-label="画布辅助线">{overlaysVisible && state.visible && state.lines.map(line =>
     <div key={line.id} data-guide-id={line.id} data-guide-axis={line.axis} data-selected={selected === line.id} className="canvas-guide"
       onPointerDown={event => start(event, line)}><i /></div>
-  )}</section>;
+  )}{alignment?.map(line => <div key={line.id} data-board-alignment="" data-guide-axis={line.axis}
+    className="canvas-guide" aria-hidden="true"><i /></div>)}</section>;
   return { state, selected, setSelected, add, remove, clear: () => { update(old => ({ ...old, lines: [] })); setSelected(null); },
     toggle: () => update(old => ({ ...old, visible: !old.visible })), paint, move, end, guideLayer };
 }

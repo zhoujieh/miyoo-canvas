@@ -18,7 +18,7 @@ const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -38,7 +38,7 @@ const fixtureRoot = new URL('../../../examples/dense-v0/canvas/', import.meta.ur
 const fixture = await Promise.all(['canvas.json', 'layout.json'].map(async file =>
   JSON.parse(await readFile(new URL(file, fixtureRoot), 'utf8'))));
 
-function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout]) {
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], variant) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
   const panels = '.desktop-panel-surface, .workspace-drawer, [data-design-panel]';
@@ -477,7 +477,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   }
   const flow = { backward: 0, crossings: 0, contentSamples: 0, titleIntersections: 0,
     labelIntersections: 0, aboveBoards: 0, degraded: 0, hiddenLabels: 0, sampledPaths: 0 };
-  if (['S1', 'S2', 'S3', 'S11'].includes(state)) {
+  if (['S1', 'S2', 'S3', 'S11'].includes(state) || state === 'S15' && variant === 'dropped') {
     const viewport = document.querySelector('.react-flow__viewport');
     const transform = new DOMMatrix(css(viewport).transform);
     const viewportBounds = bounds(viewport);
@@ -500,6 +500,15 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       issue('flowLayout', viewport, { rendered: paths.length, expected: canvas.links.length });
     }
     const boardById = new Map(boards.map(board => [board.id, board]));
+    if (state === 'S15') {
+      const board = boardById.get('board-1');
+      const content = rendered.get(board.id)?.content;
+      const overlaps = boards.some(other => other !== board && intersects(board, other));
+      if (!content || overlaps || Math.abs(content.top - viewportBounds.top - board.y * transform.d) > 0.05 ||
+          Math.abs(content.left - viewportBounds.left - board.x * transform.a) > 0.05) {
+        issue('boardDraggable', viewport, { overlaps, board, reason: '松手后的位置须写盘且不重叠' });
+      }
+    }
     const ports = new Map();
     const fixtureLinks = new Map(canvas.links.map(link => [link.id, link]));
     const curves = paths.map(path => {
@@ -709,7 +718,7 @@ const report = [];
 const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
-async function inspectState(browser, { state, width, height, drawer, variant }) {
+async function inspectState(browser, { state, width, height, drawer, variant, layout, boardDraggable }) {
   const markerProbe = counterexample === "--self-test-marker" && state === "S2";
   const paletteProbe = counterexample === "--self-test-palette" && state === "S2";
   if (markerProbe || paletteProbe) {
@@ -722,7 +731,8 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
       document.head.append(style);
     }, markerProbe);
   }
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, fixture);
+  const data = layout ? [fixture[0], layout] : fixture;
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, variant);
   if (markerProbe || paletteProbe) {
     await browser.evaluate(() => document.getElementById("p9-census-counterexample").remove());
   }
@@ -760,7 +770,7 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
   const expectedTitle = { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注' }[state];
   if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
-  report.push({ theme, state, width, height, drawer, variant, ...result });
+  report.push({ theme, state, width, height, drawer, variant, boardDraggable, ...result });
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }
 await runDesignStates(directory, inspectState, subset.length ? subset : states, { drawers: true, theme, verifyLinks: strict });

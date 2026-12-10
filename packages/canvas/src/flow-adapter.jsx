@@ -5,7 +5,7 @@ import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { boardStatusLabels } from './board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
-import { allocateEdgeEndpoints, routeEdge } from './edge-routing.mjs';
+import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
@@ -63,14 +63,14 @@ function PreserveStaticPorts() {
 
 const Selection = createContext(null);
 const BoardNode = memo(function BoardNode({ id, data: board }) {
-  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents } = useContext(Selection);
+  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards } = useContext(Selection);
   const work = boardWork(board, agents);
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
   return <section data-board={id} className="canvas-board" aria-label={board.title} data-agent-working={work ? '' : undefined}
     style={work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }}>
-    <div className="board-heading">
+    <div className="board-heading" data-board-move-handle="" title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
       <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}>
         <span className="board-title-label">{board.title}</span>
         {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
@@ -97,6 +97,9 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
       {!pressed && !onAnnotate && <button className="board-hit-target" type="button"
         aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
     </div>
+    {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
+      {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}
+    </div>}
   </section>;
 });
 
@@ -117,7 +120,8 @@ const noEdges = [];
 
 const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0, height: 0 });
 
-function graphOf(scene, onFollow) {
+const noLabel = () => undefined;
+function graphOf(scene, onFollow, moving) {
   const ports = new Map(scene.boards.map(board => [board.id, [
     port("in", "target", Position.Left, 0, board.h / 2),
     port("out", "source", Position.Right, board.w, board.h / 2),
@@ -135,7 +139,8 @@ function graphOf(scene, onFollow) {
   const edges = endpoints.map(endpoint => {
     const { edge, source, target, start, end, back } = endpoint;
     const sharedEntry = entries.get(entryKey(endpoint)) > 1;
-    const route = routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
+    const route = moving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
+      : routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
     const sourceY = start.y - source.y, targetY = end.y - target.y;
     const sourceHandle = sourceY === source.h / 2 ? (back ? "back-out" : "out") : edge.id;
     const targetHandle = targetY === target.h / 2 ? (back ? "back-in" : "in") : edge.id;
@@ -149,13 +154,14 @@ function graphOf(scene, onFollow) {
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
       data: { ...edge, targetTitle: target.title, onFollow, route } };
   });
-  const labelAt = flowLabelPositions(edges, scene.boards);
+  const labelAt = moving ? noLabel : flowLabelPositions(edges, scene.boards);
   for (const edge of edges) edge.data.labelAt = labelAt;
   const nodes = [
     ...scene.boards.map(board => ({
       id: board.id, type: 'board', width: board.w, height: board.h,
       measured: { width: board.w, height: board.h }, position: { x: board.x, y: board.y },
       handles: ports.get(board.id), data: board, ariaLabel: board.title,
+      ...(moving === board.id && { zIndex: 1 }),
     })),
     ...scene.captions.map(caption => ({
       id: caption.id, type: 'caption', width: 1, height: 1,
@@ -169,12 +175,12 @@ function graphOf(scene, onFollow) {
   return { nodes, edges: [...edges, ...adornments] };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents }) {
-  const { nodes, edges } = useMemo(() => graphOf(scene, onFollow), [scene, onFollow]);
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, moving, canMoveBoards }) {
+  const { nodes, edges } = useMemo(() => graphOf(scene, onFollow, moving), [scene, onFollow, moving]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
-  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents }),
-    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents]);
+  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards }),
+    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>

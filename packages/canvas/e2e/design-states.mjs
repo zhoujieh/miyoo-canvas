@@ -7,8 +7,9 @@ import path from 'node:path';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
+import { measureDragFrames, verifyBoardDrag } from './fixtures/board-drag.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S15'];
 const dimensions = [[1440, 900], [1024, 720]];
 export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7'];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
@@ -364,13 +365,14 @@ function cameraFor(state, width, scale) {
     S6: [290, 80, 0.8, 'flow-1'], S6b: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'],
     S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
     S10: [295, 85, 0.8, 'flow-1'], S11: [295, 32, 0.8, 'flow-1'],
+    S15: [285, 84, width === 1440 ? 0.625 : 0.5, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom: scale ?? zoom } } };
 }
 
 export async function runDesignStates(output, inspect, selected = states, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, dragChecks = false, captureDrag,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -463,7 +465,22 @@ export async function runDesignStates(output, inspect, selected = states, {
             const zoomText = Math.round(Object.values(cameraFor(state, width, cameraZoom).views)[0].zoom * 100) + '%';
             await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
             if (state !== 'S7') await b.wait(first);
-            if (state === 'S10') {
+            if (state === 'S15') {
+              const file = path.join(project, 'canvas', 'layout.json');
+              const originalLayout = await readFile(file);
+              const context = { state, width, height, output, drawer, theme };
+              if (dragChecks) console.log('画板拖动帧耗时 ' + JSON.stringify(await measureDragFrames(b)));
+              try {
+                await verifyBoardDrag(b, { file, full: dragChecks,
+                  capture: captureDrag && (name => captureDrag(b, name)),
+                  during: layout => inspect(b, { ...context, layout, variant: 'dragging' }),
+                  after: layout => inspect(b, { ...context, layout, variant: 'dropped', boardDraggable: true }),
+                });
+              } finally {
+                if (dragChecks) await writeFile(file, originalLayout);
+              }
+              continue;
+            } else if (state === 'S10') {
               await b.focus(plane);
               await b.key('v');
               await b.wait('#canvas-inspector[data-floating-side]:not([inert])');

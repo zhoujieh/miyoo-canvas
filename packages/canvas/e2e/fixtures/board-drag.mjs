@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { waitFor } from '../cdp.mjs';
+
+const plane = '.canvas-plane';
+const id = 'board-1';
+const heading = '[data-board="board-1"] .board-title';
+const route = '[data-link-from="board-1"] > path.flow-link';
+const moving = plane + '[data-board-moving]';
+const original = { x: 24, y: 72 };
+const secondRow = { x: 24, y: 636 };
+const same = (a, b) => a?.x === b.x && a?.y === b.y;
+const positionIn = layout => {
+  const { x, y } = layout.nodes[id];
+  return { x, y };
+};
+
+export async function verifyBoardDrag(b, { file, during, after, full = false, capture }) {
+  const layout = async () => JSON.parse(await readFile(file, 'utf8'));
+  const position = () => b.evaluate(id => {
+    const element = document.querySelector('.react-flow__node[data-id="' + id + '"]');
+    if (!element) return null;
+    const { e, f } = new DOMMatrix(element.style.transform);
+    return { x: e, y: f };
+  }, id);
+  const painted = point => waitFor(async () => same(await position(), point), '画板显示在 ' + JSON.stringify(point));
+  const saved = async expected => {
+    await waitFor(async () => same(positionIn(await layout()), expected), '布局落盘 ' + JSON.stringify(expected));
+    await painted(expected);
+    await waitFor(async () => !await b.query(moving), '退出移动预览');
+    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  const zoom = () => b.evaluate(plane => Number(document.querySelector(plane).style.getPropertyValue('--miyoo-camera-zoom')), plane);
+  async function start(handle = heading) {
+    const [x, y] = await b.point(handle);
+    assert.equal(await b.evaluate((x, y) => Boolean(document.elementFromPoint(x, y)?.closest('[data-board-move-handle]')), x, y), true);
+    await b.mouse('mouseMoved', x, y, 'none');
+    await b.mouse('mousePressed', x, y, 'left', 1);
+    return [x, y];
+  }
+  const withDelta = async ([x, y], from, to) => {
+    const scale = await zoom();
+    return [x + (to.x - from.x) * scale, y + (to.y - from.y) * scale];
+  };
+  async function move(from, to, handle = heading, modifiers = 0, midway) {
+    const initial = await start(handle);
+    async function dragTo(target) {
+      const [x, y] = await withDelta(initial, from, target);
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1, modifiers });
+      await b.wait(moving);
+      return [x, y];
+    }
+    if (midway) await midway(dragTo);
+    const [x, y] = await dragTo(to);
+    return async () => b.call('Input.dispatchMouseEvent', {
+      type: 'mouseReleased', x, y, button: 'left', clickCount: 1, modifiers,
+    });
+  }
+  const undo = async expected => { await b.key('z', 4); await saved(expected); };
+  const redo = async expected => { await b.key('z', 12); await saved(expected); };
+  await painted(original);
+  const pathBefore = await b.evaluate(route => document.querySelector(route)?.getAttribute('d'), route);
+  assert.ok(pathBefore, '首条连线存在');
+  const release = await move(original, secondRow, heading, 0, capture && (async dragTo => {
+    const intermediate = { x: 108, y: 352 };
+    await dragTo(intermediate);
+    await painted(intermediate);
+    await capture('S15-dragging');
+  }));
+  await painted(secondRow);
+  await b.wait('[data-board-alignment]');
+  await waitFor(() => b.evaluate((route, before) => {
+    const path = document.querySelector(route);
+    return path?.parentElement.dataset.linkRoute === 'preview' && path.getAttribute('d') !== before &&
+      !document.querySelector('.flow-link-label-frame');
+  }, route, pathBefore), '拖动时路径跟随，标签暂停');
+  assert.deepEqual(positionIn(await layout()), original, '松手前不写盘');
+  await during?.(await layout());
+  await capture?.('S15-alignment');
+  await release();
+  await saved(secondRow);
+  await waitFor(() => b.evaluate(route => {
+    const path = document.querySelector(route);
+    return path?.parentElement.dataset.linkRoute !== 'preview' && Boolean(path?.parentElement.querySelector('.flow-link-label-frame'));
+  }, route), '松手后精确路径和标签恢复');
+  await after?.(await layout());
+  await capture?.('S15-dropped');
+  if (full) {
+    await b.call('Page.reload');
+    await b.wait(heading);
+    await painted(secondRow);
+  }
+  await undo(original);
+  if (!full) return;
+  await redo(secondRow);
+  await undo(original);
+
+  // 三种工具分别使用同一个真实标题带手势，验证没有误选或打开标注。
+  for (const [key, mode] of [['v', 'edit'], ['c', 'comment']]) {
+    await b.key(key);
+    await b.wait(plane + '[data-mode="' + mode + '"]');
+    const up = await move(original, secondRow);
+    await painted(secondRow);
+    await up();
+    await saved(secondRow);
+    assert.equal(await b.query('.canvas-annotation-overlay textarea'), false);
+    await undo(original);
+    await redo(secondRow);
+    await undo(original);
+  }
+  await b.key('z');
+
+  const overlapping = { x: 536, y: 72 }, settled = { x: 212, y: 72 };
+  const media = value => b.call('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value },
+  ] });
+  await b.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (keyframes, options) {
+      const animation = animate.call(this, keyframes, options);
+      if (this.matches('.react-flow__node') && Array.isArray(keyframes) && keyframes[0]?.translate) {
+        window.miyooRebounds ??= [];
+        window.miyooRebounds.push(animation.effect.getTiming().duration);
+      }
+      return animation;
+    };
+  });
+  await media('no-preference');
+  const overlap = await move(original, overlapping);
+  await painted(overlapping);
+  await capture?.('S15-overlap-before');
+  await overlap();
+  await saved(settled);
+  const rebounds = () => b.evaluate(() => window.miyooRebounds ?? []);
+  assert.deepEqual(await rebounds(), [150], '重叠松手播放 150ms 位移动画');
+  await capture?.('S15-overlap-after');
+  await undo(original);
+  await media('reduce');
+  const reduced = await move(original, overlapping);
+  await reduced();
+  await saved(settled);
+  assert.deepEqual(await rebounds(), [150], '减少动态效果时不播放回弹动画');
+  await undo(original);
+
+  // 选中边框、Alt 与多步历史。
+  const unsnapped = { x: 51, y: 647 };
+  const border = '[data-board="board-1"] [data-board-move-handle="bottom"]';
+  await b.wait(border);
+  const alt = await move(original, unsnapped, border, 1);
+  await painted(unsnapped);
+  assert.equal(await b.query('[data-board-alignment]'), false);
+  await alt();
+  await saved(unsnapped);
+  const up = await move(unsnapped, secondRow);
+  await up();
+  await saved(secondRow);
+  await undo(unsnapped);
+  await undo(original);
+  await redo(unsnapped);
+  await redo(secondRow);
+  await undo(unsnapped);
+  await undo(original);
+
+  // 模拟真实触摸设备事件，不通过 JS 合成 PointerEvent。
+  await b.call('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  const [x, y] = await b.point(heading);
+  const [tx, ty] = await withDelta([x, y], original, secondRow);
+  await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  await delay(150);
+  assert.equal(await b.query(moving), false, '短按尚未激活');
+  await b.wait(moving);
+  await b.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx, y: ty }] });
+  await painted(secondRow);
+  await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await saved(secondRow);
+  await b.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await undo(original);
+
+  // 属性修改与移动交错，快捷键按实际操作顺序分发。
+  await b.key('v');
+  const input = '.inspector-fields input[aria-label="标题"]';
+  await b.wait(input);
+  const previousTitle = await b.evaluate(input => document.querySelector(input).value, input);
+  const nextTitle = '移动历史验证';
+  await b.fill(input, nextTitle);
+  await b.key('Enter');
+  const title = value => waitFor(async () => (await b.text(heading + ' .board-title-label')) === value, value);
+  await title(nextTitle);
+  const latest = await move(original, secondRow);
+  await latest();
+  await saved(secondRow);
+  await undo(original);
+  assert.equal(await b.text(heading + ' .board-title-label'), nextTitle);
+  await b.key('z', 4);
+  await title(previousTitle);
+  await b.key('z', 12);
+  await title(nextTitle);
+  await redo(secondRow);
+  await undo(original);
+  await b.key('z', 4);
+  await title(previousTitle);
+  await b.key('z');
+
+  // 让真实 PATCH 在外部写入后发出，固定复现 If-Match 冲突与界面回滚。
+  await b.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = async (target, options) => {
+      if (target !== '/api/layout' || options?.method !== 'PATCH') return fetch(target, options);
+      await new Promise(resolve => { window.miyooResumeLayoutWrite = resolve; });
+      window.fetch = fetch;
+      const response = await fetch(target, options);
+      window.miyooLayoutWriteStatus = response.status;
+      return response;
+    };
+  });
+  const conflict = await move(original, secondRow);
+  await conflict();
+  await waitFor(() => b.evaluate(() => Boolean(window.miyooResumeLayoutWrite)), '布局 PATCH 已发起');
+  const external = { x: 24, y: 84 };
+  const changed = await layout();
+  Object.assign(changed.nodes[id], external);
+  await writeFile(file + '.p16', JSON.stringify(changed));
+  await rename(file + '.p16', file);
+  await b.evaluate(() => window.miyooResumeLayoutWrite());
+  await saved(external);
+  await b.wait('.board-move-notice[role="alert"]');
+  assert.equal(await b.evaluate(() => window.miyooLayoutWriteStatus), 409);
+  assert.match(await b.text('.board-move-notice'), /未保存.*文件已变化/);
+}
+
+export async function measureDragFrames(b) {
+  const [x, y] = await b.point(heading);
+  assert.equal(await b.evaluate((x, y) => document.elementFromPoint(x, y)?.closest('[data-board-move-handle]')?.className ??
+    document.elementFromPoint(x, y)?.outerHTML.slice(0, 220), x, y), 'board-heading', '帧测量从可命中的标题带开始');
+  await b.mouse('mouseMoved', x, y, 'none');
+  await b.mouse('mousePressed', x, y, 'left', 1);
+  await b.mouse('mouseMoved', x + 16, y + 16, 'left', 1);
+  await b.wait(moving);
+  await b.evaluate(() => {
+    window.miyooDragFrames = new Promise(resolve => {
+      requestAnimationFrame(start => {
+        let previous = start;
+        const frames = [];
+        function sample(now) {
+          frames.push(now - previous);
+          previous = now;
+          if (now - start < 3000) requestAnimationFrame(sample);
+          else resolve(frames);
+        }
+        requestAnimationFrame(sample);
+      });
+    });
+  });
+  const start = performance.now();
+  while (performance.now() - start < 3050) {
+    const elapsed = performance.now() - start;
+    await b.mouse('mouseMoved', x + Math.sin(elapsed / 250) * 130, y + 80 + Math.cos(elapsed / 177) * 70, 'left', 1);
+  }
+  const frames = (await b.evaluate(() => window.miyooDragFrames)).sort((a, b) => a - b);
+  await b.key('Escape');
+  await b.mouse('mouseReleased', x, y);
+  const p95Ms = frames[Math.ceil(0.95 * frames.length) - 1];
+  assert.ok(p95Ms <= 33, '拖动帧间隔 P95 ≤ 33ms，实测 ' + p95Ms);
+  return { frames: frames.length, p95Ms };
+}

@@ -815,3 +815,42 @@ dialog.workspace-drawer:has(.ui-inspector-empty) { background-color: var(--glass
   color: var(--colors-text);
 }
 .canvas-annotation-overlay :is(textarea, input)::placeholder { color: var(--colors-text-tertiary); }
+
+/* 画板移动 */
+.canvas-plane[data-board-move-enabled] [data-board-move-handle],
+.canvas-plane[data-board-move-enabled] .board-heading .board-title {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.canvas-plane[data-board-moving],
+.canvas-plane[data-board-moving] :is([data-board-move-handle], .board-heading .board-title) { cursor: grabbing; }
+.canvas-plane[data-board-press] .board-surface iframe { pointer-events: none; }
+.board-move-border {
+  --board-grip: calc(5px / var(--miyoo-camera-zoom, 1));
+  position: absolute; inset: 0; pointer-events: none;
+}
+.board-move-border i { position: absolute; pointer-events: auto; }
+.board-move-border :is([data-board-move-handle="top"], [data-board-move-handle="bottom"]) {
+  inset-inline: 0; height: var(--board-grip);
+}
+.board-move-border :is([data-board-move-handle="left"], [data-board-move-handle="right"]) {
+  inset-block: 0; width: var(--board-grip);
+}
+.board-move-border [data-board-move-handle="top"] { bottom: 100%; }
+.board-move-border [data-board-move-handle="bottom"] { top: 100%; }
+.board-move-border [data-board-move-handle="left"] { right: 100%; }
+.board-move-border [data-board-move-handle="right"] { left: 100%; }
+.canvas-guide[data-board-alignment] { pointer-events: none; }
+.canvas-guide[data-board-alignment][data-guide-axis="x"] {
+  top: var(--board-guide-start); bottom: auto; height: var(--board-guide-length);
+}
+.canvas-guide[data-board-alignment][data-guide-axis="y"] {
+  left: var(--board-guide-start); right: auto; width: var(--board-guide-length);
+}
+.canvas-guide[data-board-alignment] i { background: var(--canvas-highlight); }
+.board-move-notice {
+  position: absolute; inset: auto var(--spacing-4) var(--spacing-4) auto; z-index: 3;
+  font: var(--typography-caption); color: var(--colors-text);
+  background: var(--colors-surface); padding: var(--spacing-2) var(--spacing-3);
+}

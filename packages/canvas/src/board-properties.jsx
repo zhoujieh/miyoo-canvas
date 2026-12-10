@@ -1,7 +1,7 @@
 import React, { useId, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
 import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
-import { writeMessage } from './canvas-data';
+import { historyOrder, writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { devicePresets } from './devices.mjs';
 import { PreviewDialog } from './preview-dialog';
@@ -49,12 +49,13 @@ export function usePropertyHistory(data, patchDocument) {
   async function save(target, changes, base) {
     if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
     const before = Object.fromEntries(Object.keys(changes).map(key => [key, base.item[key] ?? null]));
+    const order = historyOrder();
     const result = await write(target, changes, base.etag);
     if (result.ok) {
       const saved = targetOf(result.data, target);
       const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved[key] ?? null]));
       if (!same(before, after)) {
-        setHistory(old => ({ past: [...old.past, { target, before, after }], future: [] }));
+        setHistory(old => ({ past: [...old.past, { target, before, after, order }], future: [] }));
       }
     }
     return result;
@@ -80,14 +81,15 @@ export function usePropertyHistory(data, patchDocument) {
       if (!result.ok) setNotice(writeMessage(result));
       else setHistory({
         past: redo ? [...past, entry] : past.slice(0, -1),
-        future: redo ? future.slice(0, -1) : [...future, entry],
+        future: redo ? future.slice(0, -1) : [...future, { ...entry, undone: historyOrder() }],
       });
     });
     return true;
   }
 
   return {
-    save, restore, report: result => setNotice(writeMessage(result)), canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice };
+    save, restore, report: result => setNotice(writeMessage(result)), canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
+    undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone };
 }
 
 function deviceValue(text) {
