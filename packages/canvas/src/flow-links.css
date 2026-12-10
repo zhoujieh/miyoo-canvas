@@ -36,3 +36,5 @@
   vector-effect: non-scaling-stroke;
   pointer-events: stroke;
 }
+
+.flow-viewport .react-flow__nodes { position: relative; z-index: 1; }

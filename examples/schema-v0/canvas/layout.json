@@ -7,7 +7,7 @@
     },
     "checkout-states": {
       "x": 0,
-      "y": 960,
+      "y": 1950,
       "collapsed": true
     },
     "cart-page": {
@@ -15,22 +15,42 @@
       "y": 70
     },
     "confirm-page": {
-      "x": 468,
+      "x": 570,
       "y": 70
     },
     "cart-ready": {
       "x": 0,
       "y": 0
     },
+    "cart-empty": {
+      "x": 550,
+      "y": 1024
+    },
     "review-order": {
       "x": 0,
       "y": 0
     },
     "choose-payment": {
-      "x": 448,
+      "x": 550,
       "y": 0,
       "w": 390,
       "h": 844
+    },
+    "order-placed": {
+      "x": 1100,
+      "y": 0
+    },
+    "payment-timeout": {
+      "x": -20,
+      "y": 72
+    },
+    "stock-change": {
+      "x": -20,
+      "y": 876
+    },
+    "payment-legacy": {
+      "x": -20,
+      "y": 1884
     }
   },
   "view": {

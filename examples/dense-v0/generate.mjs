@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
+import { flowLayout } from '../../packages/canvas/src/flow-layout.mjs';
 
 const schema = 'miyoo/0';
 const device = { w: 320, h: 400 };
@@ -16,16 +17,44 @@ const scenes = titles.map((title, index) => ({
   ...(subtitles[index] && { data: { note: subtitles[index] } }),
   status: 'ready', source: { kind: 'image', src: `assets/${boardId(index)}.svg` },
 }));
-const labels = ['去结算', '选择配送时段', '校验库存后传递订单号与应付金额', '确认支付', '等待支付结果', '查看订单详情', '确认取消并返回订单列表', '继续查看配送进度', '支付超时重试', '重新获取库存'];
-const pairs = [[0, 1], [1, 2], [2, 3], [3, 4], [5, 6], [6, 7], [7, 8], [8, 9], [4, 10], [10, 11], [0, 5], [1, 6], [2, 7], [3, 8], [4, 9], [5, 1], [6, 2], [7, 3], [8, 4], [9, 12], [12, 13]];
-const links = pairs.map(([from, to], index) => ({ id: `link-${index + 1}`, kind: 'navigate', from: boardId(from), to: boardId(to), ...(labels[index] && { label: labels[index] }) }));
-const nodes = { 'flow-1': { x: 0, y: 0 }, 'state-1': { x: 0, y: 1170 }, 'free-1': { x: 1020, y: 1170 } };
-groups.filter(({ id }) => !['flow-1', 'state-1', 'free-1'].includes(id)).forEach(({ id }, index) => {
-  nodes[id] = { x: 4900 + index % 3 * 500, y: Math.floor(index / 3) * 180 };
-});
-scenes.forEach(({ id }, index) => {
-  nodes[id] = { x: (index < 10 ? index % 5 : index % 2) * 510 + 24, y: index >= 5 && index < 10 ? 611 : 72 };
-});
+const transitions = [
+  [1, 2, '去结算'],
+  [2, 3, '选择配送时段'],
+  [3, 4, '校验库存后传递订单号与应付金额'],
+  [4, 5, '确认支付'],
+  [5, 6, '等待支付结果'],
+  [2, 7, '查看已有订单'],
+  [7, 8, '取消未支付订单'],
+  [7, 9, '查看订单详情'],
+  [5, 10, '查看配送进度'],
+  [8, 5, '取消失败，继续提交'],
+  [9, 5, '核对详情后提交'],
+  [10, 6, '返回支付结果'],
+  [2, 3, undefined, 'data', 0.21],
+  [3, 4, undefined, 'data', 0.21],
+  [4, 5, undefined, 'event', 0.21],
+  [2, 1, '修改购物车'],
+  [8, 7, '返回订单列表'],
+  [11, 12, '重新获取库存'],
+  [12, 11, '重新支付'],
+  [13, 14, '确认开票地址'],
+  [14, 13, '修改地址'],
+];
+const links = transitions.map(([from, to, label, kind = 'navigate', y], index) => ({
+  id: `link-${index + 1}`, kind, from: boardId(from - 1), to: boardId(to - 1),
+  ...(label && { label }), ...(y !== undefined && { anchor: { point: { x: 1, y } } }),
+}));
+const groupInset = { x: 24, y: 72 };
+const positions = flowLayout(scenes.map(scene => ({ ...scene, ...device })), links,
+  { ...groupInset, columnGap: 190, rowGap: 120, groupGap: 120 });
+const nodes = {};
+for (const group of groups) {
+  const members = scenes.filter(scene => scene.parent === group.id);
+  if (members.length === 0) continue;
+  const y = Math.min(...members.map(({ id }) => positions[id].y)) - groupInset.y;
+  nodes[group.id] = { x: 0, y };
+  for (const { id } of members) nodes[id] = { x: positions[id].x, y: positions[id].y - y };
+}
 
 const attachment = {
   kind: 'image', name: '对照截图.png', mime: 'image/png', width: 1, height: 1,

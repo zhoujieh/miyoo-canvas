@@ -18,7 +18,7 @@ const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -34,7 +34,11 @@ function unexpectedTokens(css) {
 const cssTokens = await readFile(new URL("../src/tokens.css", import.meta.url), "utf8");
 const tokenViolations = unexpectedTokens(cssTokens);
 
-function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
+const fixtureRoot = new URL('../../../examples/dense-v0/canvas/', import.meta.url);
+const fixture = await Promise.all(['canvas.json', 'layout.json'].map(async file =>
+  JSON.parse(await readFile(new URL(file, fixtureRoot), 'utf8'))));
+
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout]) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
   const panels = '.desktop-panel-surface, .workspace-drawer, [data-design-panel]';
@@ -443,10 +447,11 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
   plane.append(highlight);
   const highlightColor = getComputedStyle(highlight).color;
   highlight.remove();
-  for (const path of document.querySelectorAll('path.flow-link[data-link-from], [data-link-from] > path.flow-link:first-child')) {
+  const paths = [...document.querySelectorAll('path.flow-link[data-link-from], [data-link-from] > path.flow-link:first-child')];
+  for (const path of paths) {
     const d = path.getAttribute('d');
     const { stroke } = css(path);
-    if (!/^M [^A-Z]+ C [^A-Z]+$/.test(d) || stroke !== highlightColor) issue('linkStyle', path, { d, stroke, highlightColor });
+    if (!/^M [^A-Z]+(?: C [^A-Z]+)+$/.test(d) || stroke !== highlightColor) issue('linkStyle', path, { d, stroke, highlightColor });
   }
   const labels = nodes.filter(node => node.matches('.flow-link-label'));
   const zoom = Number(css(plane).getPropertyValue('--miyoo-camera-zoom'));
@@ -470,6 +475,130 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
       }
     }
   }
+  const flow = { backward: 0, crossings: 0, contentSamples: 0, titleIntersections: 0,
+    labelIntersections: 0, aboveBoards: 0, degraded: 0, hiddenLabels: 0, sampledPaths: 0 };
+  if (['S1', 'S2', 'S3', 'S11'].includes(state)) {
+    const viewport = document.querySelector('.react-flow__viewport');
+    const transform = new DOMMatrix(css(viewport).transform);
+    const viewportBounds = bounds(viewport);
+    const rendered = new Map([...document.querySelectorAll('[data-board]')].map(board => {
+      const content = bounds(board.querySelector('[data-board-surface]'));
+      const heading = bounds(board.querySelector('.board-heading'));
+      return [board.dataset.board, { board, content, heading }];
+    }));
+    const boards = canvas.scenes.map(({ id, parent }) => {
+      const local = layout.nodes[id];
+      const group = layout.nodes[parent];
+      const { w, h } = canvas.defaults.device;
+      const x = group.x + local.x, y = group.y + local.y;
+      return { id, parent, x, y, w, h, left: x, right: x + w, top: y - 44, bottom: y + h };
+    });
+    const inside = (point, box) => point.x > box.left && point.x < box.right &&
+      point.y > box.top && point.y < box.bottom;
+    if (paths.length === 0) issue('linkOcclusion', viewport, '没有渲染的路径');
+    if (state === 'S1' && innerHeight === 1400 && paths.length !== canvas.links.length) {
+      issue('flowLayout', viewport, { rendered: paths.length, expected: canvas.links.length });
+    }
+    const curves = paths.map(path => {
+      const group = path.closest('[data-link-from]');
+      const length = path.getTotalLength();
+      const matrix = path.getScreenCTM();
+      const points = Array.from({ length: Math.ceil(length / 4) + 1 }, (_, index) =>
+        path.getPointAtLength(Math.min(length, index * 4)));
+      let hits = 0;
+      const titleHits = new Set();
+      for (const world of points) {
+        // 世界坐标包含裁剪掉的画板。用实际标题再检查标题缩放所占的区域。
+        const screen = world.matrixTransform(matrix);
+        if (boards.some(board => inside(world, { ...board, top: board.y }))) hits++;
+        for (const board of boards) {
+          if (inside(world, { ...board, bottom: board.y }) ||
+              (rendered.has(board.id) && inside(screen, rendered.get(board.id).heading))) titleHits.add(board.id);
+        }
+      }
+      const zIndex = Number(css(path.closest('svg')).zIndex) || 0;
+      const nodeLayer = document.querySelector('.react-flow__nodes');
+      const above = zIndex > (Number(css(nodeLayer).zIndex) || 0) ||
+        (zIndex === (Number(css(nodeLayer).zIndex) || 0) &&
+          Boolean(nodeLayer.compareDocumentPosition(path.closest('.react-flow__edges')) & Node.DOCUMENT_POSITION_FOLLOWING));
+      flow.sampledPaths++;
+      flow.degraded += Number(group.dataset.linkRoute === 'fallback');
+      const labelFrame = group.querySelector('.flow-link-label-frame');
+      flow.hiddenLabels += Number(group.hasAttribute('data-link-label-hidden') ||
+        (labelFrame && Number(css(labelFrame).opacity) === 0));
+      flow.contentSamples += hits;
+      flow.titleIntersections += titleHits.size;
+      flow.aboveBoards += Number(above);
+      if (hits || titleHits.size || above) issue('linkOcclusion', path,
+        { from: group.dataset.linkFrom, to: group.dataset.linkTo, hits, titles: [...titleHits], zIndex, above });
+      return { points, edge: [group.dataset.linkFrom, group.dataset.linkTo].join(' → ') };
+    });
+    for (const label of nodes.filter(node => node.matches('.flow-link-label'))) {
+      const box = bounds(label);
+      const world = { left: (box.left - viewportBounds.left) / zoom, right: (box.right - viewportBounds.left) / zoom,
+        top: (box.top - viewportBounds.top) / zoom, bottom: (box.bottom - viewportBounds.top) / zoom };
+      const hits = boards.filter(board => intersects(world, board) ||
+        (rendered.has(board.id) && intersects(box, rendered.get(board.id).heading)));
+      flow.labelIntersections += hits.length;
+      if (hits.length) issue('linkOcclusion', label, hits.map(board => board.id));
+    }
+
+    if (['S1', 'S2'].includes(state)) {
+      const byId = new Map(boards.map(board => [board.id, board]));
+      const forward = new Map(boards.map(board => [board.id, []]));
+      function reaches(from, to, seen = new Set()) {
+        if (from === to) return true;
+        if (seen.has(from)) return false;
+        seen.add(from);
+        return forward.get(from).some(next => reaches(next, to, seen));
+      }
+      const backwardByGroup = new Map();
+      for (const { id, from, to } of canvas.links) {
+        if (from === to) continue;
+        const a = byId.get(from), b = byId.get(to);
+        if (reaches(to, from)) {
+          flow.backward++;
+          backwardByGroup.set(a.parent, (backwardByGroup.get(a.parent) ?? 0) + 1);
+        } else {
+          forward.get(from).push(to);
+          if (b.x <= a.x) issue('flowLayout', viewport, { link: id, reason: '正向连线未向右' });
+        }
+      }
+      for (const [group, count] of backwardByGroup) {
+        if (count > 2) issue('flowLayout', viewport, { group, count });
+      }
+      for (const [index, a] of boards.entries()) {
+        if (rendered.has(a.id)) {
+          const { content } = rendered.get(a.id);
+          const expected = [viewportBounds.left + a.x * transform.a, viewportBounds.top + a.y * transform.d,
+            a.w * transform.a, a.h * transform.d];
+          if ([content.left, content.top, content.width, content.height].some((value, dimension) =>
+            Math.abs(value - expected[dimension]) > 0.05)) issue('flowLayout', viewport, { board: a.id, reason: '渲染位置与夹具不一致' });
+        }
+        for (const b of boards.slice(index + 1)) {
+          const horizontal = Math.max(b.left - a.right, a.left - b.right);
+          const vertical = Math.max(b.top - a.bottom, a.top - b.bottom);
+          if (intersects(a, b) || (a.parent === b.parent && a.x !== b.x && horizontal < 160) ||
+              (a.y !== b.y && vertical < 120 && (a.parent === b.parent || horizontal < 0))) {
+            issue('flowLayout', viewport, { boards: [a.id, b.id], horizontal, vertical });
+          }
+        }
+      }
+      const side = (a, b, p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      function crosses(a, b, c, d) {
+        return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+      }
+      const crossed = [];
+      for (const [index, a] of curves.entries()) {
+        for (const b of curves.slice(index + 1)) {
+          if (a.points.some((point, i) => i > 0 && b.points.some((other, j) =>
+            j > 0 && crosses(a.points[i - 1], point, b.points[j - 1], other)))) crossed.push([a.edge, b.edge]);
+        }
+      }
+      flow.crossings = crossed.length;
+      if (flow.crossings > 4) issue('flowLayout', viewport, { crossings: flow.crossings, crossed });
+    }
+  }
   const spacing = Object.fromEntries(spacingByRegion);
   const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
     outsideGrid: result.outsideGrid + value.outsideGrid }), { total: 0, outsideGrid: 0 });
@@ -479,7 +608,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
     return Math.hypot(...first.map((value, index) => value - second[index]));
   }));
   return { checked, iconCount: icons.length, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
-    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, sceneNavHierarchy,
+    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, sceneNavHierarchy, flow,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
 
@@ -510,7 +639,7 @@ const report = [];
 const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
-await runDesignStates(directory, async (browser, { state, width, height, drawer, variant }) => {
+async function inspectState(browser, { state, width, height, drawer, variant }) {
   const markerProbe = counterexample === "--self-test-marker" && state === "S2";
   const paletteProbe = counterexample === "--self-test-palette" && state === "S2";
   if (markerProbe || paletteProbe) {
@@ -523,7 +652,7 @@ await runDesignStates(directory, async (browser, { state, width, height, drawer,
       document.head.append(style);
     }, markerProbe);
   }
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons);
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, fixture);
   if (markerProbe || paletteProbe) {
     await browser.evaluate(() => document.getElementById("p9-census-counterexample").remove());
   }
@@ -551,7 +680,9 @@ await runDesignStates(directory, async (browser, { state, width, height, drawer,
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
   report.push({ theme, state, width, height, drawer, variant, ...result });
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
-}, subset.length ? subset : states, { drawers: true, theme });
+}
+await runDesignStates(directory, inspectState, subset.length ? subset : states, { drawers: true, theme, verifyLinks: strict });
+if (strict) await runDesignStates(directory, inspectState, ['S1'], { theme, sizes: [[1440, 1400]], verifyLinks: true });
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette }, tokenViolations,

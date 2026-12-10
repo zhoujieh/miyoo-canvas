@@ -1,10 +1,12 @@
-import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
+import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { boardStatusLabels } from './board-status.mjs';
-import { FlowLink } from './flow-links';
+import { FlowLink, flowLabelPositions } from './flow-links';
+import { flowDirections } from './flow-layout.mjs';
+import { routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
@@ -106,9 +108,11 @@ function CaptionNode({ data }) {
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
 // S1c 总览档低于 12%，此时相机缩放不触发边组件重绘。
 const selectLinkZoom = ({ transform }) => transform[2] < 0.12 ? null : transform[2];
+const HoverLink = createContext(null);
 const edgeTypes = { link: memo(function CanvasLink(props) {
   const zoom = useViewportStore(selectLinkZoom);
-  return <FlowLink {...props} zoom={zoom} />;
+  const [hovered, setHovered] = useContext(HoverLink);
+  return <FlowLink {...props} zoom={zoom} hovered={hovered === props.data.id} setHovered={setHovered} />;
 }) };
 const noEdges = [];
 
@@ -120,15 +124,23 @@ function graphOf(scene, onFollow) {
     port('out', 'source', Position.Right, board.w, board.h / 2),
   ]]));
   const byId = new Map(scene.boards.map(board => [board.id, board]));
+  const { backward } = flowDirections(scene.boards, scene.edges);
   const edges = scene.edges.map(edge => {
     const point = edge.anchor?.point;
     const source = byId.get(edge.from);
+    const target = byId.get(edge.to);
+    const start = { x: source.x + source.w, y: source.y + source.h * (point?.y ?? 0.5) };
+    const end = { x: target.x, y: target.y + target.h / 2 };
+    const route = routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards,
+      back: backward.has(edge) || end.x < start.x });
     const sourceHandle = point ? edge.id : 'out';
     if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, source.w, point.y * source.h));
     return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
-      zIndex: 2, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: byId.get(edge.to).title, onFollow } };
+      zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
+      data: { ...edge, targetTitle: target.title, onFollow, route } };
   });
+  const labelAt = flowLabelPositions(edges, scene.boards);
+  for (const edge of edges) edge.data.labelAt = labelAt;
   const nodes = [
     ...scene.boards.map(board => ({
       id: board.id, type: 'board', width: board.w, height: board.h,
@@ -140,25 +152,33 @@ function graphOf(scene, onFollow) {
       position: { x: caption.x, y: caption.y }, data: caption, style: { pointerEvents: 'none' },
     })),
   ];
-  return { nodes, edges };
+  // 复用 React Flow 的 SVG 边容器，只在画板上方绘制端点和箭头。
+  const adornments = edges.map(edge => ({
+    ...edge, id: `:adornment:${edge.id}`, zIndex: 2, data: { ...edge.data, adornment: true },
+  }));
+  return { nodes, edges: [...edges, ...adornments] };
 }
 
 export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents }) {
   const { nodes, edges } = useMemo(() => graphOf(scene, onFollow), [scene, onFollow]);
+  const [hovered, setHovered] = useState(null);
+  const hover = useMemo(() => [hovered, setHovered], [hovered]);
   const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents }),
     [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>
-      <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-        proOptions={{ hideAttribution: true }}
-        defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
-        onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-        nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
-        panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
-        zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
-        <PreserveStaticPorts />
-      </ReactFlow>
+      <HoverLink.Provider value={hover}>
+        <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+          proOptions={{ hideAttribution: true }}
+          defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+          onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+          nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+          panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+          zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+          <PreserveStaticPorts />
+        </ReactFlow>
+      </HoverLink.Provider>
     </Selection.Provider>
   </div>;
 });
