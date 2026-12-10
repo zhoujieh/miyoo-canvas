@@ -1,16 +1,51 @@
-import React from 'react';
-import { Menu, Pin, PinOff, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { ExternalLink, Menu, Pin, PinOff, X } from 'lucide-react';
 import { WorkspaceSlot } from './workspace-slots';
-import { PanelHeader, Pill, ToolButton } from './ui';
+import { PanelHeader, Pill, ToolButton, ToolCapsule } from './ui';
+import { overviewId } from './scene-model.mjs';
 
-export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow }) {
-  return <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
+export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus }) {
+  const [opening, setOpening] = useState(false);
+
+  async function openExternal() {
+    setOpening(true);
+    onStatus('');
+    try {
+      const response = await fetch('/api/open-external', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scene: sceneId === overviewId ? '.' : sceneId ?? '' }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        onStatus(result.message || '无法打开系统浏览器');
+      }
+    } catch {
+      onStatus('无法连接画布服务以打开系统浏览器');
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  return <>
+    <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
       <ToolButton label={narrow ? '切换场景' : '切换场景菜单'}
         className="workspace-scene-trigger" icon={Menu} onClick={onToggleScenes}
         aria-keyshortcuts="Meta+. Tab" aria-haspopup={narrow ? 'dialog' : undefined}
         aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
       <h1 className="workspace-title" title={title}>{title}</h1>
-  </Pill>;
+    </Pill>
+    <ToolCapsule className="workspace-top-actions" groups={[{
+      id: 'browser', label: '系统浏览器',
+      actions: <ToolButton label="在系统浏览器打开" icon={ExternalLink} onClick={openExternal} disabled={opening} />,
+    }]} />
+  </>;
+}
+
+export function sceneFromAddress() {
+  const scene = new URLSearchParams(window.location.search).get('scene');
+  // 总览的内部 ID 包含冒号，用一个 schema 保留的值传输。
+  return scene === '.' ? overviewId : scene;
 }
 
 export function ScenePanelHeader({ pinned, onToggle, registry, narrow, children }) {

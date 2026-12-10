@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogHeader, Icon, IconButton } from './ui/controls';
+import { PanelHeader } from './ui';
+import { Dialog, Icon, IconButton } from './ui/controls';
 import { Film, ImagePlus, X } from 'lucide-react';
 
 const MiB = 1024 ** 2;
@@ -145,8 +146,9 @@ export function AttachmentDialog({ attachment, onClose }) {
   const url = file ? (blob?.file === file ? blob.url : undefined)
     : video ? mediaURL(attachment.id) : attachment?.dataUrl;
   const change = open => { if (!open) onClose(); };
-  return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} width="min(45rem, 90vw)">
-    <DialogHeader title={attachment?.name || '查看附件'} onOpenChange={change} />
+  const title = attachment?.name || '查看附件';
+  return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} aria-label={title} width="min(45rem, 90vw)">
+    <PanelHeader title={title} onClose={onClose} />
     {url && (video ? <video className="annotation-attachment-preview" src={url} controls preload="metadata" />
       : <img className="annotation-attachment-preview" src={url} alt={attachment.name} />)}
   </Dialog>;

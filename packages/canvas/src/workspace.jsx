@@ -14,7 +14,7 @@ import { inspectorPinKey, useFloatingPanel } from './floating-panel';
 import { InspectorPanel } from './inspector-panel';
 import { createSceneModel, overviewId } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
-import { ScenePanelHeader, WorkspaceHeader } from './workspace-header';
+import { ScenePanelHeader, WorkspaceHeader, sceneFromAddress } from './workspace-header';
 import { StatusBar } from './status-bar';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace-tabs';
@@ -98,7 +98,10 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
   const [cameraSession] = useState(() => createCameraSession(data.scope, entries, storage()));
-  const [sceneId, setSceneId] = useState(() => cameraSession.initialScene ?? model.initialGroup);
+  const [sceneId, setSceneId] = useState(() => {
+    const requested = sceneFromAddress();
+    return entries.some(entry => entry.id === requested) ? requested : cameraSession.initialScene ?? model.initialGroup;
+  });
   const current = entries.find(item => item.id === sceneId) ?? entries[0];
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const firstBoard = item => item.boards.some(board => board.id === data.layout?.view?.focus)
@@ -117,6 +120,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const [sheetOpen, setSheetOpen] = useState(false);
   const [boardFocus, setBoardFocus] = useState(null);
   const [statusControls, setStatusControls] = useState(null);
+  const [browserStatus, setBrowserStatus] = useState('');
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
   const drawerLayout = useMediaQuery(matchDrawerLayout);
@@ -303,7 +307,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
       data-desktop-scenes={!drawerLayout && pinnedScenes || undefined} style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : pinnedScenes || temporaryScenes}
-        onToggleScenes={toggleScenePanel} narrow={drawerLayout} />
+        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
@@ -338,9 +342,11 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
         <Panel className="workspace-scene-drawer-content">{scenePanelContent}</Panel>
       </Drawer>}
       {drawerLayout && hasInspector && <Drawer isOpen={canvasActive && inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
-        className="workspace-glass workspace-drawer workspace-review-drawer">{inspector}</Drawer>}
+        className="workspace-glass workspace-drawer workspace-review-drawer">
+        <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
+      </Drawer>}
     </main>
-    <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls}
+    <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
       agents={<AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />} />
     {mode !== 'comment' && <ChangeSheetDialog handoff={styles.handoff} open={canvasActive && sheetOpen} setOpen={setSheetOpen} />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />

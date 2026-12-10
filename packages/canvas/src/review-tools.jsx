@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { Dialog, DialogHeader, HStack, Layout, LayoutContent, Text, VStack } from './ui/controls';
+import { PanelHeader } from './ui';
+import { Dialog, HStack, Layout, LayoutContent, Text, VStack } from './ui/controls';
 import { ShortcutTooltip } from './shortcut-tooltip';
 
 export const shortcutList = [
@@ -76,7 +77,7 @@ export function useReviewShortcuts(actions) {
 
 export function ShortcutGuide({ open, setOpen }) {
   return <Dialog isOpen={open} onOpenChange={setOpen} aria-label="快捷键一览" width={540}>
-    <Layout header={<DialogHeader title="快捷键一览" onOpenChange={setOpen} />}
+    <Layout header={<PanelHeader title="快捷键一览" onClose={() => setOpen(false)} />}
       content={<LayoutContent padding={3} isScrollable>
         <VStack gap={1}>
           {shortcutList.map(([keys, label]) => <HStack key={keys} align="center" justify="between" gap={2}>

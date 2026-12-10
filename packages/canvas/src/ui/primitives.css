@@ -13,13 +13,19 @@
   font: var(--typography-body);
 }
 .ui-panel-header {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex: none;
   gap: var(--spacing-sm);
-  min-block-size: var(--panel-header-height);
+  block-size: 48px;
+  min-height: 48px;
+  padding-block: 0;
 }
+.ui-panel-header[data-subtitle] { block-size: 56px; min-height: 56px; }
+.ui-panel-header .ui-panel-heading { flex: 1; min-inline-size: 0; }
+.ui-panel-header--dialog { padding-inline: var(--spacing-md); }
 .ui-panel-title {
   min-inline-size: 0;
   margin: 0;

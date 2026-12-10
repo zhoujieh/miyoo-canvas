@@ -26,7 +26,7 @@ async function writeDocument(project, name, data) {
 }
 
 async function openInspector(b) {
-  if (!await b.query(inspector)) await b.click(action('属性 / 修改单'));
+  if (!await b.query(inspector)) await b.click(action('属性 / 修改单') + ', ' + action('打开检查器'));
   await b.wait(inspector);
 }
 
@@ -292,7 +292,7 @@ function cameraFor(state, width) {
   return { sceneId, views: { [sceneId]: { x, y, zoom } } };
 }
 
-export async function runDesignStates(output, inspect, selected = states, evidence) {
+export async function runDesignStates(output, inspect, selected = states, { drawers = false, evidence } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
   const empty = path.join(temporary, 'empty');
@@ -336,10 +336,13 @@ export async function runDesignStates(output, inspect, selected = states, eviden
           if (event.data.type === 'inspect-select') window.miyooDesignPick = event.data.element?.selector;
         });
       }.toString() + ')();' });
-      for (const [width, height] of dimensions) {
+      const layouts = dimensions.map(([width, height]) => ({ width, height, drawer: false }));
+      if (drawers) layouts.push({ width: 1024, height: 720, drawer: true });
+      for (const { width, height, drawer } of layouts) {
         await b.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         for (const state of selected) {
           if (state === 'S11' && width !== 1440) continue;
+          if (drawer && !['S2', 'S4c', 'S5a', 'S6'].includes(state)) continue;
           try {
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
@@ -349,6 +352,22 @@ export async function runDesignStates(output, inspect, selected = states, eviden
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});
+                if (${drawer}) {
+                  const matchMedia = window.matchMedia.bind(window);
+                  let useDrawer = ${state !== 'S5a'};
+                  window.matchMedia = query => {
+                    const result = matchMedia(query);
+                    // 在同一视口切换到触控设备的抽屉分支，保留 CDP 鼠标驱动。
+                    if (query.includes('(any-pointer: coarse)')) {
+                      Object.defineProperty(result, 'matches', { get: () => useDrawer });
+                      window.miyooOpenDesignDrawer = () => {
+                        useDrawer = true;
+                        result.dispatchEvent(new Event('change'));
+                      };
+                    }
+                    return result;
+                  };
+                }
               }`,
             });
             await b.call('Page.navigate', { url: origin });
@@ -377,6 +396,9 @@ export async function runDesignStates(output, inspect, selected = states, eviden
             } else if (state === 'S1') {
               if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
               await b.mouse('mouseMoved', width / 2, height - 65, 'none');
+            } else if (drawer && state === 'S2') {
+              await b.click(action('切换场景'));
+              await b.wait('.workspace-drawer[open] .workspace-scene-heading');
             } else if (state === 'S4a' || state === 'S4b') {
               await b.wait(frame + '[data-miyoo-bridge="ready"]');
               await b.focus(plane);
@@ -423,13 +445,25 @@ export async function runDesignStates(output, inspect, selected = states, eviden
               }
               await b.wait('.ui-board-properties [aria-label="画板宽度"]');
               assert.match(await b.text('.ui-board-properties'), /就绪/);
-            } else if (state === 'S5a' || state === 'S5b') await editDrafts(b, state === 'S5b');
+            } else if (state === 'S5a' || state === 'S5b') {
+              await editDrafts(b, state === 'S5b');
+              if (drawer) {
+                await b.evaluate(() => window.miyooOpenDesignDrawer());
+                await b.wait('.workspace-review-drawer[open] [data-draft-heading]');
+              }
+            }
             else if (['S6', 'S6b', 'S9'].includes(state)) {
               await b.focus(plane);
               await b.key('c');
+              if (drawer) await openInspector(b);
               await b.wait('.review-inspector');
               const count = () => b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length);
               assert.equal(await count(), 30);
+              if (drawer) await waitFor(() => b.evaluate(() => {
+                const control = document.querySelector('.review-inspector button[data-value="all"]');
+                const box = control.getBoundingClientRect();
+                return control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+              }), '评审抽屉筛选按钮可点击');
               for (const [filter, expected] of [['all', 36], ['resolved', 6], ['open', 30]]) {
                 await b.click(`.review-inspector button[data-value="${filter}"]`);
                 await waitFor(async () => await count() === expected, '筛选结果 ' + filter);
@@ -479,7 +513,7 @@ export async function runDesignStates(output, inspect, selected = states, eviden
             }
             await b.mouse('mouseMoved', width / 2, height - 60, 'none');
             await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
-            if (['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
+            if (!drawer && ['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
             if (state === 'S9') {
               const tool = action('添加标注');
               await b.mouse('mouseMoved', ...await b.point(tool), 'none');
@@ -498,10 +532,10 @@ export async function runDesignStates(output, inspect, selected = states, eviden
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }
-            await inspect(b, { state, width, height, output });
+            await inspect(b, { state, width, height, output, drawer });
             if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('canvas_clear_presence', { agentId: 'design-demo-' + index })));
           } catch (error) {
-            throw new Error(`${state} ${width}×${height}：${error.message}`, { cause: error });
+            throw new Error(`${state} ${width}×${height}${drawer ? ' 抽屉' : ''}：${error.message}`, { cause: error });
           }
         }
       }

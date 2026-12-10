@@ -1,7 +1,7 @@
-import React, { createContext, useContext } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import React, { createContext, useContext, useId } from 'react';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { SegmentedControl, SegmentedControlItem, Icon } from './controls';
+import { Button, Dialog, HStack, Layout, LayoutContent, LayoutFooter, SegmentedControl, SegmentedControlItem, Icon, Text } from './controls';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
@@ -12,15 +12,32 @@ export function Panel({ as: Element = 'section', className, children, ...props }
 
 export const PanelClose = createContext(null);
 
-export function PanelHeader({ as: Element = 'h2', title, subtitle, actions, className, titleClassName }) {
+export function PanelHeader({ as: Element = 'h2', title, subtitle, actions, className, titleClassName, titleId, onClose }) {
   const close = useContext(PanelClose);
-  return <header className={classes('ui-panel-header', className)} data-design-panel-header="">
+  const closeButton = onClose === undefined ? close : onClose && <ToolButton label="关闭" icon={X} onClick={onClose} />;
+  return <header className={classes('ui-panel-header', className)} data-design-panel-header=""
+    data-subtitle={subtitle ? '' : undefined}>
     <div className="ui-panel-heading">
-      <Element className={classes('ui-panel-title', titleClassName)} title={title}>{title}</Element>
+      <Element id={titleId} className={classes('ui-panel-title', titleClassName)} title={title}
+        tabIndex={onClose ? -1 : undefined} data-autofocus={onClose ? 'dialog-title' : undefined}>{title}</Element>
       {subtitle && <code className="ui-panel-subtitle" title={subtitle}>{subtitle}</code>}
     </div>
-    {(actions || close) && <div className="ui-panel-actions">{actions}{close}</div>}
+    {(actions || closeButton) && <div className="ui-panel-actions">{actions}{closeButton}</div>}
   </header>;
+}
+
+export function PanelAlertDialog({ isOpen, onOpenChange, title, description, actionLabel, isActionLoading, onAction }) {
+  const titleId = useId();
+  const descriptionId = useId();
+  return <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" role="alertdialog"
+    aria-labelledby={titleId} aria-describedby={descriptionId}>
+    <Layout header={<PanelHeader title={title} titleId={titleId} onClose={null} />}
+      content={<LayoutContent><Text color="secondary" id={descriptionId}>{description}</Text></LayoutContent>}
+      footer={<LayoutFooter><HStack gap={2} justify="end" wrap="wrap">
+        <Button variant="ghost" label="取消" data-autofocus onClick={() => onOpenChange(false)} />
+        <Button variant="destructive" label={actionLabel} isLoading={isActionLoading} onClick={onAction} />
+      </HStack></LayoutFooter>} />
+  </Dialog>;
 }
 
 export function SectionHeader({ title, count, expanded, controls, onToggle, ...props }) {

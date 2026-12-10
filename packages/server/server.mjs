@@ -11,6 +11,7 @@ import { loadProject, within } from './project.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
 import { createReviewMedia } from './review-media.mjs';
+import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 
 const defaultPort = 47631;
@@ -192,7 +193,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
       return send(response, 400, '请求路径无效');
     }
     if (request.headers.host !== host) {
-      if (pathname === '/api/annotations/media') return send(response, 421, 'Host 不匹配');
+      if (pathname === '/api/annotations/media' || pathname === '/api/open-external') return send(response, 421, 'Host 不匹配');
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
@@ -205,6 +206,10 @@ export async function start({ project = defaultProject, profile, port = defaultP
       }
     }
     try {
+      if (pathname === '/api/open-external') {
+        const { status, body, headers } = await handleOpenExternal(request, 'http://' + host);
+        return json(response, status, body, headers);
+      }
       if (pathname === '/api/annotations/media') return await media.handle(request, response, 'http://' + host);
       if (pathname === '/api/presence' || pathname.startsWith('/api/presence/')) {
         const { status, body, headers } = await handlePresence(events.presence, request, pathname, 'http://' + host);
