@@ -90,27 +90,53 @@ function unit(a, b) {
   return length ? point((b.x - a.x) / length, (b.y - a.y) / length) : east;
 }
 
-// 互连优先下移。锚点已留出间距时保持原高度。
-function separatePort(y, height, occupied) {
-  if (occupied.length === 0) return y;
+// 优先在对侧画板所在方向留位，减少跨行回连横切同侧端口。
+function separatePort(y, height, occupied, toward) {
   const available = candidate => candidate >= 0 && candidate <= height &&
     occupied.every(other => Math.abs(candidate - other) >= 16);
   if (available(y)) return y;
-  return occupied.flatMap(other => [other + 16, other - 16])
-    .filter(available).sort((a, b) => Math.abs(a - y) - Math.abs(b - y))[0] ?? y;
+  const wrongSide = candidate => Number(toward * (candidate - y) < 0);
+  return [0, height, ...occupied.flatMap(other => [other + 16, other - 16])].filter(available)
+    .sort((a, b) => wrongSide(a) - wrongSide(b) || Math.abs(a - y) - Math.abs(b - y) || b - a)[0] ?? y;
 }
 
-export function edgeEndpoints(source, target, anchor, reverseEdges = []) {
+export function edgeEndpoints(source, target, anchor) {
   const back = source.id !== target.id && target.x + target.w / 2 < source.x + source.w / 2;
-  const startY = source.h * (anchor?.y ?? 0.5);
-  const endY = target.h / 2;
   return {
     back,
-    start: point(back ? source.x : source.x + source.w,
-      source.y + (back && reverseEdges.length ? separatePort(startY, source.h, [source.h / 2]) : startY)),
-    end: point(back ? target.x + target.w : target.x,
-      target.y + (back ? separatePort(endY, target.h, reverseEdges.map(edge => target.h * (edge.anchor?.point?.y ?? 0.5))) : endY)),
+    start: point(back ? source.x : source.x + source.w, source.y + source.h * (anchor?.y ?? 0.5)),
+    end: point(back ? target.x + target.w : target.x, target.y + target.h / 2),
   };
+}
+
+export function allocateEdgeEndpoints(boards, edges) {
+  const byId = new Map(boards.map(board => [board.id, board]));
+  const endpoints = edges.map(edge => {
+    const source = byId.get(edge.from), target = byId.get(edge.to);
+    return { edge, source, target, ...edgeEndpoints(source, target, edge.anchor?.point) };
+  });
+  const used = new Map();
+  function reserve(board, side, port, move, toward = 0) {
+    const key = board.id + ":" + side;
+    const offsets = used.get(key) ?? [];
+    const y = port.y - board.y;
+    const offset = move ? separatePort(y, board.h, offsets, toward) : y;
+    offsets.push(offset);
+    used.set(key, offsets);
+    port.y = board.y + offset;
+  }
+  for (const { source, target, start, end, back } of endpoints) {
+    if (back) continue;
+    reserve(source, "right", start, false);
+    reserve(target, "left", end, false);
+  }
+  for (const { source, target, start, end, back } of endpoints) {
+    if (!back) continue;
+    const toward = Math.abs(end.y - start.y) > 16 ? Math.sign(end.y - start.y) : 0;
+    reserve(source, "left", start, true, toward);
+    reserve(target, "right", end, true, -toward);
+  }
+  return endpoints;
 }
 
 export function arrowPathOf(end, direction, size) {
@@ -157,78 +183,129 @@ function samplesOf(segments) {
 function geometry(segments, path, mode, midpoint) {
   const samples = samplesOf(segments);
   const [, , beforeEnd, end] = segments.at(-1);
-  const direction = mode === "self" ? east : unit(beforeEnd, end);
+  const direction = unit(beforeEnd, end);
   return { segments, path, mode, midpoint, samples, direction, length: samples.at(-1).length };
 }
 
-export function routeEdge({ from, to, start, end, boards, back = end.x < start.x, sharedEntry = false }) {
-  const { x: sx, y: sy } = start, { x: tx, y: ty } = end;
-  const self = from === to;
-  const handle = (tx - sx) * 0.46;
-  const bend = self ? 144 : 0;
-  const path = `M ${sx} ${sy} C ${sx + (self ? 72 : handle)} ${sy - bend}, ${tx - (self ? 72 : handle)} ${ty - bend}, ${tx} ${ty}`;
-  const curve = [start, point(sx + (self ? 72 : handle), sy - bend), point(tx - (self ? 72 : handle), ty - bend), end];
-  const original = geometry([curve], path, self ? 'self' : 'default', point((sx + tx) / 2, (sy + ty) / 2 - 0.75 * bend));
-  if (self) return original;
+function routeFromSegments(segments, mode, midpoint) {
+  const [start] = segments[0];
+  const path = `M ${start.x} ${start.y}` + segments.map(([, a, b, c]) =>
+    ` C ${a.x} ${a.y}, ${b.x} ${b.y}, ${c.x} ${c.y}`).join("");
+  return geometry(segments, path, mode, midpoint);
+}
 
-  const boxes = boards.map(board => boardBounds(board, clearance));
-  const direction = back ? point(-1, 0) : east;
-  if ((!sharedEntry || sy === ty) && direction.x * (tx - sx) > 0 &&
-      !boards.some(({ id }, index) => id !== from && id !== to && hitsBoard(curve, boxes[index]))) {
-    return original;
+function pointAtLength(route, length) {
+  if (length <= 0) return route.segments[0][0];
+  let low = 1, high = route.samples.length - 1;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (route.samples[mid].length < length) low = mid + 1;
+    else high = mid;
   }
+  const a = route.samples[low - 1], b = route.samples[low];
+  const start = a.segment === b.segment ? a.t : 0;
+  const fraction = (length - a.length) / (b.length - a.length || 1);
+  return subdivide(route.segments[b.segment], start + (b.t - start) * fraction)[0][3];
+}
+
+export function horizontalChords(route, length = 1.8 * 2.8 / 0.12) {
+  const start = route.segments[0][0], end = route.segments.at(-1)[3];
+  const chord = Math.min(length, route.length);
+  const outgoing = pointAtLength(route, chord), incoming = pointAtLength(route, route.length - chord);
+  const slope = Math.tan(Math.PI / 60);
+  return Math.abs(outgoing.y - start.y) <= Math.abs(outgoing.x - start.x) * slope &&
+    Math.abs(end.y - incoming.y) <= Math.abs(end.x - incoming.x) * slope;
+}
+
+function clearanceAt(port, direction, boxes, own, lead) {
+  let available = lead;
+  for (const [index, box] of boxes.entries()) {
+    if (index === own || port.y <= box.top || port.y >= box.bottom) continue;
+    const entry = direction.x > 0 ? box.left - port.x : port.x - box.right;
+    const exit = direction.x > 0 ? box.right - port.x : port.x - box.left;
+    if (exit > 0) available = Math.min(available, Math.max(0, entry));
+  }
+  return available;
+}
+
+function selfRoute(start, end, board, boards) {
+  const lead = 44;
+  const top = board.y - titleBand - 16 - lead;
+  const exit = offset(start, east, lead), entry = offset(end, east, -lead);
+  const ceiling = [point(exit.x, top), point(entry.x, top)];
+  const obstacles = boards.map(board => boardBounds(board, clearance));
+  for (const tension of [0.32, 0.16, 0.07, 0.025]) {
+    const loop = fit([start, exit, ...ceiling, entry, end], tension, east);
+    if (!loop.some((curve, index) => obstacles.some((box, obstacle) =>
+      !(boards[obstacle] === board && (index === 0 || index === loop.length - 1)) && hitsBoard(curve, box)))) {
+      return routeFromSegments(loop, "self", point((start.x + end.x) / 2, top));
+    }
+  }
+  return routeFromSegments(fit([start, exit, ...ceiling, entry, end], 0.025, east), "self", point((start.x + end.x) / 2, top));
+}
+
+export function routeEdge({ from, to, start, end, boards, back = end.x < start.x, sharedEntry = false }) {
+  if (from === to) return selfRoute(start, end, boards.find(board => board.id === from), boards);
+  const { x: sx, y: sy } = start, { x: tx, y: ty } = end;
+  const handle = (tx - sx) * 0.46;
+  const curve = [start, point(sx + handle, sy), point(tx - handle, ty), end];
+  const original = routeFromSegments([curve], "default", point((sx + tx) / 2, (sy + ty) / 2));
+  const direction = back ? point(-1, 0) : east;
+  const boxes = boards.map(board => boardBounds(board, clearance));
+  const unobstructed = direction.x * (tx - sx) > 0 &&
+    !boards.some(({ id }, index) => id !== from && id !== to && hitsBoard(curve, boxes[index]));
+  if (unobstructed && (!sharedEntry || sy === ty) && horizontalChords(original)) return original;
+
   const budget = back ? 2 * distance(start, end) : limit * original.length;
   const lead = Math.max(16, Math.min(40, Math.abs(tx - sx) * 0.3));
-  const exit = offset(start, direction, lead), entry = offset(end, direction, -lead);
-  for (const reserve of [12, 4, 1]) {
-    const search = boards.map(board => boardBounds(board, clearance + reserve));
-    const middle = shortestPath(exit, entry, search, budget - 2 * lead);
+  const source = boards.findIndex(board => board.id === from), target = boards.findIndex(board => board.id === to);
+  const reverse = point(-direction.x, 0);
+  for (const [margin, reserve] of [[8, 12], [8, 4], [8, 1], [4, 1], [1, 1]]) {
+    const search = boards.map(board => boardBounds(board, margin + reserve));
+    const collision = boards.map(board => boardBounds(board, margin));
+    const departureGap = clearanceAt(start, direction, search, source, lead);
+    const arrivalGap = clearanceAt(end, reverse, search, target, lead);
+    const out = departureGap === lead ? lead : (departureGap + margin + reserve) / 2;
+    const into = arrivalGap === lead ? lead : (arrivalGap + margin + reserve) / 2;
+    // 窄缝容不下整段引线时，在实际缝宽内建图；不把节点落到障碍物内。
+    if (departureGap <= margin + reserve || arrivalGap <= margin + reserve) continue;
+    const exit = offset(start, direction, out), entry = offset(end, reverse, into);
+    const middle = shortestPath(exit, entry, search, budget - out - into);
     if (!middle) continue;
     const polyline = [start, ...middle, end];
-    for (const tension of [0.32, 0.16, 0.07, 0.025]) {
+    for (const tension of [0.32, 0.16, 0.07, 0.025, 0.01, 0.004]) {
       const segments = fit(polyline, tension, direction);
-      if (segments.some((segment, index) => boards.some(({ id }, box) =>
-        !(index === 0 && id === from) && !(index === segments.length - 1 && id === to) &&
-        hitsBoard(segment, boxes[box])))) continue;
-      const routedPath = `M ${sx} ${sy}` + segments.map(([, a, b, c]) =>
-        ` C ${a.x} ${a.y}, ${b.x} ${b.y}, ${c.x} ${c.y}`).join('');
-      const routed = geometry(segments, routedPath, 'routed');
+      if (segments.some((segment, index) => collision.some((box, board) =>
+        !(index === 0 && board === source) && !(index === segments.length - 1 && board === target) &&
+        hitsBoard(segment, box)))) continue;
+      const routed = routeFromSegments(segments, "routed");
       if (routed.length <= budget) return routed;
     }
   }
-  return { ...original, mode: 'fallback' };
+  return { ...original, mode: "fallback" };
 }
 
-export function placeEdgeLabel(route, { width, height }, obstacles, occupied) {
+export function placeEdgeLabel(route, { width, collisionWidth = width, height, allowOffset = false }, obstacles, occupied) {
   const boxAt = ({ x, y }) => ({
-    left: x - width / 2, right: x + width / 2, top: y - height / 2, bottom: y + height / 2,
+    left: x - collisionWidth / 2, right: x + collisionWidth / 2, top: y - height / 2, bottom: y + height / 2,
   });
   const middle = route.length / 2;
-  function at(length) {
-    if (length <= 0) return route.segments[0][0];
-    let low = 1, high = route.samples.length - 1;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (route.samples[mid].length < length) low = mid + 1;
-      else high = mid;
-    }
-    const a = route.samples[low - 1], b = route.samples[low];
-    const start = a.segment === b.segment ? a.t : 0;
-    const fraction = (length - a.length) / (b.length - a.length);
-    const t = start + (b.t - start) * fraction;
-    return subdivide(route.segments[b.segment], t)[0][3];
-  }
   let active = null;
   const steps = Math.ceil(middle / 4);
-  for (let step = 0; step <= steps; step++) {
-    const delta = Math.min(middle, step * 4);
-    const candidates = step === 0 ? [route.midpoint ?? at(middle)] : [at(middle - delta), at(middle + delta)];
-    for (const center of candidates) {
-      const box = boxAt(center);
-      if (obstacles.some(obstacle => overlaps(box, obstacle))) continue;
-      const fit = { center, box };
-      if (!occupied.some(other => overlaps(box, other))) return { rest: fit, active: fit };
-      if (!active && !occupied.some(other => contains(other, box) || contains(box, other))) active = fit;
+  const offsets = allowOffset ? [0, -height, height, -2 * height, 2 * height] : [0];
+  for (const shift of offsets) {
+    for (let step = 0; step <= steps; step++) {
+      const delta = Math.min(middle, step * 4);
+      const candidates = step === 0 ? [route.midpoint ?? pointAtLength(route, middle)]
+        : [pointAtLength(route, middle - delta), pointAtLength(route, middle + delta)];
+      for (const position of candidates) {
+        const center = point(position.x, position.y + shift);
+        const box = boxAt(center);
+        if (obstacles.some(obstacle => overlaps(box, obstacle))) continue;
+        const fit = { center, box };
+        if (!occupied.some(other => overlaps(box, other))) return { rest: fit, active: fit };
+        if (!active && !occupied.some(other => contains(other, box) || contains(box, other))) active = fit;
+      }
     }
   }
   return { rest: null, active };

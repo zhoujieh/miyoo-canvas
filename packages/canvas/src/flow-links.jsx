@@ -1,8 +1,8 @@
-import React, { memo } from 'react';
+import React, { memo, useId } from 'react';
 import { arrowPathOf, boardBounds, placeEdgeLabel } from './edge-routing.mjs';
 import './flow-links.css';
 
-function labelGeometry(text, start, end, zoom) {
+function labelGeometry(text, start, end, zoom, narrower = false) {
   const gap = Math.abs(end - start) * zoom;
   const inset = Math.min(16, Math.max(10, gap * 0.2));
   const fontSize = 10 * (0.65 + 0.35 * zoom);
@@ -10,10 +10,12 @@ function labelGeometry(text, start, end, zoom) {
     total + (char.codePointAt(0) < 128 ? 0.55 : 1), 0) * fontSize;
   const padding = fontSize * 0.84;
   // 间距过小时沿用胶囊字号和内边距，将标签居中保留在曲线上。
-  const available = Math.max(gap - 2 * inset - padding, fontSize * 4, textWidth / 2);
+  const preferred = Math.max(gap - 2 * inset - padding, fontSize * 4, textWidth / 2);
+  const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - padding - 8 * zoom)) : preferred;
   const lines = Math.max(1, Math.ceil(textWidth / available));
   const height = Math.max(fontSize * 1.9, (lines * 1.2 + 0.36) * fontSize);
-  return { width: (available + padding) / zoom, height: height / zoom, fontSize: fontSize / zoom };
+  return { width: (available + padding) / zoom, collisionWidth: (Math.min(textWidth, available) + padding) / zoom,
+    height: height / zoom, fontSize: fontSize / zoom, allowOffset: true };
 }
 
 export function flowLabelPositions(edges, boards) {
@@ -28,8 +30,13 @@ export function flowLabelPositions(edges, boards) {
         if (!data.label) continue;
         const start = data.route.segments[0][0];
         const end = data.route.segments.at(-1).at(-1);
-        const size = labelGeometry(data.label, start.x, end.x, zoom);
-        const { rest, active } = placeEdgeLabel(data.route, size, obstacles, occupied);
+        let size = labelGeometry(data.label, start.x, end.x, zoom);
+        let placement = placeEdgeLabel(data.route, size, obstacles, occupied);
+        if (!placement.rest && zoom < 0.6) {
+          size = labelGeometry(data.label, start.x, end.x, zoom, true);
+          placement = placeEdgeLabel(data.route, size, obstacles, occupied);
+        }
+        const { rest, active } = placement;
         if (active) occupied.push(active.box);
         placed.set(data.id, { ...size, rest, active });
       }
@@ -39,6 +46,7 @@ export function flowLabelPositions(edges, boards) {
 }
 
 export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, data, zoom, selected, hovered, setHovered }) {
+  const hitClip = useId();
   const { path, mode } = data.route;
   const attributes = { 'data-link-from': data.from, 'data-link-to': data.to, 'data-link-route': mode };
   if (zoom === null) return data.adornment ? null : <path d={path} className="flow-link" {...attributes} />;
@@ -63,12 +71,20 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
 
   const radius = Math.max(2.25, 3.2 * zoom) / zoom;
   const arrow = Math.max(2.8, 3.5 * zoom) / zoom;
-  const arrowPath = arrowPathOf({ x: tx, y: ty }, data.route.direction, arrow);
+  const direction = data.route.direction;
+  const arrowPath = arrowPathOf({ x: tx, y: ty }, direction, arrow);
+  // 限制透明命中区的向内延伸，保留 12px 描边在画板外的可点击范围。
+  const inside = 3 / zoom;
+  const outside = arrow * 1.8 + 12 / zoom;
+  const height = arrow + 12 / zoom;
   return <g data-link-adornment={data.id}>
+    <clipPath id={hitClip}>
+      <rect x={tx - (direction.x >= 0 ? outside : inside)} y={ty - height} width={outside + inside} height={2 * height} />
+    </clipPath>
     <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} />
     <circle className="flow-link flow-link-dot" cx={tx} cy={ty} r={radius} />
     <path d={arrowPath} className="flow-link" />
-    <path d={arrowPath} className="flow-link-hit" aria-hidden="true"
+    <path d={arrowPath} className="flow-link-hit" clipPath={`url(#${hitClip})`} aria-hidden="true"
       onPointerEnter={() => setHovered(data.id)} onPointerLeave={() => setHovered(null)}
       onPointerDown={event => event.stopPropagation()} onClick={follow} />
   </g>;

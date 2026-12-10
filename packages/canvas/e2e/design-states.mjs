@@ -297,6 +297,32 @@ async function verifySlice(b, state, width, height) {
   }
 }
 
+// Try the actual hover track or arrow, including routes mostly outside the viewport.
+export async function hoverDesignLink(browser, id) {
+  const point = await browser.evaluate(id => {
+    const edge = document.querySelector(`.react-flow__edge[data-id="${CSS.escape(id)}"]`);
+    const targets = [edge?.querySelector(".flow-link-hover-track"),
+      document.querySelector(`[data-link-adornment="${CSS.escape(id)}"] .flow-link-hit`)];
+    for (const target of targets.filter(Boolean)) {
+      const matrix = target.getScreenCTM(), length = target.getTotalLength();
+      const steps = Math.ceil(length * Math.abs(matrix.a) / 3);
+      for (let i = 0; i <= steps; i++) {
+        const p = target.getPointAtLength(length * i / steps).matrixTransform(matrix);
+        if (document.elementFromPoint(p.x, p.y) === target) return [p.x, p.y];
+      }
+    }
+  }, id);
+  if (!point) return false;
+  await browser.mouse("mouseMoved", ...point, "none");
+  await browser.evaluate(() => new Promise(requestAnimationFrame));
+  return browser.evaluate(id => {
+    const label = document.querySelector(`.react-flow__edge[data-id="${CSS.escape(id)}"] .flow-link-label`);
+    if (!label || !label.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const { left, right, top, bottom } = label.getBoundingClientRect();
+    return left < innerWidth && right > 0 && top < innerHeight && bottom > 0;
+  }, id);
+}
+
 async function verifyFollowLink(b, state) {
   const edge = '[data-link-from="board-1"][data-link-to="board-2"]';
   const arrow = '[data-link-adornment="link-1"] .flow-link-hit';

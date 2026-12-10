@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runDesignStates, states } from './design-states.mjs';
+import { hoverDesignLink, runDesignStates, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
 import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
@@ -18,7 +18,7 @@ const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -500,14 +500,8 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       issue('flowLayout', viewport, { rendered: paths.length, expected: canvas.links.length });
     }
     const boardById = new Map(boards.map(board => [board.id, board]));
-    const entries = new Map();
-    const entryKey = (group, end) => JSON.stringify([group.dataset.linkTo, Math.round(end.x), Math.round(end.y)]);
-    for (const path of paths) {
-      const group = path.closest("[data-link-from]");
-      if (group.dataset.linkFrom === group.dataset.linkTo) continue;
-      const key = entryKey(group, path.getPointAtLength(path.getTotalLength()));
-      entries.set(key, (entries.get(key) ?? 0) + 1);
-    }
+    const ports = new Map();
+    const fixtureLinks = new Map(canvas.links.map(link => [link.id, link]));
     const curves = paths.map(path => {
       const group = path.closest('[data-link-from]');
       const length = path.getTotalLength();
@@ -528,31 +522,56 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
           issue("backlinkRoute", path, { from, to, start: start.x, end: end.x, width, height, length, dx, dy, route });
         }
       }
-      if (from !== to) {
-        const numbers = path.getAttribute("d").match(/[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi).map(Number);
-        const vector = (ax, ay, bx, by) => [bx - ax, by - ay];
-        const a = vector(...numbers.slice(0, 4));
-        const b = vector(...numbers.slice(-4));
-        const degrees = radians => radians * 180 / Math.PI;
-        const slope = ([x, y]) => degrees(Math.atan2(Math.abs(y), Math.abs(x)));
-        const minLead = Math.max(16, Math.min(40, dx * 0.3));
-        const hasLead = segment => {
-          const ys = segment.filter((_, index) => index % 2 === 1);
-          return ys.every(y => Math.abs(y - ys[0]) < 0.01) && Math.abs(segment[6] - segment[0]) + 0.01 >= minLead;
-        };
-        const requireLead = route === "routed" || (entries.get(entryKey(group, end)) > 1 && dy > 0.01);
-        const direction = back ? -1 : 1;
-        const head = path.closest(".react-flow__edge")?.dataset.id;
-        const arrow = head && document.querySelector(`[data-link-adornment="${CSS.escape(head)}"] .flow-link-hit`);
-        const coords = arrow?.getAttribute("d").match(/[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi).map(Number);
-        const arrowAngle = coords && degrees(Math.abs(Math.atan2(
-          b[0] * (coords[3] - (coords[1] + coords[5]) / 2) - b[1] * (coords[2] - (coords[0] + coords[4]) / 2),
-          b[0] * (coords[2] - (coords[0] + coords[4]) / 2) + b[1] * (coords[3] - (coords[1] + coords[5]) / 2))));
-        if (slope(a) > 2 || slope(b) > 2 || direction * a[0] <= 0 || direction * b[0] <= 0 ||
-            (requireLead && (!hasLead(numbers.slice(0, 8)) || !hasLead(numbers.slice(-8)))) ||
-            (zoom >= 0.12 && (!Number.isFinite(arrowAngle) || arrowAngle > 3))) {
-          issue("linkEndpoint", path, { from, to, route, a, b, arrowAngle, minLead });
+      const edgeId = path.closest(".react-flow__edge")?.dataset.id;
+      const adornment = document.querySelector(`[data-link-adornment="${CSS.escape(edgeId)}"]`);
+      const arrow = adornment?.querySelector(".flow-link-hit");
+      const chord = Math.min(length, 1.8 * Math.max(2.8, 3.5 * zoom) / zoom);
+      const vector = (a, b) => [b.x - a.x, b.y - a.y];
+      const a = vector(start, path.getPointAtLength(chord));
+      const b = vector(path.getPointAtLength(length - chord), end);
+      const slope = ([x, y]) => Math.atan2(Math.abs(y), Math.abs(x)) * 180 / Math.PI;
+      const direction = back ? -1 : 1;
+      const coords = adornment?.querySelector("path.flow-link")?.getAttribute("d").match(/[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi).map(Number);
+      const arrowVector = coords && [coords[2] - (coords[0] + coords[4]) / 2, coords[3] - (coords[1] + coords[5]) / 2];
+      const arrowAngle = arrowVector && Math.abs(Math.atan2(b[0] * arrowVector[1] - b[1] * arrowVector[0],
+        b[0] * arrowVector[0] + b[1] * arrowVector[1])) * 180 / Math.PI;
+      if (slope(a) > 3 || slope(b) > 3 || direction * a[0] <= 0 || direction * b[0] <= 0 ||
+          (zoom >= 0.12 && (!Number.isFinite(arrowAngle) || arrowAngle > 3))) {
+        issue("linkEndpoint", path, { from, to, route, startAngle: slope(a), endAngle: slope(b), arrowAngle });
+      }
+      for (const [board, side, port, outgoing] of [[source, back ? "left" : "right", start, true],
+        [target, back ? "right" : "left", end, false]]) {
+        const key = board.id + ":" + side;
+        const others = ports.get(key) ?? [];
+        for (const other of others) {
+          if (outgoing !== other.outgoing && Math.abs(port.y - other.y) < 16 - 0.01)
+            issue("linkPortSpacing", path, { board: board.id, side, edges: [other.edgeId, edgeId], distance: Math.abs(port.y - other.y) });
         }
+        others.push({ y: port.y, outgoing, edgeId });
+        ports.set(key, others);
+      }
+      if (adornment) {
+        const dots = [...adornment.querySelectorAll("circle")];
+        if (dots.length !== 2 || [start, end].some((port, i) => {
+          const dot = dots[i], board = i === 0 ? source : target;
+          const edge = board[(i === 0) === back ? "left" : "right"];
+          return port.y < board.y || port.y > board.bottom ||
+            Math.abs(dot.cx.baseVal.value - edge) > 0.01 || Math.abs(dot.cy.baseVal.value - port.y) > 0.01;
+        })) issue("linkAdornments", path, { edgeId, reason: "圆心偏离端口" });
+        // 用实际浏览器命中检测非缩放描边，坐标按屏幕像素采样。
+        const screenEnd = end.matrixTransform(arrow.getScreenCTM());
+        for (let depth = 4.25; depth <= 14; depth += 0.25) {
+          if ([-2, -1, 0, 1, 2].some(y =>
+            document.elementFromPoint(screenEnd.x + direction * depth, screenEnd.y + y) === arrow)) {
+            issue("linkAdornments", path, { edgeId, depth, reason: "箭头命中区深入画板" });
+            break;
+          }
+        }
+      }
+      const labelFrame = group.querySelector(".flow-link-label-frame");
+      const labelled = Boolean(fixtureLinks.get(edgeId)?.label);
+      if (state === "S2" && labelled && (!labelFrame || Number(css(labelFrame).opacity) === 0)) {
+        issue("linkLabelVisible", path, { edgeId, reason: "工作档标签隐藏" });
       }
       let hits = 0;
       const titleHits = new Set();
@@ -572,9 +591,11 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
           Boolean(nodeLayer.compareDocumentPosition(path.closest('.react-flow__edges')) & Node.DOCUMENT_POSITION_FOLLOWING));
       flow.sampledPaths++;
       flow.degraded += Number(group.dataset.linkRoute === 'fallback');
-      const labelFrame = group.querySelector('.flow-link-label-frame');
-      flow.hiddenLabels += Number(group.hasAttribute('data-link-label-hidden') ||
-        (labelFrame && Number(css(labelFrame).opacity) === 0));
+      flow.hiddenLabels += Number(labelled && (!labelFrame || Number(css(labelFrame).opacity) === 0));
+      if (from === to && (path.getBBox().y > source.top - 16 || hits || !labelFrame ||
+          (state === "S2" && Number(css(labelFrame).opacity) === 0))) {
+        issue("linkSelfLoop", path, { edgeId, top: path.getBBox().y, titleTop: source.top, hits, hasLabel: Boolean(labelFrame) });
+      }
       flow.contentSamples += hits;
       flow.titleIntersections += titleHits.size;
       flow.aboveBoards += Number(above);
@@ -605,7 +626,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       for (const { id, from, to } of canvas.links) {
         if (from === to) continue;
         const a = byId.get(from), b = byId.get(to);
-        if (reaches(to, from)) {
+        if (reaches(to, from) || (a.parent !== b.parent && b.x < a.x)) {
           flow.backward++;
           backwardByGroup.set(a.parent, (backwardByGroup.get(a.parent) ?? 0) + 1);
         } else {
@@ -714,6 +735,18 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
     assert.ok(detail, "渲染色须命中固定色表违例");
     console.log("反例渲染色", JSON.stringify(detail));
   }
+  if (strict && state === "S1" && height === 1400) {
+    for (const { id, label } of fixture[0].links.filter(link => link.label)) {
+      if (await hoverDesignLink(browser, id)) continue;
+      result.violations.linkLabelVisible++;
+      (result.details.linkLabelVisible ??= []).push({ id, label, reason: "概览悬停后未显示" });
+    }
+    if (result.violations.linkLabelVisible) result.failed.push("linkLabelVisible");
+    await browser.mouse("mouseMoved", width / 2, height - 60, "none");
+  }
+  if (strict && state === "S2" && width === 3200 && result.flow.sampledPaths !== fixture[0].links.length) {
+    throw new Error("工作档全视野机位没有渲染全部连线");
+  }
   if (iconSource.length) {
     result.violations.iconSource = iconSource.length;
     result.details.iconSource = iconSource;
@@ -731,7 +764,10 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }
 await runDesignStates(directory, inspectState, subset.length ? subset : states, { drawers: true, theme, verifyLinks: strict });
-if (strict) await runDesignStates(directory, inspectState, ['S1'], { theme, sizes: [[1440, 1400]], verifyLinks: true });
+if (strict) {
+  await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true });
+  await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true });
+}
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette }, tokenViolations,

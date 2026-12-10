@@ -5,7 +5,7 @@ import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { boardStatusLabels } from './board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
-import { edgeEndpoints, routeEdge } from './edge-routing.mjs';
+import { allocateEdgeEndpoints, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
@@ -124,20 +124,7 @@ function graphOf(scene, onFollow) {
     port("back-out", "source", Position.Left, 0, board.h / 2),
     port("back-in", "target", Position.Right, board.w, board.h / 2),
   ]]));
-  const byId = new Map(scene.boards.map(board => [board.id, board]));
-  const edgesByPair = new Map();
-  for (const edge of scene.edges) {
-    const key = JSON.stringify([edge.from, edge.to]);
-    if (!edgesByPair.has(key)) edgesByPair.set(key, []);
-    edgesByPair.get(key).push(edge);
-  }
-  const endpoints = scene.edges.map(edge => {
-    const source = byId.get(edge.from);
-    const target = byId.get(edge.to);
-    const reverse = edgesByPair.get(JSON.stringify([edge.to, edge.from]));
-    const { start, end, back } = edgeEndpoints(source, target, edge.anchor?.point, reverse);
-    return { edge, source, target, start, end, back };
-  });
+  const endpoints = allocateEdgeEndpoints(scene.boards, scene.edges);
   const entries = new Map();
   const entryKey = ({ target, end }) => JSON.stringify([target.id, end.x, end.y]);
   for (const endpoint of endpoints) {

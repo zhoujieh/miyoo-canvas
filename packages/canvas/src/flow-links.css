@@ -12,6 +12,7 @@
   fill: none;
   stroke: transparent;
   stroke-width: 12px;
+  stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   pointer-events: stroke;
   cursor: pointer;

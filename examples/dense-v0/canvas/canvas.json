@@ -410,6 +410,20 @@
       "from": "board-14",
       "to": "board-13",
       "label": "修改地址"
+    },
+    {
+      "id": "link-22",
+      "kind": "navigate",
+      "from": "board-14",
+      "to": "board-11",
+      "label": "返回支付复核"
+    },
+    {
+      "id": "link-23",
+      "kind": "navigate",
+      "from": "board-14",
+      "to": "board-14",
+      "label": "重新核对地址"
     }
   ]
 }

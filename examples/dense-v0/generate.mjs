@@ -39,13 +39,16 @@ const transitions = [
   [12, 11, '重新支付'],
   [13, 14, '确认开票地址'],
   [14, 13, '修改地址'],
+  [14, 11, "返回支付复核"],
+  [14, 14, "重新核对地址"],
 ];
 const links = transitions.map(([from, to, label, kind = 'navigate', y], index) => ({
   id: `link-${index + 1}`, kind, from: boardId(from - 1), to: boardId(to - 1),
   ...(label && { label }), ...(y !== undefined && { anchor: { point: { x: 1, y } } }),
 }));
 const groupInset = { x: 24, y: 72 };
-const positions = flowLayout(scenes.map(scene => ({ ...scene, ...device })), links,
+const positions = flowLayout(scenes.map(scene => ({ ...scene, ...device })), links.filter(({ from, to }) => scenes.find(scene => scene.id === from).parent ===
+  scenes.find(scene => scene.id === to).parent),
   { ...groupInset, columnGap: 190, rowGap: 120, groupGap: 120 });
 const nodes = {};
 for (const group of groups) {

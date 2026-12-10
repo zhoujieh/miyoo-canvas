@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { arrowPathOf, boardBounds, edgeEndpoints, placeEdgeLabel, routeEdge } from '../src/edge-routing.mjs';
+import { allocateEdgeEndpoints, arrowPathOf, boardBounds, edgeEndpoints, horizontalChords, placeEdgeLabel, routeEdge } from '../src/edge-routing.mjs';
 
 const board = (id, x, y, w = 140, h = 180) => ({ id, x, y, w, h });
 const first = board('a', 0, 0);
@@ -41,11 +41,11 @@ function assertClear(result, obstacles) {
 }
 
 test('无障碍时保留原控制点和 SVG 路径', () => {
-  const target = board('b', 640, 260);
+  const target = board('b', 640, 140);
   const result = route(first, target);
   assert.equal(result.mode, 'default');
-  assert.equal(result.path, 'M 140 90 C 370 90, 410 350, 640 350');
-  assert.deepEqual(result.midpoint, { x: 390, y: 220 });
+  assert.equal(result.path, 'M 140 90 C 370 90, 410 230, 640 230');
+  assert.deepEqual(result.midpoint, { x: 390, y: 160 });
 });
 
 test('绕过一块挡路画板和标题带', () => {
@@ -72,8 +72,11 @@ test("回连在源左缘出发，沿原公式进入目标右缘", () => {
 });
 
 test("互连的端口各错开 16px，并避开正向锚点", () => {
-  const forward = edgeEndpoints(first, last);
-  const backward = edgeEndpoints(last, first, undefined, [{}, { anchor: { point: { y: 0.2 } } }]);
+  const [forward, backward] = allocateEdgeEndpoints([first, last], [
+    { from: "a", to: "b" },
+    { from: "b", to: "a" },
+    { from: "a", to: "b", anchor: { point: { y: 0.2 } } },
+  ]);
   assert.equal(backward.start.y - forward.end.y, 16);
   assert.equal(backward.end.y - forward.start.y, 16);
   assert.equal(backward.start.x, forward.end.x);
@@ -119,10 +122,63 @@ test('找不到限长内的连线时回退到默认曲线', () => {
   assert.equal(result.path, route(first, last).path);
 });
 
-test('自环保持原上拱', () => {
+test("大落差的畅通曲线也要满足箭头长度处的弦线", () => {
+  const source = board("submit", 2064, 72, 320, 400);
+  const target = board("progress", 2574, 1764, 320, 400);
+  const result = route(source, target);
+  assert.equal(result.mode, "routed");
+  assert.ok(horizontalChords(result, 1.8 * 2.8 / 0.35));
+  assert.ok(result.segments[0].every(p => p.y === 272));
+  assert.ok(result.segments.at(-1).every(p => p.y === 1964));
+});
+
+test("非互连回连避开同侧其他入线、正向出口和已分配回连", () => {
+  const boards = [
+    board("b", 534, 72, 320, 400), board("g", 1044, 72, 320, 400),
+    board("h", 1554, 72, 320, 400), board("f", 2064, 72, 320, 400),
+  ];
+  const [bg, gh, bf, hb, fb] = allocateEdgeEndpoints(boards, [
+    { from: "b", to: "g" }, { from: "g", to: "h" }, { from: "b", to: "f" },
+    { from: "h", to: "b" }, { from: "f", to: "b" },
+  ]);
+  assert.deepEqual(gh.end, { x: 1554, y: 272 });
+  assert.deepEqual(hb.start, { x: 1554, y: 288 });
+  assert.equal(hb.end.x, bg.start.x);
+  assert.equal(hb.end.y - bg.start.y, 16);
+  assert.ok(Math.abs(fb.end.y - bf.start.y) >= 16);
+  assert.ok(Math.abs(fb.end.y - hb.end.y) >= 16);
+});
+
+test("评审反例二的 Q→T 可从 16px 缝隙绕过 R", () => {
+  const q = board("q", 360, 72, 320, 400), t = board("t", 1200, 72, 320, 400);
+  const obstacles = [board("p", 24, 72, 320, 400), board("r", 696, 72, 320, 400), board("s", 360, 700, 320, 400)];
+  const result = route(q, t, obstacles);
+  assert.equal(result.mode, "routed");
+  assert.ok(result.segments[0][3].x <= 696);
+  for (const obstacle of obstacles) {
+    const box = boardBounds(obstacle);
+    assert.ok(samples(result.segments).every(p => p.x <= box.left || p.x >= box.right || p.y <= box.top || p.y >= box.bottom));
+  }
+});
+
+test("自环拱出标题带 16px，水平进入且标签可落在环顶", () => {
   const result = route(first, first);
-  assert.equal(result.mode, 'self');
-  assert.equal(result.path, 'M 140 90 C 212 -54, -72 -54, 0 90');
+  assert.equal(result.mode, "self");
+  const box = boardBounds(first);
+  const points = samples(result.segments);
+  assert.ok(Math.min(...points.map(p => p.y)) <= box.top - 16);
+  assert.ok(points.every(p => p.x <= box.left || p.x >= box.right || p.y <= box.top || p.y >= box.bottom));
+  assert.ok(horizontalChords(result));
+  const { rest } = placeEdgeLabel(result, { width: 64, height: 18 }, [boardBounds(first, 4)], []);
+  assert.deepEqual(rest.center, result.midpoint);
+});
+
+test("标签碰撞用胶囊实际宽，不占满 foreignObject", () => {
+  const result = route(first, last);
+  const obstacle = { left: 554, right: 590, top: 78, bottom: 100 };
+  const { rest } = placeEdgeLabel(result, { width: 180, collisionWidth: 54, height: 20 }, [obstacle], []);
+  assert.deepEqual(rest.center, result.midpoint);
+  assert.equal(rest.box.right - rest.box.left, 54);
 });
 
 test('标签从中点移到最近空隙，完全盖住时隐藏', () => {
