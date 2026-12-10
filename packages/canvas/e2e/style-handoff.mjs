@@ -133,7 +133,8 @@ try {
         return [x + width / 2, y + height / 2];
       }), '网页菜单项');
       await b.clickAt(...point);
-      await b.wait('input[aria-label="网页地址"]');
+      await waitFor(() => b.evaluate(() => document.querySelector('.workspace-tab-content:not([hidden]) input[aria-label="网页地址"]') &&
+        document.activeElement.matches('.workspace-tab [role="tab"][aria-selected="true"]')), '网页标签完成切换和聚焦');
     }
     const preview = async () => {
       await b.focus(plane);
@@ -155,15 +156,21 @@ try {
       return result;
     }, button(label));
     async function clickNamed(name, scope) {
-      const point = await waitFor(() => b.evaluate((name, scope) => {
-        const parent = scope ? document.querySelector(scope) : document;
-        const node = [...(parent?.querySelectorAll('button,a,[role="button"]') ?? [])].find(node =>
-          node.getClientRects().length && (node.getAttribute('aria-label') === name || node.textContent.trim() === name));
-        if (!node) return;
-        node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const rect = node.getBoundingClientRect();
-        return [rect.x + rect.width / 2, rect.y + rect.height / 2];
-      }, name, scope), name);
+      const point = await waitFor(async () => {
+        const target = await b.evaluate((name, scope) => {
+          const parent = scope ? document.querySelector(scope) : document;
+          const node = [...(parent?.querySelectorAll('button,a,[role="button"]') ?? [])].find(node =>
+            node.getClientRects().length && (node.getAttribute('aria-label') === name || node.textContent.trim() === name));
+          if (!node || node.matches(':disabled, [aria-disabled="true"]')) return;
+          node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          const rect = node.getBoundingClientRect();
+          const point = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+          const hit = document.elementFromPoint(...point);
+          return { point, ready: node.contains(hit), hoverField: node.closest('.canvas-inspector-field')?.contains(hit) };
+        }, name, scope);
+        if (target?.ready) return target.point;
+        if (target?.hoverField) await b.mouse('mouseMoved', ...target.point, 'none');
+      }, name);
       await b.clickAt(...point);
     }
     const sessions = new Map();
@@ -290,6 +297,9 @@ try {
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
     await visibleText(panelTitle, '确认订单');
+    // 沿用修改单回归的固定检查器布局，跟随定位由 S11 单独验证。
+    await clickNamed('固定到右侧');
+    await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
     await b.wait('.ui-board-properties [aria-label="设备"] [role="combobox"]');
     const titleInput = '.inspector-fields input[aria-label="标题"]';
     await b.fill(titleInput, '订单配送');
@@ -437,8 +447,7 @@ try {
     await b.key('Enter');
     await computed('checkout', 'color', 'rgb(176, 36, 67)');
     assert.deepEqual(await style('checkout', 'color'), ['rgb(176, 36, 67)', 'var(--brand-primary)', 'important']);
-    await b.wait(button('为文字颜色选择 Token · --brand-primary'));
-    await b.click(button('为文字颜色选择 Token · --brand-primary'));
+    await openTokenPicker('为文字颜色选择 Token · --brand-primary');
     await b.wait('.canvas-token-options [aria-selected="true"]');
     await b.key('Escape');
     await waitFor(async () => !(await b.query(openToken)), 'Esc 关闭 Token 选择器');
@@ -479,10 +488,9 @@ try {
     await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.value === '16px', field('fontSize')), '重做已同步到表单');
     await edit('fontSize', '22px');
     await computed('checkout', 'font-size', '22px');
-    const statusHistory = label => '[data-slot="status-right"] ' + button(label);
-    await b.click(statusHistory('撤销样式修改'));
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'font-size', '16px');
-    await b.click(statusHistory('重做样式修改'));
+    await clickNamed('重做样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'font-size', '22px');
     console.log('实测 点选、计算样式、三项实时覆写、非法 CSS 拒绝与样式撤销重做通过');
 
@@ -767,8 +775,7 @@ try {
       });
     });
     await b.fill(activeAddress, unlistedOriginUrl);
-    await b.focus(activeAddress);
-    await b.key('Enter');
+    await clickNamed('加载', '.workspace-tab-content:not([hidden])');
     await waitFor(() => b.evaluate((selector, url) => document.querySelector('.workspace-tab-content:not([hidden]) ' + selector)?.src === url,
       embedded, unlistedOriginUrl), '未登记来源已提交到当前网页标签');
     await waitFor(() => b.evaluate(origin => window.miyooFrameViolations.some(uri => uri.startsWith(origin)),

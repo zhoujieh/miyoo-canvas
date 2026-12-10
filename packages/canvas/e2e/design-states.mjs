@@ -71,7 +71,7 @@ async function chooseElement(b, number) {
   }, selector + ' 悬停');
   await b.clickAt(...point);
   await waitFor(() => b.evaluate(selector => window.miyooDesignPick === selector, selector), selector + ' 点选');
-  await b.wait('[data-testid="selected-element"]');
+  await waitFor(async () => (await b.text('.ui-panel-subtitle'))?.endsWith(' · ' + selector), selector + ' 检查器已切换');
   return rect;
 }
 
@@ -114,7 +114,9 @@ async function verifyFollow(b, origin, inspect, context, evidence) {
     const value = await geometry();
     return value?.adjacent && value;
   };
-  const initial = await waitFor(adjacent, '#detail-3 右侧 16px');
+  const initial = await waitFor(adjacent, '#detail-3 右侧 16px').catch(async error => {
+    throw new Error(error.message + ' ' + JSON.stringify(await geometry()), { cause: error });
+  });
   await inspect(b, { ...context, variant: 'follow' });
 
   const [x, y] = await canvasBackground(b);
@@ -174,6 +176,19 @@ async function verifyFollow(b, origin, inspect, context, evidence) {
   });
 }
 
+async function setCssMode(b, enabled) {
+  const button = action('编辑 CSS 值');
+  const pressed = button + `[aria-pressed="${enabled}"]`;
+  if (await b.query(pressed)) return;
+  await waitFor(() => b.evaluate(selector => {
+    const control = document.querySelector(selector);
+    control?.focus({ preventScroll: true });
+    return document.activeElement === control;
+  }, button), 'CSS 模式按钮已聚焦');
+  await b.key('Enter');
+  await b.wait(pressed);
+}
+
 async function editDrafts(b, exportOpen) {
   await b.wait(frame + '[data-miyoo-bridge="ready"]');
   await b.focus(plane);
@@ -181,7 +196,7 @@ async function editDrafts(b, exportOpen) {
   await b.wait(plane + '[data-mode="edit"]');
   for (let number = 1; number <= 6; number++) {
     await chooseElement(b, number);
-    if (!await b.query(action('编辑 CSS 值') + '[aria-pressed="true"]')) await b.click(action('编辑 CSS 值'));
+    await setCssMode(b, true);
     const fields = number < 6 ? draftFields.slice(0, 4) : draftFields;
     for (const [prop, value] of fields) {
       const input = `input[data-style-property="${prop}"]`;
@@ -271,7 +286,7 @@ async function verifySlice(b, state, width, height) {
   }
   if (state === 'S7') {
     assert.equal(Math.round(visuals.inspector.width), 280, '检查器默认宽度 280px');
-    assert.ok(visuals.inspector.height <= 136, '右栏空状态紧凑');
+    assert.ok(visuals.inspector.height <= 136, `右栏空状态紧凑（实测 ${visuals.inspector.height}px，上限 136px）`);
     assert.equal(Math.round(visuals.tools.left - visuals.inspector.right), 8, '检查器与工具胶囊间距 8px');
     assert.deepEqual(await b.evaluate(() => [...document.querySelectorAll('.ui-empty-footer-action')].map(button => {
       const style = getComputedStyle(button);
@@ -289,7 +304,7 @@ function cameraFor(state, width) {
     S4c: [295, 85, 0.8, 'flow-1'], S5a: [295, 85, 0.8, 'flow-1'], S5b: [295, 85, 0.8, 'flow-1'],
     S6: [290, 80, 0.8, 'flow-1'], S6b: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'],
     S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
-    S10: [295, 85, 0.8, 'flow-1'], S11: [295, 85, 0.8, 'flow-1'],
+    S10: [295, 85, 0.8, 'flow-1'], S11: [295, 32, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom } } };
@@ -395,6 +410,7 @@ export async function runDesignStates(output, inspect, selected = states, {
               await b.click(action('属性 / 修改单'));
               await b.click(action('属性 / 修改单'));
               await b.click(first + ' .board-title');
+              await b.wait('#canvas-inspector[data-floating-side]:not([inert])');
               await b.click(action('固定到右侧'));
               await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
               await b.clickAt(...point);
@@ -414,14 +430,13 @@ export async function runDesignStates(output, inspect, selected = states, {
               await b.key('v');
               await b.wait(plane + '[data-mode="edit"]');
               await chooseElement(b, 1);
-              const cssMode = action('编辑 CSS 值');
-              await b.click(cssMode);
+              await setCssMode(b, true);
               const changed = 'input[data-style-property="fontSize"]';
               await b.point(changed);
               await b.fill(changed, '15px');
               await b.key('Tab');
               await b.wait('.canvas-inspector-section[aria-label="排版"] [data-changed="true"]');
-              await b.click(cssMode);
+              await setCssMode(b, false);
               const toggles = '.canvas-inspector-section button.ui-section-header[aria-expanded][aria-controls]';
               const group = title => `.canvas-inspector-section[aria-label="${title}"] button.ui-section-header`;
               await b.wait(group('布局') + '[aria-expanded="true"]');
@@ -526,6 +541,13 @@ export async function runDesignStates(output, inspect, selected = states, {
               await waitFor(() => b.evaluate(() => ![...document.querySelectorAll('[role="tooltip"]')]
                 .some(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))), '检查器提示已收起');
             }
+            if (drawer) await waitFor(() => b.evaluate(() => {
+              const dialog = document.querySelector('dialog.workspace-drawer:modal');
+              const header = dialog?.querySelector('[data-design-panel-header]');
+              if (!header || dialog.getAnimations().some(animation => animation.playState === 'running')) return false;
+              const { x, y, width, height } = header.getBoundingClientRect();
+              return header.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+            }), '抽屉标题进入视口');
             await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
             if (!drawer && ['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
             if (state === 'S9') {

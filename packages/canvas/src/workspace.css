@@ -434,7 +434,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 [data-design-empty-inspector] > .workspace-inspector { overflow: visible; }
 .ui-inspector.ui-panel, .ui-inspector-empty.ui-panel { padding: var(--spacing-lg); }
-.ui-inspector-empty { inline-size: 100%; }
+.ui-inspector-empty.ui-panel { inline-size: 100%; padding-block: var(--spacing-md); }
 :is(.workspace-inspector, .workspace-review-drawer) .ui-inspector-empty .inspector-title {
   min-block-size: var(--panel-header-height);
   border: 0;
@@ -659,7 +659,7 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   inline-size: 100%; min-inline-size: 0; justify-content: flex-start;
   background: var(--color-background-muted);
 }
-.canvas-style-inspector button[aria-pressed="true"] {
+.canvas-style-inspector .astryx-button[aria-pressed="true"] {
   background-color: var(--color-background-muted);
   outline: 1px solid var(--color-border-emphasized);
   outline-offset: -1px;

@@ -272,7 +272,7 @@ function measure(state, palette, exemptions, checks) {
     S6: '.review-sidebar-list .ui-list-row',
   };
   if (panelRows[state]) {
-    const panel = document.querySelector('#canvas-inspector .ui-inspector');
+    const panel = document.querySelector('#canvas-inspector:not([inert]) .ui-inspector, .workspace-review-drawer[open] .ui-inspector');
     const title = panel?.querySelector('.ui-panel-title');
     const aligned = panel ? [...panel.querySelectorAll(panelRows[state])].filter(visible) : [];
     if (!title || !aligned.length) issue('panelPadding', panel ?? plane, '缺少面板标题或内容');
@@ -413,7 +413,7 @@ function measure(state, palette, exemptions, checks) {
     if (!/^M [^A-Z]+ C [^A-Z]+$/.test(d) || stroke !== highlightColor) issue('linkStyle', path, { d, stroke, highlightColor });
   }
   const labels = nodes.filter(node => node.matches('.flow-link-label'));
-  const zoom = Math.round(parseFloat(document.querySelector('.workspace-zoom').textContent)) / 100;
+  const zoom = Number(css(plane).getPropertyValue('--miyoo-camera-zoom'));
   for (const [index, label] of labels.entries()) {
     const style = css(label);
     const fontSize = parseFloat(style.fontSize);

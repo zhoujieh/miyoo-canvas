@@ -7,13 +7,16 @@ import { waitFor } from './cdp.mjs';
 import { runDesignStates, themeScreens } from './design-states.mjs';
 
 const args = process.argv.slice(2);
-assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e'].includes(args[0])), '参数为 --p6b、--p6d 或 --p6e');
+assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate'].includes(args[0])),
+  '参数为 --p6b、--p6d、--p6e 或 --p6-integrate');
 const p6b = args.includes('--p6b');
 const p6d = args.includes('--p6d');
 const p6e = args.includes('--p6e');
+const integration = args.includes('--p6-integrate');
 const directory = p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
   : p6b ? fileURLToPath(new URL('../../../docs/results/p6b-shots/', import.meta.url))
   : p6e ? fileURLToPath(new URL('../../../docs/results/p6e-shots/', import.meta.url))
+  : integration ? fileURLToPath(new URL('../../../docs/results/p6-integrate-shots/', import.meta.url))
   : await mkdtemp(path.join(tmpdir(), 'miyoo-design-screens-'));
 await mkdir(directory, { recursive: true });
 console.log('截图目录 ' + directory);
@@ -40,7 +43,7 @@ async function capture(browser, { state, width, height, theme, variant }) {
     await waitFor(() => browser.evaluate(title => [...document.querySelectorAll('[role="tooltip"]')]
       .some(node => node.checkVisibility() && node.textContent.includes(title)), title), '场景悬停显示完整标题');
   }
-  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d ? '-' + theme : ''}-${width}x${height}.png`);
+  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration ? '-' + theme : ''}-${width}x${height}.png`);
   await browser.shot(filename);
   console.log(filename);
   if (p6d && state === 'S4a') {
@@ -171,7 +174,60 @@ async function verifyTheme(browser) {
   console.log(JSON.stringify({ startUp, reduced, opaquePan, glassPan, liveSystemSwitch: true }));
 }
 
-if (p6d) {
+async function verifyWorkspaceControls(browser) {
+  for (const [width, height] of [[1440, 900], [1024, 720], [560, 720]]) {
+    await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    const geometry = await browser.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const regions = ['.workspace-topbar', '.workspace-tabs', '.workspace-top-actions', '.canvas-controls', '[aria-label^="主题："]'];
+      const boxes = regions.map(selector => document.querySelector(selector).getBoundingClientRect().toJSON());
+      const overlaps = boxes.flatMap((a, index) => boxes.slice(index + 1).flatMap((b, offset) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+          ? [[regions[index], regions[index + offset + 1]]] : []));
+      const controls = [...document.querySelectorAll('.workspace-top-actions button, .canvas-controls button, button[aria-label^="主题："]')];
+      const blocked = controls.filter(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return width && height && !button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }).map(button => button.getAttribute('aria-label'));
+      return { overlaps, blocked, controls: controls.length };
+    });
+    assert.ok(geometry.controls >= 3);
+    assert.deepEqual(geometry.overlaps, [], `${width}px 工作区控件不重叠`);
+    assert.deepEqual(geometry.blocked, [], `${width}px 工作区按钮可命中`);
+    console.log(`${width}px 控件几何：${JSON.stringify(geometry)}`);
+  }
+  await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+}
+
+if (integration) {
+  async function captureIntegration(browser, info) {
+    if (info.state === 'S11' && info.variant !== 'fixed') return;
+    if (info.state === 'S4a') await browser.wait('#canvas-inspector[data-floating-side]:not([inert])');
+    if (info.variant === 'fixed') {
+      const selectedPin = await browser.evaluate(() => {
+        const pin = document.querySelector('button[aria-label="取消固定"][aria-pressed="true"]');
+        if (!pin) return false;
+        const style = getComputedStyle(pin);
+        const color = token => {
+          const sample = document.createElement('span');
+          sample.style.color = `var(${token})`;
+          pin.append(sample);
+          const result = getComputedStyle(sample).color;
+          sample.remove();
+          return result;
+        };
+        return style.backgroundColor === color('--colors-primary') && style.color === color('--colors-on-primary');
+      });
+      assert.ok(selectedPin, '固定图钉使用成对的选中态前景和背景 token');
+    }
+    await capture(browser, info);
+    if (info.state === 'S1') await verifyWorkspaceControls(browser);
+  }
+  for (const theme of ['light', 'dark']) {
+    await runDesignStates(directory, captureIntegration, ['S1', 'S2', 'S4a', 'S10', 'S11'], { theme, sizes: [[1440, 900]] });
+  }
+  await runDesignStates(directory, captureIntegration, ['S2', 'S4a'], { sizes: [[1024, 720]] });
+} else if (p6d) {
   for (const theme of ['light', 'dark']) {
     await runDesignStates(directory, async (browser, info) => {
       await capture(browser, info);
