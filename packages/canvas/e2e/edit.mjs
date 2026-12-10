@@ -33,7 +33,7 @@ const annotations = path.join(project, 'canvas', 'annotations.json');
 const layout = path.join(project, 'canvas', 'layout.json');
 await cp(fixture, project, { recursive: true });
 const raw = await rawRead(canvas);
-const testRaw = raw.replace(/("kind": "flow"\n    }),/, '$1,\n    {"id":"secondary-flow","title":"排序验证","kind":"flow"},')
+const testRaw = raw.replace(/("kind": "flow"\n    }),/, '$1,\n    {"id":"secondary-flow","title":"排序验证","kind":"flow","navIcon":"icon-suo"},')
   .replace('"title": "确认订单"', '"title": "确认订单",\n      "x-extra" : [ 1e2, "保留" ]')
   .replace('"device": "phone-small"', '"device": {"w":360,"h":640,"legacy":[ 1e2 ]}');
 await writeFile(canvas, testRaw);
@@ -176,6 +176,10 @@ try {
     await b.call('DOM.setFileInputFiles', { files: [localMd], nodeId: fileInput });
     await visibleText(documentPanel + ' .workspace-markdown h1', '从本地读取');
     await visibleText(tabById, '本地需求');
+    const configuredIcon = '[data-scene-order-id="secondary-flow"] .scene-nav-glyph';
+    await b.wait(configuredIcon);
+    assert.equal(await b.evaluate(selector => getComputedStyle(document.querySelector(selector), '::before').content,
+      configuredIcon), JSON.stringify('\ue66d'), '场景数据配置的锁形图标生效');
     await b.click('[data-scene-order-id="secondary-flow"] .scene-nav-item');
     await b.wait(canvasTab + '[aria-selected="true"]');
     await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
@@ -676,6 +680,72 @@ try {
     await writeFile(path.join(artifacts, 'annotations-added.json'), addedRaw);
     await writeFile(path.join(artifacts, 'annotations-edited.json'), editedRaw);
     console.log('三种右键菜单、原生菜单让路、键盘位置、禁用项、辅助线和焦点回位通过');
+
+    const flowGroup = '.scene-nav-group[aria-label="用户使用场景"]';
+    const flowHeader = flowGroup + ' .scene-nav-group-heading';
+    const checkoutRow = '[data-scene-order-id="checkout-flow"]';
+    const secondaryRow = '[data-scene-order-id="secondary-flow"]';
+    const order = () => b.evaluate(selector => [...document.querySelectorAll(selector + ' [data-scene-order-id]')]
+      .map(row => row.dataset.sceneOrderId).join(','), flowGroup);
+    const waitOrder = expected => waitFor(async () => await order() === expected.join(','), '场景次序 ' + expected.join('、'));
+    const waitDisplaced = row => waitFor(() => b.evaluate(selector => Boolean(document.querySelector(selector)?.style.transform), row),
+      '拖动到另一场景');
+    const [mouseFromX, mouseFromY] = await b.point(checkoutRow + ' .scene-nav-item');
+    const [mouseToX, mouseToY] = await b.point(secondaryRow + ' .scene-nav-item');
+    await b.mouse('mouseMoved', mouseFromX, mouseFromY, 'none');
+    await b.mouse('mousePressed', mouseFromX, mouseFromY, 'left', 1);
+    await b.wait(checkoutRow + '[data-scene-dragging="true"]');
+    await b.mouse('mouseMoved', mouseToX, mouseToY, 'left', 1);
+    await waitDisplaced(secondaryRow);
+    await b.mouse('mouseReleased', mouseToX, mouseToY);
+    await waitOrder(['secondary-flow', 'checkout-flow']);
+    // @dnd-kit 在放下后的 50ms 内拦截 click，模拟下一次独立操作。
+    await delay(60);
+    await b.click(flowHeader + ' .ui-section-title');
+    await b.wait(flowHeader + '[aria-expanded="false"]');
+    assert.equal((await b.text(flowHeader + ' .ui-section-count')).trim(), '2');
+    await b.call('Page.reload');
+    await b.wait(flowHeader + '[aria-expanded="false"]');
+    assert.ok(await b.evaluate(selector => document.querySelector(selector).getClientRects().length === 0, checkoutRow));
+
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 560, height: 720, deviceScaleFactor: 1, mobile: true });
+    await b.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const drawer = '.workspace-drawer[open][aria-label="场景"]';
+    const touch = (type, touchPoints = []) => b.call('Input.dispatchTouchEvent', { type, touchPoints });
+    async function tap(selector) {
+      await b.wait(selector);
+      const [x, y] = await waitFor(async () => {
+        const point = await b.point(selector);
+        return b.evaluate(async (selector, [x, y]) => {
+          await new Promise(requestAnimationFrame);
+          const node = document.querySelector(selector);
+          const { left, top, width, height } = node.getBoundingClientRect();
+          const stable = Math.abs(x - (left + width / 2)) < 1 && Math.abs(y - (top + height / 2)) < 1;
+          return stable && document.elementFromPoint(x, y)?.closest(selector) === node && [x, y];
+        }, selector, point);
+      }, '触摸目标可点：' + selector);
+      await touch('touchStart', [{ x, y }]);
+      await touch('touchEnd');
+    }
+    await tap(action('切换场景'));
+    await b.wait(drawer + ' ' + flowHeader + '[aria-expanded="false"]');
+    await tap(flowHeader);
+    await b.wait(flowHeader + '[aria-expanded="true"]');
+    await waitOrder(['secondary-flow', 'checkout-flow']);
+    const [touchFromX, touchFromY] = await b.point(secondaryRow + ' .scene-nav-item');
+    const [touchToX, touchToY] = await b.point(checkoutRow + ' .scene-nav-item');
+    await touch('touchStart', [{ x: touchFromX, y: touchFromY }]);
+    await b.wait(secondaryRow + '[data-scene-dragging="true"]');
+    await touch('touchMove', [{ x: touchToX, y: touchToY }]);
+    await waitDisplaced(checkoutRow);
+    await touch('touchEnd');
+    await waitOrder(['checkout-flow', 'secondary-flow']);
+    await delay(60);
+    await tap(secondaryRow + ' .scene-nav-item');
+    await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
+    await waitFor(async () => !await b.query(drawer), '导航抽屉选中后关闭');
+    console.log('实测 鼠标拖动、折叠刷新记忆、触摸拖动、窄屏抽屉切场景和配置图标通过');
   });
   console.log('截图与字节比对样本：' + artifacts);
 } finally {

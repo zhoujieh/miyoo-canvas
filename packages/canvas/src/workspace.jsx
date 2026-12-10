@@ -240,7 +240,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   }
 
   const sceneNavProps = { current, onSwitch: chooseScene, order };
-  const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} />;
+  const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} total={entries.length - 1} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
   const compactInspector = mode === 'preview' && styles.handoff.summary.elements === 0;
   const inspectorClose = <ToolButton label="关闭检查器" icon={X} className="workspace-inspector-close" onClick={closeInspector} />;
