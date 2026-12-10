@@ -6,7 +6,7 @@
 
 - **Claude（负责人）负责规划、评审与收口**：读方案与现状、拆任务、写任务书、定验收标准、评审 Codex 的产出、向用户汇报，并**直接执行分支合并、提交与推送**（不再外派 Codex，用户 2026-12-09 确认）。
 - **Codex 负责执行**：按任务书写代码、改配置、跑探针与脚本、生成数据、提交本任务分支。
-- Claude 可以直接写或改的只有**文字类产物**：`docs/` 下的方案、任务书、约定与结果文档（按场景分在 `plan/`、`tasks/`、`conventions/`、`results/`，见 `docs/conventions/分支与工作树管理约定.md` §6）、`CLAUDE.md`、`AGENTS.md`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Codex 改。
+- Claude 可以直接写或改的只有**文字类产物**：`docs/` 下的方案、任务书、约定与结果文档（按场景分在 `plan/`、`tasks/`、`conventions/`、`results/`，见 `docs/conventions/分支与工作树管理约定.md` §4）、`CLAUDE.md`、`AGENTS.md`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Codex 改。
 - 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态）Claude 可以自己跑，用来评审与验收。
 - 例外：用户当次明确说「你来改」时，按用户说的办。
 
@@ -16,7 +16,7 @@
 
 - **起 worker**：`orca orchestration worker-start --environment local --spec-file <任务书路径> --worktree <current|选择器|new-child> --agent <codex|claude|antigravity|…> --model <模型id> --effort <等级> --json`。任务书用 Write 写成文件再 `--spec-file` 传入，**不用 heredoc**。`--effort` 必须和 `--model` 一起给。
 - **按任务选 agent**：写代码和跑脚本交 `codex`；需要不同视角的独立评审可再派另一种 agent（如 `claude`）只读审查，别让评审者改代码。选哪个 agent、哪个模型都要写进任务书的「选用」一行。
-- **工作树一律挂在主检出下作为子项**：创建用 `new-child`，父项写主检出的精确选择器（不写 `active`/`current`，防止嵌套成孙项），不用 `--no-parent`；已有游离的用 `orca worktree set --parent-worktree` 补挂。细则见 `docs/conventions/分支与工作树管理约定.md` §3.1.1。
+- **工作树**：在**主检出目录**里起 worker，用 `--worktree new-child --name <短名> --base-branch <起点分支>`；挂到主检出下、依赖安装、释放终端等由 Orca 设置负责，不另写规则。分支命名、回收、需要你在 Orca 里改的设置见 `docs/conventions/分支与工作树管理约定.md`。
 - **并行**：互相独立的 worker 一次性起（上限约 4 个），读 `references/parallel-start.md` 的写法；**同一工作区同一时间只让一个 worker 改文件**，要并行改就用 `--worktree new-child --name <短名>` 给每个 worker 单开工作区，由编排技能创建，不自己建。
 - **起完就结束这一轮**，由 Orca 在 worker 汇报时唤醒；**不轮询、不挂监视器、不读 worker 的终端**。要看进度用 `orca orchestration worker-read --dispatch <id>`，要追加指令用 `orca orchestration send --to dispatch:<id> --subject … --body …`（加 `--interrupt` 可打断当前回合）。
 - worker 汇报（`worker_done`）后我评审：看 `git diff`、核对验收命令、核对约束；不通过用 `send` 让它在原会话里改，通过才向用户汇报，按「任务 → 结果 → 证据 → 未解决问题」逐项说明。
@@ -55,7 +55,7 @@ Codex 可选型号以 `~/.codex/models_cache.json` 中 `visibility` 为 `list` �
 - 看 `git diff`，跑任务书里的验收命令，核对范围是否越界、约束是否遵守、结论是否标注实测/推测。
 - 不通过就写明差距，回给 Codex 重做；通过才向用户汇报。汇报用简明中文，结论先行，如实说失败与未做的部分。
 - 只有 Claude 能核对的事（与方案 v5 是否一致、是否该改方案）由 Claude 判断并写进 `docs/plan/`。
-- 分支命名、工作树使用、回收与定期盘点按 `docs/conventions/分支与工作树管理约定.md` 办。
+- 分支命名、回收与需要用户在 Orca 里改的设置按 `docs/conventions/分支与工作树管理约定.md` 办。
 
 ## 共同约束（Claude 与 Codex 都适用）
 
@@ -64,7 +64,7 @@ Codex 可选型号以 `~/.codex/models_cache.json` 中 `visibility` 为 `list` �
 - 仓库内不得出现旧项目的名称、路径、内网域名；协议、环境变量、MCP 名、命令统一 `miyoo` 前缀。
 - 提交身份用本仓已配置的（`zhoujieh` + GitHub noreply），不改全局 git 配置，不换别的身份。
 - 提交标题用简短中文；末尾加 `Co-Authored-By: <执行者自己的模型名> <noreply@anthropic.com 或该模型对应的地址>`，不借用别的模型名。
-- 可向 origin 推送功能分支与 `v0.0.x` 标签；**不强推**。`main` 只在阶段验收通过、用户当次明确授权后，由负责人（规划侧）直接做 fast-forward 推进（`git merge --ff-only`）并推送，不在 `main` 上直接提交（用户 2026-12-09 确认，见 `docs/conventions/分支与工作树管理约定.md` §2.3）。
+- 可向 origin 推送功能分支与 `v0.0.x` 标签；**不强推**。`main` 只在阶段验收通过、用户当次明确授权后，由负责人（规划侧）直接做 fast-forward 推进（`git merge --ff-only`）并推送，不在 `main` 上直接提交（用户 2026-12-09 确认，见 `docs/conventions/分支与工作树管理约定.md` §3.2）。
 - 探针阶段尽量不引入 npm 依赖（纯 Node 内置模块）；确需依赖，先在任务书里写明理由并经用户同意。
 - 不提交含他人 Cookie、令牌、密钥的数据；探针产出的原始结果文件放 `.gitignore`，文档里只写汇总。
 - 需要用户在 Orca 里批准或确认的步骤，明确告诉用户点什么，不绕过。
