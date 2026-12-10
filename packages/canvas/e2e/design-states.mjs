@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { build } from "esbuild";
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
-import { waitFor, withBrowser } from './cdp.mjs';
+import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from './fixtures/board-drag.mjs';
 
 export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18'];
@@ -1161,6 +1161,6 @@ async function runDesignSession(output, inspect, selected, {
   } finally {
     await Promise.all([app?.close(), blank?.close()]);
     upstream.close();
-    await rm(temporary, { recursive: true, force: true });
+    await removeTempDir(temporary);
   }
 }
