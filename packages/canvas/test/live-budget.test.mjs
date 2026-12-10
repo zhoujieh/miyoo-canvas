@@ -2,6 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { capacity, liveFrames } from '../src/live-budget.mjs';
 
+test('右、上、下窄条中超出优先区的画板仍分配快照', () => {
+  const narrow = [{ id: 'right', x: 970, y: 100 }, { id: 'top', x: 100, y: -70 }, { id: 'bottom', x: 100, y: 974 }]
+    .map(board => ({ ...board, w: 100, h: 100, device: { left: 0, right: 0, top: 0, bottom: 0 } }));
+  const full = { left: 0, top: 0, right: 1000, bottom: 1000 };
+  const priority = { left: 50, top: 50, right: 950, bottom: 950 };
+  const sources = new Map(narrow.map(board => [board.id, true]));
+  assert.deepEqual(Object.fromEntries(liveFrames(narrow, sources, full, { x: 0, y: 0, zoom: 1 }, undefined,
+    { maxFrames: 3 }, new Map(), priority)), { right: 'snapshot', top: 'snapshot', bottom: 'snapshot' });
+});
+
 const viewport = { left: 0, right: 500, top: 0, bottom: 300 };
 const device = { left: 0, right: 0, top: 0, bottom: 0 };
 const boards = [

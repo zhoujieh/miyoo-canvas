@@ -182,7 +182,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   inline-size: var(--workspace-toolbar-width);
   box-sizing: border-box;
   max-block-size: calc(100% - 2 * var(--workspace-header-height));
-  overflow: auto;
   cursor: default;
 }
 .canvas-controls > div { align-items: stretch; }
@@ -369,7 +368,8 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   max-block-size: var(--floating-height);
   translate: var(--floating-x, 0px) var(--floating-y, 0px);
 }
-.desktop-panel--floating:not([data-floating-side]) { visibility: hidden; }
+.desktop-panel--floating:not([data-floating-side]),
+.canvas-scene-slot:has(.canvas-plane[data-board-moving]) .desktop-panel--floating { visibility: hidden; }
 .desktop-panel--floating > .workspace-inspector { inline-size: 100%; }
 .desktop-panel-surface { position: relative; max-inline-size: 100%; min-inline-size: 0; }
 .desktop-panel--left .desktop-panel-scene-resizable {
@@ -774,10 +774,9 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 /* 让修改单操作保持可达，列表仍由 PanelBody 滚动。 */
 .ui-panel-body > .style-handoff-footer {
   position: sticky;
-  inset-block-end: 0;
+  inset-block-end: calc(-1 * var(--spacing-lg));
   z-index: 2;
-  background: var(--glass-surface);
-  backdrop-filter: var(--glass-filter);
+  background: var(--colors-surface);
 }
 
 /* 画板移动 */

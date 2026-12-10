@@ -303,7 +303,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 }
 
 .ui-dialog > .ui-panel, .ui-drawer > .ui-panel { max-block-size: inherit; }
-.ui-dialog .ui-panel, .canvas-annotation-card { min-block-size: min(200px, calc(100dvh - 64px)); }
+dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
 .ui-dialog-actions .ui-button:not([data-variant="primary"], [data-variant="destructive"]) { color: var(--colors-text); }
 .ui-dialog-actions .ui-button[data-variant="destructive"] {
   background: var(--colors-danger);
@@ -312,7 +312,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 :root[data-theme="dark"] .ui-dialog-actions .ui-button[data-variant="destructive"] { color: var(--colors-on-primary); }
 .ui-shortcut-group + .ui-shortcut-group {
   margin-block-start: var(--spacing-lg);
-  border-block-start: var(--divider-height) solid var(--colors-border);
+  border-block-start: var(--divider-height) solid var(--colors-border-strong);
   padding-block-start: var(--spacing-sm);
 }
 .ui-shortcut-group .ui-section-header { position: static; }
@@ -325,7 +325,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   color: var(--colors-text);
   font: var(--typography-body);
 }
-.ui-shortcut-row > span { line-height: var(--spacing-lg); }
+.ui-shortcut-row > span { text-wrap: balance; }
 .ui-shortcut-keys {
   display: flex;
   align-items: center;

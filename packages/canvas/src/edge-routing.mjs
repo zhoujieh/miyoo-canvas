@@ -246,12 +246,13 @@ function selfRoute(start, end, board, boards) {
 
 export function previewEdge({ from, to, start, end, source, back }) {
   const direction = back ? point(-1, 0) : east;
-  const lead = Math.max(16, Math.abs(end.x - start.x) * 0.46);
+  // 覆盖最低显示箭头的缩放档，采样弦完整落在水平引线上。
+  const lead = 1.8 * 2.8 / 0.12 + 1;
   const exit = offset(start, direction, lead), entry = offset(end, direction, -lead);
   const joints = from === to
-    ? [exit, point(exit.x, source.y - titleBand - 32), point(entry.x, source.y - titleBand - 32), entry]
-    : [];
-  const segments = joints.length ? fit([start, ...joints, end], 0.2, direction) : [[start, exit, entry, end]];
+    ? [exit, point(exit.x, source.y - titleBand - lead), point(entry.x, source.y - titleBand - lead), entry]
+    : [exit, entry];
+  const segments = fit([start, ...joints, end], 0.2, direction);
   const path = `M ${start.x} ${start.y}` + segments.map(([, a, b, c]) =>
     ` C ${a.x} ${a.y}, ${b.x} ${b.y}, ${c.x} ${c.y}`).join("");
   return { path, mode: "preview", direction };
@@ -278,8 +279,8 @@ export function routeEdge({ from, to, start, end, boards, back = end.x < start.x
     const collision = boards.map(board => boardBounds(board, margin));
     const departureGap = clearanceAt(start, direction, search, source, lead);
     const arrivalGap = clearanceAt(end, reverse, search, target, lead);
-    const out = departureGap === lead ? lead : (departureGap + margin + reserve) / 2;
-    const into = arrivalGap === lead ? lead : (arrivalGap + margin + reserve) / 2;
+    const out = departureGap;
+    const into = arrivalGap;
     // 窄缝容不下整段引线时，在实际缝宽内建图；不把节点落到障碍物内。
     if (departureGap <= margin + reserve || arrivalGap <= margin + reserve) continue;
     const exit = offset(start, direction, out), entry = offset(end, reverse, into);

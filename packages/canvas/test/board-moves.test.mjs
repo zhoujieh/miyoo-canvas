@@ -36,13 +36,13 @@ test('嵌套和未分组画板保存相对容器坐标', () => {
   }
 });
 
-test('回弹包含 44px 标题带，接壤有效，多障碍时取最近交点', () => {
+test('回弹包含 44px 标题带，外扩 48px 后接壤有效，多障碍时取最近交点', () => {
   const board = { x: 0, y: 0, w: 100, h: 100 };
-  assert.deepEqual(nearestBoardPosition({ x: 0, y: 143 }, board, [board], false), { x: 0, y: 144 });
-  assert.deepEqual(nearestBoardPosition({ x: 100, y: 0 }, board, [board], false), { x: 100, y: 0 });
+  assert.deepEqual(nearestBoardPosition({ x: 0, y: 143 }, board, [board], false), { x: 0, y: 192 });
+  assert.deepEqual(nearestBoardPosition({ x: 100, y: 0 }, board, [board], false), { x: 148, y: 0 });
   const obstacles = [{ ...board, x: -90, y: 1 }, { ...board, x: 8, y: -137 }];
-  assert.deepEqual(nearestBoardPosition({ x: 0, y: 0 }, board, obstacles, false), { x: 10, y: 7 });
-  assert.deepEqual(nearestBoardPosition({ x: 0, y: 0 }, board, obstacles, true), { x: 12, y: 8 });
+  assert.deepEqual(nearestBoardPosition({ x: 0, y: 0 }, board, obstacles, false), { x: 58, y: 55 });
+  assert.deepEqual(nearestBoardPosition({ x: 0, y: 0 }, board, obstacles, true), { x: 60, y: 56 });
 });
 
 test('移动历史支持多步撤销、重做及新分支，保留自动布局的空位置', () => {

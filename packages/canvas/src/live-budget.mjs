@@ -49,12 +49,12 @@ export function observeFrameBudget(ceiling, hasDemand, change) {
   return () => cancelAnimationFrame(animation);
 }
 
-export function liveFrames(boards, sources, viewport, camera, selected, budget, previous) {
+export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport) {
   const { areaRatio, maxFrames } = budget;
   const displays = new Map();
-  const width = viewport.right - viewport.left;
-  const height = viewport.bottom - viewport.top;
-  const centerX = viewport.left + width / 2, centerY = viewport.top + height / 2;
+  const width = priority.right - priority.left;
+  const height = priority.bottom - priority.top;
+  const centerX = priority.left + width / 2, centerY = priority.top + height / 2;
   const { x, y, zoom } = camera;
   const candidates = [];
   for (const board of boards) {
@@ -69,8 +69,11 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     if (visibleW <= 0 || visibleH <= 0) continue;
     displays.set(board.id, 'snapshot');
     if (zoom < liveZoom || !maxFrames || areaRatio === 0) continue;
+    const exposed = Math.max(0, Math.min(left + w, priority.right) - Math.max(left, priority.left)) *
+      Math.max(0, Math.min(top + h, priority.bottom) - Math.max(top, priority.top));
+    if (!exposed && board.id !== selected) continue;
     candidates.push({
-      id: board.id, area: visibleW * visibleH, selected: board.id === selected,
+      id: board.id, area: exposed, selected: board.id === selected,
       retained: previous.get(board.id) === 'live',
       distance: Math.hypot(left + w / 2 - centerX, top + h / 2 - centerY),
     });

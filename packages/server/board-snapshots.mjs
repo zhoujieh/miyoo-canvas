@@ -6,7 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { deviceGeometry } from '../canvas/src/devices.mjs';
 import { liveSource } from '../canvas/src/live-budget.mjs';
 
-const lifetime = 60_000;
+const cacheLifetime = 60_000;
+const browserIdle = 30_000;
+const pageDeadline = 15_000;
 const concurrency = 2;
 const cacheBytes = 32 * 1024 * 1024;
 
@@ -68,7 +70,7 @@ async function launchRenderer() {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error('浏览器快照指令超时'));
-      }, 3500);
+      }, method === 'Page.navigate' ? pageDeadline : 3500);
       pending.set(id, { resolve, reject, timer });
       input.write(JSON.stringify({ id, method, params, sessionId }) + '\0');
     });
@@ -96,10 +98,10 @@ async function launchRenderer() {
         await page('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme },
           { name: 'prefers-reduced-motion', value: 'reduce' }] });
         await page('Network.enable');
+        const start = Date.now();
         const navigation = await page('Page.navigate', { url });
         if (navigation.errorText || navigation.isDownload || !navigation.loaderId) throw new Error('页面无法打开');
-        const start = Date.now();
-        while (Date.now() - start < 3000) {
+        while (Date.now() - start < pageDeadline) {
           const status = statuses.get(navigation.loaderId);
           if (status >= 400) throw new Error('页面返回错误状态');
           if (status >= 200) {
@@ -128,7 +130,7 @@ async function launchRenderer() {
   };
 }
 
-export function createBoardSnapshots({ render, launch = launchRenderer } = {}) {
+export function createBoardSnapshots({ render, launch = launchRenderer, lifetime = cacheLifetime } = {}) {
   let renderer, idle, closed = false, running = 0, bytes = 0;
   const cache = new Map(), requests = new Map(), queue = [];
 
@@ -165,7 +167,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer } = {}) {
       void queue.shift()().finally(() => {
         running--;
         run();
-        if (!running && !closed) idle = setTimeout(stopRenderer, 1200);
+        if (!running && !closed) idle = setTimeout(stopRenderer, browserIdle);
       });
     }
   }
@@ -178,14 +180,15 @@ export function createBoardSnapshots({ render, launch = launchRenderer } = {}) {
 
   function get(key, input, refresh) {
     if (closed) return Promise.reject(new Error('快照服务已关闭'));
-    if (requests.has(key)) return requests.get(key);
     const saved = cache.get(key);
     if (saved) {
       cache.delete(key);
       cache.set(key, saved);
       if (!refresh && Date.now() - saved.time < lifetime) return Promise.resolve(saved.image);
     }
-    if (queue.length >= 32) return Promise.reject(new Error('快照队列已满'));
+    const stale = !refresh && saved;
+    if (requests.has(key)) return stale ? Promise.resolve(stale.image) : requests.get(key);
+    if (queue.length >= 32) return stale ? Promise.resolve(stale.image) : Promise.reject(new Error('快照队列已满'));
     clearTimeout(idle);
     const promise = new Promise((resolve, reject) => queue.push(async () => {
       try {
@@ -202,7 +205,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer } = {}) {
     }));
     requests.set(key, promise);
     run();
-    return promise;
+    return stale ? Promise.resolve(stale.image) : promise;
   }
 
   return {

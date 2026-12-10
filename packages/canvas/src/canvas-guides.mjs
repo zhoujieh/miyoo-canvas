@@ -4,6 +4,7 @@ import { overviewId } from './scene-model.mjs';
 // Coordinates are relative to the unscaled canvas content origin.
 export const alignWorld = value => Math.round(value);
 export const boardGrid = 4;
+export const boardClearance = 48;
 
 export function boardDragPosition(origin, delta, zoom, snap) {
   if (delta.x === 0 && delta.y === 0) return { x: origin.x, y: origin.y };
@@ -48,7 +49,7 @@ export function boardAlignment(board, others, zoom) {
 export function nearestBoardPosition(desired, board, others, snap) {
   const bounds = boardBounds({ ...board, x: 0, y: 0 });
   const forbidden = others.map(other => {
-    const rect = boardBounds(other);
+    const rect = boardBounds(other, boardClearance);
     return { left: rect.left - bounds.right, right: rect.right - bounds.left,
       top: rect.top - bounds.bottom, bottom: rect.bottom - bounds.top };
   });

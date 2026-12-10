@@ -133,6 +133,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
     await b.wait(plane + '[data-mode="' + mode + '"]');
     const up = await move(original, secondRow);
     await painted(secondRow);
+    if (mode === 'edit') assert.equal(await b.evaluate(() => getComputedStyle(document.querySelector('#canvas-inspector')).visibility), 'hidden');
     await up();
     await saved(secondRow);
     if (mode === 'edit') {
@@ -152,7 +153,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   }
   await b.key('z');
 
-  const overlapping = { x: 536, y: 72 }, settled = { x: 212, y: 72 };
+  const overlapping = { x: 536, y: 72 }, settled = { x: 164, y: 72 };
   const media = value => b.call('Emulation.setEmulatedMedia', { features: [
     { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value },
   ] });
@@ -338,4 +339,50 @@ export async function measureDragFrames(b) {
   const p95Ms = frames[Math.ceil(0.95 * frames.length) - 1];
   assert.ok(p95Ms <= 33, '拖动帧间隔 P95 ≤ 33ms，实测 ' + p95Ms);
   return { frames: frames.length, p95Ms };
+}
+
+export async function verifyBoardRebounds(b, { file, inspect, capture }) {
+  const near = (a, b) => a && b && Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01;
+  const cases = [
+    ['left', 'board-1', 300, 100],
+    ['right', 'board-2', 200, 100],
+    ['top', 'board-3', 1044, 480],
+    ['bottom', 'board-7', 1044, 420],
+    ['review-7', 'board-7', 1300, 1000],
+    ['review-3', 'board-3', 1300, 72],
+  ];
+  const read = async () => JSON.parse(await readFile(file, 'utf8'));
+  const initial = await read();
+  const measure = selector => b.evaluate(selector => {
+    const node = document.querySelector(selector);
+    const { e, f } = new DOMMatrix(node.style.transform);
+    return { x: e, y: f };
+  }, selector);
+  for (const [name, movingId, x, y] of cases) {
+    const selector = `.react-flow__node[data-id="${movingId}"]`;
+    const before = (await read()).nodes[movingId];
+    const start = await b.point(selector + ' .board-title');
+    const scale = await b.evaluate(() => new DOMMatrix(document.querySelector('.react-flow__viewport').style.transform).a);
+    const target = [start[0] + (x - before.x) * scale, start[1] + (y - before.y) * scale];
+    await b.mouse('mouseMoved', ...start, 'none');
+    await b.mouse('mousePressed', ...start, 'left', 1);
+    // 右侧用 Alt 验证关闭吸附也保留净空。
+    const modifiers = name === 'right' ? 1 : 0;
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target[0], y: target[1], button: 'left', buttons: 1, modifiers });
+    await b.wait(moving);
+    await waitFor(async () => near(await measure(selector), { x, y }), name + ' 到达期望拖动位置');
+    if (['left', 'right', 'top', 'bottom'].includes(name)) await capture?.(name + '-before');
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target[0], y: target[1], button: 'left', clickCount: 1, modifiers });
+    await waitFor(async () => !await b.query(moving) && !same((await read()).nodes[movingId], before), name + ' 回弹落盘');
+    const layout = await read();
+    await waitFor(async () => near(await measure(selector), layout.nodes[movingId]), name + ' 已绘制回弹位置');
+    await inspect({ layout, reboundId: movingId, rebound: name });
+    if (['left', 'right', 'top', 'bottom'].includes(name)) await capture?.(name + '-after');
+    // 每个方向从同一份位置开始，撤销/重做由 verifyBoardDrag 单独覆盖。
+    await writeFile(file + '.rebound', JSON.stringify(initial));
+    await rename(file + '.rebound', file);
+    await b.call('Page.reload');
+    await b.wait(plane + '[data-board-move-enabled]');
+    await waitFor(async () => same((await read()).nodes[movingId], before) && near(await measure(selector), before), name + ' 恢复原位置');
+  }
 }

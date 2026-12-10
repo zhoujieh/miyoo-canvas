@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
-import { measureDragFrames, verifyBoardDrag } from './fixtures/board-drag.mjs';
+import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from './fixtures/board-drag.mjs';
 
 export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15'];
 const dimensions = [[1440, 900], [1024, 720]];
@@ -368,13 +368,8 @@ async function verifyFollowLink(b, state) {
 export async function verifyBoardContent(b, { snapshotOnly = false } = {}) {
   const boards = await waitFor(() => b.evaluate((plane, snapshotOnly) => {
     const rect = document.querySelector(plane).getBoundingClientRect();
-    const bounds = { left: 0, right: innerWidth, top: rect.top, bottom: rect.bottom };
-    for (const panel of document.querySelectorAll('[data-viewport-edge]')) {
-      if (panel.closest('[hidden], [inert]') || !panel.checkVisibility({ visibilityProperty: true })) continue;
-      const r = panel.getBoundingClientRect();
-      const edge = panel.dataset.viewportEdge;
-      if (r.width && r.height) bounds[edge] = r[{ left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[edge]];
-    }
+    const bounds = { left: Math.max(0, rect.left), right: Math.min(innerWidth, rect.right),
+      top: Math.max(0, rect.top), bottom: Math.min(innerHeight, rect.bottom) };
     const visible = [...document.querySelectorAll('.device-content')].flatMap(node => {
       const r = node.getBoundingClientRect();
       const left = Math.ceil(Math.max(bounds.left, r.left) + 2);
@@ -516,6 +511,77 @@ export async function sampleGlassEdges(browser, selectors) {
   }
 }
 
+// 保留实际定位、图层与裁切，只替换画布背板再读浏览器像素。
+export async function sampleOriginalGlassEdges(browser, selectors, capture) {
+  const probes = await browser.evaluate(selectors => {
+    const modal = [...document.querySelectorAll('dialog:modal')].at(-1);
+    const excluded = '.canvas-grid, .flow-viewport, .canvas-guides, .canvas-pin-layer, [data-agent-cursor]';
+    const nodes = [...document.querySelectorAll(selectors)].filter(node =>
+      (!modal || modal.contains(node)) && !node.closest('[inert], [hidden]') &&
+      node.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    return nodes.flatMap(node => {
+      const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+      if (!width || !height || right <= 0 || bottom <= 0 || left >= innerWidth || top >= innerHeight) return [];
+      const rays = [
+        ['left', left, top + height / 2, 1, 0], ['right', right, top + height / 2, -1, 0],
+        ['top', left + width / 2, top, 0, 1], ['bottom', left + width / 2, bottom, 0, -1],
+      ].flatMap(([side, x, y, dx, dy]) => {
+        if (x < 3 || x > innerWidth - 3 || y < 3 || y > innerHeight - 3) return [];
+        const hit = document.elementFromPoint(x + dx * 2, y + dy * 2);
+        if (getComputedStyle(node).pointerEvents !== 'none' && !node.contains(hit) && !hit?.closest(excluded)) return [];
+        return [{ side, x, y, dx, dy }];
+      });
+      return rays.length ? [{ surface: node.classList.contains('ui-tool-capsule') && node.closest('.canvas-controls')
+        ? 'canvas-controls capsule' : node.classList[0] || node.localName, rays }] : [];
+    });
+  }, selectors);
+  const results = [];
+  try {
+    for (const [name, background] of [['canvas', 'var(--colors-canvas)'], ['white', '#fff'], ['black', '#000']]) {
+      await browser.evaluate(background => {
+        let style = document.getElementById('design-original-edge-probe');
+        if (!style) {
+          style = Object.assign(document.createElement('style'), { id: 'design-original-edge-probe' });
+          document.head.append(style);
+        }
+        style.textContent = `html:root, .workspace, .canvas-plane { background: ${background} !important; }
+          .workspace-core, dialog::backdrop { background: transparent !important; }
+          .canvas-grid, .flow-viewport, .canvas-guides, .canvas-pin-layer, [data-agent-cursor] { opacity: 0 !important; }`;
+      }, background);
+      const { data } = await browser.call('Page.captureScreenshot', { format: 'png' });
+      if (capture && name === 'black') await writeFile(capture, Buffer.from(data, 'base64'));
+      results.push(...await browser.evaluate(async (data, probes, name) => {
+        const pixels = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([pixels], { type: 'image/png' }));
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.drawImage(image, 0, 0);
+        image.close();
+        const linear = n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+        const luminance = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3)
+          .reduce((sum, value, index) => sum + linear(value / 255) * [0.2126, 0.7152, 0.0722][index], 0);
+        const baseline = luminance(0, 0);
+        return probes.map(({ surface, rays }) => ({
+          name, surface, edges: Object.fromEntries(rays.map(({ side, x, y, dx, dy }) => {
+            const ratios = [];
+            for (let offset = -2; offset <= 1; offset += 0.25) {
+              const px = Math.floor(x + offset * dx), py = Math.floor(y + offset * dy);
+              const inward = (px + 0.5 - x) * dx + (py + 0.5 - y) * dy;
+              if (inward > 0.85) continue;
+              const value = luminance(px, py);
+              ratios.push((Math.max(baseline, value) + 0.05) / (Math.min(baseline, value) + 0.05));
+            }
+            return [side, Math.max(...ratios)];
+          })),
+        }));
+      }, data, probes, name));
+    }
+    return results;
+  } finally {
+    await browser.evaluate(() => document.getElementById('design-original-edge-probe')?.remove());
+  }
+}
+
 // 400% 超出产品相机上限，只在专用普查构建中放宽上限。
 async function buildLinkZoomProbe() {
   const root = new URL("../", import.meta.url);
@@ -545,7 +611,7 @@ export async function runLinkZoomStates(output, inspect, { theme = "light", zoom
 }
 
 export async function runDesignStates(output, inspect, selected = states, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, captureDrag, verifyBoards = false, performanceFixture,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -556,6 +622,8 @@ export async function runDesignStates(output, inspect, selected = states, {
       return response.writeHead(200, { "Content-Type": "text/javascript" }).end(linkZoomProbe);
     }
     if (new URL(request.url, 'http://localhost').pathname !== '/inspect') return response.writeHead(404).end();
+    if (posterFixture) return response.writeHead(503).end();
+    if (loadingFixture) await new Promise(resolve => setTimeout(resolve, 2500));
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile(new URL('inspect.html', source)));
   });
   let app, blank;
@@ -567,8 +635,18 @@ export async function runDesignStates(output, inspect, selected = states, {
     const canvas = JSON.parse(await readFile(new URL('canvas/canvas.json', source)));
     canvas.groups.find(group => group.id === 'flow-1').navIcon = 'icon-daohang';
     for (const [index, board] of canvas.scenes.slice(0, performanceFixture?.urlBoards ?? (verifyBoards ? 5 : 1)).entries()) {
-      delete board.poster;
+      if (posterFixture && index === 0) board.poster = board.source.src;
+      else delete board.poster;
       board.source = { kind: 'url', service: 'design', path: index ? '/inspect?board=' + board.id : '/inspect' };
+    }
+    if (edgeStripFixture) {
+      const layout = JSON.parse(await readFile(new URL('canvas/layout.json', source)));
+      canvas.scenes.forEach((board, index) => {
+        layout.nodes[board.id] = [{ x: 1416, y: 194 }, { x: 776, y: -372 }, { x: 724, y: 876 }][index] ??
+          { x: 4400 + index * 400, y: 800 };
+        if (index < 3) board.parent = 'flow-1';
+      });
+      await writeDocument(project, 'layout', layout);
     }
     if (performanceFixture) {
       const layout = JSON.parse(await readFile(new URL('canvas/layout.json', source)));
@@ -649,7 +727,8 @@ export async function runDesignStates(output, inspect, selected = states, {
             ] });
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
-            const camera = performanceFixture ? { sceneId: ':overview', views: { ':overview': { x: 85, y: 35, zoom: 1 } } }
+            const camera = edgeStripFixture ? { sceneId: 'flow-1', views: { 'flow-1': { x: 0, y: 0, zoom: 1 } } }
+              : performanceFixture ? { sceneId: ':overview', views: { ':overview': { x: 85, y: 35, zoom: 1 } } }
               : cameraFor(state, width, cameraZoom);
             const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
               source: `if (window === window.top) {
@@ -659,6 +738,13 @@ export async function runDesignStates(output, inspect, selected = states, {
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(camera))});
+                if (${Boolean(loadingFixture)}) {
+                  new MutationObserver(() => {
+                    if (document.querySelector('[data-board="board-1"] [data-content-state="failed"]')) {
+                      window.miyooLoadingFailed = true;
+                    }
+                  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-content-state'] });
+                }
                 if (${drawer}) {
                   const matchMedia = window.matchMedia.bind(window);
                   let useDrawer = ${state !== 'S5a'};
@@ -685,6 +771,39 @@ export async function runDesignStates(output, inspect, selected = states, {
             const zoomText = Math.round(Object.values(camera.views)[0].zoom * 100) + '%';
             await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
             if (state !== 'S7') await b.wait(first);
+            if (posterFixture) {
+              await waitFor(() => b.evaluate(selector => Boolean(document.querySelector(selector + ' img[data-content-state="poster"]')?.naturalWidth), first),
+                '快照 HTTP 失败后真实 poster 解码完成');
+              assert.equal(await b.query(first + ' [data-content-state="failed"]'), false);
+              continue;
+            }
+            if (edgeStripFixture) {
+              const edgeStrip = await waitFor(() => b.evaluate(() => {
+                const ids = ['board-1', 'board-2', 'board-3'];
+                const frames = ids.map(id => document.querySelector(`[data-board="${id}"] .device-content`));
+                if (frames.some(node => !node)) return;
+                const states = frames.map(node => {
+                  const rect = node.getBoundingClientRect();
+                  const iframe = node.querySelector('iframe:not([hidden])');
+                  const image = node.querySelector('img[data-content-state="snapshot"]');
+                  return { right: rect.right, left: rect.left, top: rect.top, bottom: rect.bottom,
+                    painted: Boolean(iframe || image?.naturalWidth) };
+                });
+                const [right, top, bottom] = states;
+                const covered = right.left > innerWidth - 48 && right.left < innerWidth &&
+                  top.bottom > 0 && top.bottom < 48 && bottom.top > innerHeight - 48 && bottom.top < innerHeight;
+                return covered && states.every(state => state.painted) && states;
+              }), '整块画布右、上、下三条窄边均显示页面或真实快照');
+              await inspect(b, { state, width, height, output, theme, variant: 'edge-strip', edgeStrip });
+              continue;
+            }
+            if (loadingFixture) {
+              await b.wait(first + ' :is([data-content-state="slow"], [data-content-state="failed"])');
+              assert.equal(await b.query(first + ' [data-content-state="failed"]'), false,
+                '1.5 秒时不可显示加载失败');
+              await loadingFixture(b, { state, width, height, output, theme, origin, board: first });
+              continue;
+            }
             if (state === 'S15') {
               const file = path.join(project, 'canvas', 'layout.json');
               const originalLayout = await readFile(file);
@@ -695,6 +814,13 @@ export async function runDesignStates(output, inspect, selected = states, {
                 assert.equal(await b.evaluate(selector => getComputedStyle(document.querySelector(selector)).pointerEvents, frame),
                   'none', '未选中实时页不拦截拖动手势');
                 await b.click(first + ' .board-title');
+              }
+              if (reboundChecks) {
+                await verifyBoardRebounds(b, {
+                  file, capture: captureDrag && (name => captureDrag(b, name)),
+                  inspect: data => inspect(b, { ...context, ...data, variant: 'dropped' }),
+                });
+                continue;
               }
               if (dragChecks) console.log('画板拖动帧耗时 ' + JSON.stringify(await measureDragFrames(b)));
               try {

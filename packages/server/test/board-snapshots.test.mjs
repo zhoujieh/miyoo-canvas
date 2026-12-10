@@ -65,3 +65,22 @@ test('代理 Host 无法调用画布快照接口', async () => {
     await app.close();
   }
 });
+
+test('过期快照立即返回旧图，同键后台刷新只渲染一次', async () => {
+  let calls = 0, finishRefresh;
+  const cache = createBoardSnapshots({ lifetime: 0, render: () => {
+    calls++;
+    return calls === 1 ? Promise.resolve(Buffer.from('旧图')) : new Promise(resolve => { finishRefresh = resolve; });
+  } });
+  try {
+    assert.equal((await cache.get('board', {})).toString(), '旧图');
+    assert.deepEqual((await Promise.all([cache.get('board', {}), cache.get('board', {})])).map(String), ['旧图', '旧图']);
+    assert.equal(calls, 2);
+    const refreshed = cache.get('board', {}, true);
+    finishRefresh(Buffer.from('新图'));
+    assert.equal((await refreshed).toString(), '新图');
+  } finally {
+    finishRefresh?.(Buffer.from('新图'));
+    await cache.close();
+  }
+});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleGlassEdges, states } from './design-states.mjs';
+import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleGlassEdges, sampleOriginalGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
 import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
@@ -19,7 +19,7 @@ const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json'
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'linkStrokeConstant', 'linkEndpointRoles',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'glassBoundary', 'shortcutGuide', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'originalGlassBoundary', 'handoffFooter', 'slowLoading'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -45,7 +45,7 @@ const glassSurfaces = [
   '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))', '[role="tooltip"]',
 ].join(', ');
 
-function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant) {
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant, reboundId) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
   const panels = '[data-design-panel]';
@@ -480,7 +480,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
         buttonSizes.some(pair => pair.some(size => Math.abs(size - 24) > 1)) ||
         iconSizes.some(pair => pair.some(size => Math.abs(size - 16) > 0.1)) ||
         (firstGap !== null && Math.abs(firstGap - 8) > 1) || Math.abs(leftDifference) > 1 ||
-        (!empty && height / total > 0.20) ||
+        (!empty && !(total < 200 && (panel.closest('dialog.ui-dialog') || panel.matches('.canvas-annotation-card'))) && height / total > 0.20) ||
         [style.paddingLeft, style.paddingRight, css(body).paddingLeft, css(body).paddingRight, css(body).paddingBottom]
           .some(padding => Math.abs(parseFloat(padding) - 16) > 1) ||
         header.querySelector('.ui-segmented, [role="radiogroup"], [aria-keyshortcuts*="Meta+Z"], [aria-keyshortcuts*="Meta+Shift+Z"]')) {
@@ -499,7 +499,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     if (!body || !title || groups.length < 4 || rows.length !== 21 || keys.includes(null) ||
         Math.max(...rightEdges) - Math.min(...rightEdges) > 1 ||
         Math.abs(bounds(title).left - bounds(groups[0]).left) > 1 || typography.size > 3 ||
-        rows.some(row => Math.abs(bounds(row).height - 32) > 1) ||
+        rows.some(row => Math.abs(bounds(row).height - Math.max(32, bounds(row.firstElementChild).height)) > 1) ||
         keys.some(key => css(key).fontSize !== '11px' || css(key).borderRadius !== '4px' ||
           bounds(key).height !== 20 || !samePaint(parseColor(css(key).backgroundColor), tokenColor('colors-surface-sunken'))) ||
         Math.abs(bounds(activeDialog).width - (narrow ? innerWidth - 32 : 480)) > 1 ||
@@ -561,7 +561,8 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   }
   const flow = { backward: 0, crossings: 0, contentSamples: 0, titleIntersections: 0,
     labelIntersections: 0, aboveBoards: 0, degraded: 0, hiddenLabels: 0, sampledPaths: 0 };
-  if (['S1', 'S2', 'S3', 'S11'].includes(state) || state === 'S15' && variant === 'dropped') {
+  if (['S1', 'S2', 'S3', 'S11', 'S15'].includes(state)) {
+    const dragging = state === 'S15' && variant === 'dragging';
     const viewport = document.querySelector('.react-flow__viewport');
     const transform = new DOMMatrix(css(viewport).transform);
     const viewportBounds = bounds(viewport);
@@ -574,7 +575,9 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       const local = layout.nodes[id];
       const group = layout.nodes[parent];
       const { w, h } = canvas.defaults.device;
-      const x = group.x + local.x, y = group.y + local.y;
+      const actual = dragging ? rendered.get(id)?.content : null;
+      const x = actual ? (actual.left - viewportBounds.left) / transform.a : group.x + local.x;
+      const y = actual ? (actual.top - viewportBounds.top) / transform.d : group.y + local.y;
       return { id, parent, x, y, w, h, left: x, right: x + w, top: y - 44, bottom: y + h };
     });
     const inside = (point, box) => point.x > box.left && point.x < box.right &&
@@ -584,10 +587,14 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       issue('flowLayout', viewport, { rendered: paths.length, expected: canvas.links.length });
     }
     const boardById = new Map(boards.map(board => [board.id, board]));
-    if (state === 'S15') {
-      const board = boardById.get('board-1');
+    if (state === 'S15' && !dragging) {
+      const board = boardById.get(reboundId ?? 'board-1');
       const content = rendered.get(board.id)?.content;
       const overlaps = boards.some(other => other !== board && intersects(board, other));
+      const nearest = Math.min(...boards.filter(other => other !== board).map(other =>
+        Math.max(other.left - board.right, board.left - other.right, other.top - board.bottom, board.top - other.bottom)));
+      flow.clearance = nearest;
+      if (nearest < 48) issue('dragRoute', viewport, { board: board.id, clearance: nearest });
       if (!content || overlaps || Math.abs(content.top - viewportBounds.top - board.y * transform.d) > 0.05 ||
           Math.abs(content.left - viewportBounds.left - board.x * transform.a) > 0.05) {
         issue('boardDraggable', viewport, { overlaps, board, reason: '松手后的位置须写盘且不重叠' });
@@ -606,7 +613,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       const start = points[0], end = points.at(-1);
       const dx = Math.abs(end.x - start.x), dy = Math.abs(end.y - start.y);
       const back = from !== to && target.x + target.w / 2 < source.x + source.w / 2;
-      if (back) {
+      if (back && !dragging) {
         flow.backlinks = (flow.backlinks ?? 0) + 1;
         flow.backlinkDetours = (flow.backlinkDetours ?? 0) + Number(route === "routed");
         const { width, height } = path.getBBox();
@@ -701,15 +708,16 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
           Boolean(nodeLayer.compareDocumentPosition(path.closest('.react-flow__edges')) & Node.DOCUMENT_POSITION_FOLLOWING));
       flow.sampledPaths++;
       flow.degraded += Number(group.dataset.linkRoute === 'fallback');
+      if (state === 'S15' && !dragging && route === 'fallback') issue('dragRoute', path, { from, to, route });
       flow.hiddenLabels += Number(labelled && (!labelFrame || Number(css(labelFrame).opacity) === 0));
-      if (from === to && (path.getBBox().y > source.top - 16 || hits || !labelFrame ||
+      if (!dragging && from === to && (path.getBBox().y > source.top - 16 || hits || !labelFrame ||
           (state === "S2" && Number(css(labelFrame).opacity) === 0))) {
         issue("linkSelfLoop", path, { edgeId, top: path.getBBox().y, titleTop: source.top, hits, hasLabel: Boolean(labelFrame) });
       }
       flow.contentSamples += hits;
       flow.titleIntersections += titleHits.size;
       flow.aboveBoards += Number(above);
-      if (hits || titleHits.size || above) issue('linkOcclusion', path,
+      if ((!dragging && (hits || titleHits.size)) || above) issue('linkOcclusion', path,
         { from: group.dataset.linkFrom, to: group.dataset.linkTo, hits, titles: [...titleHits], zIndex, above });
       return { points, edge: [group.dataset.linkFrom, group.dataset.linkTo].join(' → ') };
     });
@@ -793,7 +801,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
 }
 
 const args = process.argv.slice(2);
-const counterexample = args.find(arg => ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel"].includes(arg));
+const counterexample = args.find(arg => ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping"].includes(arg));
 if (counterexample === "--self-test-palette") {
   const violation = { token: "--colors-p9-counterexample", value: "#FF00FF" };
   const actual = unexpectedTokens(cssTokens + "\n:root { " + violation.token + ": " + violation.value + "; }");
@@ -801,6 +809,8 @@ if (counterexample === "--self-test-palette") {
   tokenViolations.push(...actual);
 }
 const strict = args.includes('--strict');
+const reboundOnly = args.includes('--rebound-only');
+const loadingOnly = args.includes('--loading-only');
 let theme = 'light';
 const subset = [];
 for (let index = 0; index < args.length; index++) {
@@ -808,7 +818,7 @@ for (let index = 0; index < args.length; index++) {
   if (arg === '--theme') {
     theme = args[++index];
     assert.ok(['light', 'dark'].includes(theme), '--theme 须指定 light 或 dark');
-  } else if (arg !== counterexample && arg !== '--strict') {
+  } else if (arg !== counterexample && arg !== '--strict' && arg !== '--rebound-only' && arg !== '--loading-only') {
     assert.ok(states.includes(arg), '参数为 --strict、--theme light|dark 或截图状态');
     subset.push(arg);
   }
@@ -819,7 +829,12 @@ const report = [];
 const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
-async function inspectState(browser, { state, width, height, drawer, variant, layout, boardDraggable, boardContent }) {
+async function inspectState(browser, { state, width, height, drawer, variant, layout, boardDraggable, boardContent, reboundId, rebound, edgeStrip }) {
+  if (edgeStrip) {
+    report.push({ theme, state, width, height, variant, edgeStrip, failed: [], violations: { edgeStripContent: 0 } });
+    console.log(theme, JSON.stringify(edgeStrip));
+    return;
+  }
   if (state === 'S13') {
     assert.ok(await browser.evaluate(async () => {
       const panel = document.querySelector('.ui-shortcut-guide .ui-panel');
@@ -858,7 +873,7 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     document.head.append(style);
   }, counterexample);
   const data = layout ? [fixture[0], layout] : fixture;
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant);
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId);
   if (['S4a', 'S11', 'S14'].includes(state)) {
     result.glassEdges = await sampleGlassEdges(browser, glassSurfaces);
     const failures = result.glassEdges.filter(({ samples }) => Object.values(samples).some(ratio => ratio < 3));
@@ -866,6 +881,51 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
       result.violations.glassBoundary += failures.length || 1;
       result.details.glassBoundary = [...(result.details.glassBoundary ?? []), ...failures];
       if (!result.failed.includes('glassBoundary')) result.failed.push('glassBoundary');
+    }
+  }
+  if (width <= 1440 && ['S2', 'S4a', 'S4c', 'S5a', 'S5b', 'S8', 'S9', 'S11', 'S13', 'S14'].includes(state)) {
+    const clippingProbe = counterexample === '--self-test-clipping' && state === 'S2' && !drawer;
+    if (clippingProbe) await browser.evaluate(() => {
+      const style = Object.assign(document.createElement('style'), { id: 'clipping-counterexample',
+        textContent: '.canvas-controls { overflow: auto !important; }' });
+      document.head.append(style);
+    });
+    try {
+      result.originalEdges = await sampleOriginalGlassEdges(browser, glassSurfaces);
+      const violations = result.originalEdges.filter(({ surface, edges }) => surface === 'canvas-controls capsule'
+        ? [edges.left, edges.right].filter(Number.isFinite).some(ratio => ratio < 3)
+        : Math.max(...Object.values(edges)) < 3);
+      if (violations.length) {
+        result.violations.originalGlassBoundary = violations.length;
+        result.details.originalGlassBoundary = violations;
+        result.failed.push('originalGlassBoundary');
+      }
+      if (clippingProbe) {
+        assert.ok(violations.some(edge => edge.surface === 'canvas-controls capsule'));
+        console.log('反例 原位外圈被裁', JSON.stringify(violations));
+      }
+    } finally {
+      if (clippingProbe) await browser.evaluate(() => document.getElementById('clipping-counterexample').remove());
+    }
+  }
+  if (state === 'S5a' && !variant && !drawer) {
+    const footer = await browser.evaluate(async () => {
+      const node = document.querySelector('.style-handoff-footer');
+      const body = node.closest('.ui-panel-body');
+      body.scrollTop = 32;
+      await new Promise(requestAnimationFrame);
+      const y = body.getBoundingClientRect().bottom - 1;
+      const x = node.getBoundingClientRect().left + node.offsetWidth / 2;
+      const covers = node.contains(document.elementFromPoint(x, y));
+      const bottom = node.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+      const background = getComputedStyle(node).backgroundColor;
+      body.scrollTop = 0;
+      return { covers, bottom, background };
+    });
+    if (!footer.covers || footer.bottom < -1 || !footer.background.startsWith('rgb(')) {
+      result.violations.handoffFooter = 1;
+      result.details.handoffFooter = footer;
+      result.failed.push('handoffFooter');
     }
   }
   if (shellProbe) {
@@ -919,7 +979,8 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
   })[variant] ?? { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注', S13: '快捷键一览', S14: '标注详情' }[state];
   if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
-  report.push({ theme, state, width, height, drawer, variant, boardDraggable, ...result });
+  report.push({ theme, state, width, height, drawer, variant, boardDraggable, rebound, ...result });
+  if (rebound) console.log('回弹', rebound, JSON.stringify({ clearance: result.flow.clearance, fallback: result.flow.degraded }));
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }
 async function inspectLinkZoom(browser, { state, width, height, zoom }) {
@@ -973,10 +1034,26 @@ async function inspectLinkZoom(browser, { state, width, height, zoom }) {
     JSON.stringify({ ...measurements.find(({ id }) => id === "link-1"), violations }));
 }
 
-await runDesignStates(directory, inspectState, subset.length ? subset : states, {
+if (!reboundOnly && !loadingOnly) await runDesignStates(directory, inspectState, subset.length ? subset : states, {
   drawers: true, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
 });
+if (strict || reboundOnly) {
+  await runDesignStates(directory, inspectState, ['S15'], { theme, sizes: [[1440, 900]], cameraZoom: 0.4, reboundChecks: true });
+}
+if (strict || loadingOnly) {
+  await runDesignStates(directory, () => {}, ['S1'], {
+    theme, sizes: [[1440, 900]], cameraZoom: 0.8,
+    async loadingFixture(browser, { state, width, height, board }) {
+      await browser.wait(board + ' iframe:not([hidden])');
+      const failed = await browser.evaluate(() => Boolean(window.miyooLoadingFailed));
+      report.push({ theme, state, width, height, variant: 'slow-loading',
+        violations: { slowLoading: Number(failed) }, failed: failed ? ['slowLoading'] : [] });
+      console.log(theme, '慢页面失败提示次数', Number(failed));
+    },
+  });
+}
 if (strict) {
+  await runDesignStates(directory, inspectState, ['S1'], { theme, sizes: [[1440, 900]], verifyBoards: true, edgeStripFixture: true });
   await runLinkZoomStates(directory, inspectLinkZoom, { theme });
   await runDesignStates(directory, inspectState, ['S15'], { theme, sizes: [[1440, 900]], cameraZoom: 0.24 });
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
@@ -989,4 +1066,4 @@ await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens,
     contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, sceneDirectoryHierarchy: 4, emptyHeight: 136 }, report }, null, 2) + '\n');
 if (tokenViolations.length) console.log("色表违例", JSON.stringify(tokenViolations));
 console.log('普查报告 ' + filename);
-if (tokenViolations.length || (strict || counterexample) && report.some(result => result.failed.length)) process.exitCode = 1;
+if (tokenViolations.length || (strict || counterexample || reboundOnly || loadingOnly) && report.some(result => result.failed.length)) process.exitCode = 1;

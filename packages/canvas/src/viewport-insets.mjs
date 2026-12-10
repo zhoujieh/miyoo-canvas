@@ -24,9 +24,9 @@ export function measureViewport(plane) {
   const panels = plane.closest('.workspace')?.querySelectorAll(viewportObstacle) ?? [];
   const obstacles = Array.from(panels).flatMap(panel => panel.closest('[hidden], [inert]') ||
     getComputedStyle(panel).visibility !== 'visible' ? [] : [{ edge: panel.dataset.viewportEdge, rect: panel.getBoundingClientRect() }]);
-  const bounds = visibleViewport(rect, obstacles, { left: 0, top: 0, right: innerWidth, bottom: innerHeight });
-  return { rect, bounds, local: {
-    left: bounds.left - rect.left, right: bounds.right - rect.left,
-    top: bounds.top - rect.top, bottom: bounds.bottom - rect.top,
-  } };
+  const screen = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  const bounds = visibleViewport(rect, obstacles, screen);
+  const relative = box => ({ left: box.left - rect.left, right: box.right - rect.left,
+    top: box.top - rect.top, bottom: box.bottom - rect.top });
+  return { rect, bounds, local: relative(bounds), full: relative(visibleViewport(rect, [], screen)) };
 }

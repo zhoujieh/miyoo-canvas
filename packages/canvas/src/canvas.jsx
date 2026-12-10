@@ -96,10 +96,10 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
-    const { local } = measureViewport(area.current);
+    const { local, full } = measureViewport(area.current);
     setLive(previous => {
-      const next = liveFrames(scene.boards, sources, local, camera.current, selected,
-        { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) }, previous);
+      const next = liveFrames(scene.boards, sources, full, camera.current, selected,
+        { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) }, previous, local);
       return previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next;
     });
   }, [active, ceiling, policy?.areaRatio, scene, selected, sources]);
@@ -184,7 +184,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
   }, [adapter]);
   const zoomAroundCenter = useCallback(resolveZoom => {
     cancelAnimationFrame(clusterZoom.current);
-    const { local } = measureViewport(area.current);
+    const { local, full } = measureViewport(area.current);
     zoomAt(resolveZoom, (local.left + local.right) / 2, (local.top + local.bottom) / 2);
   }, [zoomAt]);
 

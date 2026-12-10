@@ -4,7 +4,7 @@ import cellular from '../assets/status-cellular.svg';
 import wifi from '../assets/status-wifi.svg';
 import battery from '../assets/status-battery.svg';
 import { LiveFrame } from './board-bridge';
-import { boardLoadDeadline, boardLoadLabels } from './board-status.mjs';
+import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -54,30 +54,35 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState(null);
-  const [snapshotFailed, setSnapshotFailed] = useState(false);
-  const timer = useRef();
+  const [snapshotStatus, setSnapshotStatus] = useState('loading');
+  const [posterBroken, setPosterBroken] = useState(false);
+  const timers = useRef(null);
   const refresh = useRef(false);
   const image = useRef(null);
   const live = display === 'live';
-  const liveStatus = useCallback(next => {
-    if (next === 'loading' && timer.current !== undefined) return;
-    clearTimeout(timer.current);
-    timer.current = undefined;
-    setStatus(next);
-    if (next === 'loading') timer.current = setTimeout(() => {
-      timer.current = undefined;
-      setStatus('failed');
-    }, boardLoadDeadline);
+  const stopTimers = useCallback(() => {
+    timers.current?.forEach(clearTimeout);
+    timers.current = null;
   }, []);
+  const liveStatus = useCallback(next => {
+    if (next === 'loading' && timers.current) return;
+    stopTimers();
+    setStatus(next);
+    if (next === 'loading') {
+      timers.current = [
+        setTimeout(() => setStatus('slow'), boardSlowAfter),
+        setTimeout(() => setStatus('failed'), boardLoadDeadline),
+      ];
+    }
+  }, [stopTimers]);
   useLayoutEffect(() => {
     if (live) liveStatus('loading');
-    return () => {
-      clearTimeout(timer.current);
-      timer.current = undefined;
-    };
-  }, [live, liveAttempt, liveStatus]);
+    return stopTimers;
+  }, [live, liveAttempt, liveStatus, stopTimers]);
 
   const { w, h, top, bottom, left, right } = board.device;
+  const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
+  useEffect(() => setPosterBroken(false), [board.poster]);
   const version = JSON.stringify([source.url, board.theme, w, h, top, bottom, left, right]);
   useLayoutEffect(() => {
     setSnapshot(null);
@@ -89,8 +94,12 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
   useEffect(() => {
     if (display !== 'snapshot') return;
     const controller = new AbortController();
-    setSnapshotFailed(false);
-    const deadline = setTimeout(() => setSnapshotFailed(true), boardLoadDeadline);
+    setSnapshotStatus('loading');
+    const slow = setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
+    const deadline = setTimeout(() => {
+      setSnapshotStatus('failed');
+      controller.abort();
+    }, boardLoadDeadline);
     const params = new URLSearchParams({ id: board.id });
     if (refresh.current) params.set('refresh', '1');
     refresh.current = false;
@@ -107,23 +116,27 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
         if (image.current) URL.revokeObjectURL(image.current);
         image.current = url;
         setSnapshot(url);
-        setSnapshotFailed(false);
+        setSnapshotStatus('ready');
       } finally {
         if (image.current !== url) URL.revokeObjectURL(url);
       }
     }).catch(() => {
-      if (!controller.signal.aborted) setSnapshotFailed(true);
+      if (!controller.signal.aborted) setSnapshotStatus('failed');
     }).finally(() => {
+      clearTimeout(slow);
       clearTimeout(deadline);
     });
     return () => {
+      clearTimeout(slow);
       clearTimeout(deadline);
       controller.abort();
     };
   }, [display, board.id, version, attempt]);
 
   const ready = live && status === 'ready';
-  const failure = live ? status === 'failed' : display === 'snapshot' && snapshotFailed;
+  const loadStatus = live ? status : snapshotStatus;
+  const fallback = !live && snapshotStatus === 'failed' && poster;
+  const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
   const retry = () => {
     if (live) setLiveAttempt(value => value + 1);
     else {
@@ -139,7 +152,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
     {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
       <LoadStatus status="failed" retry={retry} />
     </div>}
-    {!ready && !snapshot && !failure && (live || display === 'snapshot') && <LoadStatus status="loading" />}
+    {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
+      alt={board.title} draggable={false} referrerPolicy="no-referrer" onError={() => setPosterBroken(true)} />}
+    {!ready && !snapshot && !failure && !fallback && (live || display === 'snapshot') &&
+      <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />}
   </>;
 }
 
