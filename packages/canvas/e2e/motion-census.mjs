@@ -165,7 +165,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
           attrs.every(attr => attr === 'opacity' || discrete.has(attr))), JSON.stringify(active.slice(0, 12)));
         assert.ok(!transientCamera, '减少动态效果下镜头仍移动');
       }
-      if (!shots && (active.length || transientCamera)) {
+      if (!shots && (active.length || transientCamera || result.intervals.length)) {
         recordIntervals(name, reduced, result.intervals);
       }
       const max = Math.max(0, ...result.intervals);
@@ -215,6 +215,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
   await sample('跟随检查器换对象', inspector, () => click(other), { duration: 280 });
   await sample('选中框', '.ui-board-selection', () => activate(board + ' .board-title'), { duration: 120 });
   await keyboard('c');
+  await click(action('查看评审'));
   await click('[data-board="board-1"] .board-title');
   await pause();
   const row = '.review-row[data-annotation-id]';
@@ -377,7 +378,7 @@ for (let repeat = 0; !shots && !menuCounterexample && repeat < repeats; repeat++
 const firstAttempt = new Map([...performanceSamples].map(([key, samples]) => [key, frameSummary(samples)]));
 retryScenarios = new Set([...firstAttempt].filter(([, stats]) => stats.overBudget).map(([key]) => key));
 performanceSamples = new Map();
-if (retryScenarios.size && !report.some(item => item.error)) {
+if (retryScenarios.size) {
   const dragNames = Object.values(dragLabels);
   for (const reduced of [false, true]) {
     const names = [...retryScenarios].map(key => JSON.parse(key))

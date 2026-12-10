@@ -1,9 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+
+export async function removeTempDir(directory) {
+  try {
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch (error) {
+    console.warn(`警告：清理临时目录失败 ${directory}: ${error.message}`);
+  }
+}
 
 export async function waitFor(probe, label, timeout = 3000) {
   const start = performance.now();
@@ -40,6 +48,7 @@ export async function withBrowser(profile, run) {
   ], { stdio: 'ignore' });
   const exited = once(chrome, 'exit');
   let socket;
+  let closeBrowser;
   try {
     const port = await waitFor(async () => {
       if (chrome.exitCode !== null) throw new Error('Chrome 提前退出：' + chrome.exitCode);
@@ -86,6 +95,7 @@ export async function withBrowser(profile, run) {
         socket.send(JSON.stringify({ id, method, params, sessionId }));
       });
     }
+    closeBrowser = () => call('Browser.close').catch(() => {});
     async function evaluate(fn, ...args) {
       const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
       const reply = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -159,8 +169,15 @@ export async function withBrowser(profile, run) {
       throw error;
     }
   } finally {
+    if (socket?.readyState === WebSocket.OPEN && closeBrowser) {
+      await Promise.race([closeBrowser(), delay(1000)]);
+    }
     socket?.close();
-    chrome.kill('SIGTERM');
-    await exited;
+    if (chrome.exitCode === null) chrome.kill('SIGTERM');
+    await Promise.race([exited, delay(3000)]);
+    if (chrome.exitCode === null) {
+      chrome.kill('SIGKILL');
+      await exited;
+    }
   }
 }

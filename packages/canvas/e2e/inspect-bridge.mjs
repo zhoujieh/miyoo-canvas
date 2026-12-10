@@ -250,6 +250,7 @@ try {
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
+    await b.click('button[aria-label="查看评审"]');
     await dom(() => document.querySelector('#scroll').scrollTop = 12);
     const scrolled = await note('#scrolled', '滚动容器内标注');
     assert.equal(scrolled['x-anchor'].target.css, '#scrolled');
@@ -293,6 +294,7 @@ try {
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
+    await b.click('button[aria-label="查看评审"]');
     const inside = await note('#modal-target', '弹窗内标注');
     assert.equal(inside['x-anchor'].overlay.css, '#modal');
     assert.equal(inside['x-anchor'].trail[0].target.css, '#open');

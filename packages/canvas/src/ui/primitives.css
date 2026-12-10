@@ -86,8 +86,9 @@ button.ui-section-header { cursor: pointer; }
   cursor: pointer;
 }
 .ui-list-row[data-compact] { min-block-size: var(--list-row-compact-height); }
-.ui-list-row:hover { background: var(--colors-surface-hover); }
-.ui-list-row[data-selected] { background: var(--colors-surface-sunken); }
+.ui-list-row:hover { background: var(--fill-hover); }
+.ui-list-row[data-selected] { background: var(--fill-selected); }
+.ui-list-row[data-selected] .ui-list-meta { color: var(--colors-text-secondary); }
 .ui-list-icon { flex: none; inline-size: var(--spacing-lg); text-align: center; }
 .ui-list-text { flex: 1; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-list-meta { color: var(--colors-text-tertiary); font: var(--typography-body-sm); text-align: end; font-variant-numeric: tabular-nums; }
@@ -121,11 +122,14 @@ button.ui-section-header { cursor: pointer; }
   min-block-size: var(--field-height);
   padding-inline: var(--spacing-sm);
   border-radius: var(--rounded-sm);
-  background: var(--colors-surface-sunken);
+  background: var(--fill-control);
   color: var(--colors-text);
   font: var(--typography-body);
 }
+.ui-field:has(:disabled) { background: var(--fill-hover); color: var(--colors-text-disabled); }
 .ui-field input { inline-size: 100%; min-inline-size: 0; border: 0; background: transparent; color: inherit; font: inherit; }
+.ui-field input::placeholder { color: var(--colors-text-secondary); }
+.ui-field > [aria-hidden]:not(svg) { color: var(--colors-text-secondary); }
 .ui-field > svg { inline-size: var(--spacing-lg); block-size: var(--spacing-lg); flex: none; color: var(--colors-text-secondary); }
 .ui-field > [aria-hidden] { flex: none; }
 .ui-field[data-changed]::before {
@@ -168,7 +172,7 @@ button.ui-section-header { cursor: pointer; }
   color: var(--colors-text);
   cursor: pointer;
 }
-.ui-tool-button:hover { background: var(--colors-surface-hover); }
+.ui-tool-button:hover { background: var(--fill-hover); }
 .ui-tool-button[aria-pressed="true"] { background: var(--colors-primary); color: var(--colors-on-primary); }
 .ui-empty-state {
   display: grid;

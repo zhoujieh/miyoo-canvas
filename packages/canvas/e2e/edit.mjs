@@ -190,6 +190,7 @@ try {
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
+    await b.click(action('查看评审'));
     await visibleText('.workspace-inspector', '孤立标注（1）');
     assert.equal(await b.query('.workspace-inspector input[placeholder="我"]'), false);
     await b.click(action("设置评论作者"));
@@ -294,6 +295,7 @@ try {
 
     await b.key('c');
     await mode('comment');
+    await b.click(action('查看评审'));
     await b.click(hit);
     await b.wait(composer);
     await b.fill(composer, '并发追加时的本机草稿');

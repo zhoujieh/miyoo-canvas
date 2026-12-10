@@ -335,7 +335,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   margin-inline: calc(-1 * var(--spacing-sm));
   padding-inline: var(--spacing-sm);
 }
-.scene-nav-group-heading:hover { background-color: var(--colors-surface-hover); }
+.scene-nav-group-heading:hover { background-color: var(--fill-hover); }
 .workspace-drawer:not(.workspace-review-drawer) { block-size: fit-content; max-block-size: calc(100dvh - 2 * var(--workspace-gutter)); }
 .workspace-scene-heading { flex: none; }
 .workspace-scene-directory { margin-block-start: var(--spacing-md); }
@@ -421,9 +421,11 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   padding: var(--spacing-md) var(--spacing-sm);
 }
 .review-row .review-row-main:hover,
-.review-row:focus-within .review-row-main,
+.review-row:focus-within .review-row-main {
+  background: var(--fill-hover);
+}
 .review-row:is([data-selected], [data-review-highlighted="true"]) .review-row-main {
-  background: var(--colors-surface-sunken);
+  background: var(--fill-selected);
 }
 .review-avatar-status svg { inline-size: 12px; block-size: 12px; }
 .review-row-content { display: grid; gap: var(--spacing-xs); flex: 1; min-inline-size: 0; }
@@ -456,6 +458,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   font: var(--typography-body);
 }
 .review-row[data-resolved] :is(.review-row-author, .review-row-text) { color: var(--colors-text-secondary); }
+.review-row:is([data-selected], [data-review-highlighted="true"]) :is(.review-row-time, .review-row-meta) { color: var(--colors-text-secondary); }
 .review-row-actions {
   position: absolute;
   inset: var(--spacing-md) var(--spacing-sm) auto auto;
@@ -473,7 +476,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .annotation-content { min-width:0; flex:1; }
 .annotation-images { display:flex; gap:var(--spacing-2); min-width:0; max-width:100%; overflow-x:auto; padding:var(--spacing-1); scrollbar-width:none; }
 .annotation-images::-webkit-scrollbar { display:none; }
-.annotation-attachment, .annotation-image-draft { display:inline-flex; flex:none; align-items:center; gap:var(--spacing-1); background:var(--colors-surface-sunken); }
+.annotation-attachment, .annotation-image-draft { display:inline-flex; flex:none; align-items:center; gap:var(--spacing-1); background:var(--fill-control); }
 .annotation-attachment { max-width:150px; min-width:0; border:0; cursor:pointer; color:inherit; }
 .annotation-attachment svg { width:16px; height:16px; flex:none; }
 .annotation-attachment-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -496,7 +499,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-comment-input .astryx-text-area-counter { display: none; }
 .canvas-comment-composer .canvas-comment-actions { position:absolute; inset:auto var(--spacing-1) var(--spacing-1) auto; }
 .canvas-comment-actions .ui-icon-button[data-variant="secondary"] { background: var(--colors-surface); }
-.canvas-reply-composer { background: var(--colors-surface-sunken); }
+.canvas-reply-composer { background: var(--fill-control); }
 .canvas-reply-composer:not(.annotation-edit-form) .canvas-comment-input textarea { padding-inline-end:72px; }
 .canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
@@ -632,10 +635,13 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .board-surface { color-scheme: light dark; }
 
 .canvas-annotation-overlay :is(.astryx-text-area, textarea, input) {
-  background-color: var(--colors-surface-sunken);
+  background-color: var(--fill-control);
   color: var(--colors-text);
 }
-.canvas-annotation-overlay :is(textarea, input)::placeholder { color: var(--colors-text-tertiary); }
+.canvas-annotation-overlay :is(.astryx-text-area textarea, .ui-input :is(textarea, input)) {
+  background-color: transparent;
+}
+.canvas-annotation-overlay :is(textarea, input)::placeholder { color: var(--colors-text-secondary); }
 
 /* 让修改单操作保持可达，列表仍由 PanelBody 滚动。 */
 .ui-panel-body > .style-handoff-footer {

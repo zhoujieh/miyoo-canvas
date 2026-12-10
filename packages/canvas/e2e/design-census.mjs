@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleOriginalGlassEdges, states } from './design-states.mjs';
@@ -7,11 +7,13 @@ import { agentPalette } from '../src/agent-palette.mjs';
 import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
 import { iconNetwork, morphKinds, verifyIconState } from './icon-motion.mjs';
+import { startGalleryServer } from './gallery.mjs';
+import { withBrowser } from './cdp.mjs';
 
 // 固定快照，取自 DESIGN.md 的 colors 前置表和 Dark mode 表。
-const lightTokens = ["#F2F2F4", "#FAFAFB", "#FFFFFF", "#F4F4F5", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",
+const lightTokens = ["#F2F2F4", "#FAFAFB", "#FFFFFF", "#E4E4E6", "#EFEFF0", "#787880", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",
   "#E4E4E7", "#D4D4D8", "#009BFF", "#9533EC", "#388360", "#B7791F", "#F24822"];
-const darkTokens = ["#0E0E10", "#1A1A1D", "#26262B", "#F4F4F5", "#A8A8B3", "#8E8E99", "#5C5C66",
+const darkTokens = ["#0E0E10", "#1A1A1D", "#343437", "#28282B", "#4A4A50", "#787880", "#F4F4F5", "#A8A8B3", "#8E8E99", "#5C5C66",
   "#2E2E34", "#44444C", "#18181B", "#3DB0FF", "#B684FF", "#4FB285", "#D9A441", "#FF7050"];
 const designPalette = new Set([...lightTokens, ...darkTokens]);
 const palette = [...designPalette, ...agentPalette];
@@ -63,7 +65,7 @@ const edgeTokens = {
     '--edge-scroll': 'rgb(24 24 27 / 8%)',
     '--edge-shadow-soft': 'rgb(0 0 0 / 6%)',
     '--glass-shadow-popup': 'rgb(0 0 0 / 8%)',
-    '--glass-surface': 'rgb(250 250 251 / 80%)',
+    '--glass-surface': 'rgb(250 250 251 / 88%)',
     '--glass-surface-opaque': '#FAFAFB',
   },
   dark: {
@@ -72,7 +74,7 @@ const edgeTokens = {
     '--edge-scroll': 'rgb(255 255 255 / 8%)',
     '--edge-shadow-soft': 'rgb(0 0 0 / 6%)',
     '--glass-shadow-popup': 'rgb(0 0 0 / 32%)',
-    '--glass-surface': 'rgb(26 26 29 / 84%)',
+    '--glass-surface': 'rgb(26 26 29 / 88%)',
     '--glass-surface-opaque': '#1A1A1D',
   },
 };
@@ -81,7 +83,7 @@ const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hie
   'linkStrokeConstant', 'linkEndpointRoles',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'toolIconContrast', 'floatEdge', 'minimalBorder', 'dashedGuide', 'p20Tokens', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
-  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability'];
+  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -255,6 +257,92 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     }
   }
 
+  function effectiveBg(node, includeSelf = true) {
+    const layers = [];
+    for (let current = includeSelf ? node : node.parentElement; current; current = current.parentElement) {
+      const style = css(current);
+      const bg = parseColor(style.backgroundColor);
+      if (!bg || bg[3] === 0) continue;
+      const alpha = bg[3] * Number(style.opacity);
+      layers.push([bg[0], bg[1], bg[2], alpha]);
+      if (alpha >= 1) break;
+    }
+    return layers.reduceRight((back, front) => blend(front, back), glassBackdrops.canvas);
+  }
+  const bgRatio = (a, b) => {
+    const la = light(a), lb = light(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+  function checkFillHierarchy() {
+    const isDark = root.dataset.theme === 'dark';
+    const fillThresholds = {
+      control: isDark ? 1.30 : 1.18,
+      hover: isDark ? 1.15 : 1.08,
+      selected: isDark ? 1.25 : 1.12,
+      thumb: 1.18,
+    };
+    const fillControlSelector = '.ui-field:not(:has(:disabled)), .ui-input:not(:has(:disabled, [aria-disabled="true"]), .ui-board-select .ui-input), .ui-segmented:not(:has(:disabled)), .ui-button[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]), .ui-shortcut-key, .annotation-attachment, .annotation-image-draft, .ui-badge';
+    for (const node of document.querySelectorAll(fillControlSelector)) {
+      if (!visible(node)) continue;
+      const r = bgRatio(effectiveBg(node, true), effectiveBg(node, false));
+      if (r < fillThresholds.control) issue('fillHierarchy', node, { kind: 'control', ratio: Number(r.toFixed(2)), min: fillThresholds.control });
+      if (css(node).boxShadow !== 'none') issue('fillHierarchy', node, { kind: 'controlShadow', boxShadow: css(node).boxShadow });
+    }
+    for (const node of document.querySelectorAll('.ui-segment-thumb')) {
+      if (!visible(node)) continue;
+      const r = bgRatio(effectiveBg(node, true), effectiveBg(node, false));
+      if (r < fillThresholds.thumb) issue('fillHierarchy', node, { kind: 'thumb', ratio: Number(r.toFixed(2)), min: fillThresholds.thumb });
+      if (css(node).boxShadow !== 'none') issue('fillHierarchy', node, { kind: 'thumbShadow', boxShadow: css(node).boxShadow });
+    }
+    for (const node of document.querySelectorAll('.ui-list-row[data-selected], .review-row[data-selected] .review-row-main')) {
+      if (!visible(node)) continue;
+      const r = bgRatio(effectiveBg(node, true), effectiveBg(node, false));
+      if (r < fillThresholds.selected) issue('fillHierarchy', node, { kind: 'selected', ratio: Number(r.toFixed(2)), min: fillThresholds.selected });
+    }
+    for (const node of document.querySelectorAll('.ui-button:not([data-variant="ghost"]):is(:disabled, [aria-disabled="true"]), .ui-input:has(:disabled, [aria-disabled="true"]), .ui-field:has(:disabled)')) {
+      if (!visible(node)) continue;
+      const r = bgRatio(effectiveBg(node, true), effectiveBg(node, false));
+      if (r < fillThresholds.hover) issue('fillHierarchy', node, { kind: 'disabled', ratio: Number(r.toFixed(2)), min: fillThresholds.hover });
+    }
+    for (const node of document.querySelectorAll(':is(.ui-button, .ui-icon-button):not(.canvas-inspector-swatch[data-low-contrast="true"], .workspace-pill, .ui-glass)')) {
+      if (!visible(node)) continue;
+      if (css(node).boxShadow !== 'none') issue('fillHierarchy', node, { kind: 'buttonShadow', boxShadow: css(node).boxShadow });
+    }
+    for (const container of document.querySelectorAll('.ui-field, .ui-input, .ui-segmented, .ui-button[data-variant="secondary"], .ui-shortcut-key, .ui-badge, .annotation-attachment, .annotation-image-draft, .ui-list-row[data-selected], .review-row[data-selected] .review-row-main')) {
+      if (!visible(container) || container.matches(':disabled, [aria-disabled="true"], :has(:disabled, [aria-disabled="true"])')) continue;
+      for (const el of [container, ...container.querySelectorAll('*')]) {
+        if (!visible(el)) continue;
+        const color = parseColor(css(el).color);
+        if (color && samePaint(color, textPaints['text-tertiary'])) {
+          issue('fillHierarchy', el, { kind: 'textTertiaryOnFill' });
+        }
+      }
+    }
+    for (const dialog of document.querySelectorAll('dialog[open]')) {
+      if (!visible(dialog)) continue;
+      const bg = parseColor(css(dialog).backgroundColor);
+      if (!bg || bg[3] === 0 || css(dialog).boxShadow === 'none') {
+        issue('fillHierarchy', dialog, { kind: 'dialogGlass', bg: css(dialog).backgroundColor, shadow: css(dialog).boxShadow });
+      }
+    }
+    for (const swatch of document.querySelectorAll('.canvas-inspector-swatch[data-painted], .ui-diff-swatch')) {
+      if (!visible(swatch)) continue;
+      const prop = swatch.classList.contains('ui-diff-swatch') ? '--diff-swatch-color' : '--canvas-swatch-color';
+      const raw = css(swatch).getPropertyValue(prop).trim();
+      const parsed = parseColor(raw);
+      if (!parsed) continue;
+      const panel = effectiveBg(swatch, false);
+      const composited = blend(parsed, panel);
+      if (bgRatio(composited, panel) < 1.5 && swatch.dataset.lowContrast !== 'true') {
+        issue('fillHierarchy', swatch, { kind: 'swatchRing', color: raw });
+      }
+    }
+  }
+  if (state === 'gallery') {
+    checkFillHierarchy();
+    return { checked: document.querySelectorAll('.gallery-panel *').length, violations, details };
+  }
+
   const panelText = new Map();
   const paddingAndMargin = ['padding', 'margin'].flatMap(property =>
     ['Top', 'Right', 'Bottom', 'Left'].map(side => property + side));
@@ -362,7 +450,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const different = glassProperties.filter(property => style[property] !== glassExpected[property]);
     if (different.length) issue('glassMaterial', node, Object.fromEntries(different.map(property => [property, style[property]])));
   }
-  for (const input of nodes.filter(node => node.matches('.canvas-annotation-card textarea'))) {
+  for (const input of nodes.filter(node => node.matches('.canvas-annotation-card .ui-input'))) {
     if (!samePaint(parseColor(css(input).backgroundColor), tokenColor('colors-surface-sunken'))) {
       issue('glassMaterial', input, css(input).backgroundColor);
     }
@@ -487,7 +575,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       }
     }
   }
-  if (Math.abs(bounds(plane).bottom - innerHeight) > 0.5) issue('canvasBottom', plane, bounds(plane).bottom);
+  if (plane && Math.abs(bounds(plane).bottom - innerHeight) > 0.5) issue('canvasBottom', plane, bounds(plane).bottom);
   for (const node of [...document.querySelectorAll('.workspace, .workspace *')].filter(visible)) {
     const box = bounds(node);
     if (box.left > 1 || box.right < innerWidth - 1 || node.textContent.trim()) continue;
@@ -974,7 +1062,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       const style = css(key);
       const foreground = parseColor(style.color);
       const background = parseColor(style.backgroundColor);
-      const textContrast = foreground && background ? ratio(foreground, background) : 0;
+      const textContrast = foreground && background ? ratio(foreground, effectiveBg(key, true)) : 0;
       if (parseFloat(style.fontSize) < 12 || textContrast < 4.5 ||
           !foreground || !samePaint(foreground, tokenColor('colors-text-secondary')) ||
           !background || !samePaint(background, tokenColor('colors-surface-sunken')) ||
@@ -984,7 +1072,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       }
     }
     const separated = keys.every(key => css(key).borderTopWidth === "0px" &&
-      css(key).boxShadow.endsWith("0px 1px 0px 0px") && key.getAttribute('aria-hidden') === 'true' &&
+      css(key).boxShadow === 'none' && key.getAttribute('aria-hidden') === 'true' &&
       (!key.previousElementSibling?.matches('kbd') || (() => {
         const gap = bounds(key).left - bounds(key.previousElementSibling).right;
         return gap >= 3 && gap <= 6;
@@ -1094,6 +1182,8 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     }
     if (!['board-1', 'board-2'].every(id => sampled.includes(id))) issue('boardTitleFit', root, sampled);
   }
+
+  checkFillHierarchy();
 
   const spacing = Object.fromEntries(spacingByRegion);
   const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
@@ -1490,6 +1580,23 @@ if (strict) {
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true, verifyBoards: true });
 }
+if (strict || process.env.MIYOO_FILL_CONTROL_OVERRIDE) {
+  const gallery = await startGalleryServer({ fillControlOverride: process.env.MIYOO_FILL_CONTROL_OVERRIDE });
+  const profile = await mkdtemp(path.join(tmpdir(), 'miyoo-gallery-census-'));
+  try {
+    await withBrowser(profile, async browser => {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await browser.call('Page.navigate', { url: `${gallery.url}?theme=${theme}` });
+      await browser.wait('.gallery-panel .gallery-cell');
+      const result = await browser.evaluate(measure, 'gallery', palette, exemptions, checks, morphKinds, sceneNavIcons, fixture, glassSurfaces, undefined, undefined, buttonCategories, undefined, borderWhitelist, { ...motionTokens, ...edgeTokens[theme] });
+      report.push({ theme, state: 'gallery', width: 1440, height: 900, violations: { fillHierarchy: result.violations.fillHierarchy }, failed: result.violations.fillHierarchy ? ['fillHierarchy'] : [], details: { fillHierarchy: result.details.fillHierarchy } });
+      console.log(`${theme} gallery ${result.checked} 个元素`, JSON.stringify({ fillHierarchy: result.violations.fillHierarchy }));
+    });
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+    await gallery.close();
+  }
+}
 if (stateCounterexample) assert.ok(counterexampleDetected, '采到了反例状态');
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
@@ -1498,4 +1605,4 @@ await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens,
     contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, sceneDirectoryHierarchy: 4, emptyHeight: 136 }, report }, null, 2) + '\n');
 if (tokenViolations.length) console.log("色表违例", JSON.stringify(tokenViolations));
 console.log('普查报告 ' + filename);
-if (tokenViolations.length || (strict || counterexample || reboundOnly || loadingOnly) && report.some(result => result.failed.length)) process.exitCode = 1;
+if (tokenViolations.length || (strict || counterexample || reboundOnly || loadingOnly || process.env.MIYOO_FILL_CONTROL_OVERRIDE) && report.some(result => result.failed.length)) process.exitCode = 1;
