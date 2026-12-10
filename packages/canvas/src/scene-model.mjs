@@ -86,7 +86,7 @@ export function createSceneModel(canvas, layout, devices) {
     ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => !item.hiddenInOverview)),
   ]);
   graph.set(overviewId, overview);
-  const navItem = group => ({ id: group.id, title: group.title, group: group.kind });
+  const navItem = group => ({ id: group.id, title: group.title, group: group.kind, navIcon: group.navIcon });
   const navigation = [
     { id: overviewId, hidden: true, title: '全部场景', items: [{ id: overviewId, title: '全部场景' }] },
     { id: 'flow', title: '用户使用场景', items: topLevel.filter(group => group.kind === 'flow').map(navItem) },

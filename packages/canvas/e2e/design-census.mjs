@@ -23,7 +23,7 @@ const darkTokens = colorTokens({ ...lightDeclarations, ...darkDeclarations });
 const palette = [...new Set([...Object.values(lightTokens), ...Object.values(darkTokens), ...agentPalette])];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
-  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass'];
+  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -40,6 +40,7 @@ function measure(state, palette, exemptions, checks) {
   const activeDialog = [...document.querySelectorAll('dialog:modal')].at(-1);
   const rects = new WeakMap();
   const colorContext = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const typographyOf = ({ fontSize, fontWeight, color }) => `${fontSize} × ${fontWeight} × ${color}`;
   let checked = 0;
 
   function css(node) {
@@ -226,7 +227,7 @@ function measure(state, palette, exemptions, checks) {
       const panel = node.closest(panels);
       if (panel && !node.closest(headers)) {
         if (!panelText.has(panel)) panelText.set(panel, new Map());
-        const style = `${s.fontSize} × ${s.fontWeight} × ${s.color}`;
+        const style = typographyOf(s);
         const sample = panelText.get(panel).get(style) ?? [];
         if (sample.length < 3) sample.push({ element: labelOf(node), text: node.value || node.textContent.trim() });
         panelText.get(panel).set(style, sample);
@@ -334,7 +335,39 @@ function measure(state, palette, exemptions, checks) {
     }
   }
   for (const { node, value } of nonConforming) issue('spacing', node, value);
-  for (const [panel, typography] of panelText) if (typography.size > 3) issue('hierarchy', panel, Object.fromEntries(typography));
+  for (const [panel, typography] of panelText) {
+    // 固定的场景入口位于 heading 内，目录与其他面板使用各自的上限。
+    const limit = panel.querySelector('.workspace-scene-directory') ? 4 : 3;
+    if (typography.size > limit) issue('hierarchy', panel, Object.fromEntries(typography));
+  }
+  let sceneNavHierarchy;
+  if (state === 'S2' || state === 'S9') {
+    const panel = nodes.find(node => node.matches('.workspace-scene-surface, .workspace-scene-drawer-content'));
+    const parts = {
+      overview: '.scene-nav-overview-item .ui-list-text',
+      group: '.scene-nav-group-heading .ui-section-title',
+      item: '.scene-nav-group .scene-nav-item:not([data-selected]) .ui-list-text',
+      selected: '.scene-nav-group .scene-nav-item[data-selected] .ui-list-text',
+      count: '.scene-nav-group-heading .ui-section-count, .scene-nav-overview-item .ui-list-meta',
+    };
+    const typography = Object.fromEntries(Object.entries(parts).map(([part, selector]) =>
+      [part, [...new Set(nodes.filter(node => panel?.contains(node) && node.matches(selector)).map(node => typographyOf(css(node))))]]));
+    function distinct(keys) {
+      return keys.every(key => typography[key].length === 1) && new Set(keys.flatMap(key => typography[key])).size === keys.length;
+    }
+    const current = nodes.find(node => panel?.contains(node) && node.matches('.scene-nav-item[data-selected]'));
+    const marker = current && getComputedStyle(current, '::before');
+    const markerColor = current && css(current).getPropertyValue('--colors-primary').trim();
+    sceneNavHierarchy = { typography, directoryLevels: panelText.get(panel)?.size ?? 0,
+      marker: marker && { width: marker.inlineSize, offset: marker.insetInlineStart, color: marker.backgroundColor } };
+    if (!distinct(['overview', 'group', 'item', 'count']) ||
+        (state === 'S9' && (!distinct(['group', 'item', 'selected', 'count']) ||
+          typography.selected[0].split(' × ')[1] === typography.item[0].split(' × ')[1])) ||
+        !marker || marker.content === 'none' || marker.inlineSize !== '2px' || marker.insetInlineStart !== '0px' ||
+        String(parseColor(marker.backgroundColor)) !== String(parseColor(markerColor))) {
+      issue('sceneNavHierarchy', panel ?? plane, sceneNavHierarchy);
+    }
+  }
   const panelGeometry = [];
   const headerGeometry = [];
   const midpoint = rect => rect.top + rect.height / 2;
@@ -410,7 +443,7 @@ function measure(state, palette, exemptions, checks) {
     return Math.hypot(...first.map((value, index) => value - second[index]));
   }));
   return { checked, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
-    violations, details, regions, spacing, grid, panelGeometry, headerGeometry,
+    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, sceneNavHierarchy,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
 
@@ -442,6 +475,6 @@ await runDesignStates(directory, async (browser, { state, width, height, drawer,
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette },
   thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
-    contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
+    contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, sceneDirectoryHierarchy: 4, emptyHeight: 136 }, report }, null, 2) + '\n');
 console.log('普查报告 ' + filename);
 if (strict && report.some(result => result.failed.length)) process.exitCode = 1;

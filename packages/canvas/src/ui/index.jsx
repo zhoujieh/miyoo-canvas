@@ -40,12 +40,14 @@ export function PanelAlertDialog({ isOpen, onOpenChange, title, description, act
   </Dialog>;
 }
 
-export function SectionHeader({ title, count, expanded, controls, onToggle, ...props }) {
+export function SectionHeader({ title, count, expanded, controls, onToggle, trailingChevron, className, ...props }) {
   const label = <><span className="ui-section-title">{title}</span>{count !== undefined && <span className="ui-section-count">{count}</span>}</>;
-  if (!onToggle) return <h3 className="ui-section-header">{label}</h3>;
+  const headerClass = classes('ui-section-header', className);
+  if (!onToggle) return <h3 className={headerClass}>{label}</h3>;
   const Chevron = expanded ? ChevronDown : ChevronRight;
-  return <button className="ui-section-header" type="button" aria-expanded={expanded} aria-controls={controls} onClick={onToggle} {...props}>
-    <Chevron aria-hidden="true" />{label}
+  const chevron = <Chevron aria-hidden="true" />;
+  return <button className={headerClass} type="button" aria-expanded={expanded} aria-controls={controls} onClick={onToggle} {...props}>
+    {trailingChevron ? <>{label}{chevron}</> : <>{chevron}{label}</>}
   </button>;
 }
 

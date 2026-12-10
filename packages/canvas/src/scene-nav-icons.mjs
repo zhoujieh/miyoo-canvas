@@ -1,5 +1,5 @@
 // 场景名称与导航图标的映射。
-const defaultIcons = { section: 'guidang', page: 'mulu', flow: 'lianjie' };
+const defaultIcons = { section: 'guidang', page: 'biji', flow: 'lianjie' };
 const glyphs = {
   daohang: '\ue798', ren: '\ue659', duoren: '\ue638', xiaochuanghuifu: '\ue73b',
   suo: '\ue66d', fenxiangjiu: '\ue6f6', zhuangxiu: '\ue6b1', renwu: '\ue6ed',

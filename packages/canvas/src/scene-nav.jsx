@@ -23,14 +23,14 @@ function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
       style={{ transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined, transition }}
       onKeyDown={onKeyDown} {...listeners}>
       <ListRow className="scene-nav-item" text={label} selected={selected}
-        title={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
-        icon={<span className="scene-nav-glyph" aria-hidden="true">{sceneNavCharacter(scene.group === 'flow' ? 'flow' : 'page', scene.navIcon)}</span>}
+        tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
+        icon={<span className="scene-nav-glyph" data-glyph={sceneNavCharacter(scene.group === 'flow' ? 'flow' : 'page', scene.navIcon)} />}
         aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onClick={() => onSwitch(scene)} />
     </div>;
 }
 
-function SceneGroup({ title, hidden, items, current, onSwitch, onReorder, expanded, onToggle }) {
+function SceneGroup({ title, items, current, onSwitch, onReorder, expanded, onToggle }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
@@ -59,8 +59,9 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder, expand
     requestAnimationFrame(() => item.focus());
   }
 
-  return <section className="scene-nav-group" aria-label={hidden ? undefined : title}>
-    {!hidden && <SectionHeader title={title} count={items.length} expanded={expanded} controls={key} onToggle={onToggle} />}
+  return <section className="scene-nav-group" aria-label={title}>
+    <SectionHeader className="scene-nav-group-heading" trailingChevron title={title} count={items.length}
+      expanded={expanded} controls={key} onToggle={onToggle} />
     <div id={key} hidden={!expanded}>
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
       <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
@@ -72,9 +73,16 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder, expand
   </section>;
 }
 
-export function Scenes({ groups, current, onSwitch, order }) {
+export function Scenes({ groups, current, onSwitch, order, total }) {
   const [collapsed, setCollapsed] = usePanelState('miyoo-scene-groups', []);
-  return <nav className="scene-nav" aria-label={groups[0]?.hidden ? '场景入口' : '场景列表'}>
+  if (groups[0]?.hidden) {
+    const [overview] = groups[0].items;
+    return <nav className="scene-nav scene-nav-overview" aria-label="场景入口">
+      <ListRow className="scene-nav-item scene-nav-overview-item" text={overview.title} meta={total}
+        selected={overview.id === current?.id} onClick={() => onSwitch(overview)} />
+    </nav>;
+  }
+  return <nav className="scene-nav" aria-label="场景列表">
     {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>
       <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}
         expanded={!collapsed.includes(id)} onToggle={() => setCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])}
