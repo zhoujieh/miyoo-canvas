@@ -334,8 +334,9 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
-  color: var(--colors-text-tertiary);
+  color: var(--colors-text-secondary);
   font: var(--typography-mono-sm);
+  font-size: 12px;
 }
 .ui-shortcut-key {
   box-sizing: border-box;
@@ -348,7 +349,8 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   background: var(--colors-surface-sunken);
   box-shadow: 0 1px 0 var(--glass-shadow-popup);
   font: var(--typography-mono-sm);
-  color: var(--colors-text-tertiary);
+  font-size: 12px;
+  color: var(--colors-text-secondary);
 }
 @media (max-width: 600px) {
   dialog.ui-shortcut-guide {

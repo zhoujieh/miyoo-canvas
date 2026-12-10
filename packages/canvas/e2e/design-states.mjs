@@ -895,8 +895,12 @@ async function runDesignSession(output, inspect, selected, {
               await b.key('ArrowDown');
               await sample('focus', firstRow);
               await b.key('Enter');
-              await b.wait('.canvas-annotation-card textarea');
-              await sample('selected', firstRow);
+              await waitFor(() => b.evaluate(() => {
+                const card = document.querySelector(".canvas-annotation-card");
+                return card?.querySelector("textarea") && card.checkVisibility({ opacityProperty: true }) &&
+                  card.getAnimations().every(animation => animation.playState !== "running");
+              }), "选中的标注气泡完成入场");
+              await sample("selected", firstRow);
               await b.click('.canvas-annotation-card ' + action('关闭标注'));
               await b.focus(plane);
               const filter = '.review-inspector > .ui-segmented';

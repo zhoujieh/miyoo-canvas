@@ -299,8 +299,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       : styles.element
         ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
           styles={styles} notice={fileError || styles.notice} />
-        : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
-          <BoardHistoryMenu history={history} />
+        : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}
+          actions={<BoardHistoryMenu history={history} />}>
           <DraftRefresh styles={styles} />
           <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />
         </InspectorPanel>;

@@ -232,9 +232,9 @@ if (p19) {
     console.log(label);
   }
   for (const theme of ['light', 'dark']) {
-    await runDesignStates(directory, captureP19, ['S16', 'S17', 'S18'], { theme, sizes: [[1440, 900]] });
+    await runDesignStates(directory, captureP19, ['S13', 'S16', 'S17', 'S18'], { theme, sizes: [[1440, 900]] });
   }
-  await runDesignStates(directory, captureP19, ['S4a', 'S4c', 'S6', 'S6b', 'S11', 'S13', 'S14'], {
+  await runDesignStates(directory, captureP19, ['S4a', 'S4c', 'S6', 'S6b', 'S11', 'S14'], {
     sizes: [[1440, 900]], panelVariants: true,
   });
 } else if (p8) {

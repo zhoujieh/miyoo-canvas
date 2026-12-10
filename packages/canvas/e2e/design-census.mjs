@@ -48,7 +48,7 @@ const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hie
   'linkStrokeConstant', 'linkEndpointRoles',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'glassBoundary', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'originalGlassBoundary', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
-  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit'];
+  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -500,6 +500,23 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const titleSize = parseFloat(css(titleNode).fontSize);
     const total = bounds(panel).height;
     const bodyFirst = firstBodyElement(body);
+    if (bodyFirst) {
+      const buttonSelector = 'button, [role="button"]';
+      const actions = [bodyFirst, ...bodyFirst.querySelectorAll(buttonSelector)].filter(node => node.matches(buttonSelector) && visible(node));
+      if (actions.length === 1 && (actions[0].querySelector('svg') || actions[0].matches('.ui-icon-button, .ui-tool-button')) &&
+          !bodyFirst.querySelector('input, textarea, select, [role="combobox"], [role="slider"]') &&
+          ![bodyFirst, ...bodyFirst.querySelectorAll('*')].some(node => visible(node) &&
+            [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim()))) {
+        issue('panelFirstRow', bodyFirst, actions[0].getAttribute('aria-label'));
+      }
+    }
+    if (state === 'S17' && variant === 'board-properties' && body.querySelector('.ui-board-properties')) {
+      if (!buttons.some(button => button.getAttribute('aria-label') === '属性修改记录') ||
+          buttons.at(-1)?.getAttribute('aria-label') !== '关闭检查器' ||
+          body.querySelector('[aria-label="属性修改记录"]')) {
+        issue('panelStructure', header, '属性修改记录位于头块，关闭检查器在最右端');
+      }
+    }
     const firstGap = bodyFirst ? bounds(bodyFirst).top + body.scrollTop - bounds(header).bottom : null;
     const leftDifference = bounds(titleNode).left - (bounds(body).left + parseFloat(css(body).paddingLeft));
     const geometry = { title, height, titleSize, buttonSizes, iconSizes, total, headingOffset, iconOffsets, paddingDifference, firstGap, leftDifference };
@@ -535,8 +552,6 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
         Math.max(...rightEdges) - Math.min(...rightEdges) > 1 ||
         Math.abs(bounds(title).left - bounds(groups[0]).left) > 1 || typography.size > 3 ||
         rows.some(row => Math.abs(bounds(row).height - Math.max(32, bounds(row.firstElementChild).height)) > 1) ||
-        keys.some(key => css(key).fontSize !== '11px' || css(key).borderRadius !== '4px' ||
-          bounds(key).height !== 20 || !samePaint(parseColor(css(key).backgroundColor), tokenColor('colors-surface-sunken'))) ||
         Math.abs(bounds(activeDialog).width - (narrow ? innerWidth - 32 : 480)) > 1 ||
         (narrow && Math.abs(bounds(activeDialog).bottom - innerHeight) > 1)) {
       issue('shortcutGuide', body ?? root, { groups: groups.length, rows: rows.length, rightEdges, typography: [...typography] });
@@ -867,6 +882,19 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   }
   for (const group of nodes.filter(node => node.matches('.ui-shortcut-keys'))) {
     const keys = [...group.querySelectorAll('kbd')];
+    for (const key of keys.filter(visible)) {
+      const style = css(key);
+      const foreground = parseColor(style.color);
+      const background = parseColor(style.backgroundColor);
+      const textContrast = foreground && background ? ratio(foreground, background) : 0;
+      if (parseFloat(style.fontSize) < 12 || textContrast < 4.5 ||
+          !foreground || !samePaint(foreground, tokenColor('colors-text-secondary')) ||
+          !background || !samePaint(background, tokenColor('colors-surface-sunken')) ||
+          bounds(key).height !== 20 || style.borderRadius !== '4px') {
+        issue('keycapReadability', key, { key: key.textContent, fontSize: style.fontSize, textContrast,
+          foreground: style.color, background: style.backgroundColor, height: bounds(key).height, radius: style.borderRadius });
+      }
+    }
     const separated = keys.every(key => css(key).borderTopWidth === "0px" &&
       css(key).boxShadow.endsWith("0px 1px 0px 0px") && key.getAttribute('aria-hidden') === 'true' &&
       (!key.previousElementSibling?.matches('kbd') || (() => {
