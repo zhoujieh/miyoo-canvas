@@ -49,7 +49,10 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
   const hitClip = useId();
   const { path, mode } = data.route;
   const attributes = { 'data-link-from': data.from, 'data-link-to': data.to, 'data-link-route': mode };
-  if (zoom === null) return data.adornment ? null : <path d={path} className="flow-link" {...attributes} />;
+  // 与 React Flow 的视口变换使用同一个缩放快照。
+  const strokeWidth = 1.5 / zoom;
+  if (zoom < 0.12) return data.adornment ? null :
+    <path d={path} className="flow-link" strokeWidth={strokeWidth} {...attributes} />;
 
   const label = data.label && data.labelAt(data.id, zoom);
   const position = label && (label.rest ?? label.active);
@@ -57,8 +60,8 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
   const follow = () => data.onFollow(data.to);
   if (!data.adornment) return <g {...attributes} data-compact-link={compact && !selected && !hovered ? "" : undefined}
     data-link-label-hidden={data.label && !position ? '' : undefined} style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
-    <path d={path} className="flow-link" />
-    {position && compact && <path d={path} className="flow-link-hover-track" aria-hidden="true" />}
+    <path d={path} className="flow-link" strokeWidth={strokeWidth} />
+    {position && compact && <path d={path} className="flow-link-hover-track" strokeWidth={12 / zoom} aria-hidden="true" />}
     {position && <foreignObject className="flow-link-label-frame" x={position.center.x - label.width / 2}
       y={position.center.y - label.height / 2} width={label.width} height={label.height}>
       <div className="flow-link-label-box">
@@ -69,8 +72,8 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
     </foreignObject>}
   </g>;
 
-  const radius = Math.max(2.25, 3.2 * zoom) / zoom;
-  const arrow = Math.max(2.8, 3.5 * zoom) / zoom;
+  const radius = 4 / zoom;
+  const arrow = 3.5 / zoom;
   const direction = data.route.direction;
   const arrowPath = arrowPathOf({ x: tx, y: ty }, direction, arrow);
   // 限制透明命中区的向内延伸，保留 12px 描边在画板外的可点击范围。
@@ -81,10 +84,9 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
     <clipPath id={hitClip}>
       <rect x={tx - (direction.x >= 0 ? outside : inside)} y={ty - height} width={outside + inside} height={2 * height} />
     </clipPath>
-    <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} />
-    <circle className="flow-link flow-link-dot" cx={tx} cy={ty} r={radius} />
-    <path d={arrowPath} className="flow-link" />
-    <path d={arrowPath} className="flow-link-hit" clipPath={`url(#${hitClip})`} aria-hidden="true"
+    <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} strokeWidth={strokeWidth} />
+    <path d={arrowPath} className="flow-link" strokeWidth={strokeWidth} />
+    <path d={arrowPath} className="flow-link-hit" strokeWidth={12 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
       onPointerEnter={() => setHovered(data.id)} onPointerLeave={() => setHovered(null)}
       onPointerDown={event => event.stopPropagation()} onClick={follow} />
   </g>;
