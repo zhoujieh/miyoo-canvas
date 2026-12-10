@@ -53,7 +53,7 @@ export function proxyRuntime(profile, host) {
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
       })),
-      policy: { liveBudget: { areaRatio: policy?.liveBudget?.areaRatio ?? 0.14, maxFrames: policy?.liveBudget?.maxFrames ?? 4 } },
+      policy: { liveBudget: policy?.liveBudget ?? {} },
     },
   };
 }
@@ -164,7 +164,7 @@ function responseHeaders(response, target, path, service, policy) {
 const escapeAttribute = value => value.replace(/[&"'<>]/g, char =>
   ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' })[char]);
 
-function injectBridge(html, csp, canvasOrigin) {
+function injectBridge(html, csp, canvasOrigin, loadFailed) {
   const scriptPolicies = policies(csp).map(items =>
     ['script-src-elem', 'script-src', 'default-src'].map(name => items.find(item => directive(item) === name)).find(Boolean))
     .filter(Boolean);
@@ -176,7 +176,7 @@ function injectBridge(html, csp, canvasOrigin) {
     return !sources.some(source => source.startsWith("'nonce-")) || sources.includes("'nonce-" + value + "'");
   })) ?? fromCsp[0] ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    (nonce ? ' nonce="' + escapeAttribute(nonce) + '"' : '') + '></script>';
+    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (nonce ? ' nonce="' + escapeAttribute(nonce) + '"' : '') + '></script>';
   const tags = /<!--[\s\S]*?-->|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
   for (const tag of html.matchAll(tags)) {
     if (/^<head(?=[\s/>])/i.test(tag[0])) {
@@ -235,7 +235,10 @@ export function proxyRequest(request, response, service, runtime) {
   const fail = () => {
     if (response.destroyed) return;
     if (response.headersSent) response.destroy();
-    else response.writeHead(502).end('上游连接失败');
+    else if (request.headers['sec-fetch-dest'] === 'iframe') {
+      response.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' })
+        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true));
+    } else response.writeHead(502).end('上游连接失败');
   };
   const upstream = upstreamRequest(request, target, service, upstreamPath);
   upstream.on('error', fail);
@@ -252,7 +255,7 @@ export function proxyRequest(request, response, service, runtime) {
         const chunks = [];
         for await (const chunk of result) chunks.push(chunk);
         const html = Buffer.concat(chunks).toString('utf8');
-        const body = injectBridge(html, headers['content-security-policy'], runtime.canvasOrigin);
+        const body = injectBridge(html, headers['content-security-policy'], runtime.canvasOrigin, status >= 400);
         headers['content-type'] = 'text/html; charset=utf-8';
         headers['content-length'] = Buffer.byteLength(body);
         for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];

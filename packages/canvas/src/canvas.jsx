@@ -8,7 +8,7 @@ import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosit
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
 import { composingEvent, editingEvent } from './review-tools';
-import { liveFrames, liveSource } from './live-budget.mjs';
+import { capacity, liveFrames, liveSource, liveZoom, observeFrameBudget } from './live-budget.mjs';
 import { CanvasStatusActions } from './status-bar';
 import { measureViewport, viewportObstacle } from './viewport-insets.mjs';
 import { AgentCursorsLayer } from './agent-cursors';
@@ -85,17 +85,37 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       return source ? [[board.id, source]] : [];
     }));
   }, [scene, runtime]);
-  const [live, setLive] = useState(() => new Set());
+  const policy = runtime?.policy.liveBudget;
+  const ceiling = capacity(navigator, policy);
+  const limit = useRef(ceiling);
+  const demand = useRef(0);
+  const [live, setLive] = useState(() => new Map());
   const updateLive = useCallback(() => {
     if (!active || !sources.size) {
-      setLive(previous => previous.size ? new Set() : previous);
+      demand.current = 0;
+      setLive(previous => previous.size ? new Map() : previous);
       return;
     }
     const { local } = measureViewport(area.current);
-    const next = liveFrames(scene.boards, sources, local, camera.current, selected, runtime?.policy.liveBudget);
-    setLive(previous => previous.size === next.size && [...next].every(id => previous.has(id)) ? previous : next);
-  }, [active, runtime, scene, selected, sources]);
+    setLive(previous => {
+      const next = liveFrames(scene.boards, sources, local, camera.current, selected,
+        { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) }, previous);
+      return previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next;
+    });
+  }, [active, ceiling, policy?.areaRatio, scene, selected, sources]);
+  useLayoutEffect(() => { demand.current = live.size; }, [live]);
   useLayoutEffect(updateLive, [updateLive]);
+  const updateLiveRef = useRef(updateLive);
+  useLayoutEffect(() => { updateLiveRef.current = updateLive; }, [updateLive]);
+  useEffect(() => {
+    limit.current = ceiling;
+    updateLiveRef.current();
+    if (!active || sources.size < 2 || ceiling < 2) return;
+    return observeFrameBudget(ceiling, () => demand.current > 1 && camera.current.zoom >= liveZoom, next => {
+      limit.current = next;
+      updateLiveRef.current();
+    });
+  }, [active, ceiling, sources.size]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
     if (!area.current) return;
     camera.current = viewport;
