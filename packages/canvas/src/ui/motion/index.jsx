@@ -43,12 +43,12 @@ export function Crossfade({ as: Element = 'div', children, ...props }) {
   return <Element data-motion-crossfade="" {...props}>{children}</Element>;
 }
 
-export function MotionList({ items, renderItem, itemKey, motion = 'row', as, canExit = () => true, ...props }) {
+export function MotionList({ items, renderItem, itemKey, motion = 'row', animateInitial = motion !== 'row', as, canExit = () => true, ...props }) {
   const mounted = useRef(false);
   const previous = useRef(new Map());
   const [, settle] = useState(0);
   const current = new Map(items.map(item => [itemKey(item), renderItem(item)]));
-  const initial = mounted.current || motion !== 'row';
+  const initial = mounted.current || animateInitial;
   const reduced = items.length > 100 || previous.current.size > 100;
   const leaving = reduced ? [] : [...previous.current].filter(([id]) => !current.has(id) && canExit(id));
   const entries = [...current];

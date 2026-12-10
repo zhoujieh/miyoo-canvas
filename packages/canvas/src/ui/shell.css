@@ -331,6 +331,8 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 }
 
 .ui-dialog > .ui-panel, .ui-drawer > .ui-panel { max-block-size: inherit; }
+/* Astryx 的抽屉滚动容器要透出外层玻璃面。 */
+.ui-drawer > div { background-color: transparent; }
 dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
 .ui-dialog-actions .ui-button:not([data-variant="primary"], [data-variant="destructive"]) { color: var(--colors-text); }
 .ui-dialog-actions .ui-button[data-variant="destructive"] {

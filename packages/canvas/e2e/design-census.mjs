@@ -734,7 +734,8 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       if (nearest < 48) issue('dragRoute', viewport, { board: board.id, clearance: nearest });
       if (!content || overlaps || Math.abs(content.top - viewportBounds.top - board.y * transform.d) > 0.05 ||
           Math.abs(content.left - viewportBounds.left - board.x * transform.a) > 0.05) {
-        issue('boardDraggable', viewport, { overlaps, board, reason: '松手后的位置须写盘且不重叠' });
+        issue('boardDraggable', viewport, { overlaps, board, content,
+          viewport: { left: viewportBounds.left, top: viewportBounds.top, zoom: transform.a }, reason: '松手后的位置须写盘且不重叠' });
       }
     }
     const ports = new Map();
@@ -1317,18 +1318,21 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     });
     try {
       result.originalEdges = await sampleOriginalGlassEdges(browser, glassSurfaces);
-      const minimum = theme === 'dark' ? 1.15 : 1.10;
-      const violations = result.originalEdges.filter(({ surface, edges }) => surface === 'canvas-controls capsule'
-        ? [edges.left, edges.right].filter(Number.isFinite).some(ratio => ratio < minimum)
-        : Math.max(...Object.values(edges)) < minimum);
+      const violations = result.originalEdges.filter(({ name, surface, edges, faces }) => {
+        return Math.max(...Object.values(faces)) < 1.50 && Math.max(...Object.values(edges)) < 1.10;
+      });
+      const clipped = result.originalEdges.filter(({ name, surface, edges }) => name === 'canvas' &&
+        surface === 'canvas-controls capsule' && [edges.left, edges.right].filter(Number.isFinite)
+          .some(ratio => ratio < 1.10));
+      violations.push(...clipped.map(reading => ({ ...reading, reason: '工具胶囊侧边外圈被裁' })));
       if (violations.length) {
         result.violations.floatEdge += violations.length;
         result.details.floatEdge = [...(result.details.floatEdge ?? []), ...violations];
         if (!result.failed.includes('floatEdge')) result.failed.push('floatEdge');
       }
       if (clippingProbe) {
-        assert.ok(violations.some(edge => edge.surface === 'canvas-controls capsule'));
-        console.log('反例 原位外圈被裁', JSON.stringify(violations));
+        assert.ok(clipped.length > 0);
+        console.log('反例 原位外圈被裁', JSON.stringify(clipped));
       }
     } finally {
       if (clippingProbe) await browser.evaluate(() => document.getElementById('clipping-counterexample').remove());

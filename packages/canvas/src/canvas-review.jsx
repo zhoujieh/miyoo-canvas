@@ -122,6 +122,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
       return;
     }
     if (item['x-anchor'] || frame?.ready && item.scrollY !== undefined) {
+      setActive(null);
       busy.current = true;
       try {
         let target = frame;

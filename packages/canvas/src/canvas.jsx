@@ -12,7 +12,7 @@ import { capacity, liveFrames, liveSource, liveZoom, observeFrameBudget } from '
 import { CanvasStatusActions } from './status-bar';
 import { measureViewport, viewportObstacle } from './viewport-insets.mjs';
 import { AgentCursorsLayer } from './agent-cursors';
-import { agentInScene } from './agent-presence';
+import { agentInScene, noAgents } from './agent-presence';
 import { animateCamera, animateOffset } from './ui/motion';
 
 import { canvasDensity } from './ui/panel-state.mjs';
@@ -53,8 +53,11 @@ function fit(view, entries, ceiling) {
 
 export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = [], boardMoves, restoreCanvas, canMoveBoards }) {
-  const sceneAgents = useMemo(() => agents.filter(agent => agentInScene(agent, scene)), [agents, scene]);
+  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards }) {
+  const sceneAgents = useMemo(() => {
+    const visible = agents.filter(agent => agentInScene(agent, scene));
+    return visible.length ? visible : noAgents;
+  }, [agents, scene]);
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);

@@ -451,17 +451,31 @@ export async function sampleOriginalGlassEdges(browser, selectors, capture) {
     const nodes = [...document.querySelectorAll(selectors)].filter(node =>
       (!modal || modal.contains(node)) && !node.closest('[inert], [hidden]') &&
       node.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-    return nodes.flatMap(node => {
-      const { left, right, top, bottom, width, height } = node.getBoundingClientRect();
+    const surfaces = nodes.map(node => ({ node, rect: node.getBoundingClientRect() }));
+    return surfaces.flatMap(({ node, rect }) => {
+      const { left, right, top, bottom, width, height } = rect;
       if (!width || !height || right <= 0 || bottom <= 0 || left >= innerWidth || top >= innerHeight) return [];
       const rays = [
         ['left', left, top + height / 2, 1, 0], ['right', right, top + height / 2, -1, 0],
         ['top', left + width / 2, top, 0, 1], ['bottom', left + width / 2, bottom, 0, -1],
       ].flatMap(([side, x, y, dx, dy]) => {
         if (x < 3 || x > innerWidth - 3 || y < 3 || y > innerHeight - 3) return [];
-        const hit = document.elementFromPoint(x + dx * 2, y + dy * 2);
+        const hit = document.elementFromPoint(x + dx * 4, y + dy * 4);
         if (getComputedStyle(node).pointerEvents !== 'none' && !node.contains(hit) && !hit?.closest(excluded)) return [];
-        return [{ side, x, y, dx, dy }];
+        const obscured = surfaces.some(({ node: adjacent, rect: bounds }) => {
+          if (node === adjacent || adjacent.contains(node) || node.contains(adjacent)) return false;
+          return [0, 3, 6].some(offset => {
+            const px = x - dx * offset, py = y - dy * offset;
+            return px > bounds.left && px < bounds.right && py > bounds.top && py < bounds.bottom;
+          });
+        });
+        if (obscured) return [];
+        let bareFace = true;
+        for (let child = hit; child !== node && node.contains(child); child = child.parentElement) {
+          const style = getComputedStyle(child);
+          if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none') bareFace = false;
+        }
+        return [{ side, x, y, dx, dy, bareFace }];
       });
       return rays.length ? [{ surface: node.classList.contains('ui-tool-capsule') && node.closest('.canvas-controls')
         ? 'canvas-controls capsule' : node.classList[0] || node.localName, rays }] : [];
@@ -492,20 +506,32 @@ export async function sampleOriginalGlassEdges(browser, selectors, capture) {
         const linear = n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
         const luminance = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3)
           .reduce((sum, value, index) => sum + linear(value / 255) * [0.2126, 0.7152, 0.0722][index], 0);
-        const baseline = luminance(0, 0);
-        return probes.map(({ surface, rays }) => ({
-          name, surface, edges: Object.fromEntries(rays.map(({ side, x, y, dx, dy }) => {
-            const ratios = [];
-            for (let offset = -6; offset <= 0; offset += 0.25) {
+        // 统一背板的远处参照取左上角，避免沿射线读到相邻控件。
+        const background = luminance(0, 0);
+        const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        return probes.map(({ surface, rays }) => {
+          const readings = rays.map(({ side, x, y, dx, dy, bareFace }) => {
+            const at = (offset, exterior = false) => {
               const px = Math.floor(x + offset * dx), py = Math.floor(y + offset * dy);
+              if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return null;
               const inward = (px + 0.5 - x) * dx + (py + 0.5 - y) * dy;
-              if (inward > 0) continue;
-              const value = luminance(px, py);
-              ratios.push((Math.max(baseline, value) + 0.05) / (Math.min(baseline, value) + 0.05));
-            }
-            return [side, Math.max(...ratios)];
-          })),
-        }));
+              if (exterior && (inward > 0 || inward < -6)) return null;
+              return luminance(px, py);
+            };
+            const exterior = Array.from({ length: 25 }, (_, index) => at(-index / 4, true))
+              .filter(value => value !== null);
+            const face = bareFace ? at(4) : null;
+            return [side, {
+              face: face !== null && exterior.length ? contrast(face, exterior[0]) : 0,
+              edge: Math.max(0, ...exterior.map(value => contrast(value, background))),
+            }];
+          });
+          return {
+            name, surface,
+            faces: Object.fromEntries(readings.map(([side, reading]) => [side, reading.face])),
+            edges: Object.fromEntries(readings.map(([side, reading]) => [side, reading.edge])),
+          };
+        });
       }, data, probes, name));
     }
     return results;

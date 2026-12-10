@@ -376,7 +376,9 @@ try {
     await b.wait(plane + '[data-mode="edit"]');
     await waitGone('.canvas-pin-layer');
     console.log('实测 R 无采集行为，点画布空白收起详情，编辑态隐藏评注钉');
-    await b.click(board + ' .board-title');
+    await b.focus(board + ' .board-title');
+    await b.key('Enter');
+    await b.wait(board + '[data-board-selected]');
     await b.click(action('添加标注'));
     await b.wait(plane + '[data-mode="comment"]');
     await b.wait(row('main-note'));

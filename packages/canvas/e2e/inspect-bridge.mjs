@@ -262,32 +262,37 @@ try {
     }, '容器滚动后锚点跟随元素');
     await b.click(row(scrolled.id));
     await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop === 12), '恢复容器滚动位置');
-    await b.wait('[aria-label="标注详情"]');
+    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
     await b.click('button[aria-label="关闭标注"]');
+    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '标注详情退场完成');
     await b.wait(pin(old.id));
+    const settleLegacyPin = () => waitFor(() => b.evaluate(selector => {
+      const pin = document.querySelector(selector);
+      return pin && !pin.closest('[inert]') && !document.querySelector('[data-camera-moving]') &&
+        !pin.getAnimations().length && !pin.parentElement.getAnimations().length;
+    }, pin(old.id)), '旧标注钉位置稳定');
+    await settleLegacyPin();
     const legacy = await b.point(pin(old.id));
-    await b.click(board + ' .board-title');
-    await mode('comment');
-    await b.wait(iframe + '[data-interactive="true"]');
-    await dom(() => document.body.focus());
-    await key('z', 'z', 'preview');
-    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await b.focus(plane);
+    await b.key('z');
+    await mode('preview');
     await clickFrame('#open');
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal')), '可信点击打开弹窗');
     await waitFor(async () => !await b.query(pin(scrolled.id)), '遮挡后隐藏钉子');
+    await settleLegacyPin();
     assert.deepEqual(await b.point(pin(old.id)), legacy);
     const modalPoint = await dom(() => {
-      document.querySelector("#modal-scroll").scrollTop = 16;
-      const { x, y, width, height } = document.querySelector("#modal-target").getBoundingClientRect();
+      document.querySelector('#modal-scroll').scrollTop = 16;
+      const { x, y, width, height } = document.querySelector('#modal-target').getBoundingClientRect();
       return { x: x + width / 2, y: y + height / 2 };
     });
     await waitFor(async () => {
-      const reply = await command("captureAnchor", modalPoint);
-      return reply.result?.trail[0]?.target.css === "#open";
-    }, "桥接已采集可信弹窗入口");
+      const reply = await command('captureAnchor', modalPoint);
+      return reply.result?.trail[0]?.target.css === '#open';
+    }, '桥接已采集可信弹窗入口');
     await b.focus(plane);
-    await b.key("c");
-    await mode("comment");
+    await b.key('c');
+    await mode('comment');
     const inside = await note('#modal-target', '弹窗内标注');
     assert.equal(inside['x-anchor'].overlay.css, '#modal');
     assert.equal(inside['x-anchor'].trail[0].target.css, '#open');
@@ -299,7 +304,9 @@ try {
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '列表定位自动打开弹窗并恢复容器滚动');
     await b.wait(pin(inside.id));
+    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
     await b.click('button[aria-label="关闭标注"]');
+    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '弹窗标注详情退场完成');
     const previousFrame = await latest('state');
     await post('navigate', { action: 'reload' });
     await waitFor(async () => (await latest('state'))?.token !== previousFrame.token, '弹窗标注页重新加载');
@@ -309,7 +316,9 @@ try {
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '重载后列表恢复弹窗和滚动位置');
     await b.wait(pin(inside.id));
+    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
     await b.click('button[aria-label="关闭标注"]');
+    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '弹窗标注详情退场完成');
     await dom(() => document.querySelector('#modal').close());
     const nested = await note('#child', '同源子页内标注', true);
     assert.equal(nested['x-anchor'].target.css, '#child');

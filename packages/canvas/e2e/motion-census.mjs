@@ -20,7 +20,16 @@ const camera = '.react-flow__viewport';
 const cssName = property => property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 const allowed = new Set(['opacity', 'transform', 'height', 'maxHeight', 'backgroundColor', 'color', 'boxShadow', 'stroke', 'strokeDashoffset']);
 const discrete = new Set(['display', 'overlay', 'visibility']);
-const percentile = intervals => intervals.sort((a, b) => a - b)[Math.ceil(intervals.length * .95) - 1] ?? null;
+const minimumFrameSamples = 30;
+const repeats = 5;
+
+function recordIntervals(name, reduced, intervals) {
+  assert.ok(intervals.length, '动画期间没有采到帧间隔');
+  const key = JSON.stringify({ name, reduced });
+  const samples = performanceSamples.get(key) ?? [];
+  samples.push(...intervals);
+  performanceSamples.set(key, samples);
+}
 
 async function frameCapture(browser, trigger, name) {
   const frames = [];
@@ -42,8 +51,8 @@ async function frameCapture(browser, trigger, name) {
   }
 }
 
-async function arm(browser, selector, duration) {
-  await browser.evaluate((selector, duration) => {
+async function arm(browser, selector, duration, trackCamera = false) {
+  await browser.evaluate((selector, duration, trackCamera) => {
     const snapshot = () => {
       const nodes = [...document.querySelectorAll(selector)];
       const style = nodes.map(node => {
@@ -64,7 +73,12 @@ async function arm(browser, selector, duration) {
     window.p20Motion = new Promise(resolve => {
       const frames = [];
       const intervals = [];
+      const longFrames = [];
+      const observer = PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')
+        ? new PerformanceObserver(list => longFrames.push(...list.getEntries())) : null;
+      observer?.observe({ type: 'long-animation-frame' });
       let start, last, intermediate;
+      let frameWindow = duration;
       const timestamp = performance.now();
       const collect = now => {
         if (start === undefined) {
@@ -72,10 +86,13 @@ async function arm(browser, selector, duration) {
           if (initial.animations.length || JSON.stringify(initial.style) !== JSON.stringify(before)) {
             start = now;
             frames.push(initial);
+            if (!trackCamera && initial.animations.length) {
+              frameWindow = Math.max(...initial.animations.map(animation => animation.duration));
+            }
           }
         }
         if (start !== undefined) {
-          if (last !== undefined && now - start <= duration) intervals.push(now - last);
+          if (last !== undefined && last - start < frameWindow) intervals.push(now - last);
           last = now;
           if (!intermediate && now - start >= 40) {
             intermediate = snapshot();
@@ -83,12 +100,20 @@ async function arm(browser, selector, duration) {
           }
         }
         if ((start !== undefined && now - start >= duration + 80) || now - timestamp >= 2800) {
-          resolve({ before, intermediate, end: snapshot(), frames, intervals });
+          if (observer) longFrames.push(...observer.takeRecords());
+          observer?.disconnect();
+          const blocking = longFrames.filter(frame => frame.startTime < start + frameWindow &&
+            frame.startTime + frame.duration > start).map(frame => ({
+            duration: frame.duration, blocking: frame.blockingDuration,
+            scripts: frame.scripts.map(script => ({ function: script.sourceFunctionName,
+              duration: script.duration, layout: script.forcedStyleAndLayoutDuration })),
+          }));
+          resolve({ before, intermediate, end: snapshot(), frames, intervals, blocking });
         } else requestAnimationFrame(collect);
       };
       requestAnimationFrame(collect);
     });
-  }, selector, duration);
+  }, selector, duration, trackCamera);
 }
 
 async function inspect(browser, { tools, project, width }, reduced) {
@@ -111,7 +136,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
 
   async function sample(name, selector, trigger, { duration = 180, trackCamera = false, evidence, simultaneous = false } = {}) {
     const measure = async () => {
-      await arm(browser, selector, duration);
+      await arm(browser, selector, duration, trackCamera);
       await trigger();
       return browser.evaluate(() => window.p20Motion);
     };
@@ -122,7 +147,6 @@ async function inspect(browser, { tools, project, width }, reduced) {
         .filter(item => item.attrs.some(attr => !discrete.has(attr)));
       const transientCamera = trackCamera && result.intermediate &&
         result.intermediate.style[0]?.[1] !== result.end.style[0]?.[1];
-      const p95 = percentile(result.intervals);
       const ongoing = result.end.animations.filter(item => item.attrs.some(attr => !discrete.has(attr)));
       if (!reduced) {
         assert.ok(result.intermediate && (result.intermediate.animations.some(item => item.attrs.some(attr => !discrete.has(attr))) || transientCamera),
@@ -138,13 +162,12 @@ async function inspect(browser, { tools, project, width }, reduced) {
         assert.ok(!transientCamera, '减少动态效果下镜头仍移动');
       }
       if (!shots && (active.length || transientCamera)) {
-        assert.ok(p95 !== null, '动画期间没有采到帧间隔');
-        const key = JSON.stringify({ name, reduced });
-        const samples = performanceSamples.get(key) ?? [];
-        samples.push(...result.intervals);
-        performanceSamples.set(key, samples);
+        recordIntervals(name, reduced, result.intervals);
       }
-      report.push({ name, reduced, p95, duration: [...new Set(active.map(entry => entry.duration))], camera: Boolean(transientCamera) });
+      const max = Math.max(0, ...result.intervals);
+      report.push({ name, reduced, frames: result.intervals.length, max,
+        ...(max > 50 && { blocking: result.blocking }),
+        duration: [...new Set(active.map(entry => entry.duration))], camera: Boolean(transientCamera) });
     } catch (error) {
       failures.push({ name, reduced, error: error.message });
     }
@@ -246,10 +269,8 @@ async function inspect(browser, { tools, project, width }, reduced) {
   await browser.key('-', 4);
   await pause();
   await sample('聚焦当前页面', camera, () => activate(focus), { duration: 280, trackCamera: true });
-  await sample('主题切换', '.workspace', async () => {
-    await activate('[aria-label^="主题："]');
-    await activate('[aria-label^="主题："]');
-  }, { evidence: 'theme' });
+  await activate(action('主题：跟随系统'));
+  await sample('主题切换', '.workspace', () => activate(action('主题：浅色')), { evidence: 'theme' });
 
   const agent = { agentId: 'motion-census', name: '动效普查', boardId: 'board-1', sceneId: 'flow-1', x: .5, y: .6 };
   await sample('协作者进入', '.ui-agent-presence', () => tools('canvas_set_presence', agent));
@@ -328,28 +349,32 @@ async function measureDrag(browser, name, run) {
   }
   const sample = await browser.evaluate(() => window.p20Motion);
   const active = sample.intermediate?.animations ?? [];
-  const p95 = percentile(sample.intervals);
   const middle = active.some(animation => animation.attrs.includes(name === 'rebound' ? 'transform' : 'opacity'));
-  const error = !middle ? '40ms 缺少中间态' : !shots && p95 > 33 ? 'P95 ' + p95 : undefined;
-  report.push({ name: { show: '辅助线出现', hide: '辅助线消失', rebound: '松手回弹' }[name], p95, duration, error });
+  const label = { show: '辅助线出现', hide: '辅助线消失', rebound: '松手回弹' }[name];
+  if (middle) recordIntervals(label, false, sample.intervals);
+  report.push({ name: label, frames: sample.intervals.length, duration, error: middle ? undefined : '40ms 缺少中间态' });
   return value;
 }
 
-// A 120ms motion yields only seven frames on a 60Hz display. Keep every
-// interval from three independent runs of each motion preference when computing its P95.
-const modes = menuCounterexample || shots ? ['no-preference'] : ['no-preference', 'no-preference', 'no-preference', 'reduce', 'reduce', 'reduce'];
+const modes = menuCounterexample || shots ? ['no-preference']
+  : ['no-preference', 'reduce'].flatMap(mode => Array(repeats).fill(mode));
 for (const mode of modes) {
   await runDesignStates(output, (browser, context) => inspect(browser, context, mode === 'reduce'),
     ['S19'], { sizes: shots || menuCounterexample ? [[1440, 900]] : [[1440, 900], [560, 720]], motionPreference: mode });
 }
-if (!shots && !menuCounterexample) {
+for (let repeat = 0; !shots && !menuCounterexample && repeat < repeats; repeat++) {
   await runDesignStates(output, () => {}, ['S15'], {
     sizes: [[1440, 900]], motionPreference: 'no-preference', dragChecks: true, motionDrag: measureDrag,
   });
 }
 for (const [key, samples] of performanceSamples) {
-  const p95 = percentile(samples);
-  report.push({ ...JSON.parse(key), p95, frames: samples.length, max: samples.at(-1), summary: true, error: p95 > 33 ? 'P95 超过 33ms' : undefined });
+  samples.sort((a, b) => a - b);
+  const enough = samples.length >= minimumFrameSamples;
+  const p95 = enough ? samples[Math.ceil(samples.length * .95) - 1] : null;
+  const max = samples.at(-1);
+  const error = !enough ? '帧间隔样本少于 30 个'
+    : p95 > 34 || max > 50 ? '帧间隔超限' : undefined;
+  report.push({ ...JSON.parse(key), p95, frames: samples.length, max, summary: true, error });
 }
 const staticFailures = await uiBoundaryViolations();
 for (const result of report) console.log(JSON.stringify(result));

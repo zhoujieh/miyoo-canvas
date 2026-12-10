@@ -379,6 +379,12 @@ export async function verifyBoardRebounds(b, { file, inspect, capture }) {
     await waitFor(async () => !await b.query(moving) && !same((await read()).nodes[movingId], before), name + ' 回弹落盘');
     const layout = await read();
     await waitFor(async () => near(await measure(selector), layout.nodes[movingId]), name + ' 已绘制回弹位置');
+    await waitFor(async () => near(await b.evaluate(selector => {
+      const node = document.querySelector(selector);
+      if (!node || node.getAnimations().some(animation => animation.playState === 'running')) return;
+      const { e, f } = new DOMMatrix(getComputedStyle(node).transform);
+      return { x: e, y: f };
+    }, selector), layout.nodes[movingId]), name + ' 回弹动画已结束且渲染位置稳定');
     await inspect({ layout, reboundId: movingId, rebound: name });
     if (['left', 'right', 'top', 'bottom'].includes(name)) await capture?.(name + '-after');
     // 每个方向从同一份位置开始，撤销/重做由 verifyBoardDrag 单独覆盖。
