@@ -31,7 +31,7 @@ async function openInspector(b) {
   await b.wait(inspector);
 }
 
-async function chooseElement(b, number) {
+async function chooseElement(b, number, { hover = true } = {}) {
   const selector = '#detail-' + number;
   await b.wait(frame + '[data-interactive="true"]');
   const { frameTree } = await b.call('Page.getFrameTree');
@@ -64,11 +64,13 @@ async function chooseElement(b, number) {
   // 窄屏检查器可能覆盖右半画板，使用同一行内仍可见的左侧区域。
   assert.equal(await b.evaluate((x, y) => document.elementFromPoint(x, y)?.tagName, ...point), 'IFRAME');
   await b.evaluate(() => { window.miyooDesignPick = null; });
-  let step = 0;
-  await waitFor(async () => {
-    await b.mouse('mouseMoved', point[0] + step++ % 2, point[1], 'none');
-    return b.evaluate(selector => window.miyooDesignHover === selector, selector);
-  }, selector + ' 悬停');
+  if (hover) {
+    let step = 0;
+    await waitFor(async () => {
+      await b.mouse('mouseMoved', point[0] + step++ % 2, point[1], 'none');
+      return b.evaluate(selector => window.miyooDesignHover === selector, selector);
+    }, selector + ' 悬停');
+  }
   await b.clickAt(...point);
   await waitFor(() => b.evaluate(selector => window.miyooDesignPick === selector, selector), selector + ' 点选');
   await waitFor(async () => (await b.text('.ui-panel-subtitle'))?.endsWith(' · ' + selector), selector + ' 检查器已切换');
@@ -356,6 +358,71 @@ async function verifyFollowLink(b, state) {
   console.log(state === 'S1' ? '实测 概览档箭头命中后跳转' : '实测 工作档标签点击后跳转');
 }
 
+export async function verifyBoardContent(b, { snapshotOnly = false } = {}) {
+  const boards = await waitFor(() => b.evaluate((plane, snapshotOnly) => {
+    const rect = document.querySelector(plane).getBoundingClientRect();
+    const bounds = { left: 0, right: innerWidth, top: rect.top, bottom: rect.bottom };
+    for (const panel of document.querySelectorAll('[data-viewport-edge]')) {
+      if (panel.closest('[hidden], [inert]') || !panel.checkVisibility({ visibilityProperty: true })) continue;
+      const r = panel.getBoundingClientRect();
+      const edge = panel.dataset.viewportEdge;
+      if (r.width && r.height) bounds[edge] = r[{ left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[edge]];
+    }
+    const visible = [...document.querySelectorAll('.device-content')].flatMap(node => {
+      const r = node.getBoundingClientRect();
+      const left = Math.ceil(Math.max(bounds.left, r.left) + 2);
+      const right = Math.floor(Math.min(bounds.right, r.right) - 2);
+      const top = Math.ceil(Math.max(bounds.top, r.top) + 2);
+      const bottom = Math.floor(Math.min(bounds.bottom, r.bottom) - 2);
+      if (left >= right || top >= bottom) return [];
+      const live = node.querySelector('iframe');
+      const img = node.querySelector('.board-image');
+      const rendered = live?.checkVisibility({ visibilityProperty: true }) ? 'live' :
+        img?.complete && img.naturalWidth ? img.dataset.contentState ?? 'image' : null;
+      return [{ id: node.closest('[data-board]').dataset.board, left, right, top, bottom, rendered,
+        selected: node.closest('[data-board-surface]').dataset.selected === 'true',
+        interactive: live && getComputedStyle(live).pointerEvents !== 'none' }];
+    });
+    if (!visible.length || visible.some(board => !board.rendered || board.selected || board.interactive ||
+      (snapshotOnly && board.rendered === 'live'))) return;
+    if (!visible.some(board => board.rendered === (snapshotOnly ? 'snapshot' : 'live'))) return;
+    return visible;
+  }, plane, snapshotOnly), '视口内未选中画板显示真实内容');
+  const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+  const blank = await b.evaluate(async (data, boards) => {
+    const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(image, 0, 0);
+    image.close();
+    return boards.filter(({ left, top, right, bottom }) => {
+      const pixels = ctx.getImageData(left, top, right - left, bottom - top).data;
+      for (let i = 4; i < pixels.length; i += 4) {
+        if (Math.abs(pixels[i] - pixels[0]) >= 12 || Math.abs(pixels[i + 1] - pixels[1]) >= 12 ||
+          Math.abs(pixels[i + 2] - pixels[2]) >= 12) return false;
+      }
+      return true;
+    }).map(({ id }) => id);
+  }, data, boards);
+  return { visible: boards.map(({ id, rendered }) => ({ id, rendered })), blank };
+}
+
+async function verifyFirstPick(b) {
+  await b.focus(plane);
+  await b.key('v');
+  await b.wait(plane + '[data-mode="edit"]');
+  await b.evaluate(selector => { window.miyooBeforePick = document.querySelector(selector); }, frame);
+  await b.click(first + ' .board-title');
+  await chooseElement(b, 1, { hover: false });
+  assert.equal(await b.evaluate(selector => document.querySelector(selector) === window.miyooBeforePick, frame), true,
+    '选中和第一次元素点击保持同一个 iframe');
+  await b.focus(plane);
+  await b.key('z');
+  await b.wait(plane + '[data-mode="preview"]');
+  await waitFor(async () => !await b.query(inspector), '元素点选后恢复预览机位');
+}
+
 function cameraFor(state, width, scale) {
   const positions = {
     S1: [width === 1440 ? 166 : 46, width === 1440 ? 96 : 88, 0.35, ':overview'], S2: [285, 97, 0.8, ':overview'],
@@ -370,7 +437,7 @@ function cameraFor(state, width, scale) {
 }
 
 export async function runDesignStates(output, inspect, selected = states, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, verifyBoards = false, performanceFixture,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -387,14 +454,24 @@ export async function runDesignStates(output, inspect, selected = states, {
     await Promise.all([cp(new URL('canvas/', source), path.join(project, 'canvas'), { recursive: true }),
       mkdir(path.join(empty, 'canvas'), { recursive: true }), mkdir(profile)]);
     const canvas = JSON.parse(await readFile(new URL('canvas/canvas.json', source)));
-    const firstBoard = canvas.scenes[0];
     canvas.groups.find(group => group.id === 'flow-1').navIcon = 'icon-daohang';
-    firstBoard.poster = firstBoard.source.src;
-    firstBoard.source = { kind: 'url', service: 'design', path: '/inspect' };
+    for (const [index, board] of canvas.scenes.slice(0, performanceFixture?.urlBoards ?? (verifyBoards ? 5 : 1)).entries()) {
+      delete board.poster;
+      board.source = { kind: 'url', service: 'design', path: index ? '/inspect?board=' + board.id : '/inspect' };
+    }
+    if (performanceFixture) {
+      const layout = JSON.parse(await readFile(new URL('canvas/layout.json', source)));
+      canvas.scenes.forEach((board, index) => {
+        board.parent = 'flow-1';
+        layout.nodes[board.id] = { x: 32 + index % 5 * 346, y: 90 + Math.floor(index / 5) * 443 };
+      });
+      await writeDocument(project, 'layout', layout);
+    }
     await Promise.all([
       writeDocument(project, 'canvas', canvas), writeDocument(empty, 'canvas', { title: '空项目', scenes: [] }),
       writeFile(path.join(profile, 'profile.json'), JSON.stringify({ schema: 'miyoo/0', id: 'design',
         services: [{ id: 'design', origin: `http://127.0.0.1:${upstream.address().port}` }],
+        ...(performanceFixture?.policy && { policy: { liveBudget: performanceFixture.policy } }),
       })),
     ]);
     app = await start({ port: 0, project, profile });
@@ -429,6 +506,8 @@ export async function runDesignStates(output, inspect, selected = states, {
             ] });
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
+            const camera = performanceFixture ? { sceneId: ':overview', views: { ':overview': { x: 85, y: 35, zoom: 1 } } }
+              : cameraFor(state, width, cameraZoom);
             const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
               source: `if (window === window.top) {
                 localStorage.removeItem('miyoo-theme');
@@ -436,7 +515,7 @@ export async function runDesignStates(output, inspect, selected = states, {
                 localStorage.removeItem('miyoo-inspector-groups');
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
-                localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width, cameraZoom)))});
+                localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(camera))});
                 if (${drawer}) {
                   const matchMedia = window.matchMedia.bind(window);
                   let useDrawer = ${state !== 'S5a'};
@@ -460,7 +539,7 @@ export async function runDesignStates(output, inspect, selected = states, {
             await b.wait('.workspace-zoom');
             assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), theme, '主题已应用');
             await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: add.identifier });
-            const zoomText = Math.round(Object.values(cameraFor(state, width, cameraZoom).views)[0].zoom * 100) + '%';
+            const zoomText = Math.round(Object.values(camera.views)[0].zoom * 100) + '%';
             await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
             if (state !== 'S7') await b.wait(first);
             if (state === 'S10') {
@@ -612,7 +691,7 @@ export async function runDesignStates(output, inspect, selected = states, {
               return header.contains(document.elementFromPoint(x + width / 2, y + height / 2));
             }), '抽屉标题进入视口');
             await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
-            if (!drawer && ['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
+            if (!performanceFixture && !drawer && ['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
             if (state === 'S9') {
               const tool = action('添加标注');
               await b.mouse('mouseMoved', ...await b.point(tool), 'none');
@@ -631,7 +710,13 @@ export async function runDesignStates(output, inspect, selected = states, {
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }
-            await inspect(b, { state, width, height, output, drawer, theme });
+            let boardContent;
+            if (verifyBoards && !drawer && ['S1', 'S2'].includes(state)) {
+              await b.clickAt(...await canvasBackground(b));
+              boardContent = await verifyBoardContent(b, { snapshotOnly: cameraZoom < 0.25 });
+            }
+            await inspect(b, { state, width, height, output, drawer, theme, boardContent });
+            if (verifyBoards && !drawer && state === 'S2' && width === 1440 && !(cameraZoom < 0.25)) await verifyFirstPick(b);
             if (verifyLinks && !drawer && ['S1', 'S2'].includes(state)) {
               await verifyFollowLink(b, state);
             }

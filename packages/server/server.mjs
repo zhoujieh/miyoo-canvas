@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { loadProject, within } from './project.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
+import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
@@ -178,6 +179,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
   const events = projectEvents(descDir);
   const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
+  const snapshots = createBoardSnapshots();
   const load = () => loadProject(projectDir, profileDir, undefined, host);
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -193,7 +195,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
       return send(response, 400, '请求路径无效');
     }
     if (request.headers.host !== host) {
-      if (pathname === '/api/annotations/media' || pathname === '/api/open-external') return send(response, 421, 'Host 不匹配');
+      if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot') return send(response, 421, 'Host 不匹配');
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
@@ -206,6 +208,11 @@ export async function start({ project = defaultProject, profile, port = defaultP
       }
     }
     try {
+      if (pathname === '/api/board-snapshot') {
+        const origin = 'http://' + host;
+        const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, load, snapshots);
+        return send(response, status, body, headers);
+      }
       if (pathname === '/api/open-external') {
         const { status, body, headers } = await handleOpenExternal(request, 'http://' + host);
         return json(response, status, body, headers);
@@ -282,6 +289,7 @@ export async function start({ project = defaultProject, profile, port = defaultP
     origin: 'http://' + host,
     async close() {
       events.close();
+      await snapshots.close();
       for (const response of proxyResponses) response.destroy();
       for (const socket of upgrades) socket.destroy();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

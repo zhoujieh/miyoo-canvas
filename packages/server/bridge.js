@@ -11,6 +11,7 @@
 
   const channel = 'miyoo-bridge/1';
   const sandboxed = window.origin === 'null';
+  const loadFailed = script?.dataset.miyooLoadFailed === 'true';
   let binding;
   let scheduled = false, publishedState;
 
@@ -19,6 +20,7 @@
     const root = document.documentElement;
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
+      ...(loadFailed && { loadFailed }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,

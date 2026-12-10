@@ -18,10 +18,40 @@ export function liveSource(board, services) {
   };
 }
 
-export function liveFrames(boards, sources, viewport, camera, selected, budget) {
-  const { areaRatio = 0.14, maxFrames = 4 } = budget ?? {};
-  const live = new Set();
-  if (!areaRatio || !maxFrames) return live;
+export const liveZoom = 0.25;
+
+export function capacity({ hardwareConcurrency = 4, deviceMemory = Infinity }, policy) {
+  const cores = Math.max(2, hardwareConcurrency * 2);
+  const memory = Math.max(1, Math.floor(deviceMemory * 2));
+  return Math.min(14, cores, memory, policy?.maxFrames ?? Infinity);
+}
+
+export function observeFrameBudget(ceiling, hasDemand, change) {
+  let limit = ceiling, prior, elapsed = 0, slow = 0, fast = 0, animation;
+  function tick(now) {
+    animation = requestAnimationFrame(tick);
+    const delta = now - (prior ?? now);
+    prior = now;
+    if (document.hidden || !hasDemand() || delta > 250) {
+      elapsed = slow = fast = 0;
+      return;
+    }
+    elapsed += delta;
+    if (delta > 24) slow += delta;
+    if (delta < 20) fast += delta;
+    if (elapsed < 1000) return;
+    if (slow >= elapsed * 0.7 && limit > 1) change(--limit);
+    else if (elapsed >= 3000 && fast >= elapsed * 0.9 && limit < ceiling) change(++limit);
+    else if (limit < ceiling && fast >= elapsed * 0.9) return;
+    elapsed = slow = fast = 0;
+  }
+  animation = requestAnimationFrame(tick);
+  return () => cancelAnimationFrame(animation);
+}
+
+export function liveFrames(boards, sources, viewport, camera, selected, budget, previous) {
+  const { areaRatio, maxFrames } = budget;
+  const displays = new Map();
   const width = viewport.right - viewport.left;
   const height = viewport.bottom - viewport.top;
   const centerX = viewport.left + width / 2, centerY = viewport.top + height / 2;
@@ -37,19 +67,25 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget) 
     const visibleW = Math.min(left + w, viewport.right) - Math.max(left, viewport.left);
     const visibleH = Math.min(top + h, viewport.bottom) - Math.max(top, viewport.top);
     if (visibleW <= 0 || visibleH <= 0) continue;
+    displays.set(board.id, 'snapshot');
+    if (zoom < liveZoom || !maxFrames || areaRatio === 0) continue;
     candidates.push({
       id: board.id, area: visibleW * visibleH, selected: board.id === selected,
+      retained: previous.get(board.id) === 'live',
       distance: Math.hypot(left + w / 2 - centerX, top + h / 2 - centerY),
     });
   }
-  candidates.sort((a, b) => Number(b.selected) - Number(a.selected) || a.distance - b.distance);
-  let remaining = width * height * areaRatio;
+  candidates.sort((a, b) => Number(b.selected) - Number(a.selected) ||
+    Number(b.retained) - Number(a.retained) || a.distance - b.distance);
+  let remaining = areaRatio === undefined ? Infinity : width * height * areaRatio;
+  let count = 0;
   for (const board of candidates) {
-    if (live.size >= maxFrames) break;
-    // 选中板单独超过面积上限时，仍保留一个实时页供交互。
+    if (count === maxFrames) break;
+    // 显式配置的面积上限仍保留一个选中页供交互。
     if (board.area > remaining && !board.selected) continue;
-    live.add(board.id);
+    displays.set(board.id, 'live');
     remaining -= board.area;
+    count++;
   }
-  return live;
+  return displays;
 }

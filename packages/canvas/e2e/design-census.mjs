@@ -18,7 +18,7 @@ const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardContent'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -709,7 +709,7 @@ const report = [];
 const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
-async function inspectState(browser, { state, width, height, drawer, variant }) {
+async function inspectState(browser, { state, width, height, drawer, variant, boardContent }) {
   const markerProbe = counterexample === "--self-test-marker" && state === "S2";
   const paletteProbe = counterexample === "--self-test-palette" && state === "S2";
   if (markerProbe || paletteProbe) {
@@ -752,6 +752,11 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
     result.details.iconSource = iconSource;
     result.failed.push('iconSource');
   }
+  if (boardContent) {
+    result.boardContent = boardContent;
+    result.violations.boardContent = boardContent.blank.length;
+    if (boardContent.blank.length) result.failed.push('boardContent');
+  }
   if (state === 'S2') result.iconNetwork = iconNetwork(browser);
   if (strict && (width === 1440 || (drawer && state === 'S2'))) {
     const kinds = await verifyIconState(browser, { state, drawer });
@@ -763,10 +768,10 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
   report.push({ theme, state, width, height, drawer, variant, ...result });
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }
-await runDesignStates(directory, inspectState, subset.length ? subset : states, { drawers: true, theme, verifyLinks: strict });
+await runDesignStates(directory, inspectState, subset.length ? subset : states, { drawers: true, theme, verifyLinks: strict, verifyBoards: true });
 if (strict) {
-  await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true });
-  await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true });
+  await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
+  await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true, verifyBoards: true });
 }
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');

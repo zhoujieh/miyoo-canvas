@@ -69,6 +69,10 @@ const upstream = http.createServer((request, response) => {
   if (url.pathname === '/direct') actual.directLoads += 1;
   const headers = { 'Content-Type': 'text/html; charset=utf-8' };
   let title = '可滚动订单页面';
+  if (url.pathname === '/nonce' && actual.nonceFailure) {
+    if (actual.nonceFailure === 'hold') return;
+    return response.writeHead(503, headers).end('<!doctype html><html><head></head><body>暂不可用</body></html>');
+  }
   if (url.pathname === '/nonce') {
     headers['X-Frame-Options'] = 'DENY';
     headers['Content-Security-Policy'] = "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic'; frame-ancestors 'none'";
@@ -383,6 +387,22 @@ try {
     await b.mouse('mouseReleased', x + 40, y + 25);
     await b.keyEvent(' ', 0, 'keyUp');
     await waitFor(async () => !(await b.query(plane + '[data-space-pan]')), 'Space 命中层释放');
+    await b.wait(content('nonce-board') + ' img[data-content-state="snapshot"]');
+    actual.nonceFailure = true;
+    await select('nonce-board');
+    const failed = content('nonce-board') + ' [data-content-state="failed"]';
+    await b.wait(failed);
+    assert.match(await b.text(failed), /加载失败/);
+    assert.equal(await b.query(content('nonce-board') + ' [data-content-state="loading"]'), false);
+    actual.nonceFailure = 'hold';
+    await b.click(failed + ' button');
+    await waitFor(async () => !await b.query(failed), '慢加载开始');
+    await b.wait(failed);
+    actual.nonceFailure = false;
+    await b.click(failed + ' button');
+    await ready('nonce-board');
+    assert.equal(await b.query(failed), false);
+    console.log('实测 超预算且无 poster 的画板使用真实快照，代理页面 503 显示错误并可重试');
     console.log('实测 正常、nonce CSP、沙箱桥、Cookie、WebSocket、导航、真实坐标、预算和 Space 平移通过');
   });
 } finally {
