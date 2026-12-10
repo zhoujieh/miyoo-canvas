@@ -39,9 +39,7 @@
 }
 .ui-card { border-radius: var(--rounded-lg); background: var(--colors-surface); color: var(--colors-text); }
 .ui-loading { min-block-size: 100dvh; }
-.ui-divider, .ui-tool-divider { margin: 0; border: 0; block-size: var(--divider-height); background: var(--colors-border); }
-.ui-tool-divider { inline-size: var(--spacing-lg); justify-self: center; }
-.ui-tool-capsule > [role="group"] + [role="group"]::before { content: none; }
+.ui-divider { margin: 0; border: 0; block-size: var(--divider-height); background: var(--colors-border); }
 .ui-empty-title { color: var(--colors-text-secondary); font: var(--typography-body); }
 .ui-empty-state .ui-empty-action { color: var(--colors-text-tertiary); text-decoration: underline; text-underline-offset: var(--spacing-xxs); }
 .ui-panel-heading { min-inline-size: 0; }
@@ -49,7 +47,7 @@
 .workspace-inspector .ui-panel-header .workspace-inspector-close { position: static; }
 .ui-canvas-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
 
-:root { --colors-surface-opaque: var(--colors-surface); }
+:root { --colors-surface-opaque: var(--glass-surface-opaque); }
 .ui-inspector { min-block-size: 0; }
 .ui-inspector .inspector-content { overflow: auto; min-block-size: 0; }
 .ui-inspector .inspector-footer { margin-block-start: var(--spacing-sm); flex: none; }
@@ -81,8 +79,7 @@
 }
 .canvas-inspector-section-title .ui-section-header { position: static; min-inline-size: 0; padding-inline: 0; }
 .canvas-inspector-section + .canvas-inspector-section, .ui-board-properties > .canvas-inspector-section {
-  padding-block-start: var(--spacing-sm);
-  border-block-start: var(--divider-height) solid var(--colors-border);
+  padding-block-start: var(--spacing-md);
 }
 .ui-board-properties .ui-board-dimensions > * { flex: 1 1 0; min-inline-size: 0; }
 .ui-board-properties .ui-board-select { padding-inline-end: var(--spacing-xs); }
@@ -218,13 +215,41 @@
   color: var(--colors-text-tertiary);
   font: var(--typography-caption);
 }
-.ui-segmented { border-radius: var(--rounded-full); background: var(--colors-surface-sunken); }
-.ui-segmented button[role="radio"] { border-radius: var(--rounded-full); font: var(--typography-body-sm); }
-.ui-segmented button[role="radio"]:not([aria-checked="true"]) { background: transparent; }
+.ui-segmented {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(var(--segment-count), 1fr);
+  align-self: start;
+  padding: var(--spacing-xs);
+  min-inline-size: 0;
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface-sunken);
+}
+.ui-segmented[data-layout="fill"] { align-self: stretch; }
+.ui-segmented button[role="radio"] {
+  display: grid;
+  place-items: center;
+  padding-inline: var(--spacing-sm);
+  min-block-size: 24px;
+  min-inline-size: 24px;
+  border: 0;
+  border-radius: var(--rounded-full);
+  background: transparent;
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+}
 .ui-segmented button[role="radio"]:not([aria-checked="true"]):hover { background: var(--colors-surface-hover); }
-.ui-segmented button[role="radio"][aria-checked="true"] { background: var(--colors-surface); }
-.ui-segmented button[role="radio"] { transition-property: color; }
-.ui-segmented.astryx-segmented-control { gap: var(--spacing-xs); }
+.ui-segment-thumb {
+  position: absolute;
+  z-index: -1;
+  inset-block: var(--spacing-xs);
+  inset-inline-start: var(--spacing-xs);
+  inline-size: calc((100% - 2 * var(--spacing-xs)) / var(--segment-count));
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface);
+  box-shadow: 0 1px 2px var(--edge-weak);
+}
 .ui-dialog, .ui-drawer, [popover].astryx-popover, [popover].astryx-context-menu {
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
@@ -241,7 +266,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 }
 [data-agent-status-pill] .agent-status-button { border-radius: var(--rounded-full); }
 .ui-draft-group { min-inline-size: 0; }
-.ui-draft-group + .ui-draft-group { border-block-start: var(--divider-height) solid var(--colors-border); }
+.ui-draft-group + .ui-draft-group { margin-block-start: var(--spacing-md); }
 .ui-draft-group .ui-section-header { padding-inline: 0; }
 .ui-diff-row {
   display: grid;
@@ -314,9 +339,7 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
 }
 :root[data-theme="dark"] .ui-dialog-actions .ui-button[data-variant="destructive"] { color: var(--colors-on-primary); }
 .ui-shortcut-group + .ui-shortcut-group {
-  margin-block-start: var(--spacing-lg);
-  border-block-start: var(--divider-height) solid var(--colors-border-strong);
-  padding-block-start: var(--spacing-sm);
+  margin-block-start: var(--spacing-md);
 }
 .ui-shortcut-group .ui-section-header { position: static; }
 .ui-shortcut-row {
@@ -377,4 +400,185 @@ button:is([aria-label^="Increment "], [aria-label^="Decrement "]) {
 .astryx-dropdown-menu[role="menu"] { gap: 0; }
 .astryx-dropdown-menu [role="menuitem"] :is(span):not(.ui-shortcut-keys, .ui-shortcut-keys *, .astryx-icon, .astryx-icon *) {
   font: var(--typography-body);
+}
+
+/* Astryx 的定位壳可能包含独立浮层面，材质只画在实际的面上。 */
+.ui-glass,
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule, [data-agent-status-pill]),
+.ui-panel:not(dialog .ui-panel),
+:is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
+[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu))) {
+  background-color: var(--glass-surface);
+  color: var(--colors-text);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 0;
+  box-shadow: var(--elevation-float);
+}
+
+:is(.ui-input, .ui-input :is(input, textarea, [role="combobox"]), .ui-button, .ui-icon-button,
+  .ui-segmented, .ui-segmented button, .astryx-slider, .astryx-code-block) {
+  border: 0;
+}
+html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :focus-visible {
+  outline: none;
+}
+
+/* 外壳组件的形状与表面。 */
+.workspace-pill, .workspace .workspace-pill {
+  border-radius: var(--radius-full);
+}
+.workspace-glass {
+  border-radius: var(--rounded-lg);
+}
+.scene-nav-row[data-scene-dragging] { z-index: 2; border-radius: var(--rounded-md); background: var(--colors-surface); }
+.canvas-controls .astryx-button {
+  inline-size: 100%;
+  min-inline-size: 0;
+  border-radius: var(--radius-full);
+}
+.workspace-tab {
+  flex: 0 0 auto;
+  max-inline-size: 134px;
+  padding-inline-end: var(--spacing-xs);
+  border-radius: var(--radius-full);
+}
+.workspace-tab > [role="tab"] {
+  cursor: pointer;
+  font: inherit;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+  border-radius: var(--radius-full);
+  min-block-size: var(--size-element-sm);
+  padding-inline: var(--spacing-2);
+  background: transparent;
+}
+.workspace-tabs .astryx-button { border-radius: var(--radius-full); flex: none; }
+.workspace-document, .workspace-webpage {
+  margin-inline: auto;
+  min-inline-size: 0;
+  width: min(100%, 800px);
+  border-radius: var(--rounded-lg);
+  padding: var(--spacing-4);
+  box-sizing: border-box;
+  background: var(--color-background-card);
+}
+.workspace-connection::before {
+  content: '';
+  inline-size: var(--spacing-xs);
+  block-size: var(--spacing-xs);
+  border-radius: var(--rounded-full);
+  background: var(--colors-danger);
+}
+.scene-nav-group-heading { border-radius: var(--rounded-md); }
+.style-handoff .astryx-collapsible-trigger { border-radius: var(--rounded-md); }
+.review-row[data-selected]::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--spacing-xs);
+  inset-inline-start: 0;
+  inline-size: var(--spacing-xxs);
+  border-radius: var(--rounded-full);
+  background: var(--colors-primary);
+  pointer-events: none;
+}
+.review-avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--rounded-full);
+  color: var(--colors-text);
+  background: rgb(from var(--review-avatar-color) r g b / .25);
+  font: var(--typography-label-strong);
+}
+.review-avatar-status {
+  position: absolute;
+  inset: auto 0 0 auto;
+  display: grid;
+  place-items: center;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface);
+  color: var(--colors-success);
+}
+.annotation-image-draft { border-radius:var(--rounded-md); }
+.canvas-comment-composer { position: relative; border-radius: var(--radius-element); }
+.canvas-comment-input .astryx-text-area,
+.canvas-comment-input .astryx-text-area:focus-within {
+  border: 0; box-shadow: none; outline: none; background: transparent;
+}
+.canvas-comment-input textarea { box-sizing:border-box; font:var(--typography-body); resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); }
+.element-color-swatch {
+  flex: none;
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  border-radius: var(--radius-full);
+}
+.canvas-inspector-color-field {
+  flex: 1; min-inline-size: 0;
+  border-radius: var(--radius-element);
+}
+.canvas-token-swatch {
+  position: relative; flex: none; overflow: hidden;
+  inline-size: var(--spacing-5); block-size: var(--spacing-5);
+  border-radius: var(--radius-inner);
+  background: repeating-conic-gradient(var(--color-border) 0% 25%, var(--color-background-surface) 0% 50%)
+    0 0 / var(--spacing-2) var(--spacing-2);
+}
+.canvas-token-search {
+  min-block-size: var(--size-element-md);
+  padding-inline: var(--spacing-2);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-element);
+}
+.canvas-token-option {
+  display: flex; align-items: center; gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2);
+  min-block-size: var(--size-element-sm); cursor: pointer; border-radius: var(--radius-inner);
+}
+.canvas-inspector-color-plane {
+  position: relative; height: 160px; border-radius: var(--radius-inner); touch-action: none; cursor: crosshair;
+  background-color: hsl(var(--inspector-hue) 100% 50%);
+  background-image: linear-gradient(to top, var(--colors-black), transparent), linear-gradient(to right, var(--colors-white), transparent);
+}
+.canvas-inspector-color-plane::after {
+  position: absolute; inset-inline-start: var(--inspector-chroma); inset-block-start: var(--inspector-lightness);
+  inline-size: var(--spacing-3); block-size: var(--spacing-3); border: 2px solid var(--colors-white);
+  border-radius: var(--radius-full); box-shadow: 0 0 0 1px var(--colors-pin-shadow); pointer-events: none;
+  translate: -50% -50%; background: var(--inspector-color); content: '';
+}
+.scene-edge-trigger .scene-edge-mark {
+  box-sizing: content-box; inline-size: var(--spacing-md); block-size: var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-xs);
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface-sunken);
+  color: var(--colors-text-secondary);
+}
+
+:is(.workspace, dialog[open], [popover]:popover-open, .canvas-annotation-overlay)
+  :is(.astryx-text-input, .astryx-number-input, .astryx-text-area, .astryx-selector, .astryx-slider, .astryx-code-block,
+    .astryx-segmented-control, .astryx-segmented-control-item) {
+  border: 0;
+}
+:is(.workspace, dialog[open], [popover]:popover-open) :is(.astryx-text-input, .astryx-number-input, .astryx-text-area, .astryx-selector) {
+  background-color: var(--colors-surface-sunken);
+}
+
+.astryx-number-input :has(> button[aria-label^="Increment "]) { border-inline-start: 0; }
+.astryx-number-input button:is([aria-label^="Increment "], [aria-label^="Decrement "]) {
+  block-size: 12px;
+  min-block-size: 12px;
+  max-block-size: 12px;
+  flex: none;
 }

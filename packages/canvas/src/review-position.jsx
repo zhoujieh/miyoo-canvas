@@ -1,3 +1,4 @@
+import { MotionList } from './ui/motion';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Tooltip } from './ui/controls';
 import { PanelShell } from './ui';
@@ -192,9 +193,10 @@ export function CanvasPins({ projection, review, onZoomCluster }) {
   const indexed = new Map(review.items.map((note, index) => [note.id, { note, number: index + 1 }]));
   const parkedById = new Map(review.parked.map(entry => [entry.id, entry]));
   return <section className="canvas-pin-layer" data-canvas-controls="" aria-label="画板标注">
-    {groupPins(pins.filter(pin => indexed.has(pin.id)), zoom, review.active).map(group =>
-      <ScreenPin key={group.map(pin => pin.id).sort().join('|')} group={group}
-        {...indexed.get(group[0].id)} bounds={bounds} review={review} onZoomCluster={onZoomCluster} />)}
+    <MotionList motion="pin" items={groupPins(pins.filter(pin => indexed.has(pin.id)), zoom, review.active)}
+      itemKey={group => JSON.stringify(group.map(pin => pin.id).sort())}
+      canExit={key => JSON.parse(key).some(id => !indexed.has(id))} renderItem={group =>
+        <ScreenPin group={group} {...indexed.get(group[0].id)} bounds={bounds} review={review} onZoomCluster={onZoomCluster} />} />
     {draft && <span className="canvas-screen-pin canvas-screen-pin-draft" role="img" aria-label="标注草稿"
       style={pinPosition(draft, bounds)} />}
     {parked.map(pin => parkedById.has(pin.id) && <Tooltip key={pin.id} content="恢复未提交标注" hasHoverIndication={false}>

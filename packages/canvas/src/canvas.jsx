@@ -12,7 +12,8 @@ import { capacity, liveFrames, liveSource, liveZoom, observeFrameBudget } from '
 import { CanvasStatusActions } from './status-bar';
 import { measureViewport, viewportObstacle } from './viewport-insets.mjs';
 import { AgentCursorsLayer } from './agent-cursors';
-import { agentInScene, animateAgentFocus } from './agent-presence';
+import { agentInScene } from './agent-presence';
+import { animateCamera, animateOffset } from './ui/motion';
 
 import { canvasDensity } from './ui/panel-state.mjs';
 import { EmptyState } from './ui';
@@ -50,7 +51,7 @@ function fit(view, entries, ceiling) {
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, title,
+export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = [], boardMoves, restoreCanvas, canMoveBoards }) {
   const sceneAgents = useMemo(() => agents.filter(agent => agentInScene(agent, scene)), [agents, scene]);
@@ -59,22 +60,29 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
   const lastPointer = useRef(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
+  const stopCamera = useCallback(() => {
+    cancelAnimationFrame(clusterZoom.current);
+    area.current?.removeAttribute('data-camera-moving');
+  }, []);
   const boardGesture = useRef(null);
   const suppressBoardClick = useRef(false);
   const restore = useRef(restoreCanvas);
   restore.current = restoreCanvas;
   const [preview, setPreview] = useState(null);
-  useLayoutEffect(() => () => cancelAnimationFrame(clusterZoom.current), []);
-  useLayoutEffect(() => { if (!active) cancelAnimationFrame(clusterZoom.current); }, [active]);
+  useLayoutEffect(() => stopCamera, [stopCamera]);
+  useLayoutEffect(() => { if (!active) stopCamera(); }, [active, stopCamera]);
   const [saved] = useState(() => cameraSession.view(scene.id));
-  const [initialCamera] = useState(() => {
+  const [destination] = useState(() => {
     if (saved) return { x: -saved.x / saved.zoom, y: -saved.y / saved.zoom, s: saved.zoom };
     if (initialView && (initialView.x || initialView.y)) {
       return { x: initialView.x ?? 0, y: initialView.y ?? 0, s: clampZoom(initialView.zoom ?? 0.6) };
     }
     return defaultCamera;
   });
-  const behavior = useRef(initialCamera !== defaultCamera ? 'free' : 'fit');
+  const [initialCamera] = useState(() => cameraOrigin
+    ? { x: -cameraOrigin.x / cameraOrigin.zoom, y: -cameraOrigin.y / cameraOrigin.zoom, s: cameraOrigin.zoom }
+    : destination);
+  const behavior = useRef(destination !== defaultCamera || cameraOrigin ? 'free' : 'fit');
   const fitCeiling = useRef(clampZoom(initialView?.zoom ?? 0.9));
   const [zoom, setZoom] = useState(initialCamera.s);
   const camera = useRef({ x: -initialCamera.x * initialCamera.s, y: -initialCamera.y * initialCamera.s, zoom: initialCamera.s });
@@ -146,8 +154,15 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     const next = fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current);
     if (!animate) return adapter.setCamera(next);
     behavior.current = 'free';
-    animateAgentFocus(adapter, next, clusterZoom, () => { behavior.current = 'focus'; });
+    animateCamera(adapter, next, clusterZoom, area.current, () => { behavior.current = focus ? 'focus' : 'fit'; });
   }, [adapter, scene, selected]);
+
+  useLayoutEffect(() => {
+    if (!cameraOrigin) return;
+    const target = destination !== defaultCamera ? destination
+      : fit(area.current, [...scene.boards, ...scene.captions], fitCeiling.current);
+    animateCamera(adapter, target, clusterZoom, area.current);
+  }, []);
 
   const fitRef = useRef(fitView);
   const measured = useRef(null);
@@ -183,32 +198,30 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     });
   }, [adapter]);
   const zoomAroundCenter = useCallback(resolveZoom => {
-    cancelAnimationFrame(clusterZoom.current);
+    stopCamera();
     const { local, full } = measureViewport(area.current);
     zoomAt(resolveZoom, (local.left + local.right) / 2, (local.top + local.bottom) / 2);
   }, [zoomAt]);
 
   function expandCluster({ x, y }) {
-    cancelAnimationFrame(clusterZoom.current);
     const bounds = area.current.getBoundingClientRect();
-    const initial = adapter.getCamera().s;
-    const target = Math.max(1, Math.min(1.5, initial * 2));
-    const apply = scale => zoomAt(() => scale, x - bounds.left, y - bounds.top);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return apply(target);
-    const start = performance.now();
-    const animate = now => {
-      const t = Math.min(1, (now - start) / 200);
-      apply(initial + (target - initial) * (1 - (1 - t) ** 3));
-      if (t < 1) clusterZoom.current = requestAnimationFrame(animate);
-    };
-    clusterZoom.current = requestAnimationFrame(animate);
+    const previous = adapter.getCamera();
+    const target = Math.max(1, Math.min(1.5, previous.s * 2));
+    const anchorX = x - bounds.left;
+    const anchorY = y - bounds.top;
+    behavior.current = 'free';
+    animateCamera(adapter, {
+      x: previous.x + anchorX / previous.s - anchorX / target,
+      y: previous.y + anchorY / previous.s - anchorY / target,
+      s: target,
+    }, clusterZoom, area.current);
   }
 
   const runZoomCommand = useCallback(action => {
     if (action === 'zoom-fit') {
-      cancelAnimationFrame(clusterZoom.current);
+      stopCamera();
       fitCeiling.current = 0.9;
-      fitView('fit');
+      fitView('fit', undefined, true);
     } else if (action === 'zoom-out') zoomAroundCenter(previous => previous / zoomStep);
     else if (action === 'zoom-in') zoomAroundCenter(previous => previous * zoomStep);
   }, [fitView, zoomAroundCenter]);
@@ -227,9 +240,9 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     onSelect(id);
   }, [onSelect]);
   const follow = useCallback((id, animate) => {
-    cancelAnimationFrame(clusterZoom.current);
+    stopCamera();
     select(id);
-    fitView('focus', id, animate);
+    fitView('focus', id, animate ?? true);
   }, [select, fitView]);
 
   const focused = useRef(null);
@@ -241,7 +254,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
   }, [boardFocus, follow, scene]);
 
   const pan = useCallback((dx, dy) => {
-    cancelAnimationFrame(clusterZoom.current);
+    stopCamera();
     behavior.current = 'free';
     const previous = adapter.getCamera();
     adapter.setCamera({ ...previous, x: previous.x - dx / previous.s, y: previous.y - dy / previous.s });
@@ -295,7 +308,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
         if (hit && viewport.contains(hit) && !hit.closest('[data-canvas-controls]')) return point;
       },
       zoom({ x, y, factor, dx, dy }) {
-        cancelAnimationFrame(clusterZoom.current);
+        stopCamera();
         const rect = viewport.getBoundingClientRect();
         zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
       },
@@ -350,7 +363,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
   }
 
   function activateBoardDrag(drag) {
-    cancelAnimationFrame(clusterZoom.current);
+    stopCamera();
     behavior.current = 'free';
     drag.dragging = true;
     drag.zoom = camera.current.zoom;
@@ -370,7 +383,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       drag.frame = 0;
       const position = dragPosition(drag);
       setPreview({ id: drag.board.id, position, moving: true,
-        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom) : null });
+        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom, { markers: true }) : null });
     });
   }
 
@@ -411,10 +424,9 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     const others = [...boardMoves.boards.values()].filter(item => item.id !== drag.board.id);
     const position = nearestBoardPosition(desired, drag.board, others, drag.snap);
     const rebound = !sameBoardPosition(desired, position);
-    if (rebound && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      drag.viewport.querySelector(`.react-flow__node[data-id="${CSS.escape(drag.board.id)}"]`)?.animate(
-        [{ translate: `${desired.x - position.x}px ${desired.y - position.y}px` }, { translate: '0px 0px' }],
-        { duration: 150, easing: 'ease-out' });
+    if (rebound) {
+      const node = drag.viewport.querySelector(`.react-flow__node[data-id="${CSS.escape(drag.board.id)}"]`);
+      animateOffset(node, desired.x - position.x, desired.y - position.y, 'ease-out');
     }
     if (sameBoardPosition(drag.board, position)) return;
     setPreview({ id: drag.board.id, position });

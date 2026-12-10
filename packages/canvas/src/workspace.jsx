@@ -23,10 +23,8 @@ import { DraftRefresh, StyleInspector } from './style-inspector';
 import { ChangeSheetDialog, ChangeSheetPanel } from './style-change-sheet';
 import { useStyleDrafts } from './style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
+import { createPositionTransition, useSelectionMarker } from './ui/motion';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-visibility.mjs';
-import '@astryxdesign/core/reset.css';
-import '@astryxdesign/core/astryx.css';
-import '@astryxdesign/theme-neutral/theme.css';
 import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
@@ -62,9 +60,10 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
   </button>;
 }
 
-function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header, empty, children }) {
+function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header, empty, current, children }) {
   const trigger = useRef(null);
   const region = useRef(null);
+  useSelectionMarker(region, current);
   useEffect(() => {
     if (pinned || !temporary) return;
     function escape(event) {
@@ -119,6 +118,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     try { return storage()?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
   });
   const inspectorRef = useRef(null);
+  const [inspectorMotion] = useState(createPositionTransition);
+  const cameraOrigin = useRef(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [boardFocus, setBoardFocus] = useState(null);
   const [statusControls, setStatusControls] = useState(null);
@@ -141,9 +142,10 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const styles = useStyleDrafts({ bridges, board, locateBoard, mode, active: canvasActive, onPick: () => setInspectorOpen(true) });
   const hasInspector = mode !== 'edit' || Boolean(board);
   const floating = mode === 'edit' && !inspectorPinned && !drawerLayout;
-  useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, board, styles.anchorRect);
+  useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, board, styles.anchorRect, inspectorMotion);
 
   function toggleInspectorPin() {
+    inspectorMotion.snapshot(inspectorRef.current);
     const pinned = !inspectorPinned;
     setInspectorPinned(pinned);
     try { storage()?.setItem(inspectorPinKey, String(pinned)); } catch { /* 本机存储不可写时沿用会话状态。 */ }
@@ -247,6 +249,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     setTemporaryScenes(false);
     if (next.id === current.id) return;
     review.leave();
+    cameraOrigin.current = cameraSession.view(current.id);
     cameraSession.flush();
     cameraSession.select(next.id);
     setBoardFocus(null);
@@ -333,7 +336,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
-            initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
+            cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')} data-design-empty-inspector={compactInspector || undefined}
           data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen}>
@@ -347,7 +350,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={rightDockOpen} registry={slots} />
       {!drawerLayout && <DesktopScenePanel pinned={pinnedScenes} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
-        resizable={scenePanel} header={scenePanelHeader} empty={entries.length <= 1}>{scenePanelContent}</DesktopScenePanel>}
+        resizable={scenePanel} header={scenePanelHeader} current={current.id} empty={entries.length <= 1}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}
         className="workspace-glass workspace-drawer">
         <PanelShell className="workspace-scene-drawer-content" header={scenePanelHeader} data-design-empty-state={entries.length <= 1 || undefined}>

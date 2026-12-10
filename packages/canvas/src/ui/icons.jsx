@@ -86,3 +86,8 @@ export function MorphGlyph({ name, kind, size = 16 }) {
     {reduced ? <Glyph name={name} size={size} /> : <AnimatedGlyph name={name} size={size} />}
   </span>;
 }
+
+// This SVG hosts canvas geometry, with no icon path or size variant.
+export function AlignmentLayer({ children }) {
+  return <svg className="ui-alignment-layer" aria-hidden="true">{children}</svg>;
+}

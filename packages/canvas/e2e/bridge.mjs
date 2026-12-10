@@ -366,6 +366,7 @@ try {
     await writeFile(profileFile, JSON.stringify(config));
     await reloadCanvas();
     await b.click('button[aria-label="显示全部"]');
+    await b.wait(plane + ':not([data-camera-moving])');
     await waitFor(() => b.evaluate(sel => {
       const rect = document.querySelector(sel)?.getBoundingClientRect();
       const item = rect && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);

@@ -76,8 +76,9 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
-  return <section data-board={id} className="canvas-board" aria-label={board.title} data-agent-working={work ? '' : undefined}
-    style={work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }}>
+  return <section data-board={id} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
+    style={{ '--board-radius': board.device.radius + 'px',
+      ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
       <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
         onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
@@ -106,6 +107,7 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
       {!pressed && !onAnnotate && <button className="board-hit-target" type="button"
         aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
     </div>
+    <span className="ui-board-selection" aria-hidden="true" />
     {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
       {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}
     </div>}

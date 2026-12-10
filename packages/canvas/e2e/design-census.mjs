@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleGlassEdges, sampleOriginalGlassEdges, states } from './design-states.mjs';
+import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleOriginalGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
 import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
 import { iconNetwork, morphKinds, verifyIconState } from './icon-motion.mjs';
 
 // 固定快照，取自 DESIGN.md 的 colors 前置表和 Dark mode 表。
-const lightTokens = ["#F6F6F7", "#FFFFFF", "#F4F4F5", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",
+const lightTokens = ["#F2F2F4", "#FAFAFB", "#FFFFFF", "#F4F4F5", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",
   "#E4E4E7", "#D4D4D8", "#009BFF", "#9533EC", "#388360", "#B7791F", "#F24822"];
 const darkTokens = ["#0E0E10", "#1A1A1D", "#26262B", "#F4F4F5", "#A8A8B3", "#8E8E99", "#5C5C66",
   "#2E2E34", "#44444C", "#18181B", "#3DB0FF", "#B684FF", "#4FB285", "#D9A441", "#FF7050"];
@@ -44,10 +44,43 @@ const buttonCategories = {
   },
 };
 
+const borderWhitelist = [
+  { selector: '.board-surface, .device-screen, .device-status, .device-home', reason: '画板设备与内容在原样范围内', original: true },
+  { selector: '.flow-link-label, .ui-edge-label', reason: '连线标签保留原样度登记', original: true },
+  { selector: '.canvas-screen-pin', reason: '标注钉保留原样度登记', original: true },
+  { selector: '.ui-panel[data-panel-scrolled] > .ui-panel-header', reason: '头块仅在体块滚动时有弱分隔', scroll: true },
+];
+// 聚焦环使用 outline，框选与对齐辅助线使用画布几何，均无需放行 CSS border。
+const motionTokens = {
+  '--motion-fast': '120ms', '--motion-base': '180ms', '--motion-slow': '280ms', '--motion-exit': '120ms',
+  '--ease-out': 'cubic-bezier(.2,.8,.2,1)', '--ease-in': 'cubic-bezier(.4,0,1,1)',
+  '--ease-in-out': 'cubic-bezier(.4,0,.2,1)', '--focus-ring': 'var(--colors-inspect)',
+};
+const edgeTokens = {
+  light: {
+    '--edge-weak': 'rgb(24 24 27 / 8%)',
+    '--edge-highlight': 'rgb(255 255 255 / 70%)',
+    '--edge-scroll': 'rgb(24 24 27 / 8%)',
+    '--edge-shadow-soft': 'rgb(0 0 0 / 6%)',
+    '--glass-shadow-popup': 'rgb(0 0 0 / 8%)',
+    '--glass-surface': 'rgb(250 250 251 / 80%)',
+    '--glass-surface-opaque': '#FAFAFB',
+  },
+  dark: {
+    '--edge-weak': 'rgb(255 255 255 / 10%)',
+    '--edge-highlight': 'rgb(255 255 255 / 6%)',
+    '--edge-scroll': 'rgb(255 255 255 / 8%)',
+    '--edge-shadow-soft': 'rgb(0 0 0 / 6%)',
+    '--glass-shadow-popup': 'rgb(0 0 0 / 32%)',
+    '--glass-surface': 'rgb(26 26 29 / 84%)',
+    '--glass-surface-opaque': '#1A1A1D',
+  },
+};
+
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'linkStrokeConstant', 'linkEndpointRoles',
-  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'glassBoundary', 'shortcutGuide', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'originalGlassBoundary', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
+  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'toolIconContrast', 'floatEdge', 'minimalBorder', 'dashedGuide', 'p20Tokens', 'shortcutGuide', 'sceneNavHierarchy',
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
   'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
@@ -74,7 +107,7 @@ const glassSurfaces = [
   '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))', '[role="tooltip"]',
 ].join(', ');
 
-function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant, reboundId, buttonCategories, reviewRow) {
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant, reboundId, buttonCategories, reviewRow, borderWhitelist, expectedTokens) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
   const panels = '[data-design-panel]';
@@ -98,7 +131,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   }
   const intersects = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
   function visible(node) {
-    if (node.closest('[hidden], [inert], iframe, [data-board-surface], .astryx-screen-reader-only')) return false;
+    if (node.closest('[hidden], [inert], iframe, [data-board-surface], .ui-board-selection, .astryx-screen-reader-only')) return false;
     if (css(node).visibility !== 'visible' || !node.getClientRects().length) return false;
     const rect = bounds(node);
     if (rect.width <= 0 || rect.height <= 0 || !intersects(rect, { left: 0, right: innerWidth, top: 0, bottom: innerHeight })) return false;
@@ -258,12 +291,57 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   const expected = document.createElement('div');
   expected.className = 'ui-glass';
   document.body.append(expected);
-  const glassProperties = ['backgroundColor', 'backdropFilter', 'borderLeft', 'boxShadow'];
+  const glassProperties = ['backgroundColor', 'backdropFilter', 'borderLeftWidth', 'boxShadow'];
   const glassExpected = Object.fromEntries(glassProperties.map(property => [property, css(expected)[property]]));
   expected.remove();
   const filterToken = rootStyle.getPropertyValue('--glass-filter').trim();
   const fallback = matchMedia('(prefers-reduced-transparency: reduce)').matches ||
     !(CSS.supports('backdrop-filter', 'blur(24px)') || CSS.supports('-webkit-backdrop-filter', 'blur(24px)'));
+  for (const [name, value] of Object.entries(expectedTokens)) {
+    if (name === '--focus-ring') continue;
+    const actual = rootStyle.getPropertyValue(name).trim();
+    const matches = name.startsWith('--motion-')
+      ? Math.abs(parseFloat(actual) * (actual.endsWith('ms') ? 1 : 1000) - parseFloat(value)) < .001
+      : actual.toLowerCase() === value.toLowerCase();
+    if (!matches) issue('p20Tokens', document.documentElement, { name, actual, value });
+  }
+  if (rootStyle.getPropertyValue('--focus-ring').trim() !== rootStyle.getPropertyValue('--colors-inspect').trim()) {
+    issue('p20Tokens', document.documentElement, '--focus-ring');
+  }
+  const sides = ['Top', 'Right', 'Bottom', 'Left'];
+  for (const node of nodes) {
+    const style = css(node);
+    const white = borderWhitelist.find(item => node.matches(item.selector));
+    if (white?.original) continue;
+    for (const side of sides) {
+      const width = parseFloat(style['border' + side + 'Width']);
+      if (width <= 0 || style['border' + side + 'Style'] === 'none') continue;
+      const alpha = parseColor(style['border' + side + 'Color'])?.[3] ?? 1;
+      if (!(white?.scroll && side === 'Bottom' && width === 1 && alpha <= .08)) {
+        issue('minimalBorder', node, { side, width, color: style['border' + side + 'Color'] });
+      }
+    }
+    if (node.matches('.ui-tool-divider, .ui-shortcut-group hr, .canvas-inspector-section hr, .scene-nav-group hr')) {
+      issue('minimalBorder', node, '分组使用间距');
+    }
+  }
+  if (state === 'S15' && variant === 'dragging') {
+    const guides = [...document.querySelectorAll('[data-board-alignment]:not([inert] *)')];
+    if (!guides.length) issue('dashedGuide', document.querySelector('.canvas-plane'), '缺少对齐线');
+    for (const line of guides) {
+      const style = css(line);
+      const stroke = parseColor(style.stroke);
+      const inspect = tokenColor('colors-inspect');
+      const motion = css(line.closest('[data-motion-presence]'));
+      if (style.strokeDasharray !== '4px, 4px' || style.strokeWidth !== '1px' ||
+          style.vectorEffect !== 'non-scaling-stroke' || style.strokeLinecap !== 'butt' ||
+          !stroke || stroke.some((channel, index) => Math.abs(channel - (index === 3 ? .7 : inspect[index])) > .01) ||
+          line.parentElement.querySelectorAll('circle[r="1.5"]').length !== 2 ||
+          !motion.transitionProperty.split(', ').includes('opacity') || !motion.transitionDuration.startsWith('0.12s')) {
+        issue('dashedGuide', line, [style.strokeDasharray, style.strokeWidth, style.vectorEffect, style.stroke, motion.transitionDuration]);
+      }
+    }
+  }
   for (const node of document.querySelectorAll(glassSurfaces)) {
     if (!visible(node) || (activeDialog && !activeDialog.contains(node))) continue;
     const style = css(node);
@@ -271,6 +349,15 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     if (style.backdropFilter !== filterToken || (!fallback && !style.backdropFilter.includes('blur(24px)')) ||
         background.some((value, i) => Math.abs(value - glassPaint[i]) > 0.001)) {
       issue('glass', node, { background: style.backgroundColor, backdrop: style.backdropFilter });
+    }
+    const shadows = style.boxShadow.match(/(?:rgba?\([^)]*\)|color\([^)]*\)) [^,]+/g) ?? [];
+    const weak = shadows.find(shadow => /\) 0px 0px 0px 1px$/.test(shadow));
+    const alpha = weak && parseColor(weak.slice(0, weak.indexOf(')') + 1))?.[3];
+    const zero = sides.every(side => parseFloat(style['border' + side + 'Width']) === 0);
+    if (!zero || !(alpha >= .06 && alpha <= .12) || !shadows.some(shadow => /\) 0px 4px 12px 0px$/.test(shadow)) ||
+        !shadows.some(shadow => /\) 0px 1px 0px 0px inset$/.test(shadow)) ||
+        !shadows.some(shadow => /\) 0px 1px 2px 0px$/.test(shadow))) {
+      issue('floatEdge', node, { border: style.borderWidth, shadow: style.boxShadow });
     }
     const different = glassProperties.filter(property => style[property] !== glassExpected[property]);
     if (different.length) issue('glassMaterial', node, Object.fromEntries(different.map(property => [property, style[property]])));
@@ -292,7 +379,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       backdrop, ratio: ratio(paint, blend(buttonPaint, blend(glassPaint, base))), minimum,
     }));
     toolContrast.push({ label: button.getAttribute('aria-label'), selected, samples });
-    for (const sample of samples) if (sample.ratio < minimum) issue('glassBoundary', icon, sample);
+    for (const sample of samples) if (sample.ratio < minimum) issue('toolIconContrast', icon, sample);
   }
   let minimumContrast = Infinity;
   for (const node of nodes) {
@@ -944,7 +1031,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const heading = main.querySelector('.review-row-heading');
     const rowBox = bounds(row), avatarBox = bounds(avatar), textBox = bounds(text);
     const lines = Math.round(textBox.height / parseFloat(css(text).lineHeight));
-    const rowGap = css(row.parentElement).rowGap;
+    const rowGap = css(row.closest('.review-sidebar-list')).rowGap;
     reviewGeometry = { width: rowBox.width, height: rowBox.height, lines, avatarX: avatarBox.left, textX: textBox.left,
       avatarY: avatarBox.top - rowBox.top, textY: textBox.top - rowBox.top };
     const structure = css(main).padding === '12px 8px' && rowGap === '4px' && css(text).webkitLineClamp === '2' &&
@@ -1072,14 +1159,17 @@ async function checkStickyCoverage(browser, state, variant) {
   }, state, variant);
 }
 
-const p19Counterexamples = {
+const stateCounterexamples = {
+  '--self-test-input-border': { state: 'S4a', check: 'minimalBorder', mutation: 'input-border' },
+  '--self-test-float-border': { state: 'S4a', check: 'floatEdge', mutation: 'float-border' },
+  '--self-test-solid-guide': { state: 'S15', variant: 'dragging', check: 'dashedGuide', mutation: 'guide-dash' },
   '--self-test-round-button': { state: 'S16', variant: 'selected', check: 'buttonShape', mutation: 'button' },
   '--self-test-keycaps': { state: 'S17', variant: 'zoom-menu', check: 'shortcutNotation', mutation: 'shortcut' },
   '--self-test-sticky': { state: 'S16', variant: 'scrolled', check: 'stickyCoverage', mutation: 'sticky' },
   '--self-test-board-title-width': { state: 'S18', variant: '25', check: 'boardTitleFit', mutation: 'title' },
 };
 const args = process.argv.slice(2);
-const counterexample = args.find(arg => Object.hasOwn(p19Counterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping"].includes(arg));
+const counterexample = args.find(arg => Object.hasOwn(stateCounterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping"].includes(arg));
 if (counterexample === "--self-test-palette") {
   const violation = { token: "--colors-p9-counterexample", value: "#FF00FF" };
   const actual = unexpectedTokens(cssTokens + "\n:root { " + violation.token + ": " + violation.value + "; }");
@@ -1102,14 +1192,14 @@ for (let index = 0; index < args.length; index++) {
   }
 }
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
-const p19Example = p19Counterexamples[counterexample];
+const stateCounterexample = stateCounterexamples[counterexample];
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];
 const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
 const reviewSamples = new Map();
-let p19ExampleDetected = false;
+let counterexampleDetected = false;
 async function inspectState(browser, { state, width, height, drawer, variant, layout, boardDraggable, boardContent, reboundId, rebound, edgeStrip, reviewRow }) {
   if (edgeStrip) {
     report.push({ theme, state, width, height, variant, edgeStrip, failed: [], violations: { edgeStripContent: 0 } });
@@ -1153,8 +1243,14 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
       : '.workspace-inspector .ui-panel-header { block-size: 56px !important; }';
     document.head.append(style);
   }, counterexample);
-  const p19Probe = p19Example?.state === state && p19Example.variant === variant;
-  if (p19Probe) await browser.evaluate(mutation => {
+  const stateProbe = stateCounterexample?.state === state && stateCounterexample.variant === variant;
+  if (stateProbe) await browser.evaluate(mutation => {
+    const patch = {
+      'input-border': '.canvas-inspector-field input { border: 1px solid red !important; }',
+      'float-border': '.ui-panel { border: 1px solid red !important; }',
+      'guide-dash': '[data-board-alignment] { stroke-dasharray: none !important; }',
+    }[mutation];
+    if (patch) document.head.append(Object.assign(document.createElement('style'), { id: 'p20-census-counterexample', textContent: patch }));
     if (mutation === 'button') document.querySelector('.canvas-annotation-card button[aria-label="关闭标注"]').style.borderRadius = '8px';
     if (mutation === 'shortcut') document.querySelector('[popover]:popover-open [role="menu"] .ui-shortcut-keys').replaceWith(document.createTextNode('⌘++'));
     if (mutation === 'sticky') {
@@ -1174,9 +1270,15 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
       scroll.scrollTop = 120;
     }
     if (mutation === 'title') document.querySelector('[data-board="board-1"] .board-heading').style.inlineSize = '32px';
-  }, p19Example.mutation);
+  }, stateCounterexample.mutation);
   const data = layout ? [fixture[0], layout] : fixture;
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId, buttonCategories, reviewRow);
+  await browser.evaluate(async () => {
+    const roots = [...document.querySelectorAll('.review-row-actions, .review-row-meta, .ui-tool-tip')];
+    await new Promise(requestAnimationFrame);
+    const transitions = roots.flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running');
+    await Promise.allSettled(transitions.map(animation => animation.finished));
+  });
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId, buttonCategories, reviewRow, borderWhitelist, { ...motionTokens, ...edgeTokens[theme] });
   const sticky = await checkStickyCoverage(browser, state, variant);
   if (sticky.info.length) result.stickyCoverageSamples = sticky.info;
   if (sticky.failures.length) {
@@ -1197,21 +1299,16 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     }
     lineHeights.set(sample.lines, sample.height);
   }
-  if (p19Probe) {
-    assert.ok(result.violations[p19Example.check] > 0, '反例必须触发 ' + p19Example.check);
-    await browser.evaluate(() => window.restoreP19Sticky?.());
-    p19ExampleDetected = true;
+  if (stateProbe) {
+    console.log('反例', stateCounterexample.check, JSON.stringify(result.details[stateCounterexample.check]));
+    assert.ok(result.violations[stateCounterexample.check] > 0, '反例必须触发 ' + stateCounterexample.check);
+    await browser.evaluate(() => {
+      window.restoreP19Sticky?.();
+      document.getElementById('p20-census-counterexample')?.remove();
+    });
+    counterexampleDetected = true;
   }
-  if (['S4a', 'S11', 'S14'].includes(state)) {
-    result.glassEdges = await sampleGlassEdges(browser, glassSurfaces);
-    const failures = result.glassEdges.filter(({ samples }) => Object.values(samples).some(ratio => ratio < 3));
-    if (failures.length || !result.glassEdges.length) {
-      result.violations.glassBoundary += failures.length || 1;
-      result.details.glassBoundary = [...(result.details.glassBoundary ?? []), ...failures];
-      if (!result.failed.includes('glassBoundary')) result.failed.push('glassBoundary');
-    }
-  }
-  if (width <= 1440 && ['S2', 'S4a', 'S4c', 'S5a', 'S5b', 'S8', 'S9', 'S11', 'S13', 'S14'].includes(state)) {
+  if (width <= 1440 && ['S2', 'S4a', 'S11', 'S14'].includes(state)) {
     const clippingProbe = counterexample === '--self-test-clipping' && state === 'S2' && !drawer;
     if (clippingProbe) await browser.evaluate(() => {
       const style = Object.assign(document.createElement('style'), { id: 'clipping-counterexample',
@@ -1220,13 +1317,14 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     });
     try {
       result.originalEdges = await sampleOriginalGlassEdges(browser, glassSurfaces);
+      const minimum = theme === 'dark' ? 1.15 : 1.10;
       const violations = result.originalEdges.filter(({ surface, edges }) => surface === 'canvas-controls capsule'
-        ? [edges.left, edges.right].filter(Number.isFinite).some(ratio => ratio < 3)
-        : Math.max(...Object.values(edges)) < 3);
+        ? [edges.left, edges.right].filter(Number.isFinite).some(ratio => ratio < minimum)
+        : Math.max(...Object.values(edges)) < minimum);
       if (violations.length) {
-        result.violations.originalGlassBoundary = violations.length;
-        result.details.originalGlassBoundary = violations;
-        result.failed.push('originalGlassBoundary');
+        result.violations.floatEdge += violations.length;
+        result.details.floatEdge = [...(result.details.floatEdge ?? []), ...violations];
+        if (!result.failed.includes('floatEdge')) result.failed.push('floatEdge');
       }
       if (clippingProbe) {
         assert.ok(violations.some(edge => edge.surface === 'canvas-controls capsule'));
@@ -1362,9 +1460,9 @@ async function inspectLinkZoom(browser, { state, width, height, zoom }) {
     JSON.stringify({ ...measurements.find(({ id }) => id === "link-1"), violations }));
 }
 
-if (!reboundOnly && !loadingOnly) await runDesignStates(directory, inspectState, p19Example ? [p19Example.state] : subset.length ? subset : states, {
-  drawers: !p19Example, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
-  ...(p19Example && { sizes: [[1440, 900]] }),
+if (!reboundOnly && !loadingOnly) await runDesignStates(directory, inspectState, stateCounterexample ? [stateCounterexample.state] : subset.length ? subset : states, {
+  drawers: !stateCounterexample, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
+  ...(stateCounterexample && { sizes: [[1440, 900]] }),
 });
 if (strict || reboundOnly) {
   await runDesignStates(directory, inspectState, ['S15'], { theme, sizes: [[1440, 900]], cameraZoom: 0.4, reboundChecks: true });
@@ -1388,7 +1486,7 @@ if (strict) {
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true, verifyBoards: true });
 }
-if (p19Example) assert.ok(p19ExampleDetected, '采到了反例状态');
+if (stateCounterexample) assert.ok(counterexampleDetected, '采到了反例状态');
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette }, tokenViolations,

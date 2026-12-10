@@ -244,8 +244,9 @@ try {
     }, css, selector);
     const computed = (id, css, value) => waitFor(async () => (await style(id, css))[0] === value, css + ' = ' + value);
     const labeledInput = name => waitFor(() => b.evaluate(name => {
-      const input = [...document.querySelectorAll('input')].find(node => node.getClientRects().length &&
-        [...node.labels ?? []].some(label => label.textContent.trim() === name));
+      const active = document.querySelector('dialog:modal') ?? document;
+      const input = [...active.querySelectorAll('input')].find(node => node.getClientRects().length &&
+        !node.closest('[inert], dialog:not([open]), [popover]:not(:popover-open)') && [...node.labels ?? []].some(label => label.textContent.trim() === name));
       return input?.id && '#' + CSS.escape(input.id);
     }, name), name);
 
@@ -291,7 +292,14 @@ try {
     await visibleText(panelTitle, "修改单");
     assert.equal(await b.query(".inspector-title [role=combobox]"), false);
     await visibleText(".inspector-footer", "查看与导出");
-    await b.wait(".canvas-controls .astryx-divider[data-orientation=horizontal]");
+    assert.deepEqual(await b.evaluate(() => {
+      const capsule = document.querySelector('.canvas-controls .ui-tool-capsule');
+      const groups = [...capsule.querySelectorAll(':scope > [role="group"]')];
+      return {
+        gaps: groups.slice(1).map((group, index) => group.getBoundingClientRect().top - groups[index].getBoundingClientRect().bottom),
+        dividers: capsule.querySelectorAll('hr, [role="separator"]').length,
+      };
+    }), { gaps: [8, 8], dividers: 0 });
     await b.shot(path.join(visualShots, "01-preview-handoff.png"));
     await b.focus(plane);
     await b.key('v');
@@ -603,22 +611,26 @@ try {
     await b.click(device);
     await chooseOption('自定义尺寸…');
     await visibleText('dialog[open]', '自定义画板尺寸');
-    await b.fill(await labeledInput('宽度（px）'), '4097');
-    await b.fill(await labeledInput('高度（px）'), '768');
-    await clickNamed('应用尺寸', 'dialog[open]');
+    const widthField = await labeledInput('宽度（px）');
+    const heightField = await labeledInput('高度（px）');
+    await b.fill(widthField, '4097');
+    await b.fill(heightField, '768');
+    await waitFor(() => b.evaluate(([width, height]) => document.querySelector(width)?.value === '4097' &&
+      document.querySelector(height)?.value === '768', [widthField, heightField]), '自定义尺寸输入完毕');
+    await b.key('Enter');
     await visibleText('dialog[open]', '请输入 1 到 4096 的整数。');
     assert.equal(await savedDevice(), 'studio-tablet');
     await b.fill(await labeledInput('宽度（px）'), '512');
     const external = (await readFile(canvasPath, 'utf8')) + '\n';
     await writeFile(canvasPath, external);
-    await clickNamed('应用尺寸', 'dialog[open]');
+    await b.key('Enter');
     await visibleText('.workspace-inspector', '文件已变化。请核对最新内容，再重新开始编辑。');
     assert.equal(await readFile(canvasPath, 'utf8'), external);
     await b.click(device);
     await chooseOption('自定义尺寸…');
     await b.fill(await labeledInput('宽度（px）'), '512');
     await b.fill(await labeledInput('高度（px）'), '768');
-    await clickNamed('应用尺寸', 'dialog[open]');
+    await b.key('Enter');
     await waitFor(async () => (await savedDevice())?.w === 512 && (await savedDevice())?.h === 768, '自定义设备写盘');
     await visibleText('.workspace-inspector', '512 × 768');
     await b.focus(plane);

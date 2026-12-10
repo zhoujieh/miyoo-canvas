@@ -52,6 +52,7 @@ export async function withBrowser(profile, run) {
       socket.addEventListener('error', reject, { once: true });
     });
     const pending = new Map();
+    const events = new Map();
     const pageErrors = [];
     const consoleIssues = [];
     const networkRequests = [];
@@ -66,6 +67,7 @@ export async function withBrowser(profile, run) {
       if (result.method === 'Log.entryAdded' && ['warning', 'error'].includes(result.params.entry.level)) {
         consoleIssues.push(result.params.entry);
       }
+      events.get(result.method)?.(result.params);
       const entry = pending.get(result.id);
       if (!entry) return;
       pending.delete(result.id);
@@ -110,6 +112,18 @@ export async function withBrowser(profile, run) {
     }
     async function click(selector, button) {
       await wait(selector);
+      await waitFor(() => evaluate(sel => {
+        const node = document.querySelector(sel);
+        if (!node) return false;
+        const plane = node.closest('.workspace')?.querySelector('.canvas-plane');
+        if (plane?.hasAttribute('data-camera-moving') && node.closest('.canvas-board, .desktop-panel')) return false;
+        for (let parent = node; parent; parent = parent.parentElement) {
+          if (parent.getAnimations().some(animation => animation.playState === 'running' &&
+            (animation.transitionProperty === 'transform' ||
+              animation.effect?.getKeyframes().some(frame => Object.hasOwn(frame, 'transform'))))) return false;
+        }
+        return true;
+      }, selector), selector + ' 坐标稳定');
       await clickAt(...await point(selector), button);
     }
     async function keyEvent(key, modifiers = 0, type = 'rawKeyDown') {
@@ -137,7 +151,8 @@ export async function withBrowser(profile, run) {
     await call('Page.enable');
     await call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 1, mobile: false });
     try {
-      await run({ call, evaluate, query, wait, focus, text, mouse, point, click, clickAt, keyEvent, key, insert, fill, shot, consoleIssues, networkRequests });
+      const on = (method, listener) => { events.set(method, listener); return () => events.delete(method); };
+      await run({ call, on, evaluate, query, wait, focus, text, mouse, point, click, clickAt, keyEvent, key, insert, fill, shot, consoleIssues, networkRequests });
       assert.deepEqual(pageErrors, [], '浏览器运行时错误');
     } catch (error) {
       if (pageErrors.length) console.error(pageErrors.join('\n'));

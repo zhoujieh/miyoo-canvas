@@ -1,3 +1,4 @@
+import { Crossfade, MotionList, Presence } from './ui/motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
 import { createPortal } from 'react-dom';
@@ -442,6 +443,8 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
   return createPortal(<Theme theme={neutralTheme} mode="light">
     {visible && projection && <>
       <CanvasPins projection={projection} review={review} onZoomCluster={onZoomCluster} />
+      <Presence show={Boolean(board && projection.anchor)} className="ui-annotation-presence" motion="anchor"
+        style={projection.anchor && { '--annotation-origin': projection.anchor.x + 'px ' + projection.anchor.y + 'px' }}>
       {board && projection.anchor && <AnnotationOverlay point={projection.anchor} bounds={projection.bounds}
         label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}
         header={<PanelHeader title={review.draft?.type === 'add' ? '新建标注' : '标注详情'} onClose={null}
@@ -456,6 +459,7 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
           : <AnnotationDetail key={review.note.id} review={review} board={board} state={bridges.get(board.id)?.state} />}
         {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}
       </AnnotationOverlay>}
+      </Presence>
     </>}
     {review.remove && <PanelAlertDialog isOpen onOpenChange={open => { if (!open) review.dismissExpanded(); }}
       title={reply ? '删除回复？' : '删除标注？'} description={review.message || (reply ? '这条回复将被删除。' : '这条标注及其回复将被删除。')}
@@ -528,10 +532,10 @@ export function ReviewInspector({ review, selected, boards }) {
       scroll.toggleAttribute('data-list-scrolled', scroll.scrollTop > 0);
       scroll.closest('.ui-panel').toggleAttribute('data-panel-scrolled', scroll.scrollTop > 0);
     }}>
-      {notes.length ? <div className="review-sidebar-list" aria-label="标注">
-        {notes.map(item => <ReviewRow key={item.id} item={item} review={review} showStatus={filter === 'all'}
-          number={order.get(item.id)} />)}
-      </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? <>按 <KbdCombo keys={['C']} /> 后点击画板添加。</> : undefined} />}
+      {notes.length ? <Crossfade key={filter} className="review-sidebar-list" aria-label="标注">
+        <MotionList items={notes} itemKey={item => item.id} renderItem={item =>
+          <ReviewRow item={item} review={review} showStatus={filter === 'all'} number={order.get(item.id)} />} />
+      </Crossfade> : <EmptyState title="暂无标注" hint={filter === 'open' ? <>按 <KbdCombo keys={['C']} /> 后点击画板添加。</> : undefined} />}
       {!!orphaned.length && <VStack gap={1}>
         <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
         {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">

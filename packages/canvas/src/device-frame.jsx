@@ -1,3 +1,4 @@
+import { Presence } from './ui/motion';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button, HStack, Text } from './ui/controls';
 import cellular from '../assets/status-cellular.svg';
@@ -147,15 +148,19 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
   return <>
     {live && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges}
       hidden={!ready} onStatus={liveStatus} />}
-    {!ready && snapshot && <img className="board-image" data-content-state="snapshot"
-      src={snapshot} alt={board.title + '的页面快照'} draggable={false} />}
+    <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
+      {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
+        alt={board.title + '的页面快照'} draggable={false} />}
+    </Presence>
     {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
       <LoadStatus status="failed" retry={retry} />
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
       alt={board.title} draggable={false} referrerPolicy="no-referrer" onError={() => setPosterBroken(true)} />}
-    {!ready && !snapshot && !failure && !fallback && (live || display === 'snapshot') &&
-      <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />}
+    <Presence show={!ready && !snapshot && !failure && !fallback && (live || display === 'snapshot')}
+      className="ui-board-content-cover" motion="content">
+      <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />
+    </Presence>
   </>;
 }
 

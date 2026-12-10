@@ -1,7 +1,6 @@
-import React, { createContext, useContext, useId } from 'react';
+import React, { createContext, useContext, useId, useRef } from 'react';
 import { Glyph, MorphGlyph } from './icons';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { Button, Dialog, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text } from './controls';
+import { Button, Dialog, HStack, IconButton, Text, Tooltip } from './controls';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
@@ -93,10 +92,7 @@ export function EdgeLabel({ text, className, ...props }) {
 
 export function ToolCapsule({ className, groups }) {
   return <div className={classes('ui-tool-capsule', className)}>
-    {groups.map(({ id, label, actions }, index) => <React.Fragment key={id}>
-      {index > 0 && <hr className="ui-tool-divider astryx-divider" data-orientation="horizontal" />}
-      <div role="group" aria-label={label}>{actions}</div>
-    </React.Fragment>)}
+    {groups.map(({ id, label, actions }) => <div key={id} role="group" aria-label={label}>{actions}</div>)}
   </div>;
 }
 
@@ -105,11 +101,37 @@ export function ToolButton({ label, icon, morph, size = 20, selected, className,
     icon={morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />} {...props} />;
 }
 
-export function Segmented({ options, ...props }) {
-  return <SegmentedControl size="sm" className="ui-segmented" {...props}>
-    {options.map(({ value, label, icon }) => <SegmentedControlItem key={value} value={value} label={label}
-      isLabelHidden={Boolean(icon)} icon={icon && <Glyph name={icon} />} />)}
-  </SegmentedControl>;
+export function Segmented({ label, options, value, onChange, isDisabled, layout }) {
+  const ref = useRef(null);
+  const selected = options.findIndex(option => option.value === value);
+  const select = index => {
+    onChange(options[index].value);
+    ref.current.querySelectorAll('button')[index]?.focus();
+  };
+  function onKeyDown(event) {
+    const index = [...ref.current.querySelectorAll('button')].indexOf(event.target);
+    const length = options.length;
+    const next = {
+      ArrowLeft: (index + length - 1) % length,
+      ArrowRight: (index + 1) % length,
+      ArrowUp: (index + length - 1) % length,
+      ArrowDown: (index + 1) % length,
+      Home: 0,
+      End: length - 1,
+    }[event.key];
+    if (index < 0 || next === undefined || isDisabled) return;
+    event.preventDefault();
+    select(next);
+  }
+  return <div ref={ref} className="ui-segmented" role="radiogroup" aria-label={label} data-layout={layout}
+    style={{ '--segment-count': options.length, '--segment-selected': selected }} onKeyDown={onKeyDown}>
+    <span className="ui-segment-thumb" aria-hidden="true" hidden={selected < 0} />
+    {options.map(({ value: option, label, icon }, index) => <button key={option} type="button" role="radio"
+      aria-checked={selected === index} aria-label={label} data-value={option} disabled={isDisabled}
+      tabIndex={selected === index || (selected === -1 && index === 0) ? 0 : -1} onClick={() => onChange(option)}>
+      {icon ? <Glyph name={icon} /> : label}
+    </button>)}
+  </div>;
 }
 
 export function EmptyState({ title, hint, action, onAction }) {

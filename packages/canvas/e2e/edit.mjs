@@ -92,7 +92,7 @@ try {
     const camera = () => b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform);
     const focusBoard = async () => {
       await b.click(action('聚焦当前页面'));
-      await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await b.wait(plane + ':not([data-camera-moving])');
     };
     const openMenu = () => b.wait(liveMenu);
     const closeMenu = () => waitFor(async () => !(await b.query(liveMenu)), '菜单关闭');
@@ -284,7 +284,7 @@ try {
     assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '保留中的草稿');
     assert.equal(await b.evaluate(() => document.querySelector('[data-selected="true"][data-board-surface]').closest('[data-board]').dataset.board), previousSelection);
     await b.key('Escape');
-    assert.equal(await b.query(composer), false);
+    await waitFor(async () => !await b.query(composer), '输入退场完成');
     await mode('comment');
     await b.key('Escape');
     await mode('preview');
@@ -365,7 +365,7 @@ try {
     await b.fill(replyComposer, '目标将被外部删除的回复');
     await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
     await visibleText('.workspace-inspector', '目标标注已删除，草稿已关闭。');
-    assert.equal(await b.query(composer), false);
+    await waitFor(async () => !await b.query(composer), '输入退场完成');
     await b.clickAt(...(await b.point(hit)).map((value, index) => value - (index === 0 ? 35 : 20)));
     await b.wait(composer);
     assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '');
@@ -704,7 +704,7 @@ try {
     assert.equal((await b.text(flowHeader + ' .ui-section-count')).trim(), '2');
     await b.call('Page.reload');
     await b.wait(flowHeader + '[aria-expanded="false"]');
-    assert.ok(await b.evaluate(selector => document.querySelector(selector).getClientRects().length === 0, checkoutRow));
+    await waitFor(() => b.evaluate(selector => document.querySelector(selector).getClientRects().length === 0, checkoutRow), '折叠动效结束');
 
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await b.call('Emulation.setDeviceMetricsOverride', { width: 560, height: 720, deviceScaleFactor: 1, mobile: true });

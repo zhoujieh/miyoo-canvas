@@ -4,12 +4,13 @@ import { viewportObstacle, visibleViewport } from './viewport-insets.mjs';
 
 export const inspectorPinKey = 'miyoo-inspector-pinned';
 
-export function useFloatingPanel(panelRef, enabled, board, elementRect) {
+export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) {
   useLayoutEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
     if (!enabled || !board) {
       delete panel.dataset.floatingSide;
+      motion.play(panel);
       return;
     }
     const slot = panel.parentElement;
@@ -72,12 +73,14 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect) {
     const visibility = new MutationObserver(invalidateSize);
     for (const node of [plane, status, surface, ...(content?.children ?? []), ...obstacles]) layoutChanges.observe(node);
     for (const node of obstacles) visibility.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert'] });
-    schedule();
+    if (panel.dataset.floatingSide) motion.snapshot(panel);
+    place();
+    motion.play(panel);
     return () => {
       cancelAnimationFrame(frame);
       cameraChanges.disconnect();
       visibility.disconnect();
       layoutChanges.disconnect();
     };
-  }, [panelRef, enabled, board, elementRect]);
+  }, [panelRef, enabled, board, elementRect, motion]);
 }

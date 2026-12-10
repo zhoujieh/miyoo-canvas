@@ -4,6 +4,8 @@ import { HStack, IconButton, NumberInput, Popover, Slider, StackItem, Text, Text
 import { isStyleValue } from './style-handoff-model.mjs';
 import { SectionHeader } from './ui';
 
+import { Collapse } from './ui/motion';
+
 export function InspectorSection({ title, action, count, expanded = true, onToggle, children }) {
   const id = useId();
   return <section aria-label={title} className="canvas-inspector-section">
@@ -11,7 +13,7 @@ export function InspectorSection({ title, action, count, expanded = true, onTogg
         <SectionHeader title={title} count={count} expanded={expanded} controls={id} onToggle={onToggle} />
         {action}
       </HStack>
-      <VStack id={id} gap={1} className="ui-inspector-fields" hidden={!expanded}>{children}</VStack>
+      <Collapse id={id} open={expanded}><VStack gap={1} className="ui-inspector-fields">{children}</VStack></Collapse>
   </section>;
 }
 

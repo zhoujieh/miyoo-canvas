@@ -32,11 +32,10 @@
   max-width: min(260px, 55vw);
   align-items: baseline;
   padding: var(--spacing-1) var(--spacing-2);
-  border: var(--divider-height) solid var(--colors-border);
   border-radius: var(--rounded-md);
   background: var(--colors-surface);
   color: var(--colors-text);
-  box-shadow: var(--elevation-floating);
+  box-shadow: var(--elevation-float);
   font: var(--typography-body-sm);
 }
 .agent-cursor-title > *, .agent-status-name {
@@ -115,9 +114,8 @@
   max-width: min(96%, 34rem);
   padding: var(--spacing-1);
   border-radius: var(--rounded-full);
-  border: var(--divider-height) solid var(--colors-border);
   background: var(--colors-surface);
-  box-shadow: var(--elevation-floating);
+  box-shadow: var(--elevation-float);
 }
 [data-slot="status-agents"] [data-agent-status-pill] {
   position: static;

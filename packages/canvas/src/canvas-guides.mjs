@@ -20,7 +20,7 @@ export function boardLocalPosition(model, board, position) {
   return { x: position.x - (parent?.x ?? 0), y: position.y - (parent?.y ?? 0) };
 }
 
-export function boardAlignment(board, others, zoom) {
+export function boardAlignment(board, others, zoom, { markers = false } = {}) {
   const tolerance = 4 / zoom;
   const bounds = boardBounds(board);
   const axes = [
@@ -37,7 +37,8 @@ export function boardAlignment(board, others, zoom) {
         if (distance > tolerance || distance >= nearest) continue;
         nearest = distance;
         line = { id: 'alignment-' + axis, axis, value,
-          from: Math.min(bounds[from], peer[from]), to: Math.max(bounds[to], peer[to]) };
+          from: Math.min(bounds[from], peer[from]), to: Math.max(bounds[to], peer[to]),
+          ...(markers && { markers: bounds[from] <= peer[from] ? [bounds[to], peer[from]] : [peer[to], bounds[from]] }) };
       }
     }
     return line ? [line] : [];

@@ -5,12 +5,13 @@ import { HistoryActions } from './board-properties';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { ZoomMenu } from './canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';
+import { Presence } from './ui/motion';
 import { Pill } from './ui';
 import { ThemeToggle } from './theme-toggle';
 
 export function ConnectionStatus({ connected }) {
   const connection = connected ? '服务已连接' : '服务连接中断';
-  return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}>{connection}</Pill>;
+  return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}><span key={connection}>{connection}</span></Pill>;
 }
 
 export function StatusBar({ connected, registry, controlsRef, agents, message }) {
@@ -20,7 +21,7 @@ export function StatusBar({ connected, registry, controlsRef, agents, message })
         <ConnectionStatus connected={connected} />
         <ThemeToggle />
       </HStack>
-      <span role="status">{message && <Pill className="workspace-pill">{message}</Pill>}</span>
+      <span role="status"><Presence show={Boolean(message)} as="span" motion="notice"><Pill className="workspace-pill">{message}</Pill></Presence></span>
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
     <WorkspaceSlot name="status-right" registry={registry}>

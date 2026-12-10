@@ -435,82 +435,12 @@ function cameraFor(state, width, scale) {
     S10: [295, 85, 0.8, 'flow-1'], S11: [295, 32, 0.8, 'flow-1'],
     S13: [285, 97, 0.8, ':overview'], S14: [290, 80, 0.8, 'flow-1'],
     S15: [285, 84, width === 1440 ? 0.625 : 0.5, 'flow-1'],
+    S19: [320, 82, 0.7, 'flow-1'],
     S16: [290, 80, 0.8, 'flow-1'], S17: [295, 85, 0.8, 'flow-1'],
     S18: [scale === 2 ? 105 : 270, 84, 1, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom: scale ?? zoom } } };
-}
-
-// 将实际计算样式投到三种均匀背板上，采样 Chromium 渲染的边缘像素。
-export async function sampleGlassEdges(browser, selectors) {
-  const samples = await browser.evaluate(selectors => {
-    const surfaces = [...document.querySelectorAll(selectors)].filter(node => {
-      const dialog = [...document.querySelectorAll('dialog:modal')].at(-1);
-      const rect = node.getBoundingClientRect();
-      return (!dialog || dialog.contains(node)) && !node.closest('[inert], iframe, [data-board-surface]') &&
-        rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight &&
-        node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    });
-    const paints = ['--colors-canvas', 'white', 'black'].map(color => color.startsWith('--')
-      ? getComputedStyle(document.documentElement).getPropertyValue(color) : color);
-    const names = surfaces.map(node => node.classList[0] || node.localName);
-    const probe = document.createElement('div');
-    probe.id = 'design-glass-pixel-probe';
-    Object.assign(probe.style, { position: 'fixed', top: '0', left: '0', zIndex: '2147483647',
-      display: 'grid', gridTemplateColumns: 'repeat(3, 144px)', width: '432px' });
-    const modal = [...document.querySelectorAll('dialog:modal')].at(-1);
-    (modal ?? document.body).append(probe);
-    probe.popover = 'manual';
-    probe.style.margin = '0';
-    probe.style.padding = '0';
-    probe.style.border = '0';
-    probe.style.inset = '0 auto auto 0';
-    for (const node of surfaces) {
-      const css = getComputedStyle(node);
-      for (const background of paints) {
-        const cell = document.createElement('div');
-        Object.assign(cell.style, { position: 'relative', height: '32px', background });
-        const surface = document.createElement('div');
-        Object.assign(surface.style, {
-          position: 'absolute', inset: '4px 24px', backgroundColor: css.backgroundColor,
-          backdropFilter: css.backdropFilter, boxShadow: css.boxShadow, border: css.borderLeft,
-        });
-        cell.append(surface);
-        probe.append(cell);
-      }
-    }
-    probe.showPopover();
-    return names;
-  }, selectors);
-  try {
-    if (!samples.length) return [];
-    const { data } = await browser.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false,
-      clip: { x: 0, y: 0, width: 432, height: samples.length * 32, scale: 1 } });
-    return await browser.evaluate(async (data, names) => {
-      const image = new Image();
-      image.src = 'data:image/png;base64,' + data;
-      await image.decode();
-      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
-      const context = canvas.getContext('2d');
-      context.drawImage(image, 0, 0);
-      const linear = value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      const luminance = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3)
-        .reduce((sum, channel, index) => sum + linear(channel / 255) * [0.2126, 0.7152, 0.0722][index], 0);
-      return names.map((surface, row) => ({ surface, samples: Object.fromEntries(['canvas', 'white', 'black'].map((name, column) => {
-        const x = column * 144, y = row * 32 + 16;
-        const base = luminance(x + 4, y);
-        // x=24 是边框像素，另外两点是最靠近的外描边及等距阴影。
-        const ratios = [22, 23, 24].map(offset => {
-          const edge = luminance(x + offset, y);
-          return (Math.max(base, edge) + 0.05) / (Math.min(base, edge) + 0.05);
-        });
-        return [name, Math.max(...ratios)];
-      })) }));
-    }, data, samples);
-  } finally {
-    await browser.evaluate(() => document.getElementById('design-glass-pixel-probe').remove());
-  }
 }
 
 // 保留实际定位、图层与裁切，只替换画布背板再读浏览器像素。
@@ -566,10 +496,10 @@ export async function sampleOriginalGlassEdges(browser, selectors, capture) {
         return probes.map(({ surface, rays }) => ({
           name, surface, edges: Object.fromEntries(rays.map(({ side, x, y, dx, dy }) => {
             const ratios = [];
-            for (let offset = -2; offset <= 1; offset += 0.25) {
+            for (let offset = -6; offset <= 0; offset += 0.25) {
               const px = Math.floor(x + offset * dx), py = Math.floor(y + offset * dy);
               const inward = (px + 0.5 - x) * dx + (py + 0.5 - y) * dy;
-              if (inward > 0.85) continue;
+              if (inward > 0) continue;
               const value = luminance(px, py);
               ratios.push((Math.max(baseline, value) + 0.05) / (Math.min(baseline, value) + 0.05));
             }
@@ -623,7 +553,7 @@ export async function runDesignStates(output, inspect, selected = states, option
 }
 
 async function runDesignSession(output, inspect, selected, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false, motionPreference = 'reduce', motionDrag,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -635,7 +565,7 @@ async function runDesignSession(output, inspect, selected, {
     }
     if (new URL(request.url, 'http://localhost').pathname !== '/inspect') return response.writeHead(404).end();
     if (posterFixture) return response.writeHead(503).end();
-    if (loadingFixture) await new Promise(resolve => setTimeout(resolve, 2500));
+    if (loadingFixture || selected.includes('S19')) await new Promise(resolve => setTimeout(resolve, 2500));
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(await readFile(new URL('inspect.html', source)));
   });
   let app, blank;
@@ -739,13 +669,13 @@ async function runDesignSession(output, inspect, selected, {
       for (const { width, height, drawer } of layouts) {
         await b.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         for (const state of selected) {
-          if (width === 560 && state !== 'S13') continue;
+          if (width === 560 && !['S13', 'S19'].includes(state)) continue;
           if (['S11', 'S14'].includes(state) && width !== 1440) continue;
           if (state === 'S13' && ![1440, 560].includes(width)) continue;
           if (drawer && !['S2', 'S4c', 'S5a', 'S6'].includes(state)) continue;
           try {
             await b.call('Emulation.setEmulatedMedia', { features: [
-              { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme },
+              { name: 'prefers-reduced-motion', value: motionPreference }, { name: 'prefers-color-scheme', value: theme },
             ] });
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
@@ -760,6 +690,11 @@ async function runDesignSession(output, inspect, selected, {
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(camera))});
+                if (${state === 'S19'}) {
+                  window.EventSource = class extends EventSource {
+                    constructor(url) { super(url); window.p20Events = this; }
+                  };
+                }
                 if (${Boolean(loadingFixture)}) {
                   new MutationObserver(() => {
                     if (document.querySelector('[data-board="board-1"] [data-content-state="failed"]')) {
@@ -826,6 +761,11 @@ async function runDesignSession(output, inspect, selected, {
               await loadingFixture(b, { state, width, height, output, theme, origin, board: first });
               continue;
             }
+            if (state === 'S19') {
+              await b.evaluate(() => document.fonts.ready.then(() => true));
+              await inspect(b, { state, width, height, theme, origin, tools, project });
+              continue;
+            }
             if (state === 'S15') {
               const file = path.join(project, 'canvas', 'layout.json');
               const originalLayout = await readFile(file);
@@ -847,7 +787,7 @@ async function runDesignSession(output, inspect, selected, {
               if (dragChecks) console.log('画板拖动帧耗时 ' + JSON.stringify(await measureDragFrames(b)));
               try {
                 await verifyBoardDrag(b, { file, full: dragChecks, theme, snapshot: cameraZoom < 0.25,
-                  capture: captureDrag && (name => captureDrag(b, name)),
+                  capture: captureDrag && (name => captureDrag(b, name)), motion: motionDrag && ((name, run) => motionDrag(b, name, run)),
                   during: layout => inspect(b, { ...context, layout, variant: 'dragging' }),
                   after: layout => inspect(b, { ...context, layout, variant: 'dropped', boardDraggable: true }),
                 });
@@ -866,6 +806,12 @@ async function runDesignSession(output, inspect, selected, {
               await b.click(action('属性 / 修改单'));
               await b.click(first + ' .board-title');
               await b.wait('#canvas-inspector[data-floating-side]:not([inert])');
+              await waitFor(() => b.evaluate(() => {
+                const button = document.querySelector('#canvas-inspector button[aria-label="固定到右侧"]');
+                if (!button) return false;
+                const { x, y, width, height } = button.getBoundingClientRect();
+                return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+              }), '固定按钮可点击');
               await b.click(action('固定到右侧'));
               await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
               await b.clickAt(...point);
@@ -933,7 +879,8 @@ async function runDesignSession(output, inspect, selected, {
               await b.key('Escape');
               const tool = action('编辑元素');
               await b.mouse('mouseMoved', ...await b.point(tool), 'none');
-              await b.wait('.ui-tool-tip[role="tooltip"]');
+              await waitFor(() => b.evaluate(() => [...document.querySelectorAll('.ui-tool-tip[role="tooltip"]')]
+                .some(tip => !tip.closest('[inert]') && Number(getComputedStyle(tip).opacity) === 1)), '工具提示入场结束');
               await inspect(b, { ...context, variant: 'tool-tooltip' });
               if (!await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
               await b.wait('#desktop-scenes:not([inert]) .scene-nav');
@@ -952,7 +899,15 @@ async function runDesignSession(output, inspect, selected, {
               await b.focus(plane);
               await b.key('c');
               await b.wait('.review-inspector');
-              await b.click('.review-sidebar-list [data-annotation-id] button');
+              const row = '.review-sidebar-list [data-annotation-id="note-1"] .review-row-main';
+              await b.wait(frame + '[data-miyoo-bridge="ready"]');
+              await waitFor(() => b.evaluate(selector => {
+                const button = document.querySelector(selector);
+                if (!button) return false;
+                const { x, y, width, height } = button.getBoundingClientRect();
+                return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+              }, row), '首条标注可点击');
+              await b.click(row);
               await b.wait('.canvas-annotation-card textarea');
             } else if (state === 'S11') {
               await verifyFollow(b, origin, inspect, { state, width, height, output, drawer, theme }, evidence);

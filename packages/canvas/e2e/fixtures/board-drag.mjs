@@ -16,7 +16,7 @@ const positionIn = layout => {
   return { x, y };
 };
 
-export async function verifyBoardDrag(b, { file, during, after, full = false, capture, theme = 'light', snapshot = false }) {
+export async function verifyBoardDrag(b, { file, during, after, full = false, capture, theme = 'light', snapshot = false, motion }) {
   const layout = async () => JSON.parse(await readFile(file, 'utf8'));
   const position = () => b.evaluate(id => {
     const element = document.querySelector('.react-flow__node[data-id="' + id + '"]');
@@ -73,12 +73,13 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   }
   const pathBefore = await b.evaluate(route => document.querySelector(route)?.getAttribute('d'), route);
   assert.ok(pathBefore, '首条连线存在');
-  const release = await move(original, secondRow, heading, 0, capture && (async dragTo => {
+  const align = () => move(original, secondRow, heading, 0, capture && (async dragTo => {
     const intermediate = { x: 108, y: 352 };
     await dragTo(intermediate);
     await painted(intermediate);
     await capture('S15-dragging');
   }));
+  const release = motion ? await motion("show", align) : await align();
   await painted(secondRow);
   await b.wait('[data-board-alignment]');
   await waitFor(() => b.evaluate((route, before) => {
@@ -103,7 +104,8 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   }, route), '轻量连线保留恒定线宽、起点圆点和终点箭头');
   await during?.(await layout());
   await capture?.('S15-alignment');
-  await release();
+  if (motion) await motion('hide', release);
+  else await release();
   await saved(secondRow);
   if (snapshot) {
     assert.equal(await b.evaluate(selector => document.querySelector(selector)?.src, shot), originalSnapshot,
@@ -161,7 +163,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (keyframes, options) {
       const animation = animate.call(this, keyframes, options);
-      if (this.matches('.react-flow__node') && Array.isArray(keyframes) && keyframes[0]?.translate) {
+      if (this.matches('.react-flow__node') && Array.isArray(keyframes) && keyframes[0]?.transform) {
         window.miyooRebounds ??= [];
         window.miyooRebounds.push(animation.effect.getTiming().duration);
       }
@@ -172,17 +174,18 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   const overlap = await move(original, overlapping);
   await painted(overlapping);
   await capture?.('S15-overlap-before');
-  await overlap();
+  if (motion) await motion('rebound', overlap);
+  else await overlap();
   await saved(settled);
   const rebounds = () => b.evaluate(() => window.miyooRebounds ?? []);
-  assert.deepEqual(await rebounds(), [150], '重叠松手播放 150ms 位移动画');
+  assert.deepEqual(await rebounds(), [280], '重叠松手播放 280ms 位移动画');
   await capture?.('S15-overlap-after');
   await undo(original);
   await media('reduce');
   const reduced = await move(original, overlapping);
   await reduced();
   await saved(settled);
-  assert.deepEqual(await rebounds(), [150], '减少动态效果时不播放回弹动画');
+  assert.deepEqual(await rebounds(), [280], '减少动态效果时不播放回弹动画');
   await undo(original);
 
   // 选中边框、Alt 与多步历史。
@@ -191,7 +194,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   await b.wait(border);
   const alt = await move(original, unsnapped, border, 1);
   await painted(unsnapped);
-  assert.equal(await b.query('[data-board-alignment]'), false);
+  assert.equal(await b.query('[data-board-alignment]:not([inert] *)'), false);
   await alt();
   await saved(unsnapped);
   const up = await move(unsnapped, secondRow);

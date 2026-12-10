@@ -51,25 +51,3 @@ export function AgentBoardSkeleton() {
     <span>正在生成…</span>
   </section>;
 }
-
-export function animateAgentFocus(adapter, target, frame, done) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    adapter.setCamera(target);
-    done();
-    return;
-  }
-  const previous = adapter.getCamera();
-  const start = performance.now();
-  function animate(now) {
-    const progress = Math.min(1, (now - start) / 240);
-    const eased = 1 - (1 - progress) ** 3;
-    adapter.setCamera({
-      x: previous.x + (target.x - previous.x) * eased,
-      y: previous.y + (target.y - previous.y) * eased,
-      s: previous.s + (target.s - previous.s) * eased,
-    });
-    if (progress < 1) frame.current = requestAnimationFrame(animate);
-    else done();
-  }
-  frame.current = requestAnimationFrame(animate);
-}

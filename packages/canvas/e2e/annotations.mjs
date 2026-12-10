@@ -106,7 +106,7 @@ try {
     await waitFor(async () => await zoom() === 0.5, '画布缩放到 50%');
     await b.wait(cluster);
     assert.equal(await b.text(cluster), '2');
-    assert.equal(await b.query(pin('near-one')), false);
+    await waitGone(pin('near-one'));
 
     const mainPin = pin("main-note");
     const pinWidth = () => b.evaluate(selector => document.querySelector(selector).offsetWidth, mainPin);
@@ -362,14 +362,23 @@ try {
     assert.equal(await b.query(dialog + ', [aria-label*="录音"]'), false);
     await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(overlay);
-    await b.clickAt(830, 84);
+    const background = await b.evaluate(() => {
+      for (const y of [84, 120, 820]) {
+        for (const x of [830, 720, 680, 650, 600]) {
+          if (document.elementFromPoint(x, y)?.matches('.canvas-plane, .react-flow__pane')) return [x, y];
+        }
+      }
+    });
+    assert.ok(background, '画布空白可点击');
+    await b.clickAt(...background);
     await waitGone(overlay);
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
     await waitGone('.canvas-pin-layer');
     console.log('实测 R 无采集行为，点画布空白收起详情，编辑态隐藏评注钉');
     await b.click(board + ' .board-title');
-    await b.key('c');
+    await b.click(action('添加标注'));
+    await b.wait(plane + '[data-mode="comment"]');
     await b.wait(row('main-note'));
     await b.wait(pin('main-note'));
     await b.click(row('main-note') + ' [data-annotation-status-action="标记已处理"]');

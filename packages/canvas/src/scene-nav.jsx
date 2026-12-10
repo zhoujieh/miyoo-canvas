@@ -4,6 +4,7 @@ import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSens
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { sceneNavGlyph } from './scene-nav-icons.mjs';
 import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
+import { Collapse, sortablePosition } from './ui/motion';
 import { ListRow, SectionHeader } from './ui';
 import { usePanelState } from './ui/use-panel-state';
 
@@ -22,7 +23,7 @@ function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
   return <div ref={setNodeRef} className="scene-nav-row" data-scene-order-id={scene.id}
       data-scene-dragging={isDragging || undefined} data-scene-reorderable={canSort || undefined}
-      style={{ transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined, transition }}
+      style={sortablePosition(transform, transition)}
       onKeyDown={onKeyDown} {...listeners}>
       <ListRow className="scene-nav-item" text={label} selected={selected}
         tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
@@ -64,14 +65,14 @@ function SceneGroup({ title, items, current, onSwitch, onReorder, expanded, onTo
   return <section className="scene-nav-group" aria-label={title}>
     <SectionHeader className="scene-nav-group-heading" trailingChevron title={title} count={items.length}
       expanded={expanded} controls={key} onToggle={onToggle} />
-    <div id={key} hidden={!expanded}>
+    <Collapse open={expanded} id={key}>
       <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
       <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
         {items.map((scene, index) => <SceneEntry key={scene.id} scene={scene} selected={scene.id === current?.id}
           onSwitch={onSwitch} canSort={canSort} onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
       </SortableContext>
       </DndContext>
-    </div>
+    </Collapse>
   </section>;
 }
 

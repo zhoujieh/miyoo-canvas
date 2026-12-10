@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AlignmentLayer } from './ui/icons';
+import { MotionList } from './ui/motion';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
 
 const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
@@ -17,25 +19,33 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
   };
   const paint = () => {
     const ratio = window.devicePixelRatio || 1;
-    layer.current?.querySelectorAll('[data-guide-id],[data-board-alignment]').forEach(node => {
-      const line = node.hasAttribute('data-board-alignment')
-        ? alignment?.find(item => item.axis === node.dataset.guideAxis)
-        : latest.current.lines.find(item => item.id === node.dataset.guideId);
+    const rect = area.current.getBoundingClientRect();
+    layer.current?.querySelectorAll('[data-guide-id]').forEach(node => {
+      const line = latest.current.lines.find(item => item.id === node.dataset.guideId);
       if (!line) return;
-      const rect = area.current.getBoundingClientRect();
       const position = guideScreenPosition(line, camera.current, 0, ratio, line.axis === 'x' ? rect.left : rect.top);
       node.style.setProperty('--guide-position', position + 'px');
       node.style.setProperty('--guide-scale', String(1 / ratio));
-      if (line.from !== undefined) {
-        const vertical = line.axis === 'x';
-        const span = guide => guideScreenPosition({ axis: vertical ? 'y' : 'x', value: guide },
-          camera.current, 0, ratio, vertical ? rect.top : rect.left);
-        const start = Math.max(8, span(line.from) - 8);
-        const end = Math.min((vertical ? rect.height : rect.width) - 8, span(line.to) + 8);
-        node.style.setProperty('--board-guide-start', start + 'px');
-        node.style.setProperty('--board-guide-length', Math.max(0, end - start) + 'px');
-      }
     });
+    for (const line of alignment ?? []) {
+      const node = layer.current?.querySelector(`[data-alignment-id="${line.id}"]`);
+      if (!node) continue;
+      const vertical = line.axis === 'x';
+      const position = guideScreenPosition(line, camera.current, 0, ratio, vertical ? rect.left : rect.top);
+      const span = value => guideScreenPosition({ axis: vertical ? 'y' : 'x', value },
+        camera.current, 0, ratio, vertical ? rect.top : rect.left);
+      const start = Math.max(8, span(line.from) - 8);
+      const end = Math.max(start, Math.min((vertical ? rect.height : rect.width) - 8, span(line.to) + 8));
+      const stroke = node.querySelector('line');
+      for (const [attribute, value] of Object.entries(vertical
+        ? { x1: position, x2: position, y1: start, y2: end }
+        : { x1: start, x2: end, y1: position, y2: position })) stroke.setAttribute(attribute, value);
+      node.querySelectorAll('circle').forEach((mark, index) => {
+        const edge = span(line.markers[index]);
+        mark.setAttribute('cx', vertical ? position : edge);
+        mark.setAttribute('cy', vertical ? edge : position);
+      });
+    }
   };
   useLayoutEffect(paint, [state, selected, overlaysVisible, alignment]);
   const paintRef = useRef(paint); paintRef.current = paint;
@@ -94,8 +104,13 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
   const guideLayer = <section ref={layer} className="canvas-guides" aria-label="画布辅助线">{overlaysVisible && state.visible && state.lines.map(line =>
     <div key={line.id} data-guide-id={line.id} data-guide-axis={line.axis} data-selected={selected === line.id} className="canvas-guide"
       onPointerDown={event => start(event, line)}><i /></div>
-  )}{alignment?.map(line => <div key={line.id} data-board-alignment="" data-guide-axis={line.axis}
-    className="canvas-guide" aria-hidden="true"><i /></div>)}</section>;
+  )}<AlignmentLayer>
+    <MotionList as="g" motion="fast" items={alignment ?? []} itemKey={line => line.id} renderItem={line =>
+      <g data-alignment-id={line.id}>
+        <line data-board-alignment="" vectorEffect="non-scaling-stroke" />
+        <circle r={1.5} /><circle r={1.5} />
+      </g>} />
+  </AlignmentLayer></section>;
   return { state, selected, setSelected, add, remove, clear: () => { update(old => ({ ...old, lines: [] })); setSelected(null); },
     toggle: () => update(old => ({ ...old, visible: !old.visible })), paint, move, end, guideLayer };
 }

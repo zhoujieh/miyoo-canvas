@@ -3,7 +3,7 @@ import { Glyph } from './ui/icons';
 import { PerfectCursor } from 'perfect-cursors';
 import { agentAction, cursorWorldPoint } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
-import './agent-presence.css';
+import './ui/agent-presence.css';
 
 const AgentCursor = memo(function AgentCursor({ id, name, color, action, label, x, y }) {
   const element = useRef(null);
