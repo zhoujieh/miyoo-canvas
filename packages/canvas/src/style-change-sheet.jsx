@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { Crosshair, Pencil, RotateCcw } from 'lucide-react';
-import { AlertDialog, Badge, Button, Code, CodeBlock, Collapsible, Dialog, DialogHeader, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, LayoutHeader, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
+import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
-import { EmptyState, Panel, PanelHeader, Pill, Segmented } from './ui';
+import { EmptyState, Panel, PanelAlertDialog, PanelHeader, Pill, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
@@ -90,9 +90,9 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
           {page.elements.map(target => <DraftCard key={target.id} page={page} target={target} styles={styles} onEdit={onEdit} />)}
         </VStack>
       </Collapsible>)}
-      <AlertDialog isOpen={confirm} onOpenChange={setConfirm} title="清空样式修改单？"
+      <PanelAlertDialog isOpen={confirm} onOpenChange={setConfirm} title="清空样式修改单？"
         description="这会还原所有页面的样式草稿，并清除修改意图和本次样式编辑历史。"
-        cancelLabel="取消" actionLabel="确认清空" actionVariant="destructive" isActionLoading={styles.pending}
+        actionLabel="确认清空" isActionLoading={styles.pending}
         onAction={async () => { if (await styles.clear()) { setConfirm(false); setMessage(""); } }} />
     </VStack>
   </InspectorPanel>;
@@ -189,9 +189,7 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
   return <Dialog isOpen={open} onOpenChange={changeOpen} aria-label={title}
     width="min(760px, calc(100vw - 2 * var(--spacing-3)))" maxHeight="90dvh" padding={0}>
     <Layout height="fill" padding={0}
-      header={<LayoutHeader padding={3}>
-        <DialogHeader title={title} onOpenChange={changeOpen} />
-      </LayoutHeader>}
+      header={<PanelHeader title={title} className="ui-panel-header--dialog" onClose={() => changeOpen(false)} />}
       content={<LayoutContent padding={3} isScrollable>
         <VStack gap={3}>
           <HStack justify="between" align="center" gap={1} wrap="wrap">

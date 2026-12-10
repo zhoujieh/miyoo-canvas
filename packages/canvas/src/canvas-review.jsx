@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertDialog, DropdownMenu, HStack, Icon, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
-import { EmptyState, ListRow, Segmented } from './ui';
+import { DropdownMenu, HStack, Icon, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
+import { EmptyState, ListRow, PanelAlertDialog, Segmented } from './ui';
 import { ArrowUp, Check, Ellipsis, ImagePlus, MessageSquare, Paperclip, Pencil, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
@@ -456,9 +456,9 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
         {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}
       </AnnotationOverlay>}
     </>}
-    {review.remove && <AlertDialog isOpen onOpenChange={open => { if (!open) review.dismissExpanded(); }}
+    {review.remove && <PanelAlertDialog isOpen onOpenChange={open => { if (!open) review.dismissExpanded(); }}
       title={reply ? '删除回复？' : '删除标注？'} description={review.message || (reply ? '这条回复将被删除。' : '这条标注及其回复将被删除。')}
-      actionLabel="删除" cancelLabel="取消" isActionLoading={review.pending} onAction={review.confirmDelete} />}
+      actionLabel="删除" isActionLoading={review.pending} onAction={review.confirmDelete} />}
   </Theme>, document.body);
 }
 

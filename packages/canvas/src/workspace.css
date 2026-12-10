@@ -202,7 +202,8 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-shortcut-tip kbd { font: inherit; opacity: .72; }
 .canvas-controls button[aria-disabled="true"], .canvas-inspector-actions button[aria-disabled="true"] { opacity: .45; }
 
-.workspace-topbar, .workspace-tabs { position: absolute; z-index: 5; top: var(--workspace-gutter); }
+.workspace-topbar, .workspace-tabs, .workspace-top-actions { position: absolute; z-index: 5; top: var(--workspace-gutter); }
+.workspace-top-actions { inset-inline-end: var(--workspace-gutter); }
 .workspace-topbar {
   left: var(--workspace-gutter);
   display: flex;
@@ -390,9 +391,9 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   .workspace-topbar { max-inline-size: 36%; }
   .workspace-tabs {
     left: auto;
-    right: var(--workspace-gutter);
+    right: calc(var(--workspace-gutter) + var(--workspace-toolbar-width) + var(--spacing-sm));
     translate: none;
-    max-inline-size: 57%;
+    max-inline-size: calc(57% - var(--workspace-toolbar-width) - var(--spacing-sm));
   }
   .workspace-tab { max-inline-size: 104px; }
   .workspace-document, .workspace-webpage { padding: var(--spacing-3); }

@@ -11,10 +11,11 @@ export function ConnectionStatus({ connected }) {
   return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}>{connection}</Pill>;
 }
 
-export function StatusBar({ connected, registry, controlsRef, agents }) {
+export function StatusBar({ connected, registry, controlsRef, agents, message }) {
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
       <ConnectionStatus connected={connected} />
+      <span role="status">{message && <Pill>{message}</Pill>}</span>
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
     <WorkspaceSlot name="status-right" registry={registry}>

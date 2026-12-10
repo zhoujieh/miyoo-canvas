@@ -10,7 +10,7 @@ const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1
   .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'lineOverTitle', 'lineOverLabel',
-  'lineNearBoard', 'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle'];
+  'lineNearBoard', 'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelHeaderCenter'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -218,6 +218,24 @@ function measure(state, palette, exemptions, checks) {
   for (const { node, value } of nonConforming) issue('spacing', node, value);
   for (const [panel, typography] of panelText) if (typography.size > 3) issue('hierarchy', panel, [...typography]);
   const panelGeometry = [];
+  const headerGeometry = [];
+  const midpoint = rect => rect.top + rect.height / 2;
+  for (const header of nodes.filter(node => node.matches('[data-design-panel-header]'))) {
+    const heading = header.querySelector('.ui-panel-heading');
+    const title = heading.querySelector('.ui-panel-title').textContent;
+    const style = css(header);
+    const height = bounds(header).height;
+    const headingOffset = midpoint(bounds(heading)) - midpoint(bounds(header));
+    const iconOffsets = [...header.querySelectorAll('.ui-panel-actions button svg')].filter(visible)
+      .map(icon => midpoint(bounds(icon)) - midpoint(bounds(heading)));
+    const paddingDifference = parseFloat(style.paddingBlockStart) - parseFloat(style.paddingBlockEnd);
+    const geometry = { title, height, headingOffset, iconOffsets, paddingDifference };
+    headerGeometry.push(geometry);
+    if (Math.abs(headingOffset) > 1 || iconOffsets.some(offset => Math.abs(offset) > 1) ||
+        Math.abs(paddingDifference) > 1 || Math.abs(height - (header.hasAttribute('data-subtitle') ? 56 : 48)) > 1) {
+      issue('panelHeaderCenter', header, geometry);
+    }
+  }
   for (const panel of nodes.filter(node => node.matches(panels) && !node.parentElement?.closest(panels))) {
     const panelHeight = panel.clientHeight || bounds(panel).height;
     const empty = panel.querySelector('[data-design-empty-state], [data-testid="change-sheet-sidebar"] .astryx-empty-state');
@@ -311,7 +329,7 @@ function measure(state, palette, exemptions, checks) {
   const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
     outsideGrid: result.outsideGrid + value.outsideGrid }), { total: 0, outsideGrid: 0 });
   return { checked, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
-    violations, details, regions, spacing, grid, panelGeometry,
+    violations, details, regions, spacing, grid, panelGeometry, headerGeometry,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
 
@@ -322,11 +340,14 @@ assert.ok(args.every(arg => arg === '--strict' || states.includes(arg)), '参数
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];
-await runDesignStates(directory, async (browser, { state, width, height }) => {
+await runDesignStates(directory, async (browser, { state, width, height, drawer }) => {
   const result = await browser.evaluate(measure, state, palette, exemptions, checks);
-  report.push({ state, width, height, ...result });
-  console.log(`${state} ${width}×${height} ${result.checked} 个元素`, JSON.stringify(result.violations));
-}, subset.length ? subset : states);
+  const expectedTitle = { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注' }[state];
+  if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
+    `${state} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
+  report.push({ state, width, height, drawer, ...result });
+  console.log(`${state} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
+}, subset.length ? subset : states, { drawers: true });
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
   contrast: 4.5, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
