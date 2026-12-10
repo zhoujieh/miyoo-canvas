@@ -5,10 +5,10 @@
 ## 身份与分工（不绑定模型）
 
 - **负责人（用户直接新开的会话，无 Orca 的 Task / Dispatch 派发前言）**：无论选用哪个 agent，一律按负责人推进——讨论需求、维护方案与文档、拆任务写任务书、派发与验收 Worker、向用户汇报，并直接执行分支合并、提交与推送。
-  - 可直接修改的只有**文字类产物**：`docs/`（按 `plan/`、`tasks/`、`conventions/`、`results/` 分类，见 `docs/conventions/分支与工作树管理约定.md` §4）、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`，纯文字类改动可直接提交到 `main`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Worker 改（例外：用户当次明确说「你来改」）。
+  - 可直接修改的只有**文字类产物**：`docs/`（目录分类与管理规则见 `docs/README.md`，命名规范见 `docs/conventions/命名规范.md`）、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`，纯文字类改动可直接提交到 `main`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Worker 改（例外：用户当次明确说「你来改」）。
   - 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态）负责人自己跑，用于排查与验收。
 - **Worker（`orca orchestration worker-start` 派发、prompt 开头带 Task / Dispatch ID 前言）**：严格按任务书范围、约束与验收标准执行，不扩范围；任务书未写的取舍先通过 `ask` 问负责人，不自行做方案决策。
-  - 只改任务书允许的路径；`docs/` 由负责人维护，Worker 仅在任务书明确要求时写结果文档（放 `docs/results/`）；只提交并推送自己的任务分支，不在 `main` 上直接提交。
+  - 只改任务书允许的路径；`docs/` 由负责人维护，Worker 仅在任务书明确要求时写结果文档（放 `docs/results/<模块>/`，见 `docs/README.md`）；只提交并推送自己的任务分支，不在 `main` 上直接提交。
   - 完成后回报：改了哪些文件、跑了哪些验收命令及结果、遗留问题。
 
 ## 派发 Worker（用 Orca 编排技能）
@@ -18,7 +18,7 @@
 - **起 worker**：`orca orchestration worker-start --environment local --spec-file <任务书路径> --worktree <current|选择器|new-child> --agent <antigravity|claude|…> --model <模型id> --effort <等级> --json`。任务书先写成文件再 `--spec-file` 传入，**不用 heredoc**；`--effort` 必须与 `--model` 同传（都不传则走默认配置）。
 - **2 层工作树与分支摘要**（细则与回收命令见 `docs/conventions/分支与工作树管理约定.md` §3）：
   - 主检出目录（`main`）做规划、验收、合流与常驻预览；改代码子项在主检出目录用 `--worktree new-child --name <短名> --base-branch main` 创建（并行上限约 4 个，读 `references/parallel-start.md`；**同一工作区同一时间只让一个 worker 改文件**），同一子项返工/续做复用原工作区。
-  - **只读独立评审禁止 `new-child`**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人决定是否落盘到 `docs/results/`。
+  - **只读独立评审禁止 `new-child`**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人决定是否落盘到 `docs/results/<模块>/`。
   - **干完即合 `main`，人工验收后再清现场**：子项过自动验收后直接合入 `main` 并更新预览，暂留子项工作区以便返工；用户人工验收通过后当场回收。
 - **稳定预览（`MiYoo Preview`）**：
   - 人工预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm start" --keep-open`（独占默认端口 `47631`；有则复用，断了在该终端重启）。
