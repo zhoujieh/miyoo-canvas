@@ -297,7 +297,40 @@ async function verifySlice(b, state, width, height) {
   }
 }
 
-function cameraFor(state, width) {
+async function verifyFollowLink(b, state) {
+  const edge = '[data-link-from="board-1"][data-link-to="board-2"]';
+  const arrow = '[data-link-adornment="link-1"] .flow-link-hit';
+  if (state === 'S1') {
+    const result = await b.evaluate(selector => {
+      const hit = document.querySelector(selector);
+      const width = getComputedStyle(hit).strokeWidth;
+      const length = hit.getTotalLength(), matrix = hit.getScreenCTM();
+      const [start, tip, end] = [0, length / 2, length].map(offset => hit.getPointAtLength(offset).matrixTransform(matrix));
+      function distance(a, b, x, y) {
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+      }
+      // 最小距离大于实际线宽，鼠标只能命中透明的 12px 区域。
+      for (let x = Math.floor(tip.x) - 12; x < tip.x; x++) {
+        for (let y = Math.round(tip.y) - 10; y <= Math.round(tip.y) + 10; y++) {
+          const offset = Math.min(distance(start, tip, x, y), distance(tip, end, x, y));
+          if (offset > 2 && document.elementFromPoint(x, y) === hit) return { point: [x, y], width };
+        }
+      }
+      return { width, tip: tip.toJSON(), hit: document.elementFromPoint(tip.x, tip.y)?.outerHTML.slice(0, 250) };
+    }, arrow);
+    assert.equal(result.width, '12px');
+    assert.ok(result.point, '箭头旁的 12px 透明区域可独立命中 ' + JSON.stringify(result));
+    await b.clickAt(...result.point);
+  } else {
+    await b.click(edge + ' .flow-link-label');
+  }
+  await b.wait('[data-board="board-2"] .board-title[aria-pressed="true"]');
+  console.log(state === 'S1' ? '实测 概览档箭头命中后跳转' : '实测 工作档标签点击后跳转');
+}
+
+function cameraFor(state, width, scale) {
   const positions = {
     S1: [width === 1440 ? 166 : 46, width === 1440 ? 96 : 88, 0.35, ':overview'], S2: [285, 97, 0.8, ':overview'],
     S3: [335, 75, 1.6, 'flow-1'], S4a: [295, 85, 0.8, 'flow-1'], S4b: [295, 85, 0.8, 'flow-1'],
@@ -307,11 +340,11 @@ function cameraFor(state, width) {
     S10: [295, 85, 0.8, 'flow-1'], S11: [295, 32, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
-  return { sceneId, views: { [sceneId]: { x, y, zoom } } };
+  return { sceneId, views: { [sceneId]: { x, y, zoom: scale ?? zoom } } };
 }
 
 export async function runDesignStates(output, inspect, selected = states, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -377,7 +410,7 @@ export async function runDesignStates(output, inspect, selected = states, {
                 localStorage.removeItem('miyoo-inspector-groups');
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
-                localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});
+                localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width, cameraZoom)))});
                 if (${drawer}) {
                   const matchMedia = window.matchMedia.bind(window);
                   let useDrawer = ${state !== 'S5a'};
@@ -401,7 +434,7 @@ export async function runDesignStates(output, inspect, selected = states, {
             await b.wait('.workspace-zoom');
             assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), theme, '主题已应用');
             await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: add.identifier });
-            const zoomText = Math.round(Object.values(cameraFor(state, width).views)[0].zoom * 100) + '%';
+            const zoomText = Math.round(Object.values(cameraFor(state, width, cameraZoom).views)[0].zoom * 100) + '%';
             await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
             if (state !== 'S7') await b.wait(first);
             if (state === 'S10') {
@@ -573,6 +606,9 @@ export async function runDesignStates(output, inspect, selected = states, {
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }
             await inspect(b, { state, width, height, output, drawer, theme });
+            if (verifyLinks && !drawer && ['S1', 'S2'].includes(state)) {
+              await verifyFollowLink(b, state);
+            }
             if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('canvas_clear_presence', { agentId: 'design-demo-' + index })));
           } catch (error) {
             throw new Error(`${state} ${width}×${height}${drawer ? ' 抽屉' : ''}：${error.message}`, { cause: error });

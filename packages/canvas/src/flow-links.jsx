@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { boardBounds, placeEdgeLabel } from './edge-routing.mjs';
 import './flow-links.css';
 
 function labelGeometry(text, start, end, zoom) {
@@ -15,40 +16,62 @@ function labelGeometry(text, start, end, zoom) {
   return { width: (available + padding) / zoom, height: height / zoom, fontSize: fontSize / zoom };
 }
 
-export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, data, zoom, selected }) {
+export function flowLabelPositions(edges, boards) {
+  let lastZoom, placed;
+  return (id, zoom) => {
+    if (zoom !== lastZoom) {
+      lastZoom = zoom;
+      placed = new Map();
+      const occupied = [];
+      const obstacles = boards.map(board => boardBounds(board, 4));
+      for (const { data } of edges) {
+        if (!data.label) continue;
+        const start = data.route.segments[0][0];
+        const end = data.route.segments.at(-1).at(-1);
+        const size = labelGeometry(data.label, start.x, end.x, zoom);
+        const { rest, active } = placeEdgeLabel(data.route, size, obstacles, occupied);
+        if (active) occupied.push(active.box);
+        placed.set(data.id, { ...size, rest, active });
+      }
+    }
+    return placed.get(id);
+  };
+}
+
+export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, data, zoom, selected, hovered, setHovered }) {
   const self = data.from === data.to;
-  const handle = (tx - sx) * 0.46;
-  const bend = self ? 144 : 0;
-  const path = `M ${sx} ${sy} C ${sx + (self ? 72 : handle)} ${sy - bend}, ${tx - (self ? 72 : handle)} ${ty - bend}, ${tx} ${ty}`;
+  const { path, mode } = data.route;
+  const attributes = { 'data-link-from': data.from, 'data-link-to': data.to, 'data-link-route': mode };
+  if (zoom === null) return data.adornment ? null : <path d={path} className="flow-link" {...attributes} />;
 
-  if (zoom === null) return <path d={path} className="flow-link" data-link-from={data.from} data-link-to={data.to} />;
-
-  const radius = Math.max(2.25, 3.2 * zoom) / zoom;
-  const arrow = Math.max(2.8, 3.5 * zoom) / zoom;
-  const arrowBack = tx - (tx < sx && !self ? -1 : 1) * arrow * 1.8;
-  const arrowPath = `M ${arrowBack} ${ty - arrow} L ${tx} ${ty} ${arrowBack} ${ty + arrow}`;
-  const label = data.label ? labelGeometry(data.label, sx, tx, zoom) : undefined;
-  // 对称的控制点使 t=0.5 正好位于左右端点之间。
-  const midX = (sx + tx) / 2;
-  const midY = (sy + ty) / 2 - 0.75 * bend;
+  const label = data.label && data.labelAt(data.id, zoom);
+  const position = label && (label.rest ?? label.active);
+  const compact = zoom < 0.6 || !label?.rest;
   const follow = () => data.onFollow(data.to);
-
-  return <g data-compact-link={zoom < 0.6 && !selected ? "" : undefined}
-    data-link-from={data.from} data-link-to={data.to} style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
+  if (!data.adornment) return <g {...attributes} data-compact-link={compact && !selected && !hovered ? "" : undefined}
+    data-link-label-hidden={data.label && !position ? '' : undefined} style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
     <path d={path} className="flow-link" />
-    {label && zoom < 0.6 && <path d={path} className="flow-link-hover-track" aria-hidden="true" />}
-    <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} />
-    <circle className="flow-link flow-link-dot" cx={tx} cy={ty} r={radius} />
-    <path d={arrowPath} className="flow-link" />
-    <path d={arrowPath} className="flow-link-hit" aria-hidden="true"
-      onPointerDown={event => event.stopPropagation()} onClick={follow} />
-    {label && <foreignObject className="flow-link-label-frame" x={midX - label.width / 2} y={midY - label.height / 2}
-      width={label.width} height={label.height}>
+    {position && compact && <path d={path} className="flow-link-hover-track" aria-hidden="true" />}
+    {position && <foreignObject className="flow-link-label-frame" x={position.center.x - label.width / 2}
+      y={position.center.y - label.height / 2} width={label.width} height={label.height}>
       <div className="flow-link-label-box">
         <button type="button" className="flow-link-label" aria-label={'查看下一步：' + data.targetTitle}
           onPointerDown={event => event.stopPropagation()} onClick={follow}
           style={{ fontSize: label.fontSize }}>{data.label}</button>
       </div>
     </foreignObject>}
+  </g>;
+
+  const radius = Math.max(2.25, 3.2 * zoom) / zoom;
+  const arrow = Math.max(2.8, 3.5 * zoom) / zoom;
+  const arrowBack = tx - (tx < sx && !self && mode === 'default' ? -1 : 1) * arrow * 1.8;
+  const arrowPath = `M ${arrowBack} ${ty - arrow} L ${tx} ${ty} ${arrowBack} ${ty + arrow}`;
+  return <g data-link-adornment={data.id}>
+    <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} />
+    <circle className="flow-link flow-link-dot" cx={tx} cy={ty} r={radius} />
+    <path d={arrowPath} className="flow-link" />
+    <path d={arrowPath} className="flow-link-hit" aria-hidden="true"
+      onPointerEnter={() => setHovered(data.id)} onPointerLeave={() => setHovered(null)}
+      onPointerDown={event => event.stopPropagation()} onClick={follow} />
   </g>;
 });

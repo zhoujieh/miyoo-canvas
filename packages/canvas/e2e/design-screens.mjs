@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,16 +7,19 @@ import { waitFor } from './cdp.mjs';
 import { runDesignStates, themeScreens } from './design-states.mjs';
 
 const args = process.argv.slice(2);
-assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate'].includes(args[0])),
-  '参数为 --p6b、--p6d、--p6e 或 --p6-integrate');
+assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before'].includes(args[0])),
+  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 或 --p8-before');
 const p6b = args.includes('--p6b');
 const p6d = args.includes('--p6d');
 const p6e = args.includes('--p6e');
 const integration = args.includes('--p6-integrate');
+const p8Before = args.includes('--p8-before');
+const p8 = args.includes('--p8') || p8Before;
 const directory = p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
   : p6b ? fileURLToPath(new URL('../../../docs/results/p6b-shots/', import.meta.url))
   : p6e ? fileURLToPath(new URL('../../../docs/results/p6e-shots/', import.meta.url))
   : integration ? fileURLToPath(new URL('../../../docs/results/p6-integrate-shots/', import.meta.url))
+  : p8 ? fileURLToPath(new URL('../../../docs/results/p8-shots/', import.meta.url))
   : await mkdtemp(path.join(tmpdir(), 'miyoo-design-screens-'));
 await mkdir(directory, { recursive: true });
 console.log('截图目录 ' + directory);
@@ -43,7 +46,7 @@ async function capture(browser, { state, width, height, theme, variant }) {
     await waitFor(() => browser.evaluate(title => [...document.querySelectorAll('[role="tooltip"]')]
       .some(node => node.checkVisibility() && node.textContent.includes(title)), title), '场景悬停显示完整标题');
   }
-  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration ? '-' + theme : ''}-${width}x${height}.png`);
+  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration || p8 ? '-' + theme : ''}-${width}x${height}.png`);
   await browser.shot(filename);
   console.log(filename);
   if (p6d && state === 'S4a') {
@@ -199,7 +202,66 @@ async function verifyWorkspaceControls(browser) {
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 }
 
-if (integration) {
+if (p8) {
+  async function captureDefaultEdge(browser) {
+    // 固定比较两版本中位置和标签均保持不变的首条连线，裁切在画板边缘之间。
+    const clip = await browser.evaluate(() => {
+      const line = document.querySelector('[data-link-from="board-1"][data-link-to="board-2"] > path.flow-link');
+      const start = line.getPointAtLength(0).matrixTransform(line.getScreenCTM());
+      // 取胶囊前的一段，独立比较路径描边的像素。
+      const x = Math.ceil(start.x) + 24;
+      return { x, y: Math.floor(start.y) - 12, width: 45, height: 24, scale: 1 };
+    });
+    await browser.shot(path.join(directory, 'default-edge-' + (p8Before ? 'before' : 'after') + '.png'), clip);
+    if (!p8Before) await compareFlowScreens(browser);
+  }
+  async function compareFlowScreens(browser) {
+    const files = ['S1-before-light-1440x900.png', 'S1-light-1440x900.png', 'default-edge-before.png', 'default-edge-after.png'];
+    const images = await Promise.all(files.map(async name =>
+      'data:image/png;base64,' + (await readFile(path.join(directory, name))).toString('base64')));
+    const { png, differentPixels, pixels } = await browser.evaluate(async sources => {
+      const [before, after, edgeBefore, edgeAfter] = await Promise.all(sources.map(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return image;
+      }));
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const pixels = edgeBefore.width * edgeBefore.height;
+      if (edgeBefore.width !== edgeAfter.width || edgeBefore.height !== edgeAfter.height) throw Error('连线裁切尺寸不同');
+      canvas.width = edgeBefore.width;
+      canvas.height = edgeBefore.height;
+      ctx.drawImage(edgeBefore, 0, 0);
+      const a = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(edgeAfter, 0, 0);
+      const b = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let differentPixels = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) differentPixels++;
+      }
+      canvas.width = before.width + after.width;
+      canvas.height = Math.max(before.height, after.height);
+      ctx.drawImage(before, 0, 0);
+      ctx.drawImage(after, before.width, 0);
+      return { png: canvas.toDataURL().split(',')[1], differentPixels, pixels };
+    }, images);
+    await writeFile(path.join(directory, 'S1-before-after-light.png'), Buffer.from(png, 'base64'));
+    console.log(`默认曲线像素比较 ${differentPixels}/${pixels}`);
+    assert.equal(differentPixels, 0);
+  }
+  if (p8Before) {
+    await runDesignStates(directory, browser =>
+      browser.shot(path.join(directory, 'S1-before-light-1440x900.png')), ['S1'], { sizes: [[1440, 900]] });
+  } else {
+    for (const theme of ['light', 'dark']) {
+      await runDesignStates(directory, capture, ['S1', 'S2'], { theme, sizes: [[1440, 900]], verifyLinks: true });
+      await runDesignStates(directory, capture, ['S2'], { theme, sizes: [[1024, 720]], verifyLinks: true });
+    }
+  }
+  await runDesignStates(directory, captureDefaultEdge, ['S2'], { sizes: [[1440, 900]], cameraZoom: 1 });
+} else if (integration) {
   async function captureIntegration(browser, info) {
     if (info.state === 'S11' && info.variant !== 'fixed') return;
     if (info.state === 'S4a') await browser.wait('#canvas-inspector[data-floating-side]:not([inert])');

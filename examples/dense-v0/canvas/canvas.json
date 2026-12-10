@@ -280,110 +280,136 @@
     {
       "id": "link-5",
       "kind": "navigate",
-      "from": "board-6",
-      "to": "board-7",
+      "from": "board-5",
+      "to": "board-6",
       "label": "等待支付结果"
     },
     {
       "id": "link-6",
       "kind": "navigate",
-      "from": "board-7",
-      "to": "board-8",
-      "label": "查看订单详情"
+      "from": "board-2",
+      "to": "board-7",
+      "label": "查看已有订单"
     },
     {
       "id": "link-7",
       "kind": "navigate",
-      "from": "board-8",
-      "to": "board-9",
-      "label": "确认取消并返回订单列表"
+      "from": "board-7",
+      "to": "board-8",
+      "label": "取消未支付订单"
     },
     {
       "id": "link-8",
       "kind": "navigate",
-      "from": "board-9",
-      "to": "board-10",
-      "label": "继续查看配送进度"
+      "from": "board-7",
+      "to": "board-9",
+      "label": "查看订单详情"
     },
     {
       "id": "link-9",
       "kind": "navigate",
       "from": "board-5",
-      "to": "board-11",
-      "label": "支付超时重试"
+      "to": "board-10",
+      "label": "查看配送进度"
     },
     {
       "id": "link-10",
+      "kind": "navigate",
+      "from": "board-8",
+      "to": "board-5",
+      "label": "取消失败，继续提交"
+    },
+    {
+      "id": "link-11",
+      "kind": "navigate",
+      "from": "board-9",
+      "to": "board-5",
+      "label": "核对详情后提交"
+    },
+    {
+      "id": "link-12",
+      "kind": "navigate",
+      "from": "board-10",
+      "to": "board-6",
+      "label": "返回支付结果"
+    },
+    {
+      "id": "link-13",
+      "kind": "data",
+      "from": "board-2",
+      "to": "board-3",
+      "anchor": {
+        "point": {
+          "x": 1,
+          "y": 0.21
+        }
+      }
+    },
+    {
+      "id": "link-14",
+      "kind": "data",
+      "from": "board-3",
+      "to": "board-4",
+      "anchor": {
+        "point": {
+          "x": 1,
+          "y": 0.21
+        }
+      }
+    },
+    {
+      "id": "link-15",
+      "kind": "event",
+      "from": "board-4",
+      "to": "board-5",
+      "anchor": {
+        "point": {
+          "x": 1,
+          "y": 0.21
+        }
+      }
+    },
+    {
+      "id": "link-16",
+      "kind": "navigate",
+      "from": "board-2",
+      "to": "board-1",
+      "label": "修改购物车"
+    },
+    {
+      "id": "link-17",
+      "kind": "navigate",
+      "from": "board-8",
+      "to": "board-7",
+      "label": "返回订单列表"
+    },
+    {
+      "id": "link-18",
       "kind": "navigate",
       "from": "board-11",
       "to": "board-12",
       "label": "重新获取库存"
     },
     {
-      "id": "link-11",
-      "kind": "navigate",
-      "from": "board-1",
-      "to": "board-6"
-    },
-    {
-      "id": "link-12",
-      "kind": "navigate",
-      "from": "board-2",
-      "to": "board-7"
-    },
-    {
-      "id": "link-13",
-      "kind": "navigate",
-      "from": "board-3",
-      "to": "board-8"
-    },
-    {
-      "id": "link-14",
-      "kind": "navigate",
-      "from": "board-4",
-      "to": "board-9"
-    },
-    {
-      "id": "link-15",
-      "kind": "navigate",
-      "from": "board-5",
-      "to": "board-10"
-    },
-    {
-      "id": "link-16",
-      "kind": "navigate",
-      "from": "board-6",
-      "to": "board-2"
-    },
-    {
-      "id": "link-17",
-      "kind": "navigate",
-      "from": "board-7",
-      "to": "board-3"
-    },
-    {
-      "id": "link-18",
-      "kind": "navigate",
-      "from": "board-8",
-      "to": "board-4"
-    },
-    {
       "id": "link-19",
       "kind": "navigate",
-      "from": "board-9",
-      "to": "board-5"
+      "from": "board-12",
+      "to": "board-11",
+      "label": "重新支付"
     },
     {
       "id": "link-20",
       "kind": "navigate",
-      "from": "board-10",
-      "to": "board-13"
+      "from": "board-13",
+      "to": "board-14",
+      "label": "确认开票地址"
     },
     {
       "id": "link-21",
       "kind": "navigate",
-      "from": "board-13",
-      "to": "board-14"
+      "from": "board-14",
+      "to": "board-13",
+      "label": "修改地址"
     }
   ]
 }
