@@ -127,8 +127,8 @@ async function verifySlice(b, state, width, height) {
       nav: panel('#desktop-scenes:not([inert]) [data-design-panel]'),
       inspector: panel('.ui-inspector-empty'),
       tools: panel('.canvas-controls'),
-      edges: visible('.flow-link-group').length,
-      labels: visible('.flow-link-label').length,
+      edges: visible('path.flow-link[data-link-from], [data-link-from] > path.flow-link:first-child').length,
+      labels: visible('.flow-link-label').filter(label => getComputedStyle(label.closest('.flow-link-label-frame')).opacity === '1').length,
       subtitles: visible('.board-subtitle').length,
       attribution: visible('.react-flow__attribution').length,
       projectTitle: document.querySelector('.workspace-title').textContent,
@@ -152,8 +152,17 @@ async function verifySlice(b, state, width, height) {
     });
     assert.ok(hover, '找到可悬停连线');
     await b.mouse('mouseMoved', ...hover, 'none');
-    await b.wait('.flow-link-label-frame .flow-link-label');
+    await waitFor(() => b.evaluate(() => [...document.querySelectorAll('.flow-link-label')]
+      .some(label => getComputedStyle(label.closest('.flow-link-label-frame')).opacity === '1')), '悬停连线显示标签');
     await b.mouse('mouseMoved', width / 2, height - 60, 'none');
+    assert.equal(await b.evaluate(() => {
+      const label = document.querySelector('.flow-link-label');
+      if (!label) return false;
+      label.focus();
+      const shown = document.activeElement === label && getComputedStyle(label.closest('.flow-link-label-frame')).opacity === '1';
+      label.blur();
+      return shown;
+    }), true, '概览档的标签可聚焦');
   }
   if (state === 'S2') {
     assert.equal(Math.round(visuals.nav.width), 240, '导航默认宽度 240px');
