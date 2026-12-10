@@ -101,6 +101,27 @@ try {
     await b.focus(plane);
     await b.key('c');
     await b.wait(plane + '[data-mode="comment"]');
+    await b.wait('#canvas-inspector[inert]');
+    assert.equal(await b.query('#canvas-inspector:not([inert])'), false, '进入标注模式不得自动打开评审列表');
+    const [nx, ny] = await b.point(hit);
+    await b.clickAt(nx - 60, ny + 40);
+    await b.wait(addField);
+    await b.fill(addField, '主动触发前新建标注');
+    await b.key('Enter');
+    await waitFor(async () => (await getNotes()).find(item => item.text === '主动触发前新建标注'), '主动触发前新建标注写盘');
+    await waitGone(addField);
+    assert.equal(await b.query('#canvas-inspector:not([inert])'), false, '提交标注不得自动打开评审列表');
+    await b.click(pin('main-note'));
+    await b.wait(overlay);
+    assert.equal(await b.query('#canvas-inspector:not([inert])'), false, '点击已有图钉不得自动打开评审列表');
+    await b.key('Escape');
+    await waitGone(overlay);
+    await b.click(action('查看评审'));
+    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
+    await b.click(action('查看评审'));
+    await b.wait('#canvas-inspector[inert]');
+    await b.click(action('查看评审'));
+    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
     await b.click(action('画布缩放'));
     await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === '50%').click());
     await waitFor(async () => await zoom() === 0.5, '画布缩放到 50%');
@@ -238,6 +259,10 @@ try {
     }, content);
     await b.shot(screenshot, clip);
     await b.key('c');
+    await b.wait(plane + '[data-mode="comment"]');
+    await b.wait('#canvas-inspector[inert]');
+    await b.click(action('查看评审'));
+    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
     await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(replyField);
     await b.evaluate((selector, encoded) => {
@@ -406,6 +431,9 @@ try {
     await b.wait(board + '[data-board-selected]');
     await b.click(action('添加标注'));
     await b.wait(plane + '[data-mode="comment"]');
+    await b.wait('#canvas-inspector[inert]');
+    await b.click(action('查看评审'));
+    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
     await b.wait(row('main-note'));
     await b.wait(pin('main-note'));
     await b.click(row('main-note') + ' [data-annotation-status-action="标记已处理"]');

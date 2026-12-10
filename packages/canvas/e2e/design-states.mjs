@@ -848,6 +848,7 @@ async function runDesignSession(output, inspect, selected, {
             } else if (state === 'S16') {
               await b.focus(plane);
               await b.key('c');
+              await b.click(action('查看评审'));
               await b.wait('.review-scroll');
               await b.click('.review-inspector button[data-value="all"]');
               await b.mouse('mouseMoved', width / 2, height - 70, 'none');
@@ -924,6 +925,7 @@ async function runDesignSession(output, inspect, selected, {
             } else if (state === 'S14') {
               await b.focus(plane);
               await b.key('c');
+              await b.click(action('查看评审'));
               await b.wait('.review-inspector');
               const row = '.review-sidebar-list [data-annotation-id="note-1"] .review-row-main';
               await b.wait(frame + '[data-miyoo-bridge="ready"]');
@@ -1000,6 +1002,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.focus(plane);
               await b.key('c');
               if (drawer) await openInspector(b);
+              else await b.click(action('查看评审'));
               await b.wait('.review-inspector');
               const count = () => b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length);
               assert.equal(await count(), 30);

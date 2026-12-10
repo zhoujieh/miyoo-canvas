@@ -215,6 +215,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
   await sample('跟随检查器换对象', inspector, () => click(other), { duration: 280 });
   await sample('选中框', '.ui-board-selection', () => activate(board + ' .board-title'), { duration: 120 });
   await keyboard('c');
+  await click(action('查看评审'));
   await click('[data-board="board-1"] .board-title');
   await pause();
   const row = '.review-row[data-annotation-id]';

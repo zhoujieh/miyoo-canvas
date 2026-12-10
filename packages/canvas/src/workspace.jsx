@@ -158,7 +158,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     }
     if (next !== "preview") {
       dispatchVisibility('show-workspace');
-      setInspectorOpen(!drawerLayout || (next === "edit" && !styles.frame?.ready));
+      if (next === "edit") setInspectorOpen(!drawerLayout || !styles.frame?.ready);
+      else if (mode === "edit") setInspectorOpen(false);
     } else {
       setInspectorOpen(false);
     }
@@ -331,7 +332,13 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
             active={canvasActive} overlays={overlays}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
             inspecting={styles.inspecting} boardFocus={boardFocus}
-            onOpenReview={() => { changeMode('comment'); setInspectorOpen(true); }}
+            onOpenReview={() => {
+              if (mode === 'comment') setInspectorOpen(open => !open);
+              else {
+                changeMode('comment');
+                setInspectorOpen(true);
+              }
+            }}
             mobile={drawerLayout} inspectorOpen={hasInspector && inspectorOpen} onToggleInspector={() => setInspectorOpen(open => !open)}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}

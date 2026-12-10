@@ -349,6 +349,7 @@ try {
     await command('long-board', 'scrollTo', { x: 0, y: moved.scrollY + 700 });
     await waitFor(async () => !(await b.query(pin)), '钉子滚出内容区后隐藏');
     await mode('c', 'comment');
+    await b.click('button[aria-label="查看评审"]');
     await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
     await waitState('long-board', state => state.scrollY === saved.scrollY, '检查器自动滚回');
     await b.wait('[aria-label="标注详情"]');
@@ -356,6 +357,7 @@ try {
     await reloadCanvas();
     assert.deepEqual((await getJson(annotationFile)).items[0], saved);
     await mode('c', 'comment');
+    await b.click('button[aria-label="查看评审"]');
     await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
     await b.wait('[aria-label="标注详情"]');
     assert.ok(saved['x-anchor']);
