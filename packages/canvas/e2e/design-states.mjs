@@ -10,6 +10,7 @@ import { waitFor, withBrowser } from './cdp.mjs';
 
 export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9'];
 const dimensions = [[1440, 900], [1024, 720]];
+export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7'];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
@@ -164,9 +165,11 @@ async function verifySlice(b, state, width, height) {
     assert.ok(visuals.inspector.height <= 136, '右栏空状态紧凑');
     assert.equal(Math.round(visuals.tools.left - visuals.inspector.right), 8, '检查器与工具胶囊间距 8px');
     assert.deepEqual(await b.evaluate(() => [...document.querySelectorAll('.ui-empty-footer-action')].map(button => {
-      const s = getComputedStyle(button);
-      return [button.disabled, s.cursor, s.color];
-    })), Array.from({ length: 2 }, () => [true, 'not-allowed', 'rgb(161, 161, 170)']));
+      const style = getComputedStyle(button);
+      const expected = style.getPropertyValue('--colors-text-disabled').trim();
+      const channels = expected.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+      return [button.disabled, style.cursor, style.color === 'rgb(' + channels.join(', ') + ')'];
+    })), Array.from({ length: 2 }, () => [true, 'not-allowed', true]));
   }
 }
 
@@ -182,7 +185,9 @@ function cameraFor(state, width) {
   return { sceneId, views: { [sceneId]: { x, y, zoom } } };
 }
 
-export async function runDesignStates(output, inspect, selected = states) {
+export async function runDesignStates(output, inspect, selected = states, {
+  theme = 'light', sizes = dimensions,
+} = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
   const empty = path.join(temporary, 'empty');
@@ -217,7 +222,9 @@ export async function runDesignStates(output, inspect, selected = states) {
       return { origin: server.origin, scope: data.scope };
     }));
     await withBrowser(path.join(temporary, 'chrome'), async b => {
-      await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      await b.call('Emulation.setEmulatedMedia', { features: [
+        { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme },
+      ] });
       await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {
         if (window !== window.top) return;
         window.addEventListener('message', event => {
@@ -226,7 +233,7 @@ export async function runDesignStates(output, inspect, selected = states) {
           if (event.data.type === 'inspect-select') window.miyooDesignPick = event.data.element?.selector;
         });
       }.toString() + ')();' });
-      for (const [width, height] of dimensions) {
+      for (const [width, height] of sizes) {
         await b.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         for (const state of selected) {
           try {
@@ -234,6 +241,7 @@ export async function runDesignStates(output, inspect, selected = states) {
             const key = 'miyoo-canvas-view:' + scope;
             const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
               source: `if (window === window.top) {
+                localStorage.removeItem('miyoo-theme');
                 localStorage.removeItem('miyoo-inspector-groups');
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});
@@ -241,6 +249,7 @@ export async function runDesignStates(output, inspect, selected = states) {
             });
             await b.call('Page.navigate', { url: origin });
             await b.wait('.workspace-zoom');
+            assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), theme, '主题已应用');
             await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: add.identifier });
             const zoomText = Math.round(Object.values(cameraFor(state, width).views)[0].zoom * 100) + '%';
             await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
@@ -345,6 +354,11 @@ export async function runDesignStates(output, inspect, selected = states) {
               }), '协作者标签避开可见标注钉');
             }
             await b.mouse('mouseMoved', width / 2, height - 60, 'none');
+            if (state === 'S4a' || state === 'S4b') {
+              await b.focus(plane);
+              await waitFor(() => b.evaluate(() => ![...document.querySelectorAll('[role="tooltip"]')]
+                .some(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))), '检查器提示已收起');
+            }
             await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
             if (['S1', 'S2', 'S7'].includes(state)) await verifySlice(b, state, width, height);
             if (state === 'S9') {
@@ -365,7 +379,7 @@ export async function runDesignStates(output, inspect, selected = states) {
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }
-            await inspect(b, { state, width, height, output });
+            await inspect(b, { state, width, height, output, theme });
             if (state === 'S8') await Promise.all([0, 1, 2].map(index => tools('canvas_clear_presence', { agentId: 'design-demo-' + index })));
           } catch (error) {
             throw new Error(`${state} ${width}×${height}：${error.message}`, { cause: error });

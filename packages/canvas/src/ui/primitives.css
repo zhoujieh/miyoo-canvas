@@ -61,7 +61,7 @@ button.ui-section-header { cursor: pointer; }
   padding: 0 var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-md);
-  background: var(--colors-surface);
+  background: transparent;
   color: var(--colors-text);
   font: var(--typography-body);
   text-align: start;

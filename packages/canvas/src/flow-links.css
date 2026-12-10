@@ -1,14 +1,13 @@
 .flow-link {
   fill: none;
-  stroke: var(--colors-text-disabled);
+  stroke: var(--canvas-highlight);
   stroke-width: var(--divider-height);
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
-.flow-link-dot { fill: var(--colors-surface); }
-.flow-link-group:is(:hover, :focus-within) .flow-link { stroke: var(--colors-primary); }
+.flow-link-dot { fill: var(--colors-white); }
 .flow-link-hit {
   fill: none;
   stroke: transparent;
@@ -26,6 +25,11 @@
 }
 .flow-viewport .react-flow__edgelabel-renderer { z-index: 3; }
 .flow-link-label-frame { position: absolute; translate: -50% -50%; pointer-events: none; }
+.flow-viewport .flow-link-label {
+  background: var(--canvas-highlight);
+  color: var(--colors-on-primary);
+  border-color: var(--canvas-highlight);
+}
 .flow-link-label { zoom: calc(1 / var(--miyoo-camera-zoom)); pointer-events: auto; }
 
 /*! @xyflow/react

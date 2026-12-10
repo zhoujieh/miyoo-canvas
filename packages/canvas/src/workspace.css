@@ -1,3 +1,4 @@
+html:root { background: var(--colors-canvas); }
 html, body, #workspace { height: 100%; margin: 0; overflow: hidden; }
 html:not([data-input-modality="pointer"]) :where(button, a, input, textarea, select, [tabindex]):focus-visible {
   outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
@@ -20,7 +21,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   --workspace-canvas-background: var(--colors-canvas);
   --workspace-dot: var(--colors-border);
   --workspace-border: var(--colors-border);
-  --workspace-shadow: var(--elevation-floating);
   block-size: 100dvh;
   position: relative;
   min-inline-size: 0;
@@ -39,16 +39,12 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .workspace-core[data-right-dock] { --workspace-dock-width: min(260px, 22vw); }
 .workspace [hidden] { display: none; }
 .workspace-pill, .workspace .workspace-pill {
-  background: var(--color-background-card);
-  border: 1px solid var(--workspace-border);
+  border: 1px solid var(--glass-outer);
   border-radius: var(--radius-full);
-  box-shadow: var(--workspace-shadow);
 }
 .workspace-glass {
-  background-color: var(--color-background-card);
-  border: var(--divider-height) solid var(--colors-border);
+  border: var(--divider-height) solid var(--glass-outer);
   border-radius: var(--rounded-lg);
-  box-shadow: var(--elevation-floating);
 }
 .workspace-glass.workspace-drawer {
   inset-block: 6px;
@@ -71,7 +67,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-scene-slot { position: absolute; inset: 0; display: grid; }
 .canvas-scene-slot[inert] { visibility: hidden; opacity: 0; }
 .canvas-plane {
-  --canvas-highlight: #9533ec;
   position: relative; isolation: isolate; overflow: hidden; min-width: 0; min-height: 0;
   background-color: var(--workspace-canvas-background);
   cursor: grab; touch-action: none;
@@ -101,7 +96,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   content: ""; position: absolute; inset: 0; z-index: 4; cursor: grab;
 }
 .canvas-plane[data-space-pan]:active::after { cursor: grabbing; }
-.pending-board { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--spacing-3); padding: var(--spacing-4); text-align: center; color: var(--color-text-secondary); }
+.pending-board { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--spacing-3); padding: var(--spacing-4); text-align: center; color: var(--colors-device-muted); }
 .canvas-board { pointer-events: auto; position: relative; cursor: default; }
 .board-heading {
   position: absolute;
@@ -128,7 +123,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-plane[data-density="detail"] .board-detail { display: block; }
 .canvas-plane[data-density="overview"] :is(.board-subtitle, .agent-board-badge) { display: none; }
 .board-surface {
-  position: relative; isolation: isolate; overflow: hidden; background: var(--color-background-card);
+  position: relative; isolation: isolate; overflow: hidden; background: var(--colors-device-light);
   border-radius: var(--board-radius); outline: var(--board-outline-idle, 1px) solid var(--color-border-emphasized);
 }
 .board-surface[data-selected=true] {
@@ -150,9 +145,9 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .device-screen {
   position: absolute; inset: 0 auto auto 0; transform-origin: top left;
   display: flex; flex-direction: column; overflow: hidden;
-  background: white; color: #1c2026;
+  background: var(--colors-device-light); color: var(--colors-device-dark);
 }
-.device-content { position: relative; flex: none; overflow: hidden; background: white; }
+.device-content { position: relative; flex: none; overflow: hidden; background: var(--colors-device-light); }
 .board-live-frame { display: block; width: 100%; height: 100%; border: 0; }
 .board-live-frame[data-interactive="false"], .canvas-plane[data-space-pan] .board-live-frame { pointer-events: none; }
 .board-image { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -161,22 +156,22 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .device-status {
   display: flex; position: relative; align-items: center; justify-content: space-between;
   gap: 6px; padding-inline: min(20px, calc(var(--screen-width) / 20));
-  color: #1c2026; font: 600 12px system-ui, sans-serif; white-space: nowrap;
+  color: var(--colors-device-dark); font: 600 12px system-ui, sans-serif; white-space: nowrap;
 }
 .device-status-end { display: flex; align-items: center; gap: 6px; }
 .device-status-end img { height: 12px; width: auto; }
-.device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content { background: #1c2026; }
-.device-screen[data-board-theme="dark"] :is(.device-status, .pending-board, .pending-board .astryx-text) { color: white; }
+.device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content { background: var(--colors-device-dark); }
+.device-screen[data-board-theme="dark"] :is(.device-status, .pending-board, .pending-board .astryx-text) { color: var(--colors-device-light); }
 .device-screen[data-board-theme="dark"] .device-status-end img { filter: brightness(0) invert(1); }
-.device-screen[data-board-theme="dark"] .device-home::before { background: white; }
+.device-screen[data-board-theme="dark"] .device-home::before { background: var(--colors-device-light); }
 .device-island {
   position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
-  width: min(94px, calc(var(--screen-width) / 4)); height: 24px; border-radius: 16px; background: #08090a;
+  width: min(94px, calc(var(--screen-width) / 4)); height: 24px; border-radius: 16px; background: var(--colors-device-cutout);
 }
 .device-home { display: grid; place-items: center; }
 .device-home::before {
   content: ""; width: min(120px, calc(var(--screen-width) / 3)); height: 4px;
-  border-radius: 2px; background: #1c2026;
+  border-radius: 2px; background: var(--colors-device-dark);
 }
 .canvas-controls {
   z-index: 2;
@@ -196,8 +191,8 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   min-inline-size: 0;
   border-radius: var(--radius-full);
 }
-.canvas-controls .astryx-button[aria-pressed="true"] { background: #18181b; color: #fff; }
-.canvas-controls .astryx-button[aria-pressed="true"]:hover { background: #27272a; }
+.canvas-controls .astryx-button[aria-pressed="true"] { background: var(--colors-primary); color: var(--colors-on-primary); }
+.canvas-controls .astryx-button[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--colors-primary) 94%, var(--colors-on-primary)); }
 .canvas-shortcut-tip { display: inline-flex; align-items: center; gap: var(--spacing-2); }
 .canvas-shortcut-tip kbd { font: inherit; opacity: .72; }
 .canvas-controls button[aria-disabled="true"], .canvas-inspector-actions button[aria-disabled="true"] { opacity: .45; }
@@ -209,7 +204,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   align-items: center;
   gap: var(--spacing-xs);
   padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
-  box-shadow: var(--elevation-floating);
   max-inline-size: calc(30% - var(--workspace-gutter));
 }
 .workspace-title {
@@ -486,12 +480,11 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   .inspector-feedback { animation: none; }
 }
 .inspector-fields { padding: var(--spacing-3); }
-:root { --review-accent-blue: #009bff; }
 .canvas-pin-layer { position:fixed; inset:0; z-index:999; pointer-events:none; }
-.canvas-screen-pin { box-sizing:border-box; position:fixed; transform:translateY(-100%); width:28px; height:28px; padding:0; border:2px solid white; border-radius:14px 14px 14px 3px; background:var(--review-accent-blue); color:white; box-shadow:0 2px 8px #0005; pointer-events:auto; cursor:pointer; font:600 14px/24px system-ui,sans-serif; text-align:center; overflow:hidden; transition:width 160ms ease,height 160ms ease,left 160ms ease,top 160ms ease,border-radius 160ms ease,background-color 160ms ease,color 160ms ease,transform 160ms ease; }
+.canvas-screen-pin { box-sizing:border-box; position:fixed; transform:translateY(-100%); width:28px; height:28px; padding:0; border:2px solid var(--colors-cursor-outline); border-radius:14px 14px 14px 3px; background:var(--colors-review); color:var(--colors-on-primary); box-shadow:0 2px 8px var(--colors-pin-shadow); pointer-events:auto; cursor:pointer; font:600 14px/24px system-ui,sans-serif; text-align:center; overflow:hidden; transition:width 160ms ease,height 160ms ease,left 160ms ease,top 160ms ease,border-radius 160ms ease,background-color 160ms ease,color 160ms ease,transform 160ms ease; }
 .canvas-screen-pin[aria-pressed="true"] { z-index:1; }
-.canvas-screen-pin:focus-visible { outline:3px solid color-mix(in srgb,var(--review-accent-blue) 45%,white); outline-offset:2px; }
-.canvas-screen-pin[data-expanded="true"] { max-width:min(280px, calc(100vw - 16px)); border-color:#d5dbe4; border-radius:12px 12px 12px 3px; background:white; color:#1c2026; z-index:2; text-align:left; }
+.canvas-screen-pin:focus-visible { outline:3px solid color-mix(in srgb,var(--colors-review) 45%,var(--colors-surface)); outline-offset:2px; }
+.canvas-screen-pin[data-expanded="true"] { max-width:min(280px, calc(100vw - 16px)); border-color:var(--colors-pin-summary-border); border-radius:12px 12px 12px 3px; background:var(--colors-surface); color:var(--colors-pin-summary-text); z-index:2; text-align:left; }
 .canvas-screen-pin[data-nudge="true"] { transform:translateY(-100%) translate(2px,-2px) scale(1.08); }
 .canvas-screen-pin-number { display:block; font-size:16px; transition:opacity 100ms ease; }
 .canvas-screen-pin[data-expanded="true"] .canvas-screen-pin-number { opacity:0; }
@@ -514,7 +507,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .review-sidebar-list .astryx-item[data-review-highlighted="true"],
 .review-sidebar-list .astryx-item[data-selected] {
-  background-color: color-mix(in srgb, var(--review-accent-blue) 9%, transparent);
+  background-color: color-mix(in srgb, var(--colors-review) 9%, transparent);
 }
 .inspector-row-actions, .inspector-row-action {
   transition: opacity var(--inspector-response) var(--ease-standard);
@@ -528,26 +521,25 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .annotation-content { min-width:0; flex:1; }
 .annotation-images { display:flex; gap:var(--spacing-2); min-width:0; max-width:100%; overflow-x:auto; padding:var(--spacing-1); scrollbar-width:none; }
 .annotation-images::-webkit-scrollbar { display:none; }
-.annotation-attachment, .annotation-image-draft { display:inline-flex; flex:none; align-items:center; gap:var(--spacing-1); border-radius:var(--radius-md); background:var(--color-background-secondary, #f2f3f5); }
+.annotation-attachment, .annotation-image-draft { display:inline-flex; flex:none; align-items:center; gap:var(--spacing-1); border-radius:var(--radius-md); background:var(--colors-surface-sunken); }
 .annotation-attachment { max-width:150px; padding:var(--spacing-2); border:0; cursor:pointer; color:inherit; }
 .annotation-attachment svg { width:16px; height:16px; flex:none; }
 .annotation-attachment span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .annotation-image-draft > button:last-child { flex:none; margin-right:var(--spacing-1); border:0; background:transparent; cursor:pointer; }
-.annotation-attachment:focus-visible, .annotation-image-draft > button:focus-visible { outline:2px solid var(--review-accent-blue); outline-offset:2px; }
+.annotation-attachment:focus-visible, .annotation-image-draft > button:focus-visible { outline:2px solid var(--colors-review); outline-offset:2px; }
 .annotation-attachment-preview { display:block; max-width:100%; max-height:65dvh; object-fit:contain; margin:auto; }
 .canvas-annotation-overlay {
-  --canvas-highlight: var(--colors-inspect);
   position: fixed; z-index: 1000; inline-size: min(20rem, calc(100vw - 16px));
   max-block-size: calc(100dvh - 16px); overflow: visible;
   animation: canvas-annotation-enter var(--motion-base-duration) var(--motion-base-timing-function) both;
 }
-.canvas-annotation-card { max-block-size: inherit; overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--elevation-popup); }
+.canvas-annotation-card { max-block-size: inherit; overflow-y: auto; overscroll-behavior: contain; }
 @keyframes canvas-annotation-enter { from { opacity: 0; scale: .97; } to { opacity: 1; scale: 1; } }
 @media (prefers-reduced-motion: reduce) { .canvas-annotation-overlay { animation-duration: 1ms; } }
 .canvas-comment-composer { position: relative; border-radius: var(--radius-element); }
 .canvas-comment-control { position:relative; }
-html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { outline: 2px solid var(--canvas-highlight, #9533ec); outline-offset: 2px; }
-.canvas-comment-composer button[type="submit"]:not(:disabled):not([aria-disabled="true"]) { background: var(--canvas-highlight, #9533ec); color: white; }
+html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { outline: 2px solid var(--canvas-highlight); outline-offset: 2px; }
+.canvas-comment-composer button[type="submit"]:not(:disabled):not([aria-disabled="true"]) { background: var(--canvas-highlight); color: var(--colors-on-primary); }
 .canvas-comment-composer button[type="submit"]:is(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--color-text-secondary) 14%, var(--color-background-card));
   color: var(--color-text-disabled);
@@ -561,7 +553,7 @@ html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { out
 .canvas-comment-composer .canvas-comment-actions { position:absolute; inset:auto var(--spacing-1) var(--spacing-1) auto; }
 .canvas-reply-composer { border: 1px solid var(--color-border); background: var(--color-background-muted); }
 .canvas-reply-composer:not(.annotation-edit-form) .canvas-comment-input textarea { padding-inline-end:72px; }
-.canvas-reply-composer:focus-within { border-color: var(--canvas-highlight, #9533ec); }
+.canvas-reply-composer:focus-within { border-color: var(--canvas-highlight); }
 .canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
 .canvas-screen-pin[data-cluster="true"] { border-radius: 50%; }
@@ -588,8 +580,8 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .canvas-guide { position: absolute; pointer-events: auto; touch-action: none; }
 .canvas-guide[data-guide-axis="x"] { left: calc(var(--guide-position) - 4px); top: 0; bottom: 0; width: 9px; cursor: col-resize; }
 .canvas-guide[data-guide-axis="y"] { top: calc(var(--guide-position) - 4px); left: 0; right: 0; height: 9px; cursor: row-resize; }
-.canvas-guide i { display: block; position: absolute; background: #f24822; pointer-events: none; }
-.canvas-guide[data-selected="true"] i { background: #0d99ff; }
+.canvas-guide i { display: block; position: absolute; background: var(--colors-danger); pointer-events: none; }
+.canvas-guide[data-selected="true"] i { background: var(--colors-review-guide); }
 .canvas-guide[data-guide-axis="x"] i { left: 4px; top: 0; bottom: 0; width: 1px; transform: scaleX(var(--guide-scale)); transform-origin: left top; }
 .canvas-guide[data-guide-axis="y"] i { top: 4px; left: 0; right: 0; height: 1px; transform: scaleY(var(--guide-scale)); transform-origin: left top; }
 .canvas-plane[data-guide-drag]::after { content: ""; position: absolute; inset: 0; z-index: 1; }
@@ -719,12 +711,12 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .canvas-inspector-color-plane {
   position: relative; height: 160px; border-radius: var(--radius-inner); touch-action: none; cursor: crosshair;
   background-color: hsl(var(--inspector-hue) 100% 50%);
-  background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  background-image: linear-gradient(to top, var(--colors-black), transparent), linear-gradient(to right, var(--colors-white), transparent);
 }
 .canvas-inspector-color-plane::after {
   position: absolute; inset-inline-start: var(--inspector-chroma); inset-block-start: var(--inspector-lightness);
-  inline-size: var(--spacing-3); block-size: var(--spacing-3); border: 2px solid white;
-  border-radius: var(--radius-full); box-shadow: 0 0 0 1px #0005; pointer-events: none;
+  inline-size: var(--spacing-3); block-size: var(--spacing-3); border: 2px solid var(--colors-white);
+  border-radius: var(--radius-full); box-shadow: 0 0 0 1px var(--colors-pin-shadow); pointer-events: none;
   translate: -50% -50%; background: var(--inspector-color); content: '';
 }
 
@@ -753,3 +745,41 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
   opacity: 1; outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
 }
 .scene-edge-trigger:focus-visible { outline: none; }
+
+/* 画板 iframe 使用自身颜色，不继承工作台的颜色方案。 */
+.board-surface { color-scheme: light dark; }
+
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule, [data-agent-status-pill]),
+.ui-panel,
+.workspace-glass {
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-elevation-floating);
+}
+
+.workspace-glass.workspace-inspector:has(> .ui-inspector),
+[data-design-empty-inspector] > .workspace-inspector,
+.workspace-glass.workspace-drawer > .ui-panel {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* Astryx 将浮层定位壳与面分开，模糊只加在实际的面上。 */
+:is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"], .canvas-annotation-card):not([hidden]),
+[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu))) {
+  background-color: var(--glass-surface);
+  color: var(--colors-text);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--glass-elevation-popup);
+}
+dialog.workspace-drawer:has(.ui-inspector-empty) { background-color: var(--glass-surface); box-shadow: var(--glass-elevation-popup); }
+[role="tooltip"] > .canvas-shortcut-tip { background: transparent; color: inherit; }
+.canvas-annotation-overlay :is(.astryx-text-area, textarea, input) {
+  background-color: var(--colors-surface-sunken);
+  color: var(--colors-text);
+}
+.canvas-annotation-overlay :is(textarea, input)::placeholder { color: var(--colors-text-tertiary); }

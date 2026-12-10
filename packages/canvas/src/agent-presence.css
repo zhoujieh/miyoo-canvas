@@ -18,10 +18,10 @@
   position: absolute;
   top: -2px;
   left: -2px;
-  stroke: white;
+  stroke: var(--colors-cursor-outline);
   stroke-width: 1.4;
   fill: var(--agent-color);
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 24%));
+  filter: drop-shadow(0 1px 2px var(--colors-cursor-shadow));
 }
 .agent-cursor-title {
   position: absolute;
@@ -89,14 +89,17 @@
   align-items: center;
   gap: var(--spacing-3);
   pointer-events: none;
-  color: var(--color-text-secondary);
+  color: var(--colors-device-muted);
 }
 .agent-skeleton-preview, .agent-skeleton-lines {
   display: block;
   width: 56%;
   border-radius: var(--radius-element);
-  background: color-mix(in srgb, var(--agent-color, var(--canvas-highlight)) 12%, var(--color-background-surface));
+  background: color-mix(in srgb, var(--agent-color, var(--colors-device-muted)) 12%, var(--colors-device-light));
   animation: agent-breathe 2s ease-in-out infinite;
+}
+.device-screen[data-board-theme="dark"] :is(.agent-skeleton-preview, .agent-skeleton-lines) {
+  background: color-mix(in srgb, var(--agent-color, var(--colors-device-muted)) 12%, var(--colors-device-dark));
 }
 .agent-skeleton-preview { height: 19%; }
 .agent-skeleton-lines { width: 38%; height: 2%; }

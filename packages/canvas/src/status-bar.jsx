@@ -1,10 +1,11 @@
 import React from 'react';
 import { CircleHelp } from 'lucide-react';
-import { Icon, IconButton } from './ui/controls';
+import { HStack, Icon, IconButton } from './ui/controls';
 import { HistoryActions } from './board-properties';
 import { ZoomMenu } from './canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';
 import { Pill } from './ui';
+import { ThemeToggle } from './theme-toggle';
 
 export function ConnectionStatus({ connected }) {
   const connection = connected ? '服务已连接' : '服务连接中断';
@@ -14,7 +15,10 @@ export function ConnectionStatus({ connected }) {
 export function StatusBar({ connected, registry, controlsRef, agents }) {
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
-      <ConnectionStatus connected={connected} />
+      <HStack align="center" gap={0.5}>
+        <ConnectionStatus connected={connected} />
+        <ThemeToggle />
+      </HStack>
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
     <WorkspaceSlot name="status-right" registry={registry}>
