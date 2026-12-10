@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph, MorphGlyph } from './ui/icons';
 import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, IconButton, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
 import { EmptyState, PanelShell, PanelAlertDialog, PanelHeader, Pill, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
+import { isLowContrastSwatch } from './color-contrast.mjs';
+import { themeStore } from './theme.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
   return <IconButton label={label} title={label} size="sm" variant="ghost" isDisabled={disabled}
@@ -13,7 +15,7 @@ function DraftAction({ label, glyph, action, disabled }) {
 function DraftHeading({ target }) {
   return <header className="ui-draft-heading" data-draft-heading={target.selector}>
     <Text type="title" data-draft-name="">{target.text?.trim() || '所选元素'}</Text>
-    <Code color="tertiary" data-draft-identifier="">{target.tag} · {target.selector}</Code>
+    <Code color="secondary" data-draft-identifier="">{target.tag} · {target.selector}</Code>
     <span className="ui-draft-count" data-draft-count="">{target.changes.length}</span>
   </header>;
 }
@@ -118,8 +120,11 @@ function TokenValue({ token }) {
 }
 
 function StyleValue({ property, value }) {
+  const mode = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot).mode;
   const color = /color/i.test(property) && CSS.supports('color', value);
-  return <>{color && <span className="ui-diff-swatch" style={{ '--diff-swatch-color': value }} aria-hidden="true" />}{value || '—'}</>;
+  const lowContrast = color && isLowContrastSwatch(value, mode);
+  return <>{color && <span className="ui-diff-swatch" data-low-contrast={lowContrast ? 'true' : undefined}
+    style={{ '--diff-swatch-color': value }} aria-hidden="true" />}{value || '—'}</>;
 }
 
 function Difference({ change }) {

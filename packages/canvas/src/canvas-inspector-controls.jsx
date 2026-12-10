@@ -1,7 +1,9 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph } from './ui/icons';
 import { HStack, IconButton, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { isStyleValue } from './style-handoff-model.mjs';
+import { isLowContrastSwatch } from './color-contrast.mjs';
+import { themeStore } from './theme.mjs';
 import { SectionHeader } from './ui';
 
 import { Collapse } from './ui/motion';
@@ -172,9 +174,11 @@ function ColorPicker({ initial, onChange }) {
 
 export function Swatch({ item, previewValue, onChange, onRestore }) {
   const [open, setOpen] = useState(false);
+  const mode = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot).mode;
   const value = previewValue ?? (CSS.supports('color', item.value) && !item.value.startsWith('var(')
     ? item.value : item.original);
   const swatch = CSS.supports('color', value) && !value.startsWith('var(') ? value : undefined;
+  const lowContrast = swatch && isLowContrastSwatch(swatch, mode);
   return <Popover label={item.label} placement="start" alignment="start" width={248}
     isOpen={open} onOpenChange={setOpen}
     content={open && <VStack gap={3} onKeyDown={event => {
@@ -189,6 +193,7 @@ export function Swatch({ item, previewValue, onChange, onRestore }) {
       <ColorPicker initial={toHex(value) || '#ffffff'} onChange={onChange} />
     </VStack>}>
     <IconButton size="sm" variant="ghost" isDisabled={item.disabled} label={'选取' + item.label} className="canvas-inspector-swatch"
-      data-painted={swatch ? '' : undefined} style={swatch ? { '--canvas-swatch-color': swatch } : undefined} />
+      data-painted={swatch ? '' : undefined} data-low-contrast={lowContrast ? 'true' : undefined}
+      style={swatch ? { '--canvas-swatch-color': swatch } : undefined} />
   </Popover>;
 }
