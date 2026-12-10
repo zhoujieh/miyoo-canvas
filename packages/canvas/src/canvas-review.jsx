@@ -509,7 +509,7 @@ export function ReviewInspector({ review, selected, boards }) {
     {notes.length ? <div className="review-sidebar-list" aria-label="标注">
       {notes.map(item => <ReviewRow key={item.id} item={item} review={review} showStatus={filter === 'all'}
         number={order.get(item.id)} />)}
-    </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? '按 C 后点击画板添加。' : '切换筛选查看其他标注。'} />}
+    </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? '按 C 后点击画板添加。' : undefined} />}
     {!!orphaned.length && <VStack gap={1}>
       <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
       {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">

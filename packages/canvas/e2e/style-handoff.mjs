@@ -526,7 +526,7 @@ try {
     await visibleText(summary, '3 属性');
     await waitFor(async () => !(await highlight('checkout', 'selected')), '回到预览后清除元素高亮');
     const note = '提高可读性 | 保留配送链接';
-    await b.fill('input[placeholder="补充修改意图，将写入修改单…"]', note);
+    await b.fill(await labeledInput('修改意图'), note);
     await clickNamed('定位元素');
     await waitFor(() => highlight('checkout', 'selected'), '修改单定位高亮');
     await visibleText(summary, 'var(--brand-primary)');

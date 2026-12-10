@@ -8,7 +8,7 @@ import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11'];
 const dimensions = [[1440, 900], [1024, 720]];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
@@ -71,6 +71,106 @@ async function chooseElement(b, number) {
   await b.clickAt(...point);
   await waitFor(() => b.evaluate(selector => window.miyooDesignPick === selector, selector), selector + ' 点选');
   await b.wait('[data-testid="selected-element"]');
+  return rect;
+}
+
+async function canvasBackground(b) {
+  return b.evaluate(() => {
+    for (let y = innerHeight - 100; y > 90; y -= 40) {
+      for (let x = 300; x < innerWidth - 100; x += 40) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit?.closest('.canvas-plane') && !hit.closest('[data-board], [data-guide-id], button, [data-canvas-controls]')) return [x, y];
+      }
+    }
+  });
+}
+
+async function verifyFollow(b, origin, inspect, context, evidence) {
+  const follow = '#canvas-inspector[data-floating-side]:not([inert])';
+  const fixed = '#canvas-inspector.desktop-panel--right:not([inert])';
+  const ready = async () => {
+    await b.wait(frame + '[data-miyoo-bridge="ready"]');
+    await b.focus(plane);
+    await b.key('v');
+    await b.wait(plane + '[data-mode="edit"]');
+  };
+  await ready();
+  const rect = await chooseElement(b, 3);
+  const geometry = () => b.evaluate((frame, rect, follow) => {
+    const panel = document.querySelector(follow)?.getBoundingClientRect();
+    const node = document.querySelector(frame);
+    if (!panel || !node) return null;
+    const bounds = node.getBoundingClientRect();
+    const scale = bounds.width / node.clientWidth;
+    const target = { left: bounds.left + rect.left * scale, top: bounds.top + rect.top * scale,
+      right: bounds.left + rect.right * scale, bottom: bounds.top + rect.bottom * scale };
+    const chrome = [...document.querySelectorAll('.canvas-controls,.workspace-topbar,.workspace-tabs,.workspace-statusbar')];
+    const overlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    return { scale, panel: panel.toJSON(), target, adjacent: Math.abs(panel.left - target.right - 16) <= 1 &&
+      Math.abs(panel.top - target.top) <= 1 && chrome.every(node => !overlap(panel, node.getBoundingClientRect())) };
+  }, frame, rect, follow);
+  const adjacent = async () => {
+    const value = await geometry();
+    return value?.adjacent && value;
+  };
+  const initial = await waitFor(adjacent, '#detail-3 右侧 16px');
+  await inspect(b, { ...context, variant: 'follow' });
+
+  const [x, y] = await canvasBackground(b);
+  await b.focus(plane);
+  await b.mouse('mouseMoved', x, y, 'none');
+  await b.keyEvent(' ');
+  await b.wait(plane + '[data-space-pan]');
+  await b.mouse('mousePressed', x, y, 'left', 1);
+  await b.mouse('mouseMoved', x + 56, y - 24, 'left', 1);
+  await b.mouse('mouseReleased', x + 56, y - 24);
+  await b.keyEvent(' ', 0, 'keyUp');
+  const panned = await waitFor(async () => {
+    const value = await adjacent();
+    return value && Math.abs(value.panel.left - initial.panel.left - 56) <= 1 &&
+      Math.abs(value.panel.top - initial.panel.top + 24) <= 1 && value;
+  }, '拖动后面板跟随移动 56 × 24px');
+  await evidence?.(b, { ...context, variant: 'panned' });
+  await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: -24, modifiers: 2 });
+  await waitFor(async () => {
+    const value = await adjacent();
+    return value && value.scale > panned.scale && Math.abs(value.panel.left - panned.panel.left) > 1;
+  }, '滚轮缩放后仍贴在元素右侧').catch(async error => {
+    throw new Error(error.message + ' ' + JSON.stringify(await geometry()), { cause: error });
+  });
+  await evidence?.(b, { ...context, variant: 'zoomed' });
+
+  await b.click(action('固定到右侧'));
+  await b.wait(fixed + ' [aria-label="调整检查器宽度"]');
+  const position = await b.evaluate(selector => document.querySelector(selector).getBoundingClientRect().right, fixed);
+  assert.equal(await b.evaluate(selector => document.querySelector('.canvas-controls').getBoundingClientRect().left -
+    document.querySelector(selector).getBoundingClientRect().right, fixed), 8);
+  await inspect(b, { ...context, variant: 'fixed' });
+
+  await b.call('Page.reload');
+  await b.wait(plane + '[data-mode="preview"]');
+  await ready();
+  await b.wait(fixed + ' ' + action('取消固定'));
+  await chooseElement(b, 3);
+  assert.equal(await b.evaluate(selector => document.querySelector(selector).getBoundingClientRect().right, fixed), position);
+  await evidence?.(b, { ...context, variant: 'restored' });
+  await b.click(action('取消固定'));
+  await waitFor(adjacent, '取消固定后恢复跟随');
+
+  const [panX, panY] = await canvasBackground(b);
+  const panBy = deltaX => b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: panX, y: panY, deltaX, deltaY: 0 });
+  await panBy(1500);
+  await b.wait('#canvas-inspector[data-floating-side="left"]:not([inert])');
+  await evidence?.(b, { ...context, variant: 'offscreen' });
+  await panBy(-1500);
+  await waitFor(adjacent, '移回视口后面板重新贴在已选元素右侧');
+
+  await b.call('Emulation.setDeviceMetricsOverride', { width: 460, height: context.height, deviceScaleFactor: 1, mobile: false });
+  await b.wait('dialog.workspace-review-drawer[open]');
+  assert.equal(await b.query(action('固定到右侧') + ', ' + action('取消固定')), false, '抽屉内没有图钉');
+  await b.call('Emulation.setDeviceMetricsOverride', {
+    width: context.width, height: context.height, deviceScaleFactor: 1, mobile: false,
+  });
 }
 
 async function editDrafts(b, exportOpen) {
@@ -186,12 +286,13 @@ function cameraFor(state, width) {
     S4c: [295, 85, 0.8, 'flow-1'], S5a: [295, 85, 0.8, 'flow-1'], S5b: [295, 85, 0.8, 'flow-1'],
     S6: [290, 80, 0.8, 'flow-1'], S6b: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'],
     S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
+    S10: [295, 85, 0.8, 'flow-1'], S11: [295, 85, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom } } };
 }
 
-export async function runDesignStates(output, inspect, selected = states) {
+export async function runDesignStates(output, inspect, selected = states, evidence) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
   const empty = path.join(temporary, 'empty');
@@ -238,6 +339,7 @@ export async function runDesignStates(output, inspect, selected = states) {
       for (const [width, height] of dimensions) {
         await b.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         for (const state of selected) {
+          if (state === 'S11' && width !== 1440) continue;
           try {
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
@@ -245,6 +347,7 @@ export async function runDesignStates(output, inspect, selected = states) {
               source: `if (window === window.top) {
                 localStorage.removeItem('miyoo-inspector-groups');
                 localStorage.removeItem('miyoo-board-property-groups');
+                localStorage.removeItem('miyoo-inspector-pinned');
                 localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(JSON.stringify(cameraFor(state, width)))});
               }`,
             });
@@ -254,7 +357,24 @@ export async function runDesignStates(output, inspect, selected = states) {
             const zoomText = Math.round(Object.values(cameraFor(state, width).views)[0].zoom * 100) + '%';
             await waitFor(async () => (await b.text('.workspace-zoom'))?.trim() === zoomText, zoomText);
             if (state !== 'S7') await b.wait(first);
-            if (state === 'S1') {
+            if (state === 'S10') {
+              await b.focus(plane);
+              await b.key('v');
+              await b.wait('#canvas-inspector[data-floating-side]:not([inert])');
+              const point = await canvasBackground(b);
+              await b.clickAt(...point);
+              assert.equal(await b.query('#canvas-inspector'), false, '跟随模式无选中时卸载面板');
+              await b.click(action('属性 / 修改单'));
+              await b.click(action('属性 / 修改单'));
+              await b.click(first + ' .board-title');
+              await b.click(action('固定到右侧'));
+              await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
+              await b.clickAt(...point);
+              assert.equal(await b.query('#canvas-inspector'), false, '固定模式无选中时卸载面板');
+            } else if (state === 'S11') {
+              await verifyFollow(b, origin, inspect, { state, width, height, output }, evidence);
+              continue;
+            } else if (state === 'S1') {
               if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
               await b.mouse('mouseMoved', width / 2, height - 65, 'none');
             } else if (state === 'S4a' || state === 'S4b') {
@@ -279,7 +399,11 @@ export async function runDesignStates(output, inspect, selected = states) {
                 .map(node => node.closest('section').getAttribute('aria-label')), toggles);
               assert.equal(closed.length, 4);
               if (state === 'S4a') {
-                for (const title of closed) await b.click(group(title));
+                for (const title of closed) {
+                  await b.focus(group(title));
+                  await b.key('Enter');
+                  await b.wait(group(title) + '[aria-expanded="true"]');
+                }
                 assert.equal(await b.query(toggles + '[aria-expanded="false"]'), false);
                 await b.evaluate(() => { document.querySelector('.inspector-content').scrollTop = 0; });
                 assert.equal(await b.evaluate(() => {

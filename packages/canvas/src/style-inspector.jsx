@@ -117,7 +117,7 @@ function StyleSections({ css, onlyChanges, element, changes, disabled, onChange,
   const bind = (property, token) => onChange(property, tokenReference(token));
 
   return <VStack gap={0} data-testid="selected-element">
-    {onlyChanges && !changes.length && <EmptyState title="暂无已改动字段" hint="关闭仅看已改动，可查看全部属性。" />}
+    {onlyChanges && !changes.length && <EmptyState title="暂无已改动字段" />}
     {styleGroups.map(([title, props]) => {
       const groups = tokenGroups(element.tokens ?? [], props);
       const changed = changedFields(changes, props);
@@ -183,20 +183,20 @@ export function StyleInspector({ styles, notice }) {
   </ShortcutTooltip>;
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
-    className="canvas-style-inspector" notice={notice} actions={<>
-    <ShortcutTooltip label="撤销样式修改" shortcut="⌘ / Ctrl + Z">
-      <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
-        aria-disabled={pending || !styles.canUndo || undefined} icon={<Icon icon={Undo2} />}
-        onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />
-    </ShortcutTooltip>
+    className="canvas-style-inspector" notice={notice} actions={
     <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
       icon={<Icon icon={CodeIcon} />} onClick={() => setCss(value => !value)} />
-  </>}>
+  }>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
       <div className="ui-change-filter">
         <Segmented label="字段筛选" value={onlyChanges ? 'changed' : 'all'} onChange={value => setOnlyChanges(value === 'changed')}
           options={[{ value: 'all', label: '全部字段' }, { value: 'changed', label: '仅看已改动' }]} />
+        <ShortcutTooltip label="撤销样式修改" shortcut="⌘ / Ctrl + Z">
+          <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
+            aria-disabled={pending || !styles.canUndo || undefined} icon={<Icon icon={Undo2} />}
+            onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />
+        </ShortcutTooltip>
         {redo}
       </div>
       <StyleSections key={frame.documentKey + ":" + element.selector} css={css} element={element} onlyChanges={onlyChanges}

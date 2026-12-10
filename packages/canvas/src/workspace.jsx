@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
-import { X } from 'lucide-react';
+import { Pin, PinOff, X } from 'lucide-react';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
@@ -10,6 +10,7 @@ import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review'
 import { BoardProperties, HistoryActions, usePropertyHistory } from './board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review-tools';
 import { createCameraSession } from './camera-session.mjs';
+import { inspectorPinKey, useFloatingPanel } from './floating-panel';
 import { InspectorPanel } from './inspector-panel';
 import { createSceneModel, overviewId } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
@@ -109,6 +110,10 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorPinned, setInspectorPinned] = useState(() => {
+    try { return storage()?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
+  });
+  const inspectorRef = useRef(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [boardFocus, setBoardFocus] = useState(null);
   const [statusControls, setStatusControls] = useState(null);
@@ -127,6 +132,16 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const history = usePropertyHistory(data, patchDocument);
   const board = model.boards.get(selected);
   const styles = useStyleDrafts({ bridges, board, locateBoard, mode, active: canvasActive, onPick: () => setInspectorOpen(true) });
+  const hasInspector = mode !== 'edit' || Boolean(board);
+  const floating = mode === 'edit' && !inspectorPinned && !drawerLayout;
+  useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, board, styles.anchorRect);
+
+  function toggleInspectorPin() {
+    const pinned = !inspectorPinned;
+    setInspectorPinned(pinned);
+    try { storage()?.setItem(inspectorPinKey, String(pinned)); } catch { /* 本机存储不可写时沿用会话状态。 */ }
+  }
+
   function changeMode(next) {
     if (next !== mode) {
       review.leave();
@@ -163,6 +178,17 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     document.querySelector('.canvas-controls button[aria-controls="canvas-inspector"]')?.focus({ preventScroll: true });
   }
 
+  function escapeInspector() {
+    if (mode === 'preview') {
+      if (!inspectorOpen) return false;
+      closeInspector();
+    } else {
+      if (mode === 'edit') selectBoard(null);
+      changeMode('preview');
+    }
+    return true;
+  }
+
   const frame = styles.frame;
   const frameKey = frame?.documentKey;
   const frameShortcut = useRef(null);
@@ -171,8 +197,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     if (key === 'toggle-panels') return togglePanels();
     if (key === 'undo-style' && mode === 'edit') return (styles.element ? styles : history).restore(redo);
     if (key === 'escape' && (styles.dismissSelection() || review.dismissExpanded())) return true;
-    if (key === 'escape' && mode === 'preview' && inspectorOpen) return closeInspector();
-    if ((key === 'escape' || key === 'z') && mode !== 'preview') return changeMode('preview');
+    if (key === 'escape') return escapeInspector();
+    if (key === 'z' && mode !== 'preview') return changeMode('preview');
     if (key === 'v') return changeMode('edit');
     if (key === 'c') return changeMode('comment');
     return false;
@@ -187,12 +213,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const openHelp = () => setHelpOpen(true);
   useReviewShortcuts({
     active: canvasActive, mode, changeMode, togglePanels, openHelp,
-    dismissInspector: () => {
-      if (!inspectorOpen) return false;
-      if (mode === 'preview') closeInspector();
-      else changeMode('preview');
-      return true;
-    },
+    dismissInspector: escapeInspector,
     dismissExpanded: () => styles.dismissSelection() || review.dismissExpanded(),
     restore: styles.element ? styles.restore : history.restore,
   });
@@ -244,6 +265,11 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
   const compactInspector = mode === 'preview' && styles.handoff.summary.elements === 0;
   const inspectorClose = <ToolButton label="关闭检查器" icon={X} className="workspace-inspector-close" onClick={closeInspector} />;
+  const inspectorActions = <>
+    {mode === 'edit' && <ToolButton label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? PinOff : Pin}
+      selected={inspectorPinned} onClick={toggleInspectorPin} />}
+    {inspectorClose}
+  </>;
   const inspector = mode === "preview"
     ? <ChangeSheetPanel styles={styles} notice={fileError || history.notice || styles.notice}
       canPick={Boolean(board)}
@@ -260,12 +286,10 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       : styles.element
         ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
           styles={styles} notice={fileError || styles.notice} />
-        : <InspectorPanel title={board?.title ?? '画板属性'} actions={board && <HistoryActions history={history} />}
-          notice={fileError || styles.notice || history.notice ||
-            (!board ? (scene.boards.length ? "选择画板以查看信息" : "当前场景没有画板") : undefined)}>
+        : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
           <DraftRefresh styles={styles} />
-          {styles.frame?.ready && <Text className="inspector-fields ui-board-hint" color="tertiary" type="caption">点击页面内元素编辑样式</Text>}
-          {board && <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />}
+          <HistoryActions history={history} />
+          <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />
         </InspectorPanel>;
   const scenePanelContent = <>
     <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
@@ -291,16 +315,17 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
             inspecting={styles.inspecting} boardFocus={boardFocus}
             onOpenReview={() => { changeMode('comment'); setInspectorOpen(true); }}
-            mobile={drawerLayout} inspectorOpen={inspectorOpen} onToggleInspector={() => setInspectorOpen(open => !open)}
+            mobile={drawerLayout} inspectorOpen={hasInspector && inspectorOpen} onToggleInspector={() => setInspectorOpen(open => !open)}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
-        {!drawerLayout && <div id="canvas-inspector" className="desktop-panel desktop-panel--right" data-design-empty-inspector={compactInspector || undefined}
-          data-viewport-edge="right" inert={!inspectorOpen}>
-          <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>
-          <LayoutPanel padding={0} isScrollable={false} resizable={editorPanel} role="complementary" label="检查器"
+        {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
+          className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')} data-design-empty-inspector={compactInspector || undefined}
+          data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen}>
+          {!floating && <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>}
+          <LayoutPanel padding={0} isScrollable={false} resizable={floating ? undefined : editorPanel} role="complementary" label="检查器"
             className="workspace-glass desktop-panel-surface workspace-inspector">
-            <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
+            <PanelClose.Provider value={inspectorActions}>{inspector}</PanelClose.Provider>
           </LayoutPanel>
         </div>}
       </section>
@@ -312,7 +337,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
         className="workspace-glass workspace-drawer">
         <Panel className="workspace-scene-drawer-content">{scenePanelContent}</Panel>
       </Drawer>}
-      {drawerLayout && <Drawer isOpen={canvasActive && inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
+      {drawerLayout && hasInspector && <Drawer isOpen={canvasActive && inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
         className="workspace-glass workspace-drawer workspace-review-drawer">{inspector}</Drawer>}
     </main>
     <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls}
