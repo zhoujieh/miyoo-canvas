@@ -27,10 +27,10 @@
   --colors-device-cutout: #08090A;
   --colors-device-muted: #52525B;
 
-  --glass-surface: rgb(255 255 255 / 94%);
+  --glass-surface: rgb(255 255 255 / 80%);
   --glass-inner: rgb(255 255 255 / 60%);
   --glass-outer: rgb(24 24 27 / 8%);
-  --glass-filter: blur(20px) saturate(1.4);
+  --glass-filter: blur(24px) saturate(1.5);
   --glass-shadow-floating: rgb(0 0 0 / 6%);
   --glass-shadow-popup: rgb(0 0 0 / 12%);
   --glass-elevation-floating: inset 0 0 0 1px var(--glass-inner), 0 0 0 1px var(--glass-outer), 0 1px 2px var(--glass-shadow-floating);
@@ -109,13 +109,13 @@
   --colors-cursor-outline: #F4F4F5;
   --colors-pin-summary-border: var(--colors-border-strong);
   --colors-pin-summary-text: var(--colors-text);
-  --glass-surface: rgb(24 24 27 / 94%);
+  --glass-surface: rgb(26 26 29 / 84%);
   --glass-inner: rgb(255 255 255 / 10%);
   --glass-outer: transparent;
   --glass-shadow-popup: rgb(0 0 0 / 40%);
 }
 
-@supports not ((backdrop-filter: blur(20px)) or (-webkit-backdrop-filter: blur(20px))) {
+@supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px))) {
   :root, :root[data-theme="dark"] {
     --glass-surface: var(--colors-surface);
     --glass-filter: none;

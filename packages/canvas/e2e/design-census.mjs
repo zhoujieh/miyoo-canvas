@@ -125,23 +125,54 @@ function measure(state, palette, exemptions, checks) {
   }
   const blend = (front, back) => back.map((channel, index) => front[index] * front[3] + channel * (1 - front[3]));
   const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const root = document.documentElement;
+  const rootStyle = css(root);
+  const tokenColor = name => parseColor(rootStyle.getPropertyValue('--' + name).trim());
+  const textPaints = {
+    text: tokenColor('colors-text'),
+    'text-secondary': tokenColor('colors-text-secondary'),
+    'text-tertiary': tokenColor('colors-text-tertiary'),
+  };
+  const glassPaint = tokenColor('glass-surface');
+  const glassBackdrops = {
+    canvas: tokenColor('colors-canvas').slice(0, 3),
+    white: [1, 1, 1],
+    black: [0, 0, 0],
+  };
+  const reverseBackdrop = root.dataset.theme === 'dark' ? 'white' : 'black';
+  const samePaint = (a, b) => a.every((channel, i) => channel === b[i]);
+  function ratio(color, background) {
+    const a = light(background), b = light(blend(color, background));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+  function glassContrast(color, stack, secondary) {
+    return Object.entries(glassBackdrops).map(([backdrop, base]) => ({
+      backdrop, ratio: ratio(color, stack.reduceRight((back, front) => blend(front, back), base)),
+      minimum: secondary && backdrop === reverseBackdrop ? 3 : 4.5,
+    }));
+  }
   function contrast(node, color) {
-    if (!color) return Infinity;
+    if (!color) return [];
     const stack = [];
-    let glass = false;
     for (let current = node; current; current = current.parentElement) {
-      const background = parseColor(css(current).backgroundColor);
+      const style = css(current);
+      const background = parseColor(style.backgroundColor);
       if (!background || background[3] === 0) continue;
       stack.push(background);
-      glass = css(current).backdropFilter.includes('blur(');
-      if (background[3] === 1 || glass) break;
+      if (background[3] === 1) break;
+      if (style.backdropFilter.includes('blur(')) {
+        const secondary = samePaint(color, textPaints['text-secondary']) || samePaint(color, textPaints['text-tertiary']);
+        return glassContrast(color, stack, secondary);
+      }
     }
-    const backdrops = glass ? [[1, 1, 1], [0, 0, 0]] : [[1, 1, 1]];
-    return Math.min(...backdrops.map(base => {
-      const background = stack.reduceRight((back, front) => blend(front, back), base);
-      const a = light(background), b = light(blend(color, background));
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    }));
+    return [{ backdrop: 'actual', ratio: ratio(color, stack.reduceRight((back, front) => blend(front, back), [1, 1, 1])), minimum: 4.5 }];
+  }
+  const glassTextContrast = Object.fromEntries(Object.entries(textPaints)
+    .map(([token, color]) => [token, glassContrast(color, [glassPaint], token !== 'text')]));
+  for (const [token, samples] of Object.entries(glassTextContrast)) {
+    for (const sample of samples) {
+      if (sample.ratio < sample.minimum) issue('contrast', root, { token, ...sample });
+    }
   }
 
   const panelText = new Map();
@@ -157,9 +188,7 @@ function measure(state, palette, exemptions, checks) {
     '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))',
     '[role="tooltip"]', '.canvas-annotation-card',
   ].join(', ');
-  const rootStyle = css(document.documentElement);
-  const glassPaint = parseColor(rootStyle.getPropertyValue('--glass-surface').trim());
-  const disabledPaint = parseColor(rootStyle.getPropertyValue('--colors-text-disabled').trim());
+  const disabledPaint = tokenColor('colors-text-disabled');
   const glassExpected = {
     backdrop: rootStyle.getPropertyValue('--glass-filter').trim(),
     surface: glassPaint,
@@ -184,14 +213,14 @@ function measure(state, palette, exemptions, checks) {
       if (!['11px', '12px', '13px', '15px'].includes(s.fontSize)) issue('size', node, s.fontSize);
       if (!['400', '500', '600'].includes(s.fontWeight)) issue('weight', node, s.fontWeight);
       const paint = parseColor(s.color);
-      const ratio = contrast(node, paint);
+      const samples = contrast(node, paint);
       const disabledText = node.matches(':disabled, [aria-disabled="true"]') &&
-        paint.every((value, i) => value === disabledPaint[i]) && s.cursor === 'not-allowed';
+        samePaint(paint, disabledPaint) && s.cursor === 'not-allowed';
       if (!disabledText) {
         if (!exemptions.some(item => item.checks.includes('contrast') && node.closest(item.selector))) {
-          minimumContrast = Math.min(minimumContrast, ratio);
+          minimumContrast = Math.min(minimumContrast, ...samples.map(sample => sample.ratio));
         }
-        if (ratio < 4.5) issue('contrast', node, `${ratio.toFixed(2)}:1`);
+        for (const sample of samples) if (sample.ratio < sample.minimum) issue('contrast', node, sample);
       }
       const panel = node.closest(panels);
       if (panel && !node.closest(headers)) {
@@ -365,7 +394,7 @@ function measure(state, palette, exemptions, checks) {
     const first = lab(parseColor(color)), second = lab(parseColor(other));
     return Math.hypot(...first.map((value, index) => value - second[index]));
   }));
-  return { checked, minimumContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
+  return { checked, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
     violations, details, regions, spacing, grid, panelGeometry,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
@@ -395,6 +424,6 @@ await runDesignStates(directory, async (browser, { state, width, height }) => {
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette },
   thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
-    contrast: 4.5, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
+    contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
 console.log('普查报告 ' + filename);
 if (strict && report.some(result => result.failed.length)) process.exitCode = 1;

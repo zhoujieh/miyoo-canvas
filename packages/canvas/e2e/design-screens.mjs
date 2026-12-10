@@ -18,14 +18,22 @@ async function capture(browser, { state, width, height, theme }) {
   const filename = path.join(directory, `${state}${p6d ? '-' + theme : ''}-${width}x${height}.png`);
   await browser.shot(filename);
   console.log(filename);
-  if (p6d && theme === 'dark' && state === 'S4a') {
-    const clip = await browser.evaluate(() => {
+  if (p6d && state === 'S4a') {
+    const { clip, overlapsBoard } = await browser.evaluate(() => {
       const panel = document.querySelector('.ui-inspector').getBoundingClientRect();
       const x = Math.max(0, Math.floor(panel.left) - 72);
       const y = Math.max(0, Math.floor(panel.top) - 16);
-      return { x, y, width: Math.min(innerWidth - x, Math.ceil(panel.width) + 88), height: 268, scale: 2 };
+      const height = 268;
+      const overlapsBoard = [...document.querySelectorAll('[data-board-surface]')].some(node => {
+        const board = node.getBoundingClientRect();
+        const width = Math.min(panel.right, board.right) - Math.max(panel.left, board.left);
+        const visibleHeight = Math.min(panel.bottom, board.bottom, y + height) - Math.max(panel.top, board.top);
+        return width > 100 && visibleHeight > 60;
+      });
+      return { clip: { x, y, width: Math.min(innerWidth - x, Math.ceil(panel.width) + 88), height, scale: 2 }, overlapsBoard };
     });
-    await browser.shot(path.join(directory, 'S4a-dark-glass-detail.png'), clip);
+    assert.ok(overlapsBoard, '局部截图中的检查器覆盖画板');
+    await browser.shot(path.join(directory, `S4a-${theme}-glass-detail.png`), clip);
   }
 }
 
@@ -83,7 +91,7 @@ async function verifyTheme(browser) {
   assert.deepEqual(reduced, ['rgb(26, 26, 29)', 'none']);
   const opaquePan = await samplePan(browser);
   await emulate(browser, 'dark');
-  await waitFor(async () => (await glass())[1] === 'blur(20px) saturate(1.4)', '恢复玻璃');
+  await waitFor(async () => (await glass())[1] === 'blur(24px) saturate(1.5)', '恢复玻璃');
   const glassPan = await samplePan(browser);
 
   const button = name => `button[aria-label="主题：${name}"]`;
