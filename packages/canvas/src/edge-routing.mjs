@@ -244,6 +244,19 @@ function selfRoute(start, end, board, boards) {
   return routeFromSegments(fit([start, exit, ...ceiling, entry, end], 0.025, east), "self", point((start.x + end.x) / 2, top));
 }
 
+export function previewEdge({ from, to, start, end, source, back }) {
+  const direction = back ? point(-1, 0) : east;
+  const lead = Math.max(16, Math.abs(end.x - start.x) * 0.46);
+  const exit = offset(start, direction, lead), entry = offset(end, direction, -lead);
+  const joints = from === to
+    ? [exit, point(exit.x, source.y - titleBand - 32), point(entry.x, source.y - titleBand - 32), entry]
+    : [];
+  const segments = joints.length ? fit([start, ...joints, end], 0.2, direction) : [[start, exit, entry, end]];
+  const path = `M ${start.x} ${start.y}` + segments.map(([, a, b, c]) =>
+    ` C ${a.x} ${a.y}, ${b.x} ${b.y}, ${c.x} ${c.y}`).join("");
+  return { path, mode: "preview", direction };
+}
+
 export function routeEdge({ from, to, start, end, boards, back = end.x < start.x, sharedEntry = false }) {
   if (from === to) return selfRoute(start, end, boards.find(board => board.id === from), boards);
   const { x: sx, y: sy } = start, { x: tx, y: ty } = end;

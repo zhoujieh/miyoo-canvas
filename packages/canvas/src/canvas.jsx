@@ -4,6 +4,7 @@ import { BoardContext } from './board-context';
 import { CanvasAnnotations } from './canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
+import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition } from './canvas-guides.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
 import { composingEvent, editingEvent } from './review-tools';
@@ -51,13 +52,18 @@ function fit(view, entries, ceiling) {
 
 export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, title,
   mode, onMode, review, bridges, runtime, mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = [] }) {
+  statusControls, history, styleHistory, onHelp, agents = [], boardMoves, restoreCanvas, canMoveBoards }) {
   const sceneAgents = useMemo(() => agents.filter(agent => agentInScene(agent, scene)), [agents, scene]);
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
+  const boardGesture = useRef(null);
+  const suppressBoardClick = useRef(false);
+  const restore = useRef(restoreCanvas);
+  restore.current = restoreCanvas;
+  const [preview, setPreview] = useState(null);
   useLayoutEffect(() => () => cancelAnimationFrame(clusterZoom.current), []);
   useLayoutEffect(() => { if (!active) cancelAnimationFrame(clusterZoom.current); }, [active]);
   const [saved] = useState(() => cameraSession.view(scene.id));
@@ -110,7 +116,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
   });
-  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays });
+  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment });
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
 
   const fitView = useCallback((which, id = selected, animate = false) => {
@@ -230,6 +236,18 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     window.addEventListener('keydown', event => {
       if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
         document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
+      if (event.key === 'Escape' && boardGesture.current) {
+        stopBoardDrag();
+        event.preventDefault();
+        return;
+      }
+      if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {
+        // 编辑元素时由原有快捷键分发处理，局部控件先接收按键。
+        if (boardGesture.current?.dragging || (viewport.dataset.mode !== 'edit' &&
+            !document.querySelector(':popover-open :is([role="menu"],[role="dialog"],[role="listbox"]), :popover-open:is([role="menu"],[role="dialog"],[role="listbox"])') &&
+            restore.current(event.shiftKey))) event.preventDefault();
+        return;
+      }
       const command = commandZoom(event);
       if (command) {
         event.preventDefault();
@@ -250,6 +268,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     viewport.addEventListener('pointerleave', () => { lastPointer.current = null; }, options);
     const stopZoom = bindCanvasZoom(viewport, {
       pointAt(x, y, event) {
+        if (boardGesture.current?.dragging && event.type !== 'touchstart') return;
         if (event.target.closest?.('[data-canvas-controls]')) return;
         const point = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : lastPointer.current;
         const hit = point && document.elementFromPoint(point.x, point.y);
@@ -262,6 +281,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       },
       pageHeight: () => viewport.clientHeight,
       onTouchStart() {
+        stopBoardDrag();
         const current = gesture.current;
         gesture.current = null;
         if (current && viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
@@ -269,14 +289,124 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       onOtherWheel(event) {
         if (event.target.closest?.('[data-canvas-controls]') || event.metaKey || event.ctrlKey) return;
         event.preventDefault();
-        pan(-event.deltaX, -event.deltaY);
+        if (!boardGesture.current?.dragging) pan(-event.deltaX, -event.deltaY);
       },
     });
     return () => { controller.abort(); stopZoom(); releaseSpace(); };
   }, [active, pan, runZoomCommand, zoomAt]);
 
+  useEffect(() => {
+    const updateAlt = event => {
+      const drag = boardGesture.current;
+      if (event.key !== 'Alt' || !drag?.dragging || drag.snap === !event.altKey) return;
+      drag.snap = !event.altKey;
+      scheduleBoardDrag(drag);
+    };
+    const cancel = () => stopBoardDrag();
+    if (!active) { cancel(); return; }
+    window.addEventListener('keydown', updateAlt);
+    window.addEventListener('keyup', updateAlt);
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('keydown', updateAlt);
+      window.removeEventListener('keyup', updateAlt);
+      window.removeEventListener('blur', cancel);
+      cancel();
+    };
+  }, [active]);
+
+  function startBoardDrag(event, handle) {
+    if (!canMoveBoards || boardMoves.pending || boardGesture.current || !event.isPrimary || event.button !== 0) return;
+    const id = handle.closest('[data-board]').dataset.board;
+    const board = scene.boards.find(item => item.id === id);
+    const point = { x: event.clientX, y: event.clientY };
+    const drag = { id: event.pointerId, board, origin: point, point, snap: !event.altKey,
+      touch: event.pointerType === 'touch', etag: boardMoves.etag, before: boardMoves.position(id),
+      peers: scene.boards.filter(item => item.id !== id), viewport: area.current, target: event.target };
+    boardGesture.current = drag;
+    drag.viewport.setAttribute('data-board-press', '');
+    drag.target.setPointerCapture(drag.id);
+    if (drag.touch) drag.timer = setTimeout(() => activateBoardDrag(drag), 350);
+  }
+
+  function activateBoardDrag(drag) {
+    cancelAnimationFrame(clusterZoom.current);
+    behavior.current = 'free';
+    drag.dragging = true;
+    drag.zoom = camera.current.zoom;
+    drag.viewport.setPointerCapture(drag.id);
+    drag.viewport.focus({ preventScroll: true });
+    suppressBoardClick.current = true;
+    scheduleBoardDrag(drag);
+  }
+
+  function dragPosition(drag) {
+    return boardDragPosition(drag.board, { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y }, drag.zoom, drag.snap);
+  }
+
+  function scheduleBoardDrag(drag) {
+    if (drag.frame) return;
+    drag.frame = requestAnimationFrame(() => {
+      drag.frame = 0;
+      const position = dragPosition(drag);
+      setPreview({ id: drag.board.id, position, moving: true,
+        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom) : null });
+    });
+  }
+
+  function moveBoardDrag(event) {
+    const drag = boardGesture.current;
+    if (drag?.id !== event.pointerId) return;
+    drag.point = { x: event.clientX, y: event.clientY };
+    drag.snap = !event.altKey;
+    if (!drag.dragging) {
+      if (Math.hypot(drag.point.x - drag.origin.x, drag.point.y - drag.origin.y) < (drag.touch ? 8 : 4)) return;
+      if (drag.touch) { stopBoardDrag(); return; }
+      activateBoardDrag(drag);
+    }
+    scheduleBoardDrag(drag);
+  }
+
+  function stopBoardDrag() {
+    const drag = boardGesture.current;
+    if (!drag) return;
+    boardGesture.current = null;
+    drag.viewport.removeAttribute('data-board-press');
+    clearTimeout(drag.timer);
+    cancelAnimationFrame(drag.frame);
+    if (drag.viewport.hasPointerCapture(drag.id)) drag.viewport.releasePointerCapture(drag.id);
+    if (drag.target.hasPointerCapture(drag.id)) drag.target.releasePointerCapture(drag.id);
+    if (drag.dragging) setPreview(null);
+    return drag;
+  }
+
+  async function dropBoard(event) {
+    if (boardGesture.current?.id !== event.pointerId) return;
+    const drag = stopBoardDrag();
+    if (!drag.dragging) return;
+    drag.point = { x: event.clientX, y: event.clientY };
+    drag.snap = !event.altKey;
+    const desired = dragPosition(drag);
+    if (sameBoardPosition(drag.board, desired)) return;
+    const others = [...boardMoves.boards.values()].filter(item => item.id !== drag.board.id);
+    const position = nearestBoardPosition(desired, drag.board, others, drag.snap);
+    const rebound = !sameBoardPosition(desired, position);
+    if (rebound && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      drag.viewport.querySelector(`.react-flow__node[data-id="${CSS.escape(drag.board.id)}"]`)?.animate(
+        [{ translate: `${desired.x - position.x}px ${desired.y - position.y}px` }, { translate: '0px 0px' }],
+        { duration: 150, easing: 'ease-out' });
+    }
+    if (sameBoardPosition(drag.board, position)) return;
+    setPreview({ id: drag.board.id, position });
+    await boardMoves.move(drag.board, drag.before, position, drag.etag);
+    setPreview(null);
+  }
+
   function beginPan(event) {
+    suppressBoardClick.current = false;
     const space = area.current.hasAttribute('data-space-pan');
+    const handle = event.target.closest('[data-board-move-handle]');
+    if (handle && !space) { startBoardDrag(event, handle); return; }
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
         (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
     if (space) event.preventDefault();
@@ -309,22 +439,41 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     review.add(board, point);
   }
 
+  const paintedScene = useMemo(() => preview ? { ...scene, boards: scene.boards.map(board => board.id === preview.id
+    ? { ...board, ...preview.position } : board) } : scene, [scene, preview]);
+
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-density={canvasDensity(zoom)}
-      onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
-      onPointerUp={event => { guides.end(event); endPan(event); }}
+      data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
+      onPointerDown={beginPan} onPointerMove={event => { moveBoardDrag(event); guides.move(event); movePan(event); }}
+      onPointerUp={event => { void dropBoard(event); guides.end(event); endPan(event); }}
+      onPointerCancel={event => { if (boardGesture.current?.id === event.pointerId) stopBoardDrag(); }}
+      onClickCapture={event => {
+        if (!event.detail || !suppressBoardClick.current) return;
+        suppressBoardClick.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onContextMenuCapture={event => {
+        if (!boardGesture.current?.touch) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onLostPointerCapture={event => {
+        if (event.target === area.current && boardGesture.current?.id === event.pointerId) stopBoardDrag();
         guides.end(event);
         if (gesture.current?.id === event.pointerId) gesture.current = null;
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents}
+        <FlowScene adapter={adapter} scene={paintedScene} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
+          selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
-      <AgentCursorsLayer agents={sceneAgents} scene={scene} />
+      <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} />
+      {boardMoves.notice && <p className="board-move-notice" role="alert">{boardMoves.notice}</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
@@ -332,7 +481,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
         mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}
         onToggleInspector={onToggleInspector} onOpenReview={onOpenReview} />
     </section>
-    <CanvasAnnotations scene={scene} review={review} bridges={bridges} area={area}
+    <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}

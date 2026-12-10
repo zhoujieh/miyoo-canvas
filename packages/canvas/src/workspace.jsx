@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
-import { useCanvasData } from './canvas-data';
+import { useBoardMoves, useCanvasData } from './canvas-data';
 import { AgentStatusPill } from './agent-status-pill';
 import { ReviewAuthor, ReviewInspector, useCanvasReview } from './canvas-review';
 import { BoardHistoryMenu, BoardProperties, usePropertyHistory } from './board-properties';
@@ -136,6 +136,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const bridges = useBoardBridges();
   const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected });
   const history = usePropertyHistory(data, patchDocument);
+  const boardMoves = useBoardMoves(data, model, patchDocument);
   const board = model.boards.get(selected);
   const styles = useStyleDrafts({ bridges, board, locateBoard, mode, active: canvasActive, onPick: () => setInspectorOpen(true) });
   const hasInspector = mode !== 'edit' || Boolean(board);
@@ -197,11 +198,17 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
 
   const frame = styles.frame;
   const frameKey = frame?.documentKey;
+  function restoreCanvas(redo) {
+    const order = redo ? 'redoOrder' : 'undoOrder';
+    if (history.pending || boardMoves.pending) return true;
+    if (boardMoves[order] === undefined) return (styles.element && mode === 'edit' ? styles : history).restore(redo);
+    return (boardMoves[order] > (history[order] ?? -Infinity) ? boardMoves : history).restore(redo);
+  }
   const frameShortcut = useRef(null);
   frameShortcut.current = function runShortcut(key, redo) {
     if (!canvasActive) return false;
     if (key === 'toggle-panels') return togglePanels();
-    if (key === 'undo-style' && mode === 'edit') return (styles.element ? styles : history).restore(redo);
+    if (key === 'undo-style') return restoreCanvas(redo);
     if (key === 'escape' && (styles.dismissSelection() || review.dismissExpanded())) return true;
     if (key === 'escape') return escapeInspector();
     if (key === 'z' && mode !== 'preview') return changeMode('preview');
@@ -221,7 +228,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
     active: canvasActive, mode, changeMode, togglePanels, openHelp,
     dismissInspector: escapeInspector,
     dismissExpanded: () => styles.dismissSelection() || review.dismissExpanded(),
-    restore: styles.element ? styles.restore : history.restore,
+    restore: restoreCanvas,
   });
 
   useEffect(() => {
@@ -325,6 +332,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
             mobile={drawerLayout} inspectorOpen={hasInspector && inspectorOpen} onToggleInspector={() => setInspectorOpen(open => !open)}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
+            boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
             initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
           className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')} data-design-empty-inspector={compactInspector || undefined}
