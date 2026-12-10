@@ -15,7 +15,7 @@
 凡是要派 agent 干活的场景（单个也算，多个或多种 agent 并行更是），**一律用 Orca 的编排技能**（先 `Skill` 调用 `orchestration`，再 `orca skills get orchestration` 读一次当前版本的指南），不再手工 `orca agent launch` 加读终端。要点：
 
 - **起 worker**：`orca orchestration worker-start --environment local --spec-file <任务书路径> --worktree <current|选择器|new-child> --agent <codex|claude|antigravity|…> --model <模型id> --effort <等级> --json`。任务书用 Write 写成文件再 `--spec-file` 传入，**不用 heredoc**。`--effort` 必须和 `--model` 一起给。
-- **按任务选 agent**：写代码和跑脚本交 `codex`；需要不同视角的独立评审可再派另一种 agent（如 `claude`）只读审查，别让评审者改代码。选哪个 agent、哪个模型都要写进任务书的「选用」一行。
+- **按任务选 agent**：写代码和跑脚本交 `codex`；需要不同视角的独立评审**默认优先派 `antigravity`（agy）**只读审查，别让评审者改代码；仅在命中下文「Claude Opus 选用门槛」或 `antigravity` 不可用时再派 `claude`。选哪个 agent、哪个模型都要写进任务书的「选用」一行。
 - **工作树**：在**主检出目录**里起 worker，用 `--worktree new-child --name <短名> --base-branch <起点分支>`；挂到主检出下、依赖安装、释放终端等由 Orca 设置负责，不另写规则。分支命名、回收、需要你在 Orca 里改的设置见 `docs/conventions/分支与工作树管理约定.md`。
 - **并行**：互相独立的 worker 一次性起（上限约 4 个），读 `references/parallel-start.md` 的写法；**同一工作区同一时间只让一个 worker 改文件**，要并行改就用 `--worktree new-child --name <短名>` 给每个 worker 单开工作区，由编排技能创建，不自己建。
 - **起完就结束这一轮**，由 Orca 在 worker 汇报时唤醒；**不轮询、不挂监视器、不读 worker 的终端**。要看进度用 `orca orchestration worker-read --dispatch <id>`，要追加指令用 `orca orchestration send --to dispatch:<id> --subject … --body …`（加 `--interrupt` 可打断当前回合）。
@@ -36,11 +36,24 @@
 
 Codex 可选型号以 `~/.codex/models_cache.json` 中 `visibility` 为 `list` 的为准，不凭记忆写。
 
-每份任务书开头写一行「选用：模型 / 等级 / 理由」，评审时对照；执行中发现选低了，先停下，升一级重来，不在原会话里硬扛。
+**独立评审 agent 与 Claude Opus 选用门槛**（用户 2026-12-10 确认，控 Opus 额度）：
+
+- **默认优先 `antigravity`（agy）**：常规阶段独立评审、增量复核、视觉/交互/样式普查复核、一般方案与规格审查，一律优先派 `antigravity`（只读），推理等级按上表取 `medium`（常规复核）或 `high`（跨模块/多维度复核）。
+- **`claude` 回退先用 Sonnet**：若 `antigravity` 不可用或明确需要 `claude` 视角但未达 Opus 门槛，先用 Claude Sonnet 档，不直接上 Opus。
+- **仅在以下情形启用 Claude Opus**（任务书「选用」一行须写明命中哪条）：
+  1. **高危把关**：涉及核心架构决策、安全边界（代理/隔离/校验/权限）、数据持久或并发正确性，一次漏审代价极大。
+  2. **争议裁决 / 关键终审**：`antigravity` 与实现方结论分歧、多轮返工仍未收敛，或大里程碑 / 推进 `main` 前需要第二独立视角交叉终审。
+  3. **用户当次明确指定**使用 Claude Opus。
+
+每份任务书开头写一行「选用：agent / 模型 / 等级 / 理由」，评审时对照；执行中发现选低了，先停下，升一级重来，不在原会话里硬扛。
 
 ## 依赖原则：买不造
 
 通用零件优先用市场上验证过的开源方案，不重复造轮子；只自造差异化部分。清单与取向见 `docs/plan/方案v5.md` §8。选依赖前先 `npm view` 核对许可证、版本、体积，结论写进任务汇报；许可证不明或非 MIT/Apache-2.0 的先问用户。探针与评测依赖装在仓库外的临时目录，不污染仓库；正式代码引入依赖要在任务书里写明。
+
+## 界面规范（改外壳界面前必读）
+
+凡是改画布外壳界面（导航、工具、面板、对话框、评审、状态栏、动效），先读 `docs/conventions/组件库与设计规范索引.md`，再按它指向 `docs/conventions/DESIGN.md`（规则与 token）与 `docs/conventions/设计验收清单.md`（状态与普查）。业务组件只经 `packages/canvas/src/ui/` 的项目原语拼界面，不直接用基础组件库、不自写圆角/边框/阴影/过渡；先改规范、再改实现；任务书的验收标准要引用对应普查项。
 
 ## 任务书必须包含
 
