@@ -5,8 +5,11 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { mock } from 'node:test';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
+import { runDesignStates } from './design-states.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4a');
 const shots = path.join(artifacts, 'shots');
@@ -69,6 +72,10 @@ const upstream = http.createServer((request, response) => {
   if (url.pathname === '/direct') actual.directLoads += 1;
   const headers = { 'Content-Type': 'text/html; charset=utf-8' };
   let title = '可滚动订单页面';
+  if (url.pathname === '/nonce' && actual.nonceFailure) {
+    if (actual.nonceFailure === 'hold') return;
+    return response.writeHead(503, headers).end('<!doctype html><html><head></head><body>暂不可用</body></html>');
+  }
   if (url.pathname === '/nonce') {
     headers['X-Frame-Options'] = 'DENY';
     headers['Content-Security-Policy'] = "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic'; frame-ancestors 'none'";
@@ -223,14 +230,19 @@ try {
     assert.deepEqual(first.viewport, { w: 338, h: 584 });
     await waitFor(() => actual.cookie === '1' && actual.ws === 'canvas', 'SameSite=Lax Cookie 与 WebSocket 回声');
     await waitFor(async () => await count() === 2, 'maxFrames 限制为 2');
-    assert.equal(await b.query(frame('direct-board')), false);
-    const previous = await b.evaluate(sel => [...document.querySelectorAll('.board-live-frame')].filter(node => !node.matches(sel))
-      .map(node => node.closest('[data-board]').dataset.board)[0], frame('long-board'));
+    const mounted = () => b.evaluate(() => [...document.querySelectorAll('.board-live-frame')]
+      .map(node => node.closest('[data-board]').dataset.board));
+    const previous = await mounted();
+    const outsideBudget = ['direct-board', 'nonce-board', 'sandbox-board'].find(id => !previous.includes(id));
+    assert.ok(outsideBudget);
+    await select(outsideBudget);
+    await b.wait(frame(outsideBudget));
+    const promoted = await mounted();
+    assert.equal(promoted.length, 2);
+    assert.ok(previous.some(id => !promoted.includes(id)), '超预算画板选中后替换现有 iframe');
     await select('direct-board');
     await b.wait(frame('direct-board'));
     assert.equal(await count(), 2);
-    assert.equal(await b.query(frame('long-board')), false);
-    assert.ok(previous);
     await b.click(heading('direct-board'), 'right');
     assert.equal((await menuState('返回上一页')).disabled, true);
     assert.equal((await menuState('前进')).disabled, true);
@@ -354,6 +366,7 @@ try {
     await writeFile(profileFile, JSON.stringify(config));
     await reloadCanvas();
     await b.click('button[aria-label="显示全部"]');
+    await b.wait(plane + ':not([data-camera-moving])');
     await waitFor(() => b.evaluate(sel => {
       const rect = document.querySelector(sel)?.getBoundingClientRect();
       const item = rect && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -383,6 +396,26 @@ try {
     await b.mouse('mouseReleased', x + 40, y + 25);
     await b.keyEvent(' ', 0, 'keyUp');
     await waitFor(async () => !(await b.query(plane + '[data-space-pan]')), 'Space 命中层释放');
+    await b.wait(content('nonce-board') + ' img[data-content-state="snapshot"]');
+    actual.nonceFailure = true;
+    await select('nonce-board');
+    const failed = content('nonce-board') + ' [data-content-state="failed"]';
+    await b.wait(failed);
+    assert.match(await b.text(failed), /加载失败/);
+    assert.equal(await b.query(content('nonce-board') + ' [data-content-state="loading"]'), false);
+    actual.nonceFailure = 'hold';
+    await b.click(failed + ' button');
+    await waitFor(async () => !await b.query(failed), '慢加载开始');
+    await delay(1700);
+    assert.equal(await b.query(failed), false, '1.5 秒后仍显示已有快照');
+    await b.wait(content('nonce-board') + ' img[data-content-state="snapshot"]');
+    await delay(13_500);
+    await b.wait(failed);
+    actual.nonceFailure = false;
+    await b.click(failed + ' button');
+    await ready('nonce-board');
+    assert.equal(await b.query(failed), false);
+    console.log('实测 超预算且无 poster 的画板使用真实快照，代理页面 503 显示错误并可重试');
     console.log('实测 正常、nonce CSP、沙箱桥、Cookie、WebSocket、导航、真实坐标、预算和 Space 平移通过');
   });
 } finally {
@@ -391,3 +424,41 @@ try {
   await new Promise(resolve => upstream.close(resolve));
   await rm(temporary, { recursive: true, force: true });
 }
+
+await runDesignStates(shots, () => {}, ['S1'], {
+  sizes: [[1440, 900]], cameraZoom: 0.8,
+  async loadingFixture(b, { board }) {
+    await b.wait(board + ' iframe:not([hidden])');
+    assert.equal(await b.query(board + ' [data-content-state="failed"]'), false);
+    assert.equal(await b.evaluate(() => Boolean(window.miyooLoadingFailed)), false);
+    console.log('实测 2.5 秒实时页在 1.5 秒后显示慢加载，再进入就绪');
+  },
+});
+
+await runDesignStates(shots, () => {}, ['S1'], {
+  sizes: [[1440, 900]], cameraZoom: 0.2,
+  async loadingFixture(b, { board }) {
+    const image = board + ' img[data-content-state="snapshot"]';
+    await b.wait(image);
+    assert.equal(await b.query(board + ' [data-content-state="failed"]'), false);
+    assert.equal(await b.evaluate(() => Boolean(window.miyooLoadingFailed)), false);
+    console.log('实测 冷快照在 1.5 秒后保留骨架，生成后显示真实图片');
+    mock.timers.enable({ apis: ['Date'] });
+    try {
+      mock.timers.tick(61_000);
+      const start = performance.now();
+      await b.call('Page.reload');
+      await b.wait(image);
+      assert.ok(performance.now() - start < 2500, '过期快照由旧缓存直接返回，不等待 2.5 秒上游');
+      assert.equal(await b.query(board + ' [data-content-state="failed"]'), false);
+      console.log('实测 过期快照立即显示旧图，无失败文案');
+    } finally {
+      mock.timers.reset();
+    }
+  },
+});
+
+await runDesignStates(shots, () => {}, ['S1'], {
+  sizes: [[1440, 900]], cameraZoom: 0.2, posterFixture: true,
+});
+console.log('实测 快照 HTTP 失败时解码并显示画板 poster');

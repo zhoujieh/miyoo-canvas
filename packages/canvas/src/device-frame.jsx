@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Text } from '@astryxdesign/core/Text';
+import { Presence } from './ui/motion';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button, HStack, Text } from './ui/controls';
 import cellular from '../assets/status-cellular.svg';
 import wifi from '../assets/status-wifi.svg';
 import battery from '../assets/status-battery.svg';
 import { LiveFrame } from './board-bridge';
+import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -19,10 +20,9 @@ function imageUrl(value) {
   return '/' + parts.map(encodeURIComponent).join('/');
 }
 
-function BoardContent({ board, source }) {
+function BoardContent({ board }) {
   const [broken, setBroken] = useState(false);
-  const url = board.source.kind === 'image' ? imageUrl(board.source.src)
-    : source && board.poster ? imageUrl(board.poster) : null;
+  const url = board.source.kind === 'image' ? imageUrl(board.source.src) : null;
   if (url && !broken) {
     return <img className="board-image" src={url} alt={board.title} draggable={false}
       referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
@@ -32,11 +32,139 @@ function BoardContent({ board, source }) {
     {board.data?.mode === 'mock' && <Text size="sm">模拟</Text>}
     <Text weight="semibold">{board.title}</Text>
     {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
-    <Text size="sm">{board.source.kind === 'image' ? '无法读取图片' : source ? '选择或聚焦以打开实时页面' : '实时页面未接入'}</Text>
+    <Text size="sm">{board.source.kind === 'image' ? '无法读取图片' : '实时页面未接入'}</Text>
   </section>;
 }
 
-export function DeviceFrame({ board, source, live, interactive, mode, bridges, children }) {
+function LoadStatus({ status, retry }) {
+  const failed = status === 'failed';
+  return <section className="pending-board" data-content-state={status}>
+    {!failed && <div aria-hidden="true" style={{ width: '70%', display: 'grid', gap: 'var(--spacing-3)' }}>
+      {['100%', '82%', '54%'].map(width => <div key={width} style={{
+        width, height: 'var(--spacing-4)', background: 'currentColor', opacity: 0.18, borderRadius: 'var(--spacing-1)',
+      }} />)}
+    </div>}
+    <Text size="sm" role="status">{boardLoadLabels[status]}</Text>
+    {failed && <Button size="sm" className="nodrag" style={{ position: 'relative', zIndex: 1 }}
+      onClick={retry}>{boardLoadLabels.retry}</Button>}
+  </section>;
+}
+
+function LiveContent({ board, source, display, interactive, mode, bridges }) {
+  const [status, setStatus] = useState('loading');
+  const [attempt, setAttempt] = useState(0);
+  const [liveAttempt, setLiveAttempt] = useState(0);
+  const [snapshot, setSnapshot] = useState(null);
+  const [snapshotStatus, setSnapshotStatus] = useState('loading');
+  const [posterBroken, setPosterBroken] = useState(false);
+  const timers = useRef(null);
+  const refresh = useRef(false);
+  const image = useRef(null);
+  const live = display === 'live';
+  const stopTimers = useCallback(() => {
+    timers.current?.forEach(clearTimeout);
+    timers.current = null;
+  }, []);
+  const liveStatus = useCallback(next => {
+    if (next === 'loading' && timers.current) return;
+    stopTimers();
+    setStatus(next);
+    if (next === 'loading') {
+      timers.current = [
+        setTimeout(() => setStatus('slow'), boardSlowAfter),
+        setTimeout(() => setStatus('failed'), boardLoadDeadline),
+      ];
+    }
+  }, [stopTimers]);
+  useLayoutEffect(() => {
+    if (live) liveStatus('loading');
+    return stopTimers;
+  }, [live, liveAttempt, liveStatus, stopTimers]);
+
+  const { w, h, top, bottom, left, right } = board.device;
+  const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
+  useEffect(() => setPosterBroken(false), [board.poster]);
+  const version = JSON.stringify([source.url, board.theme, w, h, top, bottom, left, right]);
+  useLayoutEffect(() => {
+    setSnapshot(null);
+    return () => {
+      if (image.current) URL.revokeObjectURL(image.current);
+      image.current = null;
+    };
+  }, [version]);
+  useEffect(() => {
+    if (display !== 'snapshot') return;
+    const controller = new AbortController();
+    setSnapshotStatus('loading');
+    const slow = setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
+    const deadline = setTimeout(() => {
+      setSnapshotStatus('failed');
+      controller.abort();
+    }, boardLoadDeadline);
+    const params = new URLSearchParams({ id: board.id });
+    if (refresh.current) params.set('refresh', '1');
+    refresh.current = false;
+    void fetch('/api/board-snapshot?' + params, { method: 'POST', signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error('画板快照请求失败');
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      const decoded = new Image();
+      decoded.src = url;
+      try {
+        await decoded.decode();
+        if (controller.signal.aborted) return;
+        if (image.current) URL.revokeObjectURL(image.current);
+        image.current = url;
+        setSnapshot(url);
+        setSnapshotStatus('ready');
+      } finally {
+        if (image.current !== url) URL.revokeObjectURL(url);
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) setSnapshotStatus('failed');
+    }).finally(() => {
+      clearTimeout(slow);
+      clearTimeout(deadline);
+    });
+    return () => {
+      clearTimeout(slow);
+      clearTimeout(deadline);
+      controller.abort();
+    };
+  }, [display, board.id, version, attempt]);
+
+  const ready = live && status === 'ready';
+  const loadStatus = live ? status : snapshotStatus;
+  const fallback = !live && snapshotStatus === 'failed' && poster;
+  const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
+  const retry = () => {
+    if (live) setLiveAttempt(value => value + 1);
+    else {
+      refresh.current = true;
+      setAttempt(value => value + 1);
+    }
+  };
+  return <>
+    {live && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges}
+      hidden={!ready} onStatus={liveStatus} />}
+    <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
+      {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
+        alt={board.title + '的页面快照'} draggable={false} />}
+    </Presence>
+    {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
+      <LoadStatus status="failed" retry={retry} />
+    </div>}
+    {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
+      alt={board.title} draggable={false} referrerPolicy="no-referrer" onError={() => setPosterBroken(true)} />}
+    <Presence show={!ready && !snapshot && !failure && !fallback && (live || display === 'snapshot')}
+      className="ui-board-content-cover" motion="content">
+      <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />
+    </Presence>
+  </>;
+}
+
+export function DeviceFrame({ board, source, display, interactive, mode, bridges, children }) {
   const { w, h, kind, top, bottom, left, right, island } = board.device;
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     style={{ '--screen-width': w + 'px', width: w, height: h }}>
@@ -50,8 +178,9 @@ export function DeviceFrame({ board, source, live, interactive, mode, bridges, c
       </>}
     </div>}
     <div className="device-content" style={{ width: w - left - right, marginLeft: left, height: h - top - bottom }}>
-      {live ? <LiveFrame key={source.url} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges} />
-        : <BoardContent key={board.source.src ?? board.poster ?? board.source.kind} board={board} source={source} />}
+      {source ? <LiveContent key={source.url}
+        board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges} />
+        : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>
     {bottom > 0 && <div className={kind === 'phone' ? 'device-home' : undefined}

@@ -1,12 +1,22 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BoardContext } from './board-context';
 import { CanvasAnnotations } from './canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
+import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition } from './canvas-guides.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from './flow-adapter';
 import { composingEvent, editingEvent } from './review-tools';
-import { liveFrames, liveSource } from './live-budget.mjs';
+import { capacity, liveFrames, liveSource, liveZoom, observeFrameBudget } from './live-budget.mjs';
+import { CanvasStatusActions } from './status-bar';
+import { measureViewport, viewportObstacle } from './viewport-insets.mjs';
+import { AgentCursorsLayer } from './agent-cursors';
+import { agentInScene, noAgents } from './agent-presence';
+import { animateCamera, animateOffset } from './ui/motion';
+
+import { canvasDensity } from './ui/panel-state.mjs';
+import { EmptyState } from './ui';
 
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
@@ -20,9 +30,8 @@ function commandZoom(event) {
 }
 
 function titleGeometry(zoom) {
-  const font = Math.max(8, Math.min(14, 14 * Math.sqrt(zoom)));
-  const padding = Math.max(1, Math.min(3, 3 * zoom));
-  return { font, padding, height: Math.ceil(font * 1.2 + 2 * padding + 2) };
+  const scale = Math.max(0.8, Math.min(1.15, Math.sqrt(zoom)));
+  return { scale, height: Math.ceil(20 * scale) };
 }
 
 function fit(view, entries, ceiling) {
@@ -31,38 +40,52 @@ function fit(view, entries, ceiling) {
   const minTop = Math.min(...entries.map(entry => entry.y));
   const width = Math.max(1, ...entries.map(entry => entry.x + (entry.type === 'board' ? entry.w : 1) - minLeft));
   const height = Math.max(1, ...entries.map(entry => entry.y + (entry.type === 'board' ? entry.h : 1) - minTop));
-  const rect = view.getBoundingClientRect();
-  const leftPanel = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-  const rightPanel = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-  const leftInset = leftPanel ? Math.max(0, leftPanel.right - rect.left) : 0;
-  const rightInset = rightPanel ? Math.max(0, rect.right - rightPanel.left) : 0;
-  const availableWidth = Math.max(44, view.clientWidth - leftInset - rightInset);
-  const top = 90;
-  const usable = view.clientHeight - 94 - top;
+  const { local } = measureViewport(view);
+  const availableWidth = Math.max(44, local.right - local.left);
+  const top = local.top + 36;
+  const usable = local.bottom - 22 - top;
   const initial = clampZoom(Math.min(ceiling, (availableWidth - 44) / width, usable / height));
   const zoom = clampZoom(Math.min(initial, (usable - titleGeometry(initial).height) / height));
-  const x = leftInset + (availableWidth - width * zoom) / 2 - minLeft * zoom;
+  const x = local.left + (availableWidth - width * zoom) / 2 - minLeft * zoom;
   const y = Math.max(top, (usable - height * zoom + titleGeometry(zoom).height) / 2 + top) - minTop * zoom;
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, scope, cameraSession, initialView, title,
-  mode, onMode, review, bridges, runtime, onOpenInspector, onOpenReview, inspecting, boardFocus }) {
+export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, cameraOrigin, title,
+  mode, onMode, review, bridges, runtime, mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
+  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards }) {
+  const sceneAgents = useMemo(() => {
+    const visible = agents.filter(agent => agentInScene(agent, scene));
+    return visible.length ? visible : noAgents;
+  }, [agents, scene]);
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
-  useLayoutEffect(() => () => cancelAnimationFrame(clusterZoom.current), []);
+  const stopCamera = useCallback(() => {
+    cancelAnimationFrame(clusterZoom.current);
+    area.current?.removeAttribute('data-camera-moving');
+  }, []);
+  const boardGesture = useRef(null);
+  const suppressBoardClick = useRef(false);
+  const restore = useRef(restoreCanvas);
+  restore.current = restoreCanvas;
+  const [preview, setPreview] = useState(null);
+  useLayoutEffect(() => stopCamera, [stopCamera]);
+  useLayoutEffect(() => { if (!active) stopCamera(); }, [active, stopCamera]);
   const [saved] = useState(() => cameraSession.view(scene.id));
-  const [initialCamera] = useState(() => {
+  const [destination] = useState(() => {
     if (saved) return { x: -saved.x / saved.zoom, y: -saved.y / saved.zoom, s: saved.zoom };
     if (initialView && (initialView.x || initialView.y)) {
       return { x: initialView.x ?? 0, y: initialView.y ?? 0, s: clampZoom(initialView.zoom ?? 0.6) };
     }
     return defaultCamera;
   });
-  const behavior = useRef(initialCamera !== defaultCamera ? 'free' : 'fit');
+  const [initialCamera] = useState(() => cameraOrigin
+    ? { x: -cameraOrigin.x / cameraOrigin.zoom, y: -cameraOrigin.y / cameraOrigin.zoom, s: cameraOrigin.zoom }
+    : destination);
+  const behavior = useRef(destination !== defaultCamera || cameraOrigin ? 'free' : 'fit');
   const fitCeiling = useRef(clampZoom(initialView?.zoom ?? 0.9));
   const [zoom, setZoom] = useState(initialCamera.s);
   const camera = useRef({ x: -initialCamera.x * initialCamera.s, y: -initialCamera.y * initialCamera.s, zoom: initialCamera.s });
@@ -73,31 +96,44 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       return source ? [[board.id, source]] : [];
     }));
   }, [scene, runtime]);
-  const [live, setLive] = useState(() => new Set());
+  const policy = runtime?.policy.liveBudget;
+  const ceiling = capacity(navigator, policy);
+  const limit = useRef(ceiling);
+  const demand = useRef(0);
+  const [live, setLive] = useState(() => new Map());
   const updateLive = useCallback(() => {
-    if (!sources.size) {
-      setLive(previous => previous.size ? new Set() : previous);
+    if (!active || !sources.size) {
+      demand.current = 0;
+      setLive(previous => previous.size ? new Map() : previous);
       return;
     }
-    const bounds = area.current.getBoundingClientRect();
-    const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-    const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-    const next = liveFrames(scene.boards, sources, {
-      left: Math.max(0, left ? left.right - bounds.left : 0), top: 0,
-      right: Math.min(bounds.width, right ? right.left - bounds.left : bounds.width), bottom: bounds.height,
-    }, camera.current, selected, runtime?.policy.liveBudget);
-    setLive(previous => previous.size === next.size && [...next].every(id => previous.has(id)) ? previous : next);
-  }, [runtime, scene, selected, sources]);
-  useLayoutEffect(updateLive, [updateLive, overlays]);
+    const { local, full } = measureViewport(area.current);
+    setLive(previous => {
+      const next = liveFrames(scene.boards, sources, full, camera.current, selected,
+        { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) }, previous, local);
+      return previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next;
+    });
+  }, [active, ceiling, policy?.areaRatio, scene, selected, sources]);
+  useLayoutEffect(() => { demand.current = live.size; }, [live]);
+  useLayoutEffect(updateLive, [updateLive]);
+  const updateLiveRef = useRef(updateLive);
+  useLayoutEffect(() => { updateLiveRef.current = updateLive; }, [updateLive]);
+  useEffect(() => {
+    limit.current = ceiling;
+    updateLiveRef.current();
+    if (!active || sources.size < 2 || ceiling < 2) return;
+    return observeFrameBudget(ceiling, () => demand.current > 1 && camera.current.zoom >= liveZoom, next => {
+      limit.current = next;
+      updateLiveRef.current();
+    });
+  }, [active, ceiling, sources.size]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
+    if (!area.current) return;
     camera.current = viewport;
     const title = titleGeometry(viewport.zoom);
     const style = area.current.style;
-    style.setProperty('--board-title-font', title.font / viewport.zoom + 'px');
-    style.setProperty('--board-title-padding', title.padding / viewport.zoom + 'px');
-    style.setProperty('--board-title-height', title.height / viewport.zoom + 'px');
-    style.setProperty('--canvas-caption-font', Math.max(16, title.font + 4) / viewport.zoom + 'px');
-    style.setProperty('--canvas-caption-gap', (title.height + Math.max(8, 12 * viewport.zoom)) / viewport.zoom + 'px');
+    style.setProperty('--board-title-scale', title.scale);
+    style.setProperty('--canvas-caption-gap', title.height + Math.max(8, 12 * viewport.zoom) + 'px');
     style.setProperty('--canvas-highlight-width', Math.max(0.9, 1.25 * viewport.zoom) + 'px');
     style.setProperty('--board-outline-width', Math.max(0.9, 1.25 * viewport.zoom) / viewport.zoom + 'px');
     style.setProperty('--board-outline-idle', 1 / viewport.zoom + 'px');
@@ -111,28 +147,48 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
   });
-  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays });
+  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment });
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
 
-  const fitView = useCallback((which, id = selected) => {
+  const fitView = useCallback((which, id = selected, animate = false) => {
     const target = scene.boards.find(board => board.id === id) ?? scene.boards[0];
     const focus = which === 'focus' && Boolean(target);
     behavior.current = focus ? 'focus' : 'fit';
-    adapter.setCamera(fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current));
+    const next = fit(area.current, focus ? [target] : [...scene.boards, ...scene.captions], focus ? 1 : fitCeiling.current);
+    if (!animate) return adapter.setCamera(next);
+    behavior.current = 'free';
+    animateCamera(adapter, next, clusterZoom, area.current, () => { behavior.current = focus ? 'focus' : 'fit'; });
   }, [adapter, scene, selected]);
 
+  useLayoutEffect(() => {
+    if (!cameraOrigin) return;
+    const target = destination !== defaultCamera ? destination
+      : fit(area.current, [...scene.boards, ...scene.captions], fitCeiling.current);
+    animateCamera(adapter, target, clusterZoom, area.current);
+  }, []);
+
   const fitRef = useRef(fitView);
+  const measured = useRef(null);
   useLayoutEffect(() => { fitRef.current = fitView; }, [fitView]);
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(() => {
-      const viewport = area.current;
-      if (behavior.current !== 'free') fitRef.current(behavior.current);
+    if (!active) return;
+    const viewport = area.current;
+    function measure() {
+      const rect = viewport.getBoundingClientRect();
+      const size = rect.width + '×' + rect.height;
+      if (size !== measured.current && behavior.current !== 'free') fitRef.current(behavior.current);
+      measured.current = size;
       updateLive();
-    });
-    observer.observe(area.current);
-    for (const panel of document.querySelectorAll('.desktop-panel')) observer.observe(panel);
-    return () => observer.disconnect();
-  }, [overlays, updateLive]);
+    }
+    const observer = new ResizeObserver(measure);
+    const visibility = new MutationObserver(measure);
+    observer.observe(viewport);
+    for (const panel of viewport.closest('.workspace').querySelectorAll(viewportObstacle)) {
+      observer.observe(panel);
+      visibility.observe(panel, { attributes: true, attributeFilter: ['inert', 'hidden'] });
+    }
+    return () => { observer.disconnect(); visibility.disconnect(); };
+  }, [active, mobile, updateLive]);
 
   const zoomAt = useCallback((resolveZoom, x, y, dx = 0, dy = 0) => {
     behavior.current = 'free';
@@ -145,37 +201,30 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     });
   }, [adapter]);
   const zoomAroundCenter = useCallback(resolveZoom => {
-    cancelAnimationFrame(clusterZoom.current);
-    const viewport = area.current;
-    const rect = viewport.getBoundingClientRect();
-    const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-    const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-    const leftInset = Math.max(0, left ? left.right - rect.left : 0);
-    const rightInset = Math.max(0, right ? rect.right - right.left : 0);
-    zoomAt(resolveZoom, (viewport.clientWidth + leftInset - rightInset) / 2, viewport.clientHeight / 2);
+    stopCamera();
+    const { local, full } = measureViewport(area.current);
+    zoomAt(resolveZoom, (local.left + local.right) / 2, (local.top + local.bottom) / 2);
   }, [zoomAt]);
 
   function expandCluster({ x, y }) {
-    cancelAnimationFrame(clusterZoom.current);
     const bounds = area.current.getBoundingClientRect();
-    const initial = adapter.getCamera().s;
-    const target = Math.max(1, Math.min(1.5, initial * 2));
-    const apply = scale => zoomAt(() => scale, x - bounds.left, y - bounds.top);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return apply(target);
-    const start = performance.now();
-    const animate = now => {
-      const t = Math.min(1, (now - start) / 200);
-      apply(initial + (target - initial) * (1 - (1 - t) ** 3));
-      if (t < 1) clusterZoom.current = requestAnimationFrame(animate);
-    };
-    clusterZoom.current = requestAnimationFrame(animate);
+    const previous = adapter.getCamera();
+    const target = Math.max(1, Math.min(1.5, previous.s * 2));
+    const anchorX = x - bounds.left;
+    const anchorY = y - bounds.top;
+    behavior.current = 'free';
+    animateCamera(adapter, {
+      x: previous.x + anchorX / previous.s - anchorX / target,
+      y: previous.y + anchorY / previous.s - anchorY / target,
+      s: target,
+    }, clusterZoom, area.current);
   }
 
   const runZoomCommand = useCallback(action => {
     if (action === 'zoom-fit') {
-      cancelAnimationFrame(clusterZoom.current);
+      stopCamera();
       fitCeiling.current = 0.9;
-      fitView('fit');
+      fitView('fit', undefined, true);
     } else if (action === 'zoom-out') zoomAroundCenter(previous => previous / zoomStep);
     else if (action === 'zoom-in') zoomAroundCenter(previous => previous * zoomStep);
   }, [fitView, zoomAroundCenter]);
@@ -183,38 +232,39 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
   const selectedFrame = bridges.get(selected);
   const selectedDocument = selectedFrame?.documentKey;
   useEffect(() => {
-    if (!selectedDocument) return;
+    if (!active || !selectedDocument) return;
     return selectedFrame.subscribeInspection(message => {
       if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) runZoomCommand(message.key);
     });
-  }, [selectedFrame, selectedDocument, runZoomCommand]);
+  }, [active, selectedFrame, selectedDocument, runZoomCommand]);
 
   const select = useCallback(id => {
     behavior.current = 'free';
     onSelect(id);
   }, [onSelect]);
-  const follow = useCallback(id => {
-    cancelAnimationFrame(clusterZoom.current);
+  const follow = useCallback((id, animate) => {
+    stopCamera();
     select(id);
-    fitView('focus', id);
+    fitView('focus', id, animate ?? true);
   }, [select, fitView]);
 
   const focused = useRef(null);
   useLayoutEffect(() => {
     if (boardFocus && focused.current !== boardFocus && scene.boards.some(board => board.id === boardFocus.id)) {
       focused.current = boardFocus;
-      follow(boardFocus.id);
+      follow(boardFocus.id, boardFocus.animate);
     }
   }, [boardFocus, follow, scene]);
 
   const pan = useCallback((dx, dy) => {
-    cancelAnimationFrame(clusterZoom.current);
+    stopCamera();
     behavior.current = 'free';
     const previous = adapter.getCamera();
     adapter.setCamera({ ...previous, x: previous.x - dx / previous.s, y: previous.y - dy / previous.s });
   }, [adapter]);
 
   useEffect(() => {
+    if (!active) return;
     const viewport = area.current;
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
@@ -222,6 +272,18 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     window.addEventListener('keydown', event => {
       if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
         document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
+      if (event.key === 'Escape' && boardGesture.current) {
+        stopBoardDrag();
+        event.preventDefault();
+        return;
+      }
+      if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {
+        // 编辑元素时由原有快捷键分发处理，局部控件先接收按键。
+        if (boardGesture.current?.dragging || (viewport.dataset.mode !== 'edit' &&
+            !document.querySelector(':popover-open :is([role="menu"],[role="dialog"],[role="listbox"]), :popover-open:is([role="menu"],[role="dialog"],[role="listbox"])') &&
+            restore.current(event.shiftKey))) event.preventDefault();
+        return;
+      }
       const command = commandZoom(event);
       if (command) {
         event.preventDefault();
@@ -242,18 +304,20 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     viewport.addEventListener('pointerleave', () => { lastPointer.current = null; }, options);
     const stopZoom = bindCanvasZoom(viewport, {
       pointAt(x, y, event) {
+        if (boardGesture.current?.dragging && event.type !== 'touchstart') return;
         if (event.target.closest?.('[data-canvas-controls]')) return;
         const point = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : lastPointer.current;
         const hit = point && document.elementFromPoint(point.x, point.y);
         if (hit && viewport.contains(hit) && !hit.closest('[data-canvas-controls]')) return point;
       },
       zoom({ x, y, factor, dx, dy }) {
-        cancelAnimationFrame(clusterZoom.current);
+        stopCamera();
         const rect = viewport.getBoundingClientRect();
         zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
       },
       pageHeight: () => viewport.clientHeight,
       onTouchStart() {
+        stopBoardDrag();
         const current = gesture.current;
         gesture.current = null;
         if (current && viewport.hasPointerCapture(current.id)) viewport.releasePointerCapture(current.id);
@@ -261,14 +325,123 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
       onOtherWheel(event) {
         if (event.target.closest?.('[data-canvas-controls]') || event.metaKey || event.ctrlKey) return;
         event.preventDefault();
-        pan(-event.deltaX, -event.deltaY);
+        if (!boardGesture.current?.dragging) pan(-event.deltaX, -event.deltaY);
       },
     });
     return () => { controller.abort(); stopZoom(); releaseSpace(); };
-  }, [pan, runZoomCommand, zoomAt]);
+  }, [active, pan, runZoomCommand, zoomAt]);
+
+  useEffect(() => {
+    const updateAlt = event => {
+      const drag = boardGesture.current;
+      if (event.key !== 'Alt' || !drag?.dragging || drag.snap === !event.altKey) return;
+      drag.snap = !event.altKey;
+      scheduleBoardDrag(drag);
+    };
+    const cancel = () => stopBoardDrag();
+    if (!active) { cancel(); return; }
+    window.addEventListener('keydown', updateAlt);
+    window.addEventListener('keyup', updateAlt);
+    window.addEventListener('blur', cancel);
+    return () => {
+      window.removeEventListener('keydown', updateAlt);
+      window.removeEventListener('keyup', updateAlt);
+      window.removeEventListener('blur', cancel);
+      cancel();
+    };
+  }, [active]);
+
+  function startBoardDrag(event, handle) {
+    if (!canMoveBoards || boardMoves.pending || boardGesture.current || !event.isPrimary || event.button !== 0) return;
+    const id = handle.closest('[data-board]').dataset.board;
+    const board = scene.boards.find(item => item.id === id);
+    const point = { x: event.clientX, y: event.clientY };
+    const drag = { id: event.pointerId, board, origin: point, point, snap: !event.altKey,
+      touch: event.pointerType === 'touch', etag: boardMoves.etag, before: boardMoves.position(id),
+      peers: scene.boards.filter(item => item.id !== id), viewport: area.current, target: event.target };
+    boardGesture.current = drag;
+    drag.viewport.setAttribute('data-board-press', '');
+    drag.target.setPointerCapture(drag.id);
+    if (drag.touch) drag.timer = setTimeout(() => activateBoardDrag(drag), 350);
+  }
+
+  function activateBoardDrag(drag) {
+    stopCamera();
+    behavior.current = 'free';
+    drag.dragging = true;
+    drag.zoom = camera.current.zoom;
+    drag.viewport.setPointerCapture(drag.id);
+    drag.viewport.focus({ preventScroll: true });
+    suppressBoardClick.current = true;
+    scheduleBoardDrag(drag);
+  }
+
+  function dragPosition(drag) {
+    return boardDragPosition(drag.board, { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y }, drag.zoom, drag.snap);
+  }
+
+  function scheduleBoardDrag(drag) {
+    if (drag.frame) return;
+    drag.frame = requestAnimationFrame(() => {
+      drag.frame = 0;
+      const position = dragPosition(drag);
+      setPreview({ id: drag.board.id, position, moving: true,
+        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom, { markers: true }) : null });
+    });
+  }
+
+  function moveBoardDrag(event) {
+    const drag = boardGesture.current;
+    if (drag?.id !== event.pointerId) return;
+    drag.point = { x: event.clientX, y: event.clientY };
+    drag.snap = !event.altKey;
+    if (!drag.dragging) {
+      if (Math.hypot(drag.point.x - drag.origin.x, drag.point.y - drag.origin.y) < (drag.touch ? 8 : 4)) return;
+      if (drag.touch) { stopBoardDrag(); return; }
+      activateBoardDrag(drag);
+    }
+    scheduleBoardDrag(drag);
+  }
+
+  function stopBoardDrag() {
+    const drag = boardGesture.current;
+    if (!drag) return;
+    boardGesture.current = null;
+    drag.viewport.removeAttribute('data-board-press');
+    clearTimeout(drag.timer);
+    cancelAnimationFrame(drag.frame);
+    if (drag.viewport.hasPointerCapture(drag.id)) drag.viewport.releasePointerCapture(drag.id);
+    if (drag.target.hasPointerCapture(drag.id)) drag.target.releasePointerCapture(drag.id);
+    if (drag.dragging) setPreview(null);
+    return drag;
+  }
+
+  async function dropBoard(event) {
+    if (boardGesture.current?.id !== event.pointerId) return;
+    const drag = stopBoardDrag();
+    if (!drag.dragging) return;
+    drag.point = { x: event.clientX, y: event.clientY };
+    drag.snap = !event.altKey;
+    const desired = dragPosition(drag);
+    if (sameBoardPosition(drag.board, desired)) return;
+    const others = [...boardMoves.boards.values()].filter(item => item.id !== drag.board.id);
+    const position = nearestBoardPosition(desired, drag.board, others, drag.snap);
+    const rebound = !sameBoardPosition(desired, position);
+    if (rebound) {
+      const node = drag.viewport.querySelector(`.react-flow__node[data-id="${CSS.escape(drag.board.id)}"]`);
+      animateOffset(node, desired.x - position.x, desired.y - position.y, 'ease-out');
+    }
+    if (sameBoardPosition(drag.board, position)) return;
+    setPreview({ id: drag.board.id, position });
+    await boardMoves.move(drag.board, drag.before, position, drag.etag);
+    setPreview(null);
+  }
 
   function beginPan(event) {
+    suppressBoardClick.current = false;
     const space = area.current.hasAttribute('data-space-pan');
+    const handle = event.target.closest('[data-board-move-handle]');
+    if (handle && !space) { startBoardDrag(event, handle); return; }
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
         (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
     if (space) event.preventDefault();
@@ -301,26 +474,51 @@ export function Canvas({ scene, selected, onSelect, overlays, onToggleOverlays, 
     review.add(board, point);
   }
 
+  const paintedScene = useMemo(() => preview ? { ...scene, boards: scene.boards.map(board => board.id === preview.id
+    ? { ...board, ...preview.position } : board) } : scene, [scene, preview]);
+
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
-      onPointerDown={beginPan} onPointerMove={event => { guides.move(event); movePan(event); }}
-      onPointerUp={event => { guides.end(event); endPan(event); }}
+      data-density={canvasDensity(zoom)}
+      data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
+      onPointerDown={beginPan} onPointerMove={event => { moveBoardDrag(event); guides.move(event); movePan(event); }}
+      onPointerUp={event => { void dropBoard(event); guides.end(event); endPan(event); }}
+      onPointerCancel={event => { if (boardGesture.current?.id === event.pointerId) stopBoardDrag(); }}
+      onClickCapture={event => {
+        if (!event.detail || !suppressBoardClick.current) return;
+        suppressBoardClick.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onContextMenuCapture={event => {
+        if (!boardGesture.current?.touch) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onLostPointerCapture={event => {
+        if (event.target === area.current && boardGesture.current?.id === event.pointerId) stopBoardDrag();
         guides.end(event);
         if (gesture.current?.id === event.pointerId) gesture.current = null;
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={scene} selected={selected} onSelect={select} onFollow={follow} overlays={overlays}
+        <FlowScene adapter={adapter} scene={paintedScene} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
+          selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
-      <CanvasToolbar zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand}
+      <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} />
+      {boardMoves.notice && <p className="board-move-notice" role="alert">{boardMoves.notice}</p>}
+      {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 &&
+        <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
+      <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
-        overlays={overlays} onToggleOverlays={onToggleOverlays}
-        mode={mode} onMode={onMode} onOpenInspector={onOpenInspector} onOpenReview={onOpenReview} />
+        mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}
+        onToggleInspector={onToggleInspector} onOpenReview={onOpenReview} />
     </section>
-    <CanvasAnnotations scene={scene} review={review} bridges={bridges} area={area}
-      visible={overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+    <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
+      visible={active && overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+    {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
+      zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;
 }

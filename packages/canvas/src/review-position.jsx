@@ -1,7 +1,9 @@
+import { MotionList } from './ui/motion';
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Card } from '@astryxdesign/core/Card';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { Tooltip } from './ui/controls';
+import { PanelShell } from './ui';
 import { formatAnnotationTime } from './annotation-time.mjs';
+import { measureViewport } from './viewport-insets.mjs';
 
 const pinSize = 28;
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
@@ -25,14 +27,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       const viewport = area.current;
       if (!viewport) return;
       const { scene, review, bridges } = latest.current;
-      const plane = viewport.getBoundingClientRect();
-      const leftPanel = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-      const rightPanel = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
-      const bounds = {
-        left: Math.max(0, plane.left, leftPanel?.right ?? 0),
-        right: Math.min(innerWidth, plane.right, rightPanel?.left ?? innerWidth),
-        top: Math.max(0, plane.top), bottom: Math.min(innerHeight, plane.bottom),
-      };
+      const { bounds } = measureViewport(viewport);
       const boards = new Map(scene.boards.map(board => [board.id, board]));
       const geometry = new Map();
       const anchors = new Map();
@@ -198,9 +193,10 @@ export function CanvasPins({ projection, review, onZoomCluster }) {
   const indexed = new Map(review.items.map((note, index) => [note.id, { note, number: index + 1 }]));
   const parkedById = new Map(review.parked.map(entry => [entry.id, entry]));
   return <section className="canvas-pin-layer" data-canvas-controls="" aria-label="画板标注">
-    {groupPins(pins.filter(pin => indexed.has(pin.id)), zoom, review.active).map(group =>
-      <ScreenPin key={group.map(pin => pin.id).sort().join('|')} group={group}
-        {...indexed.get(group[0].id)} bounds={bounds} review={review} onZoomCluster={onZoomCluster} />)}
+    <MotionList motion="pin" items={groupPins(pins.filter(pin => indexed.has(pin.id)), zoom, review.active)}
+      itemKey={group => JSON.stringify(group.map(pin => pin.id).sort())}
+      canExit={key => JSON.parse(key).some(id => !indexed.has(id))} renderItem={group =>
+        <ScreenPin group={group} {...indexed.get(group[0].id)} bounds={bounds} review={review} onZoomCluster={onZoomCluster} />} />
     {draft && <span className="canvas-screen-pin canvas-screen-pin-draft" role="img" aria-label="标注草稿"
       style={pinPosition(draft, bounds)} />}
     {parked.map(pin => parkedById.has(pin.id) && <Tooltip key={pin.id} content="恢复未提交标注" hasHoverIndication={false}>
@@ -210,23 +206,28 @@ export function CanvasPins({ projection, review, onZoomCluster }) {
   </section>;
 }
 
-export function AnnotationOverlay({ point, bounds, label, compact = false, children }) {
+export function AnnotationOverlay({ point, bounds, label, header, children }) {
   const surface = useRef(null);
-  const [height, setHeight] = useState(0);
-  useLayoutEffect(() => {
-    function measure() { setHeight(surface.current?.offsetHeight ?? 0); }
-    const observer = new ResizeObserver(measure);
-    observer.observe(surface.current);
-    measure();
-    return () => observer.disconnect();
-  }, []);
   const padding = 8, gap = 18;
   const width = Math.max(0, Math.min(320, innerWidth - padding * 2, bounds.right - bounds.left - padding * 2));
   const maxHeight = Math.max(0, bounds.bottom - bounds.top - padding * 2);
   const left = point.x + gap + width + padding <= bounds.right ? point.x + gap : point.x - gap - width;
+  const position = useRef(null);
+  position.current = { top: bounds.top + padding, bottom: bounds.bottom - padding, y: point.y };
+  function fitHeight(node) {
+    const { top, bottom, y } = position.current;
+    // 在布局与 ResizeObserver 回调内直接定位，避免 React 下一次提交前绘制出界的详情卡。
+    node.style.top = clamp(y, top, bottom - node.offsetHeight) + 'px';
+  }
+  useLayoutEffect(() => { fitHeight(surface.current); });
+  useLayoutEffect(() => {
+    const node = surface.current;
+    const observer = new ResizeObserver(() => fitHeight(node));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   return <section ref={surface} className="canvas-annotation-overlay" data-canvas-controls="" aria-label={label}
-    style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding),
-      top: clamp(point.y, bounds.top + padding, bounds.bottom - Math.min(height, maxHeight) - padding) }}>
-    <Card padding={compact ? 1 : 3} elevation={compact ? 'high' : 'med'} className="canvas-annotation-card">{children}</Card>
+    style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding) }}>
+    <PanelShell className="canvas-annotation-card" header={header}>{children}</PanelShell>
   </section>;
 }

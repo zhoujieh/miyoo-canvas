@@ -1,26 +1,53 @@
-import React from 'react';
-import { ChevronDown } from 'lucide-react';
-import { Button } from '@astryxdesign/core/Button';
-import { Heading } from '@astryxdesign/core/Heading';
-import { HStack } from '@astryxdesign/core/HStack';
-import { Icon } from '@astryxdesign/core/Icon';
-import { LayoutHeader } from '@astryxdesign/core/Layout';
-import { VStack } from '@astryxdesign/core/VStack';
+import React, { useState } from 'react';
+import { PanelHeader, Pill, ToolButton, ToolCapsule } from './ui';
+import { overviewId } from './scene-model.mjs';
 
-export function WorkspaceHeader({ title, onToggleScenes, scenesOpen }) {
-  return <LayoutHeader padding={0} className="workspace-topbar">
-    <HStack className="workspace-header" align="center" justify="between" gap={2}>
-      <HStack align="center" gap={2} className="workspace-project">
-        <VStack gap={0} className="workspace-project-text">
-          <Heading level={1} maxLines={onToggleScenes ? undefined : 1} className="workspace-title">
-            {onToggleScenes
-              ? <Button size="sm" variant="ghost" label={title} className="workspace-scene-trigger"
-                  aria-label={`${title} · 切换场景`} aria-haspopup="dialog" aria-expanded={scenesOpen}
-                  endContent={<Icon icon={ChevronDown} />} onClick={onToggleScenes} />
-              : title}
-          </Heading>
-        </VStack>
-      </HStack>
-    </HStack>
-  </LayoutHeader>;
+export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus }) {
+  const [opening, setOpening] = useState(false);
+
+  async function openExternal() {
+    setOpening(true);
+    onStatus('');
+    try {
+      const response = await fetch('/api/open-external', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scene: sceneId === overviewId ? '.' : sceneId ?? '' }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        onStatus(result.message || '无法打开系统浏览器');
+      }
+    } catch {
+      onStatus('无法连接画布服务以打开系统浏览器');
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  return <>
+    <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
+      <ToolButton label={narrow ? '切换场景' : '切换场景菜单'}
+        className="workspace-scene-trigger" morph={narrow ? 'drawer' : undefined}
+        icon={narrow && scenesOpen ? 'X' : 'Menu'} onClick={onToggleScenes}
+        aria-keyshortcuts="Meta+. Tab" aria-haspopup={narrow ? 'dialog' : undefined}
+        aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
+      <h1 className="workspace-title" title={title}>{title}</h1>
+    </Pill>
+    <ToolCapsule className="workspace-top-actions" groups={[{
+      id: 'browser', label: '系统浏览器',
+      actions: <ToolButton label="在系统浏览器打开" icon="ExternalLink" onClick={openExternal} disabled={opening} />,
+    }]} />
+  </>;
+}
+
+export function sceneFromAddress() {
+  const scene = new URLSearchParams(window.location.search).get('scene');
+  // 总览的内部 ID 包含冒号，用一个 schema 保留的值传输。
+  return scene === '.' ? overviewId : scene;
+}
+
+export function ScenePanelHeader({ pinned, onToggle, narrow }) {
+  return <PanelHeader className="workspace-scene-heading" title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '取消固定场景菜单' : '固定场景菜单'}
+      size={16} icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} selected={narrow ? undefined : pinned} onClick={onToggle} />} />;
 }

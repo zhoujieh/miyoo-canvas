@@ -22,7 +22,8 @@ const project = path.join(temp, 'project');
 const profile = path.join(temp, 'profile');
 const files = path.join(project, 'canvas');
 const channel = 'miyoo-bridge/1';
-const iframe = '[data-board="inspect"] .board-live-frame';
+const board = '[data-board="inspect"]';
+const iframe = board + ' .board-live-frame';
 const plane = '.canvas-plane';
 const pin = id => '[data-annotation-pin-id="' + id + '"]';
 const row = id => '[data-annotation-id="' + id + '"] button:not([aria-label])';
@@ -85,14 +86,15 @@ try {
       const id = await post(cmd, payload);
       return waitFor(() => b.evaluate(id => window.miyooInspectMessages.find(message => message.id === id), id), cmd);
     }
-    async function screen(selector, child = false) {
-      const [x,y,w,h] = await dom((selector, child) => {
+    async function screen(selector, child = false, [fx, fy] = [.5, .5]) {
+      await b.wait(plane + ':not([data-camera-moving])');
+      const [x,y,w,h] = await dom((selector, child, fx, fy) => {
         const frame = child && document.querySelector('#component');
         const { left, top, width, height } = (frame ? frame.contentDocument : document).querySelector(selector).getBoundingClientRect();
         const bounds = frame && frame.getBoundingClientRect();
-        return [left + (selector === '#card' ? 7 : width/2) + (bounds ? bounds.left + frame.clientLeft : 0),
-          top + height/2 + (bounds ? bounds.top + frame.clientTop : 0), innerWidth, innerHeight];
-      }, selector, child);
+        return [left + (selector === '#card' ? 7 : width * fx) + (bounds ? bounds.left + frame.clientLeft : 0),
+          top + height * fy + (bounds ? bounds.top + frame.clientTop : 0), innerWidth, innerHeight];
+      }, selector, child, fx, fy);
       return b.evaluate((iframe,x,y,w,h) => {
         const rect = document.querySelector(iframe).getBoundingClientRect();
         return [rect.left + x * rect.width / w, rect.top + y * rect.height / h];
@@ -111,9 +113,18 @@ try {
       assert.equal(message.key, expected);
       if (next) await mode(next);
     }
-    async function select(selector, expected, child) {
-      const coords = await screen(selector, child);
+    async function clickFrame(selector, child = false) {
+      const coords = await waitFor(async () => {
+        for (const fractions of [[.5, .5], [.25, .5], [.75, .5]]) {
+          const point = await screen(selector, child, fractions);
+          if (await b.evaluate(([x, y], frame) => document.elementFromPoint(x, y)?.matches(frame), point, iframe)) return point;
+        }
+        return false;
+      }, selector + ' 位于可点击画板内');
       await b.clickAt(...coords);
+    }
+    async function select(selector, expected, child) {
+      await clickFrame(selector, child);
       const message = await waitFor(async () => {
         const event = await latest('inspect-select');
         return event?.element?.selector.endsWith(expected) && event.element;
@@ -188,7 +199,7 @@ try {
     assert.equal(await b.evaluate(() => window.miyooInspectMessages.filter(message => message.type === 'shortcut').length), count);
     await dom(() => document.body.focus());
     await key('z', 'z', 'preview');
-    await b.clickAt(...await screen('#icon'));
+    await clickFrame('#icon');
     assert.equal(await dom(() => window.clickCount), 1);
     await wheel();
     await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop > 0), '预览滚轮放行');
@@ -224,7 +235,7 @@ try {
     console.log('实测 模态叠层提升及归位、样式重放、错误帧口令、危险 CSS 拒绝通过');
 
     async function note(selector, content, child) {
-      await b.clickAt(...await screen(selector, child));
+      await clickFrame(selector, child);
       const composer = '[aria-label="新建标注"] textarea';
       await b.wait(composer);
       await b.fill(composer, content);
@@ -251,22 +262,37 @@ try {
     }, '容器滚动后锚点跟随元素');
     await b.click(row(scrolled.id));
     await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop === 12), '恢复容器滚动位置');
-    await b.wait('[aria-label="标注详情"]');
+    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
     await b.click('button[aria-label="关闭标注"]');
+    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '标注详情退场完成');
     await b.wait(pin(old.id));
+    const settleLegacyPin = () => waitFor(() => b.evaluate(selector => {
+      const pin = document.querySelector(selector);
+      return pin && !pin.closest('[inert]') && !document.querySelector('[data-camera-moving]') &&
+        !pin.getAnimations().length && !pin.parentElement.getAnimations().length;
+    }, pin(old.id)), '旧标注钉位置稳定');
+    await settleLegacyPin();
     const legacy = await b.point(pin(old.id));
     await b.focus(plane);
     await b.key('z');
     await mode('preview');
-    await b.clickAt(...await screen('#open'));
+    await clickFrame('#open');
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal')), '可信点击打开弹窗');
     await waitFor(async () => !await b.query(pin(scrolled.id)), '遮挡后隐藏钉子');
+    await settleLegacyPin();
     assert.deepEqual(await b.point(pin(old.id)), legacy);
-    await new Promise(resolve => setTimeout(resolve, 220));
+    const modalPoint = await dom(() => {
+      document.querySelector('#modal-scroll').scrollTop = 16;
+      const { x, y, width, height } = document.querySelector('#modal-target').getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    });
+    await waitFor(async () => {
+      const reply = await command('captureAnchor', modalPoint);
+      return reply.result?.trail[0]?.target.css === '#open';
+    }, '桥接已采集可信弹窗入口');
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
-    await dom(() => document.querySelector('#modal-scroll').scrollTop = 16);
     const inside = await note('#modal-target', '弹窗内标注');
     assert.equal(inside['x-anchor'].overlay.css, '#modal');
     assert.equal(inside['x-anchor'].trail[0].target.css, '#open');
@@ -278,7 +304,9 @@ try {
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '列表定位自动打开弹窗并恢复容器滚动');
     await b.wait(pin(inside.id));
+    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
     await b.click('button[aria-label="关闭标注"]');
+    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '弹窗标注详情退场完成');
     const previousFrame = await latest('state');
     await post('navigate', { action: 'reload' });
     await waitFor(async () => (await latest('state'))?.token !== previousFrame.token, '弹窗标注页重新加载');
@@ -288,7 +316,9 @@ try {
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '重载后列表恢复弹窗和滚动位置');
     await b.wait(pin(inside.id));
+    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
     await b.click('button[aria-label="关闭标注"]');
+    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '弹窗标注详情退场完成');
     await dom(() => document.querySelector('#modal').close());
     const nested = await note('#child', '同源子页内标注', true);
     assert.equal(nested['x-anchor'].target.css, '#child');

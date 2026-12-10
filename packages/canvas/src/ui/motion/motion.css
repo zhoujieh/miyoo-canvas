@@ -1,0 +1,236 @@
+/* CSS transitions preserve the current value when a surface reverses direction. */
+[data-motion-presence], .desktop-panel {
+  --motion-from: translate(0);
+  opacity: 1;
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+}
+.desktop-panel--left { --motion-from: translateX(-8px); }
+.desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: none; }
+[data-motion-presence="anchor"] { --motion-from: scale(.96); }
+[data-motion-presence="pin"] { --motion-from: scale(.6); }
+[data-motion-presence="notice"] { --motion-from: translateY(-8px); }
+[data-motion-presence="fast"] {
+  transition-duration: var(--motion-fast);
+}
+[data-motion-presence][data-motion-exit], .desktop-panel[inert] {
+  opacity: 0;
+  transform: var(--motion-from);
+  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
+  pointer-events: none;
+}
+:is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
+@starting-style {
+  [data-motion-presence]:not([data-motion-initial="false"]), .desktop-panel:not([inert]) {
+    opacity: 0;
+    transform: var(--motion-from);
+  }
+}
+
+:is([popover], dialog.ui-dialog, dialog.ui-drawer) {
+  --motion-from: scale(.96);
+  --motion-to: none;
+  --motion-origin: center top;
+  opacity: 0;
+  transform: var(--motion-from);
+  transform-origin: var(--motion-origin);
+  /* Retain native top-layer paint during exit without retaining focus or interaction. */
+  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+:is(dialog.ui-dialog, dialog.ui-drawer) {
+  --motion-from: scale(.97);
+  --motion-origin: center;
+  animation: none;
+}
+dialog.ui-drawer { --motion-from: translateY(8px); }
+:is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]) {
+  opacity: 1;
+  transform: var(--motion-to);
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+}
+[popover][role="tooltip"], [popover]:has([role="tooltip"]) {
+  --motion-from: none;
+  transition-duration: var(--motion-fast);
+}
+:is([role="tooltip"], [popover]:has([role="tooltip"])) { pointer-events: none; }
+:is(dialog.ui-dialog, dialog.ui-drawer)::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-exit), display var(--motion-exit) allow-discrete,
+    overlay var(--motion-exit) allow-discrete;
+}
+:is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop {
+  opacity: 1;
+  transition-duration: var(--motion-base);
+}
+@starting-style {
+  :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]) {
+    opacity: 0;
+    transform: var(--motion-from);
+  }
+  :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { opacity: 0; }
+}
+
+[data-motion-collapse], [data-motion-presence="row"] {
+  height: auto;
+  interpolate-size: allow-keywords;
+  transition: height var(--motion-base) var(--ease-in-out), opacity var(--motion-base) var(--ease-out);
+}
+[data-motion-collapsed], [data-motion-presence="row"][data-motion-exit] {
+  height: 0;
+  opacity: 0;
+  overflow: clip;
+}
+[data-motion-presence="row"][data-motion-exit] {
+  transition: height var(--motion-exit) var(--ease-in), opacity var(--motion-exit) var(--ease-in);
+}
+@starting-style {
+  [data-motion-presence="row"]:not([data-motion-initial="false"]), [data-motion-collapse]:not([hidden]) { height: 0; opacity: 0; }
+}
+.ui-motion-collapse-content { display: flow-root; }
+[data-motion-crossfade], .inspector-feedback, .board-move-notice {
+  animation: ui-motion-fade var(--motion-fast) var(--ease-out);
+}
+@keyframes ui-motion-fade { from { opacity: 0; } to { opacity: 1; } }
+
+:is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button) {
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.ui-button:active, .ui-icon-button:active {
+  background-color: color-mix(in srgb, var(--colors-primary) 15%, var(--colors-surface-sunken));
+}
+.review-row-actions, .review-row-meta, .review-row-meta-hidden {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.workspace-connection > span {
+  animation: ui-motion-fade var(--motion-base) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-motion-presence], [data-motion-presence][data-motion-exit], .desktop-panel, .desktop-panel[inert],
+  :is([popover], dialog.ui-dialog, dialog.ui-drawer),
+  :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]),
+  [data-motion-collapse], [data-motion-collapsed] {
+    --motion-from: none;
+    transform: none;
+    transition: opacity var(--motion-fast), visibility var(--motion-fast) allow-discrete,
+      display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
+  }
+  .desktop-panel, .desktop-panel[inert] { transition: opacity var(--motion-fast); }
+  :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
+  :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button) { transition: none; }
+  .workspace-connection > span { animation-duration: var(--motion-fast); }
+  [data-motion-presence="row"][data-motion-exit] { transition: opacity var(--motion-fast); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.workspace, .canvas-plane, .workspace-title, .ui-panel-title, .ui-text, .workspace-connection)::before {
+    transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out);
+  }
+  :is(.workspace, .canvas-plane, .workspace-title, .ui-panel-title, .ui-text) {
+    transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out);
+  }
+  :is(.ui-glass, .ui-panel, .workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule, [data-agent-status-pill]) {
+    transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out),
+      box-shadow var(--motion-base) var(--ease-in-out);
+  }
+}
+
+.ui-alignment-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--colors-inspect) 70%, transparent);
+}
+.ui-alignment-layer line {
+  stroke: currentColor;
+  stroke-width: 1px;
+  stroke-dasharray: 4 4;
+  stroke-linecap: butt;
+}
+.ui-alignment-layer circle { fill: currentColor; }
+.ui-annotation-presence { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
+.ui-annotation-presence:not([data-motion-exit]) .canvas-annotation-overlay { pointer-events: auto; }
+.ui-annotation-presence { transform-origin: var(--annotation-origin, center); }
+
+.canvas-scene-slot:has(.canvas-plane[data-board-moving]) .desktop-panel--floating {
+  transition: none;
+}
+
+.canvas-pin-layer > [data-motion-presence="pin"] { transform: none; }
+.canvas-pin-layer [data-motion-exit] .canvas-screen-pin { pointer-events: none; }
+.canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin {
+  transform-origin: left bottom;
+  transform: translateY(-100%);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.canvas-pin-layer [data-motion-presence="pin"][data-motion-exit] .canvas-screen-pin {
+  transform: translateY(-100%) scale(.6);
+  transition-duration: var(--motion-exit);
+}
+@starting-style {
+  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translateY(-100%) scale(.6); }
+}
+.ui-board-content-cover {
+  position: absolute;
+  inset: 0;
+  background: var(--colors-device-light);
+  pointer-events: none;
+  transition-property: opacity;
+}
+.ui-board-content-cover[data-motion-exit] { transition: opacity var(--motion-base) var(--ease-out); }
+.canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-content-cover {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translateY(-100%); transition: none; }
+  .ui-board-content-cover[data-motion-exit] { transition-duration: var(--motion-fast); }
+}
+
+.ui-board-selection {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  border-radius: var(--board-radius);
+  outline: var(--board-outline-width, 1px) solid var(--canvas-highlight);
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.canvas-board[data-board-selected] > .ui-board-selection { opacity: 1; }
+@media (forced-colors: active) {
+  .ui-board-selection { outline: 1px solid Highlight; }
+}
+.canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-selection {
+  transition: none;
+}
+.ui-motion-marker::before {
+  animation: ui-motion-marker var(--motion-slow) var(--ease-in-out);
+}
+@keyframes ui-motion-marker {
+  from { transform: translate(var(--marker-x), var(--marker-y)); }
+  to { transform: translate(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-motion-marker::before { animation: none; }
+}
+
+.ui-segment-thumb {
+  transform: translateX(calc(100% * var(--segment-selected)));
+  transition: transform var(--motion-base) var(--ease-in-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-segment-thumb { transition: none; }
+}
+
+.canvas-pin-layer [data-motion-presence="pin"]:not([data-motion-exit]) .canvas-screen-pin[data-nudge="true"] {
+  transform: translateY(-100%) translate(2px, -2px) scale(1.08);
+}
+.canvas-screen-pin-number, .canvas-screen-pin-summary { transition: opacity var(--motion-fast); }
+
+:is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])),
+:is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])) *,
+dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
+  pointer-events: none;
+}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { Glyph, MorphGlyph } from './ui/icons';
 import { flushSync } from 'react-dom';
-import { ContextMenu } from '@astryxdesign/core/ContextMenu';
-import { ArrowLeft, ArrowRight, Focus, RefreshCw, SeparatorVertical, SeparatorHorizontal, EyeOff, Eye, X, Eraser } from 'lucide-react';
+import { ContextMenu } from './ui/controls';
 import { contextKind } from './canvas-guides.mjs';
 import { composingEvent } from './review-tools';
 import { useBridgeUpdates } from './board-bridge';
@@ -45,11 +45,12 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
     guides.add(axis, menu?.x ?? rect.left + rect.width / 2, menu?.y ?? rect.top + rect.height / 2);
   };
   const guideItems = [
-    { label: '添加竖向辅助线', icon: SeparatorVertical, onClick: () => add('x') },
-    { label: '添加横向辅助线', icon: SeparatorHorizontal, onClick: () => add('y') },
+    { label: '添加竖向辅助线', icon: 'SeparatorVertical', onClick: () => add('x') },
+    { label: '添加横向辅助线', icon: 'SeparatorHorizontal', onClick: () => add('y') },
     ...(guides.state.lines.length ? [
-      { label: guides.state.visible ? '隐藏辅助线' : '显示辅助线', icon: guides.state.visible ? EyeOff : Eye, onClick: guides.toggle },
-      { label: '清空辅助线', icon: Eraser, onClick: guides.clear },
+      { id: 'guide-visibility', label: guides.state.visible ? '隐藏辅助线' : '显示辅助线',
+        icon: <MorphGlyph kind="visibility" name={guides.state.visible ? 'EyeOff' : 'Eye'} />, onClick: guides.toggle },
+      { label: '清空辅助线', icon: 'Eraser', onClick: guides.clear },
     ] : []),
   ];
   const prefix = [];
@@ -58,13 +59,15 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
     if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});
     else if (action === 'reload') frame?.reload();
   };
-  if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: X, onClick: () => guides.remove(menu.guideId) });
+  if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });
   else if (menu?.boardId) prefix.push(
-    { label: '返回上一页', icon: ArrowLeft, isDisabled: !frame?.ready, onClick: () => navigate('back') },
-    { label: '前进', icon: ArrowRight, isDisabled: !frame?.ready, onClick: () => navigate('forward') },
-    { label: '刷新当前画板', icon: RefreshCw, isDisabled: !frame, onClick: () => navigate('reload') },
-    { label: '聚焦此画板', icon: Focus, onClick: () => onFocusBoard(menu.boardId) },
+    { label: '返回上一页', icon: 'ArrowLeft', isDisabled: !frame?.ready, onClick: () => navigate('back') },
+    { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
+    { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame, onClick: () => navigate('reload') },
+    { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
   );
+  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems].map(item =>
+    typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
-    items={[...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems]}>{children}</ContextMenu>;
+    items={items}>{children}</ContextMenu>;
 }

@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { measureViewport } from './viewport-insets.mjs';
 
 const channel = 'miyoo-bridge/1';
 
@@ -49,7 +50,7 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, changed) {
+function connect(iframe, source, changed, onStatus) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
@@ -82,15 +83,17 @@ function connect(iframe, source, changed) {
     pending.clear();
   }
 
-  function invalidate() {
+  function invalidate(notifyLoading = true) {
     reset();
     iframe.dataset.miyooBridge = source.bridgeOrigin ? 'waiting' : 'disabled';
+    if (notifyLoading) onStatus('loading');
     changed();
   }
 
   function onLoad() {
     loaded = true;
-    invalidate();
+    invalidate(false);
+    if (!source.bridgeOrigin) onStatus('ready');
   }
 
   function receive(event) {
@@ -109,7 +112,13 @@ function connect(iframe, source, changed) {
     if (data.type === 'pagehide') {
       invalidate();
     } else if (data.type === 'state' && validState(data.state, binding.origin === 'null')) {
+      if (data.state.loadFailed === true) {
+        iframe.dataset.miyooBridge = 'failed';
+        onStatus('failed');
+        return;
+      }
       state = data.state;
+      onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
       changed();
     } else if (data.type === 'response') {
@@ -135,7 +144,9 @@ function connect(iframe, source, changed) {
     }
   }
 
+  const onError = () => onStatus('failed');
   iframe.addEventListener('load', onLoad);
+  iframe.addEventListener('error', onError);
   if (source.bridgeOrigin) window.addEventListener('message', receive);
 
   return {
@@ -166,21 +177,20 @@ function connect(iframe, source, changed) {
       void this.request('setTheme', { theme }).catch(() => {});
     },
     reload() {
-      reset();
       loaded = false;
-      iframe.dataset.miyooBridge = source.bridgeOrigin ? 'waiting' : 'disabled';
+      invalidate();
       iframe.src = source.url;
-      changed();
     },
     close() {
       iframe.removeEventListener('load', onLoad);
+      iframe.removeEventListener('error', onError);
       window.removeEventListener('message', receive);
       reset();
     },
   };
 }
 
-export function LiveFrame({ board, source, interactive, mode, bridges }) {
+export function LiveFrame({ board, source, interactive, mode, bridges, hidden, onStatus }) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
   const controller = useRef(null);
@@ -189,7 +199,7 @@ export function LiveFrame({ board, source, interactive, mode, bridges }) {
     const frame = connect(ref.current, source, () => {
       frame.applyTheme(theme.current);
       bridges.changed();
-    });
+    }, onStatus);
     controller.current = frame;
     const unmount = bridges.mount(board.id, frame);
     return () => {
@@ -197,7 +207,7 @@ export function LiveFrame({ board, source, interactive, mode, bridges }) {
       controller.current = null;
       unmount();
     };
-  }, [board.id, bridges, source.url, source.bridgeOrigin, source.themeVia]);
+  }, [board.id, bridges, source.url, source.bridgeOrigin, source.themeVia, onStatus]);
   useLayoutEffect(() => {
     controller.current?.applyTheme(board.theme);
   }, [board.theme]);
@@ -212,16 +222,11 @@ export function LiveFrame({ board, source, interactive, mode, bridges }) {
     let animation, prior;
     function measure() {
       const rect = node.getBoundingClientRect();
-      const plane = node.closest('.canvas-plane').getBoundingClientRect();
-      const left = document.querySelector('.desktop-panel--left:not([inert])')?.getBoundingClientRect();
-      const right = document.querySelector('.desktop-panel--right:not([inert])')?.getBoundingClientRect();
+      const { bounds } = measureViewport(node.closest('.canvas-plane'));
       const metrics = {
         x: rect.left, y: rect.top, sx: rect.width / node.clientWidth, sy: rect.height / node.clientHeight,
         dpr: window.devicePixelRatio || 1,
-        clip: {
-          left: Math.max(0, plane.left, left?.right ?? 0), right: Math.min(innerWidth, plane.right, right?.left ?? innerWidth),
-          top: Math.max(0, plane.top), bottom: Math.min(innerHeight, plane.bottom),
-        },
+        clip: bounds,
       };
       const signature = JSON.stringify(metrics);
       if (signature !== prior) {
@@ -235,5 +240,6 @@ export function LiveFrame({ board, source, interactive, mode, bridges }) {
   }, [key, interactive, mode]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={source.url}
-    tabIndex={interactive ? 0 : -1} data-interactive={interactive} />;
+    style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
+    tabIndex={interactive && !hidden ? 0 : -1} data-interactive={interactive} />;
 }

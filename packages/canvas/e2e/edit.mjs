@@ -20,7 +20,7 @@ const menu = '[role="menu"][aria-label="画板操作"]';
 const liveMenu = '[popover]:popover-open ' + menu + ', ' + menu + '[popover]:popover-open';
 const composer = '.canvas-annotation-overlay :is(form:not(.canvas-reply-composer), .annotation-edit-form) textarea';
 const replyComposer = '.canvas-reply-composer:not(.annotation-edit-form) textarea';
-const titleInput = '.inspector-fields input[aria-label="标题"], .inspector-fields input';
+const titleInput = '.inspector-fields input[aria-label="标题"]';
 const needle = item => item.scene === 'review-order' && item.id !== 'check-total';
 const rawRead = file => readFile(file, 'utf8');
 const parse = async file => JSON.parse(await rawRead(file));
@@ -33,7 +33,7 @@ const annotations = path.join(project, 'canvas', 'annotations.json');
 const layout = path.join(project, 'canvas', 'layout.json');
 await cp(fixture, project, { recursive: true });
 const raw = await rawRead(canvas);
-const testRaw = raw.replace(/("kind": "flow"\n    }),/, '$1,\n    {"id":"secondary-flow","title":"排序验证","kind":"flow"},')
+const testRaw = raw.replace(/("kind": "flow"\n    }),/, '$1,\n    {"id":"secondary-flow","title":"排序验证","kind":"flow","navIcon":"icon-suo"},')
   .replace('"title": "确认订单"', '"title": "确认订单",\n      "x-extra" : [ 1e2, "保留" ]')
   .replace('"device": "phone-small"', '"device": {"w":360,"h":640,"legacy":[ 1e2 ]}');
 await writeFile(canvas, testRaw);
@@ -57,8 +57,19 @@ try {
       await replaceFile(annotations, JSON.stringify(notes, null, 2) + '\n');
     };
     const action = name => 'button[aria-label="' + name + '"]';
+    const clickProjected = async selector => {
+      await b.wait(selector);
+      const point = await waitFor(async () => {
+        const xy = await b.point(selector);
+        await b.mouse('mouseMoved', ...xy, 'none');
+        return await b.evaluate((selector, x, y) => new Promise(resolve => requestAnimationFrame(() => {
+          resolve(document.elementFromPoint(x, y)?.closest(selector) === document.querySelector(selector));
+        })), selector, ...xy) && xy;
+      }, '相机移动后浮动控件可点击：' + selector);
+      await b.clickAt(...point);
+    };
     const noteAction = async label => {
-      await b.click(action('标注操作'));
+      await clickProjected(action('标注操作'));
       await selectMenuItem(label);
     };
     const selectMenuItem = async label => {
@@ -81,7 +92,7 @@ try {
     const camera = () => b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform);
     const focusBoard = async () => {
       await b.click(action('聚焦当前页面'));
-      await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await b.wait(plane + ':not([data-camera-moving])');
     };
     const openMenu = () => b.wait(liveMenu);
     const closeMenu = () => waitFor(async () => !(await b.query(liveMenu)), '菜单关闭');
@@ -103,6 +114,78 @@ try {
 
     await b.call('Page.navigate', { url: app.origin });
     await b.wait(titleButton);
+    const canvasTab = '#workspace-tab-canvas';
+    const canvasPanel = '#workspace-panel-canvas';
+    const inspectorPanel = '#canvas-inspector';
+    const statusHelp = '[data-slot="status-right"] ' + action('打开快捷键一览');
+    const planeRect = () => b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().toJSON(), plane);
+    const selectedBoard = () => b.evaluate(() => document.querySelector('[data-board-surface][data-selected="true"]')?.closest('[data-board]').dataset.board);
+    await b.wait(inspectorPanel + '[inert]');
+    await b.wait('[data-slot="status-left"] [aria-label="服务已连接"]');
+    assert.equal(await b.evaluate(() => document.querySelector('[data-slot="right-dock"]').getBoundingClientRect().width), 0);
+    assert.equal(await b.evaluate(() => document.querySelector('[data-slot="status-agents"]').getBoundingClientRect().width), 0);
+    await shot('p5a-preview');
+    const originalRect = await planeRect();
+    await b.key('v');
+    await b.wait(inspectorPanel + ':not([inert])');
+    assert.deepEqual(await planeRect(), originalRect);
+    await shot('p5a-inspector');
+    await b.click(action('关闭检查器'));
+    await b.wait(inspectorPanel + '[inert]');
+    assert.deepEqual(await planeRect(), originalRect);
+    await b.key('z');
+    await b.click(action('属性 / 修改单'));
+    await b.wait(inspectorPanel + ':not([inert])');
+    await b.key('Escape');
+    await b.wait(inspectorPanel + '[inert]');
+    await b.click(statusHelp);
+    await b.wait('dialog[open][aria-label="快捷键一览"]');
+    await b.key('Escape');
+    await focusBoard();
+    const tabCamera = await camera();
+    const tabSelection = await selectedBoard();
+    await b.evaluate(() => { window.miyooTestCanvasNode = document.querySelector('.canvas-plane'); });
+    const menuTrigger = action('切换场景菜单');
+    await b.click(menuTrigger);
+    await b.wait('#desktop-scenes[inert]');
+    await b.click(menuTrigger);
+    await b.wait('#desktop-scenes:not([inert])');
+    await b.click(action('新建标签页'));
+    await selectMenuItem('需求文档');
+    await b.wait(canvasPanel + '[inert]');
+    assert.equal(await b.query(statusHelp), false);
+    assert.equal(await b.evaluate(sel => document.querySelector(sel) === window.miyooTestCanvasNode
+      && getComputedStyle(document.querySelector(sel).parentNode).opacity === '0', plane), true);
+    const documentPanel = '.workspace-tab-content:not([hidden])';
+    const tabById = '#workspace-tab-extension-1';
+    await b.fill('input[aria-label="文档标题"]', '本机需求');
+    await b.fill(documentPanel + ' textarea', '# Markdown 验收');
+    await b.click(documentPanel + ' button[data-variant="secondary"]');
+    await visibleText(documentPanel + ' .workspace-markdown h1', 'Markdown 验收');
+    await visibleText(tabById, '本机需求');
+    await shot('p5a-markdown');
+    await b.click(canvasTab);
+    assert.equal(await camera(), tabCamera);
+    assert.equal(await selectedBoard(), tabSelection);
+    await b.click(tabById);
+    await visibleText(documentPanel + ' .workspace-markdown h1', 'Markdown 验收');
+    const localMd = path.join(temporary, '本地需求.md');
+    await writeFile(localMd, '# 从本地读取');
+    const { root: dom } = await b.call('DOM.getDocument');
+    const { nodeId: fileInput } = await b.call('DOM.querySelector', { nodeId: dom.nodeId, selector: documentPanel + ' input[type="file"]' });
+    await b.call('DOM.setFileInputFiles', { files: [localMd], nodeId: fileInput });
+    await visibleText(documentPanel + ' .workspace-markdown h1', '从本地读取');
+    await visibleText(tabById, '本地需求');
+    const configuredIcon = '[data-scene-order-id="secondary-flow"] [data-glyph="LockKeyhole"]';
+    await b.wait(configuredIcon);
+    await b.click('[data-scene-order-id="secondary-flow"] .scene-nav-item');
+    await b.wait(canvasTab + '[aria-selected="true"]');
+    await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
+    await b.click('[data-scene-order-id="checkout-flow"] .scene-nav-item');
+    await b.wait(titleButton);
+    await b.click(action('关闭 本地需求'));
+    assert.equal(await b.query(tabById), false);
+    console.log('实测 场景菜单收放和跨标签切场景、Markdown 粘贴与本地读取、画布节点与相机及选中状态保留、状态栏入口和按需检查器通过');
     await focusBoard();
     await b.focus(plane);
     await b.key('c');
@@ -138,21 +221,18 @@ try {
     const addedRaw = await rawRead(annotations);
     const addedPin = '[data-annotation-pin-id="' + added.id + '"]';
     await b.wait(addedPin);
-    const pinTip = () => b.evaluate(selector => {
-      const rect = document.querySelector(selector).getBoundingClientRect();
-      return [rect.left + 6, rect.bottom - 6];
-    }, addedPin);
-    const [pinBefore, boardBefore] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
-    assert.ok(Math.hypot(pinBefore[0] - boardBefore[0], pinBefore[1] - boardBefore[1]) < 2);
+    const pinOffset = () => b.evaluate((pin, board) => {
+      const tip = document.querySelector(pin).getBoundingClientRect();
+      const box = document.querySelector(board).getBoundingClientRect();
+      return Math.hypot(tip.left + 6 - (box.left + box.width / 2), tip.bottom - 6 - (box.top + box.height / 2));
+    }, addedPin, scene + ' .device-content');
+    assert.ok(await pinOffset() < 2);
+    const beforeZoom = await camera();
     await b.focus(plane);
     await b.key('=', meta);
-    await waitFor(async () => (await camera())?.includes('scale('), '相机缩放');
-    await waitFor(async () => {
-      const [tip, center] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
-      return Math.hypot(tip[0] - center[0], tip[1] - center[1]) < 2;
-    }, '缩放后水滴钉尖角保持对齐');
-    const [pinAfter, boardAfter] = await Promise.all([pinTip(), b.point(scene + ' .device-content')]);
-    assert.ok(Math.hypot(pinAfter[0] - boardAfter[0], pinAfter[1] - boardAfter[1]) < 2);
+    await waitFor(async () => (await camera()) !== beforeZoom && (await camera())?.includes('scale('), '相机缩放');
+    await waitFor(async () => await pinOffset() < 2, '缩放后水滴钉尖角保持对齐');
+    assert.ok(await pinOffset() < 2);
     await noteAction('编辑');
     await b.fill(composer, 'P3 已编辑');
     await b.key('Enter');
@@ -172,7 +252,7 @@ try {
     await b.wait(titleButton);
     await focusBoard();
     await b.wait(action('打开标注 3'));
-    await b.click(action('打开标注 3'));
+    await clickProjected(action('打开标注 3'));
     await visibleText('.canvas-annotation-overlay', 'P3 回复');
     await noteAction('删除');
     await b.wait('dialog[open]');
@@ -197,15 +277,17 @@ try {
     const outsideBoard = testRaw.replace('"title": "异常与补充状态"', '"title": "来自外部的更新"');
     await writeFile(canvas + '.tmp', outsideBoard);
     await rename(canvas + '.tmp', canvas);
-    await visibleText('.scene-nav', '来自外部的更新');
+    await visibleText('.workspace-scene-directory .scene-nav', '来自外部的更新');
     const elapsed = Math.round(performance.now() - started);
     assert.ok(elapsed < 2000);
     assert.equal(await camera(), previousCamera);
     assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '保留中的草稿');
     assert.equal(await b.evaluate(() => document.querySelector('[data-selected="true"][data-board-surface]').closest('[data-board]').dataset.board), previousSelection);
     await b.key('Escape');
-    assert.equal(await b.query(composer), false);
+    await waitFor(async () => !await b.query(composer), '输入退场完成');
     await mode('comment');
+    assert.ok(await b.evaluate(selector => document.activeElement?.matches(selector), plane),
+      '关闭标注草稿立即交还画布焦点');
     await b.key('Escape');
     await mode('preview');
     console.log('评论增删改回、重载、输入法保护、版面锚点和外部刷新通过（' + elapsed + ' ms，相机、选中、草稿保留）');
@@ -285,7 +367,7 @@ try {
     await b.fill(replyComposer, '目标将被外部删除的回复');
     await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
     await visibleText('.workspace-inspector', '目标标注已删除，草稿已关闭。');
-    assert.equal(await b.query(composer), false);
+    await waitFor(async () => !await b.query(composer), '输入退场完成');
     await b.clickAt(...(await b.point(hit)).map((value, index) => value - (index === 0 ? 35 : 20)));
     await b.wait(composer);
     assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '');
@@ -314,6 +396,13 @@ try {
     await visibleText(titleButton, '确认订单');
     await propertyShortcut(ctrl | shift);
     await visibleText(titleButton, 'P3 属性修改');
+    const statusHistory = label => '[data-slot="status-right"] ' + action(label) + ':not(:disabled):not([aria-disabled="true"])';
+    await b.click(statusHistory('撤销属性修改'));
+    await visibleText(titleButton, '确认订单');
+    assert.equal(await rawRead(canvas), outsideBoard);
+    await b.click(statusHistory('重做属性修改'));
+    await visibleText(titleButton, 'P3 属性修改');
+    assert.equal(await rawRead(canvas), titleRaw);
     const unrelated = titleRaw.replace('"title": "购物车有商品"', '"title": "外部修改另一画板"');
     assert.notEqual(unrelated, titleRaw);
     await replaceFile(canvas, unrelated);
@@ -339,12 +428,15 @@ try {
     await visibleText(titleButton, 'P3 属性修改');
     assert.equal(await rawRead(canvas), unrelated);
     console.log('③ 无关画板外部修改后仍可撤销、重做，外部字段字节保持原样');
-    const device = 'input[placeholder="预设名或宽 × 高"]';
-    await b.fill(device, '0 × 844');
+    const deviceWidth = 'input[aria-label="画板宽度"]';
+    const deviceHeight = 'input[aria-label="画板高度"]';
+    await b.fill(deviceWidth, '0');
+    await b.fill(deviceHeight, '844');
     await b.key('Enter');
     await visibleText('[role="alert"]', '宽和高必须大于 0');
     assert.equal(await rawRead(canvas), unrelated);
-    await b.fill(device, '400 × 700');
+    await b.fill(deviceWidth, '400');
+    await b.fill(deviceHeight, '700');
     await b.key('Enter');
     await waitFor(async () => (await parse(canvas)).scenes.find(item => item.id === 'review-order').device?.h === 700, '自定义设备写盘');
     await waitFor(async () => !(await b.query('[data-board-dirty]')), '设备表单提交完毕');
@@ -356,11 +448,22 @@ try {
     await propertyShortcut(meta | shift);
     await waitFor(async () => (await rawRead(canvas)) === customDeviceBytes, '重做尺寸保留旧设备字段原字节');
     console.log('补充：自定义尺寸撤销与重做保留旧设备字段字节');
-    await b.wait(device + ":not([readonly])");
-    const [statusField, themeField] = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')]
-      .filter(input => ['ready', 'dark'].includes(input.value)).map(input => input.id));
-    await b.fill('#' + CSSescape(statusField), 'archived');
-    await b.fill('#' + CSSescape(themeField), 'contrast');
+    await b.wait(deviceWidth + ":not([readonly])");
+    const enumControl = name => `.ui-board-properties [role="combobox"][aria-label="${name}"]`;
+    await visibleText(enumControl('状态'), '就绪');
+    await visibleText(enumControl('主题'), '深色');
+    for (const [name, value] of [['状态', 'archived'], ['主题', 'contrast']]) {
+      await b.click(enumControl(name));
+      const option = await waitFor(() => b.evaluate(() => {
+        const item = [...document.querySelectorAll('[popover]:popover-open [role="option"]')]
+          .find(option => option.textContent.trim() === '自定义…');
+        if (!item) return;
+        const box = item.getBoundingClientRect();
+        return [box.left + box.width / 2, box.top + box.height / 2];
+      }), name + '自定义选项');
+      await b.clickAt(...option);
+      await b.fill(`.ui-board-properties input[aria-label="${name}"]`, value);
+    }
     await visibleText('.inspector-fields form', '可保存自定义值');
     await b.key('Enter');
     await waitFor(async () => (await parse(canvas)).scenes.some(item => item.id === 'review-order' &&
@@ -387,12 +490,12 @@ try {
 
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
-    assert.equal(await b.evaluate(() => [...document.querySelectorAll('dialog[open] kbd')]
-      .filter(node => node.getClientRects().length).length), 19);
+    assert.equal(await b.evaluate(() => [...document.querySelectorAll('dialog[open] .ui-shortcut-row')]
+      .filter(row => row.getClientRects().length && row.querySelector('kbd')).length), 21);
     await shot('shortcuts');
     await b.key('Escape');
     await waitFor(async () => !(await b.query('dialog[open]')), '快捷键面板关闭');
-    assert.equal(await b.query(action('快捷键一览')), false);
+    assert.equal(await b.query('.canvas-controls ' + action('打开快捷键一览')), false);
     await b.focus(plane);
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
@@ -548,7 +651,7 @@ try {
     assert.equal(await b.query(liveMenu), false);
     await b.click(action('画布缩放'), 'right');
     assert.equal(await b.query(liveMenu), false);
-    assert.equal(await b.query(action('快捷键一览')), false);
+    assert.equal(await b.query('.canvas-controls ' + action('打开快捷键一览')), false);
     await b.focus(plane);
     await b.key('?', shift);
     await b.click('dialog[open]', 'right');
@@ -577,6 +680,72 @@ try {
     await writeFile(path.join(artifacts, 'annotations-added.json'), addedRaw);
     await writeFile(path.join(artifacts, 'annotations-edited.json'), editedRaw);
     console.log('三种右键菜单、原生菜单让路、键盘位置、禁用项、辅助线和焦点回位通过');
+
+    const flowGroup = '.scene-nav-group[aria-label="用户使用场景"]';
+    const flowHeader = flowGroup + ' .scene-nav-group-heading';
+    const checkoutRow = '[data-scene-order-id="checkout-flow"]';
+    const secondaryRow = '[data-scene-order-id="secondary-flow"]';
+    const order = () => b.evaluate(selector => [...document.querySelectorAll(selector + ' [data-scene-order-id]')]
+      .map(row => row.dataset.sceneOrderId).join(','), flowGroup);
+    const waitOrder = expected => waitFor(async () => await order() === expected.join(','), '场景次序 ' + expected.join('、'));
+    const waitDisplaced = row => waitFor(() => b.evaluate(selector => Boolean(document.querySelector(selector)?.style.transform), row),
+      '拖动到另一场景');
+    const [mouseFromX, mouseFromY] = await b.point(checkoutRow + ' .scene-nav-item');
+    const [mouseToX, mouseToY] = await b.point(secondaryRow + ' .scene-nav-item');
+    await b.mouse('mouseMoved', mouseFromX, mouseFromY, 'none');
+    await b.mouse('mousePressed', mouseFromX, mouseFromY, 'left', 1);
+    await b.wait(checkoutRow + '[data-scene-dragging="true"]');
+    await b.mouse('mouseMoved', mouseToX, mouseToY, 'left', 1);
+    await waitDisplaced(secondaryRow);
+    await b.mouse('mouseReleased', mouseToX, mouseToY);
+    await waitOrder(['secondary-flow', 'checkout-flow']);
+    // @dnd-kit 在放下后的 50ms 内拦截 click，模拟下一次独立操作。
+    await delay(60);
+    await b.click(flowHeader + ' .ui-section-title');
+    await b.wait(flowHeader + '[aria-expanded="false"]');
+    assert.equal((await b.text(flowHeader + ' .ui-section-count')).trim(), '2');
+    await b.call('Page.reload');
+    await b.wait(flowHeader + '[aria-expanded="false"]');
+    await waitFor(() => b.evaluate(selector => document.querySelector(selector).getClientRects().length === 0, checkoutRow), '折叠动效结束');
+
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 560, height: 720, deviceScaleFactor: 1, mobile: true });
+    await b.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const drawer = '.workspace-drawer[open][aria-label="场景"]';
+    const touch = (type, touchPoints = []) => b.call('Input.dispatchTouchEvent', { type, touchPoints });
+    async function tap(selector) {
+      await b.wait(selector);
+      const [x, y] = await waitFor(async () => {
+        const point = await b.point(selector);
+        return b.evaluate(async (selector, [x, y]) => {
+          await new Promise(requestAnimationFrame);
+          const node = document.querySelector(selector);
+          const { left, top, width, height } = node.getBoundingClientRect();
+          const stable = Math.abs(x - (left + width / 2)) < 1 && Math.abs(y - (top + height / 2)) < 1;
+          return stable && document.elementFromPoint(x, y)?.closest(selector) === node && [x, y];
+        }, selector, point);
+      }, '触摸目标可点：' + selector);
+      await touch('touchStart', [{ x, y }]);
+      await touch('touchEnd');
+    }
+    await tap(action('切换场景'));
+    await b.wait(drawer + ' ' + flowHeader + '[aria-expanded="false"]');
+    await tap(flowHeader);
+    await b.wait(flowHeader + '[aria-expanded="true"]');
+    await waitOrder(['secondary-flow', 'checkout-flow']);
+    const [touchFromX, touchFromY] = await b.point(secondaryRow + ' .scene-nav-item');
+    const [touchToX, touchToY] = await b.point(checkoutRow + ' .scene-nav-item');
+    await touch('touchStart', [{ x: touchFromX, y: touchFromY }]);
+    await b.wait(secondaryRow + '[data-scene-dragging="true"]');
+    await touch('touchMove', [{ x: touchToX, y: touchToY }]);
+    await waitDisplaced(checkoutRow);
+    await touch('touchEnd');
+    await waitOrder(['checkout-flow', 'secondary-flow']);
+    await delay(60);
+    await tap(secondaryRow + ' .scene-nav-item');
+    await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
+    await waitFor(async () => !await b.query(drawer), '导航抽屉选中后关闭');
+    console.log('实测 鼠标拖动、折叠刷新记忆、触摸拖动、窄屏抽屉切场景和配置图标通过');
   });
   console.log('截图与字节比对样本：' + artifacts);
 } finally {

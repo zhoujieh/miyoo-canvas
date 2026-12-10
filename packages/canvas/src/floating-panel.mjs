@@ -1,0 +1,84 @@
+const gap = 16;
+const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+export function floatingPanelPosition(target, viewport, obstacles, size) {
+  const bounds = { left: viewport.left + gap, right: viewport.right - gap,
+    top: viewport.top + gap, bottom: viewport.bottom - gap };
+  const width = Math.min(size.width, bounds.right - bounds.left);
+  const height = Math.min(size.height, bounds.bottom - bounds.top);
+  const centerX = (target.left + target.right) / 2;
+  const centerY = (target.top + target.bottom) / 2;
+  const spaces = {
+    right: { ...bounds, left: Math.max(bounds.left, target.right + gap) },
+    left: { ...bounds, right: Math.min(bounds.right, target.left - gap) },
+    top: { ...bounds, bottom: Math.min(bounds.bottom, target.top - gap) },
+    bottom: { ...bounds, top: Math.max(bounds.top, target.bottom + gap) },
+  };
+  const keepClear = obstacles.map(box => ({
+    left: box.left - gap, right: box.right + gap, top: box.top - gap, bottom: box.bottom + gap,
+  }));
+
+  function place(side, space, panelWidth = width, panelHeight = height, atEdge = false) {
+    if (space.right - space.left < panelWidth || space.bottom - space.top < panelHeight) return;
+    const x = side === 'left' ? space.right - panelWidth : side === 'right' ? space.left : centerX - panelWidth / 2;
+    const y = side === 'top' ? (atEdge ? space.top : space.bottom - panelHeight) :
+      side === 'bottom' ? (atEdge ? space.bottom - panelHeight : space.top) : target.top;
+    const left = clamp(x, space.left, space.right - panelWidth);
+    const top = clamp(y, space.top, space.bottom - panelHeight);
+    const rect = { left, top, right: left + panelWidth, bottom: top + panelHeight };
+    if (!keepClear.some(box => overlaps(rect, box))) return { left, top, side, width: panelWidth, height: panelHeight };
+  }
+
+  // Split a region along each obstacle so a full-sized panel can slide past it.
+  function clearSpaces(space) {
+    return keepClear.reduce((regions, box) => regions.flatMap(region => overlaps(region, box) ? [
+      { ...region, right: box.left }, { ...region, left: box.right },
+      { ...region, bottom: box.top }, { ...region, top: box.bottom },
+    ].filter(rect => rect.right > rect.left && rect.bottom > rect.top) : [region]), [space]);
+  }
+
+  if (!overlaps(target, viewport)) {
+    const edges = [
+      ['left', viewport.left - target.right], ['right', target.left - viewport.right],
+      ['top', viewport.top - target.bottom], ['bottom', target.top - viewport.bottom],
+    ].filter(([, distance]) => distance >= 0).sort((a, b) => a[1] - b[1]);
+    for (const [side] of edges) {
+      const dock = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[side];
+      const position = clearSpaces(bounds).map(space => place(dock, space)).find(Boolean);
+      if (position) return { ...position, side };
+    }
+  }
+
+  const sides = ['right', 'left', 'bottom', 'top'];
+  for (const side of sides) {
+    const position = clearSpaces(spaces[side]).map(space => place(side, space, width, height, true)).find(Boolean);
+    if (position) return position;
+  }
+  // A scrollable panel can use the space above or below a wide object.
+  for (const side of ['bottom', 'top', 'right', 'left']) {
+    for (const space of clearSpaces(spaces[side])) {
+      const availableHeight = Math.min(height, space.bottom - space.top);
+      const availableWidth = Math.min(width, space.right - space.left);
+      if (availableHeight < Math.min(height, 160) || availableWidth < Math.min(width, 240)) continue;
+      const position = place(side, space, availableWidth, availableHeight, true);
+      if (position) return position;
+    }
+  }
+
+  // At high zoom the target can cover the entire viewport. Use the edge
+  // with least overlap while keeping the panel away from the canvas chrome.
+  const edges = [
+    ['right', { ...bounds, left: bounds.right - width }],
+    ['left', { ...bounds, right: bounds.left + width }],
+    ['bottom', { ...bounds, top: bounds.bottom - height }],
+    ['top', { ...bounds, bottom: bounds.top + height }],
+  ];
+  const footprint = position => Math.max(0, Math.min(target.right, position.left + position.width) - Math.max(target.left, position.left)) *
+    Math.max(0, Math.min(target.bottom, position.top + position.height) - Math.max(target.top, position.top));
+  const positions = edges.flatMap(([side, space]) => clearSpaces(space).map(region => {
+    return place(side, region, Math.min(width, region.right - region.left), Math.min(height, region.bottom - region.top));
+  })).filter(position => position && position.width >= Math.min(width, 240) && position.height >= Math.min(height, 160));
+  return positions.sort((a, b) => footprint(a) - footprint(b) || b.width * b.height - a.width * a.height)[0]
+    ?? { left: bounds.left, top: bounds.top, width, height, side: 'left' };
+}

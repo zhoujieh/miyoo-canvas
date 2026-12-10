@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
-import { Icon } from '@astryxdesign/core/Icon';
-import { IconButton } from '@astryxdesign/core/IconButton';
-import { Film, ImagePlus, X } from 'lucide-react';
+import { Glyph } from './ui/icons';
+import { PanelHeader, PanelShell } from './ui';
+import { Button, Dialog, IconButton } from './ui/controls';
 
 const MiB = 1024 ** 2;
 const imageTypes = ['image/png', 'image/jpeg'];
@@ -124,12 +123,12 @@ export function AttachmentChips({ attachments, onPreview, onRemove, disabled }) 
   if (!attachments.length) return null;
   return <div className="annotation-images" aria-label={onRemove ? '待发送附件' : '回复附件'}>
     {attachments.map(attachment => <span key={attachment.id} className={onRemove ? "annotation-image-draft" : undefined}>
-      <button type="button" className="annotation-attachment" onClick={() => onPreview(attachment)} title={attachment.name}>
-        <Icon icon={attachment.kind === 'video' ? Film : ImagePlus} />
-        <span>{attachment.name}</span>
-      </button>
+      <Button size="sm" variant="secondary" className="annotation-attachment" onClick={() => onPreview(attachment)}
+        title={attachment.name} icon={<Glyph name={attachment.kind === 'video' ? 'Film' : 'ImagePlus'} />}>
+        <span className="annotation-attachment-name">{attachment.name}</span>
+      </Button>
       {onRemove && <IconButton size="sm" variant="ghost" label={'移除附件 ' + attachment.name}
-        icon={<Icon icon={X} />} isDisabled={disabled} onClick={() => onRemove(attachment.id)} />}
+        icon={<Glyph name="X" />} isDisabled={disabled} onClick={() => onRemove(attachment.id)} />}
     </span>)}
   </div>;
 }
@@ -147,9 +146,11 @@ export function AttachmentDialog({ attachment, onClose }) {
   const url = file ? (blob?.file === file ? blob.url : undefined)
     : video ? mediaURL(attachment.id) : attachment?.dataUrl;
   const change = open => { if (!open) onClose(); };
-  return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} width="min(45rem, 90vw)">
-    <DialogHeader title={attachment?.name || '查看附件'} onOpenChange={change} />
-    {url && (video ? <video className="annotation-attachment-preview" src={url} controls preload="metadata" />
-      : <img className="annotation-attachment-preview" src={url} alt={attachment.name} />)}
+  const title = attachment?.name || '查看附件';
+  return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} aria-label={title} width="min(45rem, 90vw)" padding={0}>
+    <PanelShell header={<PanelHeader title={title} onClose={onClose} />}>
+      {url && (video ? <video className="annotation-attachment-preview" src={url} controls preload="metadata" />
+        : <img className="annotation-attachment-preview" src={url} alt={attachment.name} />)}
+    </PanelShell>
   </Dialog>;
 }

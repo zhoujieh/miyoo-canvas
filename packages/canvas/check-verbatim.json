@@ -616,8 +616,8 @@
     ],
     "target": [
       "packages/canvas/src/flow-adapter.jsx",
-      64,
-      66
+      65,
+      67
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -632,8 +632,8 @@
     ],
     "target": [
       "packages/canvas/src/device-frame.jsx",
-      53,
-      54
+      52,
+      53
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -680,8 +680,8 @@
     ],
     "target": [
       "packages/canvas/src/workspace.jsx",
-      145,
-      153
+      169,
+      179
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -696,8 +696,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas.jsx",
-      183,
-      190
+      190,
+      197
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -712,8 +712,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      166,
-      200
+      156,
+      190
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -728,8 +728,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      120,
-      164
+      110,
+      154
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -744,8 +744,8 @@
     ],
     "target": [
       "packages/canvas/src/review-position.jsx",
-      13,
-      107
+      12,
+      106
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -760,8 +760,8 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      393,
-      399
+      383,
+      390
     ],
     "change": "协议适配、删除业务",
     "kind": "adapter",
@@ -776,11 +776,29 @@
     ],
     "target": [
       "packages/canvas/src/canvas-review.jsx",
-      500,
-      517
+      496,
+      523
     ],
     "change": "协议适配、删除业务",
     "kind": "adapter",
     "reason": "本仓从共享数据源过滤已处理记录，仍显示可定位的旧标注与孤立记录。"
+  },
+  {
+    "name": "画布连线 FlowLink",
+    "sourceRef": "p5a-shell",
+    "source": ["packages/canvas/src/flow-links.jsx", 1, 52],
+    "target": ["packages/canvas/src/flow-links.jsx", 1, 54],
+    "change": "概览档标签显示策略",
+    "kind": "behavior",
+    "reason": "曲线、端点、箭头与标签的几何和绘制沿用原版。"
+  },
+  {
+    "name": "画布连线样式",
+    "sourceRef": "p5a-shell",
+    "source": ["packages/canvas/src/flow-links.css", 1, 29],
+    "target": ["packages/canvas/src/flow-links.css", 1, 29],
+    "change": "主题色适配",
+    "kind": "behavior",
+    "reason": "白色端点与标签文字接入主题 token，几何与概览档的可见性及悬停命中规则沿用 P6a。"
   }
 ]

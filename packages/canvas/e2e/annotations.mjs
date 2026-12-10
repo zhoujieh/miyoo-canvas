@@ -106,7 +106,7 @@ try {
     await waitFor(async () => await zoom() === 0.5, '画布缩放到 50%');
     await b.wait(cluster);
     assert.equal(await b.text(cluster), '2');
-    assert.equal(await b.query(pin('near-one')), false);
+    await waitGone(pin('near-one'));
 
     const mainPin = pin("main-note");
     const pinWidth = () => b.evaluate(selector => document.querySelector(selector).offsetWidth, mainPin);
@@ -156,6 +156,7 @@ try {
     await b.key('Enter');
     await waitFor(async () => (await getNotes()).find(item => item.text === draftText), '恢复草稿后写盘');
     await waitGone(parked);
+    await waitGone(addField);
 
     await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(more(first.id));
@@ -211,7 +212,21 @@ try {
     assert.equal(await currentSource(), edited.replace(/,\n        \{\n          "id": "remove-this",[\s\S]*?\n        \}/, ''));
     console.log('实测 Esc 停泊并恢复提交、菜单完整键盘导航、行内取消／编辑及单条回复删除的字节差异通过');
 
-    await b.click(action('关闭标注'));
+    const closeAnnotation = async () => {
+      await waitFor(async () => {
+        const selector = action('关闭标注');
+        const point = await b.point(selector);
+        if (!point) return false;
+        await b.mouse('mouseMoved', ...point, 'none');
+        const hits = await b.evaluate((selector, x, y) => new Promise(resolve => requestAnimationFrame(() => {
+          resolve(Boolean(document.elementFromPoint(x, y)?.closest(selector)));
+        })), selector, ...point);
+        if (!hits) return false;
+        await b.clickAt(...point);
+        return true;
+      }, '关闭标注按钮可点击');
+    };
+    await closeAnnotation();
     await waitGone(overlay);
     await b.focus(plane);
     await b.key('v');
@@ -266,14 +281,14 @@ try {
       const style = getComputedStyle(button);
       const color = name => {
         const probe = document.createElement("span");
-        probe.style.color = "var(" + name + ")";
+        probe.style.color = name;
         button.append(probe);
         const value = getComputedStyle(probe).color;
         probe.remove();
         return value;
       };
-      return style.backgroundColor === color("--color-text-primary") &&
-        style.color === color("--color-background-surface");
+      return style.backgroundColor === color("#18181B") &&
+        style.color === color("white");
     }, commentTool));
     await hover(pin("near-two"));
     await waitFor(() => b.evaluate(selector => {
@@ -326,9 +341,10 @@ try {
     await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent === '删除').click());
     await waitFor(async () => !(await readdir(media)).length, '视频磁盘回收');
     assert.equal((await fetch(app.origin + location)).status, 404);
+    await waitGone(dialog);
     console.log('实测 粘贴／选取附件、跨标注记忆、纯附件发送、发送前后预览和删除回收通过，视频 HTTP ' + status);
 
-    await b.click(action('关闭标注'));
+    await closeAnnotation();
     await waitGone(overlay);
     await b.focus(plane);
     await b.evaluate(() => {
@@ -346,14 +362,50 @@ try {
     assert.equal(await b.query(dialog + ', [aria-label*="录音"]'), false);
     await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(overlay);
-    await b.clickAt(830, 84);
+    const background = await b.evaluate(() => {
+      for (const y of [84, 120, 820]) {
+        for (const x of [830, 720, 680, 650, 600]) {
+          if (document.elementFromPoint(x, y)?.matches('.canvas-plane, .react-flow__pane')) return [x, y];
+        }
+      }
+    });
+    assert.ok(background, '画布空白可点击');
+    await b.clickAt(...background);
     await waitGone(overlay);
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
     await waitGone('.canvas-pin-layer');
     console.log('实测 R 无采集行为，点画布空白收起详情，编辑态隐藏评注钉');
-    await b.click(board + ' .board-title');
-    await b.key('c');
+    const titleHit = () => b.evaluate(selector => {
+      const title = document.querySelector(selector);
+      const rect = title.getBoundingClientRect();
+      const y = rect.top + rect.height / 2;
+      for (const fraction of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+        const x = rect.left + rect.width * fraction;
+        if (title.contains(document.elementFromPoint(x, y))) return [x, y];
+      }
+    }, board + ' .board-title');
+    let titlePoint = await titleHit();
+    if (!titlePoint) {
+      const transform = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
+      const before = await transform();
+      const [x, y] = background;
+      await b.focus(plane);
+      await b.keyEvent(' ');
+      await b.wait(plane + '[data-space-pan]');
+      await b.mouse('mouseMoved', x, y, 'none');
+      await b.mouse('mousePressed', x, y, 'left', 1);
+      await b.mouse('mouseMoved', x, y + 140, 'left', 1);
+      await b.mouse('mouseReleased', x, y + 140);
+      await b.keyEvent(' ', 0, 'keyUp');
+      await waitFor(async () => await transform() !== before, '空格拖动把画板标题移入视口');
+      titlePoint = await titleHit();
+    }
+    assert.ok(titlePoint, '标题露出的区域可用鼠标点击');
+    await b.clickAt(...titlePoint);
+    await b.wait(board + '[data-board-selected]');
+    await b.click(action('添加标注'));
+    await b.wait(plane + '[data-mode="comment"]');
     await b.wait(row('main-note'));
     await b.wait(pin('main-note'));
     await b.click(row('main-note') + ' [data-annotation-status-action="标记已处理"]');

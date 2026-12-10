@@ -286,7 +286,7 @@ test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配�
   assert.equal(data.status, 200);
   const { runtime } = JSON.parse(data.body);
   assert.equal(runtime.id, 'demo');
-  assert.deepEqual(runtime.policy.liveBudget, { areaRatio: 0.14, maxFrames: 4 });
+  assert.deepEqual(runtime.policy.liveBudget, {});
   assert.doesNotMatch(JSON.stringify(runtime), /codeRoot|local-only|private|aliases/);
   assert.deepEqual(frameSources({ view: canvas }, proxyRuntime(f.profile, f.canvasHost)).split(' ').sort(),
     [f.proxyOrigin, 'http://127.0.0.1:4321', 'https://example.invalid:443'].sort());

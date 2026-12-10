@@ -1,12 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Heading } from '@astryxdesign/core/Heading';
-import { HStack } from '@astryxdesign/core/HStack';
-import { SideNav, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
+import React, { useId, useState } from 'react';
+import { Glyph } from './ui/icons';
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { sceneNavCharacter } from './scene-nav-icons.mjs';
+import { sceneNavGlyph } from './scene-nav-icons.mjs';
 import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
+import { Collapse, sortablePosition } from './ui/motion';
+import { ListRow, SectionHeader } from './ui';
+import { usePanelState } from './ui/use-panel-state';
 
 export function useSceneOrder(scope, storage) {
   const [store] = useState(() => createSceneOrder(scope, storage));
@@ -18,47 +18,28 @@ export function useSceneOrder(scope, storage) {
 }
 
 function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
-  const anchor = useRef(null);
   const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({ id: scene.id, disabled: !canSort });
-  const setRow = useCallback(node => {
-    anchor.current = node;
-    setNodeRef(node);
-  }, [setNodeRef]);
-  const [truncated, setTruncated] = useState(false);
   const label = scene.title;
-  useEffect(() => {
-    const text = anchor.current?.querySelector('.scene-nav-item > span:not([aria-hidden="true"])');
-    if (!text) return;
-    const measure = () => setTruncated(text.clientWidth > 0 && text.scrollWidth > text.clientWidth);
-    const observer = new ResizeObserver(measure);
-    observer.observe(text);
-    document.fonts?.addEventListener('loadingdone', measure);
-    measure();
-    return () => {
-      observer.disconnect();
-      document.fonts?.removeEventListener('loadingdone', measure);
-    };
-  }, [label, selected]);
-  return <Tooltip isEnabled={(truncated || canSort) && !isDragging} content={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
-    placement="end" focusTrigger="always" hasHoverIndication={false}>
-    <div ref={setRow} className="scene-nav-row" data-scene-order-id={scene.id}
+  const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
+  return <div ref={setNodeRef} className="scene-nav-row" data-scene-order-id={scene.id}
       data-scene-dragging={isDragging || undefined} data-scene-reorderable={canSort || undefined}
-      style={{ transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined, transition }}
+      style={sortablePosition(transform, transition)}
       onKeyDown={onKeyDown} {...listeners}>
-      <SideNavItem className="scene-nav-item" label={label} isSelected={selected}
-        icon={<span className="scene-nav-glyph" aria-hidden="true">{sceneNavCharacter(scene.group === 'flow' ? 'flow' : 'page', scene.navIcon)}</span>}
+      <ListRow className="scene-nav-item" text={label} selected={selected}
+        tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
+        icon={<Glyph name={sceneNavGlyph(kind, scene.navIcon)} />}
         aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onClick={() => onSwitch(scene)} />
-    </div>
-  </Tooltip>;
+    </div>;
 }
 
-function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
+function SceneGroup({ title, items, current, onSwitch, onReorder, expanded, onToggle }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { delay: 250, tolerance: 12 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 300, tolerance: 10 } }),
   );
   const canSort = items.length > 1;
+  const key = useId();
 
   function onDragEnd({ active, over }) {
     if (!over || over.id === active.id) return;
@@ -81,23 +62,33 @@ function SceneGroup({ title, hidden, items, current, onSwitch, onReorder }) {
     requestAnimationFrame(() => item.focus());
   }
 
-  return <SideNavSection title={title} isHeaderHidden={hidden}>
-    <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
+  return <section className="scene-nav-group" aria-label={title}>
+    <SectionHeader className="scene-nav-group-heading" trailingChevron title={title} count={items.length}
+      expanded={expanded} controls={key} onToggle={onToggle} />
+    <Collapse open={expanded} id={key}>
+      <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={onDragEnd}>
       <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
         {items.map((scene, index) => <SceneEntry key={scene.id} scene={scene} selected={scene.id === current?.id}
           onSwitch={onSwitch} canSort={canSort} onKeyDown={canSort ? event => onReorderKey(event, index) : undefined} />)}
       </SortableContext>
-    </DndContext>
-  </SideNavSection>;
+      </DndContext>
+    </Collapse>
+  </section>;
 }
 
-export function Scenes({ groups, current, onSwitch, narrow, order }) {
-  return <SideNav className={narrow ? "scene-nav scene-nav--drawer" : "scene-nav"} aria-label="场景列表"
-    header={!narrow && <HStack className="scene-nav-heading" align="center">
-      <Heading level={2} className="panel-title">场景</Heading>
-    </HStack>}>
+export function Scenes({ groups, current, onSwitch, order, total }) {
+  const [collapsed, setCollapsed] = usePanelState('miyoo-scene-groups', []);
+  if (groups[0]?.hidden) {
+    const [overview] = groups[0].items;
+    return <nav className="scene-nav scene-nav-overview" aria-label="场景入口">
+      <ListRow className="scene-nav-item scene-nav-overview-item" text={overview.title} meta={total}
+        selected={overview.id === current?.id} onClick={() => onSwitch(overview)} />
+    </nav>;
+  }
+  return <nav className="scene-nav" aria-label="场景列表">
     {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>
       <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}
+        expanded={!collapsed.includes(id)} onToggle={() => setCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])}
         current={current} onSwitch={onSwitch} onReorder={next => order.reorder(id, next)} />)}
-  </SideNav>;
+  </nav>;
 }

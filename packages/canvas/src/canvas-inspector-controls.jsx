@@ -1,51 +1,49 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
-import { NumberInput } from '@astryxdesign/core/NumberInput';
-import { Popover } from '@astryxdesign/core/Popover';
-import { Section } from '@astryxdesign/core/Section';
-import { Slider } from '@astryxdesign/core/Slider';
-import { Text } from '@astryxdesign/core/Text';
-import { TextInput } from '@astryxdesign/core/TextInput';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Glyph } from './ui/icons';
+import { HStack, IconButton, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { isStyleValue } from './style-handoff-model.mjs';
+import { SectionHeader } from './ui';
 
-export function InspectorSection({ title, action, children }) {
-  return <Section paddingInline={3} paddingBlock={2} variant="transparent" dividers={['bottom']} aria-label={title}
-    className="canvas-inspector-section">
-    <VStack gap={1.5}>
-      <HStack gap={1} vAlign="center" justify="between" className="canvas-inspector-section-title">
-        <Text type="label" size="sm" weight="semibold" className="canvas-inspector-heading">{title}</Text>
+import { Collapse } from './ui/motion';
+
+export function InspectorSection({ title, action, count, expanded = true, onToggle, children }) {
+  const id = useId();
+  return <section aria-label={title} className="canvas-inspector-section">
+      <HStack gap={1} vAlign="center" className="canvas-inspector-section-title">
+        <SectionHeader title={title} count={count} expanded={expanded} controls={id} onToggle={onToggle} />
         {action}
       </HStack>
-      {children}
-    </VStack>
-  </Section>;
+      <Collapse id={id} open={expanded}><VStack gap={1} className="ui-inspector-fields">{children}</VStack></Collapse>
+  </section>;
 }
 
-export function InspectorField({ label, children }) {
-  return <VStack gap={0.5} className="canvas-inspector-field">
+export function InspectorField({ label, children, changed }) {
+  return <VStack gap={0.5} className="canvas-inspector-field" data-changed={changed || undefined}>
     {label && <Text type="caption" size="sm" color="secondary" maxLines={1}>{label}</Text>}
     <HStack gap={1} vAlign="center">{children}</HStack>
   </VStack>;
 }
 
-export function CssInput({ item, icon, onChange }) {
-  const [draft, setDraft] = useState(item.value);
+export function CssInput({ item, icon, color, onChange }) {
+  const displayValue = color ? toHex(item.value)?.toUpperCase() ?? item.value : item.value;
+  const [draft, setDraft] = useState(displayValue);
   const [invalid, setInvalid] = useState(false);
   const interaction = useRef(null);
   useEffect(() => {
     if (!interaction.current) {
-      setDraft(item.value);
+      setDraft(displayValue);
       setInvalid(false);
     }
-  }, [item.value]);
+  }, [displayValue]);
   return <StackItem size="fill">
-    <TextInput label={item.label} isLabelHidden startIcon={icon} size="sm" width="100%" value={draft}
+    <TextInput label={item.label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%" value={draft}
+      title={color && displayValue !== item.value ? item.value : undefined}
       placeholder={item.original} statusVariant="tooltip" isDisabled={item.disabled} data-style-property={item.property}
       status={invalid ? { type: 'error', message: '请输入有效的 CSS 值' } : undefined}
       onFocus={() => { interaction.current = crypto.randomUUID(); }}
       onBlur={() => {
         interaction.current = null;
-        setDraft(item.value);
+        setDraft(displayValue);
         setInvalid(false);
       }}
       onChange={input => {
@@ -64,7 +62,7 @@ export function CssInput({ item, icon, onChange }) {
 export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled, placeholder }) {
   const interaction = useRef(null);
   return <StackItem size="fill">
-    <NumberInput label={label} isLabelHidden startIcon={icon} size="sm" width="100%"
+    <NumberInput label={label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%"
       value={value} isDisabled={disabled} placeholder={placeholder}
       onChange={next => { if (Number.isFinite(next)) onChange(next, interaction.current); }}
       onFocus={() => { interaction.current = crypto.randomUUID(); }}
@@ -190,7 +188,7 @@ export function Swatch({ item, previewValue, onChange, onRestore }) {
       <Text type="label" weight="semibold">{item.label}</Text>
       <ColorPicker initial={toHex(value) || '#ffffff'} onChange={onChange} />
     </VStack>}>
-    <button type="button" disabled={item.disabled} aria-label={'选取' + item.label} className="canvas-inspector-swatch"
+    <IconButton size="sm" variant="ghost" isDisabled={item.disabled} label={'选取' + item.label} className="canvas-inspector-swatch"
       data-painted={swatch ? '' : undefined} style={swatch ? { '--canvas-swatch-color': swatch } : undefined} />
   </Popover>;
 }

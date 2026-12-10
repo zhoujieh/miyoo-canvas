@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef } from 'react';
-import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextArea } from './ui/controls';
 
 export function AnnotationInput({ value, ...props }) {
   const input = useRef(null);

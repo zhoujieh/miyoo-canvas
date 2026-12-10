@@ -1,0 +1,713 @@
+{
+  "schema": "miyoo/0",
+  "items": [
+    {
+      "id": "note-1",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段。当订单包含多件商品且选择分批配送时，请一并核对确认页面与订单详情中的状态说明。",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:00:00Z",
+      "status": "open",
+      "x-attachments": [
+        {
+          "kind": "image",
+          "name": "对照截图.png",
+          "mime": "image/png",
+          "width": 1,
+          "height": 1,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": "note-2",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:01:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-3",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:02:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-4",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:03:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-5",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:04:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-6",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:05:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-7",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:06:00Z",
+      "status": "open",
+      "x-attachments": [
+        {
+          "kind": "image",
+          "name": "对照截图.png",
+          "mime": "image/png",
+          "width": 1,
+          "height": 1,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": "note-8",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致。当订单包含多件商品且选择分批配送时，请一并核对确认页面与订单详情中的状态说明。",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:07:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-9",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:08:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-10",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:09:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-11",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:10:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-12",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:11:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-13",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:12:00Z",
+      "status": "open",
+      "x-attachments": [
+        {
+          "kind": "image",
+          "name": "对照截图.png",
+          "mime": "image/png",
+          "width": 1,
+          "height": 1,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": "note-14",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:13:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-15",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口。当订单包含多件商品且选择分批配送时，请一并核对确认页面与订单详情中的状态说明。",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:14:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-16",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:15:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-17",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:16:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-18",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:17:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-19",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:18:00Z",
+      "status": "open",
+      "x-attachments": [
+        {
+          "kind": "image",
+          "name": "对照截图.png",
+          "mime": "image/png",
+          "width": 1,
+          "height": 1,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": "note-20",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:19:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-21",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:20:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-22",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐。当订单包含多件商品且选择分批配送时，请一并核对确认页面与订单详情中的状态说明。",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:21:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-23",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:22:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-24",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:23:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-25",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:24:00Z",
+      "status": "open",
+      "x-attachments": [
+        {
+          "kind": "image",
+          "name": "对照截图.png",
+          "mime": "image/png",
+          "width": 1,
+          "height": 1,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": "note-26",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:25:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-27",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:26:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-28",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:27:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-29",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段。当订单包含多件商品且选择分批配送时，请一并核对确认页面与订单详情中的状态说明。",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:28:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-30",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:29:00Z",
+      "status": "open"
+    },
+    {
+      "id": "note-31",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:30:00Z",
+      "status": "resolved",
+      "x-attachments": [
+        {
+          "kind": "image",
+          "name": "对照截图.png",
+          "mime": "image/png",
+          "width": 1,
+          "height": 1,
+          "dataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jwD8AAAAASUVORK5CYII="
+        }
+      ]
+    },
+    {
+      "id": "note-32",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:31:00Z",
+      "status": "resolved"
+    },
+    {
+      "id": "note-33",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "核对交付日期与配送时段",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:32:00Z",
+      "status": "resolved"
+    },
+    {
+      "id": "note-34",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.57
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "确认金额行小数位对齐",
+      "author": "李青",
+      "createdAt": "2026-12-09T12:33:00Z",
+      "status": "resolved"
+    },
+    {
+      "id": "note-35",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.71
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "补齐提交成功后的返回入口",
+      "author": "王然",
+      "createdAt": "2026-12-09T12:34:00Z",
+      "status": "resolved"
+    },
+    {
+      "id": "note-36",
+      "scene": "board-1",
+      "sceneTitle": "购物车",
+      "point": {
+        "x": 0.89,
+        "y": 0.85
+      },
+      "device": {
+        "w": 320,
+        "h": 400
+      },
+      "scrollY": 0,
+      "text": "检查失败提示与操作按钮的说明是否一致。当订单包含多件商品且选择分批配送时，请一并核对确认页面与订单详情中的状态说明。",
+      "author": "陈晓",
+      "createdAt": "2026-12-09T12:35:00Z",
+      "status": "resolved"
+    }
+  ]
+}
