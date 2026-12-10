@@ -1,16 +1,162 @@
+import assert from 'node:assert/strict';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { runDesignStates } from './design-states.mjs';
+import { fileURLToPath } from 'node:url';
+import { waitFor } from './cdp.mjs';
+import { runDesignStates, themeScreens } from './design-states.mjs';
 
-const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-screens-'));
-const panels = process.argv.includes('--p6b');
-const output = panels ? new URL('../../../docs/results/p6b-shots/', import.meta.url).pathname : directory;
-await mkdir(output, { recursive: true });
-console.log('截图目录 ' + output);
-async function shot(browser, { state, width, height, variant }) {
-  const filename = path.join(output, `${state}${variant ? '-' + variant : ''}-${width}x${height}.png`);
+const args = process.argv.slice(2);
+assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d'].includes(args[0])), '参数为 --p6b 或 --p6d');
+const p6b = args.includes('--p6b');
+const p6d = args.includes('--p6d');
+const directory = p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
+  : p6b ? fileURLToPath(new URL('../../../docs/results/p6b-shots/', import.meta.url))
+  : await mkdtemp(path.join(tmpdir(), 'miyoo-design-screens-'));
+await mkdir(directory, { recursive: true });
+console.log('截图目录 ' + directory);
+
+async function capture(browser, { state, width, height, theme, variant }) {
+  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d ? '-' + theme : ''}-${width}x${height}.png`);
   await browser.shot(filename);
   console.log(filename);
+  if (p6d && state === 'S4a') {
+    const { clip, overlapsBoard } = await browser.evaluate(() => {
+      const panel = document.querySelector('.ui-inspector').getBoundingClientRect();
+      const x = Math.max(0, Math.floor(panel.left) - 72);
+      const y = Math.max(0, Math.floor(panel.top) - 16);
+      const height = 268;
+      const overlapsBoard = [...document.querySelectorAll('[data-board-surface]')].some(node => {
+        const board = node.getBoundingClientRect();
+        const width = Math.min(panel.right, board.right) - Math.max(panel.left, board.left);
+        const visibleHeight = Math.min(panel.bottom, board.bottom, y + height) - Math.max(panel.top, board.top);
+        return width > 100 && visibleHeight > 60;
+      });
+      return { clip: { x, y, width: Math.min(innerWidth - x, Math.ceil(panel.width) + 88), height, scale: 2 }, overlapsBoard };
+    });
+    assert.ok(overlapsBoard, '局部截图中的检查器覆盖画板');
+    await browser.shot(path.join(directory, `S4a-${theme}-glass-detail.png`), clip);
+  }
 }
-await runDesignStates(output, shot, panels ? ['S10', 'S11'] : undefined, panels ? shot : undefined);
+
+function emulate(browser, theme, transparency = 'no-preference') {
+  return browser.call('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-color-scheme', value: theme },
+    { name: 'prefers-reduced-motion', value: 'reduce' },
+    { name: 'prefers-reduced-transparency', value: transparency },
+  ] });
+}
+
+async function samplePan(browser) {
+  const x = 720, y = 760;
+  const position = () => browser.evaluate(() => document.querySelector('.canvas-plane').style.getPropertyValue('--miyoo-camera-x'));
+  await browser.focus('.canvas-plane');
+  await browser.keyEvent(' ');
+  await browser.mouse('mousePressed', x, y, 'left', 1);
+  const before = await position();
+  await browser.evaluate(() => {
+    window.panFrames = new Promise(resolve => {
+      const intervals = [];
+      requestAnimationFrame(start => {
+        let previous = start;
+        function frame(timestamp) {
+          intervals.push(timestamp - previous);
+          previous = timestamp;
+          if (timestamp - start < 3000) requestAnimationFrame(frame);
+          else resolve(intervals);
+        }
+        requestAnimationFrame(frame);
+      });
+    });
+  });
+  const start = performance.now();
+  while (performance.now() - start < 3000) {
+    const elapsed = performance.now() - start;
+    await browser.mouse('mouseMoved', x + elapsed / 10, y + Math.sin(elapsed / 400) * 55, 'left', 1);
+  }
+  await browser.mouse('mouseReleased', x + 300, y, 'left');
+  await browser.keyEvent(' ', 0, 'keyUp');
+  assert.notEqual(await position(), before, '空格加拖动使画布发生位移');
+  const samples = (await browser.evaluate(() => window.panFrames)).sort((a, b) => a - b);
+  return { frames: samples.length, p50Ms: samples[Math.floor(samples.length * 0.5)],
+    p95Ms: samples[Math.floor(samples.length * 0.95)], maxMs: samples.at(-1), over25Ms: samples.filter(ms => ms > 25).length };
+}
+
+async function verifyTheme(browser) {
+  await emulate(browser, 'dark', 'reduce');
+  const glass = () => browser.evaluate(() => {
+    const style = getComputedStyle(document.querySelector('.ui-tool-capsule'));
+    return [style.backgroundColor, style.backdropFilter];
+  });
+  await waitFor(async () => (await glass())[1] === 'none', '减少透明度');
+  const reduced = await glass();
+  assert.deepEqual(reduced, ['rgb(26, 26, 29)', 'none']);
+  const opaquePan = await samplePan(browser);
+  await emulate(browser, 'dark');
+  await waitFor(async () => (await glass())[1] === 'blur(24px) saturate(1.5)', '恢复玻璃');
+  const glassPan = await samplePan(browser);
+
+  const button = name => `button[aria-label="主题：${name}"]`;
+  const mode = () => browser.evaluate(() => document.documentElement.dataset.theme);
+  const boardPaint = () => browser.evaluate(() => {
+    const style = getComputedStyle(document.querySelector('[data-board-surface]'));
+    return [style.backgroundColor, style.colorScheme, style.backdropFilter];
+  });
+  const board = await boardPaint();
+  assert.deepEqual(board, ['rgb(255, 255, 255)', 'light dark', 'none']);
+  await browser.click(button('跟随系统'));
+  assert.equal(await mode(), 'light');
+  assert.deepEqual(await boardPaint(), board);
+  await browser.click(button('浅色'));
+  assert.equal(await mode(), 'dark');
+  await emulate(browser, 'light');
+  assert.equal(await mode(), 'dark', '显式深色优先于系统浅色');
+
+  const script = await browser.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: '(' + function () {
+      if (window !== window.top) return;
+      const read = () => ({ ready: document.readyState, theme: document.documentElement.dataset.theme,
+        background: getComputedStyle(document.documentElement).backgroundColor });
+      const observer = new MutationObserver(() => {
+        if (!document.documentElement?.dataset.theme) return;
+        window.themeBeforeReady = read();
+        observer.disconnect();
+      });
+      observer.observe(document, { subtree: true, attributes: true, attributeFilter: ['data-theme'] });
+      document.addEventListener('DOMContentLoaded', () => {
+        requestAnimationFrame(() => { window.themeAfterReady = read(); });
+      }, { once: true });
+    }.toString() + ')();',
+  });
+  await browser.call('Page.reload');
+  await waitFor(() => browser.evaluate(() => window.themeAfterReady), 'DOMContentLoaded 后采样');
+  const startUp = await browser.evaluate(() => [window.themeBeforeReady, window.themeAfterReady]);
+  assert.equal(startUp[0].ready, 'loading');
+  assert.ok(['interactive', 'complete'].includes(startUp[1].ready));
+  for (const frame of startUp) {
+    assert.equal(frame.theme, 'dark');
+    assert.equal(frame.background, 'rgb(14, 14, 16)');
+  }
+  await browser.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.identifier });
+  await browser.click(button('深色'));
+  assert.equal(await mode(), 'light');
+  await emulate(browser, 'dark');
+  await waitFor(async () => await mode() === 'dark', '跟随系统实时变深');
+  await emulate(browser, 'light');
+  await waitFor(async () => await mode() === 'light', '跟随系统实时变浅');
+  await emulate(browser, 'dark');
+  console.log(JSON.stringify({ startUp, reduced, opaquePan, glassPan, liveSystemSwitch: true }));
+}
+
+if (p6d) {
+  for (const theme of ['light', 'dark']) {
+    await runDesignStates(directory, async (browser, info) => {
+      await capture(browser, info);
+      if (theme === 'dark' && info.state === 'S1') await verifyTheme(browser);
+    }, themeScreens, { theme, sizes: [[1440, 900]] });
+  }
+} else if (p6b) {
+  await runDesignStates(directory, capture, ['S10', 'S11'], { evidence: capture });
+} else {
+  await runDesignStates(directory, capture);
+}

@@ -7,7 +7,7 @@
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
-.flow-link-dot { fill: white; }
+.flow-link-dot { fill: var(--colors-white); }
 .flow-link-hit {
   fill: none;
   stroke: transparent;
@@ -21,7 +21,7 @@
 .flow-link-label {
   justify-self: center; width: fit-content; max-width: 100%; overflow-wrap: anywhere;
   padding: .18em .42em; border: 0; border-radius: .3em; cursor: pointer; pointer-events: auto;
-  background: var(--canvas-highlight); color: white; font-family: inherit; line-height: 1.2;
+  background: var(--canvas-highlight); color: var(--colors-on-primary); font-family: inherit; line-height: 1.2;
   text-align: center; white-space: normal;
 }
 .flow-link-label:focus-visible {

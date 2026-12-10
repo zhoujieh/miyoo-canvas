@@ -797,8 +797,8 @@
     "sourceRef": "p5a-shell",
     "source": ["packages/canvas/src/flow-links.css", 1, 29],
     "target": ["packages/canvas/src/flow-links.css", 1, 29],
-    "change": "无",
+    "change": "主题色适配",
     "kind": "behavior",
-    "reason": "概览档的可见性及悬停命中规则追加在原版样式之后。"
+    "reason": "白色端点与标签文字接入主题 token，几何与概览档的可见性及悬停命中规则沿用 P6a。"
   }
 ]

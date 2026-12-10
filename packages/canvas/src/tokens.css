@@ -16,6 +16,30 @@
   --colors-success: #388360;
   --colors-warning: #B7791F;
   --colors-danger: #F24822;
+  --colors-review-guide: #0D99FF;
+  --colors-cursor-outline: #FFFFFF;
+  --colors-black: #000000;
+  --colors-white: #FFFFFF;
+
+  /* 画板外观由画板自己的主题决定。 */
+  --colors-device-light: #FFFFFF;
+  --colors-device-dark: #1C2026;
+  --colors-device-cutout: #08090A;
+  --colors-device-muted: #52525B;
+
+  --glass-surface: rgb(255 255 255 / 80%);
+  --glass-inner: rgb(255 255 255 / 60%);
+  --glass-outer: rgb(24 24 27 / 8%);
+  --glass-filter: blur(24px) saturate(1.5);
+  --glass-shadow-floating: rgb(0 0 0 / 6%);
+  --glass-shadow-popup: rgb(0 0 0 / 12%);
+  --glass-elevation-floating: inset 0 0 0 1px var(--glass-inner), 0 0 0 1px var(--glass-outer), 0 1px 2px var(--glass-shadow-floating);
+  --glass-elevation-popup: inset 0 0 0 1px var(--glass-inner), 0 0 0 1px var(--glass-outer), 0 8px 24px var(--glass-shadow-popup);
+  --colors-pin-summary-border: #D5DBE4;
+  --colors-pin-summary-text: #1C2026;
+  --colors-pin-shadow: rgb(0 0 0 / 33.33%);
+  --colors-cursor-shadow: rgb(0 0 0 / 24%);
+  --canvas-highlight: var(--colors-inspect);
 
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
   --typography-mono-family: ui-monospace, 'SF Mono', Menlo, monospace;
@@ -48,7 +72,8 @@
   --elevation-outline: color-mix(in srgb, var(--colors-text) 6%, transparent);
   --elevation-floating: 0 1px 2px var(--elevation-outline), 0 0 0 1px var(--elevation-outline);
   --elevation-popup: 0 8px 24px color-mix(in srgb, var(--colors-text) 12%, transparent), 0 0 0 1px var(--elevation-outline);
-  --panel-header-height: 40px;
+  --panel-header-height: 48px;
+  --panel-header-subtitle-height: 56px;
   --section-header-height: 28px;
   --list-row-height: 32px;
   --list-row-compact-height: 28px;
@@ -61,6 +86,48 @@
   --inspect-marker-size: 6px;
   --presence-dot-size: 6px;
   --empty-state-max-height: 96px;
+}
+
+:root[data-theme="dark"] {
+  --colors-canvas: #0E0E10;
+  --colors-surface: #1A1A1D;
+  --colors-surface-sunken: #26262B;
+  --colors-surface-hover: #26262B;
+  --colors-text: #F4F4F5;
+  --colors-text-secondary: #A8A8B3;
+  --colors-text-tertiary: #8E8E99;
+  --colors-text-disabled: #5C5C66;
+  --colors-border: #2E2E34;
+  --colors-border-strong: #44444C;
+  --colors-primary: #F4F4F5;
+  --colors-on-primary: #18181B;
+  --colors-review: #3DB0FF;
+  --colors-review-guide: var(--colors-review);
+  --colors-inspect: #B684FF;
+  --colors-success: #4FB285;
+  --colors-warning: #D9A441;
+  --colors-danger: #FF7050;
+  --colors-cursor-outline: #F4F4F5;
+  --colors-pin-summary-border: var(--colors-border-strong);
+  --colors-pin-summary-text: var(--colors-text);
+  --glass-surface: rgb(26 26 29 / 84%);
+  --glass-inner: rgb(255 255 255 / 10%);
+  --glass-outer: transparent;
+  --glass-shadow-popup: rgb(0 0 0 / 40%);
+}
+
+@supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px))) {
+  :root, :root[data-theme="dark"] {
+    --glass-surface: var(--colors-surface);
+    --glass-filter: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root[data-theme="dark"] {
+    --glass-surface: var(--colors-surface);
+    --glass-filter: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

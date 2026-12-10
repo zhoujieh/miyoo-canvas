@@ -19,11 +19,10 @@
   justify-content: space-between;
   flex: none;
   gap: var(--spacing-sm);
-  block-size: 48px;
-  min-height: 48px;
+  block-size: var(--panel-header-height);
   padding-block: 0;
 }
-.ui-panel-header[data-subtitle] { block-size: 56px; min-height: 56px; }
+.ui-panel-header[data-subtitle] { block-size: var(--panel-header-subtitle-height); }
 .ui-panel-header .ui-panel-heading { flex: 1; min-inline-size: 0; }
 .ui-panel-header--dialog { padding-inline: var(--spacing-md); }
 .ui-panel-title {
@@ -67,7 +66,7 @@ button.ui-section-header { cursor: pointer; }
   padding: 0 var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-md);
-  background: var(--colors-surface);
+  background: transparent;
   color: var(--colors-text);
   font: var(--typography-body);
   text-align: start;

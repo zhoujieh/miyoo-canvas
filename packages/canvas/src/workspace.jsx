@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
 import { Pin, PinOff, X } from 'lucide-react';
@@ -16,6 +16,7 @@ import { createSceneModel, overviewId } from './scene-model.mjs';
 import { Scenes, useSceneOrder } from './scene-nav';
 import { ScenePanelHeader, WorkspaceHeader, sceneFromAddress } from './workspace-header';
 import { StatusBar } from './status-bar';
+import { themeStore } from './theme.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace-tabs';
 import { canvasTabId } from './workspace-registry.mjs';
@@ -355,8 +356,9 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
 
 function App() {
   const state = useCanvasData();
+  const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
 
-  return <Theme theme={neutralTheme} mode="light">
+  return <Theme theme={neutralTheme} mode={mode}>
     {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} patchDocument={state.patchDocument} fileError={state.error}
       connected={state.connected} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
@@ -370,4 +372,6 @@ document.addEventListener('keydown', event => {
     document.documentElement.dataset.inputModality = 'keyboard';
   }
 }, true);
-createRoot(document.getElementById('workspace')).render(<App />);
+document.addEventListener('DOMContentLoaded', () => {
+  createRoot(document.getElementById('workspace')).render(<App />);
+}, { once: true });

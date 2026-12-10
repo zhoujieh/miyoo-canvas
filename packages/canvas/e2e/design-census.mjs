@@ -5,12 +5,25 @@ import path from 'node:path';
 import { runDesignStates, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
 
-const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1A1AA',
-  'E4E4E7', 'D4D4D8', '009BFF', '9533EC', '388360', 'B7791F', 'F24822', ...agentPalette.map(hex => hex.slice(1))]
-  .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
+const cssTokens = await readFile(new URL('../src/tokens.css', import.meta.url), 'utf8');
+const tokensIn = rule => Object.fromEntries([...rule.matchAll(
+  /(--[\w-]+):\s*(#[\da-f]+|rgba?\([^;]+\)|transparent|var\(--[\w-]+\));/gi)]
+  .map(([, name, value]) => [name, value]));
+function colorTokens(declarations) {
+  function resolve(value) {
+    return value?.startsWith('var(') ? resolve(declarations[value.slice(4, -1)]) : value;
+  }
+  return Object.fromEntries(Object.entries(declarations).map(([name, value]) => [name, resolve(value)])
+    .filter(([, value]) => value));
+}
+const lightDeclarations = tokensIn(cssTokens.match(/^:root \{([^}]+)\}/m)[1]);
+const darkDeclarations = tokensIn(cssTokens.match(/^:root\[data-theme="dark"\] \{([^}]+)\}/m)[1]);
+const lightTokens = colorTokens(lightDeclarations);
+const darkTokens = colorTokens({ ...lightDeclarations, ...darkDeclarations });
+const palette = [...new Set([...Object.values(lightTokens), ...Object.values(darkTokens), ...agentPalette])];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
-  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter'];
+  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -76,7 +89,8 @@ function measure(state, palette, exemptions, checks) {
       if (/^(?:rgba?\(|color\(srgb )/.test(value)) {
         const channels = value.match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi).map(Number);
         const rgb = value.startsWith('rgb') ? channels.slice(0, 3).map(channel => channel / 255) : channels.slice(0, 3);
-        color = [...rgb, channels[3] ?? 1];
+        const alpha = value.endsWith('%)') ? channels[3] / 100 : channels[3] ?? 1;
+        color = [...rgb, alpha];
       } else if (CSS.supports('color', value)) {
         // Chrome 可返回 oklab、display-p3 等形式。用 sRGB 画布统一换算。
         colorContext.globalCompositeOperation = 'copy';
@@ -97,7 +111,7 @@ function measure(state, palette, exemptions, checks) {
     const z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
     return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
   }
-  const references = palette.map(lab);
+  const references = palette.map(value => lab(parseColor(value).slice(0, 3)));
   const allowed = new Map();
   function standardColor(value) {
     if (allowed.has(value)) return allowed.get(value);
@@ -111,18 +125,54 @@ function measure(state, palette, exemptions, checks) {
   }
   const blend = (front, back) => back.map((channel, index) => front[index] * front[3] + channel * (1 - front[3]));
   const light = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  const root = document.documentElement;
+  const rootStyle = css(root);
+  const tokenColor = name => parseColor(rootStyle.getPropertyValue('--' + name).trim());
+  const textPaints = {
+    text: tokenColor('colors-text'),
+    'text-secondary': tokenColor('colors-text-secondary'),
+    'text-tertiary': tokenColor('colors-text-tertiary'),
+  };
+  const glassPaint = tokenColor('glass-surface');
+  const glassBackdrops = {
+    canvas: tokenColor('colors-canvas').slice(0, 3),
+    white: [1, 1, 1],
+    black: [0, 0, 0],
+  };
+  const reverseBackdrop = root.dataset.theme === 'dark' ? 'white' : 'black';
+  const samePaint = (a, b) => a.every((channel, i) => channel === b[i]);
+  function ratio(color, background) {
+    const a = light(background), b = light(blend(color, background));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+  function glassContrast(color, stack, secondary) {
+    return Object.entries(glassBackdrops).map(([backdrop, base]) => ({
+      backdrop, ratio: ratio(color, stack.reduceRight((back, front) => blend(front, back), base)),
+      minimum: secondary && backdrop === reverseBackdrop ? 3 : 4.5,
+    }));
+  }
   function contrast(node, color) {
-    if (!color) return Infinity;
+    if (!color) return [];
     const stack = [];
     for (let current = node; current; current = current.parentElement) {
-      const background = parseColor(css(current).backgroundColor);
+      const style = css(current);
+      const background = parseColor(style.backgroundColor);
       if (!background || background[3] === 0) continue;
       stack.push(background);
       if (background[3] === 1) break;
+      if (style.backdropFilter.includes('blur(')) {
+        const secondary = samePaint(color, textPaints['text-secondary']) || samePaint(color, textPaints['text-tertiary']);
+        return glassContrast(color, stack, secondary);
+      }
     }
-    const background = stack.reduceRight((back, front) => blend(front, back), [1, 1, 1]);
-    const a = light(background), b = light(blend(color, background));
-    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    return [{ backdrop: 'actual', ratio: ratio(color, stack.reduceRight((back, front) => blend(front, back), [1, 1, 1])), minimum: 4.5 }];
+  }
+  const glassTextContrast = Object.fromEntries(Object.entries(textPaints)
+    .map(([token, color]) => [token, glassContrast(color, [glassPaint], token !== 'text')]));
+  for (const [token, samples] of Object.entries(glassTextContrast)) {
+    for (const sample of samples) {
+      if (sample.ratio < sample.minimum) issue('contrast', root, { token, ...sample });
+    }
   }
 
   const panelText = new Map();
@@ -132,6 +182,26 @@ function measure(state, palette, exemptions, checks) {
   const nonConforming = [];
   const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *')]
     .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
+  const glassSurfaces = [
+    '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule', '[data-agent-status-pill]',
+    '.ui-panel:not(.workspace-drawer > .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu',
+    '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))',
+    '[role="tooltip"]', '.canvas-annotation-card',
+  ].join(', ');
+  const disabledPaint = tokenColor('colors-text-disabled');
+  const glassExpected = {
+    backdrop: rootStyle.getPropertyValue('--glass-filter').trim(),
+    surface: glassPaint,
+  };
+  for (const node of document.querySelectorAll(glassSurfaces)) {
+    if (!visible(node) || (activeDialog && !activeDialog.contains(node))) continue;
+    const style = css(node);
+    const background = parseColor(style.backgroundColor);
+    if (style.backdropFilter !== glassExpected.backdrop || background.some((value, i) => Math.abs(value - glassExpected.surface[i]) > 0.001)) {
+      issue('glass', node, { background: style.backgroundColor, backdrop: style.backdropFilter });
+    }
+  }
+  let minimumContrast = Infinity;
   for (const node of nodes) {
     checked++;
     const s = css(node);
@@ -143,14 +213,23 @@ function measure(state, palette, exemptions, checks) {
       used.weight.add(s.fontWeight);
       if (!linkLabel && !['11px', '12px', '13px', '15px'].includes(s.fontSize)) issue('size', node, s.fontSize);
       if (!['400', '500', '600'].includes(s.fontWeight)) issue('weight', node, s.fontWeight);
-      const ratio = contrast(node, parseColor(s.color));
+      const paint = parseColor(s.color);
+      const samples = contrast(node, paint);
       const disabledText = node.matches(':disabled, [aria-disabled="true"]') &&
-        s.color === 'rgb(161, 161, 170)' && s.cursor === 'not-allowed';
-      if (ratio < 4.5 && !disabledText) issue('contrast', node, `${ratio.toFixed(2)}:1`);
+        samePaint(paint, disabledPaint) && s.cursor === 'not-allowed';
+      if (!disabledText) {
+        if (!exemptions.some(item => item.checks.includes('contrast') && node.closest(item.selector))) {
+          minimumContrast = Math.min(minimumContrast, ...samples.map(sample => sample.ratio));
+        }
+        for (const sample of samples) if (sample.ratio < sample.minimum) issue('contrast', node, sample);
+      }
       const panel = node.closest(panels);
       if (panel && !node.closest(headers)) {
-        if (!panelText.has(panel)) panelText.set(panel, new Set());
-        panelText.get(panel).add(`${s.fontSize} × ${s.fontWeight} × ${s.color}`);
+        if (!panelText.has(panel)) panelText.set(panel, new Map());
+        const style = `${s.fontSize} × ${s.fontWeight} × ${s.color}`;
+        const sample = panelText.get(panel).get(style) ?? [];
+        if (sample.length < 3) sample.push({ element: labelOf(node), text: node.value || node.textContent.trim() });
+        panelText.get(panel).set(style, sample);
       }
     }
     const radii = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius];
@@ -255,7 +334,7 @@ function measure(state, palette, exemptions, checks) {
     }
   }
   for (const { node, value } of nonConforming) issue('spacing', node, value);
-  for (const [panel, typography] of panelText) if (typography.size > 3) issue('hierarchy', panel, [...typography]);
+  for (const [panel, typography] of panelText) if (typography.size > 3) issue('hierarchy', panel, Object.fromEntries(typography));
   const panelGeometry = [];
   const headerGeometry = [];
   const midpoint = rect => rect.top + rect.height / 2;
@@ -306,7 +385,7 @@ function measure(state, palette, exemptions, checks) {
     const style = css(label);
     const fontSize = parseFloat(style.fontSize);
     const expectedSize = 10 * (0.65 + 0.35 * zoom) / zoom;
-    if (style.backgroundColor !== highlightColor || style.color !== 'rgb(255, 255, 255)' ||
+    if (style.backgroundColor !== highlightColor || !samePaint(parseColor(style.color), tokenColor('colors-on-primary')) ||
         Math.abs(fontSize - expectedSize) > 0.001 ||
         Math.abs(parseFloat(style.borderTopLeftRadius) - fontSize * 0.3) > 0.001 ||
         Math.abs(parseFloat(style.paddingTop) - fontSize * 0.18) > 0.001 ||
@@ -325,15 +404,30 @@ function measure(state, palette, exemptions, checks) {
   const spacing = Object.fromEntries(spacingByRegion);
   const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
     outsideGrid: result.outsideGrid + value.outsideGrid }), { total: 0, outsideGrid: 0 });
-  return { checked, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
+  const cursorColors = state === 'S8' ? [...document.querySelectorAll('.agent-pointer')].map(node => css(node).fill) : [];
+  const cursorDeltaE = cursorColors.flatMap((color, i) => cursorColors.slice(i + 1).map(other => {
+    const first = lab(parseColor(color)), second = lab(parseColor(other));
+    return Math.hypot(...first.map((value, index) => value - second[index]));
+  }));
+  return { checked, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
     violations, details, regions, spacing, grid, panelGeometry, headerGeometry,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
 
 const args = process.argv.slice(2);
 const strict = args.includes('--strict');
-const subset = args.filter(arg => !arg.startsWith('--'));
-assert.ok(args.every(arg => arg === '--strict' || states.includes(arg)), '参数为 --strict 或截图状态');
+let theme = 'light';
+const subset = [];
+for (let index = 0; index < args.length; index++) {
+  const arg = args[index];
+  if (arg === '--theme') {
+    theme = args[++index];
+    assert.ok(['light', 'dark'].includes(theme), '--theme 须指定 light 或 dark');
+  } else if (arg !== '--strict') {
+    assert.ok(states.includes(arg), '参数为 --strict、--theme light|dark 或截图状态');
+    subset.push(arg);
+  }
+}
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];
@@ -342,11 +436,12 @@ await runDesignStates(directory, async (browser, { state, width, height, drawer,
   const expectedTitle = { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注' }[state];
   if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
-  report.push({ state, width, height, drawer, variant, ...result });
-  console.log(`${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
-}, subset.length ? subset : states, { drawers: true });
+  report.push({ theme, state, width, height, drawer, variant, ...result });
+  console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
+}, subset.length ? subset : states, { drawers: true, theme });
 const filename = path.join(directory, 'design-census.json');
-await writeFile(filename, JSON.stringify({ thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
-  contrast: 4.5, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
+await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette },
+  thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
+    contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, emptyHeight: 136 }, report }, null, 2) + '\n');
 console.log('普查报告 ' + filename);
 if (strict && report.some(result => result.failed.length)) process.exitCode = 1;
