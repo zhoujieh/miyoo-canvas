@@ -3,11 +3,8 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { applyOverrides, read, StoreError, validate } from '@miyoo/schema';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
-
-export function within(base, target) {
-  const relative = path.relative(base, target);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
+import { within } from './project-location.mjs';
+export { within };
 
 export async function projectScope(descDir, profileDir) {
   return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');

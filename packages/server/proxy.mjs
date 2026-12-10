@@ -4,8 +4,19 @@ import { lookup } from 'node:dns';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
 
+function loadBridgeScript() {
+  for (const rel of ['./bridge.js', '../bridge.js']) {
+    try {
+      return readFileSync(new URL(rel, import.meta.url), 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  throw new Error('找不到 bridge.js');
+}
+
 const bridgePath = '/__miyoo/bridge.js';
-const bridgeScript = readFileSync(new URL('./bridge.js', import.meta.url), 'utf8');
+const bridgeScript = loadBridgeScript();
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',

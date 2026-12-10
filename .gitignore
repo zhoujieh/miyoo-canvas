@@ -6,7 +6,6 @@ node_modules/
 .demo/
 
 /docs/local/
-/packages/canvas/dist/
 
 probes/embed/.results.json
 probes/perf/.results.json

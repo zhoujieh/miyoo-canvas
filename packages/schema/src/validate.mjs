@@ -47,8 +47,19 @@ ajv.addFormat('miyoo-date-time', dateTime);
 ajv.addFormat('miyoo-service-path', value => value.startsWith('/') &&
   !value.startsWith('//') && !unsafeUrlCharacters.test(value));
 
+function readSchema(name) {
+  for (const dir of ['../schema/', './schema/']) {
+    try {
+      return JSON.parse(readFileSync(new URL(dir + name + '.schema.json', import.meta.url), 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  throw new Error('找不到 schema 文件：' + name);
+}
+
 const schemas = Object.fromEntries(names.map(name => {
-  const schema = JSON.parse(readFileSync(new URL('../schema/' + name + '.schema.json', import.meta.url), 'utf8'));
+  const schema = readSchema(name);
   ajv.addSchema(schema);
   return [name, schema];
 }));

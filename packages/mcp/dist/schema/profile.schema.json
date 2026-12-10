@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:miyoo:schema:v0:profile",
+  "type": "object",
+  "required": [
+    "schema",
+    "id"
+  ],
+  "properties": {
+    "schema": {
+      "const": "miyoo/0"
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 30,
+      "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "not": {
+        "pattern": "^(?:canvas|www|api|miyoo)$"
+      }
+    },
+    "name": {
+      "type": "string"
+    },
+    "codeRoot": {
+      "type": "string",
+      "minLength": 1
+    },
+    "canvasDir": {
+      "type": "string",
+      "minLength": 1
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "origin"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 30,
+            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": {
+              "pattern": "^(?:canvas|www|api|miyoo)$"
+            }
+          },
+          "origin": {
+            "type": "string"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "proxy": {
+            "type": "boolean"
+          },
+          "writes": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string"
+              },
+              "allow": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "type": "string",
+                      "pattern": "^[A-Z][A-Z0-9-]*$"
+                    },
+                    "path": {
+                      "type": "string",
+                      "format": "miyoo-service-path"
+                    },
+                    "match": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "originAgentCluster": {
+            "type": "boolean"
+          },
+          "themeVia": {
+            "type": "string"
+          },
+          "themeParam": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "stripFrameHeaders": {
+          "type": "boolean"
+        },
+        "stripCspSandbox": {
+          "type": "boolean"
+        },
+        "liveBudget": {
+          "type": "object",
+          "properties": {
+            "areaRatio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "maxFrames": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "w",
+          "h"
+        ],
+        "properties": {
+          "w": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "h": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    }
+  }
+}

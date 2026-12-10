@@ -1,17 +1,36 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { computeAutoPosition } from '../layout-helper.mjs';
+import { stopRunningServer } from '../../server/control.mjs';
+import { projectIdFor, resolveProjectLocation } from '../../server/project-location.mjs';
 import { start } from '../../server/server.mjs';
+import { RUNTIME_VERSION } from '../../server/version.mjs';
 
+const execFileAsync = promisify(execFile);
 const server = fileURLToPath(new URL('../server.mjs', import.meta.url));
 const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(err => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
 
 function launch(t, cli, env = process.env) {
   const child = spawn(process.execPath, [server, ...cli], { env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -43,11 +62,13 @@ function launch(t, cli, env = process.env) {
     child.stdin.write((badJson ? '{' : JSON.stringify(packet)) + '\n');
     return result;
   }
-  async function tool(name, args, fail = false) {
+  async function tool(name, args, { fail = false, raw = false } = {}) {
     const { result, error } = await rpc('tools/call', { name, arguments: args });
     assert.equal(error, undefined);
     assert.equal(Boolean(result.isError), fail, result.content[0].text);
-    return fail ? result.content[0].text : JSON.parse(result.content[0].text);
+    const text = result.content[0].text;
+    if (fail || raw) return text;
+    return JSON.parse(text);
   }
   return { rpc, tool, notification: method => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n') };
 }
@@ -82,16 +103,28 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     await rm(project, { recursive: true, force: true });
   });
   const c = launch(t, ['--project', project, '--server', app.origin]);
-  assert.deepEqual((await c.rpc('initialize', { protocolVersion: '2025-03-26' })).result, {
-    protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'miyoo-canvas', version: '0.0.0' },
-  });
+  const initResult = (await c.rpc('initialize', { protocolVersion: '2025-03-26' })).result;
+  assert.equal(initResult.protocolVersion, '2025-03-26');
+  assert.deepEqual(initResult.capabilities, { tools: {}, prompts: {} });
+  assert.deepEqual(initResult.serverInfo, { name: 'miyoo-canvas', version: RUNTIME_VERSION });
+  assert.match(initResult.instructions, /miyoo_guide/);
+  assert.match(initResult.instructions, /miyoo_init_project/);
+
   c.notification('notifications/initialized');
   assert.deepEqual((await c.rpc('ping')).result, {});
   assert.equal((await c.rpc('ping', null, true)).error.code, -32700);
   assert.equal((await c.rpc('unknown')).error.code, -32601);
   assert.equal((await c.rpc('tools/call', {})).error.code, -32602);
   assert.deepEqual((await c.rpc('tools/list')).result.tools.map(tool => tool.name), [
-    'miyoo_get_state', 'miyoo_upsert_board', 'miyoo_set_presence', 'miyoo_clear_presence',
+    'miyoo_guide',
+    'miyoo_init_project',
+    'miyoo_status',
+    'miyoo_get_state',
+    'miyoo_upsert_board',
+    'miyoo_upsert_link',
+    'miyoo_remove',
+    'miyoo_set_presence',
+    'miyoo_clear_presence',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
@@ -126,8 +159,8 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   });
   assert.deepEqual((await readJson(layout)).nodes['parallel-board'], { x: 2100, y: 356 });
   const beforeInvalid = await Promise.all([readFile(canvas, 'utf8'), readFile(layout, 'utf8')]);
-  assert.match(await c.tool('miyoo_upsert_board', { boardId, parent: 'missing-parent', x: 72 }, true), /parent/);
-  assert.match(await c.tool('miyoo_upsert_board', { boardId, device: { w: -1, h: 720 } }, true), /device/);
+  assert.match(await c.tool('miyoo_upsert_board', { boardId, parent: 'missing-parent', x: 72 }, { fail: true }), /parent/);
+  assert.match(await c.tool('miyoo_upsert_board', { boardId, device: { w: -1, h: 720 } }, { fail: true }), /device/);
   assert.deepEqual(await Promise.all([readFile(canvas, 'utf8'), readFile(layout, 'utf8')]), beforeInvalid);
   for (const content of beforeInvalid) assert.doesNotMatch(content, /mcp-(?:alpha|beta|gamma)|agentId|expiresAt/);
 });
@@ -144,5 +177,235 @@ test('MIYOO_PROJECT 与 MIYOO_SERVER 配置下，服务离线仍保存画板并�
   const result = await c.tool('miyoo_upsert_board', { boardId: 'offline-board', x: 15, agentId: 'offline' });
   assert.equal(result.board.id, 'offline-board');
   assert.deepEqual((await readJson(file)).nodes['offline-board'], { x: 15, y: 0 });
-  assert.match(await c.tool('miyoo_set_presence', { agentId: 'offline', name: 'Codex' }, true), /fetch failed/);
+  assert.match(await c.tool('miyoo_set_presence', { agentId: 'offline', name: 'Codex' }, { fail: true }), /fetch failed/);
+});
+
+test('miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数校验', { timeout: 6000 }, async t => {
+  const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-guide-'));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await cp(fixture, project, { recursive: true });
+  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49998']);
+
+  const guide = await c.tool('miyoo_guide', {}, { raw: true });
+  for (const pattern of [
+    /分组.*页面.*场景/,
+    /已有页面/,
+    /占位板/,
+    /building/,
+    /ready/,
+    /禁止一次铺满/,
+    /phone-small/,
+    /tablet/,
+    /desktop-wide/,
+    /不要.*手机/,
+    /160/,
+    /120/,
+    /2400/,
+    /源板右侧/,
+    /miyoo_get_state/,
+    /miyoo_status/,
+  ]) {
+    assert.match(guide, pattern);
+  }
+
+  const listReply = (await c.rpc('prompts/list')).result;
+  assert.deepEqual(listReply.prompts.map(item => item.name), ['init', 'add']);
+
+  const initPrompt = (await c.rpc('prompts/get', { name: 'init', arguments: {} })).result;
+  assert.equal(initPrompt.messages[0].role, 'user');
+  assert.match(initPrompt.messages[0].content.text, /miyoo_init_project/);
+
+  const addPrompt = (await c.rpc('prompts/get', { name: 'add', arguments: { feature: '结账与支付确认页' } })).result;
+  assert.match(addPrompt.messages[0].content.text, /结账与支付确认页/);
+
+  assert.equal((await c.rpc('prompts/get', { name: 'add', arguments: {} })).error.code, -32602);
+  assert.equal((await c.rpc('prompts/get', { name: 'missing', arguments: {} })).error.code, -32602);
+});
+
+test('miyoo_init_project 端口推断、需确认、幂等、路径安全与服务切换', { timeout: 12000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-init-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const appWithPkg = path.join(tmp, 'vite-app');
+  const appBare = path.join(tmp, 'bare-app');
+  const outsideTarget = path.join(tmp, 'outside-secret');
+  const port = await getFreePort();
+  const origin = `http://canvas.localhost:${port}`;
+
+  await mkdir(appWithPkg, { recursive: true });
+  await mkdir(appBare, { recursive: true });
+  await mkdir(outsideTarget, { recursive: true });
+  await writeFile(path.join(appWithPkg, 'package.json'), JSON.stringify({
+    name: 'vite-app',
+    scripts: { dev: 'vite --port 5175' },
+  }));
+
+  t.after(async () => {
+    await stopRunningServer({ origin }).catch(() => {});
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const env = { ...process.env, MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' };
+  const c1 = launch(t, ['--project', appWithPkg, '--server', origin], env);
+
+  // 路径安全负例不得写入工作区外。
+  assert.match(await c1.tool('miyoo_init_project', { project: '../outside-secret', startServer: false }, { fail: true }), /\.\./);
+  assert.match(await c1.tool('miyoo_init_project', { project: '/etc', startServer: false }, { fail: true }), /绝对路径/);
+  assert.match(await c1.tool('miyoo_init_project', { canvasDir: 'other', startServer: false }, { fail: true }), /canvas/);
+  await symlink(outsideTarget, path.join(appBare, 'canvas'));
+  assert.match(await c1.tool('miyoo_init_project', { project: '../bare-app', startServer: false }, { fail: true }), /\.\./);
+  const cBare = launch(t, ['--project', appBare, '--server', origin], env);
+  assert.match(await cBare.tool('miyoo_init_project', { startServer: false }, { fail: true }), /符号链接/);
+  await unlink(path.join(appBare, 'canvas'));
+
+  // 首次初始化推断端口并拉起服务。
+  const first = await c1.tool('miyoo_init_project', { startServer: true });
+  assert.equal(first.ok, true);
+  assert.equal(first.url, origin + '/');
+  assert.deepEqual(first.created, { profile: true, canvas: true, layout: true });
+  assert.equal(first.inferredService.origin, 'http://127.0.0.1:5175');
+  assert.deepEqual(first.needsConfirmation, []);
+  assert.equal(first.server.action, 'started');
+
+  const status1 = await c1.tool('miyoo_status', {});
+  assert.equal(status1.server.running, true);
+  assert.equal(status1.server.matchesCurrentProject, true);
+  assert.equal(status1.boardCount, 0);
+  assert.deepEqual(status1.diagnostics, []);
+
+  // 验证项目内不含 profile.json 且与 MIYOO_HOME 分离。
+  await assert.rejects(lstat(path.join(appWithPkg, 'canvas/profile.json')), { code: 'ENOENT' });
+  const files = [
+    path.join(appWithPkg, 'canvas/canvas.json'),
+    path.join(appWithPkg, 'canvas/layout.json'),
+    path.join(first.profileDir, 'profile.json'),
+  ];
+  const beforeBytes = await Promise.all(files.map(file => readFile(file, 'utf8')));
+
+  // 重复初始化幂等，不覆盖已有文件字节。
+  const second = await c1.tool('miyoo_init_project', { startServer: true });
+  assert.deepEqual(second.created, { profile: false, canvas: false, layout: false });
+  assert.equal(second.server.action, 'running');
+  assert.deepEqual(await Promise.all(files.map(file => readFile(file, 'utf8'))), beforeBytes);
+
+  // 无 package.json 时提示需确认，且切换第二个项目时服务重新指向且不污染原项目。
+  const secondProj = await cBare.tool('miyoo_init_project', { startServer: true });
+  assert.equal(secondProj.needsConfirmation.length, 1);
+  assert.equal(secondProj.server.action, 'repointed');
+  assert.deepEqual(await Promise.all(files.map(file => readFile(file, 'utf8'))), beforeBytes);
+  const bareStatus = await cBare.tool('miyoo_status', {});
+  assert.equal(bareStatus.server.matchesCurrentProject, true);
+  const firstStatusAfterRepoint = await c1.tool('miyoo_status', {});
+  assert.equal(firstStatusAfterRepoint.server.matchesCurrentProject, false);
+});
+
+test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除保护', { timeout: 10000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-layout-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const project = path.join(tmp, 'proj');
+  await mkdir(project, { recursive: true });
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const env = { ...process.env, MIYOO_HOME: miyooHome };
+  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49997'], env);
+  await c.tool('miyoo_init_project', { startServer: false, serviceOrigin: 'http://127.0.0.1:5173' });
+
+  // 1) 同组并发新增多块板：自动创建父分组、从左到右不重叠、超行宽换行（tablet 768x1024，两块共 1696<=2400，第三块超 2400 换行）。
+  const [b1, b2, b3, b4] = await Promise.all([
+    c.tool('miyoo_upsert_board', { boardId: 'p1', title: '步骤1', parent: 'checkout', parentTitle: '结账流', parentKind: 'flow', device: 'tablet' }),
+    c.tool('miyoo_upsert_board', { boardId: 'p2', title: '步骤2', parent: 'checkout', device: 'tablet' }),
+    c.tool('miyoo_upsert_board', { boardId: 'p3', title: '步骤3', parent: 'checkout', device: 'tablet' }),
+    c.tool('miyoo_upsert_board', { boardId: 'p4', title: '步骤4', parent: 'checkout', device: 'tablet' }),
+  ]);
+  assert.deepEqual(b1.position, { x: 0, y: 0 });
+  assert.deepEqual(b2.position, { x: 768 + 160, y: 0 });
+  assert.equal(b3.position.x, 0);
+  assert.equal(b3.position.y, 1024 + 44 + 120);
+  assert.deepEqual(b4.position, { x: 768 + 160, y: 1024 + 44 + 120 });
+
+  // 验证直接调用 computeAutoPosition：若有入边指向新板，优先放源板右侧不重叠位置。
+  const linkedPos = computeAutoPosition({
+    canvas: {
+      groups: [{ id: 'g1', title: 'G1', kind: 'free' }],
+      pages: [],
+      scenes: [
+        { id: 'src', parent: 'g1', source: { kind: 'placeholder' }, device: 'phone' },
+      ],
+      links: [{ id: 'l1', from: 'src', to: 'dst', kind: 'navigate' }],
+    },
+    layout: { nodes: { src: { x: 100, y: 200 } } },
+    boardId: 'dst',
+    parent: 'g1',
+    device: 'phone',
+  });
+  assert.deepEqual(linkedPos, { x: 100 + 390 + 160, y: 200 });
+
+  // 2) 新增与更新连线。
+  const linkRes = await c.tool('miyoo_upsert_link', { from: 'p1', to: 'p2', kind: 'navigate', label: '下一步' });
+  assert.equal(linkRes.link.from, 'p1');
+  assert.equal(linkRes.link.to, 'p2');
+  assert.equal(linkRes.link.label, '下一步');
+
+  // 3) 删除分组默认拒绝；传 cascade: true 后级联清理分组、子板、连线与 layout。
+  assert.match(await c.tool('miyoo_remove', { id: 'checkout' }, { fail: true }), /cascade/);
+  const rmRes = await c.tool('miyoo_remove', { id: 'checkout', cascade: true });
+  assert.equal(rmRes.removed.id, 'checkout');
+  const after = await c.tool('miyoo_get_state', {});
+  assert.deepEqual(after.groups, []);
+  assert.deepEqual(after.boards, []);
+  assert.deepEqual(after.links, []);
+  assert.deepEqual((await readJson(path.join(project, 'canvas/layout.json'))).nodes, {});
+});
+
+test('Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓带提示回退', { timeout: 12000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-worktree-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const mainRepo = path.join(tmp, 'main-repo');
+  const wtDir = path.join(tmp, 'wt-feature');
+  const nonGitDir = path.join(tmp, 'plain-dir');
+  const bareDir = path.join(tmp, 'bare.git');
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  await mkdir(mainRepo, { recursive: true });
+  await mkdir(nonGitDir, { recursive: true });
+  await mkdir(bareDir, { recursive: true });
+
+  await execFileAsync('git', ['init', '-b', 'main'], { cwd: mainRepo });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: mainRepo });
+  await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: mainRepo });
+  await writeFile(path.join(mainRepo, 'README.md'), '# demo\n');
+  await execFileAsync('git', ['add', 'README.md'], { cwd: mainRepo });
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: mainRepo });
+  await execFileAsync('git', ['worktree', 'add', '-b', 'feat', wtDir], { cwd: mainRepo });
+  await execFileAsync('git', ['init', '--bare'], { cwd: bareDir });
+
+  const fromMain = await resolveProjectLocation(mainRepo);
+  const fromWt = await resolveProjectLocation(wtDir);
+  assert.equal(fromMain.root, fromWt.root);
+  assert.equal(fromMain.isWorktree, false);
+  assert.equal(fromWt.isWorktree, true);
+  assert.equal(projectIdFor(fromMain.root), projectIdFor(fromWt.root));
+
+  const fromPlain = await resolveProjectLocation(nonGitDir);
+  assert.equal(fromPlain.isGit, false);
+  assert.match(fromPlain.notice, /不是 Git 仓库/);
+
+  const fromBare = await resolveProjectLocation(bareDir);
+  assert.equal(fromBare.isGit, false);
+  assert.match(fromBare.notice, /裸仓/);
+
+  // 在工作树里运行 MCP：写入仍落在主检出目录 mainRepo/canvas/，不在 wtDir/canvas/。
+  const cWt = launch(t, ['--project', wtDir, '--server', 'http://canvas.localhost:49996'], {
+    ...process.env,
+    MIYOO_HOME: miyooHome,
+  });
+  const initWt = await cWt.tool('miyoo_init_project', { startServer: false, serviceOrigin: 'http://127.0.0.1:3000' });
+  assert.equal(initWt.isWorktree, true);
+  assert.equal(initWt.projectDir, fromMain.root);
+  assert.equal(initWt.projectId, projectIdFor(fromMain.root));
+  await cWt.tool('miyoo_upsert_board', { boardId: 'wt-board', title: '工作树看板', parent: 'wt-group', parentTitle: '工作树组' });
+
+  const mainCanvas = await readJson(path.join(mainRepo, 'canvas/canvas.json'));
+  assert.equal(mainCanvas.scenes.length, 1);
+  assert.equal(mainCanvas.scenes[0].id, 'wt-board');
+  await assert.rejects(lstat(path.join(wtDir, 'canvas')), { code: 'ENOENT' });
 });

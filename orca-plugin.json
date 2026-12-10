@@ -2,29 +2,28 @@
   "manifestVersion": 2,
   "execution": "trusted-worker",
   "id": "miyoo-ux-canvas",
-  "name": "MiYoo ux Canvas (S0 probe)",
-  "version": "0.0.3",
-  "description": "S0-a empty probe: worker lifecycle, local HTTP service, MCP delivery.",
+  "name": "MiYoo ux Canvas",
+  "version": "0.1.0",
+  "description": "面向 AI Coding 与全链路产品的可视化交互画布：本地服务、MCP 接入与按需增量建板。",
   "engines": { "orca": ">=1.4.276" },
   "main": "worker/main.mjs",
   "capabilities": [{ "kind": "workspace:read" }],
   "contributes": {
     "commands": [
-      { "id": "miyoo.probe.status", "title": "MiYoo probe: status" },
-      { "id": "miyoo.probe.openOrcaTab", "title": "MiYoo probe: open in Orca browser tab" },
-      { "id": "miyoo.probe.openSystem", "title": "MiYoo probe: open in system browser" }
+      { "id": "miyoo.canvas.status", "title": "MiYoo Canvas: 查看状态" },
+      { "id": "miyoo.canvas.openOrcaTab", "title": "MiYoo Canvas: 在 Orca 标签页打开画布" },
+      { "id": "miyoo.canvas.openSystem", "title": "MiYoo Canvas: 在系统浏览器打开画布" }
     ],
     "statusBarItems": [
-      { "id": "miyoo-status", "text": "MiYoo", "icon": "layers", "tooltip": "MiYoo probe status", "command": "miyoo.probe.status" }
+      { "id": "miyoo-status", "text": "MiYoo", "icon": "layers", "tooltip": "MiYoo Canvas 状态", "command": "miyoo.canvas.status" }
     ],
     "mcpServers": [
-      { "name": "miyoo-probe-url", "url": "http://127.0.0.1:47631/mcp" },
       {
-        "name": "miyoo-probe-stdio",
+        "name": "miyoo-canvas",
         "command": "sh",
         "args": [
           "-c",
-          "H=\"${MIYOO_HOME:-$HOME/.miyoo}\"; mkdir -p \"$H/runtime\"; echo \"$(date +%s) launch PATH=$PATH node=$(command -v node || echo MISSING) cwd=$(pwd)\" >> \"$H/runtime/mcp-launch.log\"; exec node \"$H/runtime/mcp-stdio.mjs\""
+          "export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; H=\"${MIYOO_HOME:-$HOME/.miyoo}\"; if [ ! -f \"$H/runtime/mcp-stdio.mjs\" ]; then echo \"MiYoo runtime missing at $H/runtime/mcp-stdio.mjs\" >&2; exit 1; fi; exec node \"$H/runtime/mcp-stdio.mjs\""
         ]
       }
     ]

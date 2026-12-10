@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "bin": { "miyoo-mcp": "./server.mjs" },
-  "scripts": { "test": "node --test" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
   "dependencies": { "@miyoo/schema": "0.0.0" }
 }

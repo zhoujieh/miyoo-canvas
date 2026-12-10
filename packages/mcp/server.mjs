@@ -1,48 +1,156 @@
 #!/usr/bin/env node
-import { lstat, realpath } from 'node:fs/promises';
+import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
+import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
+import { fetchServerStatus } from '../server/control.mjs';
+import { profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
+import { RUNTIME_VERSION } from '../server/version.mjs';
+import { initProject } from './init-project.mjs';
+import { computeAutoPosition, resolveBoardSize } from './layout-helper.mjs';
 
 const agentId = { type: 'string', pattern: '^[A-Za-z0-9._:-]{1,64}$' };
 const boardId = { type: 'string', pattern: '^[a-z][a-z0-9_-]{1,63}$' };
 const name = { type: 'string', minLength: 1, maxLength: 40 };
 const label = { type: 'string', maxLength: 80 };
 const number = { type: 'number' };
+const boolean = { type: 'boolean' };
 const enumeration = (...values) => ({ type: 'string', enum: values });
-const tool = (name, description, properties = {}, required = []) => ({
-  name, description, inputSchema: { type: 'object', additionalProperties: false, properties, required },
+const tool = (toolName, description, properties = {}, required = []) => ({
+  name: toolName,
+  description,
+  inputSchema: { type: 'object', additionalProperties: false, properties, required },
 });
 
 const tools = [
-  tool('miyoo_get_state', '读取画板项目的分组、页面、画板及父节点内的布局坐标。'),
-  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源。提供坐标时写入相对父节点的布局。', {
+  tool('miyoo_guide', '获取 MiYoo ux Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
+  tool('miyoo_init_project', '初始化当前项目画布骨架（项目内 canvas/ 与本机 ~/.miyoo/projects/<id>/profile.json），并按需拉起或重新指向画布服务。幂等且不覆盖已有文件。', {
+    title: { type: 'string' },
+    project: { type: 'string', description: '项目内相对子路径（默认为当前工作区根）。禁止绝对路径与 ..。' },
+    canvasDir: { type: 'string', description: '描述目录相对路径，仅允许 canvas。' },
+    services: {
+      type: 'array',
+      description: '项目开发服务登记列表，如 [{ id:"web", origin:"http://127.0.0.1:5173" }]。',
+      items: { type: 'object' },
+    },
+    serviceOrigin: { type: 'string', description: '单个本地服务源地址，如 http://127.0.0.1:5173。' },
+    serviceUrl: { type: 'string', description: 'serviceOrigin 的别名。' },
+    serviceId: { type: 'string', pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' },
+    startServer: boolean,
+  }),
+  tool('miyoo_status', '查询画布服务运行状态、端口、指向项目、主检出归一化提示、诊断信息与画板数量。'),
+  tool('miyoo_get_state', '读取画板项目的分组、页面、画板、连线及父节点内的布局坐标。'),
+  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；省略 x/y 坐标时按默认规则自动摆放不重叠位置。', {
     boardId,
     title: { type: 'string' },
-    parent: { ...boardId, description: '已有分组或页面的 ID。' },
+    parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组。' },
+    parentTitle: { type: 'string', description: '当 parent 分组不存在时用于自动创建父分组的标题。' },
+    parentKind: enumeration('flow', 'state', 'free'),
     source: { type: 'object', description: '画板源，例如 {kind:"url",service:"web",path:"/"} 或 {kind:"placeholder"}。' },
-    device: { anyOf: [{ type: 'string' }, { type: 'object' }], description: '设备预设名或 {w,h}。' },
-    x: number, y: number,
+    device: { anyOf: [{ type: 'string' }, { type: 'object' }], description: '设备预设名（phone/phone-small/tablet/desktop/desktop-wide）或 {w,h}。' },
+    x: number,
+    y: number,
+    status: enumeration('draft', 'ready', 'todo', 'deprecated'),
     'x-agent-status': enumeration('building', 'ready'),
-    agentId, agentName: name, label,
+    agentId,
+    agentName: name,
+    label,
   }, ['boardId']),
+  tool('miyoo_upsert_link', '新增或更新画板之间的连线（起点、终点、类型、标签）。', {
+    linkId: boardId,
+    from: boardId,
+    to: boardId,
+    kind: enumeration('navigate', 'state', 'data', 'event'),
+    label: { type: 'string' },
+  }, ['from', 'to']),
+  tool('miyoo_remove', '删除画板、连线、页面或分组。删除分组必须传 cascade: true 显式确认。', {
+    id: boardId,
+    targetType: enumeration('board', 'link', 'group', 'page'),
+    cascade: boolean,
+  }, ['id']),
   tool('miyoo_set_presence', '更新本机画布中的 Agent 光标。关联画板时坐标为 0 到 1 的相对比例，否则为画布世界坐标。', {
-    agentId, name, label,
+    agentId,
+    name,
+    label,
     color: { type: 'string', pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$' },
     sceneId: { type: 'string', minLength: 1, maxLength: 128 },
     boardId,
-    x: number, y: number,
+    x: number,
+    y: number,
     action: enumeration('thinking', 'generating', 'editing', 'reviewing', 'idle'),
     ttlMs: { type: 'integer', minimum: 1000, maximum: 60000 },
   }, ['agentId', 'name']),
   tool('miyoo_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
 ];
 
+const prompts = [
+  {
+    name: 'init',
+    description: '读取说明书并初始化当前项目的 MiYoo 画布骨架',
+    arguments: [],
+  },
+  {
+    name: 'add',
+    description: '按指定功能或页面描述在画布上增量添加画板与连线',
+    arguments: [
+      { name: 'feature', description: '需要添加的功能范围或页面描述', required: true },
+    ],
+  },
+];
+
+const SERVER_INSTRUCTIONS =
+  '这是 MiYoo ux Canvas MCP 服务。操作画布前请先调用 miyoo_guide 阅读完整使用说明书；' +
+  '初始化请调用 miyoo_init_project 仅创建骨架；新增内容请只按用户当前需求增量调用 miyoo_upsert_board 与 miyoo_upsert_link，禁止一次铺满整个项目。';
+
+function loadGuideText() {
+  for (const rel of ['./guide.md', '../guide.md']) {
+    try {
+      return readFileSync(new URL(rel, import.meta.url), 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  throw new Error('缺少说明书文件 guide.md');
+}
+
+function resolveExistingPath(candidates) {
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      accessSync(candidate, constants.R_OK);
+      return candidate;
+    } catch { /* 尝试下一个路径。 */ }
+  }
+  return candidates.find(Boolean);
+}
+
+function defaultServerScript() {
+  return resolveExistingPath([
+    fileURLToPath(new URL('./server/server.mjs', import.meta.url)),
+    fileURLToPath(new URL('../server/server.mjs', import.meta.url)),
+    fileURLToPath(new URL('../../server/dist/server.mjs', import.meta.url)),
+  ]);
+}
+
+function defaultCanvasDist() {
+  return resolveExistingPath([
+    process.env.MIYOO_CANVAS_DIST,
+    fileURLToPath(new URL('./canvas-dist/', import.meta.url)),
+    fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
+    fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
+  ]);
+}
+
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function matches(schema, value) {
   if (schema.anyOf) return schema.anyOf.some(option => matches(option, value));
+  if (schema.type === 'boolean') return typeof value === 'boolean';
+  if (schema.type === 'array') {
+    return Array.isArray(value) && (!schema.items || value.every(item => matches(schema.items, item)));
+  }
   if (schema.type === 'object') return object(value);
   if (schema.type === 'number' || schema.type === 'integer') {
     return Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value)) &&
@@ -62,17 +170,28 @@ function checkArguments(schema, args) {
   }
 }
 
-async function projectFiles(project) {
-  const directory = path.join(await realpath(project), 'canvas');
-  if (await realpath(directory) !== directory) throw new Error('描述目录必须位于项目内');
-  return async fileName => {
+async function projectFiles(rawProject) {
+  const location = await resolveProjectLocation(rawProject);
+  const projectReal = await realpath(location.root);
+  const directory = path.join(projectReal, 'canvas');
+  const dirEntry = await lstat(directory).catch(error => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  if (dirEntry) {
+    if (dirEntry.isSymbolicLink() || !dirEntry.isDirectory()) throw new Error('描述目录必须是项目内的普通目录');
+    if (await realpath(directory) !== directory || !within(projectReal, directory)) {
+      throw new Error('描述目录必须位于项目内');
+    }
+  }
+  const fileOf = async fileName => {
     const file = path.join(directory, fileName + '.json');
     const entry = await lstat(file).catch(error => {
       if (error.code !== 'ENOENT') throw error;
     });
-    if (entry && !entry.isFile()) throw new Error('描述文件必须是普通文件：' + fileName);
+    if (entry && (!entry.isFile() || entry.isSymbolicLink())) throw new Error('描述文件必须是普通文件：' + fileName);
     return file;
   };
+  fileOf.location = location;
+  fileOf.projectRoot = projectReal;
+  return fileOf;
 }
 
 async function readLayout(file) {
@@ -80,6 +199,16 @@ async function readLayout(file) {
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return { data: { schema: SCHEMA_VERSION }, etag: null };
+  }
+}
+
+async function readOptionalProfile(projectRoot) {
+  const projectId = projectIdFor(projectRoot);
+  const profileDir = profileDirFor(projectId);
+  try {
+    return { profileDir, profile: (await read(path.join(profileDir, 'profile.json'))).data };
+  } catch {
+    return { profileDir: null, profile: undefined };
   }
 }
 
@@ -97,10 +226,10 @@ function checkDiagnostics(issues) {
   if (errors.length) throw new Error(errors.map(item => item.path + ' ' + item.message).join('\n'));
 }
 
-function updatePosition(data, { boardId, x, y }) {
+function updatePosition(data, { boardId: id, x, y }) {
   data.nodes ??= {};
-  const position = Object.hasOwn(data.nodes, boardId) ? data.nodes[boardId] : { x: 0, y: 0 };
-  data.nodes[boardId] = { ...position, ...(x !== undefined && { x }), ...(y !== undefined && { y }) };
+  const position = Object.hasOwn(data.nodes, id) ? data.nodes[id] : { x: 0, y: 0 };
+  data.nodes[id] = { ...position, ...(x !== undefined && { x }), ...(y !== undefined && { y }) };
   checkDiagnostics(validateDocument('layout', data));
   return data;
 }
@@ -112,46 +241,383 @@ async function getState(file) {
   const positionOf = ({ id, parent, title }) => ({
     id, parent, title, position: Object.hasOwn(layout.data.nodes ?? {}, id) ? layout.data.nodes[id] : null,
   });
-  const { groups = [], pages = [], scenes = [] } = canvas.data;
-  return { groups: groups.map(group => ({ ...positionOf(group), kind: group.kind })),
-    pages: pages.map(positionOf), boards: scenes.map(board => ({ ...positionOf(board), source: board.source,
-      device: board.device, 'x-agent-status': board['x-agent-status'] })) };
+  const { groups = [], pages = [], scenes = [], links = [] } = canvas.data;
+  return {
+    groups: groups.map(group => ({ ...positionOf(group), kind: group.kind })),
+    pages: pages.map(positionOf),
+    boards: scenes.map(board => ({
+      ...positionOf(board),
+      source: board.source,
+      device: board.device,
+      'x-agent-status': board['x-agent-status'],
+      ...(board.status !== undefined && { status: board.status }),
+    })),
+    links: links.map(link => ({
+      id: link.id,
+      from: link.from,
+      to: link.to,
+      kind: link.kind ?? 'navigate',
+      ...(link.label !== undefined && { label: link.label }),
+    })),
+  };
+}
+
+async function getStatus({ project, origin }) {
+  const location = await resolveProjectLocation(project);
+  const projectId = projectIdFor(location.root);
+  const profileDir = profileDirFor(projectId);
+  const descDir = path.join(location.root, 'canvas');
+
+  const readOpt = async file => {
+    try { return (await read(file)).data; }
+    catch (error) {
+      if (error.code === 'ENOENT') return { missing: true };
+      return { error: error.message };
+    }
+  };
+  const [canvasRes, layoutRes, annotationsRes, profileRes, overridesRes, serverStatus] = await Promise.all([
+    readOpt(path.join(descDir, 'canvas.json')),
+    readOpt(path.join(descDir, 'layout.json')),
+    readOpt(path.join(descDir, 'annotations.json')),
+    readOpt(path.join(profileDir, 'profile.json')),
+    readOpt(path.join(profileDir, 'overrides.json')),
+    fetchServerStatus(origin.href),
+  ]);
+
+  const diagnostics = [];
+  const docInput = {};
+  for (const [docName, res] of [
+    ['canvas', canvasRes], ['layout', layoutRes], ['annotations', annotationsRes],
+    ['profile', profileRes], ['overrides', overridesRes],
+  ]) {
+    if (res?.error) {
+      diagnostics.push({ level: 'error', path: '/' + docName + '.json', code: 'FILE_READ_ERROR', message: res.error });
+    } else if (!res?.missing) {
+      docInput[docName] = res;
+    }
+  }
+  if (docInput.canvas) {
+    diagnostics.push(...await validate(docInput, {
+      origin: docInput.profile ? 'local' : 'repo',
+      profileDir: docInput.profile ? profileDir : '.',
+      descDir,
+      realpath,
+    }));
+  }
+
+  let matchesCurrentProject = false;
+  if (serverStatus?.projectDir) {
+    try {
+      matchesCurrentProject = await realpath(serverStatus.projectDir) === await realpath(location.root);
+    } catch {
+      matchesCurrentProject = path.resolve(serverStatus.projectDir) === path.resolve(location.root);
+    }
+  }
+
+  return {
+    server: serverStatus
+      ? {
+          running: true,
+          port: serverStatus.port,
+          origin: serverStatus.origin,
+          version: serverStatus.version,
+          pid: serverStatus.pid,
+          pointingTo: serverStatus.projectDir,
+          matchesCurrentProject,
+        }
+      : {
+          running: false,
+          port: Number(origin.port || 47631),
+          origin: origin.origin,
+          pointingTo: null,
+          matchesCurrentProject: false,
+        },
+    project: {
+      id: projectId,
+      root: location.root,
+      resolvedFrom: location.inputDir,
+      isGit: location.isGit,
+      isWorktree: location.isWorktree,
+      notice: location.notice,
+    },
+    files: {
+      canvasExists: !canvasRes?.missing && !canvasRes?.error,
+      layoutExists: !layoutRes?.missing && !layoutRes?.error,
+      profileExists: !profileRes?.missing && !profileRes?.error,
+    },
+    boardCount: docInput.canvas?.scenes?.length ?? 0,
+    diagnostics,
+  };
 }
 
 async function upsertBoard(file, args) {
-  const { boardId, x, y, agentId, agentName, label, ...fields } = args;
-  const positioned = x !== undefined || y !== undefined;
+  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, ...fields } = args;
+  const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
-  async function position(preview = false) {
-    const layoutFile = await file('layout');
-    const { data, etag } = await readLayout(layoutFile);
-    checkDiagnostics(validateDocument('layout', data));
-    updatePosition(data, args);
-    return preview ? data : write(layoutFile, data, { expectedEtag: etag });
+  const layoutFile = await file('layout');
+  const { profile } = await readOptionalProfile(file.projectRoot);
+  let shouldAutoPlace = false;
+
+  const result = await retryConflict(async () => {
+    const { data: priorCanvas, etag } = await read(canvasFile);
+    const currentLayout = await readLayout(layoutFile);
+    const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
+    const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
+    const parentChanged = fields.parent !== undefined && fields.parent !== existingScene?.parent;
+    shouldAutoPlace = !explicitPosition && (!existingPos || parentChanged);
+
+    return patch(canvasFile, async canvas => {
+      checkDiagnostics(validateDocument('canvas', canvas));
+      canvas.scenes ??= [];
+      if (fields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
+        const hasGroup = (canvas.groups ?? []).some(item => item.id === fields.parent);
+        const hasPage = (canvas.pages ?? []).some(item => item.id === fields.parent);
+        if (!hasGroup && !hasPage) {
+          canvas.groups ??= [];
+          canvas.groups.push({
+            id: fields.parent,
+            title: parentTitle ?? fields.parent,
+            kind: parentKind ?? 'free',
+          });
+        }
+      }
+      const index = canvas.scenes.findIndex(board => board.id === id);
+      const board = { ...(canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } }), ...fields };
+      if (index < 0) canvas.scenes.push(board);
+      else canvas.scenes[index] = board;
+
+      let layoutPreview;
+      if (explicitPosition) {
+        const draft = structuredClone(currentLayout.data);
+        layoutPreview = updatePosition(draft, args);
+      } else if (shouldAutoPlace) {
+        const size = resolveBoardSize(board, canvas, profile);
+        const autoPos = computeAutoPosition({
+          boardId: id,
+          parent: board.parent,
+          w: size.w,
+          h: size.h,
+          canvas,
+          layout: currentLayout.data,
+          profile,
+        });
+        const draft = structuredClone(currentLayout.data);
+        layoutPreview = updatePosition(draft, { boardId: id, ...autoPos });
+      }
+
+      checkDiagnostics(await validate({ canvas, ...(layoutPreview && { layout: layoutPreview }) },
+        { descDir: path.dirname(canvasFile), realpath }));
+    }, { expectedEtag: etag });
+  });
+
+  let layout;
+  if (explicitPosition || shouldAutoPlace) {
+    try {
+      layout = await retryConflict(async () => {
+        const latestCanvas = await read(canvasFile);
+        const { data, etag } = await readLayout(layoutFile);
+        checkDiagnostics(validateDocument('layout', data));
+        if (explicitPosition) {
+          updatePosition(data, args);
+        } else {
+          const board = latestCanvas.data.scenes.find(item => item.id === id);
+          const size = resolveBoardSize(board, latestCanvas.data, profile);
+          const autoPos = computeAutoPosition({
+            boardId: id,
+            parent: board.parent,
+            w: size.w,
+            h: size.h,
+            canvas: latestCanvas.data,
+            layout: data,
+            profile,
+          });
+          updatePosition(data, { boardId: id, ...autoPos });
+        }
+        return write(layoutFile, data, { expectedEtag: etag });
+      });
+    } catch (error) {
+      throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message);
+    }
   }
+  return {
+    board: result.data.scenes.find(board => board.id === id),
+    ...(layout && { position: layout.data.nodes[id] }),
+  };
+}
+
+function generateLinkId(canvas, from, to) {
+  const existingIds = new Set([
+    ...(canvas.groups ?? []).map(x => x.id),
+    ...(canvas.pages ?? []).map(x => x.id),
+    ...(canvas.scenes ?? []).map(x => x.id),
+    ...(canvas.links ?? []).map(x => x.id),
+  ]);
+  const base = (`link-${from}-${to}`).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 56).replace(/-+$/, '');
+  if (!existingIds.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}-${i}`.slice(0, 64);
+    if (!existingIds.has(candidate)) return candidate;
+  }
+  throw new Error('无法生成唯一连线 ID');
+}
+
+async function upsertLink(file, args) {
+  const { linkId, from, to, kind, label: linkLabel } = args;
+  const canvasFile = await file('canvas');
+  let targetId;
+
   const result = await retryConflict(async () => {
     const { etag } = await read(canvasFile);
     return patch(canvasFile, async canvas => {
       checkDiagnostics(validateDocument('canvas', canvas));
-      canvas.scenes ??= [];
-      const index = canvas.scenes.findIndex(board => board.id === boardId);
-      const board = { ...(canvas.scenes[index] ?? { id: boardId, source: { kind: 'placeholder' } }), ...fields };
-      if (index < 0) canvas.scenes.push(board);
-      else canvas.scenes[index] = board;
-      checkDiagnostics(await validate({ canvas, layout: positioned ? await position(true) : undefined },
-        { descDir: path.dirname(canvasFile), realpath }));
+      canvas.links ??= [];
+      let index = linkId ? canvas.links.findIndex(item => item.id === linkId) : -1;
+      if (index < 0 && !linkId) {
+        index = canvas.links.findIndex(item => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
+      }
+      targetId = linkId ?? (index >= 0 ? canvas.links[index].id : generateLinkId(canvas, from, to));
+      const prior = index >= 0 ? canvas.links[index] : { id: targetId, kind: 'navigate' };
+      const next = {
+        ...prior,
+        from,
+        to,
+        ...(kind !== undefined && { kind }),
+        ...(linkLabel !== undefined && { label: linkLabel }),
+      };
+      if (index < 0) canvas.links.push(next);
+      else canvas.links[index] = next;
+      checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
     }, { expectedEtag: etag });
   });
-  let layout;
-  if (positioned) {
-    try { layout = await retryConflict(() => position()); }
-    catch (error) { throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message); }
-  }
-  return { board: result.data.scenes.find(board => board.id === boardId),
-    ...(layout && { position: layout.data.nodes[boardId] }) };
+
+  return { link: result.data.links.find(item => item.id === targetId) };
 }
 
-export function createCanvasTools({ project, server }) {
+async function removeTarget(file, args) {
+  const { id, targetType, cascade = false } = args;
+  const canvasFile = await file('canvas');
+  const layoutFile = await file('layout');
+  const typeMap = { board: 'scenes', link: 'links', group: 'groups', page: 'pages' };
+  const expectedCollection = targetType ? typeMap[targetType] : null;
+  let removedKind;
+  let removedNodeIds = new Set();
+
+  await retryConflict(async () => {
+    const { etag } = await read(canvasFile);
+    removedNodeIds = new Set();
+    return patch(canvasFile, async canvas => {
+      checkDiagnostics(validateDocument('canvas', canvas));
+      const collections = expectedCollection ? [expectedCollection] : ['scenes', 'links', 'pages', 'groups'];
+      removedKind = collections.find(col => (canvas[col] ?? []).some(item => item.id === id));
+      if (!removedKind) {
+        throw new Error('找不到要删除的目标：' + id);
+      }
+      if (removedKind === 'groups' && cascade !== true) {
+        throw new Error('删除分组需显式传入 cascade: true 确认，默认拒绝');
+      }
+      if (removedKind === 'links') {
+        canvas.links = (canvas.links ?? []).filter(item => item.id !== id);
+      } else if (removedKind === 'scenes') {
+        removedNodeIds.add(id);
+        canvas.scenes = (canvas.scenes ?? []).filter(item => item.id !== id);
+        canvas.links = (canvas.links ?? []).filter(item => item.from !== id && item.to !== id);
+      } else {
+        // group 或 page：检查子节点。
+        const childPages = (canvas.pages ?? []).filter(item => item.parent === id);
+        const childScenes = (canvas.scenes ?? []).filter(item => item.parent === id);
+        if (removedKind === 'pages' && (childPages.length || childScenes.length) && cascade !== true) {
+          throw new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认');
+        }
+        removedNodeIds.add(id);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const item of [...(canvas.pages ?? []), ...(canvas.scenes ?? [])]) {
+            if (removedNodeIds.has(item.parent) && !removedNodeIds.has(item.id)) {
+              removedNodeIds.add(item.id);
+              added = true;
+            }
+          }
+        }
+        canvas.groups = (canvas.groups ?? []).filter(item => !removedNodeIds.has(item.id));
+        canvas.pages = (canvas.pages ?? []).filter(item => !removedNodeIds.has(item.id));
+        canvas.scenes = (canvas.scenes ?? []).filter(item => !removedNodeIds.has(item.id));
+        canvas.links = (canvas.links ?? []).filter(item => !removedNodeIds.has(item.from) && !removedNodeIds.has(item.to));
+      }
+      checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
+    }, { expectedEtag: etag });
+  });
+
+  if (removedNodeIds.size) {
+    await retryConflict(async () => {
+      const entry = await lstat(layoutFile).catch(() => null);
+      if (!entry) return;
+      const { data, etag } = await read(layoutFile);
+      let changed = false;
+      if (data.nodes) {
+        for (const nodeId of removedNodeIds) {
+          if (Object.hasOwn(data.nodes, nodeId)) {
+            delete data.nodes[nodeId];
+            changed = true;
+          }
+        }
+      }
+      if (data.view?.focus && removedNodeIds.has(data.view.focus)) {
+        delete data.view.focus;
+        changed = true;
+      }
+      if (changed) {
+        checkDiagnostics(validateDocument('layout', data));
+        await write(layoutFile, data, { expectedEtag: etag });
+      }
+    });
+  }
+
+  return { removed: { id, type: removedKind, removedIds: [...removedNodeIds] } };
+}
+
+function renderPrompt(promptName, args = {}) {
+  if (promptName === 'init') {
+    return {
+      description: '初始化 MiYoo 画布骨架并打开服务',
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text: '请先调用 miyoo_guide 获取完整说明书，再调用 miyoo_init_project 初始化当前项目骨架（若能读出本地开发服务地址请传入参数，推断失败则向用户确认端口），最后告知用户画布访问网址与下一步按需添加方式。',
+        },
+      }],
+    };
+  }
+  if (promptName === 'add') {
+    const feature = typeof args.feature === 'string' ? args.feature.trim() : '';
+    if (!feature) {
+      const err = new Error('add prompt 缺少必填参数 feature');
+      err.rpcCode = -32602;
+      throw err;
+    }
+    return {
+      description: '按需求增量添加画板与连线',
+      messages: [{
+        role: 'user',
+        content: {
+          type: 'text',
+          text: `请先调用 miyoo_guide 核对规则，再仅为以下功能或页面范围增量添加画板与连线（禁止铺满整个项目，并按目标端选对设备预设）：\n\n${feature}\n\n完成后调用 miyoo_get_state 自查并向用户汇报本次添加的画板与连线。`,
+        },
+      }],
+    };
+  }
+  const err = new Error('未知 prompt：' + promptName);
+  err.rpcCode = -32602;
+  throw err;
+}
+
+export function createCanvasTools({
+  project,
+  server,
+  serverScript = defaultServerScript(),
+  canvasDist = defaultCanvasDist(),
+}) {
   let pendingWrite = Promise.resolve();
   const origin = new URL(server);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
@@ -163,27 +629,56 @@ export function createCanvasTools({ project, server }) {
     const response = await fetch(new URL(endpoint, origin), {
       method: remove ? 'DELETE' : 'POST',
       ...(!remove && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(agent) }),
-      redirect: 'error', signal: AbortSignal.timeout(2000),
+      redirect: 'error',
+      signal: AbortSignal.timeout(2000),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message ?? '光标服务返回 HTTP ' + response.status);
     return result;
   }
-  return async function call(name, args) {
-    const spec = tools.find(entry => entry.name === name);
-    if (!spec) throw new Error('未知工具：' + name);
+  return async function call(toolName, args = {}) {
+    const spec = tools.find(entry => entry.name === toolName);
+    if (!spec) throw new Error('未知工具：' + toolName);
     checkArguments(spec.inputSchema, args);
-    if (name === 'miyoo_set_presence') return report(args);
-    if (name === 'miyoo_clear_presence') return report(args, true);
-    const file = await projectFiles(project);
-    if (name === 'miyoo_get_state') return getState(file);
-    const writing = pendingWrite.then(() => upsertBoard(file, args));
+    if (toolName === 'miyoo_guide') return loadGuideText();
+    if (toolName === 'miyoo_set_presence') return report(args);
+    if (toolName === 'miyoo_clear_presence') return report(args, true);
+    if (toolName === 'miyoo_status') {
+      await pendingWrite;
+      return getStatus({ project, origin });
+    }
+    if (toolName === 'miyoo_init_project') {
+      const writing = pendingWrite.then(() => initProject({
+        workspaceRoot: project,
+        serverOrigin: origin.href,
+        serverScript,
+        canvasDist,
+        args,
+      }));
+      pendingWrite = writing.catch(() => {});
+      return writing;
+    }
+    if (toolName === 'miyoo_get_state') {
+      await pendingWrite;
+      return getState(await projectFiles(project));
+    }
+    const writing = pendingWrite.then(async () => {
+      const file = await projectFiles(project);
+      if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args);
+      if (toolName === 'miyoo_upsert_link') return upsertLink(file, args);
+      if (toolName === 'miyoo_remove') return removeTarget(file, args);
+      throw new Error('未知工具：' + toolName);
+    });
     pendingWrite = writing.catch(() => {});
     const result = await writing;
-    if (args.agentId) {
-      await report({ agentId: args.agentId, name: args.agentName ?? args.agentId.slice(0, 40),
-        label: args.label, boardId: args.boardId, action: args['x-agent-status'] === 'building' ? 'generating' : 'editing' })
-        .catch(() => {});
+    if (toolName === 'miyoo_upsert_board' && args.agentId) {
+      await report({
+        agentId: args.agentId,
+        name: args.agentName ?? args.agentId.slice(0, 40),
+        label: args.label,
+        boardId: args.boardId,
+        action: args['x-agent-status'] === 'building' ? 'generating' : 'editing',
+      }).catch(() => {});
     }
     return result;
   };
@@ -191,8 +686,8 @@ export function createCanvasTools({ project, server }) {
 
 const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
-export function serve({ input, output, project, server }) {
-  const call = createCanvasTools({ project, server });
+export function serve({ input, output, project, server, serverScript, canvasDist }) {
+  const call = createCanvasTools({ project, server, serverScript, canvasDist });
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const error = (id, code, message) => send({ id, error: { code, message } });
   const lines = createInterface({ input, crlfDelay: Infinity });
@@ -209,10 +704,15 @@ export function serve({ input, output, project, server }) {
     if (id === undefined) return;
     switch (method) {
       case 'initialize':
-        return send({ id, result: {
-          protocolVersion: protocols.includes(params?.protocolVersion) ? params.protocolVersion : protocols[0],
-          capabilities: { tools: {} }, serverInfo: { name: 'miyoo-canvas', version: '0.0.0' },
-        } });
+        return send({
+          id,
+          result: {
+            protocolVersion: protocols.includes(params?.protocolVersion) ? params.protocolVersion : protocols[0],
+            capabilities: { tools: {}, prompts: {} },
+            serverInfo: { name: 'miyoo-canvas', version: RUNTIME_VERSION },
+            instructions: SERVER_INSTRUCTIONS,
+          },
+        });
       case 'ping':
         return send({ id, result: {} });
       case 'tools/list':
@@ -221,9 +721,19 @@ export function serve({ input, output, project, server }) {
         if (!object(params) || typeof params.name !== 'string') return error(id, -32602, 'Invalid params');
         try {
           const result = await call(params.name, params.arguments === undefined ? {} : params.arguments);
-          return send({ id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
+          const text = typeof result === 'string' ? result : JSON.stringify(result);
+          return send({ id, result: { content: [{ type: 'text', text }] } });
         } catch (failure) {
           return send({ id, result: { isError: true, content: [{ type: 'text', text: failure.message }] } });
+        }
+      case 'prompts/list':
+        return send({ id, result: { prompts } });
+      case 'prompts/get':
+        if (!object(params) || typeof params.name !== 'string') return error(id, -32602, 'Invalid params');
+        try {
+          return send({ id, result: renderPrompt(params.name, object(params.arguments) ? params.arguments : {}) });
+        } catch (failure) {
+          return error(id, failure.rpcCode ?? -32602, failure.message);
         }
       default:
         return error(id, -32601, 'Method not found');
@@ -232,12 +742,25 @@ export function serve({ input, output, project, server }) {
   return lines;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isMainEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainEntry()) {
   try {
     const { values } = parseArgs({ options: { project: { type: 'string' }, server: { type: 'string' } } });
-    serve({ input: process.stdin, output: process.stdout,
+    const port = Number(process.env.MIYOO_PORT) || 47631;
+    serve({
+      input: process.stdin,
+      output: process.stdout,
       project: values.project ?? process.env.MIYOO_PROJECT ?? process.cwd(),
-      server: values.server ?? process.env.MIYOO_SERVER ?? 'http://canvas.localhost:47631' });
+      server: values.server ?? process.env.MIYOO_SERVER ?? `http://canvas.localhost:${port}`,
+    });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

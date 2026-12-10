@@ -1,6 +1,6 @@
 import http from 'node:http';
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, open, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,16 +8,32 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { loadProject, within } from './project.mjs';
+import { profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
+import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = 47631;
-const dist = fileURLToPath(new URL('../canvas/dist/', import.meta.url));
 const defaultProject = fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url));
+function resolveCanvasDist() {
+  const candidates = [
+    process.env.MIYOO_CANVAS_DIST,
+    fileURLToPath(new URL('../canvas-dist/', import.meta.url)),
+    fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
+    fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try {
+      accessSync(path.join(dir, 'index.html'), constants.R_OK);
+      return dir;
+    } catch { /* 尝试下一候选目录。 */ }
+  }
+  return candidates.at(-1);
+}
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -44,12 +60,13 @@ function pidAlive(pid) {
   }
 }
 
-async function acquireLock(port) {
+async function acquireLock(port, meta = {}) {
   const runtime = path.join(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'runtime');
   const lock = path.join(runtime, 'server.lock');
   await mkdir(runtime, { recursive: true });
+  const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now(), port, ...meta });
   try {
-    await writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: Date.now(), port }), { flag: 'wx' });
+    await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     let held;
@@ -58,7 +75,7 @@ async function acquireLock(port) {
       throw new Error('固定端口的服务实例锁已被占用');
     }
     await unlink(lock);
-    await writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: Date.now(), port }), { flag: 'wx' });
+    await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
   }
   return async () => {
     try {
@@ -153,6 +170,7 @@ function projectEvents(descDir) {
   const timer = setInterval(poll, 400).unref();
   return {
     presence,
+    clientCount: () => clients.size,
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
@@ -169,18 +187,46 @@ function projectEvents(descDir) {
   };
 }
 
-export async function start({ project = defaultProject, profile, port = defaultPort } = {}) {
-  const projectDir = await realpath(project);
-  const profileDir = profile === undefined ? undefined : path.resolve(profile);
+function validControlToken(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string') return false;
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export async function start({
+  project = defaultProject,
+  profile,
+  port = defaultPort,
+  lock = port === defaultPort,
+  idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
+} = {}) {
+  const dist = resolveCanvasDist();
+  const location = await resolveProjectLocation(project);
+  const projectDir = location.root;
+  const projectId = projectIdFor(projectDir);
+  let profileDir = profile === undefined ? undefined : path.resolve(profile);
+  if (profileDir === undefined) {
+    const candidate = profileDirFor(projectId);
+    try {
+      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
+      profileDir = candidate;
+    } catch { /* 未配置本机 profile 时保持 undefined。 */ }
+  }
   const descDir = path.join(projectDir, 'canvas');
+  const controlToken = randomBytes(32).toString('hex');
   let release;
   let host;
   let proxyHost;
+  let lastActivity = Date.now();
+  let closing = false;
+  let idleTimer;
   const events = projectEvents(descDir);
   const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
   const snapshots = createBoardSnapshots();
   const load = () => loadProject(projectDir, profileDir, undefined, host);
+  let close;
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'no-store');
@@ -195,7 +241,11 @@ export async function start({ project = defaultProject, profile, port = defaultP
       return send(response, 400, '请求路径无效');
     }
     if (request.headers.host !== host) {
-      if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot') return send(response, 421, 'Host 不匹配');
+      lastActivity = Date.now();
+      if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
+          pathname === '/api/status' || pathname === '/api/shutdown') {
+        return send(response, 421, 'Host 不匹配');
+      }
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
@@ -208,6 +258,32 @@ export async function start({ project = defaultProject, profile, port = defaultP
       }
     }
     try {
+      if (pathname === '/api/status') {
+        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+        const data = await load().catch(error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: error.message }] }));
+        return json(response, 200, {
+          ok: true,
+          version: RUNTIME_VERSION,
+          pid: process.pid,
+          port: server.address().port,
+          origin: 'http://' + host,
+          projectDir,
+          profileDir: profileDir ?? null,
+          projectId,
+          boardCount: data.canvas?.scenes?.length ?? 0,
+          diagnostics: data.diagnostics ?? [],
+        });
+      }
+      if (pathname === '/api/shutdown') {
+        if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
+        if (request.headers.origin !== undefined) return json(response, 403, { message: '禁止浏览器来源调用关闭接口' });
+        if (!validControlToken(request.headers['x-miyoo-control-token'], controlToken)) {
+          return json(response, 403, { message: '控制令牌无效' });
+        }
+        response.once('finish', () => { void close(); });
+        return json(response, 200, { ok: true, pid: process.pid });
+      }
+      lastActivity = Date.now();
       if (pathname === '/api/board-snapshot') {
         const origin = 'http://' + host;
         const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, load, snapshots);
@@ -271,15 +347,47 @@ export async function start({ project = defaultProject, profile, port = defaultP
     }
   });
 
+  close = async () => {
+    if (closing) return;
+    closing = true;
+    clearInterval(idleTimer);
+    events.close();
+    await snapshots.close();
+    for (const response of proxyResponses) response.destroy();
+    for (const socket of upgrades) socket.destroy();
+    if (server.listening) {
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+    await release?.();
+  };
+
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolve);
     });
-    host = 'canvas.localhost:' + server.address().port;
-    proxyHost = new RegExp('^[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.canvas\\.localhost:' + server.address().port + '$');
-    release = port === defaultPort ? await acquireLock(port) : async () => {};
+    const boundPort = server.address().port;
+    host = 'canvas.localhost:' + boundPort;
+    proxyHost = new RegExp('^[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.canvas\\.localhost:' + boundPort + '$');
+    release = lock
+      ? await acquireLock(boundPort, {
+          version: RUNTIME_VERSION,
+          projectDir,
+          profileDir: profileDir ?? null,
+          projectId,
+          token: controlToken,
+        })
+      : async () => {};
+    if (Number.isFinite(idleMs) && idleMs > 0) {
+      const interval = Math.min(5000, Math.max(200, Math.floor(idleMs / 4)));
+      idleTimer = setInterval(() => {
+        if (events.clientCount() === 0 && Date.now() - lastActivity > idleMs) {
+          void close();
+        }
+      }, interval).unref();
+    }
   } catch (error) {
+    clearInterval(idleTimer);
     events.close();
     if (server.listening) server.close();
     throw error;
@@ -287,28 +395,50 @@ export async function start({ project = defaultProject, profile, port = defaultP
   return {
     server,
     origin: 'http://' + host,
-    async close() {
-      events.close();
-      await snapshots.close();
-      for (const response of proxyResponses) response.destroy();
-      for (const socket of upgrades) socket.destroy();
-      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-      await release();
-    },
+    projectDir,
+    profileDir: profileDir ?? null,
+    projectId,
+    controlToken,
+    close,
   };
 }
 
 async function main() {
+  const dist = resolveCanvasDist();
   await readFile(path.join(dist, 'index.html'));
-  const { values } = parseArgs({ options: { project: { type: 'string' }, profile: { type: 'string' }, port: { type: 'string' } } });
+  const { values } = parseArgs({
+    options: {
+      project: { type: 'string' },
+      profile: { type: 'string' },
+      port: { type: 'string' },
+      lock: { type: 'boolean' },
+      'idle-ms': { type: 'string' },
+    },
+  });
   const port = values.port === undefined ? defaultPort : Number(values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
-  const app = await start({ ...values, port });
+  const idleMs = values['idle-ms'] === undefined ? (Number(process.env.MIYOO_IDLE_MS) || 0) : Number(values['idle-ms']);
+  const app = await start({
+    project: values.project,
+    profile: values.profile,
+    port,
+    lock: values.lock || port === defaultPort,
+    idleMs,
+  });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void app.close());
   console.log('画板服务 ' + app.origin);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+function isMainEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainEntry()) {
   main().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

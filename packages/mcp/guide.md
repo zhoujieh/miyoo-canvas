@@ -1,0 +1,58 @@
+# MiYoo ux Canvas MCP 使用说明书
+
+## 1. 画布是什么与层级对应
+
+MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：**分组（group）⊃ 页面（page）⊃ 场景 / 画板（scene / board）**，与项目结构对应如下：
+
+- **分组（group）**：对应业务流程或功能模块（`kind` 可为 `flow`、`state`、`free`）。
+- **页面（page）**：可选中间层，对应路由页面或同组内的一组状态变体。
+- **场景 / 画板（scene / board）**：画布上最小展示单元，对应项目中的真实路由页面及其参数、主题、设备或交互状态（如默认态、加载态、空态、异常态）。
+- **连线（link）**：表达画板间的跳转、状态切换、数据或事件关联（`navigate`、`state`、`data`、`event`）。
+
+## 2. 什么时候该用哪些工具
+
+- **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需拉起或重新指向画布服务。
+- **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
+- **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线。
+- **调整布局与属性**：用 `miyoo_upsert_board` 修改坐标（`x`、`y`）、标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。
+- **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
+- **协作光标**：长耗时构建时可用 `miyoo_set_presence` / `miyoo_clear_presence` 显示或清除 Agent 光标。
+
+## 3. 两种内容来源的标准做法
+
+1. **已有页面**：先读项目路由与开发服务配置，确认真实访问地址（服务 ID `service` + 路径 `path` + 必要查询或路径参数），例如 `{ "kind": "url", "service": "web", "path": "/checkout?step=confirm" }`，再调用 `miyoo_upsert_board` 建板。
+2. **新做页面**：
+   - 先调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），并设置 `x-agent-status: "building"`（构建中）；
+   - 完成页面代码编写与路由接入后，再次调用 `miyoo_upsert_board` 更新为真实地址 `{ "kind": "url", "service": ..., "path": ... }`，并将 `x-agent-status` 更新为 `"ready"`（就绪）。
+
+## 4. ID 命名规则与范围约束
+
+- 所有分组、页面、画板与连线 ID 必须满足 `^[a-z][a-z0-9_-]{1,63}$`，优先使用简短小写 `kebab-case`（如 `checkout-flow`、`order-confirm`）。
+- **禁止一次铺满整个项目**：每次只添加当前用户明确要求的功能范围或单个页面，按需求增量生长，不要自动扫描整个仓库一次性建满所有页面。
+
+## 5. 设备选择规则（不要一律用默认手机）
+
+建板时必须根据页面的目标端选择 `device` 参数，**禁止所有页面一律使用默认手机**：
+
+- **手机端**：`phone`（`390×844`）或 `phone-small`（`360×640`）
+- **平板端**：`tablet`（`768×1024`）
+- **桌面端**：`desktop`（`1440×900`）或 `desktop-wide`（`1920×1080`）
+- **自定义尺寸**：`{ "w": 宽, "h": 高 }`（正数像素）
+
+注：安全区与 App 容器模拟行为由后续设备容器阶段提供，当前建板只需按目标端准确填写 `device`。
+
+## 6. 默认摆放规则与调整办法
+
+调用 `miyoo_upsert_board` 且未传 `x` / `y` 坐标时，系统按以下默认规则自动摆放：
+
+- **不重叠**：新板不会与同一父节点下的其他已有画板重叠（检测包含画板本体及上方 `44px` 标题带）。
+- **同行左到右与换行**：同一父节点内从左到右排列，固定水平间距 **`160px`**，行宽上限 **`2400px`**，超出时自动换行，固定垂直行间距 **`120px`**（含 `44px` 标题带占位）。
+- **连线右侧优先**：若新板被某条连线（`link.to === boardId`）指向且源板已有位置，优先摆在源板右侧（`source.x + source.w + 160`）。
+- **自动建父节点**：若指定的 `parent` 分组不存在且提供了 `parentTitle`（可选 `parentKind`），会先自动创建该父分组再建板。
+- **按需调整**：若需调整位置、标题、设备或父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
+
+## 7. 改完自查
+
+每次批量或单次修改后，务必：
+1. 调用 `miyoo_get_state` 核对新增/修改的画板、连线、父子关系与坐标是否符合预期；
+2. 调用 `miyoo_status` 检查画布服务是否运行、当前指向项目是否正确，以及诊断信息（`diagnostics`）是否有 `error`。
