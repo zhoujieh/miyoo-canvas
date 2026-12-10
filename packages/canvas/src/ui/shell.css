@@ -325,6 +325,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   color: var(--colors-text);
   font: var(--typography-body);
 }
+.ui-shortcut-row > span { line-height: var(--spacing-lg); }
 .ui-shortcut-keys {
   display: flex;
   align-items: center;

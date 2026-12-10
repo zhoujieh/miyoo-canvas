@@ -7,16 +7,18 @@ import { waitFor } from './cdp.mjs';
 import { runDesignStates, themeScreens } from './design-states.mjs';
 
 const args = process.argv.slice(2);
-assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before', '--p13'].includes(args[0])),
-  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 、--p8-before 或 --p13');
+assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before', '--p13', '--p17'].includes(args[0])),
+  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 、--p8-before 、--p13 或 --p17');
 const p6b = args.includes('--p6b');
 const p6d = args.includes('--p6d');
 const p6e = args.includes('--p6e');
 const integration = args.includes('--p6-integrate');
+const p17 = args.includes('--p17');
 const p13 = args.includes('--p13');
 const p8Before = args.includes('--p8-before');
 const p8 = args.includes('--p8') || p8Before;
-const directory = p13 ? fileURLToPath(new URL('../../../docs/results/p13-shots/', import.meta.url))
+const directory = p17 ? fileURLToPath(new URL('../../../docs/results/p17-shots/', import.meta.url))
+  : p13 ? fileURLToPath(new URL('../../../docs/results/p13-shots/', import.meta.url))
   : p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
   : p6b ? fileURLToPath(new URL('../../../docs/results/p6b-shots/', import.meta.url))
   : p6e ? fileURLToPath(new URL('../../../docs/results/p6e-shots/', import.meta.url))
@@ -48,7 +50,7 @@ async function capture(browser, { state, width, height, theme, variant }) {
     await waitFor(() => browser.evaluate(title => [...document.querySelectorAll('[role="tooltip"]')]
       .some(node => node.checkVisibility() && node.textContent.includes(title)), title), '场景悬停显示完整标题');
   }
-  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration || p8 || p13 ? '-' + theme : ''}-${width}x${height}.png`);
+  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration || p8 || p13 || p17 ? '-' + theme : ''}-${width}x${height}.png`);
   await browser.shot(filename);
   console.log(filename);
   if (p6d && state === 'S4a') {
@@ -263,6 +265,26 @@ if (p8) {
     }
   }
   await runDesignStates(directory, captureDefaultEdge, ['S2'], { sizes: [[1440, 900]], cameraZoom: 1 });
+} else if (p17) {
+  for (const theme of ['light', 'dark']) {
+    await runDesignStates(directory, async (browser, info) => {
+      if (info.state === 'S4a' && info.width === 1440) {
+        await waitFor(() => browser.evaluate(() => {
+          const panel = document.querySelector('.workspace-inspector .ui-panel').getBoundingClientRect();
+          return [...document.querySelectorAll('.board-live-frame:not([hidden])')].some(frame => {
+            const page = frame.getBoundingClientRect();
+            return panel.left < page.right && page.left < panel.right && panel.top < page.bottom && page.top < panel.bottom;
+          });
+        }), '检查器实际覆盖实时画板');
+      }
+      if (info.width === 1440 && (!info.variant || info.variant === 'fixed')) return capture(browser, info);
+    }, ['S1', 'S2', 'S4a', 'S11', 'S13', 'S14'], { theme, sizes: [[1440, 900]], verifyBoards: true });
+  }
+  await runDesignStates(directory, () => {}, ['S15'], {
+    sizes: [[1440, 900]], dragChecks: true,
+    captureDrag: (browser, name) => ['S15-dragging', 'S15-dropped'].includes(name)
+      ? browser.shot(path.join(directory, `${name}-light-1440x900.png`)) : undefined,
+  });
 } else if (p13) {
   const comparisons = {
     'S4a-light': ['inspector', [550, 56, 320, 240]],

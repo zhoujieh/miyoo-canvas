@@ -496,7 +496,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const rightEdges = keys.filter(Boolean).map(key => bounds(key).right);
     const typography = new Set([...groups, ...rows.map(row => row.firstElementChild), ...keys.filter(Boolean)].map(node => typographyOf(css(node))));
     const narrow = innerWidth <= 600;
-    if (!body || !title || groups.length < 4 || rows.length !== 19 || keys.includes(null) ||
+    if (!body || !title || groups.length < 4 || rows.length !== 21 || keys.includes(null) ||
         Math.max(...rightEdges) - Math.min(...rightEdges) > 1 ||
         Math.abs(bounds(title).left - bounds(groups[0]).left) > 1 || typography.size > 3 ||
         rows.some(row => Math.abs(bounds(row).height - 32) > 1) ||
@@ -978,6 +978,7 @@ await runDesignStates(directory, inspectState, subset.length ? subset : states, 
 });
 if (strict) {
   await runLinkZoomStates(directory, inspectLinkZoom, { theme });
+  await runDesignStates(directory, inspectState, ['S15'], { theme, sizes: [[1440, 900]], cameraZoom: 0.24 });
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true, verifyBoards: true });
 }

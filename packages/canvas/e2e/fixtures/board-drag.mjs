@@ -16,7 +16,7 @@ const positionIn = layout => {
   return { x, y };
 };
 
-export async function verifyBoardDrag(b, { file, during, after, full = false, capture }) {
+export async function verifyBoardDrag(b, { file, during, after, full = false, capture, theme = 'light', snapshot = false }) {
   const layout = async () => JSON.parse(await readFile(file, 'utf8'));
   const position = () => b.evaluate(id => {
     const element = document.querySelector('.react-flow__node[data-id="' + id + '"]');
@@ -34,9 +34,11 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   const zoom = () => b.evaluate(plane => Number(document.querySelector(plane).style.getPropertyValue('--miyoo-camera-zoom')), plane);
   async function start(handle = heading) {
     const [x, y] = await b.point(handle);
-    assert.equal(await b.evaluate((x, y) => Boolean(document.elementFromPoint(x, y)?.closest('[data-board-move-handle]')), x, y), true);
     await b.mouse('mouseMoved', x, y, 'none');
+    await waitFor(() => b.evaluate((x, y) => Boolean(document.elementFromPoint(x, y)?.closest('[data-board-move-handle]')), x, y),
+      '移动手柄在光标下可操作');
     await b.mouse('mousePressed', x, y, 'left', 1);
+    assert.ok(await b.query(plane + '[data-board-press]'), '标题带按下后已取得画板手势');
     return [x, y];
   }
   const withDelta = async ([x, y], from, to) => {
@@ -60,6 +62,15 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   const undo = async expected => { await b.key('z', 4); await saved(expected); };
   const redo = async expected => { await b.key('z', 12); await saved(expected); };
   await painted(original);
+  const shot = '[data-board="board-1"] img[data-content-state="snapshot"]';
+  const snapshotRequests = () => b.networkRequests.filter(url =>
+    new URL(url).pathname === '/api/board-snapshot' && new URL(url).searchParams.get('id') === id).length;
+  let originalSnapshot, originalRequests;
+  if (snapshot) {
+    await b.wait(shot);
+    originalSnapshot = await b.evaluate(selector => document.querySelector(selector).src, shot);
+    originalRequests = snapshotRequests();
+  }
   const pathBefore = await b.evaluate(route => document.querySelector(route)?.getAttribute('d'), route);
   assert.ok(pathBefore, '首条连线存在');
   const release = await move(original, secondRow, heading, 0, capture && (async dragTo => {
@@ -76,10 +87,30 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
       !document.querySelector('.flow-link-label-frame');
   }, route, pathBefore), '拖动时路径跟随，标签暂停');
   assert.deepEqual(positionIn(await layout()), original, '松手前不写盘');
+  assert.ok(await b.evaluate(selector => {
+    const path = document.querySelector(selector);
+    const id = path.closest('.react-flow__edge').dataset.id;
+    const ends = document.querySelector('[data-link-adornment="' + CSS.escape(id) + '"]');
+    const stroke = node => {
+      const { a, b } = node.getScreenCTM();
+      return Number.parseFloat(getComputedStyle(node).strokeWidth) * Math.hypot(a, b);
+    };
+    const dot = ends?.querySelector('circle');
+    const arrow = ends?.querySelector('path.flow-link');
+    return dot && arrow && ends.querySelectorAll('circle, path.flow-link').length === 2 &&
+      [path, dot, arrow].every(node => Math.abs(stroke(node) - 1.5) <= 0.25) &&
+      Math.abs(dot.getBoundingClientRect().width / 2 - 4) <= 0.5;
+  }, route), '轻量连线保留恒定线宽、起点圆点和终点箭头');
   await during?.(await layout());
   await capture?.('S15-alignment');
   await release();
   await saved(secondRow);
+  if (snapshot) {
+    assert.equal(await b.evaluate(selector => document.querySelector(selector)?.src, shot), originalSnapshot,
+      '移动后保留同一个快照地址');
+    assert.equal(snapshotRequests(), originalRequests, '仅改变位置不会重新请求快照');
+    console.log('实测 移动画板后快照地址和请求次数保持一致');
+  }
   await waitFor(() => b.evaluate(route => {
     const path = document.querySelector(route);
     return path?.parentElement.dataset.linkRoute !== 'preview' && Boolean(path?.parentElement.querySelector('.flow-link-label-frame'));
@@ -104,6 +135,16 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
     await painted(secondRow);
     await up();
     await saved(secondRow);
+    if (mode === 'edit') {
+      await waitFor(() => b.evaluate(() => {
+        const panel = document.querySelector('#canvas-inspector[data-floating-side]:not([inert])');
+        const board = document.querySelector('[data-board="board-1"] [data-board-surface]');
+        if (!panel || !board) return false;
+        const p = panel.getBoundingClientRect(), rect = board.getBoundingClientRect();
+        return (Math.abs(p.left - rect.right - 16) <= 1 || Math.abs(rect.left - p.right - 16) <= 1) &&
+          p.top < rect.bottom && p.bottom > rect.top;
+      }), '移动画板后属性面板贴在新位置的侧边');
+    }
     assert.equal(await b.query('.canvas-annotation-overlay textarea'), false);
     await undo(original);
     await redo(secondRow);
@@ -113,7 +154,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
 
   const overlapping = { x: 536, y: 72 }, settled = { x: 212, y: 72 };
   const media = value => b.call('Emulation.setEmulatedMedia', { features: [
-    { name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value },
+    { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-motion', value },
   ] });
   await b.evaluate(() => {
     const animate = Element.prototype.animate;
@@ -181,12 +222,46 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   await b.key('v');
   const input = '.inspector-fields input[aria-label="标题"]';
   await b.wait(input);
+  await waitFor(() => b.evaluate(selector => {
+    const field = document.querySelector(selector);
+    return field && !field.readOnly && field.value ===
+      document.querySelector('[data-board="board-1"] .board-title-label').textContent;
+  }, input), '画板属性表单已同步到当前画板');
   const previousTitle = await b.evaluate(input => document.querySelector(input).value, input);
   const nextTitle = '移动历史验证';
+  const fieldPoint = await waitFor(async () => {
+    const point = await b.point(input);
+    await b.mouse('mouseMoved', ...point, 'none');
+    if (await b.evaluate((selector, [x, y]) => document.elementFromPoint(x, y) === document.querySelector(selector), input, point)) {
+      return point;
+    }
+  }, '标题输入框可点击');
+  await b.mouse('mousePressed', ...fieldPoint, 'left', 1);
+  await b.mouse('mouseReleased', ...fieldPoint);
+  assert.ok(await b.query(plane + '[data-board-move-enabled]'), '进入标题输入时仍在所属场景');
   await b.fill(input, nextTitle);
+  await waitFor(() => b.evaluate((selector, value) => {
+    const field = document.querySelector(selector);
+    const submit = field?.form?.querySelector('button[type="submit"]');
+    return field === document.activeElement && field.value === value && submit && !submit.disabled;
+  }, input, nextTitle), '标题草稿与保存操作已就绪').catch(async error => {
+    const form = await b.evaluate(selector => {
+      const field = document.querySelector(selector);
+      return { value: field?.value, active: document.activeElement?.getAttribute('aria-label'),
+        dirty: field?.form?.hasAttribute('data-board-dirty'), status: field?.form?.querySelector('[role="status"]')?.textContent,
+        buttons: [...(field?.form?.querySelectorAll('button') ?? [])].map(button => [button.type, button.disabled, button.textContent]) };
+    }, input);
+    throw new Error(error.message + ' ' + JSON.stringify(form), { cause: error });
+  });
   await b.key('Enter');
   const title = value => waitFor(async () => (await b.text(heading + ' .board-title-label')) === value, value);
   await title(nextTitle);
+  await waitFor(() => b.evaluate(selector => {
+    const field = document.querySelector(selector);
+    return field && !field.readOnly && !field.form.hasAttribute('data-board-dirty');
+  }, input), '等待标题写入完成');
+  await b.focus(plane);
+  assert.ok(await b.query(plane + '[data-board-move-enabled]'), '标题写入后仍在所属场景');
   const latest = await move(original, secondRow);
   await latest();
   await saved(secondRow);

@@ -689,9 +689,16 @@ export async function runDesignStates(output, inspect, selected = states, {
               const file = path.join(project, 'canvas', 'layout.json');
               const originalLayout = await readFile(file);
               const context = { state, width, height, output, drawer, theme };
+              if (!(cameraZoom < 0.25)) {
+                await b.clickAt(...await canvasBackground(b));
+                await b.wait(frame + '[data-interactive="false"]:not([hidden])');
+                assert.equal(await b.evaluate(selector => getComputedStyle(document.querySelector(selector)).pointerEvents, frame),
+                  'none', '未选中实时页不拦截拖动手势');
+                await b.click(first + ' .board-title');
+              }
               if (dragChecks) console.log('画板拖动帧耗时 ' + JSON.stringify(await measureDragFrames(b)));
               try {
-                await verifyBoardDrag(b, { file, full: dragChecks,
+                await verifyBoardDrag(b, { file, full: dragChecks, theme, snapshot: cameraZoom < 0.25,
                   capture: captureDrag && (name => captureDrag(b, name)),
                   during: layout => inspect(b, { ...context, layout, variant: 'dragging' }),
                   after: layout => inspect(b, { ...context, layout, variant: 'dropped', boardDraggable: true }),
@@ -887,10 +894,11 @@ export async function runDesignStates(output, inspect, selected = states, {
               const inspectVariant = async variant => {
                 await waitFor(() => b.evaluate(() => {
                   const dialog = [...document.querySelectorAll('dialog:modal')].at(-1);
-                  if (!dialog) return true;
-                  const header = dialog.querySelector('[data-design-panel-header]');
+                  const surface = dialog ?? document.querySelector('.canvas-annotation-card');
+                  if (!surface) return false;
+                  const header = surface.querySelector('[data-design-panel-header]');
                   return header?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
-                    dialog.getAnimations().every(animation => animation.playState !== 'running');
+                    surface.getAnimations().every(animation => animation.playState !== 'running');
                 }), variant + ' 完成入场');
                 await inspect(b, { state, width, height, output, drawer, theme, variant });
               };

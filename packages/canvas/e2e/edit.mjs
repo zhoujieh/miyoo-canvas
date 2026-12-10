@@ -489,7 +489,7 @@ try {
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
     assert.equal(await b.evaluate(() => [...document.querySelectorAll('dialog[open] kbd')]
-      .filter(node => node.getClientRects().length).length), 19);
+      .filter(node => node.getClientRects().length).length), 21);
     await shot('shortcuts');
     await b.key('Escape');
     await waitFor(async () => !(await b.query('dialog[open]')), '快捷键面板关闭');
