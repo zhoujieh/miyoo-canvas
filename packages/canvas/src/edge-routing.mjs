@@ -90,11 +90,41 @@ function unit(a, b) {
   return length ? point((b.x - a.x) / length, (b.y - a.y) / length) : east;
 }
 
-function fit(points, tension) {
+// 互连优先下移。锚点已留出间距时保持原高度。
+function separatePort(y, height, occupied) {
+  if (occupied.length === 0) return y;
+  const available = candidate => candidate >= 0 && candidate <= height &&
+    occupied.every(other => Math.abs(candidate - other) >= 16);
+  if (available(y)) return y;
+  return occupied.flatMap(other => [other + 16, other - 16])
+    .filter(available).sort((a, b) => Math.abs(a - y) - Math.abs(b - y))[0] ?? y;
+}
+
+export function edgeEndpoints(source, target, anchor, reverseEdges = []) {
+  const back = source.id !== target.id && target.x + target.w / 2 < source.x + source.w / 2;
+  const startY = source.h * (anchor?.y ?? 0.5);
+  const endY = target.h / 2;
+  return {
+    back,
+    start: point(back ? source.x : source.x + source.w,
+      source.y + (back && reverseEdges.length ? separatePort(startY, source.h, [source.h / 2]) : startY)),
+    end: point(back ? target.x + target.w : target.x,
+      target.y + (back ? separatePort(endY, target.h, reverseEdges.map(edge => target.h * (edge.anchor?.point?.y ?? 0.5))) : endY)),
+  };
+}
+
+export function arrowPathOf(end, direction, size) {
+  const back = offset(end, direction, -size * 1.8);
+  const normal = point(direction.y, -direction.x);
+  const first = offset(back, normal, size), last = offset(back, normal, -size);
+  return `M ${first.x} ${first.y} L ${end.x} ${end.y} ${last.x} ${last.y}`;
+}
+
+function fit(points, tension, direction) {
   const tangents = points.map((p, index) => {
     const before = points[index - 1], after = points[index + 1];
     // 端口与出入口短线保持水平，其他点使用前后方向的角平分线。
-    if (index < 2 || index >= points.length - 2) return east;
+    if (index < 2 || index >= points.length - 2) return direction;
     const incoming = unit(before, p), outgoing = unit(p, after);
     return unit(point(0, 0), point(incoming.x + outgoing.x, incoming.y + outgoing.y));
   });
@@ -126,10 +156,12 @@ function samplesOf(segments) {
 
 function geometry(segments, path, mode, midpoint) {
   const samples = samplesOf(segments);
-  return { segments, path, mode, midpoint, samples, length: samples.at(-1).length };
+  const [, , beforeEnd, end] = segments.at(-1);
+  const direction = mode === "self" ? east : unit(beforeEnd, end);
+  return { segments, path, mode, midpoint, samples, direction, length: samples.at(-1).length };
 }
 
-export function routeEdge({ from, to, start, end, boards, back = end.x < start.x }) {
+export function routeEdge({ from, to, start, end, boards, back = end.x < start.x, sharedEntry = false }) {
   const { x: sx, y: sy } = start, { x: tx, y: ty } = end;
   const self = from === to;
   const handle = (tx - sx) * 0.46;
@@ -140,34 +172,21 @@ export function routeEdge({ from, to, start, end, boards, back = end.x < start.x
   if (self) return original;
 
   const boxes = boards.map(board => boardBounds(board, clearance));
-  if (!back && tx > sx && !boards.some((board, i) => board.id !== from && board.id !== to && hitsBoard(curve, boxes[i]))) {
+  const direction = back ? point(-1, 0) : east;
+  if ((!sharedEntry || sy === ty) && direction.x * (tx - sx) > 0 &&
+      !boards.some(({ id }, index) => id !== from && id !== to && hitsBoard(curve, boxes[index]))) {
     return original;
   }
-  const budget = limit * original.length;
+  const budget = back ? 2 * distance(start, end) : limit * original.length;
+  const lead = Math.max(16, Math.min(40, Math.abs(tx - sx) * 0.3));
+  const exit = offset(start, direction, lead), entry = offset(end, direction, -lead);
   for (const reserve of [12, 4, 1]) {
-    const gap = clearance + reserve;
-    const exit = point(sx + gap, sy), entry = point(tx - gap, ty);
-    const search = boards.map(board => boardBounds(board, gap));
-    let gates = [exit, entry];
-    if (back) {
-      const floor = Math.max(sy, ty, ...boards.filter(board => board.id === from || board.id === to)
-        .map(board => board.y + board.h)) + gap;
-      gates = [exit, point(exit.x, floor), point(entry.x, floor), entry];
-    }
-    const polyline = [start, exit];
-    let available = budget - 2 * gap;
-    for (const [index, next] of gates.slice(1).entries()) {
-      const leg = shortestPath(gates[index], next, search, available);
-      if (!leg) break;
-      for (const step of leg.slice(1)) {
-        available -= distance(polyline.at(-1), step);
-        polyline.push(step);
-      }
-    }
-    if (polyline.at(-1) !== entry) continue;
-    polyline.push(end);
+    const search = boards.map(board => boardBounds(board, clearance + reserve));
+    const middle = shortestPath(exit, entry, search, budget - 2 * lead);
+    if (!middle) continue;
+    const polyline = [start, ...middle, end];
     for (const tension of [0.32, 0.16, 0.07, 0.025]) {
-      const segments = fit(polyline, tension);
+      const segments = fit(polyline, tension, direction);
       if (segments.some((segment, index) => boards.some(({ id }, box) =>
         !(index === 0 && id === from) && !(index === segments.length - 1 && id === to) &&
         hitsBoard(segment, boxes[box])))) continue;

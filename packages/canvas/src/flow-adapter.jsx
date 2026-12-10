@@ -5,8 +5,7 @@ import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { boardStatusLabels } from './board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
-import { flowDirections } from './flow-layout.mjs';
-import { routeEdge } from './edge-routing.mjs';
+import { edgeEndpoints, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
@@ -120,22 +119,46 @@ const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0
 
 function graphOf(scene, onFollow) {
   const ports = new Map(scene.boards.map(board => [board.id, [
-    port('in', 'target', Position.Left, 0, board.h / 2),
-    port('out', 'source', Position.Right, board.w, board.h / 2),
+    port("in", "target", Position.Left, 0, board.h / 2),
+    port("out", "source", Position.Right, board.w, board.h / 2),
+    port("back-out", "source", Position.Left, 0, board.h / 2),
+    port("back-in", "target", Position.Right, board.w, board.h / 2),
   ]]));
   const byId = new Map(scene.boards.map(board => [board.id, board]));
-  const { backward } = flowDirections(scene.boards, scene.edges);
-  const edges = scene.edges.map(edge => {
-    const point = edge.anchor?.point;
+  const edgesByPair = new Map();
+  for (const edge of scene.edges) {
+    const key = JSON.stringify([edge.from, edge.to]);
+    if (!edgesByPair.has(key)) edgesByPair.set(key, []);
+    edgesByPair.get(key).push(edge);
+  }
+  const endpoints = scene.edges.map(edge => {
     const source = byId.get(edge.from);
     const target = byId.get(edge.to);
-    const start = { x: source.x + source.w, y: source.y + source.h * (point?.y ?? 0.5) };
-    const end = { x: target.x, y: target.y + target.h / 2 };
-    const route = routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards,
-      back: backward.has(edge) || end.x < start.x });
-    const sourceHandle = point ? edge.id : 'out';
-    if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, source.w, point.y * source.h));
-    return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
+    const reverse = edgesByPair.get(JSON.stringify([edge.to, edge.from]));
+    const { start, end, back } = edgeEndpoints(source, target, edge.anchor?.point, reverse);
+    return { edge, source, target, start, end, back };
+  });
+  const entries = new Map();
+  const entryKey = ({ target, end }) => JSON.stringify([target.id, end.x, end.y]);
+  for (const endpoint of endpoints) {
+    if (endpoint.source === endpoint.target) continue;
+    const key = entryKey(endpoint);
+    entries.set(key, (entries.get(key) ?? 0) + 1);
+  }
+  const edges = endpoints.map(endpoint => {
+    const { edge, source, target, start, end, back } = endpoint;
+    const sharedEntry = entries.get(entryKey(endpoint)) > 1;
+    const route = routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
+    const sourceY = start.y - source.y, targetY = end.y - target.y;
+    const sourceHandle = sourceY === source.h / 2 ? (back ? "back-out" : "out") : edge.id;
+    const targetHandle = targetY === target.h / 2 ? (back ? "back-in" : "in") : edge.id;
+    if (sourceHandle === edge.id) {
+      ports.get(source.id).push(port(sourceHandle, "source", back ? Position.Left : Position.Right, start.x - source.x, sourceY));
+    }
+    if (targetHandle === edge.id) {
+      ports.get(target.id).push(port(targetHandle, "target", Position.Right, end.x - target.x, targetY));
+    }
+    return { id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
       data: { ...edge, targetTitle: target.title, onFollow, route } };
   });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boardBounds, placeEdgeLabel, routeEdge } from '../src/edge-routing.mjs';
+import { arrowPathOf, boardBounds, edgeEndpoints, placeEdgeLabel, routeEdge } from '../src/edge-routing.mjs';
 
 const board = (id, x, y, w = 140, h = 180) => ({ id, x, y, w, h });
 const first = board('a', 0, 0);
@@ -8,8 +8,7 @@ const last = board('b', 900, 0);
 function route(source, target, obstacles = [], options) {
   return routeEdge({
     from: source.id, to: target.id,
-    start: { x: source.x + source.w, y: source.y + source.h / 2 },
-    end: { x: target.x, y: target.y + target.h / 2 },
+    ...edgeEndpoints(source, target),
     boards: source === target ? [source, ...obstacles] : [source, ...obstacles, target], ...options,
   });
 }
@@ -63,19 +62,54 @@ test('绕过两块挡路画板', () => {
   assert.ok(result.length <= 760 * 2.5);
 });
 
-test('回边从两块端点画板下方穿过', () => {
-  const result = route(last, first, []);
-  assertClear(result, [first, last].map(board => ({ ...board, x: board.x + 9, w: board.w - 18, h: board.h - 9 })));
-  const points = samples(result.segments);
-  assert.ok(points.some(p => p.x > 140 && p.x < 900 && p.y > 188));
-  assert.ok(result.length <= 1040 * 2.5);
+test("回连在源左缘出发，沿原公式进入目标右缘", () => {
+  const result = route(last, first);
+  assert.equal(result.mode, "default");
+  assert.equal(result.path, "M 900 90 C 550.4 90, 489.6 90, 140 90");
+  const anchored = edgeEndpoints(last, first, { y: 0.25 });
+  assert.deepEqual(anchored.start, { x: 900, y: 45 });
+  assert.deepEqual(anchored.end, { x: 140, y: 90 });
 });
 
-test('下方有障碍时，位于左侧的终点也从左缘入板', () => {
-  const obstacles = [board('middle', 370, 200, 140, 180)];
-  const result = route(last, first, obstacles, { back: true });
-  const points = assertClear(result, obstacles);
-  assert.ok(points.at(-2).x < points.at(-1).x);
+test("互连的端口各错开 16px，并避开正向锚点", () => {
+  const forward = edgeEndpoints(first, last);
+  const backward = edgeEndpoints(last, first, undefined, [{}, { anchor: { point: { y: 0.2 } } }]);
+  assert.equal(backward.start.y - forward.end.y, 16);
+  assert.equal(backward.end.y - forward.start.y, 16);
+  assert.equal(backward.start.x, forward.end.x);
+  assert.equal(backward.end.x, forward.start.x);
+});
+
+test("回连被画板挡住时换道，水平进入目标右缘且长度不超过两倍", () => {
+  const obstacles = [board("middle", 370, 70, 140, 100)];
+  const result = route(last, first, obstacles);
+  assertClear(result, obstacles);
+  const startLead = result.segments[0], endLead = result.segments.at(-1);
+  assert.ok(startLead.every(p => p.y === 90));
+  assert.ok(endLead.every(p => p.y === 90));
+  assert.equal(startLead[0].x - startLead[3].x, 40);
+  assert.equal(endLead[0].x - endLead[3].x, 40);
+  assert.ok(result.length <= 760 * 2);
+});
+
+test("同一入口的换道连线共用水平引线，箭头沿真实切线", () => {
+  const origins = [board("high", 0, -200), board("low", 0, 100)];
+  const blocker = board("middle", 340, -180, 195, 380);
+  for (const origin of origins) {
+    const result = route(origin, last, [blocker], { sharedEntry: true });
+    assertClear(result, [blocker]);
+    const [first, ...rest] = result.segments;
+    const endLead = rest.at(-1);
+    assert.ok(first.every(p => p.y === first[0].y));
+    assert.equal(first[3].x - first[0].x, 40);
+    assert.ok(endLead.every(p => p.y === 90));
+    assert.equal(endLead[3].x - endLead[0].x, 40);
+    assert.equal(arrowPathOf(endLead[3], result.direction, 5), "M 891 85 L 900 90 891 95");
+  }
+  const clearApproach = route(origins[0], last, [], { sharedEntry: true });
+  assert.equal(clearApproach.mode, "routed");
+  assert.ok(clearApproach.segments.at(-1).every(p => p.y === 90));
+  assert.equal(arrowPathOf({ x: 140, y: 90 }, route(last, first).direction, 5), "M 149 95 L 140 90 149 85");
 });
 
 test('找不到限长内的连线时回退到默认曲线', () => {

@@ -18,7 +18,7 @@ const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -499,12 +499,61 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     if (state === 'S1' && innerHeight === 1400 && paths.length !== canvas.links.length) {
       issue('flowLayout', viewport, { rendered: paths.length, expected: canvas.links.length });
     }
+    const boardById = new Map(boards.map(board => [board.id, board]));
+    const entries = new Map();
+    const entryKey = (group, end) => JSON.stringify([group.dataset.linkTo, Math.round(end.x), Math.round(end.y)]);
+    for (const path of paths) {
+      const group = path.closest("[data-link-from]");
+      if (group.dataset.linkFrom === group.dataset.linkTo) continue;
+      const key = entryKey(group, path.getPointAtLength(path.getTotalLength()));
+      entries.set(key, (entries.get(key) ?? 0) + 1);
+    }
     const curves = paths.map(path => {
       const group = path.closest('[data-link-from]');
       const length = path.getTotalLength();
       const matrix = path.getScreenCTM();
       const points = Array.from({ length: Math.ceil(length / 4) + 1 }, (_, index) =>
         path.getPointAtLength(Math.min(length, index * 4)));
+      const { linkFrom: from, linkTo: to, linkRoute: route } = group.dataset;
+      const source = boardById.get(from), target = boardById.get(to);
+      const start = points[0], end = points.at(-1);
+      const dx = Math.abs(end.x - start.x), dy = Math.abs(end.y - start.y);
+      const back = from !== to && target.x + target.w / 2 < source.x + source.w / 2;
+      if (back) {
+        flow.backlinks = (flow.backlinks ?? 0) + 1;
+        flow.backlinkDetours = (flow.backlinkDetours ?? 0) + Number(route === "routed");
+        const { width, height } = path.getBBox();
+        if (Math.abs(start.x - source.left) > 2 || Math.abs(end.x - target.right) > 2 ||
+            width > dx + 80 || height > dy + 160 || length > 2 * Math.hypot(dx, dy) || route === "fallback") {
+          issue("backlinkRoute", path, { from, to, start: start.x, end: end.x, width, height, length, dx, dy, route });
+        }
+      }
+      if (from !== to) {
+        const numbers = path.getAttribute("d").match(/[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi).map(Number);
+        const vector = (ax, ay, bx, by) => [bx - ax, by - ay];
+        const a = vector(...numbers.slice(0, 4));
+        const b = vector(...numbers.slice(-4));
+        const degrees = radians => radians * 180 / Math.PI;
+        const slope = ([x, y]) => degrees(Math.atan2(Math.abs(y), Math.abs(x)));
+        const minLead = Math.max(16, Math.min(40, dx * 0.3));
+        const hasLead = segment => {
+          const ys = segment.filter((_, index) => index % 2 === 1);
+          return ys.every(y => Math.abs(y - ys[0]) < 0.01) && Math.abs(segment[6] - segment[0]) + 0.01 >= minLead;
+        };
+        const requireLead = route === "routed" || (entries.get(entryKey(group, end)) > 1 && dy > 0.01);
+        const direction = back ? -1 : 1;
+        const head = path.closest(".react-flow__edge")?.dataset.id;
+        const arrow = head && document.querySelector(`[data-link-adornment="${CSS.escape(head)}"] .flow-link-hit`);
+        const coords = arrow?.getAttribute("d").match(/[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/gi).map(Number);
+        const arrowAngle = coords && degrees(Math.abs(Math.atan2(
+          b[0] * (coords[3] - (coords[1] + coords[5]) / 2) - b[1] * (coords[2] - (coords[0] + coords[4]) / 2),
+          b[0] * (coords[2] - (coords[0] + coords[4]) / 2) + b[1] * (coords[3] - (coords[1] + coords[5]) / 2))));
+        if (slope(a) > 2 || slope(b) > 2 || direction * a[0] <= 0 || direction * b[0] <= 0 ||
+            (requireLead && (!hasLead(numbers.slice(0, 8)) || !hasLead(numbers.slice(-8)))) ||
+            (zoom >= 0.12 && (!Number.isFinite(arrowAngle) || arrowAngle > 3))) {
+          issue("linkEndpoint", path, { from, to, route, a, b, arrowAngle, minLead });
+        }
+      }
       let hits = 0;
       const titleHits = new Set();
       for (const world of points) {

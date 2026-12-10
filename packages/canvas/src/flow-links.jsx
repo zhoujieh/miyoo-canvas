@@ -1,9 +1,9 @@
 import React, { memo } from 'react';
-import { boardBounds, placeEdgeLabel } from './edge-routing.mjs';
+import { arrowPathOf, boardBounds, placeEdgeLabel } from './edge-routing.mjs';
 import './flow-links.css';
 
 function labelGeometry(text, start, end, zoom) {
-  const gap = (end - start) * zoom;
+  const gap = Math.abs(end - start) * zoom;
   const inset = Math.min(16, Math.max(10, gap * 0.2));
   const fontSize = 10 * (0.65 + 0.35 * zoom);
   const textWidth = Array.from(text).reduce((total, char) =>
@@ -39,7 +39,6 @@ export function flowLabelPositions(edges, boards) {
 }
 
 export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, data, zoom, selected, hovered, setHovered }) {
-  const self = data.from === data.to;
   const { path, mode } = data.route;
   const attributes = { 'data-link-from': data.from, 'data-link-to': data.to, 'data-link-route': mode };
   if (zoom === null) return data.adornment ? null : <path d={path} className="flow-link" {...attributes} />;
@@ -64,8 +63,7 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
 
   const radius = Math.max(2.25, 3.2 * zoom) / zoom;
   const arrow = Math.max(2.8, 3.5 * zoom) / zoom;
-  const arrowBack = tx - (tx < sx && !self && mode === 'default' ? -1 : 1) * arrow * 1.8;
-  const arrowPath = `M ${arrowBack} ${ty - arrow} L ${tx} ${ty} ${arrowBack} ${ty + arrow}`;
+  const arrowPath = arrowPathOf({ x: tx, y: ty }, data.route.direction, arrow);
   return <g data-link-adornment={data.id}>
     <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} />
     <circle className="flow-link flow-link-dot" cx={tx} cy={ty} r={radius} />
