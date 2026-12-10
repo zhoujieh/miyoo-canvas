@@ -345,12 +345,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .workspace-connection[data-connected="true"]::before { background: var(--colors-success); }
 
-@font-face { font-family: 'miyoo-scene-nav'; src: url('../assets/scene-nav-icons.woff2') format('woff2'); }
-.scene-nav-glyph::before {
-  content: attr(data-glyph);
-  color: var(--colors-text-secondary);
-  font: var(--spacing-lg)/1 'miyoo-scene-nav';
-}
+.scene-nav-item .ui-list-icon { color: var(--colors-text-secondary); }
 .panel-title { font-size: var(--font-size-base); }
 .device-status .astryx-text { font: inherit; color: inherit; }
 

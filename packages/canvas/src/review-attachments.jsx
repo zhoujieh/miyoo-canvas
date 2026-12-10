@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Glyph } from './ui/icons';
 import { PanelHeader } from './ui';
-import { Dialog, Icon, IconButton } from './ui/controls';
-import { Film, ImagePlus, X } from 'lucide-react';
+import { Dialog, IconButton } from './ui/controls';
 
 const MiB = 1024 ** 2;
 const imageTypes = ['image/png', 'image/jpeg'];
@@ -124,11 +124,11 @@ export function AttachmentChips({ attachments, onPreview, onRemove, disabled }) 
   return <div className="annotation-images" aria-label={onRemove ? '待发送附件' : '回复附件'}>
     {attachments.map(attachment => <span key={attachment.id} className={onRemove ? "annotation-image-draft" : undefined}>
       <button type="button" className="annotation-attachment" onClick={() => onPreview(attachment)} title={attachment.name}>
-        <Icon icon={attachment.kind === 'video' ? Film : ImagePlus} />
+        <Glyph name={attachment.kind === 'video' ? 'Film' : 'ImagePlus'} />
         <span>{attachment.name}</span>
       </button>
       {onRemove && <IconButton size="sm" variant="ghost" label={'移除附件 ' + attachment.name}
-        icon={<Icon icon={X} />} isDisabled={disabled} onClick={() => onRemove(attachment.id)} />}
+        icon={<Glyph name="X" />} isDisabled={disabled} onClick={() => onRemove(attachment.id)} />}
     </span>)}
   </div>;
 }

@@ -176,10 +176,8 @@ try {
     await b.call('DOM.setFileInputFiles', { files: [localMd], nodeId: fileInput });
     await visibleText(documentPanel + ' .workspace-markdown h1', '从本地读取');
     await visibleText(tabById, '本地需求');
-    const configuredIcon = '[data-scene-order-id="secondary-flow"] .scene-nav-glyph';
+    const configuredIcon = '[data-scene-order-id="secondary-flow"] [data-glyph="LockKeyhole"]';
     await b.wait(configuredIcon);
-    assert.equal(await b.evaluate(selector => getComputedStyle(document.querySelector(selector), '::before').content,
-      configuredIcon), JSON.stringify('\ue66d'), '场景数据配置的锁形图标生效');
     await b.click('[data-scene-order-id="secondary-flow"] .scene-nav-item');
     await b.wait(canvasTab + '[aria-selected="true"]');
     await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');

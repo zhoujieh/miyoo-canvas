@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
-import { Pin, PinOff, X } from 'lucide-react';
 import { Canvas } from './canvas';
 import { useBoardBridges } from './board-bridge';
 import { useCanvasData } from './canvas-data';
@@ -269,9 +268,9 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} total={entries.length - 1} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
   const compactInspector = mode === 'preview' && styles.handoff.summary.elements === 0;
-  const inspectorClose = <ToolButton label="关闭检查器" icon={X} className="workspace-inspector-close" onClick={closeInspector} />;
+  const inspectorClose = <ToolButton label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
-    {mode === 'edit' && <ToolButton label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? PinOff : Pin}
+    {mode === 'edit' && <ToolButton label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
       selected={inspectorPinned} onClick={toggleInspectorPin} />}
     {inspectorClose}
   </>;

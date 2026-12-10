@@ -329,6 +329,7 @@ export async function runDesignStates(output, inspect, selected = states, {
       mkdir(path.join(empty, 'canvas'), { recursive: true }), mkdir(profile)]);
     const canvas = JSON.parse(await readFile(new URL('canvas/canvas.json', source)));
     const firstBoard = canvas.scenes[0];
+    canvas.groups.find(group => group.id === 'flow-1').navIcon = 'icon-daohang';
     firstBoard.poster = firstBoard.source.src;
     firstBoard.source = { kind: 'url', service: 'design', path: '/inspect' };
     await Promise.all([
@@ -347,9 +348,7 @@ export async function runDesignStates(output, inspect, selected = states, {
       return { origin: server.origin, scope: data.scope };
     }));
     await withBrowser(path.join(temporary, 'chrome'), async b => {
-      await b.call('Emulation.setEmulatedMedia', { features: [
-        { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme },
-      ] });
+      await b.call('Network.enable');
       await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {
         if (window !== window.top) return;
         window.addEventListener('message', event => {
@@ -366,11 +365,15 @@ export async function runDesignStates(output, inspect, selected = states, {
           if (state === 'S11' && width !== 1440) continue;
           if (drawer && !['S2', 'S4c', 'S5a', 'S6'].includes(state)) continue;
           try {
+            await b.call('Emulation.setEmulatedMedia', { features: [
+              { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme },
+            ] });
             const { scope, origin } = apps[state === 'S7' ? 1 : 0];
             const key = 'miyoo-canvas-view:' + scope;
             const add = await b.call('Page.addScriptToEvaluateOnNewDocument', {
               source: `if (window === window.top) {
                 localStorage.removeItem('miyoo-theme');
+                localStorage.removeItem('miyoo-scene-groups');
                 localStorage.removeItem('miyoo-inspector-groups');
                 localStorage.removeItem('miyoo-board-property-groups');
                 localStorage.removeItem('miyoo-inspector-pinned');
@@ -393,6 +396,7 @@ export async function runDesignStates(output, inspect, selected = states, {
                 }
               }`,
             });
+            b.networkRequests.length = 0;
             await b.call('Page.navigate', { url: origin });
             await b.wait('.workspace-zoom');
             assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), theme, '主题已应用');

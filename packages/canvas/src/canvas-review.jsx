@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Glyph } from './ui/icons';
 import { createPortal } from 'react-dom';
-import { DropdownMenu, HStack, Icon, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
+import { DropdownMenu, HStack, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
 import { EmptyState, ListRow, PanelAlertDialog, Segmented } from './ui';
-import { ArrowUp, Check, Ellipsis, ImagePlus, MessageSquare, Paperclip, Pencil, Trash2, X } from 'lucide-react';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
@@ -336,7 +336,7 @@ function Composer({ review, allowEmpty = false }) {
       <AnnotationInput label={label} placeholder={adding ? "添加标注" : undefined} value={draft.text}
         hasAutoFocus isDisabled={pending} onChange={review.setContent} />
       <HStack className="canvas-comment-actions" gap={1} justify="end" align="center">
-        <IconButton size="sm" variant="primary" type="submit" label={submit} tooltip={submit} icon={<Icon icon={ArrowUp} />}
+        <IconButton size="sm" variant="primary" type="submit" label={submit} tooltip={submit} icon={<Glyph name="ArrowUp" />}
           isLoading={pending} isDisabled={(!draft.text.trim() && !allowEmpty) || pending} />
       </HStack>
     </div>
@@ -361,9 +361,9 @@ function ReplyComposer({ review, onPreview }) {
           }
         }} />
       <HStack className="canvas-comment-actions" gap={1} justify="end" align="center">
-        <IconButton size="sm" variant="secondary" label="添加图片或视频" tooltip="添加图片或视频" icon={<Icon icon={ImagePlus} />}
+        <IconButton size="sm" variant="secondary" label="添加图片或视频" tooltip="添加图片或视频" icon={<Glyph name="ImagePlus" />}
           isDisabled={review.pending} onClick={() => fileInput.current?.click()} />
-        <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复" icon={<Icon icon={ArrowUp} />}
+        <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复" icon={<Glyph name="ArrowUp" />}
           isDisabled={review.pending || Boolean(waiting) || (!text.trim() && !attachments.length)} />
       </HStack>
     </div>
@@ -384,14 +384,14 @@ function StatusAction({ item, review, inInspector = false }) {
   if (item.status === 'orphaned' || item.status === 'resolved') return null;
   const label = "标记已处理";
   return <IconButton size="sm" variant="ghost" label={label} tooltip={label}
-    icon={<Icon icon={Check} />} data-annotation-status-action={label}
+    icon={<Glyph name="Check" />} data-annotation-status-action={label}
     isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.toggleStatus(item, inInspector); }} />;
 }
 
 function AnnotationMoreMenu({ label, onEdit, onDelete, disabled }) {
   return <DropdownMenu placement="below" alignment="end" presentation="popover" menuWidth={112}
     renderTrigger={trigger => <IconButton {...trigger} label={label} tooltip={label} size="sm" variant="ghost"
-      icon={<Icon icon={Ellipsis} />} isDisabled={disabled} />}
+      icon={<Glyph name="Ellipsis" />} isDisabled={disabled} />}
     items={[{ label: '编辑', onClick: onEdit }, { label: '删除', variant: 'destructive', onClick: onDelete }]} />;
 }
 
@@ -410,7 +410,7 @@ function AnnotationDetail({ review, board, state }) {
       <HStack align="center" gap={0.5}>
         <StatusAction item={note} review={review} />
         <ShortcutTooltip label="关闭标注" shortcut="Esc"><IconButton size="sm" variant="ghost" label="关闭标注"
-          icon={<Icon icon={X} />} onClick={review.dismissExpanded} /></ShortcutTooltip>
+          icon={<Glyph name="X" />} onClick={review.dismissExpanded} /></ShortcutTooltip>
       </HStack>
     </HStack>
     <HStack align="start" justify="between" gap={1}>
@@ -472,15 +472,15 @@ function ReviewRow({ item, review, showStatus, number }) {
     onFocus={() => review.setRowFocus(id)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) review.setRowFocus(null);
     }}
-    icon={showStatus && <Icon icon={item.status === 'resolved' ? Check : MessageSquare} />}
+    icon={showStatus && <Glyph name={item.status === 'resolved' ? 'Check' : 'MessageSquare'} />}
     title={[item.text, metadata(item, number), showStatus && status].filter(Boolean).join(' · ')}
     text={item.text} meta={<>
       {['#' + number, item.author || '未署名', relativeAnnotationTime(item.createdAt)].filter(Boolean).join(' · ')}
-      {count > 0 && <span className="ui-review-attachments" aria-label={count + ' 个附件'}><Paperclip aria-hidden="true" />{count}</span>}
+      {count > 0 && <span className="ui-review-attachments" aria-label={count + ' 个附件'}><Glyph name="Paperclip" />{count}</span>}
     </>}
     actions={<HStack gap={0.5} className="inspector-row-actions">
       <StatusAction item={item} review={review} inInspector />
-      <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Icon icon={Trash2} />}
+      <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Glyph name="Trash2" />}
         isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.requestDelete(item); }} />
     </HStack>} />;
 }
@@ -489,7 +489,7 @@ export function ReviewAuthor({ review }) {
   const [open, setOpen] = useState(false);
   return <Popover label="设置评论作者" placement="below" alignment="end" width={200} isOpen={open} onOpenChange={setOpen}
     content={open && <TextInput size="sm" label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />}>
-    <IconButton size="sm" variant="ghost" label="设置评论作者" tooltip="设置评论作者" icon={<Icon icon={Pencil} />} />
+    <IconButton size="sm" variant="ghost" label="设置评论作者" tooltip="设置评论作者" icon={<Glyph name="Pencil" />} />
   </Popover>;
 }
 

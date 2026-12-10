@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useId } from 'react';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import { Glyph, MorphGlyph } from './icons';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { Button, Dialog, HStack, Layout, LayoutContent, LayoutFooter, SegmentedControl, SegmentedControlItem, Icon, Text } from './controls';
+import { Button, Dialog, HStack, Layout, LayoutContent, LayoutFooter, SegmentedControl, SegmentedControlItem, Text } from './controls';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
@@ -14,7 +14,7 @@ export const PanelClose = createContext(null);
 
 export function PanelHeader({ as: Element = 'h2', title, subtitle, actions, className, titleClassName, titleId, onClose }) {
   const close = useContext(PanelClose);
-  const closeButton = onClose === undefined ? close : onClose && <ToolButton label="关闭" icon={X} onClick={onClose} />;
+  const closeButton = onClose === undefined ? close : onClose && <ToolButton label="关闭" icon="X" onClick={onClose} />;
   return <header className={classes('ui-panel-header', className)} data-design-panel-header=""
     data-subtitle={subtitle ? '' : undefined}>
     <div className="ui-panel-heading">
@@ -44,8 +44,7 @@ export function SectionHeader({ title, count, expanded, controls, onToggle, trai
   const label = <><span className="ui-section-title">{title}</span>{count !== undefined && <span className="ui-section-count">{count}</span>}</>;
   const headerClass = classes('ui-section-header', className);
   if (!onToggle) return <h3 className={headerClass}>{label}</h3>;
-  const Chevron = expanded ? ChevronDown : ChevronRight;
-  const chevron = <Chevron aria-hidden="true" />;
+  const chevron = <MorphGlyph kind="disclosure" name={expanded ? 'ChevronDown' : 'ChevronRight'} />;
   return <button className={headerClass} type="button" aria-expanded={expanded} aria-controls={controls} onClick={onToggle} {...props}>
     {trailingChevron ? <>{label}{chevron}</> : <>{chevron}{label}</>}
   </button>;
@@ -89,17 +88,17 @@ export function ToolCapsule({ className, groups }) {
   </div>;
 }
 
-export function ToolButton({ label, shortcut, icon: Icon, selected, className, ...props }) {
+export function ToolButton({ label, shortcut, icon, morph, size = 20, selected, className, ...props }) {
   return <button type="button" className={classes('ui-tool-button', className)} aria-label={label}
     title={shortcut ? `${label} · ${shortcut}` : label} aria-pressed={selected} {...props}>
-    <Icon aria-hidden="true" />
+    {morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />}
   </button>;
 }
 
 export function Segmented({ options, ...props }) {
   return <SegmentedControl size="sm" className="ui-segmented" {...props}>
     {options.map(({ value, label, icon }) => <SegmentedControlItem key={value} value={value} label={label}
-      isLabelHidden={Boolean(icon)} icon={icon && <Icon icon={icon} size="sm" />} />)}
+      isLabelHidden={Boolean(icon)} icon={icon && <Glyph name={icon} />} />)}
   </SegmentedControl>;
 }
 

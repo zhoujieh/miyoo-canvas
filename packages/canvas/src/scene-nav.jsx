@@ -1,7 +1,8 @@
 import React, { useId, useState } from 'react';
+import { Glyph } from './ui/icons';
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { sceneNavCharacter } from './scene-nav-icons.mjs';
+import { sceneNavGlyph } from './scene-nav-icons.mjs';
 import { createSceneOrder, moveScene, restoreSceneOrder } from './scene-order.mjs';
 import { ListRow, SectionHeader } from './ui';
 import { usePanelState } from './ui/use-panel-state';
@@ -18,13 +19,14 @@ export function useSceneOrder(scope, storage) {
 function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
   const { isDragging, setNodeRef, listeners, transform, transition } = useSortable({ id: scene.id, disabled: !canSort });
   const label = scene.title;
+  const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
   return <div ref={setNodeRef} className="scene-nav-row" data-scene-order-id={scene.id}
       data-scene-dragging={isDragging || undefined} data-scene-reorderable={canSort || undefined}
       style={{ transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined, transition }}
       onKeyDown={onKeyDown} {...listeners}>
       <ListRow className="scene-nav-item" text={label} selected={selected}
         tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
-        icon={<span className="scene-nav-glyph" data-glyph={sceneNavCharacter(scene.group === 'flow' ? 'flow' : 'page', scene.navIcon)} />}
+        icon={<Glyph name={sceneNavGlyph(kind, scene.navIcon)} />}
         aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onClick={() => onSwitch(scene)} />
     </div>;

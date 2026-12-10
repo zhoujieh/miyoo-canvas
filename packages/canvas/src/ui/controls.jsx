@@ -8,7 +8,6 @@ import { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
 import { Dialog as AstryxDialog } from '@astryxdesign/core/Dialog';
 import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 
-export { Icon } from '@astryxdesign/core/Icon';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 export { ContextMenu } from '@astryxdesign/core/ContextMenu';
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
@@ -27,7 +26,7 @@ export { Collapsible } from '@astryxdesign/core/Collapsible';
 export { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 export { CodeBlock } from '@astryxdesign/core/CodeBlock';
 export { Theme } from '@astryxdesign/core/theme';
-export { neutralTheme } from '@astryxdesign/theme-neutral/built';
+export { iconTheme as neutralTheme } from './icons';
 
 function skin(Component, base) {
   return function Control({ className, ...props }) {

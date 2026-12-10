@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Button, HStack, Icon, IconButton, Popover, Selector, Text, Tooltip, VStack, useCombobox } from './ui/controls';
-import { Check, LayoutGrid, Search, X } from 'lucide-react';
+import { Glyph } from './ui/icons';
+import { Button, HStack, IconButton, Popover, Selector, Text, Tooltip, VStack, useCombobox } from './ui/controls';
 import { colorProperties, isStyleValue } from './style-handoff-model.mjs';
 
 const patterns = {
@@ -75,7 +75,7 @@ function TokenOptions({ group, value, heading, propertySelector, onSelect }) {
 
   return <VStack gap={2}>
     <HStack gap={2} vAlign="center" className="canvas-token-search">
-      <Icon icon={Search} size="sm" />
+      <Glyph name="Search" />
       <input {...fieldProps} type="text" aria-label="搜索 Token" placeholder="搜索名称、用途或值"
         value={query} autoComplete="off" data-autofocus
         onChange={event => {
@@ -107,7 +107,7 @@ function TokenOptions({ group, value, heading, propertySelector, onSelect }) {
             </Tooltip>}
             <Text type="label" className="canvas-token-option-text" maxLines={1}>{name}</Text>
             {!color && <Text type="caption" color="secondary" maxLines={1}>{option.description}</Text>}
-            {selected && <Icon icon={Check} size="sm" />}
+            {selected && <Glyph name="Check" />}
           </div>;
         })}
       </div>)}
@@ -144,7 +144,7 @@ export function TokenPicker({ groups, title, boundName, getValue, onSelect }) {
       <TokenOptions key={group.property} group={group} value={value}
         heading={<HStack gap={1} vAlign="center" justify="between" className="canvas-token-picker-heading">
           <Text type="label" weight="semibold">{title}</Text>
-          <IconButton size="sm" variant="ghost" label="关闭 Token 选择" icon={<Icon icon={X} size="sm" />}
+          <IconButton size="sm" variant="ghost" label="关闭 Token 选择" icon={<Glyph name="X" />}
             onClick={() => setOpen(false)} />
         </HStack>}
         propertySelector={groups.length > 1 && <Selector size="sm" width="100%" label="应用到属性" isLabelHidden
@@ -157,7 +157,7 @@ export function TokenPicker({ groups, title, boundName, getValue, onSelect }) {
     {boundName
       ? <Button size="sm" variant="ghost" label={boundName} aria-label={label + ' · ' + boundName}
         className="canvas-token-bound-value" />
-      : <IconButton size="sm" variant="ghost" label={label} tooltip={label} icon={<Icon icon={LayoutGrid} size="sm" />} />}
+      : <IconButton size="sm" variant="ghost" label={label} tooltip={label} icon={<Glyph name="LayoutGrid" />} />}
   </Popover>;
   return <span ref={triggerRef} className={boundName ? 'canvas-token-value-trigger' : 'canvas-token-section-trigger'}>{picker}</span>;
 }

@@ -1,0 +1,19 @@
+[data-glyph], .ui-morph-glyph, .ui-morph-glyph > span:not([hidden]) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  vertical-align: middle;
+}
+
+[data-glyph-size="16"] { width: 16px; height: 16px; }
+[data-glyph-size="20"] { width: 20px; height: 20px; }
+[data-glyph] > svg { width: 100%; height: 100%; }
+svg[data-glyph], [data-glyph] > svg { stroke-width: 1.5; }
+
+/* 组件内部的语义图标也使用项目描边与尺寸。 */
+.astryx-icon:not([data-glyph]) { width: 16px; height: 16px; min-width: 16px; min-height: 16px; }
+.astryx-icon:is([data-size="md"], [data-size="lg"]):not([data-glyph]) {
+  width: 20px; height: 20px; min-width: 20px; min-height: 20px;
+}
+.astryx-icon > svg { width: 100%; height: 100%; }
+svg.astryx-icon, .astryx-icon > svg { stroke-width: 1.5; }

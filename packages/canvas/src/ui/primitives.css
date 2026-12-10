@@ -53,7 +53,7 @@
   text-align: start;
 }
 button.ui-section-header { cursor: pointer; }
-.ui-section-header > svg { order: 1; flex: none; inline-size: var(--spacing-md); block-size: var(--spacing-md); }
+.ui-section-header > .ui-morph-glyph { order: 1; }
 .ui-section-title { flex: 1; }
 .ui-section-count { color: var(--colors-text-tertiary); font-variant-numeric: tabular-nums; }
 .ui-list-row {
@@ -165,7 +165,6 @@ button.ui-section-header { cursor: pointer; }
   color: var(--colors-text-secondary);
   cursor: pointer;
 }
-.ui-tool-button svg { inline-size: var(--tool-icon-size); block-size: var(--tool-icon-size); stroke-width: var(--tool-icon-stroke); }
 .ui-tool-button:hover { background: var(--colors-surface-hover); }
 .ui-tool-button[aria-pressed="true"] { background: var(--colors-primary); color: var(--colors-on-primary); }
 .ui-empty-state {

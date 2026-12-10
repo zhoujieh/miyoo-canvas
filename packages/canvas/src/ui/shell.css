@@ -123,7 +123,7 @@
 .canvas-inspector-field :has(> .ui-padding-edit) > button[aria-label^="还原"] {
   inset-inline-end: calc(var(--tool-button-size) + var(--spacing-sm));
 }
-.ui-field-mark { font: var(--typography-caption); }
+.ui-field-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; font: var(--typography-caption); }
 .ui-change-filter { display: flex; gap: var(--spacing-xs); align-items: center; padding-block: var(--spacing-xs); }
 .ui-change-filter .ui-segmented button[role="radio"] { color: var(--colors-text-secondary); font: var(--typography-label-strong); }
 .ui-list-with-actions .ui-list-row { min-inline-size: 0; }
@@ -135,7 +135,6 @@
 .review-sidebar-list .ui-list-row { padding-block: var(--spacing-xs); }
 .review-sidebar-list .ui-list-meta { display: flex; gap: var(--spacing-sm); align-items: center; }
 .ui-review-attachments { display: inline-flex; gap: var(--spacing-xs); align-items: center; }
-.ui-review-attachments svg { inline-size: var(--spacing-md); block-size: var(--spacing-md); }
 .ui-list-icon svg { width: var(--spacing-lg); height: var(--spacing-lg); }
 .review-sidebar-list .ui-list-icon { color: var(--colors-text-secondary); }
 .review-sidebar-list [data-review-highlighted="true"] .ui-list-row { background: var(--colors-surface-hover); }
@@ -241,7 +240,10 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 }
 .ui-diff-values { display: flex; flex-wrap: wrap; gap: var(--spacing-xs); align-items: baseline; min-inline-size: 0; }
 .ui-diff-values code { min-inline-size: 0; overflow-wrap: anywhere; white-space: normal; }
-.ui-diff-swatch { display: inline-block; margin-inline-end: var(--spacing-xs); vertical-align: middle; }
+.ui-diff-swatch { display: inline-block; inline-size: var(--spacing-md); block-size: var(--spacing-md);
+  border-radius: var(--rounded-sm); margin-inline-end: var(--spacing-xs); vertical-align: middle; }
+.ui-diff-swatch::before { content: ''; display: block; inline-size: 100%; block-size: 100%;
+  border-radius: inherit; background: var(--diff-swatch-color); }
 .style-handoff .ui-diff-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .ui-draft-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--spacing-sm); padding-block: var(--spacing-xs); }
 .ui-draft-heading [data-draft-identifier] { overflow-wrap: anywhere; }

@@ -19,7 +19,6 @@
   top: -2px;
   left: -2px;
   stroke: var(--colors-cursor-outline);
-  stroke-width: 1.4;
   fill: var(--agent-color);
   filter: drop-shadow(0 1px 2px var(--colors-cursor-shadow));
 }

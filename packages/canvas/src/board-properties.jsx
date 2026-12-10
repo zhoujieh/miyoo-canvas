@@ -1,6 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
-import { Button, HStack, Icon, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
-import { Activity, Link2, Monitor, Palette, Redo2, Type, Undo2 } from 'lucide-react';
+import { Glyph } from './ui/icons';
+import { Button, HStack, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
 import { writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { devicePresets } from './devices.mjs';
@@ -11,12 +11,12 @@ import { usePanelState } from './ui/use-panel-state';
 import { boardStatusLabels } from './board-status.mjs';
 
 const scenesFields = {
-  title: { label: '标题', icon: Type },
-  device: { label: '设备', icon: Monitor },
-  status: { label: '状态', icon: Activity, options: boardStatusLabels },
-  theme: { label: '主题', icon: Palette, options: { light: '浅色', dark: '深色' } },
+  title: { label: '标题', icon: 'Type' },
+  device: { label: '设备', icon: 'Monitor' },
+  status: { label: '状态', icon: 'Activity', options: boardStatusLabels },
+  theme: { label: '主题', icon: 'Palette', options: { light: '浅色', dark: '深色' } },
 };
-const linkFields = { label: { label: '连线标签', icon: Link2 } };
+const linkFields = { label: { label: '连线标签', icon: 'Link2' } };
 const customProperty = ':custom-property';
 const boardGroups = ['基本', '设备', '连线'];
 
@@ -105,12 +105,12 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
   const id = useId();
   const [custom, setCustom] = useState(false);
   const options = field.options && Object.entries(field.options).map(([value, label]) => ({ value, label }));
-  const input = <Field icon={<field.icon aria-hidden="true" />} id={id} aria-label={field.label} value={value} readOnly={pending}
+  const input = <Field icon={<Glyph name={field.icon} />} id={id} aria-label={field.label} value={value} readOnly={pending}
     aria-invalid={Boolean(error) || undefined} aria-describedby={describedBy} onChange={event => onChange(event.target.value)} />;
   if (!options) return input;
   const known = Object.hasOwn(field.options, value);
   return <VStack gap={1}>
-    <Field icon={<field.icon aria-hidden="true" />} className="ui-board-select">
+    <Field icon={<Glyph name={field.icon} />} className="ui-board-select">
       <Selector label={field.label} aria-label={field.label} isLabelHidden size="sm" variant="ghost" value={!value || known ? value : customProperty}
         width="100%" options={[{ value: '', label: '未设置' }, ...options, { value: customProperty, label: '自定义…' }]}
         isDisabled={pending} onChange={next => {
@@ -214,11 +214,11 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
 export function HistoryActions({ history, subject = '属性修改' }) {
   return <>
     <ShortcutTooltip label={'撤销' + subject} shortcut="⌘ / Ctrl + Z">
-      <IconButton size="sm" variant="ghost" label={'撤销' + subject} aria-keyshortcuts="Meta+Z Control+Z" icon={<Icon icon={Undo2} />}
+      <IconButton size="sm" variant="ghost" label={'撤销' + subject} aria-keyshortcuts="Meta+Z Control+Z" icon={<Glyph name="Undo2" />}
         isDisabled={history.pending || !history.canUndo} onClick={() => history.restore()} />
     </ShortcutTooltip>
     <ShortcutTooltip label={'重做' + subject} shortcut="⌘ / Ctrl + Shift + Z">
-      <IconButton size="sm" variant="ghost" label={'重做' + subject} aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" icon={<Icon icon={Redo2} />}
+      <IconButton size="sm" variant="ghost" label={'重做' + subject} aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" icon={<Glyph name="Redo2" />}
         isDisabled={history.pending || !history.canRedo} onClick={() => history.restore(true)} />
     </ShortcutTooltip>
   </>;
@@ -316,7 +316,7 @@ function DeviceSelector({ data, device, disabled, onSelect }) {
   ];
   const value = typeof device === 'string' && (Object.hasOwn(devicePresets, device) || Object.hasOwn(data.devices, device))
     ? device : '';
-  return <Field icon={<Monitor aria-hidden="true" />} className="ui-board-select">
+  return <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
     <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
       renderValue={option => presetName(option.value)}
       placeholder={typeof device === 'string' ? device : `${device.w} × ${device.h}`}

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeftRight, BetweenHorizontalStart, Bold,
-  Code as CodeIcon, PaintBucket, Palette, Redo2, RotateCcw, Scan, Square, SquareDashed, SquareSquare, Type, Undo2 } from 'lucide-react';
-import { Button, HStack, Icon, IconButton, Selector, StackItem, Text, VStack } from './ui/controls';
+import { Glyph } from './ui/icons';
+import { Button, HStack, IconButton, Selector, StackItem, Text, VStack } from './ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
 import { AxisInput, CssInput, InspectorField, InspectorSection, numericValue, Swatch } from './canvas-inspector-controls';
@@ -14,27 +13,14 @@ import { Segmented, EmptyState } from './ui';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
 const alignments = [
-  ['start', '左对齐', AlignLeft],
-  ['center', '居中对齐', AlignCenter],
-  ['end', '右对齐', AlignRight],
-  ['justify', '两端对齐', AlignJustify],
+  ['start', '左对齐', 'AlignLeft'],
+  ['center', '居中对齐', 'AlignCenter'],
+  ['end', '右对齐', 'AlignRight'],
+  ['justify', '两端对齐', 'AlignJustify'],
 ];
 function fieldMark(mark) {
-  return function FieldMark(props) {
-    return <svg {...props} viewBox="0 0 16 16" aria-hidden="true">
-      <text x="8" y="8" textAnchor="middle" dominantBaseline="central" fill="currentColor"
-        className="ui-field-mark">{mark}</text>
-    </svg>;
-  };
+  return <span className="astryx-icon ui-field-mark" aria-hidden="true">{mark}</span>;
 }
-
-const XMark = fieldMark('X');
-const YMark = fieldMark('Y');
-const WMark = fieldMark('W');
-const HMark = fieldMark('H');
-const SizeMark = fieldMark('Aa');
-const HeightMark = fieldMark('↕');
-const TrackingMark = fieldMark('↔');
 
 function NumberField({ item, onChange, icon, steppers, min, max }) {
   if (!item) return null;
@@ -59,14 +45,14 @@ function PaddingRow({ item, onChange, children, changed }) {
     && [top, right].every(part => numericValue(part) !== null);
   const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
   return <InspectorField changed={changed}>
-    {perSide || !compact ? <CssInput item={item} icon={SquareSquare} onChange={onChange} /> : <>
-      <AxisInput disabled={item.disabled} icon={ArrowLeftRight} label="水平内边距" min={0} value={numericValue(right)}
+    {perSide || !compact ? <CssInput item={item} icon="SquareSquare" onChange={onChange} /> : <>
+      <AxisInput disabled={item.disabled} icon="ArrowLeftRight" label="水平内边距" min={0} value={numericValue(right)}
         onChange={(value, group) => onChange(valueFor(top, value + 'px'), group)} />
-      <AxisInput disabled={item.disabled} icon={ArrowDownUp} label="垂直内边距" min={0} value={numericValue(top)}
+      <AxisInput disabled={item.disabled} icon="ArrowDownUp" label="垂直内边距" min={0} value={numericValue(top)}
         onChange={(value, group) => onChange(valueFor(value + 'px', right), group)} />
     </>}
     {compact && <IconButton className="ui-padding-edit" label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
-      variant="ghost" aria-pressed={perSide} icon={<Icon icon={SquareSquare} />}
+      variant="ghost" aria-pressed={perSide} icon={<Glyph name="SquareSquare" />}
       onClick={() => setPerSide(value => !value)} />}
     {children}
   </InspectorField>;
@@ -76,14 +62,14 @@ function WeightField({ item, onChange }) {
   const value = { normal: '400', bold: '700' }[item.value] || item.value;
   const options = weights.includes(value) ? weights : [...weights, value];
   return <StackItem size="fill">
-    <Selector label={item.label} isLabelHidden isDisabled={item.disabled} startIcon={Bold} size="sm" width="100%" value={value}
+    <Selector label={item.label} isLabelHidden isDisabled={item.disabled} startIcon={<Glyph name="Bold" />} size="sm" width="100%" value={value}
       options={options.map(weight => ({ label: weight, value: weight }))} onChange={onChange} />
   </StackItem>;
 }
 
 function AlignmentField({ item, onChange }) {
   const value = { left: 'start', right: 'end' }[item.value] || item.value;
-  if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} icon={AlignLeft} onChange={onChange} />;
+  if (!alignments.some(([candidate]) => candidate === value)) return <CssInput item={item} icon="AlignLeft" onChange={onChange} />;
   return <StackItem size="fill">
     <Segmented label={item.label} layout="fill" value={value} isDisabled={item.disabled} onChange={onChange}
       options={alignments.map(([value, label, icon]) => ({ value, label, icon }))} />
@@ -91,14 +77,14 @@ function AlignmentField({ item, onChange }) {
 }
 
 const numbers = {
-  left: { icon: XMark }, top: { icon: YMark }, width: { icon: WMark, min: 0 }, height: { icon: HMark, min: 0 },
-  gap: { icon: BetweenHorizontalStart, min: 0 }, opacity: { icon: Square, min: 0 }, borderRadius: { icon: Scan, min: 0 },
-  fontSize: { icon: SizeMark, steppers: true, min: 0 },
-  lineHeight: { icon: HeightMark, steppers: true, min: 0 },
-  letterSpacing: { icon: TrackingMark, steppers: true }, borderWidth: { icon: Square, min: 0 },
+  left: { icon: fieldMark('X') }, top: { icon: fieldMark('Y') }, width: { icon: fieldMark('W'), min: 0 }, height: { icon: fieldMark('H'), min: 0 },
+  gap: { icon: 'BetweenHorizontalStart', min: 0 }, opacity: { icon: 'Square', min: 0 }, borderRadius: { icon: 'Scan', min: 0 },
+  fontSize: { icon: fieldMark('Aa'), steppers: true, min: 0 },
+  lineHeight: { icon: 'ArrowDownUp', steppers: true, min: 0 },
+  letterSpacing: { icon: 'ArrowLeftRight', steppers: true }, borderWidth: { icon: 'Square', min: 0 },
 };
-const fieldIcons = { margin: SquareDashed, padding: SquareSquare, fontWeight: Bold, textAlign: AlignLeft,
-  color: Type, backgroundColor: PaintBucket, fill: Palette, borderColor: Square, stroke: SquareDashed };
+const fieldIcons = { margin: 'SquareDashed', padding: 'SquareSquare', fontWeight: 'Bold', textAlign: 'AlignLeft',
+  color: 'Type', backgroundColor: 'PaintBucket', fill: 'Palette', borderColor: 'Square', stroke: 'SquareDashed' };
 
 const columnPairs = {
   位置: [["left", "top"]],
@@ -134,7 +120,7 @@ function StyleSections({ css, onlyChanges, element, changes, disabled, onChange,
         const item = { property, label, value, original: change?.before ?? style.computed, disabled, tokens: element.tokens };
         const update = (input, interaction) => onChange(property, input, interaction);
         const reset = change && <IconButton size="sm" variant="ghost" label={'还原' + label} tooltip={'还原' + label}
-          isDisabled={disabled} icon={<Icon icon={RotateCcw} size="sm" />} onClick={() => update(null)} />;
+          isDisabled={disabled} icon={<Glyph name="RotateCcw" />} onClick={() => update(null)} />;
         const picker = !css && token && !disabled && <TokenPicker title={label} groups={[group]}
           boundName={token.name} getValue={getValue} onSelect={bind} />;
         if (!css && !picker && property === 'padding') {
@@ -179,13 +165,13 @@ export function StyleInspector({ styles, notice }) {
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
   const redo = styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut="⌘ / Ctrl + Shift + Z">
     <IconButton size="sm" variant="ghost" label="重做样式修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z"
-      isDisabled={pending} icon={<Icon icon={Redo2} />} onClick={() => styles.restore(true)} />
+      isDisabled={pending} icon={<Glyph name="Redo2" />} onClick={() => styles.restore(true)} />
   </ShortcutTooltip>;
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
     <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
-      icon={<Icon icon={CodeIcon} />} onClick={() => setCss(value => !value)} />
+      icon={<Glyph name="Code" />} onClick={() => setCss(value => !value)} />
   }>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
@@ -194,7 +180,7 @@ export function StyleInspector({ styles, notice }) {
           options={[{ value: 'all', label: '全部字段' }, { value: 'changed', label: '仅看已改动' }]} />
         <ShortcutTooltip label="撤销样式修改" shortcut="⌘ / Ctrl + Z">
           <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
-            aria-disabled={pending || !styles.canUndo || undefined} icon={<Icon icon={Undo2} />}
+            aria-disabled={pending || !styles.canUndo || undefined} icon={<Glyph name="Undo2" />}
             onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />
         </ShortcutTooltip>
         {redo}

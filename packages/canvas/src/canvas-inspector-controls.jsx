@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { Glyph } from './ui/icons';
 import { HStack, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { isStyleValue } from './style-handoff-model.mjs';
 import { SectionHeader } from './ui';
@@ -33,7 +34,7 @@ export function CssInput({ item, icon, color, onChange }) {
     }
   }, [displayValue]);
   return <StackItem size="fill">
-    <TextInput label={item.label} isLabelHidden startIcon={icon} size="sm" width="100%" value={draft}
+    <TextInput label={item.label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%" value={draft}
       title={color && displayValue !== item.value ? item.value : undefined}
       placeholder={item.original} statusVariant="tooltip" isDisabled={item.disabled} data-style-property={item.property}
       status={invalid ? { type: 'error', message: '请输入有效的 CSS 值' } : undefined}
@@ -59,7 +60,7 @@ export function CssInput({ item, icon, color, onChange }) {
 export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled, placeholder }) {
   const interaction = useRef(null);
   return <StackItem size="fill">
-    <NumberInput label={label} isLabelHidden startIcon={icon} size="sm" width="100%"
+    <NumberInput label={label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%"
       value={value} isDisabled={disabled} placeholder={placeholder}
       onChange={next => { if (Number.isFinite(next)) onChange(next, interaction.current); }}
       onFocus={() => { interaction.current = crypto.randomUUID(); }}

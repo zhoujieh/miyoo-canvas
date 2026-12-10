@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runDesignStates, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
+import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
+import { iconSourceViolations } from './icon-source.mjs';
+import { iconNetwork, morphKinds, verifyIconState } from './icon-motion.mjs';
 
 const cssTokens = await readFile(new URL('../src/tokens.css', import.meta.url), 'utf8');
 const tokensIn = rule => Object.fromEntries([...rule.matchAll(
@@ -23,13 +26,14 @@ const darkTokens = colorTokens({ ...lightDeclarations, ...darkDeclarations });
 const palette = [...new Set([...Object.values(lightTokens), ...Object.values(darkTokens), ...agentPalette])];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
-  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy'];
+  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
 }
 
-function measure(state, palette, exemptions, checks) {
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
   const panels = '.desktop-panel-surface, .workspace-drawer, [data-design-panel]';
@@ -183,6 +187,31 @@ function measure(state, palette, exemptions, checks) {
   const nonConforming = [];
   const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *')]
     .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
+  const icons = nodes.filter(node => node.matches('svg:is([data-glyph], .astryx-icon), :is([data-glyph], .astryx-icon) > svg'));
+  for (const icon of icons) {
+    const { width, height } = bounds(icon);
+    const stroke = parseFloat(css(icon).strokeWidth);
+    const size = icon.closest('[data-glyph]')?.dataset.glyphSize;
+    const expected = size ? [Number(size)] : [16, 20];
+    if (!expected.some(value => Math.abs(value - width) <= 0.1 && Math.abs(value - height) <= 0.1) || stroke !== 1.5) {
+      issue('iconSize', icon, { width, height, stroke, size });
+    }
+  }
+  for (const node of nodes.filter(node => node.matches('[data-morph]'))) {
+    if (!morphKinds.includes(node.dataset.morph) || node.dataset.motion !== 'reduce' || node.querySelector('[data-morph-frame]')) {
+      issue('iconMorph', node, node.dataset.morph);
+    }
+  }
+  if (state === 'S2') {
+    for (const row of nodes.filter(node => node.matches('.scene-nav-group .scene-nav-item'))) {
+      const id = row.closest('[data-scene-order-id]').dataset.sceneOrderId;
+      const type = row.closest('.scene-nav-group').getAttribute('aria-label');
+      const defaultIcon = { 用户使用场景: 'Link2', 交互状态展示: 'FileText', 场景分组: 'Folder' }[type];
+      const expected = id === 'flow-1' ? sceneIcons.daohang : defaultIcon;
+      const glyph = row.querySelector('[data-glyph]')?.dataset.glyph;
+      if (!expected || expected !== glyph) issue('sceneIconMap', row, { id, glyph, expected });
+    }
+  }
   const glassSurfaces = [
     '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule', '[data-agent-status-pill]',
     '.ui-panel:not(.workspace-drawer > .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu',
@@ -442,7 +471,7 @@ function measure(state, palette, exemptions, checks) {
     const first = lab(parseColor(color)), second = lab(parseColor(other));
     return Math.hypot(...first.map((value, index) => value - second[index]));
   }));
-  return { checked, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
+  return { checked, iconCount: icons.length, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
     violations, details, regions, spacing, grid, panelGeometry, headerGeometry, sceneNavHierarchy,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
@@ -464,14 +493,28 @@ for (let index = 0; index < args.length; index++) {
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];
+const iconSource = await iconSourceViolations();
+assert.equal(Object.keys(sceneNavIcons).length, 16);
+const checkedMorphs = new Set();
 await runDesignStates(directory, async (browser, { state, width, height, drawer, variant }) => {
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks);
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons);
+  if (iconSource.length) {
+    result.violations.iconSource = iconSource.length;
+    result.details.iconSource = iconSource;
+    result.failed.push('iconSource');
+  }
+  if (state === 'S2') result.iconNetwork = iconNetwork(browser);
+  if (strict && (width === 1440 || (drawer && state === 'S2'))) {
+    const kinds = await verifyIconState(browser, { state, drawer });
+    for (const kind of kinds) checkedMorphs.add(kind);
+  }
   const expectedTitle = { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注' }[state];
   if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
   report.push({ theme, state, width, height, drawer, variant, ...result });
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }, subset.length ? subset : states, { drawers: true, theme });
+if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette },
   thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,

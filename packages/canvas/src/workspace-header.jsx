@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { ExternalLink, Menu, Pin, PinOff, X } from 'lucide-react';
 import { WorkspaceSlot } from './workspace-slots';
 import { PanelHeader, Pill, ToolButton, ToolCapsule } from './ui';
 import { overviewId } from './scene-model.mjs';
@@ -30,14 +29,15 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
   return <>
     <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
       <ToolButton label={narrow ? '切换场景' : '切换场景菜单'}
-        className="workspace-scene-trigger" icon={Menu} onClick={onToggleScenes}
+        className="workspace-scene-trigger" morph={narrow ? 'drawer' : undefined}
+        icon={narrow && scenesOpen ? 'X' : 'Menu'} onClick={onToggleScenes}
         aria-keyshortcuts="Meta+. Tab" aria-haspopup={narrow ? 'dialog' : undefined}
         aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
       <h1 className="workspace-title" title={title}>{title}</h1>
     </Pill>
     <ToolCapsule className="workspace-top-actions" groups={[{
       id: 'browser', label: '系统浏览器',
-      actions: <ToolButton label="在系统浏览器打开" icon={ExternalLink} onClick={openExternal} disabled={opening} />,
+      actions: <ToolButton label="在系统浏览器打开" icon="ExternalLink" onClick={openExternal} disabled={opening} />,
     }]} />
   </>;
 }
@@ -51,7 +51,7 @@ export function sceneFromAddress() {
 export function ScenePanelHeader({ pinned, onToggle, registry, narrow, children }) {
   return <div className="workspace-scene-heading">
     <PanelHeader title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '收起场景菜单' : '钉住场景菜单'}
-      icon={narrow ? X : pinned ? PinOff : Pin} onClick={onToggle} />} />
+      icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} onClick={onToggle} />} />
     <WorkspaceSlot name="left-entry" registry={registry}>{children}</WorkspaceSlot>
   </div>;
 }

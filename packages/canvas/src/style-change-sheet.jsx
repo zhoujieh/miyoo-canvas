@@ -1,13 +1,13 @@
-import React, { useState } from 'react';
-import { Crosshair, Pencil, RotateCcw } from 'lucide-react';
-import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, Icon, IconButton, Layout, LayoutContent, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
+import React, { useEffect, useRef, useState } from 'react';
+import { Glyph, MorphGlyph } from './ui/icons';
+import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, IconButton, Layout, LayoutContent, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
 import { EmptyState, Panel, PanelAlertDialog, PanelHeader, Pill, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
   return <IconButton label={label} title={label} size="sm" variant="ghost" isDisabled={disabled}
-    icon={<Icon icon={glyph} />} onClick={action} />;
+    icon={<Glyph name={glyph} />} onClick={action} />;
 }
 
 function DraftHeading({ target }) {
@@ -24,7 +24,7 @@ function DraftCard({ page, target, styles, onEdit }) {
       <DraftHeading target={target} />
       {target.changes.map(change => <div key={change.prop} className="ui-diff-action">
         <Difference change={change} />
-        <DraftAction label={'还原' + change.label} glyph={RotateCcw} disabled={styles.pending}
+        <DraftAction label={'还原' + change.label} glyph="RotateCcw" disabled={styles.pending}
           action={() => styles.edit(page, target, { [change.prop]: null })} />
       </div>)}
       <HStack gap={1} align="center">
@@ -33,14 +33,29 @@ function DraftCard({ page, target, styles, onEdit }) {
             placeholder="修改意图" onChange={value => styles.note(page, target, value)} />
         </StackItem>
         <HStack gap={0} align="center" className="ui-draft-actions">
-          <DraftAction label="定位元素" glyph={Crosshair} action={() => styles.locate(page, target)} />
-          <DraftAction label="编辑元素" glyph={Pencil} action={() => onEdit(page, target)} />
-          <DraftAction label="还原元素" glyph={RotateCcw} disabled={styles.pending}
+          <DraftAction label="定位元素" glyph="Crosshair" action={() => styles.locate(page, target)} />
+          <DraftAction label="编辑元素" glyph="Pencil" action={() => onEdit(page, target)} />
+          <DraftAction label="还原元素" glyph="RotateCcw" disabled={styles.pending}
             action={() => styles.edit(page, target, {}, true)} />
         </HStack>
       </HStack>
     </VStack>
   </section>;
+}
+
+function CopyButton({ label, variant, getText, onMessage }) {
+  const [copied, setCopied] = useState(false);
+  const reset = useRef(null);
+  useEffect(() => () => clearTimeout(reset.current), []);
+  async function copy() {
+    const success = await copyText(getText());
+    onMessage(success ? '已复制到剪贴板' : '复制失败，可下载文件');
+    clearTimeout(reset.current);
+    setCopied(success);
+    if (success) reset.current = setTimeout(() => setCopied(false), 1200);
+  }
+  return <Button size="sm" label={label} variant={variant} onClick={copy}
+    icon={<MorphGlyph kind="copy" name={copied ? 'Check' : 'Copy'} />} />;
 }
 
 export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEdit }) {
@@ -66,8 +81,8 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
         {hasChanges && message && <Text type="caption" role="status" className="inspector-feedback">{message}</Text>}
         <div className="style-handoff-actions">
           <Button size="sm" label="查看与导出" variant="primary" onClick={onOpen} />
-          <Button size="sm" label="复制修改单" variant="secondary" isDisabled={!hasChanges}
-            onClick={async () => setMessage(await copyText(formatHandoffMarkdown(styles.handoff)) ? "已复制到剪贴板" : "复制失败，可下载文件")} />
+          <CopyButton label="复制修改单" variant="secondary" onMessage={setMessage}
+            getText={() => formatHandoffMarkdown(styles.handoff)} />
           {hasChanges && <Button size="sm" label="清空" variant="ghost" isDisabled={styles.pending} onClick={() => setConfirm(true)} />}
         </div>
       </VStack>
@@ -104,9 +119,7 @@ function TokenValue({ token }) {
 
 function StyleValue({ property, value }) {
   const color = /color/i.test(property) && CSS.supports('color', value);
-  return <>{color && <svg className="ui-diff-swatch" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-    <rect width="12" height="12" rx="2" fill={value} />
-  </svg>}{value || '—'}</>;
+  return <>{color && <span className="ui-diff-swatch" style={{ '--diff-swatch-color': value }} aria-hidden="true" />}{value || '—'}</>;
 }
 
 function Difference({ change }) {
@@ -206,8 +219,7 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
           <Text size="sm" color="secondary" role="status" data-testid="handoff-copy-status">{message}</Text>
           <HStack gap={1} wrap="wrap">
             <Button size="sm" variant="secondary" label="下载文件" onClick={() => download(text, json ? 'json' : 'md')} />
-            <Button size="sm" variant="primary" label="复制当前格式"
-              onClick={async () => setMessage(await copyText(text) ? '已复制到剪贴板' : '复制失败，可下载文件')} />
+            <CopyButton label="复制当前格式" variant="primary" onMessage={setMessage} getText={() => text} />
           </HStack>
         </HStack>
       </LayoutFooter>} />

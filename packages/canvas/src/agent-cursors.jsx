@@ -1,4 +1,5 @@
 import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import { Glyph } from './ui/icons';
 import { PerfectCursor } from 'perfect-cursors';
 import { agentAction, cursorWorldPoint } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
@@ -75,9 +76,7 @@ const AgentCursor = memo(function AgentCursor({ id, name, color, action, label, 
   useLayoutEffect(() => { smoothing.current([x, y]); }, [x, y]);
 
   return <div ref={element} className="agent-cursor" data-agent-cursor={id} data-action={action} style={{ '--agent-color': color }}>
-    <svg ref={pointer} className="agent-pointer" width="22" height="24" viewBox="0 0 22 24" fill="none">
-      <path d="M2 2.5 19.3 11l-8 1.8-3.6 7.5L2 2.5Z" strokeLinejoin="round" />
-    </svg>
+    <Glyph name="MousePointer2" size={20} ref={pointer} className="agent-pointer" />
     <span className="agent-cursor-title" ref={title}><i className="agent-status-dot" /><strong>{name}</strong><span>{agentAction({ action, label })}</span></span>
   </div>;
 });

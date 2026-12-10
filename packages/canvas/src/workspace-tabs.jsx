@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, X } from 'lucide-react';
-import { Button, DropdownMenu, HStack, Icon, IconButton, Markdown, Text, TextArea, TextInput } from './ui/controls';
+import { Glyph } from './ui/icons';
+import { Button, DropdownMenu, HStack, IconButton, Markdown, Text, TextArea, TextInput } from './ui/controls';
 import { canvasTabId, closeWorkspaceTab, createTabRegistry, webpageUrl } from './workspace-registry.mjs';
 
 function MarkdownTab({ title, onTitle }) {
@@ -142,13 +142,13 @@ export function WorkspaceTabs({ registry, tabs }) {
           <button type="button" role="tab" id={'workspace-tab-' + tab.id} aria-controls={'workspace-panel-' + tab.id}
             aria-selected={active} tabIndex={active ? 0 : -1} title={label} onClick={() => tabs.activate(tab.id)}
             onKeyDown={event => keys(event, tab, index)}>{label}</button>
-          {tab.id !== canvasTabId && <IconButton size="xs" variant="ghost" icon={<Icon icon={X} />}
+          {tab.id !== canvasTabId && <IconButton size="xs" variant="ghost" icon={<Glyph name="X" />}
             label={'关闭 ' + label} onClick={() => close(tab.id)} />}
         </div>;
       })}
     </div>
     <DropdownMenu placement="below" alignment="end" presentation="popover"
-      renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost" label="新建标签页" icon={<Icon icon={Plus} />} />}
+      renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost" label="新建标签页" icon={<Glyph name="Plus" />} />}
       items={registry.addable().map(type => ({ id: type.kind, label: type.label, onClick: () => tabs.add(type.kind) }))} />
   </div>;
 }

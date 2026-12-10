@@ -1,6 +1,6 @@
 import React from 'react';
-import { CircleHelp } from 'lucide-react';
-import { HStack, Icon, IconButton } from './ui/controls';
+import { Glyph } from './ui/icons';
+import { HStack, IconButton } from './ui/controls';
 import { HistoryActions } from './board-properties';
 import { ZoomMenu } from './canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';
@@ -35,6 +35,6 @@ export function CanvasStatusActions({ history, styleHistory, zoom, onZoom, onZoo
     </div>
     <ZoomMenu percent={Math.round(zoom * 100)} onZoom={onZoom} onZoomCommand={onZoomCommand} />
     <IconButton className="workspace-pill" size="sm" variant="ghost" label="打开快捷键一览" tooltip="快捷键一览"
-      aria-keyshortcuts="?" icon={<Icon icon={CircleHelp} />} onClick={onHelp} />
+      aria-keyshortcuts="?" icon={<Glyph name="CircleHelp" />} onClick={onHelp} />
   </>;
 }

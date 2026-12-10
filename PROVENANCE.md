@@ -15,7 +15,7 @@
 | `assets/preview-profile-status.js` | fe1862031c8a2457819df5b9682e7a2b53e57da2eb191c9f677752962ca0ae29 | 改造 | `packages/server/bridge.js` | 迁入通用部分，业务专属块已删 | 2026-12-09 |
 | `assets/preview-recording-pcm.js` | efe906aef1d9184ff6e3bb3df135bb1b44df33c3fa7da896b7a63e1358eaa246 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `assets/preview-review-bridge.js` | 2fc27be0a1c28f2a264d24cd59e7e2c5269e681c7e0eceda11a70fb1d3182a62 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
-| `assets/scene-nav-icons.woff2` | 9d4c4a16f1a838f976aa8f9ee918526041c47c04bac2509ab152252ae030ca1c | 原样 | `packages/canvas/assets/scene-nav-icons.woff2` | 场景导航图标字体 | 2026-12-09 |
+| 原场景导航图标字体 | 9d4c4a16f1a838f976aa8f9ee918526041c47c04bac2509ab152252ae030ca1c | 已移除 | — | 按 P7 图标来源约定统一使用 Lucide | 2026-12-09 |
 | `assets/status-battery.svg` | 0da3b8bf8b663cda2c9e54609d5411bf2770713073f47a99f571c966aa3ba123 | 原样 | `packages/canvas/assets/status-battery.svg` | 通用状态栏电量图标 | 2026-12-09 |
 | `assets/status-cellular.svg` | 455f49b6637ce021631ec0721c95cb0331f20e14a5a4a33f90bd6562f30578c6 | 原样 | `packages/canvas/assets/status-cellular.svg` | 通用状态栏信号图标 | 2026-12-09 |
 | `assets/status-wifi.svg` | 0fd8884467ef29724e5a2def8f7c5db29fd06d9fc24b830f7919eaf86193cfc3 | 原样 | `packages/canvas/assets/status-wifi.svg` | 通用状态栏无线网络图标 | 2026-12-09 |
@@ -111,7 +111,7 @@
 | `src/safe-area-policy.test.mjs` | 3d2e27b402ae3ea9b32e11d87ea30cb285e6f9b5ee53134e4546941072f9d20d | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/safe-viewport.mjs` | be255b1c8e598120b2df2d8b055b398aaaa1e5e627a63ec2995e45bde9fcdbd1 | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/safe-viewport.test.mjs` | 7a63bb8f06de6760c8cbe2f6731264d7ed6292b5131399e8f74f6dc58de4f217 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
-| `src/scene-nav-icons.mjs` | 7358e53557bb781937c6f6c26ced7aa255ad8b5135262d5fff8f709856cc3491 | 改造 | `packages/canvas/src/scene-nav-icons.mjs` | 保留字形与默认图标，移除旧业务标题映射 | 2026-12-09 |
+| `src/scene-nav-icons.mjs` | 7358e53557bb781937c6f6c26ced7aa255ad8b5135262d5fff8f709856cc3491 | 改造为 Lucide 映射 | `packages/canvas/src/scene-nav-icons.mjs` | 保留 16 个配置名称和类型回退语义，移除图标字体码点 | 2026-12-09 |
 | `src/scene-nav.jsx` | 085967cb77d483bfad0b9a93aecb43f2cc90480b5fd248957822085bb5df4b66 | 改造 | `packages/canvas/src/scene-nav.jsx` | 保留 Astryx、拖拽与键盘排序，导航分区按 schema 映射 | 2026-12-09 |
 | `src/scene-order.mjs` | fbe856aac5bb5f62c0c0f54c63f69859a795a433ba11cde9a26954fcb39fc4bd | 改造 | `packages/canvas/src/scene-order.mjs` | 浏览器本地排序，移除文件同步逻辑和存储前缀 | 2026-12-09 |
 | `src/scene-order.test.mjs` | 1233198c3b6de720533e83f54d20124a94897d738530bc3786f84603581d06df | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
