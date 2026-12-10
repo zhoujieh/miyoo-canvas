@@ -1,9 +1,10 @@
 import React, { cloneElement, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Tooltip } from './ui/controls';
+import { KbdCombo, Tooltip } from './ui/controls';
 
 export function ShortcutTooltip({ label, shortcut, children, keepFocus = false }) {
-  const content = <span className="canvas-shortcut-tip"><span>{label}</span><kbd>{shortcut}</kbd></span>;
+  const keys = Array.isArray(shortcut) ? shortcut : [shortcut];
+  const content = <span className="canvas-shortcut-tip"><span>{label}</span><KbdCombo keys={keys} /></span>;
   return keepFocus ? <FocusTooltip content={content}>{children}</FocusTooltip>
     : <Tooltip focusTrigger="always" content={content}>{children}</Tooltip>;
 }

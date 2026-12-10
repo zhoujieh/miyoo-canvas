@@ -11,7 +11,7 @@ import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from './fixtures/board-drag.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18'];
 const dimensions = [[1440, 900], [1024, 720]];
 export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7'];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
@@ -435,6 +435,8 @@ function cameraFor(state, width, scale) {
     S10: [295, 85, 0.8, 'flow-1'], S11: [295, 32, 0.8, 'flow-1'],
     S13: [285, 97, 0.8, ':overview'], S14: [290, 80, 0.8, 'flow-1'],
     S15: [285, 84, width === 1440 ? 0.625 : 0.5, 'flow-1'],
+    S16: [290, 80, 0.8, 'flow-1'], S17: [295, 85, 0.8, 'flow-1'],
+    S18: [scale === 2 ? 105 : 270, 84, 1, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom: scale ?? zoom } } };
@@ -610,7 +612,17 @@ export async function runLinkZoomStates(output, inspect, { theme = "light", zoom
   await runDesignStates(output, inspect, ["S2"], { theme, sizes: [[1440, 900]], linkZooms: zooms, linkZoomProbe: probe });
 }
 
-export async function runDesignStates(output, inspect, selected = states, {
+export async function runDesignStates(output, inspect, selected = states, options = {}) {
+  const standard = selected.filter(state => state !== 'S18');
+  if (standard.length) await runDesignSession(output, inspect, standard, options);
+  if (selected.includes('S18')) {
+    for (const cameraZoom of [0.25, 0.42, 1, 2]) {
+      await runDesignSession(output, inspect, ['S18'], { ...options, cameraZoom, sizes: [[1440, 900]], drawers: false });
+    }
+  }
+}
+
+async function runDesignSession(output, inspect, selected, {
   theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
@@ -638,6 +650,16 @@ export async function runDesignStates(output, inspect, selected = states, {
       if (posterFixture && index === 0) board.poster = board.source.src;
       else delete board.poster;
       board.source = { kind: 'url', service: 'design', path: index ? '/inspect?board=' + board.id : '/inspect' };
+    }
+    if (selected.includes('S18')) {
+      const layout = JSON.parse(await readFile(new URL('canvas/layout.json', source)));
+      const [wide, narrow] = canvas.scenes;
+      wide.title = '配送方式与多件商品分批交付时段说明';
+      narrow.title = '偏远地区配送限制补充说明';
+      narrow.device = { w: 224, h: 400 };
+      layout.nodes[wide.id] = { x: 0, y: 60 };
+      layout.nodes[narrow.id] = { x: 435, y: 60 };
+      await writeDocument(project, 'layout', layout);
     }
     if (edgeStripFixture) {
       const layout = JSON.parse(await readFile(new URL('canvas/layout.json', source)));
@@ -851,6 +873,77 @@ export async function runDesignStates(output, inspect, selected = states, {
             } else if (state === 'S13') {
               await b.click(action('打开快捷键一览'));
               await b.wait('dialog[open].ui-shortcut-guide');
+            } else if (state === 'S16') {
+              await b.focus(plane);
+              await b.key('c');
+              await b.wait('.review-scroll');
+              await b.click('.review-inspector button[data-value="all"]');
+              await b.mouse('mouseMoved', width / 2, height - 70, 'none');
+              await b.focus(plane);
+              const context = { state, width, height, output, drawer, theme };
+              const sample = (variant, row) => inspect(b, { ...context, variant, reviewRow: row });
+              const firstRow = '[data-annotation-id="note-1"]';
+              const ordinaryRow = '[data-annotation-id="note-2"]';
+              const resolvedRow = '.review-row[data-resolved]';
+              const target = firstRow + ' .ui-list-row';
+              await sample('default', ordinaryRow);
+              await sample('attachment-row', firstRow);
+              await b.mouse('mouseMoved', ...await b.point(target), 'none');
+              await sample('hover', firstRow);
+              await b.mouse('mouseMoved', width / 2, height - 70, 'none');
+              await b.focus(target);
+              await b.key('ArrowDown');
+              await sample('focus', firstRow);
+              await b.key('Enter');
+              await b.wait('.canvas-annotation-card textarea');
+              await sample('selected', firstRow);
+              await b.click('.canvas-annotation-card ' + action('关闭标注'));
+              await b.focus(plane);
+              const filter = '.review-inspector > .ui-segmented';
+              const author = action('设置评论作者');
+              await b.mouse('mouseMoved', ...await b.point(author), 'none');
+              await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
+                .some(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && node.textContent === '设置评论作者')),
+              '评论作者悬停提示');
+              await sample('author-tooltip');
+              await b.mouse('mouseMoved', width / 2, height - 70, 'none');
+              await sample('before-scroll');
+              await b.evaluate(() => { document.querySelector('.review-scroll').scrollTop = 120; });
+              await b.wait('.review-scroll[data-list-scrolled]');
+              await sample('scrolled');
+              await b.point(resolvedRow);
+              await sample('resolved', resolvedRow);
+              await b.click(filter + ' button[data-value="resolved"]');
+              assert.equal(await b.query('.review-avatar-status'), false, '已处理筛选不重复显示角标');
+              continue;
+            } else if (state === 'S17') {
+              await b.focus(plane);
+              await b.key('v');
+              await openInspector(b);
+              await b.wait('.ui-board-properties');
+              const context = { state, width, height, output, drawer, theme };
+              await inspect(b, { ...context, variant: 'board-properties' });
+              await b.click('.workspace-zoom');
+              await b.wait('[popover]:popover-open [role="menu"]');
+              await inspect(b, { ...context, variant: 'zoom-menu' });
+              await b.key('Escape');
+              const tool = action('编辑元素');
+              await b.mouse('mouseMoved', ...await b.point(tool), 'none');
+              await b.wait('.ui-tool-tip[role="tooltip"]');
+              await inspect(b, { ...context, variant: 'tool-tooltip' });
+              if (!await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
+              await b.wait('#desktop-scenes:not([inert]) .scene-nav');
+              await b.mouse('mouseMoved', width / 2, height - 70, 'none');
+              await inspect(b, { ...context, variant: 'scenes' });
+              continue;
+            } else if (state === 'S18') {
+              if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
+              await b.wait('[data-board="board-2"] .board-title');
+              await b.evaluate(() => {
+                for (const button of document.querySelectorAll('.board-title')) button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+              });
+              await inspect(b, { state, width, height, output, theme, variant: String(cameraZoom * 100) });
+              continue;
             } else if (state === 'S14') {
               await b.focus(plane);
               await b.key('c');
@@ -938,20 +1031,17 @@ export async function runDesignStates(output, inspect, selected = states, {
                 await b.click('.review-inspector button[data-value="all"]');
                 await waitFor(async () => await count() === 36, '全部评审');
                 assert.deepEqual(await b.evaluate(() => {
-                  const list = document.querySelector('.review-sidebar-list');
-                  const scroll = list.closest('.inspector-content');
-                  const boundary = list.querySelector('[data-annotation-id="note-27"]');
-                  const filter = document.querySelector('.review-inspector > .ui-segmented');
-                  scroll.scrollTop += boundary.getBoundingClientRect().top - scroll.getBoundingClientRect().top - filter.offsetHeight - 4;
-                  const bottom = scroll.getBoundingClientRect().bottom;
-                  const top = filter.getBoundingClientRect().bottom;
-                  return [...new Set([...list.querySelectorAll('.ui-list-icon svg')].filter(mark => {
+                  const scroll = document.querySelector('.review-scroll');
+                  const boundary = scroll.querySelector('[data-resolved]');
+                  scroll.scrollTop += boundary.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 96;
+                  const { top, bottom } = scroll.getBoundingClientRect();
+                  return [...new Set([...scroll.querySelectorAll('.review-avatar')].filter(mark => {
                     const rect = mark.getBoundingClientRect();
                     return rect.top >= top && rect.bottom <= bottom;
-                  }).map(mark => mark.classList.contains('lucide-check') ? '已处理' : '未处理'))];
+                  }).map(mark => mark.querySelector('.review-avatar-status') ? '已处理' : '未处理'))];
                 }), ['未处理', '已处理'], '同屏显示两种评审状态和筛选');
               }
-              assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector .ui-list-icon').length), state === 'S6b' ? 36 : 0);
+              assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector .review-avatar-status').length), state === 'S6b' ? 6 : 0);
             } else if (state === 'S7') await openInspector(b);
             else if (state === 'S8') {
               for (const [index, name] of ['设计', '开发', '评审'].entries()) await tools('canvas_set_presence', {
@@ -999,14 +1089,14 @@ export async function runDesignStates(output, inspect, selected = states, {
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '真实工具悬停显示快捷键');
               await b.mouse('mouseMoved', ...await b.point('.review-sidebar-list .ui-list-row'), 'none');
               await b.focus(tool);
-              await waitFor(() => b.evaluate(() => Boolean(document.querySelector('.review-sidebar-list .ui-list-with-actions:hover .ui-list-actions')?.checkVisibility({ opacityProperty: true }))), '真实评审行悬停显示操作');
+              await waitFor(() => b.evaluate(() => Boolean(document.querySelector('.review-row:hover .review-row-actions')?.checkVisibility({ opacityProperty: true }))), '真实评审行悬停显示操作');
               assert.equal(await b.evaluate(() => {
-                const row = document.querySelector('.review-sidebar-list .ui-list-with-actions:hover');
-                const text = row.querySelector('.ui-list-text');
-                return getComputedStyle(text).textOverflow === 'ellipsis' &&
-                  text.scrollWidth > text.clientWidth &&
-                  text.getBoundingClientRect().right <= row.querySelector('.ui-list-actions').getBoundingClientRect().left;
-              }), true, '悬停时长正文先省略再给行内操作让位');
+                const row = document.querySelector('.review-row:hover');
+                const text = row.querySelector('.review-row-text');
+                return getComputedStyle(text).webkitLineClamp === '2' &&
+                  text.scrollHeight > text.clientHeight &&
+                  text.getBoundingClientRect().top >= row.querySelector('.review-row-actions').getBoundingClientRect().bottom - 4;
+              }), true, '长正文截为两行，操作位于首行');
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }

@@ -62,6 +62,14 @@ function PreserveStaticPorts() {
 }
 
 const Selection = createContext(null);
+
+function showTruncatedBoardTitle(event) {
+  const button = event.currentTarget;
+  const label = button.querySelector('.board-title-label');
+  if (label.scrollWidth > label.clientWidth) button.title = label.textContent;
+  else button.removeAttribute('title');
+}
+
 const BoardNode = memo(function BoardNode({ id, data: board }) {
   const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards } = useContext(Selection);
   const work = boardWork(board, agents);
@@ -70,8 +78,9 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
   return <section data-board={id} className="canvas-board" aria-label={board.title} data-agent-working={work ? '' : undefined}
     style={work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }}>
-    <div className="board-heading" data-board-move-handle="" title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
-      <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}>
+    <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
+      <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
+        onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
         <span className="board-title-label">{board.title}</span>
         {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
       </button>

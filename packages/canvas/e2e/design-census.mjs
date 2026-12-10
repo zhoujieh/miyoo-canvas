@@ -16,10 +16,39 @@ const darkTokens = ["#0E0E10", "#1A1A1D", "#26262B", "#F4F4F5", "#A8A8B3", "#8E8
 const designPalette = new Set([...lightTokens, ...darkTokens]);
 const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
+// 根据控件职责分流，不使用 design-exemptions.json 豁免按钮。
+const buttonCategories = {
+  transparentHitAreas: {
+    selector: '.board-hit-target, .scene-edge-trigger, .flow-link-hit',
+    reason: '画布、场景边缘和连线的透明命中层，其边界按点选范围确定',
+  },
+  originalCanvasControls: {
+    selector: '.canvas-screen-pin, .flow-link-label, .ui-edge-label',
+    reason: '原画板标注钉和连线标签属于原样度登记',
+  },
+  rows: {
+    selector: '.ui-list-row, .ui-section-header, .astryx-collapsible-trigger, .board-title, [role="menuitem"], [role="tab"]',
+    reason: '列表、分组、画板标题带、菜单项及页签以行或页签的规则检查',
+  },
+  segments: {
+    selector: '.ui-segmented [role="radio"]',
+    reason: '分段选项按轨道与滑块圆角检查，尺寸取轨道分配值',
+  },
+  fieldSteppers: {
+    selector: 'button:is([aria-label^="Increment "], [aria-label^="Decrement "])',
+    reason: '字段内的步进按钮受输入高度约束，仍检查等径与圆角',
+  },
+  fieldSelectors: {
+    selector: 'button[role="combobox"]',
+    reason: '组合框的按钮同时承载所选输入值，按输入框规则检查；仅图标的组合框仍检查圆形',
+  },
+};
+
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
   'linkStrokeConstant', 'linkEndpointRoles',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'glassBoundary', 'shortcutGuide', 'sceneNavHierarchy',
-  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'originalGlassBoundary', 'handoffFooter', 'slowLoading'];
+  'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'originalGlassBoundary', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
+  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -45,7 +74,7 @@ const glassSurfaces = [
   '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))', '[role="tooltip"]',
 ].join(', ');
 
-function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant, reboundId) {
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces, variant, reboundId, buttonCategories, reviewRow) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
   const panels = '[data-design-panel]';
@@ -279,7 +308,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       if (!['400', '500', '600'].includes(s.fontWeight)) issue('weight', node, s.fontWeight);
       const paint = parseColor(s.color);
       const samples = contrast(node, paint);
-      const disabledText = node.matches(':disabled, [aria-disabled="true"]') &&
+      const disabledText = node.closest(':disabled, [aria-disabled="true"]') &&
         samePaint(paint, disabledPaint) && s.cursor === 'not-allowed';
       if (!disabledText) {
         if (!exemptions.some(item => item.checks.includes('contrast') && node.closest(item.selector))) {
@@ -290,7 +319,12 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       const panel = node.closest(panels);
       if (panel && !node.closest(headers)) {
         if (!panelText.has(panel)) panelText.set(panel, new Map());
-        const style = typographyOf(s);
+        const reviewRole = [
+          ['.review-inspector > .ui-segmented', '筛选'],
+          ['.review-row-avatar, .review-avatar, .review-row-author, .review-row-text', '正文'],
+          ['.review-row-time, .review-row-meta', '元数据'],
+        ].find(([selector]) => node.closest(selector));
+        const style = reviewRole?.[1] ?? typographyOf(s);
         const sample = panelText.get(panel).get(style) ?? [];
         if (sample.length < 3) sample.push({ element: labelOf(node), text: node.value || node.textContent.trim() });
         panelText.get(panel).set(style, sample);
@@ -334,7 +368,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     S4a: '.ui-section-title, .canvas-inspector-columns, .ui-inspector-fields > .canvas-inspector-field',
     S4c: '.ui-section-title, .ui-field:first-child:not(.ui-board-dimensions > :not(:first-child) .ui-field)',
     S5a: '.handoff-page-title .ui-text, .ui-draft-heading, .ui-diff-row',
-    S6: '.review-sidebar-list .ui-list-row',
+    S6: '.review-sidebar-list .review-avatar',
   };
   if (panelRows[state] && !activeDialog) {
     const panel = document.querySelector('#canvas-inspector:not([inert]) .ui-inspector, .workspace-review-drawer[open] .ui-inspector');
@@ -491,12 +525,13 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const body = activeDialog?.querySelector('.ui-panel-body');
     const groups = [...(body?.querySelectorAll('.ui-section-header') ?? [])];
     const rows = [...(body?.querySelectorAll('.ui-shortcut-row') ?? [])];
-    const keys = rows.map(row => row.querySelector('kbd > .ui-shortcut-key:last-child'));
+    const ends = rows.map(row => row.querySelector('kbd:last-child'));
+    const keys = ends.filter(node => node?.matches('kbd'));
     const title = activeDialog?.querySelector('.ui-panel-title');
-    const rightEdges = keys.filter(Boolean).map(key => bounds(key).right);
+    const rightEdges = ends.filter(Boolean).map(key => bounds(key).right);
     const typography = new Set([...groups, ...rows.map(row => row.firstElementChild), ...keys.filter(Boolean)].map(node => typographyOf(css(node))));
     const narrow = innerWidth <= 600;
-    if (!body || !title || groups.length < 4 || rows.length !== 21 || keys.includes(null) ||
+    if (!body || !title || groups.length < 4 || rows.length !== 21 || ends.includes(null) ||
         Math.max(...rightEdges) - Math.min(...rightEdges) > 1 ||
         Math.abs(bounds(title).left - bounds(groups[0]).left) > 1 || typography.size > 3 ||
         rows.some(row => Math.abs(bounds(row).height - Math.max(32, bounds(row.firstElementChild).height)) > 1) ||
@@ -787,6 +822,163 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       if (flow.crossings > 4) issue('flowLayout', viewport, { crossings: flow.crossings, crossed });
     }
   }
+  const { transparentHitAreas, originalCanvasControls, rows, segments, fieldSteppers, fieldSelectors } = buttonCategories;
+  const near = (value, wanted, tolerance = 1) => Math.abs(value - wanted) <= tolerance;
+  const round = (node, height = bounds(node).height) => {
+    const style = css(node);
+    return ['TopLeft', 'TopRight', 'BottomLeft', 'BottomRight'].every(corner => {
+      const value = style['border' + corner + 'Radius'];
+      return value.endsWith('%') ? parseFloat(value) >= 50 : parseFloat(value) >= height / 2 - 0.01;
+    });
+  };
+  for (const button of nodes.filter(node => node.matches('button, [role="button"]'))) {
+    if (button.matches([transparentHitAreas, originalCanvasControls, rows, segments].map(item => item.selector).join(', '))) continue;
+    const { width, height } = bounds(button);
+    const hasText = [...button.querySelectorAll('*')].some(child =>
+      visible(child) && [...child.childNodes].some(text => text.nodeType === Node.TEXT_NODE && text.textContent.trim())) ||
+      [...button.childNodes].some(text => text.nodeType === Node.TEXT_NODE && text.textContent.trim());
+    if (button.matches(fieldSelectors.selector) && hasText) continue;
+    const stepper = button.matches(fieldSteppers.selector);
+    const viaPrimitive = button.matches('.ui-button, .ui-icon-button, .ui-tool-button');
+    if (!round(button) || (!hasText && !near(width, height)) ||
+        (!stepper && !button.matches(fieldSelectors.selector) &&
+          (!viaPrimitive || !(hasText ? near(height, 28) : [24, 28, 32].some(size => near(height, size)))))) {
+      issue('buttonShape', button, { name: button.getAttribute('aria-label') ?? button.textContent.trim(),
+        width, height, radius: css(button).borderRadius, hasText, viaPrimitive });
+    }
+  }
+  for (const row of nodes.filter(node => node.matches('.ui-list-row, .board-title, .astryx-collapsible-trigger, [role="menuitem"]'))) {
+    if (css(row).borderRadius !== '8px') issue('buttonShape', row, '行圆角 ' + css(row).borderRadius);
+  }
+  for (const track of nodes.filter(node => node.matches('.ui-segmented'))) {
+    const segment = track.querySelector('[role="radio"][aria-checked="true"]');
+    const trackBounds = bounds(track);
+    if (!round(track) || !segment || !round(segment) ||
+        !near(bounds(segment).top - trackBounds.top, trackBounds.bottom - bounds(segment).bottom) ||
+        !near((trackBounds.height - bounds(segment).height) / 2, parseFloat(css(track).paddingTop))) {
+      issue('buttonShape', track, { track: css(track).borderRadius, segment: segment && css(segment).borderRadius });
+    }
+  }
+  for (const node of nodes) {
+    for (const text of node.childNodes) {
+      if (text.nodeType !== Node.TEXT_NODE || node.matches('script, style, kbd')) continue;
+      if (/[⌘⇧⌥⌃]\s*\+|\+\+|\+-/.test(text.textContent)) issue('shortcutNotation', node, text.textContent);
+    }
+  }
+  for (const group of nodes.filter(node => node.matches('.ui-shortcut-keys'))) {
+    const keys = [...group.querySelectorAll('kbd')];
+    const separated = keys.every(key => css(key).borderTopWidth === "0px" &&
+      css(key).boxShadow.endsWith("0px 1px 0px 0px") && key.getAttribute('aria-hidden') === 'true' &&
+      (!key.previousElementSibling?.matches('kbd') || (() => {
+        const gap = bounds(key).left - bounds(key.previousElementSibling).right;
+        return gap >= 3 && gap <= 6;
+      })()));
+    if (!keys.length || !separated || [...group.children].some(node => !node.matches('kbd') && node.textContent !== '/') ||
+        !group.getAttribute('aria-label') || /[⌘⇧⌥⌃+−]/.test(group.getAttribute('aria-label'))) {
+      issue('shortcutNotation', group, group.textContent);
+    }
+  }
+  if (state === 'S17' && variant === 'zoom-menu') {
+    const menu = document.querySelector('[popover]:popover-open [role="menu"]');
+    const commands = [...(menu?.querySelectorAll('[role="menuitem"]') ?? [])].slice(0, 3);
+    const expected = [['放大', '+', '加号'], ['缩小', '−', '减号'], ['显示全部', '0', '0']];
+    const ends = commands.map(row => row.querySelector('.ui-shortcut-keys'));
+    if (commands.length !== 3 || commands.some((row, index) => {
+      const [label, key, spoken] = expected[index];
+      const group = ends[index];
+      return !row.textContent.startsWith(label) || !group || group.getAttribute('aria-label') !== 'Command ' + spoken ||
+        [...group.querySelectorAll('kbd')].map(k => k.textContent).join(' ') !== '⌘ ' + key;
+    }) || Math.max(...ends.filter(Boolean).map(group => bounds(group).right)) -
+          Math.min(...ends.filter(Boolean).map(group => bounds(group).right)) > 1) {
+      issue('shortcutNotation', menu ?? root, commands.map(row => row.textContent));
+    }
+  }
+  if (state === 'S17' && variant === 'tool-tooltip' && !nodes.some(node => node.matches('.ui-tool-tip kbd'))) {
+    issue('shortcutNotation', root, '工具提示未渲染键帽');
+  }
+  for (const button of nodes.filter(node => node.matches('.ui-panel-actions :is(button, [role="button"]), .review-row-actions button'))) {
+    const surface = button.closest('.review-row, [data-design-panel]');
+    const outer = bounds(surface);
+    const box = bounds(button);
+    if (box.top - outer.top < 7.99 || outer.right - box.right < 7.99 ||
+        (surface.matches('.canvas-annotation-card') && !near(bounds(surface.firstElementChild).height, 40))) {
+      issue('cornerActions', button, { top: box.top - outer.top, right: outer.right - box.right });
+    }
+  }
+  let reviewGeometry;
+  if (state === 'S16' && reviewRow) {
+    const row = document.querySelector(reviewRow);
+    const body = row.closest('.ui-panel-body');
+    const [main, actions] = row.children;
+    const avatar = main.querySelector('.review-avatar');
+    const text = main.querySelector('.review-row-text');
+    const meta = main.querySelector('.review-row-meta');
+    const heading = main.querySelector('.review-row-heading');
+    const rowBox = bounds(row), avatarBox = bounds(avatar), textBox = bounds(text);
+    const lines = Math.round(textBox.height / parseFloat(css(text).lineHeight));
+    const rowGap = css(row.parentElement).rowGap;
+    reviewGeometry = { width: rowBox.width, height: rowBox.height, lines, avatarX: avatarBox.left, textX: textBox.left,
+      avatarY: avatarBox.top - rowBox.top, textY: textBox.top - rowBox.top };
+    const structure = css(main).padding === '12px 8px' && rowGap === '4px' && css(text).webkitLineClamp === '2' &&
+      near(avatarBox.width, 24) && near(avatarBox.height, 24) && near(textBox.left - avatarBox.right, 12) &&
+      near(textBox.top - bounds(heading).bottom, 4) && near(avatarBox.left - bounds(body).left, 16) &&
+      near(avatarBox.left - rowBox.left, 8) && rowBox.height >= (lines === 2 ? 84 : 64) &&
+      !row.querySelector('.ui-list-icon') && css(main.querySelector('.review-row-author')).fontWeight === '600' &&
+      css(main.querySelector('.review-row-time')).fontSize === '11px' && css(meta).fontFamily.includes('monospace') &&
+      css(text).fontSize === '13px' && css(text).lineHeight === '20px';
+    if (!structure) issue('reviewRowStructure', row, { ...reviewGeometry, padding: css(main).padding, rowGap });
+    const expectedActions = ['hover', 'focus', 'selected'].includes(variant);
+    const shown = Number(css(actions).opacity) === 1;
+    const status = avatar.querySelector('.review-avatar-status');
+    if (expectedActions !== shown || Number(css(meta).opacity) !== Number(!expectedActions) ||
+        (expectedActions && [...actions.querySelectorAll('button')].some(button =>
+          !near(bounds(button).width, 24) || !near(bounds(button).height, 24) || !round(button))) ||
+        (variant === 'resolved' && (!status || !near(bounds(status).height, 12))) ||
+        (variant === 'attachment-row' && !meta.querySelector('.ui-review-attachments')) ||
+        (variant === 'focus' && !main.matches(':focus-visible')) ||
+        (variant === 'selected' && !row.hasAttribute('data-selected')) ||
+        (variant === 'hover' && !row.matches(':hover'))) {
+      issue('reviewRowStates', row, { variant, shown, meta: css(meta).opacity });
+    }
+  }
+  const boardTitleSamples = [];
+  if (state === 'S18') {
+    const boards = [...document.querySelectorAll('.canvas-board')];
+    const sampled = [];
+    for (const board of boards) {
+      const heading = board.querySelector('.board-heading');
+      const button = heading.querySelector('.board-title');
+      const label = button.querySelector('.board-title-label');
+      const boardBox = bounds(board.querySelector('.board-surface'));
+      const headingBox = bounds(heading);
+      if (!visible(label)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const natural = range.getBoundingClientRect().width;
+      const available = bounds(label).width;
+      const other = [...button.children].filter(node => node !== label && visible(node)).reduce((sum, node) => sum + bounds(node).width, 0);
+      const truncated = label.scrollWidth > label.clientWidth;
+      const full = board.getAttribute('aria-label');
+      const textStyle = css(label);
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = textStyle.font;
+      const prefix = Array.from(full).slice(0, 4).join('');
+      const scale = bounds(label).width / label.clientWidth;
+      const required = context.measureText(prefix + '…').width * scale;
+      const canShowFour = Number(variant) !== 25 || !['board-1', 'board-2'].includes(board.dataset.board) || available >= required;
+      boardTitleSamples.push({ id: board.dataset.board, full, natural, available, required, boardWidth: boardBox.width,
+        headingWidth: headingBox.width, truncated, title: button.title });
+      if (Math.abs(headingBox.left - boardBox.left) > 1 || headingBox.right > boardBox.right + 1 ||
+          available < boardBox.width - other - 8 || label.textContent !== full ||
+          truncated !== (natural > available + 0.5) || (truncated && (button.title !== full || css(label).textOverflow !== 'ellipsis')) ||
+          !canShowFour) {
+        issue('boardTitleFit', heading, { full, natural, available, boardWidth: boardBox.width, headingWidth: headingBox.width, truncated, title: button.title });
+      }
+      sampled.push(board.dataset.board);
+    }
+    if (!['board-1', 'board-2'].every(id => sampled.includes(id))) issue('boardTitleFit', root, sampled);
+  }
+
   const spacing = Object.fromEntries(spacingByRegion);
   const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
     outsideGrid: result.outsideGrid + value.outsideGrid }), { total: 0, outsideGrid: 0 });
@@ -796,12 +988,70 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     return Math.hypot(...first.map((value, index) => value - second[index]));
   }));
   return { checked, iconCount: icons.length, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
-    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, toolContrast, sceneNavHierarchy, flow,
+    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, toolContrast, sceneNavHierarchy, flow, reviewGeometry, boardTitleSamples,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
 
+async function checkStickyCoverage(browser, state, variant) {
+  return browser.evaluate(async (state, variant) => {
+    const entries = [];
+    const add = (node, scroll, scope) => { if (node && scroll) entries.push({ node, scroll, scope }); };
+    if (state === 'S16' && variant === 'scrolled') {
+      const review = document.querySelector('.review-inspector');
+      add(review.querySelector('.ui-segmented'), review.querySelector('.review-scroll'), 'review');
+    }
+    if (state === 'S4a' || state === 'S5a' || state === 'S17' && variant === 'scenes') {
+      for (const node of document.querySelectorAll('.canvas-inspector-section-title, .ui-section-header, .style-handoff .astryx-collapsible-trigger')) {
+        const scroll = node.closest('.ui-panel-body');
+        if (scroll && scroll.scrollHeight > scroll.clientHeight && getComputedStyle(node).position === 'sticky') add(node, scroll, 'group');
+      }
+    }
+    const failures = [];
+    const info = [];
+    const saved = new Map(entries.map(({ scroll }) => [scroll, scroll.scrollTop]));
+    for (const scroll of saved.keys()) scroll.scrollTop = 120;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const alpha = value => value === 'transparent' || value === 'rgba(0, 0, 0, 0)' ? 0 :
+      Number(value.match(/^rgba\([^)]*,\s*([\d.]+)\)$/)?.[1] ?? (value.includes('/') ? value.split('/').at(-1).replace(')', '') : 1));
+    for (const { node, scroll, scope } of entries) {
+      const box = node.getBoundingClientRect();
+      const viewport = scroll.getBoundingClientRect();
+      const outside = box.bottom <= viewport.top + 0.5 && !scroll.contains(node);
+      const stuck = Math.abs(box.top - viewport.top) <= 1;
+      if (scope === 'group' && !stuck) continue;
+      const style = getComputedStyle(node);
+      const pseudo = getComputedStyle(node, '::before');
+      const opacity = Math.max(alpha(style.backgroundColor), pseudo.content === 'none' ? 0 : alpha(pseudo.backgroundColor));
+      let points = 0, overlap = 0;
+      for (let y = Math.max(0, box.top + 0.5); y < Math.min(innerHeight, box.bottom); y += 2) {
+        for (let x = Math.max(0, box.left + 0.5); x < Math.min(innerWidth, box.right); x += 2) {
+          const stack = document.elementsFromPoint(x, y);
+          const head = stack.findIndex(element => node.contains(element));
+          if (head < 0) continue;
+          points++;
+          if (stack.slice(head + 1).some(element => scroll.contains(element) && !node.contains(element) &&
+              !element.contains(node) && [...element.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim()))) overlap++;
+        }
+      }
+      const measurement = { scope, points, overlap, outside, opacity, scrollTop: scroll.scrollTop, mask: getComputedStyle(scroll).maskImage };
+      info.push(measurement);
+      if ((scope === 'review' && (!outside || overlap > 0 || scroll.scrollTop !== 120 ||
+          !measurement.mask.includes('12px') || points === 0)) ||
+          (scope === 'group' && points > 0 && opacity < 1)) failures.push(measurement);
+    }
+    for (const [scroll, top] of saved) scroll.scrollTop = top;
+    return { failures, info };
+  }, state, variant);
+}
+
+const p19Counterexamples = {
+  '--self-test-round-button': { state: 'S16', variant: 'selected', check: 'buttonShape', mutation: 'button' },
+  '--self-test-keycaps': { state: 'S17', variant: 'zoom-menu', check: 'shortcutNotation', mutation: 'shortcut' },
+  '--self-test-sticky': { state: 'S16', variant: 'scrolled', check: 'stickyCoverage', mutation: 'sticky' },
+  '--self-test-board-title-width': { state: 'S18', variant: '25', check: 'boardTitleFit', mutation: 'title' },
+};
 const args = process.argv.slice(2);
-const counterexample = args.find(arg => ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping"].includes(arg));
+const counterexample = args.find(arg => Object.hasOwn(p19Counterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping"].includes(arg));
 if (counterexample === "--self-test-palette") {
   const violation = { token: "--colors-p9-counterexample", value: "#FF00FF" };
   const actual = unexpectedTokens(cssTokens + "\n:root { " + violation.token + ": " + violation.value + "; }");
@@ -824,12 +1074,15 @@ for (let index = 0; index < args.length; index++) {
   }
 }
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
+const p19Example = p19Counterexamples[counterexample];
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];
 const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
-async function inspectState(browser, { state, width, height, drawer, variant, layout, boardDraggable, boardContent, reboundId, rebound, edgeStrip }) {
+const reviewSamples = new Map();
+let p19ExampleDetected = false;
+async function inspectState(browser, { state, width, height, drawer, variant, layout, boardDraggable, boardContent, reboundId, rebound, edgeStrip, reviewRow }) {
   if (edgeStrip) {
     report.push({ theme, state, width, height, variant, edgeStrip, failed: [], violations: { edgeStripContent: 0 } });
     console.log(theme, JSON.stringify(edgeStrip));
@@ -872,8 +1125,55 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
       : '.workspace-inspector .ui-panel-header { block-size: 56px !important; }';
     document.head.append(style);
   }, counterexample);
+  const p19Probe = p19Example?.state === state && p19Example.variant === variant;
+  if (p19Probe) await browser.evaluate(mutation => {
+    if (mutation === 'button') document.querySelector('.canvas-annotation-card button[aria-label="关闭标注"]').style.borderRadius = '8px';
+    if (mutation === 'shortcut') document.querySelector('[popover]:popover-open [role="menu"] .ui-shortcut-keys').replaceWith(document.createTextNode('⌘++'));
+    if (mutation === 'sticky') {
+      const track = document.querySelector('.review-inspector > .ui-segmented');
+      const scroll = document.querySelector('.review-scroll');
+      const review = track.parentElement;
+      const inlineStyle = track.getAttribute("style");
+      window.restoreP19Sticky = () => {
+        review.prepend(track);
+        if (inlineStyle === null) track.removeAttribute("style");
+        else track.setAttribute("style", inlineStyle);
+        scroll.scrollTop = 120;
+        delete window.restoreP19Sticky;
+      };
+      scroll.prepend(track);
+      Object.assign(track.style, { position: 'sticky', top: '0', zIndex: '2', background: 'rgb(244 244 245 / 40%)' });
+      scroll.scrollTop = 120;
+    }
+    if (mutation === 'title') document.querySelector('[data-board="board-1"] .board-heading').style.inlineSize = '32px';
+  }, p19Example.mutation);
   const data = layout ? [fixture[0], layout] : fixture;
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId);
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId, buttonCategories, reviewRow);
+  const sticky = await checkStickyCoverage(browser, state, variant);
+  if (sticky.info.length) result.stickyCoverageSamples = sticky.info;
+  if (sticky.failures.length) {
+    result.violations.stickyCoverage += sticky.failures.length;
+    result.details.stickyCoverage = sticky.failures;
+    result.failed.push('stickyCoverage');
+  }
+  if (result.reviewGeometry) {
+    const key = [theme, width, height, drawer].join('/');
+    const sample = result.reviewGeometry;
+    if (!reviewSamples.has(key)) reviewSamples.set(key, { first: sample, lineHeights: new Map() });
+    const { first, lineHeights } = reviewSamples.get(key);
+    if (['width', 'avatarX', 'textX', 'avatarY', 'textY'].some(property => Math.abs(first[property] - sample[property]) > 1) ||
+        lineHeights.has(sample.lines) && Math.abs(lineHeights.get(sample.lines) - sample.height) > 1) {
+      result.violations.reviewRowStates++;
+      (result.details.reviewRowStates ??= []).push({ first, sample });
+      if (!result.failed.includes('reviewRowStates')) result.failed.push('reviewRowStates');
+    }
+    lineHeights.set(sample.lines, sample.height);
+  }
+  if (p19Probe) {
+    assert.ok(result.violations[p19Example.check] > 0, '反例必须触发 ' + p19Example.check);
+    await browser.evaluate(() => window.restoreP19Sticky?.());
+    p19ExampleDetected = true;
+  }
   if (['S4a', 'S11', 'S14'].includes(state)) {
     result.glassEdges = await sampleGlassEdges(browser, glassSurfaces);
     const failures = result.glassEdges.filter(({ samples }) => Object.values(samples).some(ratio => ratio < 3));
@@ -1034,8 +1334,9 @@ async function inspectLinkZoom(browser, { state, width, height, zoom }) {
     JSON.stringify({ ...measurements.find(({ id }) => id === "link-1"), violations }));
 }
 
-if (!reboundOnly && !loadingOnly) await runDesignStates(directory, inspectState, subset.length ? subset : states, {
-  drawers: true, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
+if (!reboundOnly && !loadingOnly) await runDesignStates(directory, inspectState, p19Example ? [p19Example.state] : subset.length ? subset : states, {
+  drawers: !p19Example, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
+  ...(p19Example && { sizes: [[1440, 900]] }),
 });
 if (strict || reboundOnly) {
   await runDesignStates(directory, inspectState, ['S15'], { theme, sizes: [[1440, 900]], cameraZoom: 0.4, reboundChecks: true });
@@ -1059,6 +1360,7 @@ if (strict) {
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true, verifyBoards: true });
 }
+if (p19Example) assert.ok(p19ExampleDetected, '采到了反例状态');
 if (strict) assert.deepEqual([...checkedMorphs].sort(), [...morphKinds].sort());
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette }, tokenViolations,

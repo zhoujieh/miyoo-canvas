@@ -1,14 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
 import { createPortal } from 'react-dom';
-import { DropdownMenu, HStack, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
-import { EmptyState, ListRow, PanelAlertDialog, PanelHeader, Segmented } from './ui';
+import { DropdownMenu, HStack, IconButton, KbdCombo, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
+import { EmptyState, PanelAlertDialog, PanelHeader, Segmented } from './ui';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
 import { AnnotationOverlay, CanvasPins, contentSize, useReviewProjection } from './review-position';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog, submitAttachments, useReplyDrafts } from './review-attachments';
 import { ShortcutTooltip } from './shortcut-tooltip';
+import { agentDisplayColor } from './agent-palette.mjs';
 
 const authorKey = 'miyoo-canvas-annotation-author';
 const newId = () => 'a-' + crypto.randomUUID();
@@ -447,7 +448,7 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
           subtitle={review.draft?.type === 'add' ? undefined : metadata(review.note, review.items.indexOf(review.note) + 1)}
           actions={<>
             {review.note && review.draft?.type !== 'add' && <StatusAction item={review.note} review={review} />}
-            <ShortcutTooltip label="关闭标注" shortcut="Esc">
+            <ShortcutTooltip label="关闭标注" shortcut={['⎋']}>
               <IconButton size="sm" variant="ghost" label="关闭标注" icon={<Glyph name="X" />} onClick={review.dismissExpanded} />
             </ShortcutTooltip>
           </>} />}>
@@ -466,23 +467,39 @@ function ReviewRow({ item, review, showStatus, number }) {
   const id = item.id;
   const status = item.status === 'resolved' ? '已处理' : '未处理';
   const count = attachmentsOf(item).length + (item['x-replies'] ?? []).reduce((total, reply) => total + attachmentsOf(reply).length, 0);
-  return <ListRow stacked compact onClick={() => review.open(item, true)} selected={review.active === id}
-    containerProps={{ 'data-annotation-id': id, 'data-review-highlighted': review.pinHighlight === id || review.rowHighlight === id }}
+  const author = item.author || '未署名';
+  const resolved = item.status === 'resolved';
+  const selected = review.active === id;
+  return <div className="review-row" data-annotation-id={id} data-selected={selected || undefined}
+    data-resolved={resolved || undefined} data-review-highlighted={review.pinHighlight === id || review.rowHighlight === id}
     onMouseEnter={() => review.setRowPointer(id)} onMouseLeave={() => review.setRowPointer(null)}
     onFocus={() => review.setRowFocus(id)} onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) review.setRowFocus(null);
-    }}
-    icon={showStatus && <Glyph name={item.status === 'resolved' ? 'Check' : 'MessageSquare'} />}
-    title={[item.text, metadata(item, number), showStatus && status].filter(Boolean).join(' · ')}
-    text={item.text} meta={<>
-      {['#' + number, item.author || '未署名', relativeAnnotationTime(item.createdAt)].filter(Boolean).join(' · ')}
-      {count > 0 && <span className="ui-review-attachments" aria-label={count + ' 个附件'}><Glyph name="Paperclip" />{count}</span>}
-    </>}
-    actions={<HStack gap={0.5} className="inspector-row-actions">
+    }}>
+    <button type="button" className="ui-list-row review-row-main" onClick={() => review.open(item, true)}
+      aria-current={selected || undefined} title={[item.text, metadata(item, number), showStatus && status].filter(Boolean).join(' · ')}>
+      <span className="review-avatar" aria-hidden="true" style={{ '--review-avatar-color': agentDisplayColor({ name: author }) }}>
+        {Array.from(author)[0]}
+        {showStatus && resolved && <span className="review-avatar-status"><Glyph name="Check" size={12} /></span>}
+      </span>
+      <span className="review-row-content">
+        <span className="review-row-heading">
+          <span className="review-row-author">{author}</span>
+          <span className="review-row-time">{relativeAnnotationTime(item.createdAt)}</span>
+          <span className="review-row-meta">
+            {count > 0 && <span className="ui-review-attachments" aria-label={count + ' 个附件'}><Glyph name="Paperclip" size={16} />{count}</span>}
+            <span>#{number}</span>
+          </span>
+        </span>
+        <span className="ui-list-text review-row-text">{item.text}</span>
+      </span>
+    </button>
+    <HStack gap={0.5} className="review-row-actions">
       <StatusAction item={item} review={review} inInspector />
       <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Glyph name="Trash2" />}
-        isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.requestDelete(item); }} />
-    </HStack>} />;
+        isDisabled={review.pending} onClick={() => review.requestDelete(item)} />
+    </HStack>
+  </div>;
 }
 
 export function ReviewAuthor({ review }) {
@@ -506,18 +523,24 @@ export function ReviewInspector({ review, selected, boards }) {
     <Segmented label="筛选评审" layout="fill" value={filter} onChange={setFilter}
       options={[{ value: 'all', label: '全部 ' + all.length }, { value: 'open', label: '未处理 ' + open.length },
         { value: 'resolved', label: '已处理 ' + resolved.length }]} />
-    {notes.length ? <div className="review-sidebar-list" aria-label="标注">
-      {notes.map(item => <ReviewRow key={item.id} item={item} review={review} showStatus={filter === 'all'}
-        number={order.get(item.id)} />)}
-    </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? '按 C 后点击画板添加。' : undefined} />}
-    {!!orphaned.length && <VStack gap={1}>
-      <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
-      {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">
-        {item.sceneTitle || item.scene} · {item.text}
-      </Text>)}
-    </VStack>}
-    {review.inspectorMessage && <Text role="status" type="caption">{review.inspectorMessage}</Text>}
-    {review.message && !review.remove && (!review.note || !boards.has(review.note.scene)) &&
-      <Text role="status" type="caption">{review.message}</Text>}
+    <div className="review-scroll" onScroll={event => {
+      const scroll = event.currentTarget;
+      scroll.toggleAttribute('data-list-scrolled', scroll.scrollTop > 0);
+      scroll.closest('.ui-panel').toggleAttribute('data-panel-scrolled', scroll.scrollTop > 0);
+    }}>
+      {notes.length ? <div className="review-sidebar-list" aria-label="标注">
+        {notes.map(item => <ReviewRow key={item.id} item={item} review={review} showStatus={filter === 'all'}
+          number={order.get(item.id)} />)}
+      </div> : <EmptyState title="暂无标注" hint={filter === 'open' ? <>按 <KbdCombo keys={['C']} /> 后点击画板添加。</> : undefined} />}
+      {!!orphaned.length && <VStack gap={1}>
+        <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
+        {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">
+          {item.sceneTitle || item.scene} · {item.text}
+        </Text>)}
+      </VStack>}
+      {review.inspectorMessage && <Text role="status" type="caption">{review.inspectorMessage}</Text>}
+      {review.message && !review.remove && (!review.note || !boards.has(review.note.scene)) &&
+        <Text role="status" type="caption">{review.message}</Text>}
+    </div>
   </VStack>;
 }

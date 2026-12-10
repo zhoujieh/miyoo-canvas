@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
-import { HStack, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from './ui/controls';
+import { HStack, IconButton, NumberInput, Popover, Slider, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { isStyleValue } from './style-handoff-model.mjs';
 import { SectionHeader } from './ui';
 
@@ -186,7 +186,7 @@ export function Swatch({ item, previewValue, onChange, onRestore }) {
       <Text type="label" weight="semibold">{item.label}</Text>
       <ColorPicker initial={toHex(value) || '#ffffff'} onChange={onChange} />
     </VStack>}>
-    <button type="button" disabled={item.disabled} aria-label={'选取' + item.label} className="canvas-inspector-swatch"
+    <IconButton size="sm" variant="ghost" isDisabled={item.disabled} label={'选取' + item.label} className="canvas-inspector-swatch"
       data-painted={swatch ? '' : undefined} style={swatch ? { '--canvas-swatch-color': swatch } : undefined} />
   </Popover>;
 }

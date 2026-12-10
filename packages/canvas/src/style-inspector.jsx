@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Glyph } from './ui/icons';
-import { Button, HStack, IconButton, Selector, StackItem, Text, VStack } from './ui/controls';
+import { Button, HStack, IconButton, Selector, StackItem, Text, VStack, redoKeys, undoKeys } from './ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
 import { AxisInput, CssInput, InspectorField, InspectorSection, numericValue, Swatch } from './canvas-inspector-controls';
@@ -163,7 +163,7 @@ export function StyleInspector({ styles, notice }) {
   const [onlyChanges, setOnlyChanges] = useState(false);
   const { frame, element, selectedPage, refreshed, pending } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
-  const redo = styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut="⌘ / Ctrl + Shift + Z">
+  const redo = styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut={redoKeys}>
     <IconButton size="sm" variant="ghost" label="重做样式修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z"
       isDisabled={pending} icon={<Glyph name="Redo2" />} onClick={() => styles.restore(true)} />
   </ShortcutTooltip>;
@@ -178,7 +178,7 @@ export function StyleInspector({ styles, notice }) {
       <div className="ui-change-filter">
         <Segmented label="字段筛选" value={onlyChanges ? 'changed' : 'all'} onChange={value => setOnlyChanges(value === 'changed')}
           options={[{ value: 'all', label: '全部字段' }, { value: 'changed', label: '仅看已改动' }]} />
-        <ShortcutTooltip label="撤销样式修改" shortcut="⌘ / Ctrl + Z">
+        <ShortcutTooltip label="撤销样式修改" shortcut={undoKeys}>
           <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
             aria-disabled={pending || !styles.canUndo || undefined} icon={<Glyph name="Undo2" />}
             onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />

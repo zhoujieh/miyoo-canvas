@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useId } from 'react';
 import { Glyph, MorphGlyph } from './icons';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { Button, Dialog, HStack, SegmentedControl, SegmentedControlItem, Text } from './controls';
+import { Button, Dialog, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text } from './controls';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
@@ -81,12 +81,14 @@ export function Field({ icon, unit, changed, className, children, ...props }) {
   </span>;
 }
 
-export function Pill({ as: Element = 'span', className, children, ...props }) {
+export function Pill({ as: Element = 'span', className, children, disabled, ...props }) {
+  if (Element === 'button') return <Button size="sm" variant="ghost" isDisabled={disabled}
+    className={classes('ui-pill', className)} {...props}>{children}</Button>;
   return <Element className={classes('ui-pill', className)} {...props}>{children}</Element>;
 }
 
 export function EdgeLabel({ text, className, ...props }) {
-  return <Pill as="button" type="button" title={text} className={classes('ui-edge-label', className)} {...props}>{text}</Pill>;
+  return <button type="button" title={text} className={classes('ui-pill ui-edge-label', className)} {...props}>{text}</button>;
 }
 
 export function ToolCapsule({ className, groups }) {
@@ -98,11 +100,9 @@ export function ToolCapsule({ className, groups }) {
   </div>;
 }
 
-export function ToolButton({ label, shortcut, icon, morph, size = 20, selected, className, ...props }) {
-  return <button type="button" className={classes('ui-tool-button', className)} aria-label={label}
-    title={shortcut ? `${label} · ${shortcut}` : label} aria-pressed={selected} {...props}>
-    {morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />}
-  </button>;
+export function ToolButton({ label, icon, morph, size = 20, selected, className, ...props }) {
+  return <IconButton tool className={className} label={label} title={label} aria-pressed={selected}
+    icon={morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />} {...props} />;
 }
 
 export function Segmented({ options, ...props }) {
@@ -115,6 +115,6 @@ export function Segmented({ options, ...props }) {
 export function EmptyState({ title, hint, action, onAction }) {
   return <div className="ui-empty-state" data-design-empty-state="">
     <div className="ui-empty-title">{title}</div>
-    {action ? <button type="button" className="ui-empty-action" aria-label={action} onClick={onAction}>{hint}</button> : <div>{hint}</div>}
+    {action ? <Button size="sm" variant="ghost" className="ui-empty-action" label={action} onClick={onAction}>{hint}</Button> : <div>{hint}</div>}
   </div>;
 }

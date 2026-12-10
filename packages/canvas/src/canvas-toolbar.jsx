@@ -1,14 +1,14 @@
 import React from 'react';
 import { Glyph } from './ui/icons';
-import { Button, DropdownMenu, Kbd } from './ui/controls';
+import { Button, DropdownMenu, KbdCombo } from './ui/controls';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { ToolButton, ToolCapsule } from './ui';
 
 const zoomOptions = [25, 50, 75, 100, 125, 150, 200];
 const zoomCommands = [
-  { id: 'zoom-in', label: '放大', keys: '⌘+plus' },
-  { id: 'zoom-out', label: '缩小', keys: '⌘+-' },
-  { id: 'zoom-fit', label: '显示全部', keys: '⌘+0' },
+  { id: 'zoom-in', label: '放大', keys: ['⌘', '+'] },
+  { id: 'zoom-out', label: '缩小', keys: ['⌘', '−'] },
+  { id: 'zoom-fit', label: '显示全部', keys: ['⌘', '0'] },
 ];
 
 export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
@@ -17,7 +17,7 @@ export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
       label="画布缩放" endContent={<Glyph name="ChevronDown" />}>{percent}%</Button>}
     items={[
       ...zoomCommands.map(({ id, label, keys }) => ({
-        id, label, onClick: () => onZoomCommand(id), endContent: <Kbd keys={keys} />,
+        id, label, onClick: () => onZoomCommand(id), endContent: <KbdCombo keys={keys} />,
       })),
       { type: 'divider' },
       ...zoomOptions.map(option => ({
@@ -29,7 +29,7 @@ export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
 
 function ModeTool({ label, shortcut, selected, icon, onClick }) {
   return <ShortcutTooltip label={label} shortcut={shortcut} keepFocus>
-    <ToolButton label={label} shortcut={shortcut} aria-keyshortcuts={shortcut} selected={selected} icon={icon} onClick={onClick} />
+    <ToolButton label={label} aria-keyshortcuts={shortcut} selected={selected} icon={icon} onClick={onClick} />
   </ShortcutTooltip>;
 }
 
@@ -37,7 +37,7 @@ function AnnotationTool({ mode, mobile, onMode, onOpenReview }) {
   const active = mode === 'comment';
   if (mobile && !active) {
     return <DropdownMenu placement="start" alignment="center" presentation="popover"
-      renderTrigger={trigger => <ToolButton {...trigger} label="标注" shortcut="C" icon="MessageSquarePlus" />}
+      renderTrigger={trigger => <ToolButton {...trigger} label="标注" icon="MessageSquarePlus" />}
       items={[
         { id: 'add-annotation', label: '添加标注', onClick: () => onMode('comment') },
         { id: 'view-review', label: '查看评审', onClick: onOpenReview },
@@ -56,7 +56,9 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, in
         onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} />
       <AnnotationTool mode={mode} mobile={mobile} onMode={onMode} onOpenReview={onOpenReview} />
     </> }, { id: 'view', label: '视图', actions: <>
-      <ToolButton label="显示全部" shortcut="⌘0" aria-keyshortcuts="Meta+0" icon="Scan" onClick={() => onZoomCommand('zoom-fit')} />
+      <ShortcutTooltip label="显示全部" shortcut={['⌘', '0']} keepFocus>
+        <ToolButton label="显示全部" aria-keyshortcuts="Meta+0" icon="Scan" onClick={() => onZoomCommand('zoom-fit')} />
+      </ShortcutTooltip>
       <ToolButton label="聚焦当前页面" icon="Focus" disabled={!onFocus} onClick={onFocus} />
     </> }, { id: 'panel', label: '面板', actions: <>
       <ToolButton label={inspectorLabel} aria-expanded={inspectorOpen}

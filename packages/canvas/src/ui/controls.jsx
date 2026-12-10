@@ -35,7 +35,13 @@ function skin(Component, base) {
 }
 
 export const Button = skin(AstryxButton, 'ui-button');
-export const IconButton = skin(AstryxIconButton, 'ui-icon-button');
+const StyledIconButton = skin(AstryxIconButton, 'ui-icon-button');
+
+export function IconButton({ tool, className, icon, label, ...props }) {
+  if (tool) return <button type="button" className={['ui-tool-button', className].filter(Boolean).join(' ')}
+    aria-label={label} {...props}>{icon}</button>;
+  return <StyledIconButton className={className} icon={icon} label={label} {...props} />;
+}
 export const TextInput = skin(AstryxTextInput, 'ui-input');
 export const NumberInput = skin(AstryxNumberInput, 'ui-input');
 export const TextArea = skin(AstryxTextArea, 'ui-input');
@@ -62,7 +68,29 @@ export function Text({ as: Element = 'span', className, type, size, weight, colo
 }
 export const Heading = ({ level = 2, ...props }) => <Text as={'h' + level} type="title" {...props} />;
 export const Code = props => <Text as="code" type="mono" {...props} />;
-export const Kbd = ({ keys }) => <Text as="kbd" type="mono">{keys.replace('plus', '+')}</Text>;
+const keyNames = {
+  '⌘': 'Command', '⇧': 'Shift', '⌥': 'Option', '⌃': 'Control',
+  '⌫': '退格', '⏎': '回车', '⎋': 'Escape', '⇥': 'Tab', '␣': '空格',
+  '+': '加号', '−': '减号', '↑': '上箭头', '↓': '下箭头', '←': '左箭头', '→': '右箭头',
+};
+
+export const undoKeys = [['⌘', 'Z'], ['⌃', 'Z']];
+export const redoKeys = [['⌘', '⇧', 'Z'], ['⌃', '⇧', 'Z']];
+
+export function Kbd({ children }) {
+  return <kbd className="ui-shortcut-key" aria-hidden="true">{children}</kbd>;
+}
+
+export function KbdCombo({ keys }) {
+  const combinations = Array.isArray(keys[0]) ? keys : [keys];
+  const label = combinations.map(combo => combo.map(key => keyNames[key] ?? key).join(' ')).join(' 或 ');
+  return <span className="ui-shortcut-keys" role="group" aria-label={label}>
+    {combinations.map((combo, index) => <React.Fragment key={combo.join(' ')}>
+      {index > 0 && <span aria-hidden="true">/</span>}
+      {combo.map((key, i) => <Kbd key={i}>{key}</Kbd>)}
+    </React.Fragment>)}
+  </span>;
+}
 export const Badge = ({ label }) => <span className="ui-badge">{label}</span>;
 export const Card = ({ className, padding, ...props }) => <VStack className={['ui-card', className].filter(Boolean).join(' ')} padding={padding} {...props} />;
 export const Divider = () => <hr className="ui-divider astryx-divider" data-orientation="horizontal" />;

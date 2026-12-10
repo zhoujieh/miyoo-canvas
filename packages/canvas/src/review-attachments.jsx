@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
 import { PanelHeader, PanelShell } from './ui';
-import { Dialog, IconButton } from './ui/controls';
+import { Button, Dialog, IconButton } from './ui/controls';
 
 const MiB = 1024 ** 2;
 const imageTypes = ['image/png', 'image/jpeg'];
@@ -123,10 +123,10 @@ export function AttachmentChips({ attachments, onPreview, onRemove, disabled }) 
   if (!attachments.length) return null;
   return <div className="annotation-images" aria-label={onRemove ? '待发送附件' : '回复附件'}>
     {attachments.map(attachment => <span key={attachment.id} className={onRemove ? "annotation-image-draft" : undefined}>
-      <button type="button" className="annotation-attachment" onClick={() => onPreview(attachment)} title={attachment.name}>
-        <Glyph name={attachment.kind === 'video' ? 'Film' : 'ImagePlus'} />
-        <span>{attachment.name}</span>
-      </button>
+      <Button size="sm" variant="secondary" className="annotation-attachment" onClick={() => onPreview(attachment)}
+        title={attachment.name} icon={<Glyph name={attachment.kind === 'video' ? 'Film' : 'ImagePlus'} />}>
+        <span className="annotation-attachment-name">{attachment.name}</span>
+      </Button>
       {onRemove && <IconButton size="sm" variant="ghost" label={'移除附件 ' + attachment.name}
         icon={<Glyph name="X" />} isDisabled={disabled} onClick={() => onRemove(attachment.id)} />}
     </span>)}

@@ -1,6 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
-import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack } from './ui/controls';
+import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from './ui/controls';
 import { historyOrder, writeMessage } from './canvas-data';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { devicePresets } from './devices.mjs';
@@ -204,7 +204,7 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
       {children({ field, device })}
       {(errors.form || changedOutside) && <Text role="status" type="caption">{errors.form || '文件已变化，草稿已保留。'}</Text>}
       {(dirty || history.pending) && <HStack gap={1}>
-        <ShortcutTooltip label="保存" shortcut="Enter">
+        <ShortcutTooltip label="保存" shortcut={['⏎']}>
           <Button size="sm" type="submit" variant="primary" isDisabled={history.pending || changedOutside}>保存</Button>
         </ShortcutTooltip>
         <Button size="sm" variant="ghost" isDisabled={history.pending} onClick={() => { setDraft(null); setErrors({}); }}>取消</Button>
@@ -215,11 +215,11 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
 
 export function HistoryActions({ history, subject = '属性修改' }) {
   return <>
-    <ShortcutTooltip label={'撤销' + subject} shortcut="⌘ / Ctrl + Z">
+    <ShortcutTooltip label={'撤销' + subject} shortcut={undoKeys}>
       <IconButton size="sm" variant="ghost" label={'撤销' + subject} aria-keyshortcuts="Meta+Z Control+Z" icon={<Glyph name="Undo2" />}
         isDisabled={history.pending || !history.canUndo} onClick={() => history.restore()} />
     </ShortcutTooltip>
-    <ShortcutTooltip label={'重做' + subject} shortcut="⌘ / Ctrl + Shift + Z">
+    <ShortcutTooltip label={'重做' + subject} shortcut={redoKeys}>
       <IconButton size="sm" variant="ghost" label={'重做' + subject} aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z" icon={<Glyph name="Redo2" />}
         isDisabled={history.pending || !history.canRedo} onClick={() => history.restore(true)} />
     </ShortcutTooltip>

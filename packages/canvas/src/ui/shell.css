@@ -48,12 +48,12 @@
 .ui-panel-subtitle { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--typography-mono-sm); color: var(--colors-text-tertiary); }
 .workspace-inspector .ui-panel-header .workspace-inspector-close { position: static; }
 .ui-canvas-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
-.ui-empty-footer-action:disabled { background: transparent; color: var(--colors-text-disabled); cursor: not-allowed; }
 
+:root { --colors-surface-opaque: var(--colors-surface); }
 .ui-inspector { min-block-size: 0; }
 .ui-inspector .inspector-content { overflow: auto; min-block-size: 0; }
 .ui-inspector .inspector-footer { margin-block-start: var(--spacing-sm); flex: none; }
-.canvas-inspector-section-title, .ui-section-header {
+.canvas-inspector-section-title, .ui-section-header, .style-handoff .astryx-collapsible-trigger {
   position: sticky;
   inset-block-start: 0;
   z-index: 1;
@@ -61,16 +61,22 @@
   isolation: isolate;
 }
 @container scroll-state(stuck: top) {
-  .canvas-inspector-section-title::before, .ui-section-header::before {
+  .canvas-inspector-section-title::before, .ui-section-header::before, .style-handoff .astryx-collapsible-trigger::before {
     content: "";
     position: absolute;
     inset: 0;
     z-index: -1;
     border-radius: inherit;
     pointer-events: none;
-    background: var(--glass-surface);
-    -webkit-backdrop-filter: var(--glass-filter);
-    backdrop-filter: var(--glass-filter);
+    background: var(--colors-surface-opaque);
+  }
+  .canvas-inspector-section-title::after, .ui-section-header::after, .style-handoff .astryx-collapsible-trigger::after {
+    content: '';
+    position: absolute;
+    inset: 100% 0 auto;
+    block-size: 12px;
+    pointer-events: none;
+    background: linear-gradient(var(--colors-surface-opaque), transparent);
   }
 }
 .canvas-inspector-section-title .ui-section-header { position: static; min-inline-size: 0; padding-inline: 0; }
@@ -143,13 +149,8 @@
 .ui-list-with-actions:is(:hover, :focus-within) .ui-list-row { background: transparent; }
 .ui-list-actions { display: flex; align-items: center; padding-inline-end: var(--spacing-xs); }
 .ui-list-stack { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-inline-size: 0; }
-.review-inspector > .ui-segmented { position: sticky; inset-block-start: 0; z-index: 1; }
-.review-sidebar-list .ui-list-row { padding-block: var(--spacing-xs); }
-.review-sidebar-list .ui-list-meta { display: flex; gap: var(--spacing-sm); align-items: center; }
 .ui-review-attachments { display: inline-flex; gap: var(--spacing-xs); align-items: center; }
 .ui-list-icon svg { width: var(--spacing-lg); height: var(--spacing-lg); }
-.review-sidebar-list .ui-list-icon { color: var(--colors-text-secondary); }
-.review-sidebar-list [data-review-highlighted="true"] .ui-list-row { background: var(--colors-surface-hover); }
 
 :where(.workspace, dialog, [popover], .canvas-annotation-overlay) {
   --color-background-surface: var(--colors-surface);
@@ -177,17 +178,19 @@
   color: var(--colors-text);
 }
 :is(.ui-button, .ui-icon-button) {
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-full);
   min-block-size: var(--field-height);
+  block-size: var(--field-height);
   color: var(--colors-text-secondary);
 }
-.ui-icon-button { padding-inline: var(--spacing-xs); }
+.ui-button { padding-inline: var(--spacing-md); }
+.ui-icon-button { inline-size: var(--field-height); min-inline-size: var(--field-height); padding: 0; }
 :is(.ui-button, .ui-icon-button)[data-variant="primary"], .ui-icon-button[aria-pressed="true"] {
   background-color: var(--colors-primary);
   color: var(--colors-on-primary);
 }
 .ui-button[data-variant="secondary"] { background-color: var(--colors-surface-sunken); }
-:is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"]):hover { box-shadow: none; }
+:is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"], .workspace-pill):hover { box-shadow: none; }
 :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
   border-radius: var(--rounded-sm);
   color: var(--colors-text);
@@ -215,8 +218,8 @@
   color: var(--colors-text-tertiary);
   font: var(--typography-caption);
 }
-.ui-segmented { border-radius: var(--rounded-md); background: var(--colors-surface-sunken); }
-.ui-segmented button[role="radio"] { border-radius: var(--rounded-sm); font: var(--typography-body-sm); }
+.ui-segmented { border-radius: var(--rounded-full); background: var(--colors-surface-sunken); }
+.ui-segmented button[role="radio"] { border-radius: var(--rounded-full); font: var(--typography-body-sm); }
 .ui-segmented button[role="radio"]:not([aria-checked="true"]) { background: transparent; }
 .ui-segmented button[role="radio"]:not([aria-checked="true"]):hover { background: var(--colors-surface-hover); }
 .ui-segmented button[role="radio"][aria-checked="true"] { background: var(--colors-surface); }
@@ -260,8 +263,8 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .ui-draft-count { margin-inline-start: auto; color: var(--colors-text-tertiary); font: var(--typography-mono-sm); }
 .ui-draft-actions { flex: none; }
 .style-handoff-footer { padding-block: var(--spacing-sm); }
-.style-handoff-actions { display: flex; flex-wrap: nowrap; gap: var(--spacing-xs); }
-.style-handoff-actions .ui-button { flex: none; min-inline-size: max-content; padding-inline: var(--spacing-sm); }
+.style-handoff-actions { display: flex; flex-wrap: nowrap; gap: var(--spacing-xs); margin-inline: calc(-1 * var(--spacing-sm)); }
+.style-handoff-actions .ui-button { flex: none; min-inline-size: max-content; }
 .style-handoff-actions > :last-child { margin-inline-start: auto; }
 .ui-diff-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .ui-diff-action > button { opacity: 0; }
@@ -275,6 +278,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   font: var(--typography-body);
   color: var(--colors-text);
 }
+.style-handoff .ui-empty-footer-action:is(:disabled, [aria-disabled="true"]) { background: transparent; color: var(--colors-text-disabled); cursor: not-allowed; }
 .style-handoff .ui-button[data-variant="primary"] { background: var(--colors-surface-sunken); }
 .style-handoff .astryx-collapsible .astryx-icon { color: var(--colors-text-tertiary); }
 .style-handoff-dialog :is(.ui-badge, dt, dd, dd code, .handoff-before, .ui-draft-note, .ui-diff-token .ui-text) {
@@ -286,7 +290,6 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   color: var(--colors-text);
 }
 .canvas-shortcut-tip { font: var(--typography-body-sm); }
-.canvas-shortcut-tip kbd { color: inherit; opacity: 1; }
 [role="tooltip"] {
   border-radius: var(--rounded-md);
   font: var(--typography-body-sm);
@@ -325,9 +328,9 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   color: var(--colors-text);
   font: var(--typography-body);
 }
-.ui-shortcut-row > span { text-wrap: balance; }
+.ui-shortcut-row > span:first-child { text-wrap: balance; }
 .ui-shortcut-keys {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
   flex: none;
@@ -340,10 +343,12 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   align-items: center;
   block-size: 20px;
   padding-inline: var(--spacing-xs);
-  border: var(--divider-height) solid var(--colors-border-strong);
+  border: 0;
   border-radius: var(--rounded-sm);
   background: var(--colors-surface-sunken);
-  font: inherit;
+  box-shadow: 0 1px 0 var(--glass-shadow-popup);
+  font: var(--typography-mono-sm);
+  color: var(--colors-text-tertiary);
 }
 @media (max-width: 600px) {
   dialog.ui-shortcut-guide {
@@ -352,4 +357,22 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
     border-end-start-radius: 0;
     border-end-end-radius: 0;
   }
+}
+
+
+/* 独立可见的字段步进按钮按字段内部空间等径排布。 */
+button:is([aria-label^="Increment "], [aria-label^="Decrement "]) {
+  border-radius: var(--rounded-full);
+  inline-size: 12px;
+  block-size: 12px;
+  min-inline-size: 12px;
+  min-block-size: 12px;
+  padding: 0;
+  border: 0;
+}
+
+
+.astryx-dropdown-menu[role="menu"] { gap: 0; }
+.astryx-dropdown-menu [role="menuitem"] :is(span):not(.ui-shortcut-keys, .ui-shortcut-keys *, .astryx-icon, .astryx-icon *) {
+  font: var(--typography-body);
 }

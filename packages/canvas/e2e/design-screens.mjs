@@ -7,18 +7,20 @@ import { waitFor } from './cdp.mjs';
 import { runDesignStates, sampleOriginalGlassEdges, themeScreens } from './design-states.mjs';
 
 const args = process.argv.slice(2);
-assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before', '--p13', '--p17', '--p18'].includes(args[0])),
-  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 、--p8-before 、--p13 、--p17 或 --p18');
+assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before', '--p13', '--p17', '--p18', '--p19'].includes(args[0])),
+  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 、--p8-before 、--p13 、--p17、--p18 或 --p19');
 const p6b = args.includes('--p6b');
 const p6d = args.includes('--p6d');
 const p6e = args.includes('--p6e');
 const integration = args.includes('--p6-integrate');
+const p19 = args.includes('--p19');
 const p18 = args.includes('--p18');
 const p17 = args.includes('--p17');
 const p13 = args.includes('--p13');
 const p8Before = args.includes('--p8-before');
 const p8 = args.includes('--p8') || p8Before;
-const directory = p18 ? fileURLToPath(new URL('../../../docs/results/p18-shots/', import.meta.url))
+const directory = p19 ? fileURLToPath(new URL('../../../docs/results/p19-shots/', import.meta.url))
+  : p18 ? fileURLToPath(new URL('../../../docs/results/p18-shots/', import.meta.url))
   : p17 ? fileURLToPath(new URL('../../../docs/results/p17-shots/', import.meta.url))
   : p13 ? fileURLToPath(new URL('../../../docs/results/p13-shots/', import.meta.url))
   : p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
@@ -208,7 +210,34 @@ async function verifyWorkspaceControls(browser) {
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 }
 
-if (p8) {
+if (p19) {
+  async function captureP19(browser, { state, variant, theme, width, height, reviewRow }) {
+    const label = [state, variant, theme, width === 1440 ? null : width + "x" + height].filter(Boolean).join('-');
+    const full = path.join(directory, 'after-' + label + '.png');
+    await browser.shot(full);
+    if (reviewRow) {
+      const png = await browser.evaluate(async (selector, imageData) => {
+        const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + imageData;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = (width + 8) * 2;
+        canvas.height = (height + 8) * 2;
+        canvas.getContext('2d').drawImage(image, x - 4, y - 4, width + 8, height + 8, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL().split(',')[1];
+      }, reviewRow, (await readFile(full)).toString('base64'));
+      await writeFile(path.join(directory, 'detail-' + label + '.png'), Buffer.from(png, 'base64'));
+    }
+    console.log(label);
+  }
+  for (const theme of ['light', 'dark']) {
+    await runDesignStates(directory, captureP19, ['S16', 'S17', 'S18'], { theme, sizes: [[1440, 900]] });
+  }
+  await runDesignStates(directory, captureP19, ['S4a', 'S4c', 'S6', 'S6b', 'S11', 'S13', 'S14'], {
+    sizes: [[1440, 900]], panelVariants: true,
+  });
+} else if (p8) {
   async function captureDefaultEdge(browser) {
     // 固定比较两版本中位置和标签均保持不变的首条连线，裁切在画板边缘之间。
     const clip = await browser.evaluate(() => {

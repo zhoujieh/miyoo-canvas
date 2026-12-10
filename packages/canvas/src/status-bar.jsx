@@ -2,6 +2,7 @@ import React from 'react';
 import { Glyph } from './ui/icons';
 import { HStack, IconButton } from './ui/controls';
 import { HistoryActions } from './board-properties';
+import { ShortcutTooltip } from './shortcut-tooltip';
 import { ZoomMenu } from './canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';
 import { Pill } from './ui';
@@ -34,7 +35,9 @@ export function CanvasStatusActions({ history, styleHistory, zoom, onZoom, onZoo
       <HistoryActions history={history} subject={history === styleHistory ? '样式修改' : '属性修改'} />
     </div>
     <ZoomMenu percent={Math.round(zoom * 100)} onZoom={onZoom} onZoomCommand={onZoomCommand} />
-    <IconButton className="workspace-pill" size="sm" variant="ghost" label="打开快捷键一览" tooltip="快捷键一览"
-      aria-keyshortcuts="?" icon={<Glyph name="CircleHelp" />} onClick={onHelp} />
+    <ShortcutTooltip label="快捷键一览" shortcut="?">
+      <IconButton className="workspace-pill" size="sm" variant="ghost" label="打开快捷键一览"
+        aria-keyshortcuts="?" icon={<Glyph name="CircleHelp" />} onClick={onHelp} />
+    </ShortcutTooltip>
   </>;
 }
