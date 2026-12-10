@@ -1,22 +1,31 @@
 import React, { createContext, useContext, useId } from 'react';
 import { Glyph, MorphGlyph } from './icons';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { Button, Dialog, HStack, Layout, LayoutContent, LayoutFooter, SegmentedControl, SegmentedControlItem, Text } from './controls';
+import { Button, Dialog, HStack, SegmentedControl, SegmentedControlItem, Text } from './controls';
 import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
 
-export function Panel({ as: Element = 'section', className, children, ...props }) {
-  return <Element className={classes('ui-panel', className)} data-design-panel="" {...props}>{children}</Element>;
+export function PanelShell({ as: Element = 'section', className, header, bodyClassName, children, ...props }) {
+  return <Element className={classes('ui-panel', className)} data-design-panel="" {...props}>
+    {header}
+    <PanelBody className={bodyClassName}>{children}</PanelBody>
+  </Element>;
+}
+
+export function PanelBody({ className, children }) {
+  return <div className={classes('ui-panel-body', className)} data-design-panel-body="" onScroll={event => {
+    const body = event.currentTarget;
+    body.parentElement.toggleAttribute('data-panel-scrolled', body.scrollTop > 0);
+  }}>{children}</div>;
 }
 
 export const PanelClose = createContext(null);
 
 export function PanelHeader({ as: Element = 'h2', title, subtitle, actions, className, titleClassName, titleId, onClose }) {
   const close = useContext(PanelClose);
-  const closeButton = onClose === undefined ? close : onClose && <ToolButton label="关闭" icon="X" onClick={onClose} />;
-  return <header className={classes('ui-panel-header', className)} data-design-panel-header=""
-    data-subtitle={subtitle ? '' : undefined}>
+  const closeButton = onClose === undefined ? close : onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />;
+  return <header className={classes('ui-panel-header', className)} data-design-panel-header="">
     <div className="ui-panel-heading">
       <Element id={titleId} className={classes('ui-panel-title', titleClassName)} title={title}
         tabIndex={onClose ? -1 : undefined} data-autofocus={onClose ? 'dialog-title' : undefined}>{title}</Element>
@@ -30,13 +39,14 @@ export function PanelAlertDialog({ isOpen, onOpenChange, title, description, act
   const titleId = useId();
   const descriptionId = useId();
   return <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" role="alertdialog"
-    aria-labelledby={titleId} aria-describedby={descriptionId}>
-    <Layout header={<PanelHeader title={title} titleId={titleId} onClose={null} />}
-      content={<LayoutContent><Text color="secondary" id={descriptionId}>{description}</Text></LayoutContent>}
-      footer={<LayoutFooter><HStack gap={2} justify="end" wrap="wrap">
+    aria-labelledby={titleId} aria-describedby={descriptionId} padding={0}>
+    <PanelShell header={<PanelHeader title={title} titleId={titleId} onClose={null} />}>
+      <Text color="secondary" id={descriptionId}>{description}</Text>
+      <HStack className="ui-dialog-actions" gap={2} justify="end" wrap="wrap">
         <Button variant="ghost" label="取消" data-autofocus onClick={() => onOpenChange(false)} />
         <Button variant="destructive" label={actionLabel} isLoading={isActionLoading} onClick={onAction} />
-      </HStack></LayoutFooter>} />
+      </HStack>
+    </PanelShell>
   </Dialog>;
 }
 

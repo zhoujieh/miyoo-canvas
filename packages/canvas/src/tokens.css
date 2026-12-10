@@ -31,6 +31,8 @@
   --glass-inner: rgb(255 255 255 / 60%);
   --glass-outer: rgb(24 24 27 / 8%);
   --glass-filter: blur(24px) saturate(1.5);
+  --glass-boundary: var(--colors-text-secondary);
+  --glass-shadow: 0 0 0 1px var(--colors-white), 0 8px 24px var(--glass-shadow-popup);
   --glass-shadow-floating: rgb(0 0 0 / 6%);
   --glass-shadow-popup: rgb(0 0 0 / 12%);
   --glass-elevation-floating: inset 0 0 0 1px var(--glass-inner), 0 0 0 1px var(--glass-outer), 0 1px 2px var(--glass-shadow-floating);
@@ -113,6 +115,8 @@
   --glass-surface: rgb(26 26 29 / 84%);
   --glass-inner: rgb(255 255 255 / 10%);
   --glass-outer: transparent;
+  --glass-boundary: var(--colors-text-tertiary);
+  --glass-shadow: 0 0 0 1px var(--colors-black), 0 8px 24px var(--glass-shadow-popup);
   --glass-shadow-popup: rgb(0 0 0 / 40%);
 }
 

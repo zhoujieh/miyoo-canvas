@@ -47,20 +47,12 @@
 .ui-panel-heading { min-inline-size: 0; }
 .ui-panel-subtitle { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--typography-mono-sm); color: var(--colors-text-tertiary); }
 .workspace-inspector .ui-panel-header .workspace-inspector-close { position: static; }
-.workspace-inspector .ui-panel-header.inspector-title { padding-inline-end: 0; }
 .ui-canvas-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
 .ui-empty-footer-action:disabled { background: transparent; color: var(--colors-text-disabled); cursor: not-allowed; }
 
 .ui-inspector { min-block-size: 0; }
 .ui-inspector .inspector-content { overflow: auto; min-block-size: 0; }
 .ui-inspector .inspector-footer { margin-block-start: var(--spacing-sm); flex: none; }
-.workspace-inspector:has(> .ui-inspector) { border: 0; box-shadow: none; background: transparent; }
-:is(.workspace-inspector, .workspace-review-drawer) .ui-inspector .inspector-title {
-  min-block-size: var(--panel-header-height);
-  padding-block: 0;
-  padding-inline-start: 0;
-  border-block-end: 0;
-}
 .canvas-inspector-section-title, .ui-section-header {
   position: sticky;
   inset-block-start: 0;
@@ -231,10 +223,8 @@
 .ui-segmented button[role="radio"] { transition-property: color; }
 .ui-segmented.astryx-segmented-control { gap: var(--spacing-xs); }
 .ui-dialog, .ui-drawer, [popover].astryx-popover, [popover].astryx-context-menu {
-  background: var(--colors-surface);
   color: var(--colors-text);
   border-radius: var(--rounded-lg);
-  box-shadow: var(--elevation-popup);
 }
 dialog :is(h1, h2, h3), [popover] :is(h1, h2, h3) { font: var(--typography-title-lg); }
 dialog :is(dt, dd) { font: var(--typography-body-sm); }
@@ -287,11 +277,17 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 }
 .style-handoff .ui-button[data-variant="primary"] { background: var(--colors-surface-sunken); }
 .style-handoff .astryx-collapsible .astryx-icon { color: var(--colors-text-tertiary); }
-.canvas-shortcut-tip { background: var(--colors-primary); color: var(--colors-on-primary); font: var(--typography-body-sm); }
+.style-handoff-dialog :is(.ui-badge, dt, dd, dd code, .handoff-before, .ui-draft-note, .ui-diff-token .ui-text) {
+  font: var(--typography-mono-sm);
+  color: var(--colors-text-tertiary);
+}
+.style-handoff-dialog :is(.ui-segmented button[role="radio"], .ui-segmented button[role="radio"] span, .ui-diff-row > .ui-text) {
+  font: var(--typography-body);
+  color: var(--colors-text);
+}
+.canvas-shortcut-tip { font: var(--typography-body-sm); }
 .canvas-shortcut-tip kbd { color: inherit; opacity: 1; }
 [role="tooltip"] {
-  background: var(--colors-primary);
-  color: var(--colors-on-primary);
   border-radius: var(--rounded-md);
   font: var(--typography-body-sm);
 }
@@ -302,7 +298,57 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   translate: -100% -50%;
   z-index: 6;
   padding: var(--spacing-xs) var(--spacing-sm);
-  box-shadow: var(--elevation-popup);
   pointer-events: none;
   white-space: nowrap;
+}
+
+.ui-dialog > .ui-panel, .ui-drawer > .ui-panel { max-block-size: inherit; }
+.ui-dialog .ui-panel, .canvas-annotation-card { min-block-size: min(200px, calc(100dvh - 64px)); }
+.ui-dialog-actions .ui-button:not([data-variant="primary"], [data-variant="destructive"]) { color: var(--colors-text); }
+.ui-dialog-actions .ui-button[data-variant="destructive"] {
+  background: var(--colors-danger);
+  color: var(--colors-text);
+}
+:root[data-theme="dark"] .ui-dialog-actions .ui-button[data-variant="destructive"] { color: var(--colors-on-primary); }
+.ui-shortcut-group + .ui-shortcut-group {
+  margin-block-start: var(--spacing-lg);
+  border-block-start: var(--divider-height) solid var(--colors-border);
+  padding-block-start: var(--spacing-sm);
+}
+.ui-shortcut-group .ui-section-header { position: static; }
+.ui-shortcut-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-sm);
+  min-block-size: var(--list-row-height);
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.ui-shortcut-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  color: var(--colors-text-tertiary);
+  font: var(--typography-mono-sm);
+}
+.ui-shortcut-key {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  block-size: 20px;
+  padding-inline: var(--spacing-xs);
+  border: var(--divider-height) solid var(--colors-border-strong);
+  border-radius: var(--rounded-sm);
+  background: var(--colors-surface-sunken);
+  font: inherit;
+}
+@media (max-width: 600px) {
+  dialog.ui-shortcut-guide {
+    inline-size: calc(100vw - 32px);
+    margin: auto auto 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
 }

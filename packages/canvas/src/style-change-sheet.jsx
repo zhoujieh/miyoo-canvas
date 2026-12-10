@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Glyph, MorphGlyph } from './ui/icons';
-import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, IconButton, Layout, LayoutContent, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
+import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, IconButton, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from './ui/controls';
 import { InspectorPanel } from './inspector-panel';
-import { EmptyState, Panel, PanelAlertDialog, PanelHeader, Pill, Segmented } from './ui';
+import { EmptyState, PanelShell, PanelAlertDialog, PanelHeader, Pill, Segmented } from './ui';
 import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
 
 function DraftAction({ label, glyph, action, disabled }) {
@@ -63,8 +63,8 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
   const [message, setMessage] = useState("");
   const { summary, pages } = styles.handoff;
   const hasChanges = summary.elements > 0;
-  if (!hasChanges) return <Panel className="style-handoff ui-inspector-empty" data-design-empty-inspector="">
-    <PanelHeader title="修改单" className="inspector-title" titleClassName="inspector-title-label" />
+  if (!hasChanges) return <PanelShell className="style-handoff ui-inspector-empty" data-design-empty-inspector=""
+    header={<PanelHeader title="修改单" className="inspector-title" titleClassName="inspector-title-label" />}>
     {notice && <p className="ui-empty-notice" role="status">{notice}</p>}
     <div data-testid="change-sheet-sidebar">
       <EmptyState title="暂无样式修改" hint={canPick ? '去选择元素' : undefined}
@@ -74,7 +74,7 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
       <Pill as="button" type="button" className="ui-empty-footer-action" disabled>查看与导出</Pill>
       <Pill as="button" type="button" className="ui-empty-footer-action" disabled>复制修改单</Pill>
     </footer>
-  </Panel>;
+  </PanelShell>;
   return <InspectorPanel title="修改单" className="style-handoff" notice={notice}
     footer={<LayoutFooter padding={0} className="inspector-footer style-handoff-footer">
       <VStack gap={1}>
@@ -199,22 +199,19 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
     setView('structured');
     setOpen(next);
   };
-  return <Dialog isOpen={open} onOpenChange={changeOpen} aria-label={title}
+  return <Dialog className="style-handoff-dialog" isOpen={open} onOpenChange={changeOpen} aria-label={title}
     width="min(760px, calc(100vw - 2 * var(--spacing-3)))" maxHeight="90dvh" padding={0}>
-    <Layout height="fill" padding={0}
-      header={<PanelHeader title={title} className="ui-panel-header--dialog" onClose={() => changeOpen(false)} />}
-      content={<LayoutContent padding={3} isScrollable>
-        <VStack gap={3}>
-          <HStack justify="between" align="center" gap={1} wrap="wrap">
-            <Segmented label="修改单格式" value={view} onChange={value => { setView(value); setMessage(''); }}
-              options={[{ value: 'structured', label: '结构化清单' }, { value: 'markdown', label: 'Markdown' }, { value: 'json', label: 'JSON' }]} />
-            <Badge variant="info" label={handoff.summary.elements + ' 个元素 · ' + handoff.summary.properties + ' 项属性'} />
-          </HStack>
-          {view === 'structured' ? <StructuredSheet pages={handoff.pages} /> :
-            <CodeBlock code={text} language={view} width="100%" isWrapped hasCopyButton={false} />}
-        </VStack>
-      </LayoutContent>}
-      footer={<LayoutFooter padding={3} hasDivider>
+    <PanelShell header={<PanelHeader title={title} onClose={() => changeOpen(false)} />}>
+      <VStack gap={3}>
+        <HStack justify="between" align="center" gap={1} wrap="wrap">
+          <Segmented label="修改单格式" value={view} onChange={value => { setView(value); setMessage(''); }}
+            options={[{ value: 'structured', label: '结构化清单' }, { value: 'markdown', label: 'Markdown' }, { value: 'json', label: 'JSON' }]} />
+          <Badge variant="info" label={handoff.summary.elements + ' 个元素 · ' + handoff.summary.properties + ' 项属性'} />
+        </HStack>
+        {view === 'structured' ? <StructuredSheet pages={handoff.pages} /> :
+          <CodeBlock code={text} language={view} width="100%" isWrapped hasCopyButton={false} />}
+      </VStack>
+      <LayoutFooter padding={0} className="ui-dialog-actions" hasDivider>
         <HStack gap={1} wrap="wrap" justify="between" align="center">
           <Text size="sm" color="secondary" role="status" data-testid="handoff-copy-status">{message}</Text>
           <HStack gap={1} wrap="wrap">
@@ -222,6 +219,7 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
             <CopyButton label="复制当前格式" variant="primary" onMessage={setMessage} getText={() => text} />
           </HStack>
         </HStack>
-      </LayoutFooter>} />
+      </LayoutFooter>
+    </PanelShell>
   </Dialog>;
 }

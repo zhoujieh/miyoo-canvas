@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { WorkspaceSlot } from './workspace-slots';
 import { PanelHeader, Pill, ToolButton, ToolCapsule } from './ui';
 import { overviewId } from './scene-model.mjs';
 
@@ -48,10 +47,7 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ pinned, onToggle, registry, narrow, children }) {
-  return <div className="workspace-scene-heading">
-    <PanelHeader title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '取消固定场景菜单' : '固定场景菜单'}
-      icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} selected={narrow ? undefined : pinned} onClick={onToggle} />} />
-    <WorkspaceSlot name="left-entry" registry={registry}>{children}</WorkspaceSlot>
-  </div>;
+export function ScenePanelHeader({ pinned, onToggle, narrow }) {
+  return <PanelHeader className="workspace-scene-heading" title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '取消固定场景菜单' : '固定场景菜单'}
+      size={16} icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} selected={narrow ? undefined : pinned} onClick={onToggle} />} />;
 }

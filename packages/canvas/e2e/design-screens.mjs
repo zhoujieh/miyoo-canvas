@@ -7,15 +7,17 @@ import { waitFor } from './cdp.mjs';
 import { runDesignStates, themeScreens } from './design-states.mjs';
 
 const args = process.argv.slice(2);
-assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before'].includes(args[0])),
-  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 或 --p8-before');
+assert.ok(args.length === 0 || (args.length === 1 && ['--p6b', '--p6d', '--p6e', '--p6-integrate', '--p8', '--p8-before', '--p13'].includes(args[0])),
+  '参数为 --p6b、--p6d、--p6e、--p6-integrate、--p8 、--p8-before 或 --p13');
 const p6b = args.includes('--p6b');
 const p6d = args.includes('--p6d');
 const p6e = args.includes('--p6e');
 const integration = args.includes('--p6-integrate');
+const p13 = args.includes('--p13');
 const p8Before = args.includes('--p8-before');
 const p8 = args.includes('--p8') || p8Before;
-const directory = p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
+const directory = p13 ? fileURLToPath(new URL('../../../docs/results/p13-shots/', import.meta.url))
+  : p6d ? fileURLToPath(new URL('../../../docs/results/p6d-shots/', import.meta.url))
   : p6b ? fileURLToPath(new URL('../../../docs/results/p6b-shots/', import.meta.url))
   : p6e ? fileURLToPath(new URL('../../../docs/results/p6e-shots/', import.meta.url))
   : integration ? fileURLToPath(new URL('../../../docs/results/p6-integrate-shots/', import.meta.url))
@@ -46,7 +48,7 @@ async function capture(browser, { state, width, height, theme, variant }) {
     await waitFor(() => browser.evaluate(title => [...document.querySelectorAll('[role="tooltip"]')]
       .some(node => node.checkVisibility() && node.textContent.includes(title)), title), '场景悬停显示完整标题');
   }
-  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration || p8 ? '-' + theme : ''}-${width}x${height}.png`);
+  const filename = path.join(directory, `${state}${variant ? '-' + variant : ''}${p6d || integration || p8 || p13 ? '-' + theme : ''}-${width}x${height}.png`);
   await browser.shot(filename);
   console.log(filename);
   if (p6d && state === 'S4a') {
@@ -261,6 +263,44 @@ if (p8) {
     }
   }
   await runDesignStates(directory, captureDefaultEdge, ['S2'], { sizes: [[1440, 900]], cameraZoom: 1 });
+} else if (p13) {
+  const comparisons = {
+    'S4a-light': ['inspector', [550, 56, 320, 240]],
+    'S14-dark': ['annotation', [525, 288, 390, 332]],
+    'S13-light': ['shortcuts', [430, 12, 580, 876]],
+  };
+  async function captureP13(browser, info) {
+    if (info.variant && info.variant !== 'fixed') return;
+    await capture(browser, info);
+    const comparison = comparisons[info.state + '-' + info.theme];
+    if (info.width !== 1440 || !comparison) return;
+    const [name, clip] = comparison;
+    const files = [`before-${name}.png`, `${info.state}-${info.theme}-1440x900.png`];
+    const images = await Promise.all(files.map(async file => (await readFile(path.join(directory, file))).toString('base64')));
+    const png = await browser.evaluate(async (images, [x, y, width, height]) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width * 2 + 24;
+      canvas.height = height + 44;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#F6F6F7';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = '#18181B';
+      context.font = '600 15px sans-serif';
+      for (const [index, data] of images.entries()) {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + data;
+        await image.decode();
+        const left = index * (width + 8) + 8;
+        context.fillText(index === 0 ? '修复前' : '修复后', left, 24);
+        context.drawImage(image, x, y, width, height, left, 36, width, height);
+      }
+      return canvas.toDataURL().split(',')[1];
+    }, images, clip);
+    await writeFile(path.join(directory, `compare-${name}.png`), Buffer.from(png, 'base64'));
+  }
+  for (const theme of ['light', 'dark']) {
+    await runDesignStates(directory, captureP13, ['S2', 'S4a', 'S11', 'S13', 'S14'], { theme, sizes: [[1440, 900]] });
+  }
 } else if (integration) {
   async function captureIntegration(browser, info) {
     if (info.state === 'S11' && info.variant !== 'fixed') return;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hoverDesignLink, runDesignStates, states } from './design-states.mjs';
+import { hoverDesignLink, runDesignStates, sampleGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agent-palette.mjs';
 import { sceneNavIcons } from '../src/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
@@ -17,7 +17,7 @@ const designPalette = new Set([...lightTokens, ...darkTokens]);
 const palette = [...designPalette, ...agentPalette];
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
-  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'sceneNavHierarchy',
+  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'glassBoundary', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
@@ -38,10 +38,16 @@ const fixtureRoot = new URL('../../../examples/dense-v0/canvas/', import.meta.ur
 const fixture = await Promise.all(['canvas.json', 'layout.json'].map(async file =>
   JSON.parse(await readFile(new URL(file, fixtureRoot), 'utf8'))));
 
-function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout]) {
+const glassSurfaces = [
+  '.ui-glass', '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule', '[data-agent-status-pill]',
+  '.ui-panel:not(dialog .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu',
+  '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))', '[role="tooltip"]',
+].join(', ');
+
+function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [canvas, layout], glassSurfaces) {
   const count = () => Object.fromEntries(checks.map(check => [check, 0]));
   const violations = count(), details = {}, regions = {}, used = { size: new Set(), weight: new Set(), radius: new Set() };
-  const panels = '.desktop-panel-surface, .workspace-drawer, [data-design-panel]';
+  const panels = '[data-design-panel]';
   const headers = '.inspector-title, .workspace-scene-heading, .scene-nav-heading, [data-design-panel-header]';
   const colors = new Map();
   const styles = new WeakMap();
@@ -70,6 +76,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       const style = css(current);
       if (Number(style.opacity) === 0 || style.clipPath === 'inset(50%)' || style.clip === 'rect(0px, 0px, 0px, 0px)') return false;
       if (node !== current && /^(hidden|clip|auto|scroll)$/.test(style.overflowX) && !intersects(rect, bounds(current))) return false;
+      if (current.matches('dialog:modal, [popover]:popover-open')) break;
     }
     return true;
   }
@@ -190,7 +197,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     ['Top', 'Right', 'Bottom', 'Left'].map(side => property + side));
   const gaps = ['rowGap', 'columnGap'];
   const nonConforming = [];
-  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *')]
+  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *, .canvas-annotation-overlay, .canvas-annotation-overlay *')]
     .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
   const icons = nodes.filter(node => node.matches('svg:is([data-glyph], .astryx-icon), :is([data-glyph], .astryx-icon) > svg'));
   for (const icon of icons) {
@@ -217,24 +224,45 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       if (!expected || expected !== glyph) issue('sceneIconMap', row, { id, glyph, expected });
     }
   }
-  const glassSurfaces = [
-    '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule', '[data-agent-status-pill]',
-    '.ui-panel:not(.workspace-drawer > .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu',
-    '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))',
-    '[role="tooltip"]', '.canvas-annotation-card',
-  ].join(', ');
   const disabledPaint = tokenColor('colors-text-disabled');
-  const glassExpected = {
-    backdrop: rootStyle.getPropertyValue('--glass-filter').trim(),
-    surface: glassPaint,
-  };
+  const expected = document.createElement('div');
+  expected.className = 'ui-glass';
+  document.body.append(expected);
+  const glassProperties = ['backgroundColor', 'backdropFilter', 'borderLeft', 'boxShadow'];
+  const glassExpected = Object.fromEntries(glassProperties.map(property => [property, css(expected)[property]]));
+  expected.remove();
+  const filterToken = rootStyle.getPropertyValue('--glass-filter').trim();
+  const fallback = matchMedia('(prefers-reduced-transparency: reduce)').matches ||
+    !(CSS.supports('backdrop-filter', 'blur(24px)') || CSS.supports('-webkit-backdrop-filter', 'blur(24px)'));
   for (const node of document.querySelectorAll(glassSurfaces)) {
     if (!visible(node) || (activeDialog && !activeDialog.contains(node))) continue;
     const style = css(node);
     const background = parseColor(style.backgroundColor);
-    if (style.backdropFilter !== glassExpected.backdrop || background.some((value, i) => Math.abs(value - glassExpected.surface[i]) > 0.001)) {
+    if (style.backdropFilter !== filterToken || (!fallback && !style.backdropFilter.includes('blur(24px)')) ||
+        background.some((value, i) => Math.abs(value - glassPaint[i]) > 0.001)) {
       issue('glass', node, { background: style.backgroundColor, backdrop: style.backdropFilter });
     }
+    const different = glassProperties.filter(property => style[property] !== glassExpected[property]);
+    if (different.length) issue('glassMaterial', node, Object.fromEntries(different.map(property => [property, style[property]])));
+  }
+  for (const input of nodes.filter(node => node.matches('.canvas-annotation-card textarea'))) {
+    if (!samePaint(parseColor(css(input).backgroundColor), tokenColor('colors-surface-sunken'))) {
+      issue('glassMaterial', input, css(input).backgroundColor);
+    }
+  }
+  const toolContrast = [];
+  for (const icon of icons.filter(node => node.closest('.ui-tool-capsule button'))) {
+    const button = icon.closest('button');
+    if (button.disabled || button.getAttribute('aria-disabled') === 'true') continue;
+    const selected = button.getAttribute('aria-pressed') === 'true';
+    const minimum = selected ? 4.5 : 3;
+    const paint = parseColor(css(icon).color);
+    const buttonPaint = parseColor(css(button).backgroundColor);
+    const samples = Object.entries(glassBackdrops).map(([backdrop, base]) => ({
+      backdrop, ratio: ratio(paint, blend(buttonPaint, blend(glassPaint, base))), minimum,
+    }));
+    toolContrast.push({ label: button.getAttribute('aria-label'), selected, samples });
+    for (const sample of samples) if (sample.ratio < minimum) issue('glassBoundary', icon, sample);
   }
   let minimumContrast = Infinity;
   for (const node of nodes) {
@@ -307,18 +335,21 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     S5a: '.handoff-page-title .ui-text, .ui-draft-heading, .ui-diff-row',
     S6: '.review-sidebar-list .ui-list-row',
   };
-  if (panelRows[state]) {
+  if (panelRows[state] && !activeDialog) {
     const panel = document.querySelector('#canvas-inspector:not([inert]) .ui-inspector, .workspace-review-drawer[open] .ui-inspector');
     const title = panel?.querySelector('.ui-panel-title');
     const aligned = panel ? [...panel.querySelectorAll(panelRows[state])].filter(visible) : [];
     if (!title || !aligned.length) issue('panelPadding', panel ?? plane, '缺少面板标题或内容');
     else {
-      for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
-        if (Math.abs(parseFloat(css(panel)['padding' + side]) - 16) > 1) {
-          issue('panelPadding', panel, { side, padding: css(panel)['padding' + side] });
+      const body = panel.querySelector(':scope > .ui-panel-body');
+      for (const [block, sides] of [[title.closest('header'), ['Left', 'Right']], [body, ['Left', 'Right', 'Bottom']]]) {
+        for (const side of sides) {
+          if (Math.abs(parseFloat(css(block)['padding' + side]) - 16) > 1) {
+            issue('panelPadding', block, { side, padding: css(block)['padding' + side] });
+          }
         }
       }
-      const edge = bounds(panel).left + 16;
+      const edge = bounds(body).left + 16;
       for (const node of [title, ...aligned]) {
         if (Math.abs(bounds(node).left - edge) > 1) issue('panelPadding', node, { left: bounds(node).left, expected: edge });
       }
@@ -411,35 +442,84 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   const panelGeometry = [];
   const headerGeometry = [];
   const midpoint = rect => rect.top + rect.height / 2;
-  for (const header of nodes.filter(node => node.matches('[data-design-panel-header]'))) {
+  const firstBodyElement = body => [...body.querySelectorAll('*')].find(node => visible(node) &&
+    (node.parentElement === body || css(node.parentElement).display === 'contents'));
+  for (const panel of nodes.filter(node => node.matches(panels))) {
+    const [header, body] = panel.children;
+    if (panel.children.length !== 2 || !header?.matches('[data-design-panel-header]') || !body?.matches('[data-design-panel-body]')) {
+      issue('panelStructure', panel, '头块与体块必须是两个直接子元素');
+      continue;
+    }
     const heading = header.querySelector('.ui-panel-heading');
-    const title = heading.querySelector('.ui-panel-title').textContent;
+    const titleNode = heading.querySelector('.ui-panel-title');
+    const title = titleNode.textContent;
     const style = css(header);
     const height = bounds(header).height;
-    const headingOffset = midpoint(bounds(heading)) - midpoint(bounds(header));
-    const iconOffsets = [...header.querySelectorAll('.ui-panel-actions button svg')].filter(visible)
-      .map(icon => midpoint(bounds(icon)) - midpoint(bounds(heading)));
+    const headingOffset = midpoint(bounds(titleNode)) - midpoint(bounds(header));
+    const buttons = [...header.querySelectorAll('.ui-panel-actions button')].filter(visible);
+    const headerIcons = [...header.querySelectorAll('.ui-panel-actions button svg')].filter(visible);
+    const iconOffsets = headerIcons.map(icon => midpoint(bounds(icon)) - midpoint(bounds(titleNode)));
     const paddingDifference = parseFloat(style.paddingBlockStart) - parseFloat(style.paddingBlockEnd);
-    const geometry = { title, height, headingOffset, iconOffsets, paddingDifference };
+    const buttonSizes = buttons.map(button => [bounds(button).width, bounds(button).height]);
+    const iconSizes = headerIcons.map(icon => [bounds(icon).width, bounds(icon).height]);
+    const titleSize = parseFloat(css(titleNode).fontSize);
+    const total = bounds(panel).height;
+    const bodyFirst = firstBodyElement(body);
+    const firstGap = bodyFirst ? bounds(bodyFirst).top + body.scrollTop - bounds(header).bottom : null;
+    const leftDifference = bounds(titleNode).left - (bounds(body).left + parseFloat(css(body).paddingLeft));
+    const geometry = { title, height, titleSize, buttonSizes, iconSizes, total, headingOffset, iconOffsets, paddingDifference, firstGap, leftDifference };
     headerGeometry.push(geometry);
-    if (Math.abs(headingOffset) > 1 || iconOffsets.some(offset => Math.abs(offset) > 1) ||
-        Math.abs(paddingDifference) > 1 || Math.abs(height - (header.hasAttribute('data-subtitle') ? 56 : 48)) > 1) {
+    const offCenter = Math.abs(headingOffset) > 1 || iconOffsets.some(offset => Math.abs(offset) > 1);
+    if (offCenter || Math.abs(paddingDifference) > 1 || Math.abs(height - 40) > 1) {
       issue('panelHeaderCenter', header, geometry);
+    }
+    const empty = panel.matches('[data-design-empty-state]') || panel.querySelector('[data-design-empty-state]');
+    if (offCenter || Math.abs(height - 40) > 1 || titleSize > 13 || css(titleNode).fontWeight !== '600' ||
+        buttons.length > 3 || buttons.length !== headerIcons.length ||
+        buttonSizes.some(pair => pair.some(size => Math.abs(size - 24) > 1)) ||
+        iconSizes.some(pair => pair.some(size => Math.abs(size - 16) > 0.1)) ||
+        (firstGap !== null && Math.abs(firstGap - 8) > 1) || Math.abs(leftDifference) > 1 ||
+        (!empty && height / total > 0.20) ||
+        [style.paddingLeft, style.paddingRight, css(body).paddingLeft, css(body).paddingRight, css(body).paddingBottom]
+          .some(padding => Math.abs(parseFloat(padding) - 16) > 1) ||
+        header.querySelector('.ui-segmented, [role="radiogroup"], [aria-keyshortcuts*="Meta+Z"], [aria-keyshortcuts*="Meta+Shift+Z"]')) {
+      issue('panelStructure', header, geometry);
+    }
+  }
+  if (state === 'S13') {
+    const body = activeDialog?.querySelector('.ui-panel-body');
+    const groups = [...(body?.querySelectorAll('.ui-section-header') ?? [])];
+    const rows = [...(body?.querySelectorAll('.ui-shortcut-row') ?? [])];
+    const keys = rows.map(row => row.querySelector('kbd > .ui-shortcut-key:last-child'));
+    const title = activeDialog?.querySelector('.ui-panel-title');
+    const rightEdges = keys.filter(Boolean).map(key => bounds(key).right);
+    const typography = new Set([...groups, ...rows.map(row => row.firstElementChild), ...keys.filter(Boolean)].map(node => typographyOf(css(node))));
+    const narrow = innerWidth <= 600;
+    if (!body || !title || groups.length < 4 || rows.length !== 19 || keys.includes(null) ||
+        Math.max(...rightEdges) - Math.min(...rightEdges) > 1 ||
+        Math.abs(bounds(title).left - bounds(groups[0]).left) > 1 || typography.size > 3 ||
+        rows.some(row => Math.abs(bounds(row).height - 32) > 1) ||
+        keys.some(key => css(key).fontSize !== '11px' || css(key).borderRadius !== '4px' ||
+          bounds(key).height !== 20 || !samePaint(parseColor(css(key).backgroundColor), tokenColor('colors-surface-sunken'))) ||
+        Math.abs(bounds(activeDialog).width - (narrow ? innerWidth - 32 : 480)) > 1 ||
+        (narrow && Math.abs(bounds(activeDialog).bottom - innerHeight) > 1)) {
+      issue('shortcutGuide', body ?? root, { groups: groups.length, rows: rows.length, rightEdges, typography: [...typography] });
     }
   }
   for (const panel of nodes.filter(node => node.matches(panels) && !node.parentElement?.closest(panels))) {
     const panelHeight = panel.clientHeight || bounds(panel).height;
-    const empty = panel.querySelector('[data-design-empty-state], [data-testid="change-sheet-sidebar"] .astryx-empty-state');
+    const empty = panel.matches('[data-design-empty-state]') ||
+      panel.querySelector('[data-design-empty-state], [data-testid="change-sheet-sidebar"] .astryx-empty-state');
     panelGeometry.push({ region: regionOf(panel), width: Math.round(bounds(panel).width), height: Math.round(panelHeight), empty: Boolean(empty) });
     if (empty && panelHeight > 136.5) issue('height', panel, { actual: panelHeight, max: 136 });
     if (empty) continue;
-    const content = panel.querySelector('.workspace-scene-directory, .inspector-content');
+    const content = panel.querySelector(':scope > .ui-panel-body');
     if (!content) continue;
-    const rows = content.matches('.workspace-scene-directory') ? content.querySelectorAll('.scene-nav-item, .ui-section-header') : content.children;
+    const rows = content.children;
     const bottom = Math.max(content.scrollHeight > content.clientHeight ? content.scrollHeight : 0,
       ...[...rows].filter(child => child.getClientRects().length).map(child => bounds(child).bottom - bounds(content).top));
     const fill = content.clientHeight - bottom;
-    const padding = parseFloat(css(content).paddingBlockEnd) + parseFloat(css(panel).paddingBlockEnd);
+    const padding = parseFloat(css(content).paddingBlockEnd) ;
     if (fill > padding + 1) issue('height', panel, { actual: panelHeight, excess: Math.round(fill - padding) });
   }
   const highlight = document.createElement('span');
@@ -678,12 +758,12 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     return Math.hypot(...first.map((value, index) => value - second[index]));
   }));
   return { checked, iconCount: icons.length, minimumContrast, glassTextContrast, cursorColors, cursorDeltaE, used: Object.fromEntries(Object.entries(used).map(([key, values]) => [key, [...values].sort()])),
-    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, sceneNavHierarchy, flow,
+    violations, details, regions, spacing, grid, panelGeometry, headerGeometry, toolContrast, sceneNavHierarchy, flow,
     failed: Object.keys(violations).filter(key => key === 'spacing' ? grid.outsideGrid > grid.total * 0.05 : violations[key] > 0) };
 }
 
 const args = process.argv.slice(2);
-const counterexample = args.find(arg => ["--self-test-marker", "--self-test-palette"].includes(arg));
+const counterexample = args.find(arg => ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel"].includes(arg));
 if (counterexample === "--self-test-palette") {
   const violation = { token: "--colors-p9-counterexample", value: "#FF00FF" };
   const actual = unexpectedTokens(cssTokens + "\n:root { " + violation.token + ": " + violation.value + "; }");
@@ -710,6 +790,22 @@ const iconSource = await iconSourceViolations();
 assert.equal(Object.keys(sceneNavIcons).length, 16);
 const checkedMorphs = new Set();
 async function inspectState(browser, { state, width, height, drawer, variant }) {
+  if (state === 'S13') {
+    assert.ok(await browser.evaluate(async () => {
+      const panel = document.querySelector('.ui-shortcut-guide .ui-panel');
+      const header = panel.querySelector('.ui-panel-header');
+      const body = panel.querySelector('.ui-panel-body');
+      const top = header.getBoundingClientRect().top;
+      const noDivider = getComputedStyle(header).boxShadow === 'none';
+      body.scrollTop = body.scrollHeight;
+      await new Promise(requestAnimationFrame);
+      const scrolled = body.scrollTop > 0 && panel.hasAttribute('data-panel-scrolled') &&
+        header.getBoundingClientRect().top === top && getComputedStyle(header).boxShadow !== 'none';
+      body.scrollTop = 0;
+      await new Promise(requestAnimationFrame);
+      return noDivider && scrolled && !panel.hasAttribute('data-panel-scrolled');
+    }), '快捷键体块独立滚动且头部只在滚动时出现细线');
+  }
   const markerProbe = counterexample === "--self-test-marker" && state === "S2";
   const paletteProbe = counterexample === "--self-test-palette" && state === "S2";
   if (markerProbe || paletteProbe) {
@@ -722,7 +818,31 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
       document.head.append(style);
     }, markerProbe);
   }
-  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, fixture);
+  const shellProbe = state === 'S4a' && ['--self-test-glass', '--self-test-panel'].includes(counterexample);
+  if (shellProbe) await browser.evaluate(probe => {
+    const style = document.createElement('style');
+    style.id = 'p13-census-counterexample';
+    style.textContent = probe === '--self-test-glass'
+      ? '.workspace-inspector .ui-panel { backdrop-filter: none !important; }'
+      : '.workspace-inspector .ui-panel-header { block-size: 56px !important; }';
+    document.head.append(style);
+  }, counterexample);
+  const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, fixture, glassSurfaces);
+  if (['S4a', 'S11', 'S14'].includes(state)) {
+    result.glassEdges = await sampleGlassEdges(browser, glassSurfaces);
+    const failures = result.glassEdges.filter(({ samples }) => Object.values(samples).some(ratio => ratio < 3));
+    if (failures.length || !result.glassEdges.length) {
+      result.violations.glassBoundary += failures.length || 1;
+      result.details.glassBoundary = [...(result.details.glassBoundary ?? []), ...failures];
+      if (!result.failed.includes('glassBoundary')) result.failed.push('glassBoundary');
+    }
+  }
+  if (shellProbe) {
+    const check = counterexample === '--self-test-glass' ? 'glassMaterial' : 'panelStructure';
+    assert.ok(result.failed.includes(check));
+    console.log('反例', check, JSON.stringify(result.details[check]));
+    await browser.evaluate(() => document.getElementById('p13-census-counterexample').remove());
+  }
   if (markerProbe || paletteProbe) {
     await browser.evaluate(() => document.getElementById("p9-census-counterexample").remove());
   }
@@ -753,17 +873,22 @@ async function inspectState(browser, { state, width, height, drawer, variant }) 
     result.failed.push('iconSource');
   }
   if (state === 'S2') result.iconNetwork = iconNetwork(browser);
-  if (strict && (width === 1440 || (drawer && state === 'S2'))) {
+  if (strict && (!variant || state === 'S11') && (width === 1440 || (drawer && state === 'S2'))) {
     const kinds = await verifyIconState(browser, { state, drawer });
     for (const kind of kinds) checkedMorphs.add(kind);
   }
-  const expectedTitle = { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注' }[state];
+  const expectedTitle = ({
+    'custom-size': '自定义画板尺寸', 'clear-confirm': '清空样式修改单？',
+    attachment: '对照截图.png', 'new-annotation': '新建标注',
+  })[variant] ?? { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注', S13: '快捷键一览', S14: '标注详情' }[state];
   if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
   report.push({ theme, state, width, height, drawer, variant, ...result });
   console.log(`${theme} ${state}${variant ? ' ' + variant : ''} ${width}×${height}${drawer ? ' 抽屉' : ''} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }
-await runDesignStates(directory, inspectState, subset.length ? subset : states, { drawers: true, theme, verifyLinks: strict });
+await runDesignStates(directory, inspectState, subset.length ? subset : states, {
+  drawers: true, theme, verifyLinks: strict, panelVariants: true,
+});
 if (strict) {
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true });

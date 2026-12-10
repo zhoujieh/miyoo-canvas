@@ -1,13 +1,12 @@
 import React from 'react';
-import { Dialog, HStack, Layout, LayoutContent, LayoutFooter } from './ui/controls';
-import { PanelHeader } from './ui';
+import { Dialog, HStack } from './ui/controls';
+import { PanelHeader, PanelShell } from './ui';
 
 export function PreviewDialog({ title, onClose, purpose, width, children, footer }) {
-  return <Dialog isOpen onOpenChange={onClose} aria-label={title} purpose={purpose} width={width}>
-    <Layout
-      header={<PanelHeader title={title} onClose={onClose} />}
-      content={<LayoutContent>{children}</LayoutContent>}
-      footer={footer && <LayoutFooter><HStack gap={2} justify="end" wrap="wrap">{footer}</HStack></LayoutFooter>}
-    />
+  return <Dialog isOpen onOpenChange={onClose} aria-label={title} purpose={purpose} width={width} padding={0}>
+    <PanelShell header={<PanelHeader title={title} onClose={onClose} />}>
+      {children}
+      {footer && <HStack className="ui-dialog-actions" gap={2} justify="end" wrap="wrap">{footer}</HStack>}
+    </PanelShell>
   </Dialog>;
 }

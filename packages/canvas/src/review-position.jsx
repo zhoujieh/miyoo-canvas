@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { Card, Tooltip } from './ui/controls';
+import { Tooltip } from './ui/controls';
+import { PanelShell } from './ui';
 import { formatAnnotationTime } from './annotation-time.mjs';
 import { measureViewport } from './viewport-insets.mjs';
 
@@ -203,7 +204,7 @@ export function CanvasPins({ projection, review, onZoomCluster }) {
   </section>;
 }
 
-export function AnnotationOverlay({ point, bounds, label, compact = false, children }) {
+export function AnnotationOverlay({ point, bounds, label, header, children }) {
   const surface = useRef(null);
   const padding = 8, gap = 18;
   const width = Math.max(0, Math.min(320, innerWidth - padding * 2, bounds.right - bounds.left - padding * 2));
@@ -225,6 +226,6 @@ export function AnnotationOverlay({ point, bounds, label, compact = false, child
   }, []);
   return <section ref={surface} className="canvas-annotation-overlay" data-canvas-controls="" aria-label={label}
     style={{ width, maxHeight, left: clamp(left, bounds.left + padding, bounds.right - width - padding) }}>
-    <Card padding={compact ? 1 : 3} elevation={compact ? 'high' : 'med'} className="canvas-annotation-card">{children}</Card>
+    <PanelShell className="canvas-annotation-card" header={header}>{children}</PanelShell>
   </section>;
 }

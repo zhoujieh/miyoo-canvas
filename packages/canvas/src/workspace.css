@@ -39,11 +39,9 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .workspace-core[data-right-dock] { --workspace-dock-width: min(260px, 22vw); }
 .workspace [hidden] { display: none; }
 .workspace-pill, .workspace .workspace-pill {
-  border: 1px solid var(--glass-outer);
   border-radius: var(--radius-full);
 }
 .workspace-glass {
-  border: var(--divider-height) solid var(--glass-outer);
   border-radius: var(--rounded-lg);
 }
 .workspace-glass.workspace-drawer {
@@ -383,7 +381,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   overflow: visible;
   background: transparent;
 }
-.workspace-scene-surface, .workspace-scene-drawer-content { inline-size: 100%; padding: var(--spacing-lg); }
+.workspace-scene-surface, .workspace-scene-drawer-content { inline-size: 100%; }
 /* 滚动区向两侧扩展，留出行底色和焦点轮廓的空间。 */
 .workspace-scene-directory { margin-inline: calc(-1 * var(--spacing-sm)); padding-inline: var(--spacing-sm); }
 .workspace-scene-surface .scene-nav-item,
@@ -397,7 +395,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .scene-nav-group-heading:hover { background-color: var(--colors-surface-hover); }
 .workspace-drawer:not(.workspace-review-drawer) { block-size: fit-content; max-block-size: calc(100dvh - 2 * var(--workspace-gutter)); }
 .workspace-scene-heading { flex: none; }
-.workspace-scene-directory { flex: 0 1 auto; min-block-size: 0; overflow: auto; overscroll-behavior: contain; margin-block-start: var(--spacing-lg); }
+.workspace-scene-directory { margin-block-start: var(--spacing-lg); }
 .workspace-scene-directory:not(:has(.scene-nav-group)) { display: none; }
 [data-slot="left-entry"] .ui-list-row:not(.scene-nav-overview-item) { font: var(--typography-body); }
 [data-slot="left-footer"] { flex: none; padding-block: var(--spacing-sm); }
@@ -421,32 +419,14 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   --inspector-press: 1px;
   --inspector-rule: color-mix(in srgb, var(--color-border) 68%, transparent);
 }
-.workspace-inspector { display: flex; flex-direction: column; overflow: hidden; max-block-size: 100%; }
-.workspace-inspector .workspace-inspector-close {
-  position: absolute;
-  inset: var(--spacing-1) var(--spacing-1) auto auto;
-}
+.workspace-inspector { display: flex; flex-direction: column; overflow: visible; max-block-size: 100%; }
 [data-design-empty-inspector].desktop-panel {
   inset-block: var(--workspace-panel-start) auto;
   max-block-size: calc(100% - var(--workspace-panel-start) - var(--workspace-gutter));
 }
-[data-design-empty-inspector] > .workspace-inspector, .workspace-review-drawer:has(.ui-inspector-empty) {
-  background: transparent;
-  border: 0;
-  border-radius: var(--rounded-lg);
-  box-shadow: none;
-  block-size: fit-content;
-}
-[data-design-empty-inspector] > .workspace-inspector { overflow: visible; }
-.ui-inspector.ui-panel, .ui-inspector-empty.ui-panel { padding: var(--spacing-lg); }
-.ui-inspector-empty.ui-panel { inline-size: 100%; padding-block: var(--spacing-md); }
-:is(.workspace-inspector, .workspace-review-drawer) .ui-inspector-empty .inspector-title {
-  min-block-size: var(--panel-header-height);
-  border: 0;
-  padding: 0;
-}
-.workspace-inspector .ui-inspector-empty .inspector-title { padding-inline-end: var(--spacing-xxl); }
-[data-design-empty-inspector] .workspace-inspector-close { inset: var(--spacing-sm) var(--spacing-sm) auto auto; }
+.workspace-review-drawer:has(.ui-inspector-empty) { block-size: fit-content; }
+.ui-inspector-empty.ui-panel { inline-size: 100%; }
+.ui-inspector-empty .ui-empty-state { padding-block: 0; }
 .ui-empty-notice { margin: 0; color: var(--colors-text-secondary); font: var(--typography-body-sm); }
 .ui-inspector-empty .ui-empty-footer { display: flex; gap: var(--spacing-xs); border: 0; }
 .ui-empty-footer-action {
@@ -459,17 +439,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   cursor: pointer;
 }
 .ui-empty-footer-action:hover:not(:disabled) { background: var(--colors-surface-hover); color: var(--colors-text); }
-:is(.workspace-inspector, .workspace-review-drawer) .inspector-title {
-  flex-shrink: 0;
-  box-sizing: border-box;
-  min-block-size: calc(var(--size-element-md) + var(--spacing-3));
-  padding: var(--spacing-1) var(--spacing-3);
-  border-bottom: 1px solid var(--inspector-rule);
-}
-.workspace-inspector .inspector-title { padding-inline-end: calc(var(--size-element-sm) + var(--spacing-3)); }
-.inspector-title .panel-title { min-inline-size: 0; }
-.inspector-header-actions { flex: 0 0 auto; min-inline-size: 0; max-inline-size: 62%; }
-.inspector-title .astryx-selector { min-inline-size: 0; background-color: transparent; }
 .inspector-footer { border-top: 1px solid var(--inspector-rule); }
 .inspector-feedback {
   animation: inspector-reveal var(--inspector-enter) var(--ease-entrance) both;
@@ -503,7 +472,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   .inspector-feedback { animation: none; }
 }
 .inspector-fields { padding: 0; }
-.ui-inspector .inspector-content { padding-block-start: var(--spacing-sm); }
 .canvas-inspector-section-title:has(> .canvas-token-section-trigger) > button.ui-section-header > svg {
   margin-inline-start: var(--spacing-xl);
 }
@@ -563,11 +531,13 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-annotation-overlay {
   position: fixed; z-index: 1000; inline-size: min(20rem, calc(100vw - 16px));
   max-block-size: calc(100dvh - 16px); overflow: visible;
+}
+.canvas-annotation-card {
+  max-block-size: inherit;
   animation: canvas-annotation-enter var(--motion-base-duration) var(--motion-base-timing-function) both;
 }
-.canvas-annotation-card { max-block-size: inherit; overflow-y: auto; overscroll-behavior: contain; }
 @keyframes canvas-annotation-enter { from { opacity: 0; scale: .97; } to { opacity: 1; scale: 1; } }
-@media (prefers-reduced-motion: reduce) { .canvas-annotation-overlay { animation-duration: 1ms; } }
+@media (prefers-reduced-motion: reduce) { .canvas-annotation-card { animation-duration: 1ms; } }
 .canvas-comment-composer { position: relative; border-radius: var(--radius-element); }
 .canvas-comment-control { position:relative; }
 html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { outline: 2px solid var(--canvas-highlight); outline-offset: 2px; }
@@ -580,9 +550,10 @@ html[data-input-modality="keyboard"] .canvas-comment-composer:focus-within { out
 .canvas-comment-input .astryx-text-area:focus-within {
   border: 0; box-shadow: none; outline: none; background: transparent;
 }
-.canvas-comment-input textarea { box-sizing:border-box; resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); line-height:1.5; }
+.canvas-comment-input textarea { box-sizing:border-box; font:var(--typography-body); resize:none; outline:none; box-shadow:none; padding-block:var(--spacing-2); padding-inline-end:var(--spacing-10); }
 .canvas-comment-input .astryx-text-area-counter { display: none; }
 .canvas-comment-composer .canvas-comment-actions { position:absolute; inset:auto var(--spacing-1) var(--spacing-1) auto; }
+.canvas-comment-actions .ui-icon-button[data-variant="secondary"] { background: var(--colors-surface); }
 .canvas-reply-composer { border: 1px solid var(--color-border); background: var(--color-background-muted); }
 .canvas-reply-composer:not(.annotation-edit-form) .canvas-comment-input textarea { padding-inline-end:72px; }
 .canvas-reply-composer:focus-within { border-color: var(--canvas-highlight); }
@@ -781,37 +752,30 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 /* 画板 iframe 使用自身颜色，不继承工作台的颜色方案。 */
 .board-surface { color-scheme: light dark; }
 
+/* Astryx 的定位壳可能包含独立浮层面，材质只画在实际的面上。 */
+.ui-glass,
 .workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule, [data-agent-status-pill]),
-.ui-panel,
-.workspace-glass {
-  background-color: var(--glass-surface);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  box-shadow: var(--glass-elevation-floating);
-}
-
-.workspace-glass.workspace-inspector:has(> .ui-inspector),
-[data-design-empty-inspector] > .workspace-inspector,
-.workspace-glass.workspace-drawer > .ui-panel {
-  background: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: none;
-}
-
-/* Astryx 将浮层定位壳与面分开，模糊只加在实际的面上。 */
-:is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"], .canvas-annotation-card):not([hidden]),
+.ui-panel:not(dialog .ui-panel),
+:is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
 [popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu))) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  box-shadow: var(--glass-elevation-popup);
+  border: var(--divider-height) solid var(--glass-boundary);
+  box-shadow: var(--glass-shadow);
 }
-dialog.workspace-drawer:has(.ui-inspector-empty) { background-color: var(--glass-surface); box-shadow: var(--glass-elevation-popup); }
-[role="tooltip"] > .canvas-shortcut-tip { background: transparent; color: inherit; }
 .canvas-annotation-overlay :is(.astryx-text-area, textarea, input) {
   background-color: var(--colors-surface-sunken);
   color: var(--colors-text);
 }
 .canvas-annotation-overlay :is(textarea, input)::placeholder { color: var(--colors-text-tertiary); }
+
+/* 让修改单操作保持可达，列表仍由 PanelBody 滚动。 */
+.ui-panel-body > .style-handoff-footer {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-filter);
+}

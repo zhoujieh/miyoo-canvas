@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
 import { createPortal } from 'react-dom';
 import { DropdownMenu, HStack, IconButton, Popover, Text, TextInput, Theme, VStack, neutralTheme } from './ui/controls';
-import { EmptyState, ListRow, PanelAlertDialog, Segmented } from './ui';
+import { EmptyState, ListRow, PanelAlertDialog, PanelHeader, Segmented } from './ui';
 import { AnnotationInput } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { writeMessage } from './canvas-data';
@@ -405,14 +405,6 @@ function AnnotationDetail({ review, board, state }) {
   const menu = reply => draft?.type === 'edit' && draft.replyId === reply?.id ? null : <AnnotationMoreMenu label={reply ? '回复操作' : '标注操作'}
     onEdit={() => review.edit(note, reply)} onDelete={() => review.requestDelete(note, reply)} disabled={review.pending} />;
   return <VStack gap={2}>
-    <HStack align="center" justify="between" gap={2}>
-      <Text type="supporting" color="secondary" className="canvas-annotation-message">{metadata(note, review.items.indexOf(note) + 1)}</Text>
-      <HStack align="center" gap={0.5}>
-        <StatusAction item={note} review={review} />
-        <ShortcutTooltip label="关闭标注" shortcut="Esc"><IconButton size="sm" variant="ghost" label="关闭标注"
-          icon={<Glyph name="X" />} onClick={review.dismissExpanded} /></ShortcutTooltip>
-      </HStack>
-    </HStack>
     <HStack align="start" justify="between" gap={1}>
       <div className="annotation-content">
         {draft?.type === 'edit' && !draft.replyId ? <Composer review={review} />
@@ -450,7 +442,15 @@ export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoo
     {visible && projection && <>
       <CanvasPins projection={projection} review={review} onZoomCluster={onZoomCluster} />
       {board && projection.anchor && <AnnotationOverlay point={projection.anchor} bounds={projection.bounds}
-        compact={review.draft?.type === 'add'} label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}>
+        label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}
+        header={<PanelHeader title={review.draft?.type === 'add' ? '新建标注' : '标注详情'} onClose={null}
+          subtitle={review.draft?.type === 'add' ? undefined : metadata(review.note, review.items.indexOf(review.note) + 1)}
+          actions={<>
+            {review.note && review.draft?.type !== 'add' && <StatusAction item={review.note} review={review} />}
+            <ShortcutTooltip label="关闭标注" shortcut="Esc">
+              <IconButton size="sm" variant="ghost" label="关闭标注" icon={<Glyph name="X" />} onClick={review.dismissExpanded} />
+            </ShortcutTooltip>
+          </>} />}>
         {review.draft?.type === 'add' ? <Composer key={review.draft.id} review={review} />
           : <AnnotationDetail key={review.note.id} review={review} board={board} state={bridges.get(board.id)?.state} />}
         {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}

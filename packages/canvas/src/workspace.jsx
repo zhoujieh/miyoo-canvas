@@ -22,7 +22,7 @@ import { canvasTabId } from './workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './style-inspector';
 import { ChangeSheetDialog, ChangeSheetPanel } from './style-change-sheet';
 import { useStyleDrafts } from './style-drafts';
-import { Panel, PanelClose, ToolButton } from './ui';
+import { PanelShell, PanelClose, ToolButton } from './ui';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace-visibility.mjs';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
@@ -62,7 +62,7 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
   </button>;
 }
 
-function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, children }) {
+function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header, empty, children }) {
   const trigger = useRef(null);
   const region = useRef(null);
   useEffect(() => {
@@ -86,7 +86,9 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, childre
     <div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left" inert={!open}
       data-compact-scene-panel="">
       <LayoutPanel padding={0} resizable={resizable} className="desktop-panel-scene-resizable">
-        <Panel className="workspace-scene-surface">{children}</Panel>
+        <PanelShell className="workspace-scene-surface" header={header} data-design-empty-state={empty || undefined}>
+          {children}
+        </PanelShell>
       </LayoutPanel>
       <ResizeHandle resizable={resizable} label="调整场景栏宽度"><></></ResizeHandle>
     </div>
@@ -268,9 +270,9 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
   const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} total={entries.length - 1} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
   const compactInspector = mode === 'preview' && styles.handoff.summary.elements === 0;
-  const inspectorClose = <ToolButton label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
+  const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
-    {mode === 'edit' && <ToolButton label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
+    {mode === 'edit' && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
       selected={inspectorPinned} onClick={toggleInspectorPin} />}
     {inspectorClose}
   </>;
@@ -290,15 +292,17 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       : styles.element
         ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
           styles={styles} notice={fileError || styles.notice} />
-        : board && <InspectorPanel title={board.title} actions={<BoardHistoryMenu history={history} />} notice={fileError || styles.notice || history.notice}>
+        : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
+          <BoardHistoryMenu history={history} />
           <DraftRefresh styles={styles} />
           <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />
         </InspectorPanel>;
+  const scenePanelHeader = <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
+    setTemporaryScenes(false);
+    dispatchVisibility('pin-navigation');
+  }} narrow={drawerLayout} />;
   const scenePanelContent = <>
-    <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
-      setTemporaryScenes(false);
-      dispatchVisibility('pin-navigation');
-    }} registry={slots} narrow={drawerLayout}>{overview}</ScenePanelHeader>
+    <WorkspaceSlot name="left-entry" registry={slots}>{overview}</WorkspaceSlot>
     <div className="workspace-scene-directory">{scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
@@ -327,7 +331,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
           data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen}>
           {!floating && <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>}
           <LayoutPanel padding={0} isScrollable={false} resizable={floating ? undefined : editorPanel} role="complementary" label="检查器"
-            className="workspace-glass desktop-panel-surface workspace-inspector">
+            className="desktop-panel-surface workspace-inspector">
             <PanelClose.Provider value={inspectorActions}>{inspector}</PanelClose.Provider>
           </LayoutPanel>
         </div>}
@@ -335,10 +339,12 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={rightDockOpen} registry={slots} />
       {!drawerLayout && <DesktopScenePanel pinned={pinnedScenes} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
-        resizable={scenePanel}>{scenePanelContent}</DesktopScenePanel>}
+        resizable={scenePanel} header={scenePanelHeader} empty={entries.length <= 1}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}
         className="workspace-glass workspace-drawer">
-        <Panel className="workspace-scene-drawer-content">{scenePanelContent}</Panel>
+        <PanelShell className="workspace-scene-drawer-content" header={scenePanelHeader} data-design-empty-state={entries.length <= 1 || undefined}>
+          {scenePanelContent}
+        </PanelShell>
       </Drawer>}
       {drawerLayout && hasInspector && <Drawer isOpen={canvasActive && inspectorOpen} onOpenChange={setInspectorOpen} side="end" label="检查器" padding={0}
         className="workspace-glass workspace-drawer workspace-review-drawer">

@@ -19,7 +19,7 @@ export function StatusBar({ connected, registry, controlsRef, agents, message })
         <ConnectionStatus connected={connected} />
         <ThemeToggle />
       </HStack>
-      <span role="status">{message && <Pill>{message}</Pill>}</span>
+      <span role="status">{message && <Pill className="workspace-pill">{message}</Pill>}</span>
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
     <WorkspaceSlot name="status-right" registry={registry}>

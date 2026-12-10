@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Glyph } from './ui/icons';
-import { PanelHeader } from './ui';
+import { PanelHeader, PanelShell } from './ui';
 import { Dialog, IconButton } from './ui/controls';
 
 const MiB = 1024 ** 2;
@@ -147,9 +147,10 @@ export function AttachmentDialog({ attachment, onClose }) {
     : video ? mediaURL(attachment.id) : attachment?.dataUrl;
   const change = open => { if (!open) onClose(); };
   const title = attachment?.name || '查看附件';
-  return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} aria-label={title} width="min(45rem, 90vw)">
-    <PanelHeader title={title} onClose={onClose} />
-    {url && (video ? <video className="annotation-attachment-preview" src={url} controls preload="metadata" />
-      : <img className="annotation-attachment-preview" src={url} alt={attachment.name} />)}
+  return <Dialog isOpen={Boolean(attachment)} onOpenChange={change} aria-label={title} width="min(45rem, 90vw)" padding={0}>
+    <PanelShell header={<PanelHeader title={title} onClose={onClose} />}>
+      {url && (video ? <video className="annotation-attachment-preview" src={url} controls preload="metadata" />
+        : <img className="annotation-attachment-preview" src={url} alt={attachment.name} />)}
+    </PanelShell>
   </Dialog>;
 }

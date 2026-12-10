@@ -8,7 +8,7 @@ import { createCanvasTools } from '../../mcp/server.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14'];
 const dimensions = [[1440, 900], [1024, 720]];
 export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7'];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
@@ -364,13 +364,85 @@ function cameraFor(state, width, scale) {
     S6: [290, 80, 0.8, 'flow-1'], S6b: [290, 80, 0.8, 'flow-1'], S7: [0, 0, 0.8, ':overview'],
     S8: [300, 100, 0.8, 'flow-1'], S9: [290, 80, 0.8, 'flow-1'],
     S10: [295, 85, 0.8, 'flow-1'], S11: [295, 32, 0.8, 'flow-1'],
+    S13: [285, 97, 0.8, ':overview'], S14: [290, 80, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom: scale ?? zoom } } };
 }
 
+// 将实际计算样式投到三种均匀背板上，采样 Chromium 渲染的边缘像素。
+export async function sampleGlassEdges(browser, selectors) {
+  const samples = await browser.evaluate(selectors => {
+    const surfaces = [...document.querySelectorAll(selectors)].filter(node => {
+      const dialog = [...document.querySelectorAll('dialog:modal')].at(-1);
+      const rect = node.getBoundingClientRect();
+      return (!dialog || dialog.contains(node)) && !node.closest('[inert], iframe, [data-board-surface]') &&
+        rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight &&
+        node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    });
+    const paints = ['--colors-canvas', 'white', 'black'].map(color => color.startsWith('--')
+      ? getComputedStyle(document.documentElement).getPropertyValue(color) : color);
+    const names = surfaces.map(node => node.classList[0] || node.localName);
+    const probe = document.createElement('div');
+    probe.id = 'design-glass-pixel-probe';
+    Object.assign(probe.style, { position: 'fixed', top: '0', left: '0', zIndex: '2147483647',
+      display: 'grid', gridTemplateColumns: 'repeat(3, 144px)', width: '432px' });
+    const modal = [...document.querySelectorAll('dialog:modal')].at(-1);
+    (modal ?? document.body).append(probe);
+    probe.popover = 'manual';
+    probe.style.margin = '0';
+    probe.style.padding = '0';
+    probe.style.border = '0';
+    probe.style.inset = '0 auto auto 0';
+    for (const node of surfaces) {
+      const css = getComputedStyle(node);
+      for (const background of paints) {
+        const cell = document.createElement('div');
+        Object.assign(cell.style, { position: 'relative', height: '32px', background });
+        const surface = document.createElement('div');
+        Object.assign(surface.style, {
+          position: 'absolute', inset: '4px 24px', backgroundColor: css.backgroundColor,
+          backdropFilter: css.backdropFilter, boxShadow: css.boxShadow, border: css.borderLeft,
+        });
+        cell.append(surface);
+        probe.append(cell);
+      }
+    }
+    probe.showPopover();
+    return names;
+  }, selectors);
+  try {
+    if (!samples.length) return [];
+    const { data } = await browser.call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false,
+      clip: { x: 0, y: 0, width: 432, height: samples.length * 32, scale: 1 } });
+    return await browser.evaluate(async (data, names) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + data;
+      await image.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const linear = value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      const luminance = (x, y) => [...context.getImageData(x, y, 1, 1).data].slice(0, 3)
+        .reduce((sum, channel, index) => sum + linear(channel / 255) * [0.2126, 0.7152, 0.0722][index], 0);
+      return names.map((surface, row) => ({ surface, samples: Object.fromEntries(['canvas', 'white', 'black'].map((name, column) => {
+        const x = column * 144, y = row * 32 + 16;
+        const base = luminance(x + 4, y);
+        // x=24 是边框像素，另外两点是最靠近的外描边及等距阴影。
+        const ratios = [22, 23, 24].map(offset => {
+          const edge = luminance(x + offset, y);
+          return (Math.max(base, edge) + 0.05) / (Math.min(base, edge) + 0.05);
+        });
+        return [name, Math.max(...ratios)];
+      })) }));
+    }, data, samples);
+  } finally {
+    await browser.evaluate(() => document.getElementById('design-glass-pixel-probe').remove());
+  }
+}
+
 export async function runDesignStates(output, inspect, selected = states, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, panelVariants = false,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -417,11 +489,14 @@ export async function runDesignStates(output, inspect, selected = states, {
         });
       }.toString() + ')();' });
       const layouts = sizes.map(([width, height]) => ({ width, height, drawer: false }));
+      if (selected.includes('S13') && !sizes.some(([width]) => width === 560)) layouts.push({ width: 560, height: 720, drawer: false });
       if (drawers) layouts.push({ width: 1024, height: 720, drawer: true });
       for (const { width, height, drawer } of layouts) {
         await b.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         for (const state of selected) {
-          if (state === 'S11' && width !== 1440) continue;
+          if (width === 560 && state !== 'S13') continue;
+          if (['S11', 'S14'].includes(state) && width !== 1440) continue;
+          if (state === 'S13' && ![1440, 560].includes(width)) continue;
           if (drawer && !['S2', 'S4c', 'S5a', 'S6'].includes(state)) continue;
           try {
             await b.call('Emulation.setEmulatedMedia', { features: [
@@ -478,6 +553,15 @@ export async function runDesignStates(output, inspect, selected = states, {
               await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
               await b.clickAt(...point);
               assert.equal(await b.query('#canvas-inspector'), false, '固定模式无选中时卸载面板');
+            } else if (state === 'S13') {
+              await b.click(action('打开快捷键一览'));
+              await b.wait('dialog[open].ui-shortcut-guide');
+            } else if (state === 'S14') {
+              await b.focus(plane);
+              await b.key('c');
+              await b.wait('.review-inspector');
+              await b.click('.review-sidebar-list [data-annotation-id] button');
+              await b.wait('.canvas-annotation-card textarea');
             } else if (state === 'S11') {
               await verifyFollow(b, origin, inspect, { state, width, height, output, drawer, theme }, evidence);
               continue;
@@ -632,6 +716,50 @@ export async function runDesignStates(output, inspect, selected = states, {
                 .some(node => node.checkVisibility() && /添加标注.*C/.test(node.textContent))), '工具提示与评审行操作同时可见');
             }
             await inspect(b, { state, width, height, output, drawer, theme });
+            if (panelVariants && width === 1440 && !drawer) {
+              const inspectVariant = async variant => {
+                await waitFor(() => b.evaluate(() => {
+                  const dialog = [...document.querySelectorAll('dialog:modal')].at(-1);
+                  if (!dialog) return true;
+                  const header = dialog.querySelector('[data-design-panel-header]');
+                  return header?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+                    dialog.getAnimations().every(animation => animation.playState !== 'running');
+                }), variant + ' 完成入场');
+                await inspect(b, { state, width, height, output, drawer, theme, variant });
+              };
+              if (state === 'S4c') {
+                await b.click('.ui-board-properties [aria-label="设备"] button[role="combobox"]');
+                await b.wait('[role="option"]');
+                const point = await b.evaluate(() => {
+                  const option = [...document.querySelectorAll('[role="option"]')]
+                    .find(node => node.textContent.trim() === '自定义尺寸…');
+                  option.scrollIntoView({ block: 'nearest' });
+                  const { x, y, width, height } = option.getBoundingClientRect();
+                  return [x + width / 2, y + height / 2];
+                });
+                await b.clickAt(...point);
+                await b.wait('dialog[open][aria-label="自定义画板尺寸"]');
+                await inspectVariant('custom-size');
+              } else if (state === 'S5a') {
+                await b.click('.style-handoff-actions > button:last-child');
+                await b.wait('dialog[open][role="alertdialog"]');
+                await inspectVariant('clear-confirm');
+              } else if (state === 'S14') {
+                await b.click('.canvas-annotation-card .annotation-attachment');
+                await b.wait('dialog[open].ui-dialog');
+                await inspectVariant('attachment');
+                await b.key('Escape');
+                await b.wait('.canvas-annotation-card ' + action('关闭标注'));
+                await b.click('.canvas-annotation-card ' + action('关闭标注'));
+                const point = await b.evaluate(selector => {
+                  const { x, y } = document.querySelector(selector).getBoundingClientRect();
+                  return [x + 60, y + 96];
+                }, frame);
+                await b.clickAt(...point);
+                await b.wait('[aria-label="新建标注"] textarea');
+                await inspectVariant('new-annotation');
+              }
+            }
             if (verifyLinks && !drawer && ['S1', 'S2'].includes(state)) {
               await verifyFollowLink(b, state);
             }
