@@ -5,7 +5,6 @@ import { useBridgeDocument } from './board-bridge';
 import { DeviceFrame } from './device-frame';
 import { boardStatusLabels } from './board-status.mjs';
 import { FlowLink } from './flow-links';
-import { distributeLabels, roundedEdgePath, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from './agent-presence';
 
 export const minimumZoom = 0.09;
@@ -121,27 +120,14 @@ function graphOf(scene, onFollow) {
     port('out', 'source', Position.Right, board.w, board.h / 2),
   ]]));
   const byId = new Map(scene.boards.map(board => [board.id, board]));
-  const routes = [];
-  for (const edge of scene.edges) {
-    const route = routeEdge(byId.get(edge.from), byId.get(edge.to), scene.boards, edge.anchor?.point, routes.map(item => item.route));
-    routes.push({ ...edge, route });
-  }
-  let lastZoom, lastLabels;
-  const labels = zoom => {
-    if (zoom !== lastZoom) {
-      lastZoom = zoom;
-      lastLabels = distributeLabels(routes, scene.boards, zoom);
-    }
-    return lastLabels;
-  };
-  const edges = routes.map(edge => {
+  const edges = scene.edges.map(edge => {
     const point = edge.anchor?.point;
     const source = byId.get(edge.from);
     const sourceHandle = point ? edge.id : 'out';
     if (point) ports.get(source.id).push(port(sourceHandle, 'source', Position.Right, source.w, point.y * source.h));
     return { id: edge.id, source: edge.from, target: edge.to, type: 'link', sourceHandle, targetHandle: 'in',
       zIndex: 2, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, path: roundedEdgePath(edge.route.points), targetTitle: byId.get(edge.to).title, labels, onFollow } };
+      data: { ...edge, targetTitle: byId.get(edge.to).title, onFollow } };
   });
   const nodes = [
     ...scene.boards.map(board => ({

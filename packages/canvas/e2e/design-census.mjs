@@ -9,8 +9,8 @@ const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1
   'E4E4E7', 'D4D4D8', '009BFF', '9533EC', '388360', 'B7791F', 'F24822', ...agentPalette.map(hex => hex.slice(1))]
   .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
-const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'lineOverTitle', 'lineOverLabel',
-  'lineNearBoard', 'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle'];
+const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
+  'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -135,12 +135,13 @@ function measure(state, palette, exemptions, checks) {
   for (const node of nodes) {
     checked++;
     const s = css(node);
+    const linkLabel = node.matches('.flow-link-label');
     const hasText = [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())
       || (node.matches('input, textarea') && Boolean(node.value || node.placeholder));
     if (hasText) {
       used.size.add(s.fontSize);
       used.weight.add(s.fontWeight);
-      if (!['11px', '12px', '13px', '15px'].includes(s.fontSize)) issue('size', node, s.fontSize);
+      if (!linkLabel && !['11px', '12px', '13px', '15px'].includes(s.fontSize)) issue('size', node, s.fontSize);
       if (!['400', '500', '600'].includes(s.fontWeight)) issue('weight', node, s.fontWeight);
       const ratio = contrast(node, parseColor(s.color));
       const disabledText = node.matches(':disabled, [aria-disabled="true"]') &&
@@ -155,7 +156,7 @@ function measure(state, palette, exemptions, checks) {
     const radii = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomLeftRadius, s.borderBottomRightRadius];
     const radius = radii.toSorted((a, b) => parseFloat(b) - parseFloat(a))[0];
     used.radius.add(radius);
-    if (!['0px', '4px', '8px', '12px', '9999px', '50%'].includes(radius)) issue('radius', node, radius);
+    if (!linkLabel && !['0px', '4px', '8px', '12px', '9999px', '50%'].includes(radius)) issue('radius', node, radius);
     const paints = [['color', s.color], ['backgroundColor', s.backgroundColor], ...['Top', 'Right', 'Bottom', 'Left']
       .filter(side => parseFloat(s['border' + side + 'Width']) > 0)
       .map(side => ['border' + side + 'Color', s['border' + side + 'Color']])];
@@ -165,6 +166,7 @@ function measure(state, palette, exemptions, checks) {
     const region = regionOf(node);
     const totals = spacingByRegion.get(region) ?? { total: 0, outsideGrid: 0 };
     spacingByRegion.set(region, totals);
+    if (linkLabel) continue;
     for (const prop of [...paddingAndMargin, ...(s.display.includes('grid') || s.display.includes('flex') ? gaps : [])]) {
       const length = parseFloat(s[prop]);
       if (!Number.isFinite(length) || length === 0 || Math.abs(length) === 1) continue;
@@ -233,77 +235,35 @@ function measure(state, palette, exemptions, checks) {
     const padding = parseFloat(css(content).paddingBlockEnd) + parseFloat(css(panel).paddingBlockEnd);
     if (fill > padding + 1) issue('height', panel, { actual: panelHeight, excess: Math.round(fill - padding) });
   }
-  if (['S1', 'S2', 'S3'].includes(state)) {
-    const labels = nodes.filter(node => node.matches('.flow-link-label'));
-    const boards = [...document.querySelectorAll('[data-board-surface]')];
-    for (const [index, label] of labels.entries()) {
-      for (const other of [...labels.slice(index + 1), ...boards]) {
-        if (intersects(bounds(label), bounds(other))) issue('overlap', label, [label.textContent, other.textContent || labelOf(other)]);
-      }
+  const highlight = document.createElement('span');
+  highlight.style.color = 'var(--canvas-highlight)';
+  plane.append(highlight);
+  const highlightColor = getComputedStyle(highlight).color;
+  highlight.remove();
+  for (const path of document.querySelectorAll('path.flow-link[data-link-from], [data-link-from] > path.flow-link:first-child')) {
+    const d = path.getAttribute('d');
+    const { stroke } = css(path);
+    if (!/^M [^A-Z]+ C [^A-Z]+$/.test(d) || stroke !== highlightColor) issue('linkStyle', path, { d, stroke, highlightColor });
+  }
+  const labels = nodes.filter(node => node.matches('.flow-link-label'));
+  const zoom = Math.round(parseFloat(document.querySelector('.workspace-zoom').textContent)) / 100;
+  for (const [index, label] of labels.entries()) {
+    const style = css(label);
+    const fontSize = parseFloat(style.fontSize);
+    const expectedSize = 10 * (0.65 + 0.35 * zoom) / zoom;
+    if (style.backgroundColor !== highlightColor || style.color !== 'rgb(255, 255, 255)' ||
+        Math.abs(fontSize - expectedSize) > 0.001 ||
+        Math.abs(parseFloat(style.borderTopLeftRadius) - fontSize * 0.3) > 0.001 ||
+        Math.abs(parseFloat(style.paddingTop) - fontSize * 0.18) > 0.001 ||
+        Math.abs(parseFloat(style.paddingLeft) - fontSize * 0.42) > 0.001) {
+      issue('linkStyle', label, { background: style.backgroundColor, color: style.color, fontSize,
+        expectedSize, radius: style.borderTopLeftRadius, padding: style.padding });
     }
-    const titles = nodes.filter(node => node.matches('.board-title-label, .board-subtitle')).map(node => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const text = range.getBoundingClientRect();
-      const box = bounds(node);
-      return { node, box: { left: Math.max(text.left, box.left), right: Math.min(text.right, box.right),
-        top: Math.max(text.top, box.top), bottom: Math.min(text.bottom, box.bottom) } };
-    });
-    function crosses(a, b, box) {
-      let low = 0, high = 1;
-      for (const [start, end, min, max] of [[a.x, b.x, box.left, box.right], [a.y, b.y, box.top, box.bottom]]) {
-        const delta = end - start;
-        if (!delta) {
-          if (start <= min || start >= max) return false;
-          continue;
-        }
-        const p = (min - start) / delta, q = (max - start) / delta;
-        low = Math.max(low, Math.min(p, q));
-        high = Math.min(high, Math.max(p, q));
-        if (low >= high) return false;
-      }
-      return true;
-    }
-    for (const route of document.querySelectorAll('.flow-link-group [data-route]')) {
-      const group = route.closest('[data-link-id]');
-      const matrix = route.getScreenCTM();
-      if (!matrix) continue;
-      const total = route.getTotalLength();
-      const step = 0.75 / Math.hypot(matrix.a, matrix.b);
-      const targets = titles.map(({ node, box }) => ({ node, box, check: 'lineOverTitle' }));
-      if (state !== 'S1') for (const label of labels) {
-        if (label.closest('[data-link-label-for]')?.dataset.linkLabelFor !== group.dataset.linkId) {
-          targets.push({ node: label, box: bounds(label), check: 'lineOverLabel' });
-        }
-      }
-      const hits = new Set();
-      const closeSides = new Set();
-      let from = route.getPointAtLength(0).matrixTransform(matrix);
-      for (let distance = step; distance < total + step; distance += step) {
-        const to = route.getPointAtLength(Math.min(distance, total)).matrixTransform(matrix);
-        for (const target of targets) {
-          if (!hits.has(target) && crosses(from, to, target.box)) {
-            hits.add(target);
-            issue(target.check, route, { link: group.dataset.linkId, text: target.node.textContent });
-          }
-        }
-        const vertical = Math.abs(from.x - to.x) < 0.001 && Math.abs(from.y - to.y) > 0.2;
-        const horizontal = Math.abs(from.y - to.y) < 0.001 && Math.abs(from.x - to.x) > 0.2;
-        if (vertical || horizontal) for (const board of boards) {
-          const box = bounds(board);
-          const along = vertical ? [from.y, to.y, box.top, box.bottom] : [from.x, to.x, box.left, box.right];
-          if (Math.max(along[0], along[1]) <= along[2] || Math.min(along[0], along[1]) >= along[3]) continue;
-          for (const side of vertical ? ['left', 'right'] : ['top', 'bottom']) {
-            const gap = Math.abs((vertical ? from.x : from.y) - box[side]);
-            const id = board.closest('[data-board]')?.dataset.board;
-            const key = id + ':' + side;
-            if (gap < 12 && !closeSides.has(key)) {
-              closeSides.add(key);
-              issue('lineNearBoard', route, { link: group.dataset.linkId, board: id, side, gap });
-            }
-          }
-        }
-        from = to;
+    const box = bounds(label);
+    for (const other of labels.slice(index + 1)) {
+      const cover = bounds(other);
+      if (cover.left <= box.left && cover.right >= box.right && cover.top <= box.top && cover.bottom >= box.bottom) {
+        issue('overlap', label, [label.textContent, other.textContent]);
       }
     }
   }

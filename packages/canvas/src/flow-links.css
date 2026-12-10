@@ -1,53 +1,38 @@
 .flow-link {
   fill: none;
-  stroke: var(--colors-text-disabled);
-  stroke-width: var(--divider-height);
+  stroke: var(--canvas-highlight);
+  stroke-width: var(--canvas-highlight-width);
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
-.flow-link-dot { fill: var(--colors-surface); }
-.flow-link-group:is(:hover, :focus-within) .flow-link { stroke: var(--colors-primary); }
+.flow-link-dot { fill: white; }
 .flow-link-hit {
   fill: none;
   stroke: transparent;
-  stroke-width: var(--spacing-md);
+  stroke-width: 12px;
   vector-effect: non-scaling-stroke;
   pointer-events: stroke;
   cursor: pointer;
 }
+.flow-link-label-frame { overflow: visible; }
+.flow-link-label-box { display: grid; place-items: center; width: 100%; height: 100%; }
+.flow-link-label {
+  justify-self: center; width: fit-content; max-width: 100%; overflow-wrap: anywhere;
+  padding: .18em .42em; border: 0; border-radius: .3em; cursor: pointer; pointer-events: auto;
+  background: var(--canvas-highlight); color: white; font-family: inherit; line-height: 1.2;
+  text-align: center; white-space: normal;
+}
+.flow-link-label:focus-visible {
+  outline: var(--flow-link-focus) solid var(--canvas-highlight); outline-offset: var(--flow-link-focus);
+}
+[data-compact-link]:not(:hover):not(:focus-within) .flow-link-label-frame { opacity: 0; pointer-events: none; }
+[data-compact-link]:not(:hover):not(:focus-within) .flow-link-label { pointer-events: none; }
 .flow-link-hover-track {
   fill: none;
-  stroke: transparent;
-  stroke-width: var(--spacing-sm);
+  stroke: none;
+  stroke-width: 12px;
   vector-effect: non-scaling-stroke;
   pointer-events: stroke;
 }
-.flow-viewport .react-flow__edgelabel-renderer { z-index: 3; }
-.flow-link-label-frame { position: absolute; translate: -50% -50%; pointer-events: none; }
-.flow-link-label { zoom: calc(1 / var(--miyoo-camera-zoom)); pointer-events: auto; }
-
-/*! @xyflow/react
-MIT License
-
-Copyright (c) 2019-2025 webkid GmbH
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-*/
