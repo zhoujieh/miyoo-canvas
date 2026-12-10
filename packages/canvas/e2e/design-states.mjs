@@ -34,6 +34,27 @@ async function openInspector(b) {
   await b.wait(inspector);
 }
 
+async function waitReviewPanelReady(b, { drawer = false, expectedRows } = {}) {
+  await waitFor(() => b.evaluate(({ drawer, expectedRows }) => {
+    const container = document.querySelector(drawer
+      ? 'dialog.workspace-review-drawer[open]'
+      : '#canvas-inspector:not([inert])');
+    if (!container) return false;
+    const panel = container.querySelector('.ui-inspector');
+    const title = panel?.querySelector('.ui-panel-title');
+    if (!title || !title.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
+    const rows = [...container.querySelectorAll('.review-inspector [data-annotation-id]')];
+    if (expectedRows !== undefined && rows.length !== expectedRows) return false;
+    const list = container.querySelector('.review-sidebar-list');
+    if (!list) return false;
+    const avatars = [...list.querySelectorAll('.review-avatar')];
+    if (!avatars.some(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true }))) return false;
+    if (getComputedStyle(container).opacity !== '1' || getComputedStyle(list).opacity !== '1') return false;
+    return container.getAnimations().every(animation => animation.playState !== 'running') &&
+      list.getAnimations().every(animation => animation.playState !== 'running');
+  }, { drawer, expectedRows }), '评审面板与列表已稳定');
+}
+
 async function chooseElement(b, number, { hover = true } = {}) {
   const selector = '#detail-' + number;
   await b.wait(frame + '[data-interactive="true"]');
@@ -849,8 +870,9 @@ async function runDesignSession(output, inspect, selected, {
               await b.focus(plane);
               await b.key('c');
               await b.click(action('查看评审'));
-              await b.wait('.review-scroll');
+              await waitReviewPanelReady(b, { drawer });
               await b.click('.review-inspector button[data-value="all"]');
+              await waitReviewPanelReady(b, { drawer });
               await b.mouse('mouseMoved', width / 2, height - 70, 'none');
               await b.focus(plane);
               const context = { state, width, height, output, drawer, theme };
@@ -891,6 +913,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.point(resolvedRow);
               await sample('resolved', resolvedRow);
               await b.click(filter + ' button[data-value="resolved"]');
+              await waitReviewPanelReady(b, { drawer });
               assert.equal(await b.query('.review-avatar-status'), false, '已处理筛选不重复显示角标');
               continue;
             } else if (state === 'S17') {
@@ -926,7 +949,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.focus(plane);
               await b.key('c');
               await b.click(action('查看评审'));
-              await b.wait('.review-inspector');
+              await waitReviewPanelReady(b, { drawer });
               const row = '.review-sidebar-list [data-annotation-id="note-1"] .review-row-main';
               await b.wait(frame + '[data-miyoo-bridge="ready"]');
               await waitFor(() => b.evaluate(selector => {
@@ -1003,7 +1026,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.key('c');
               if (drawer) await openInspector(b);
               else await b.click(action('查看评审'));
-              await b.wait('.review-inspector');
+              await waitReviewPanelReady(b, { drawer, expectedRows: 30 });
               const count = () => b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length);
               assert.equal(await count(), 30);
               if (drawer) await waitFor(() => b.evaluate(() => {
@@ -1041,6 +1064,7 @@ async function runDesignSession(output, inspect, selected, {
                 }), ['未处理', '已处理'], '同屏显示两种评审状态和筛选');
               }
               assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector .review-avatar-status').length), state === 'S6b' ? 6 : 0);
+              await waitReviewPanelReady(b, { drawer, expectedRows: state === 'S6b' ? 36 : 30 });
             } else if (state === 'S7') await openInspector(b);
             else if (state === 'S8') {
               for (const [index, name] of ['设计', '开发', '评审'].entries()) await tools('canvas_set_presence', {
