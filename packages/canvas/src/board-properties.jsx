@@ -200,7 +200,7 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
   }}>
     <VStack gap={1}>
       {children({ field, device })}
-      {(errors.form || changedOutside) && <Text role="status" type="caption">{errors.form || '文件已变化，草稿已保留。取消后可按最新内容重新编辑。'}</Text>}
+      {(errors.form || changedOutside) && <Text role="status" type="caption">{errors.form || '文件已变化，草稿已保留。'}</Text>}
       {(dirty || history.pending) && <HStack gap={1}>
         <ShortcutTooltip label="保存" shortcut="Enter">
           <Button size="sm" type="submit" variant="primary" isDisabled={history.pending || changedOutside}>保存</Button>

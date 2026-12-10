@@ -30,7 +30,7 @@ function DraftCard({ page, target, styles, onEdit }) {
       <HStack gap={1} align="center">
         <StackItem size="fill">
           <TextInput label="修改意图" isLabelHidden size="sm" value={target.note} width="100%" title={target.note || '补充修改意图，将写入修改单'}
-            placeholder="补充修改意图，将写入修改单…" onChange={value => styles.note(page, target, value)} />
+            placeholder="修改意图" onChange={value => styles.note(page, target, value)} />
         </StackItem>
         <HStack gap={0} align="center" className="ui-draft-actions">
           <DraftAction label="定位元素" glyph={Crosshair} action={() => styles.locate(page, target)} />
@@ -52,7 +52,7 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
     <PanelHeader title="修改单" className="inspector-title" titleClassName="inspector-title-label" />
     {notice && <p className="ui-empty-notice" role="status">{notice}</p>}
     <div data-testid="change-sheet-sidebar">
-      <EmptyState title="暂无样式修改" hint={canPick ? '去选择元素并调整样式' : '项目暂无可修改的元素'}
+      <EmptyState title="暂无样式修改" hint={canPick ? '去选择元素' : undefined}
         action={canPick ? '去选择元素' : undefined} onAction={onPick} />
     </div>
     <footer className="inspector-footer ui-empty-footer">
@@ -72,7 +72,7 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
         </div>
       </VStack>
     </LayoutFooter>}>
-    <VStack padding={3} gap={3} data-testid="change-sheet-sidebar">
+    <VStack gap={3} data-testid="change-sheet-sidebar">
       <HStack gap={0.5} wrap="wrap">
         <Badge label={summary.pages + " 页面"} />
         <Badge label={summary.elements + " 元素"} />
@@ -205,7 +205,7 @@ export function ChangeSheetDialog({ handoff, open, setOpen }) {
       </LayoutContent>}
       footer={<LayoutFooter padding={3} hasDivider>
         <HStack gap={1} wrap="wrap" justify="between" align="center">
-          <Text size="sm" color="secondary" role="status" data-testid="handoff-copy-status">{message || (view === 'structured' ? '清单以 Markdown 复制或下载' : '')}</Text>
+          <Text size="sm" color="secondary" role="status" data-testid="handoff-copy-status">{message}</Text>
           <HStack gap={1} wrap="wrap">
             <Button size="sm" variant="secondary" label="下载文件" onClick={() => download(text, json ? 'json' : 'md')} />
             <Button size="sm" variant="primary" label="复制当前格式"

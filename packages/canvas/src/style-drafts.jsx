@@ -30,6 +30,14 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   const frame = bridges.get(boardId);
   const key = frame?.documentKey;
   const element = key && selection?.key === key ? selection.element : null;
+  const anchor = mode === 'edit' && (element || !key && selection?.boardId === boardId) ? selection : null;
+  const scrollX = frame?.state?.scrollX ?? anchor?.scrollX;
+  const scrollY = frame?.state?.scrollY ?? anchor?.scrollY;
+  const anchorRect = useMemo(() => {
+    const rect = anchor?.element?.rect;
+    if (!rect || ![rect.x, rect.y, rect.w, rect.h].every(Number.isFinite)) return null;
+    return { ...rect, x: rect.x + anchor.scrollX - scrollX, y: rect.y + anchor.scrollY - scrollY };
+  }, [anchor, scrollX, scrollY]);
   const wantsInspect = active && mode === 'edit' && Boolean(key);
   const inspecting = wantsInspect;
   const refreshed = Boolean(key && drafts.has(boardId) && applied.current.get(boardId) !== key);
@@ -66,11 +74,12 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   function clearSelection() {
     setSelection(null);
     setLocation(null);
+    if (resume.current) resume.current.selector = undefined;
     if (!location && frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
   }
 
   function dismissSelection() {
-    if (!element && !location) return false;
+    if (!anchor?.element && !element && !location) return false;
     clearSelection();
     return true;
   }
@@ -82,11 +91,14 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
 
   const shortcuts = useRef(null);
   shortcuts.current = { onPick };
+  function selectionAt(frame, key, element) {
+    return { boardId, key, element, route: frame.state?.route, scrollX: frame.state?.scrollX ?? 0, scrollY: frame.state?.scrollY ?? 0 };
+  }
   useEffect(() => {
     if (!key) return;
     return frame.subscribeInspection(message => {
       if (message.type === 'inspect-select' && wantsInspect) {
-        setSelection({ key, element: message.element });
+        setSelection(selectionAt(frame, key, message.element));
         if (message.element) shortcuts.current.onPick();
       }
     });
@@ -107,7 +119,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     let active = true;
     void frame.request('selectElement', { selector: location.selector }).then(found => {
       if (!active) return;
-      setSelection(found ? { key, element: found } : null);
+      setSelection(found ? selectionAt(frame, key, found) : null);
       if (found && wantsInspect) shortcuts.current.onPick();
       if (!found) setNotice('当前页面找不到该元素');
     }).catch(error => { if (active) setNotice(error.message); });
@@ -117,9 +129,9 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     };
   }, [location, boardId, frame, key, wantsInspect]);
 
-  function updateSelection(documentKey, target) {
+  function updateSelection(documentKey, target, targetFrame) {
     setSelection(previous => previous?.key === documentKey && previous.element?.selector === target.selector
-      ? { key: documentKey, element: target } : previous);
+      ? selectionAt(targetFrame, documentKey, target) : previous);
   }
 
   async function replay(sceneId, targetFrame) {
@@ -128,7 +140,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     for (const target of page?.elements ?? []) {
       const result = await targetFrame.request('applyStyles', { selector: target.selector, patch: draftPatch(target) });
       if (!result) throw new Error('当前页面找不到元素：' + target.selector);
-      updateSelection(documentKey, result.element);
+      updateSelection(documentKey, result.element, targetFrame);
     }
     applied.current.set(sceneId, documentKey);
   }
@@ -143,7 +155,11 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     if (!active && key && !resume.current) {
       resume.current = { boardId, key, route: frame.state.route, selector: element?.selector };
     }
-  }, [active, boardId, key, frame, element]);
+    // The flow viewport can unmount a board while it is off screen.
+    if (active && !frame && selection?.element && selection.boardId === boardId && !resume.current) {
+      resume.current = { boardId, key: selection.key, route: selection.route, selector: selection.element.selector };
+    }
+  }, [active, boardId, key, frame, element, selection]);
 
   useEffect(() => {
     const previous = resume.current;
@@ -162,7 +178,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       if (!wantsInspect || !previous.selector || location) return;
       const found = await frame.request('selectElement', { selector: previous.selector });
       if (found && frame.documentKey === key) setSelection(current =>
-        current && current.key !== previous.key ? current : { key, element: found });
+        current && current.key !== previous.key ? current : selectionAt(frame, key, found));
     });
   }, [active, boardId, key, frame, location, wantsInspect]);
 
@@ -180,7 +196,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
         save(replaceDraft(saved.current, page, result.element, result.changes));
         applied.current.set(sceneId, documentKey);
-        updateSelection(documentKey, result.element);
+        updateSelection(documentKey, result.element, targetFrame);
       } else if (before && (reset || Object.values(patch).every(value => value === null))) {
         const changes = reset ? [] : before.changes.filter(change => !Object.hasOwn(patch, change.prop));
         save(replaceDraft(saved.current, page, target, changes));
@@ -213,7 +229,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
         changes = result.changes;
         applied.current.set(page.sceneId, documentKey);
-        updateSelection(documentKey, result.element);
+        updateSelection(documentKey, result.element, targetFrame);
       }
       save(replaceDraft(saved.current, page, target, changes, current?.note ?? value?.note));
       saveHistory(next.history);
@@ -248,7 +264,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   }
 
   return {
-    dismissSelection, inspecting, frame, element, refreshed, reapply,
+    dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply,
     selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
     handoff, drafts, locate, edit, note, clear, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,

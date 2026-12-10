@@ -10,7 +10,7 @@ const palette = ['F6F6F7', 'FFFFFF', 'F4F4F5', '18181B', '52525B', '6B6B74', 'A1
   .map(hex => hex.match(/../g).map(channel => parseInt(channel, 16) / 255));
 const exemptions = JSON.parse(await readFile(new URL('../design-exemptions.json', import.meta.url), 'utf8'));
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'lineOverTitle', 'lineOverLabel',
-  'lineNearBoard', 'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle'];
+  'lineNearBoard', 'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -179,6 +179,43 @@ function measure(state, palette, exemptions, checks) {
     }
   }
   const plane = document.querySelector('.canvas-plane');
+  if (state === 'S10' && (plane.dataset.mode !== 'edit' || document.querySelector('[data-board-surface][data-selected="true"]') ||
+    document.querySelector('#canvas-inspector, .workspace-review-drawer[open]'))) {
+    issue('noSelectionPanel', plane, '编辑模式无选中时出现面板，或夹具并非无选中状态');
+  }
+  const panelRows = {
+    S4a: '.ui-section-title, .canvas-inspector-columns, .ui-inspector-fields > .canvas-inspector-field',
+    S4c: '.ui-section-title, .ui-field:first-child:not(.ui-board-dimensions > :not(:first-child) .ui-field)',
+    S5a: '.handoff-page-title .ui-text, .ui-draft-heading, .ui-diff-row',
+    S6: '.review-sidebar-list .ui-list-row',
+  };
+  if (panelRows[state]) {
+    const panel = document.querySelector('#canvas-inspector .ui-inspector');
+    const title = panel?.querySelector('.ui-panel-title');
+    const aligned = panel ? [...panel.querySelectorAll(panelRows[state])].filter(visible) : [];
+    if (!title || !aligned.length) issue('panelPadding', panel ?? plane, '缺少面板标题或内容');
+    else {
+      for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+        if (Math.abs(parseFloat(css(panel)['padding' + side]) - 16) > 1) {
+          issue('panelPadding', panel, { side, padding: css(panel)['padding' + side] });
+        }
+      }
+      const edge = bounds(panel).left + 16;
+      for (const node of [title, ...aligned]) {
+        if (Math.abs(bounds(node).left - edge) > 1) issue('panelPadding', node, { left: bounds(node).left, expected: edge });
+      }
+    }
+  }
+  const instructions = ['点击页面内元素编辑样式', '选择画板以查看信息', '关闭仅看已改动，可查看全部属性。',
+    '清单以 Markdown 复制或下载', '切换筛选查看其他标注。', '补充修改意图，将写入修改单…'];
+  for (const panel of document.querySelectorAll('.ui-inspector, .ui-inspector-empty, .workspace-scene-surface, .workspace-drawer')) {
+    if (!visible(panel)) continue;
+    for (const text of instructions) {
+      if (panel.innerText.includes(text) || [...panel.querySelectorAll('[placeholder]')].some(node => visible(node) && node.placeholder.includes(text))) {
+        issue('panelInstructions', panel, text);
+      }
+    }
+  }
   if (Math.abs(bounds(plane).bottom - innerHeight) > 0.5) issue('canvasBottom', plane, bounds(plane).bottom);
   for (const node of [...document.querySelectorAll('.workspace, .workspace *')].filter(visible)) {
     const box = bounds(node);
@@ -322,10 +359,10 @@ assert.ok(args.every(arg => arg === '--strict' || states.includes(arg)), '参数
 assert.ok(!strict || subset.length === 0, '严格模式须运行所有状态');
 const directory = await mkdtemp(path.join(tmpdir(), 'miyoo-design-census-'));
 const report = [];
-await runDesignStates(directory, async (browser, { state, width, height }) => {
+await runDesignStates(directory, async (browser, { state, width, height, variant }) => {
   const result = await browser.evaluate(measure, state, palette, exemptions, checks);
-  report.push({ state, width, height, ...result });
-  console.log(`${state} ${width}×${height} ${result.checked} 个元素`, JSON.stringify(result.violations));
+  report.push({ state, width, height, variant, ...result });
+  console.log(`${state}${variant ? ' ' + variant : ''} ${width}×${height} ${result.checked} 个元素`, JSON.stringify(result.violations));
 }, subset.length ? subset : states);
 const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
