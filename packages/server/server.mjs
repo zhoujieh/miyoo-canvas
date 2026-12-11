@@ -47,7 +47,11 @@ const types = {
 };
 
 const send = (response, status, body, headers = {}) => {
-  response.writeHead(status, headers);
+  const hasContentType = Object.keys(headers).some(key => key.toLowerCase() === 'content-type');
+  const nextHeaders = typeof body === 'string' && !hasContentType
+    ? { 'Content-Type': 'text/plain; charset=utf-8', ...headers }
+    : headers;
+  response.writeHead(status, nextHeaders);
   response.end(body);
 };
 const json = (response, status, body, headers) => send(response, status, JSON.stringify(body),
@@ -262,7 +266,7 @@ export async function start({
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'no-store');
     if (!host || (request.headers.host !== host && !proxyHost.test(request.headers.host ?? ''))) {
-      return send(response, 421, 'Host 不匹配');
+      return send(response, 421, host ? `Host 不匹配，请使用 http://${host}` : 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
     let pathname;
@@ -276,7 +280,7 @@ export async function start({
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
           pathname === '/api/status' || pathname === '/api/shutdown' ||
           pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
-        return send(response, 421, 'Host 不匹配');
+        return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));

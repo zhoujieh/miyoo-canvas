@@ -3,13 +3,15 @@ import test from 'node:test';
 import {
   categoryForDevice,
   contrastTone,
+  defaultDeviceForCategory,
   deviceCategoryLabels,
   deviceGeometry,
   devicePresets,
+  listedPresetsForCategory,
   parseStatusBarColor,
 } from '../src/board/devices.mjs';
 
-test('既有 5 个预设尺寸保持不变且所有 17 个预设均包含分类与安全区元数据', () => {
+test('既有 5 个预设尺寸保持不变且所有 20 个预设均包含分类与安全区元数据', () => {
   assert.deepEqual([devicePresets.phone.w, devicePresets.phone.h], [390, 844]);
   assert.deepEqual([devicePresets['phone-small'].w, devicePresets['phone-small'].h], [360, 640]);
   assert.deepEqual([devicePresets.tablet.w, devicePresets.tablet.h], [768, 1024]);
@@ -24,8 +26,34 @@ test('既有 5 个预设尺寸保持不变且所有 17 个预设均包含分类�
     assert.equal(preset.insetsLandscape.length, 4, id);
   }
   assert.equal(devicePresets['iphone-16-pro'].insetsPortrait[0], 62);
+  assert.equal(devicePresets['iphone-air'].estimated, true);
+  assert.equal(devicePresets['iphone-duo-outer'].estimated, true);
+  assert.equal(devicePresets['iphone-duo-unfolded'].estimated, true);
+  assert.deepEqual(devicePresets['iphone-duo-outer'].insetsPortrait, [24, 0, 0, 0]);
+  assert.deepEqual(devicePresets['iphone-duo-unfolded'].insetsPortrait, [24, 0, 0, 0]);
+  assert.equal(deviceGeometry({ device: 'iphone-duo-outer' }).island, false);
+  assert.equal(deviceGeometry({ device: 'iphone-duo-unfolded' }).island, false);
   assert.equal(devicePresets['pixel-8'].estimated, true);
   assert.equal(devicePresets['galaxy-s24'].estimated, true);
+
+  assert.equal(defaultDeviceForCategory('mobile'), 'iphone-14');
+  assert.equal(defaultDeviceForCategory('tablet'), 'ipad-air-11');
+  assert.equal(defaultDeviceForCategory('pc'), 'desktop');
+
+  assert.deepEqual(listedPresetsForCategory('mobile').map(([id]) => id), [
+    'iphone-se', 'iphone-14', 'iphone-16-pro', 'iphone-16-pro-max',
+    'iphone-air', 'iphone-duo-outer', 'iphone-duo-unfolded', 'pixel-8', 'galaxy-s24',
+  ]);
+  assert.deepEqual(listedPresetsForCategory('tablet').map(([id]) => id), [
+    'ipad-mini', 'ipad-air-11', 'ipad-pro-13',
+  ]);
+  assert.deepEqual(listedPresetsForCategory('pc').map(([id]) => id), [
+    'desktop', 'desktop-wide',
+  ]);
+  for (const legacyId of ['phone', 'phone-small', 'tablet', 'iphone-13-mini', 'iphone-15-pro', 'iphone-15-pro-max']) {
+    assert.equal(devicePresets[legacyId].listed, false, legacyId);
+    assert.equal(categoryForDevice(legacyId) !== null, true, legacyId);
+  }
 });
 
 test('categoryForDevice 与 deviceGeometry 正确处理横竖屏、安全区、自定义覆写与 PC 不旋转', () => {

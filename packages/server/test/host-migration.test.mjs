@@ -217,8 +217,16 @@ test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪
       });
       assert.equal(res.status, 421, `期望 ${method} ${pathname} Host=${badHost} 返回 421，实际为 ${res.status}`);
       assert.equal(res.headers.location, undefined, `禁止对伪造/旧 Host(${badHost}) 做重定向`);
+      assert.match(res.headers['content-type'] ?? '', /text\/plain.*charset=utf-8/i, `421 响应必须带 UTF-8 纯文本头 (${badHost})`);
+      assert.equal(res.headers['x-content-type-options'], 'nosniff');
+      assert.ok(res.body.includes(`http://${validHost}`), `421 正文必须提示新地址 http://${validHost}`);
     }
   }
+
+  const notFoundRes = await rawRequest(port, '/non-existent-plain-text', { headers: { Host: validHost } });
+  assert.equal(notFoundRes.status, 404);
+  assert.match(notFoundRes.headers['content-type'] ?? '', /text\/plain.*charset=utf-8/i, '纯文本错误响应必须带 UTF-8 头');
+  assert.equal(notFoundRes.headers['x-content-type-options'], 'nosniff');
 
   // WebSocket 升级在旧代理主机名下必须直接断开。
   await new Promise((resolve, reject) => {
