@@ -1,7 +1,7 @@
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
-import { ensureProjectServer } from '../server/control.mjs';
+import { canvasOriginFor, ensureProjectServer } from '../server/control.mjs';
 import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
@@ -225,7 +225,7 @@ export async function initProject({
 
   return {
     ok: true,
-    url: `http://canvas.localhost:${port}/`,
+    url: `${canvasOriginFor(port)}/`,
     projectId,
     projectDir: mainRoot,
     resolvedFrom: location.inputDir,

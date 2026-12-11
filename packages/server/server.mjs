@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
-import { verifyLockHolder } from './control.mjs';
+import { CANVAS_HOSTNAME, verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
 import { lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
@@ -20,6 +20,7 @@ import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = 47631;
+const escapedCanvasHostname = CANVAS_HOSTNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const defaultProject = fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url));
 function resolveCanvasDist() {
   const candidates = [
@@ -421,8 +422,11 @@ export async function start({
       server.listen(port, '127.0.0.1', resolve);
     });
     const boundPort = server.address().port;
-    host = 'canvas.localhost:' + boundPort;
-    proxyHost = new RegExp('^(?:(?=[a-z0-9-]{2,30}\\.)(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*\\.)?[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.canvas\\.localhost:' + boundPort + '$');
+    host = CANVAS_HOSTNAME + ':' + boundPort;
+    proxyHost = new RegExp(
+      '^(?:(?=[a-z0-9-]{2,30}\\.)(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*\\.)?[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.' +
+      escapedCanvasHostname + ':' + boundPort + '$',
+    );
     release = lock
       ? await acquireLock(boundPort, {
           version: RUNTIME_VERSION,

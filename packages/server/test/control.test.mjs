@@ -78,7 +78,7 @@ test('GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口�
   assert.equal((await fetch(app.origin + '/api/status', { headers: { 'Sec-Fetch-Site': 'same-site' } })).status, 403);
 
   assert.equal((await fetch(app.origin + '/api/status', { method: 'POST' })).status, 405);
-  assert.equal((await fetch(app.origin.replace('canvas.localhost', 'site--test.canvas.localhost') + '/api/status')).status, 421);
+  assert.equal((await fetch(app.origin.replace('miyoo.localhost', 'site--test.miyoo.localhost') + '/api/status')).status, 421);
 
   // /api/shutdown 安全护栏：拒绝 GET、错 token、带 Origin、以及任何带 Sec-Fetch-Site 的请求。
   assert.equal((await fetch(app.origin + '/api/shutdown')).status, 405);
@@ -115,7 +115,7 @@ test('ensureProjectServer 启停、同项目复用、跨项目安全切换及 PI
   await cp(fixture, projA, { recursive: true });
   await cp(fixture, projB, { recursive: true });
   const port = await getFreePort();
-  const origin = `http://canvas.localhost:${port}`;
+  const origin = `http://miyoo.localhost:${port}`;
   const prevHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = miyooHome;
 
@@ -195,7 +195,7 @@ test('进程身份判定精确校验可执行文件与脚本参数位置，且�
 
   t.after(async () => {
     if (port !== null) {
-      await stopRunningServer({ origin: `http://canvas.localhost:${port}`, port }).catch(() => {});
+      await stopRunningServer({ origin: `http://miyoo.localhost:${port}`, port }).catch(() => {});
     }
     for (const child of children) {
       try { child.kill('SIGKILL'); } catch {}
@@ -226,7 +226,7 @@ test('进程身份判定精确校验可执行文件与脚本参数位置，且�
   children.push(electronRealServer);
 
   port = await getFreePort();
-  const origin = `http://canvas.localhost:${port}`;
+  const origin = `http://miyoo.localhost:${port}`;
 
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await isCanvasServerPid(fakeArgsProc.pid), false);
@@ -271,8 +271,8 @@ test('实例锁防死锁、损坏锁恢复、旧锁兼容及同 MIYOO_HOME 多�
 
   const portA = await getFreePort();
   const portB = await getFreePort();
-  const originA = `http://canvas.localhost:${portA}`;
-  const originB = `http://canvas.localhost:${portB}`;
+  const originA = `http://miyoo.localhost:${portA}`;
+  const originB = `http://miyoo.localhost:${portB}`;
   let unrelated = null;
 
   t.after(async () => {
@@ -408,7 +408,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
 
   // 1) stopRunningServer：命令行带 packages/server/server.mjs 的假进程监听端口并响应 /api/status，不得被 kill 且返回 false。
   const port1 = await getFreePort();
-  const origin1 = `http://canvas.localhost:${port1}`;
+  const origin1 = `http://miyoo.localhost:${port1}`;
   const fakeSrv = await spawnStubStatusServer(
     process.execPath,
     ['--input-type=module', '-e', makeStubServerSource(port1, `, port: ${port1}`), 'packages/server/server.mjs'],
@@ -421,7 +421,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
   // 2) stopRunningServer：真实脚本路径但 status.port 与目标端口不一致，或非 47631 端口缺少 port 字段，均不得 kill。
   const port2 = await getFreePort();
   const wrongPort = port2 + 1;
-  const origin2 = `http://canvas.localhost:${port2}`;
+  const origin2 = `http://miyoo.localhost:${port2}`;
   const fakeEntryServerDir = path.join(tmp, 'packages/server');
   await mkdir(fakeEntryServerDir, { recursive: true });
   const fakeEntryServer = path.join(fakeEntryServerDir, 'server.mjs');
@@ -433,7 +433,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
   wrongPortSrv.kill('SIGKILL');
 
   const port2b = await getFreePort();
-  const origin2b = `http://canvas.localhost:${port2b}`;
+  const origin2b = `http://miyoo.localhost:${port2b}`;
   const missingPortServer = path.join(fakeEntryServerDir, 'missing-port/packages/server/server.mjs');
   await mkdir(path.dirname(missingPortServer), { recursive: true });
   await writeFile(missingPortServer, makeStubServerSource(port2b, ''), 'utf8');
@@ -444,7 +444,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
 
   // 3) stopLegacyProbeIfPresent：假进程监听 /status 并写在 detached.lock 里，不得被 kill 且返回 false。
   const port3 = await getFreePort();
-  const origin3 = `http://canvas.localhost:${port3}`;
+  const origin3 = `http://miyoo.localhost:${port3}`;
   const fakeProbe = await spawnStubStatusServer(
     process.execPath,
     ['--input-type=module', '-e', makeStubServerSource(port3, `, port: ${port3}`), 'server/probe-server.mjs'],
@@ -457,7 +457,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
 
   // 4) stopLegacyProbeIfPresent：真实 server/probe-server.mjs 路径，校验 status.port 与 detached.lock PID 一致性。
   const port4 = await getFreePort();
-  const origin4 = `http://canvas.localhost:${port4}`;
+  const origin4 = `http://miyoo.localhost:${port4}`;
   const probeDir = path.join(tmp, 'server');
   await mkdir(probeDir, { recursive: true });
   const realProbeScript = path.join(probeDir, 'probe-server.mjs');
@@ -472,7 +472,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
 
   // 4b) status.port 匹配，但 detached.lock PID 不匹配或缺失 -> 不 kill。
   const port4b = await getFreePort();
-  const origin4b = `http://canvas.localhost:${port4b}`;
+  const origin4b = `http://miyoo.localhost:${port4b}`;
   await writeFile(realProbeScript, makeStubServerSource(port4b, `, port: ${port4b}`), 'utf8');
   const validProbe = await spawnStubStatusServer(process.execPath, [realProbeScript], children);
   await writeFile(legacyProbeLockFilePath(), JSON.stringify({ pid: 999999, port: port4b }), { mode: 0o600 });

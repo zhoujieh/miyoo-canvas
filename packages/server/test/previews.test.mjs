@@ -82,8 +82,8 @@ test('createPreviewHub 校验、自动生成 ID、续期、TTL 过期与注销',
       { id: 'shop-web', origin: 'http://127.0.0.1:5173' },
       { id: 'direct', proxy: false, origin: 'http://127.0.0.1:4321' },
     ],
-  }, 'canvas.localhost:47631');
-  const context = { host: 'canvas.localhost:47631', routing };
+  }, 'miyoo.localhost:47631');
+  const context = { host: 'miyoo.localhost:47631', routing };
 
   assert.equal(validPreviewId('p23b'), true);
   assert.equal(validPreviewId('a1-b2'), true);
@@ -99,7 +99,7 @@ test('createPreviewHub 校验、自动生成 ID、续期、TTL 过期与注销',
     label: 'feat-a',
   }, context);
   assert.equal(validPreviewId(auto.previewId), true);
-  assert.equal(auto.proxyOrigin, `http://${auto.previewId}.shop-web--demo.canvas.localhost:47631`);
+  assert.equal(auto.proxyOrigin, `http://${auto.previewId}.shop-web--demo.miyoo.localhost:47631`);
   assert.equal(auto.expiresAt, 60_000);
 
   // 非法字段、非回环、未知/直连服务、超范围 TTL 均返回 400。
@@ -129,7 +129,7 @@ test('createPreviewHub 校验、自动生成 ID、续期、TTL 过期与注销',
     label: 'wt-b',
     ttlMs: 5000,
   }, context);
-  assert.equal(p2.proxyOrigin, 'http://wt-b.shop-web--demo.canvas.localhost:47631');
+  assert.equal(p2.proxyOrigin, 'http://wt-b.shop-web--demo.miyoo.localhost:47631');
   mock.timers.tick(3000);
   hub.upsert({
     previewId: 'wt-b',
@@ -287,7 +287,7 @@ test('预览 HTTP/SSE、二级子域反代与写策略继承、拒绝回退主�
 
   const htmlRes = await reqJson(app, '/');
   assert.equal(htmlRes.status, 200);
-  assert.match(htmlRes.headers['content-security-policy'], new RegExp('wt-a\\.shop-web--demo\\.canvas\\.localhost:' + port));
+  assert.match(htmlRes.headers['content-security-policy'], new RegExp('wt-a\\.shop-web--demo\\.miyoo\\.localhost:' + port));
 
   // 二级子域转发至预览上游，主预览仍转发至主上游；Location 与 Origin-Agent-Cluster 继承。
   const previewProxyHost = 'wt-a.' + mainProxyHost;

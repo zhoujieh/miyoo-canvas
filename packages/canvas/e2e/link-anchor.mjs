@@ -556,7 +556,7 @@ try {
   const projectMcp = path.join(temp, 'project-mcp');
   await mkdir(projectMcp, { recursive: true });
   const mcpBin = fileURLToPath(new URL('../../mcp/server.mjs', import.meta.url));
-  const mcpChild = spawn(process.execPath, [mcpBin, '--project', projectMcp, '--server', 'http://canvas.localhost:49993'], {
+  const mcpChild = spawn(process.execPath, [mcpBin, '--project', projectMcp, '--server', 'http://miyoo.localhost:49993'], {
     env: process.env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });

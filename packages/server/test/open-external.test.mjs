@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 import { handleOpenExternal } from '../open-external.mjs';
 
-const origin = 'http://canvas.localhost:43123';
+const origin = 'http://miyoo.localhost:43123';
 
 function request(body, headers = {}, method = 'POST') {
   return Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
@@ -46,7 +46,7 @@ test('拒绝跨源、缺少 Origin、错误 Host、非 POST 和任意 URL', asyn
   for (const [input, status] of [
     [request({}, { origin: 'http://elsewhere.localhost' }), 403],
     [request({}, { origin: undefined }), 403],
-    [request({}, { host: 'proxy.canvas.localhost:43123' }), 421],
+    [request({}, { host: 'proxy.miyoo.localhost:43123' }), 421],
     [request({}, {}, 'GET'), 405],
     [request({ url: 'http://elsewhere.localhost' }), 400],
   ]) {
