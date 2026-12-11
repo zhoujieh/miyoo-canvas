@@ -1,8 +1,8 @@
 // 安全区场景矩阵的静态页面：纯 HTML，无依赖，不含任何真实业务。
 const meta = (cover = true) => `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1${cover ? ', viewport-fit=cover' : ''}">`;
 const base = '*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:#fff;color:#222}.tall{height:2200px;background:linear-gradient(#fff,#d9e6ff)}.nav-label{font-weight:600}';
-const doc = ({ cover = true, style = '', body = '', script = '', head = '' }) =>
-  `<!doctype html><html lang="zh-CN"><head>${meta(cover)}<title>matrix</title><style>${base}${style}</style>${head}</head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
+const doc = ({ cover = true, style = '', body = '', script = '', head = '', title = 'matrix' }) =>
+  `<!doctype html><html lang="zh-CN"><head>${meta(cover)}<title>${title}</title><style>${base}${style}</style>${head}</head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 
 export const cdnCssPath = '/safe.css';
 export const cdnCss = '.nav{padding-top:env(safe-area-inset-top,0px);background:#ededed;height:calc(44px + env(safe-area-inset-top,0px))}.bar{position:fixed;left:0;right:0;bottom:0;padding-bottom:env(safe-area-inset-bottom,0px);background:#f2f2f2}';
@@ -64,6 +64,64 @@ export function createPages({ cdnOrigin = '' } = {}) {
     '/e-mpa-2': doc({
       style: '.nav{padding-top:env(safe-area-inset-top,0px);height:calc(44px + env(safe-area-inset-top,0px));background:#ededed;padding-left:16px}',
       body: '<div class="nav nav-label" id="nav">E2 · 二级（cover + env）</div><button id="back" onclick="history.back()">返回</button><div class="tall"></div>',
+    }),
+    // G. 老页面（App 里最常见的一类）：完全没适配安全区、没有 viewport-fit，靠 App 的原生标题栏撑起顶部。
+    '/g-titlebar': doc({
+      cover: false, title: '老页面标题',
+      style: '.page{padding:16px}button{display:block;margin:8px 0;padding:8px 12px}',
+      body: `<div class="page"><div class="nav-label" id="nav">G · 老页面（不适配安全区）</div>
+        <button id="to-full" onclick="location.href='/g-fullscreen?navigatorType=2'">跳到全屏页</button>
+        <button id="to-title" onclick="location.href='/g-titlebar-2'">跳到另一个标题栏页</button>
+        <button id="open-present" onclick="location.href='/g-titlebar-2?present=1'">弹出页（从底部移入）</button>
+        <button id="native-unknown" onclick="window.WebViewJavascriptBridge.callHandler('callFromTDWeb',{param:{id:'get_device_id',content:''}},function(){})">调用未模拟的原生方法</button>
+        <button id="back29" onclick="window.webkit.messageHandlers.webViewApp.postMessage({type:29,shareData:''})">原生返回（appShare 29）</button></div><div class="tall"></div>`,
+    }),
+    '/g-titlebar-2': doc({
+      cover: false, title: '第二个标题栏页',
+      style: '.page{padding:16px}button{display:block;margin:8px 0;padding:8px 12px}',
+      body: `<div class="page"><div class="nav-label" id="nav">G2 · 另一个老页面</div>
+        <button id="back29" onclick="window.webkit.messageHandlers.webViewApp.postMessage({type:29,shareData:''})">原生返回（appShare 29）</button>
+        <button id="close67" onclick="window.webkit.messageHandlers.webViewApp.postMessage({type:67,shareData:''})">关闭 WebView（67）</button></div><div class="tall"></div>`,
+    }),
+    // 适配了安全区、但 URL 没有全屏参数的页面：画布要靠证据判断（用 env() / 通过桥取状态栏高度 / 主动声明），而不是只看参数。
+    '/g-env-app': doc({
+      title: '用了 env 的页面',
+      style: '.nav{padding-top:env(safe-area-inset-top,0px);height:calc(44px + env(safe-area-inset-top,0px));background:#ededed;padding-left:16px}',
+      body: '<div class="nav nav-label" id="nav">G · 用了 env()</div><div class="tall"></div>',
+    }),
+    '/g-bridge-app': doc({
+      title: '用桥取状态栏的页面',
+      style: '.nav{background:#ededed;padding:0 16px}',
+      body: '<div class="nav nav-label" id="nav" data-sbh="">G · 通过桥取状态栏高度</div><div class="tall"></div>',
+      script: `(function(){
+        var nav = document.getElementById('nav');
+        function render(sbh){ nav.dataset.sbh = String(sbh); nav.style.paddingTop = sbh + 'px'; nav.style.height = (sbh + 44) + 'px'; }
+        function ask(){ window.WebViewJavascriptBridge.callHandler('callFromTDWeb', { param: { id: 'get_status_bar_height', content: '' } }, function(res){ if (typeof res === 'string') res = JSON.parse(res); render(res.statusBarHeight); }); }
+        if (window.WebViewJavascriptBridge) ask(); else document.addEventListener('WebViewJavascriptBridgeReady', ask);
+      })();`,
+    }),
+    '/g-ack-app': doc({
+      title: '主动声明适配的页面',
+      style: '.nav{height:91px;padding-top:47px;background:#ededed}',
+      body: '<div class="nav nav-label" id="nav">G · 写死高度 + 主动声明</div><div class="tall"></div>',
+      script: 'window.__miyooSafeAreaAck && window.__miyooSafeAreaAck({ top: true, bottom: true });',
+    }),
+    // 全屏 WebView（URL 带 navigatorType=2）：页面自己画导航栏，状态栏高度从桥里取；返回 / 关闭走原生。
+    '/g-fullscreen': doc({
+      title: '全屏页',
+      style: '.nav{background:#ededed;padding:0 16px;display:flex;align-items:flex-end}button{margin:8px}',
+      body: `<div class="nav nav-label" id="nav" data-sbh="">G · 全屏页（自己画导航栏）</div>
+        <button id="back29" onclick="window.webkit.messageHandlers.webViewApp.postMessage({type:29,shareData:''})">原生返回（29）</button>
+        <button id="close67" onclick="window.webkit.messageHandlers.webViewApp.postMessage({type:67,shareData:''})">关闭 WebView（67）</button>
+        <button id="to-title" onclick="location.href='/g-titlebar-2'">跳到标题栏页</button><div class="tall"></div>`,
+      script: `(function(){
+        var nav = document.getElementById('nav');
+        function render(sbh){ nav.dataset.sbh = String(sbh); nav.style.height = (sbh + 44) + 'px'; nav.style.paddingBottom = '12px'; }
+        render(0);
+        if (!new URLSearchParams(location.search).get('client_type')) return;
+        function ask(){ window.WebViewJavascriptBridge.callHandler('callFromTDWeb', { param: { id: 'get_status_bar_height', content: '' } }, function(res){ if (typeof res === 'string') res = JSON.parse(res); render(res.statusBarHeight); }); }
+        if (window.WebViewJavascriptBridge) ask(); else document.addEventListener('WebViewJavascriptBridgeReady', ask);
+      })();`,
     }),
     // F. 安全区写在跨域 / CDN 样式里：代理与桥都改写不到。
     '/f-cdn': doc({ head: cdnOrigin ? `<link rel="stylesheet" href="${cdnOrigin}${cdnCssPath}">` : '', body: '<div class="nav nav-label" id="nav">F · 跨域样式里的 env()</div><div class="tall"></div><div class="bar" id="bar">底栏</div>' }),

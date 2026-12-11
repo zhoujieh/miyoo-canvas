@@ -43,7 +43,7 @@ try {
     };
     const evalIn = async (match, expression) => {
       const { targetInfos } = await b.call('Target.getTargets');
-      const target = targetInfos.find(info => info.type === 'iframe' && match(new URL(info.url)));
+      const target = targetInfos.findLast(info => info.type === 'iframe' && match(new URL(info.url)));
       assert.ok(target, '找不到 iframe target');
       const { sessionId } = await b.call('Target.attachToTarget', { targetId: target.targetId, flatten: true });
       try {
@@ -169,7 +169,163 @@ try {
     await ensureLive('a-pc');
     const pc = await shell('a-pc');
     assert.deepEqual([pc.w, pc.h, pc.top, pc.home], [1440, 900, null, null], 'PC 没有安全区、状态栏和横条');
-    assert.equal(matrixScenes.length, 13);
+
+    // G. 老页面（App 里最常见的一类）：画布按每个页面自己的 URL 模拟两种 WebView 形态。
+    const layers = id => b.evaluate(selector => {
+      const root = document.querySelector(selector);
+      const all = [...root.querySelectorAll('.device-stack-layer')];
+      const top = all.at(-1);
+      return {
+        count: all.length, titlebar: Boolean(top?.querySelector('.device-titlebar')),
+        title: top?.querySelector('.device-titlebar-title')?.textContent ?? null,
+        headerH: top?.querySelector('.device-titlebar')?.offsetHeight ?? 0,
+        topOverlay: root.querySelector('.device-status')?.hasAttribute('data-overlay') ?? null,
+      };
+    }, `[data-board="${id}"]`);
+    const layerIs = async (id, expected, label) => {
+      let last;
+      try {
+        return await waitFor(async () => {
+          last = await layers(id);
+          return Object.entries(expected).every(([key, value]) => last[key] === value) && last;
+        }, `${id}：${label}`, 8000);
+      } catch (error) {
+        error.message += ' · 实际 ' + JSON.stringify(last) + ' · 期望 ' + JSON.stringify(expected);
+        throw error;
+      }
+    };
+    // 新层的页面桥握手完成（页面桥就绪后才知道自己有上一层）。
+    const topReady = id => waitFor(() => b.query(`[data-board="${id}"] .device-stack-layer[data-stack-top="true"] iframe[data-miyoo-bridge="ready"]`), id + '：顶层页面桥就绪', 8000);
+    const hostBack = id => b.evaluate(selector => document.querySelector(selector + ' .device-stack-layer[data-stack-top="true"] .device-titlebar-back')?.click(), `[data-board="${id}"]`);
+    // 压栈出来的层没有 ?b= 参数；画板自己的页面带 ?b=<画板id>。按这点区分同一路径的两个 iframe。
+    const inFrame = (pathname, expression, board = null) => evalIn(url => url.pathname === pathname && (board ? url.searchParams.get('b') === board : !url.searchParams.has('b')), expression);
+
+    // G1 原生标题栏形态：URL 不带全屏参数。画布画状态栏 + 标题栏（标题取页面 title），网页从标题栏下面开始，顶部 env() 为 0，页面不需要适配。
+    await ensureLive('g-titlebar');
+    await layerIs('g-titlebar', { count: 1, titlebar: true, title: '老页面标题', headerH: 62 + 44, topOverlay: true }, '原生标题栏形态');
+    const titlePage = await evalIn(url => url.pathname === '/g-titlebar' && url.searchParams.get('b') === 'g-titlebar', `({ safeTop: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(), navTop: Math.round(document.getElementById('nav').getBoundingClientRect().top), search: location.search })`);
+    assert.equal(titlePage.safeTop, '0px', '标题栏形态下网页顶部安全区为 0');
+    assert.match(titlePage.search, /client_type=ios/);
+    assert.doesNotMatch(titlePage.search, /navigatorType/, '适配器不替页面决定是否全屏');
+
+    // G2 标题栏页 → 全屏页（压栈）→ 页面自己的返回（appShare 29 → webkit.messageHandlers.webViewApp）→ 回到标题栏页。
+    await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2, titlebar: false }, '跳到全屏页：新层没有标题栏');
+    await topReady('g-titlebar');
+    const fullPage = await waitFor(async () => {
+      const page = await inFrame('/g-fullscreen', `document.getElementById('nav') ? { sbh: document.getElementById('nav').dataset.sbh, search: location.search } : null`).catch(() => null);
+      return page?.sbh === '62' && page;
+    }, '全屏页加载并通过桥拿到状态栏高度', 8000);
+    assert.match(fullPage.search, /navigatorType=2/);
+    await waitFor(() => inFrame('/g-fullscreen', `document.getElementById('back29')?.click() ?? false`).then(() => true, () => false), 'back29');
+    await layerIs('g-titlebar', { count: 1, titlebar: true, title: '老页面标题' }, 'appShare(29) 弹栈回到标题栏页');
+
+    // G3 全屏页 → 关闭 WebView（67）弹栈；标题栏页 → 标题栏页 → 画布标题栏的返回键。
+    await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2, titlebar: false }, '再次进入全屏页');
+    await topReady('g-titlebar');
+    await inFrame('/g-fullscreen', `document.getElementById('close67').click()`);
+    await layerIs('g-titlebar', { count: 1, titlebar: true }, 'appShare(67) 关闭当前层');
+    await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2, titlebar: true, title: '第二个标题栏页' }, '标题栏页之间跳转，新层有自己的标题');
+    await topReady('g-titlebar');
+    await hostBack('g-titlebar');
+    await layerIs('g-titlebar', { count: 1, titlebar: true, title: '老页面标题' }, '标题栏返回键弹栈');
+    await hostBack('g-titlebar');
+    await delay(400);
+    assert.equal((await layers('g-titlebar')).count, 1, '最底层点返回不报错、不丢页面');
+
+    // G3b 转场：默认从右侧移入（push）、向右退出；URL 带适配器声明的「弹出」参数时从底部移入（present）、关闭向下退出。
+    const topPresentation = id => b.evaluate(selector => document.querySelector(selector + ' .device-stack-layer[data-stack-top="true"]')?.dataset.stackPresentation ?? 'push', `[data-board="${id}"]`);
+    await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2 }, '普通跳转压栈');
+    assert.equal(await topPresentation('g-titlebar'), 'push', '普通跳转从右侧移入');
+    await topReady('g-titlebar');
+    await inFrame('/g-titlebar-2', `document.getElementById('back29').click()`);
+    await layerIs('g-titlebar', { count: 1 }, '返回');
+    await inFrame('/g-titlebar', `document.getElementById('open-present').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2, titlebar: true, title: '第二个标题栏页' }, '弹出页压栈');
+    assert.equal(await topPresentation('g-titlebar'), 'present', '带弹出参数的页面从底部移入');
+    const exitingTransform = await waitFor(() => b.evaluate(selector => getComputedStyle(document.querySelector(selector + ' .device-stack-layer[data-stack-top="true"]')).transform, '[data-board="g-titlebar"]'), '弹出页进入后位移');
+    assert.ok(exitingTransform);
+    await topReady('g-titlebar');
+    await inFrame('/g-titlebar-2', `document.getElementById('close67').click()`);
+    await layerIs('g-titlebar', { count: 1, title: '老页面标题' }, '关闭弹出页');
+    // G4 未模拟的原生方法在检查器里留痕（同时页面控制台告警）。
+    await inFrame('/g-titlebar', `document.getElementById('native-unknown').click()`, 'g-titlebar');
+    await b.evaluate(() => document.querySelector('[data-board="g-titlebar"] .board-title')?.click());
+    await b.key('v');
+    const unmocked = await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[data-testid="native-unmocked"]')].map(e => e.textContent)), '检查器显示未模拟的原生方法').then(list => list.length ? list : null);
+    assert.ok(unmocked.some(text => text.includes('get_device_id')), '检查器提示「未模拟的原生方法 get_device_id」：' + JSON.stringify(unmocked));
+    const decisionText = () => b.evaluate(() => document.querySelector('[data-testid="safe-area-decision"]')?.textContent ?? '');
+    assert.match(await decisionText(), /非全屏（未检测到适配，已退回）/, '检查器显示退回原因');
+
+    // G4b 全屏判定规则：默认全屏；页面有适配证据保持全屏，没有就退回非全屏。证据不止 URL 参数：用了 env()、通过桥取状态栏高度、主动声明都算。
+    for (const [id, source, label] of [['g-env-app', 'env', '用了 env()'], ['g-bridge-app', 'bridge', '通过桥取状态栏高度'], ['g-ack-app', 'ack', '主动声明']]) {
+      await ensureLive(id);
+      await layerIs(id, { count: 1, titlebar: false, topOverlay: true }, label + '：网址没有全屏参数也保持全屏');
+      await b.evaluate(boardId => document.querySelector(`[data-board="${boardId}"] .board-title`)?.click(), id);
+      await waitFor(async () => (await decisionText()).startsWith('全屏（检测到适配：'), id + '：检查器显示「全屏（检测到适配）」', 6000).catch(async error => { error.message += ' · ' + await decisionText(); throw error; });
+      assert.match(await decisionText(), new RegExp(label === '用了 env()' ? 'env\\(\\)' : label === '通过桥取状态栏高度' ? '桥' : '声明'), id + ' 的判定来源');
+    }
+    const bridgeSbh = await evalIn(url => url.searchParams.get('b') === 'g-bridge-app', `document.getElementById('nav').dataset.sbh`);
+    assert.equal(bridgeSbh, '62', '全屏页通过桥拿到的是设备框的状态栏高度');
+
+    // G4c 手动覆盖：非全屏 ↔ 全屏立即生效，写进画板；清掉后恢复自动。
+    await patch('g-env-app', { safeAreaMode: 'host' });
+    await ensureLive('g-env-app');
+    await layerIs('g-env-app', { count: 1, titlebar: true, headerH: 62 + 44 }, '覆盖为非全屏：有原生标题栏');
+    await patch('g-titlebar', { safeAreaMode: 'page' });
+    await ensureLive('g-titlebar');
+    await layerIs('g-titlebar', { count: 1, titlebar: false }, '覆盖为全屏：没有标题栏');
+    await patch('g-titlebar', { safeAreaMode: null });
+    await ensureLive('g-titlebar');
+    await layerIs('g-titlebar', { count: 1, titlebar: true }, '清除覆盖后重新自动判定');
+    await patch('g-env-app', { safeAreaMode: null });
+    await ensureLive('g-env-app');
+    await layerIs('g-env-app', { count: 1, titlebar: false }, '清除覆盖后重新判定为全屏');
+
+    // G4d 不跳动：同一条路由第二次进入时第一帧沿用上次判定（记忆）。可见内容出现之后，标题栏不能再变化。
+    const visibleFlips = async action => {
+      const log = []; let last = '';
+      const sample = async () => {
+        const state = await b.evaluate(selector => {
+          const top = document.querySelector(selector + ' .device-stack-layer[data-stack-top="true"]');
+          const frame = top?.querySelector('iframe');
+          return { layers: document.querySelectorAll(selector + ' .device-stack-layer').length, visible: Boolean(frame) && getComputedStyle(frame).visibility !== 'hidden', titlebar: Boolean(top?.querySelector('.device-titlebar')) };
+        }, '[data-board="g-titlebar"]');
+        const key = JSON.stringify([state.layers, state.visible, state.titlebar]);
+        if (key !== last) { log.push(state); last = key; }
+      };
+      await action();
+      const end = Date.now() + 5000;
+      while (Date.now() < end) { await sample(); await delay(30); }
+      return log;
+    };
+    const flipsOf = log => log.filter(entry => entry.layers === 2).reduce((acc, entry, index, all) => acc + (index > 0 && entry.visible && all[index - 1].visible && entry.titlebar !== all[index - 1].titlebar ? 1 : 0), 0);
+    const firstVisit = await visibleFlips(async () => {
+      await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
+    });
+    assert.equal(flipsOf(firstVisit), 0, '首次进入没适配的页面：判定期间留在加载遮罩后面，露出时已是最终形态：' + JSON.stringify(firstVisit));
+    assert.equal(firstVisit.filter(entry => entry.layers === 2 && entry.visible).every(entry => entry.titlebar), true, '露出时就是非全屏');
+    await hostBack('g-titlebar');
+    await layerIs('g-titlebar', { count: 1, titlebar: true }, '返回');
+    await delay(800);
+    const secondVisit = await visibleFlips(async () => {
+      await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
+    });
+    const firstVisibleSecond = secondVisit.find(entry => entry.layers === 2 && entry.visible);
+    assert.ok(firstVisibleSecond?.titlebar, '第二次进入：第一帧可见时就已是非全屏（路由记忆）：' + JSON.stringify(secondVisit));
+    await hostBack('g-titlebar');
+    await layerIs('g-titlebar', { count: 1, titlebar: true }, '返回');
+
+    // G5 全屏形态：第一页本身就带全屏参数（C′ 场景）没有标题栏；浏览器模式下的老页面（不配容器）与老画板一致：宿主缩进，没有标题栏。
+    assert.equal((await layers('c-jsbridge')).titlebar, false);
+    await ensureLive('g-browser-old');
+    await settled('g-browser-old', { top: false, home: false, h: 874 - 62 - 34 }, '浏览器模式老页面由画布代垫，与老画板一致');
+    assert.equal((await layers('g-browser-old')).count, 0, '浏览器模式不压栈、没有标题栏');
+
+    assert.equal(matrixScenes.length, 19);
   });
   console.log('实测 安全区场景矩阵（A～F、底部横条、横屏左右、平板、PC、App 容器 + JSBridge、SPA 与整页跳转的往返）通过');
 } finally {

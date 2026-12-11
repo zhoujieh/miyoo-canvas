@@ -144,6 +144,24 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .device-stack-layer[data-stack-parked="true"] { visibility: hidden; pointer-events: none; }
 .device-layer-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.device-titlebar {
+  flex: none; box-sizing: border-box; position: relative; z-index: 1; display: flex; align-items: center;
+  background: var(--colors-device-light); color: var(--colors-device-dark);
+  box-shadow: inset 0 -1px 0 var(--edge-weak);
+}
+.device-titlebar-back {
+  flex: none; width: 44px; height: 44px; border: 0; margin: 0; padding: 0; background: transparent; color: inherit;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.device-titlebar-chevron { display: inline-flex; transform: scaleX(-1); }
+.device-titlebar-back[data-interactive="false"] { pointer-events: none; }
+.device-titlebar-back:focus-visible { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: -2px; }
+.device-titlebar-title {
+  flex: 1; min-width: 0; text-align: center; font: 600 17px/22px system-ui, sans-serif;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.device-titlebar-end { flex: none; width: 44px; }
+.device-screen[data-board-theme="dark"] .device-titlebar { background: var(--colors-device-dark); color: var(--colors-device-light); }
 .device-tabbar {
   flex: none; height: 49px; display: flex; align-items: stretch; justify-content: space-around;
   background: var(--colors-device-light); color: var(--colors-device-muted);

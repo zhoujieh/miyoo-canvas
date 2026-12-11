@@ -5,8 +5,9 @@ import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { AppTabBar } from './app-tab-bar';
-import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { LiveFrame, useAppStackState, useBridgeShell } from './board-bridge';
+import { appLayerForm, isAdapterDriven, isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
+import { AppTitleBar } from './app-title-bar';
+import { LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 
@@ -107,7 +108,7 @@ function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadSta
 function LiveLayer({
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
   activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, poster,
-  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
+  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit, adapterDriven,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [status, liveStatus] = useLiveLoadStatus(true, liveAttempt);
@@ -115,14 +116,33 @@ function LiveLayer({
     () => (showTab ? { ...board, device: { ...board.device, bottom: 0 } } : board),
     [board, showTab],
   );
-  const ready = status === 'ready';
+  const { top: deviceTop, right: deviceRight, bottom: deviceBottom, left: deviceLeft } = board.device;
+  const deviceSafeArea = useMemo(
+    () => ({ top: deviceTop, right: deviceRight, bottom: deviceBottom, left: deviceLeft }),
+    [deviceTop, deviceRight, deviceBottom, deviceLeft],
+  );
+  useBridgeUpdates(bridges);
+  const layerFrame = bridges.getLayer(board.id, layer.id);
+  // App 容器：每一层默认全屏，页面桥按适配证据判定；没适配的退回非全屏（原生状态栏 + 标题栏，网页在标题栏下面）。
+  // 判定出来之前整层留在加载遮罩后面，避免先全屏再退回的跳动；超时（3s）按默认全屏放出。
+  const form = adapterDriven ? appLayerForm(layer.url, source.container, layerFrame?.shellState?.form) : 'plain';
+  const titlebar = form === 'titlebar';
+  const [formTimedOut, setFormTimedOut] = useState(false);
+  useEffect(() => {
+    if (!adapterDriven || form !== 'pending' || status !== 'ready') return undefined;
+    const timer = setTimeout(() => setFormTimedOut(true), 3000);
+    return () => clearTimeout(timer);
+  }, [adapterDriven, form, status]);
+  const titleText = (layerFrame?.state?.title || '').trim() || board.title;
+  const goBack = () => bridges.back(board.id);
+  const ready = status === 'ready' && (form !== 'pending' || formTimedOut);
   const showSnapshot = index === 0 ? snapshot : null;
   const loadStatus = status;
   const layerFallback = index === 0 ? fallback : false;
   const failure = loadStatus === 'failed' && !layerFallback;
   const handleStackEvent = useCallback(event => {
     if (!isTop || !stackActive) return;
-    if (event.type === 'push-page') bridges.pushPage(board.id, { url: event.url, source });
+    if (event.type === 'push-page') bridges.pushPage(board.id, { url: event.url, source, presentation: event.presentation });
     else if (event.type === 'pop-page') bridges.popPage(board.id);
   }, [isTop, stackActive, bridges, board.id, source]);
   const retry = () => {
@@ -135,6 +155,7 @@ function LiveLayer({
       data-stack-layer={index}
       data-stack-top={isTop ? 'true' : undefined}
       data-stack-enter={layer.animateEnter ? 'true' : undefined}
+      data-stack-presentation={layer.presentation === 'present' ? 'present' : undefined}
       data-stack-exiting={exiting ? 'true' : undefined}
       data-stack-parked={isParked ? 'true' : undefined}
       inert={!isTop}
@@ -142,6 +163,8 @@ function LiveLayer({
         if (event.target === event.currentTarget && event.propertyName === 'transform') onClearExit?.();
       } : undefined}
     >
+      {titlebar && <AppTitleBar top={board.device.top} theme={board.theme} title={titleText}
+        interactive={interactive && isTop && mode === 'preview'} onBack={goBack} />}
       <div className="device-layer-body">
         <LiveFrame
           key={liveAttempt}
@@ -152,6 +175,7 @@ function LiveLayer({
           isTop={isTop}
           stackEnabled={stackActive && Boolean(source.bridgeOrigin)}
           hasStackParent={index > 0}
+          deviceSafeArea={deviceSafeArea}
           interactive={interactive}
           mode={mode}
           bridges={bridges}
@@ -186,7 +210,7 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
+function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive, adapterDriven }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [snapshot, setSnapshot] = useState(null);
@@ -322,6 +346,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
               fallback={fallback}
               onRetrySnapshot={retrySnapshot}
               onPosterError={() => setPosterBroken(true)}
+              adapterDriven={adapterDriven}
               onSelectTab={item => bridges.selectTab(board.id, item, source)}
               onClearExit={() => bridges.clearExit(board.id)}
             />
@@ -374,11 +399,17 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
   }
   const cachedAppearance = appearanceByLayer.current.get(activeLayerId) ?? null;
   const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
-  const consumed = display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
+  // 适配器声明为 App 容器时：原生 WebView 一开始就是全屏的，状态栏、底部横条叠在页面上，不需要等页面握手判定。
+  const adapterDriven = display === 'live' && isAdapterDriven(board, source);
+  const consumed = adapterDriven ? { top: true, right: true, bottom: true, left: true }
+    : display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
   const consumedTop = Boolean(consumed.top);
   const consumedRight = Boolean(consumed.right);
   const consumedBottom = activeLayerHasTab ? false : Boolean(consumed.bottom);
   const consumedLeft = Boolean(consumed.left);
+  const topLayerUrl = stack?.layers?.[stack.layers.length - 1]?.url ?? source?.url;
+  const topLayerId = stack?.layers?.[stack.layers.length - 1]?.id;
+  const topTitlebar = adapterDriven && appLayerForm(topLayerUrl, source.container, bridges.getLayer(board.id, topLayerId)?.shellState?.form) === 'titlebar';
   const contentTop = consumedTop ? 0 : top;
   const contentRight = consumedRight ? 0 : right;
   const contentBottom = consumedBottom ? 0 : bottom;
@@ -391,8 +422,9 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
   let leftTone = defaultTone;
   let rightTone = defaultTone;
   if (statusConsumed) {
-    leftTone = appearance?.leftTone ?? defaultTone;
-    rightTone = appearance?.rightTone ?? defaultTone;
+    // 原生标题栏形态下状态栏盖在标题栏上，按默认色；全屏形态才按页面内容取色。
+    leftTone = topTitlebar ? defaultTone : (appearance?.leftTone ?? defaultTone);
+    rightTone = topTitlebar ? defaultTone : (appearance?.rightTone ?? defaultTone);
   } else if (overrideColor) {
     stripBg = overrideColor.hex;
     const tone = contrastTone(overrideColor.rgb);
@@ -437,7 +469,7 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          tabBar={tabBar} stackActive={stackActive} />
+          tabBar={tabBar} stackActive={stackActive} adapterDriven={adapterDriven} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>

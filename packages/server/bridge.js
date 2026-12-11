@@ -16,6 +16,8 @@
   let isPc = script?.dataset.miyooPc === 'true';
   const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
   const rewriteEnabled = script?.dataset.miyooSafeAreaRewrite !== 'false';
+  var adapterForm = false;
+  var formNow = 'plain';
   let currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   let boardTheme = 'light';
   let pendingConsumed = null;
@@ -174,7 +176,7 @@
       syncVirtualScrollbar();
       return;
     }
-    currentSafeArea = normalizeSafeArea(area);
+    currentSafeArea = normalizeSafeArea(adapterForm && formNow === 'titlebar' ? { ...area, top: 0 } : area);
     for (const edge of ['top', 'right', 'bottom', 'left']) {
       root.style?.setProperty?.('--miyoo-safe-' + edge, currentSafeArea[edge] + 'px');
     }
@@ -199,7 +201,19 @@
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) container = raw;
   } catch { /* 忽略格式异常的容器配置。 */ }
   let containerVars = { ...(container?.vars && typeof container.vars === 'object' ? container.vars : {}) };
-  const containerValues = () => ({ top: currentSafeArea.top, right: currentSafeArea.right, bottom: currentSafeArea.bottom, left: currentSafeArea.left, ...containerVars });
+  // 设备框真实的安全区（给 JSBridge 返回值用）；页面里 env() 看到的 currentSafeArea 在「原生标题栏」形态下顶部为 0。
+  let deviceSafeArea = { ...currentSafeArea };
+  const containerValues = () => ({ top: deviceSafeArea.top, right: deviceSafeArea.right, bottom: deviceSafeArea.bottom, left: deviceSafeArea.left, ...containerVars });
+  // App 容器：画板默认全屏（页面铺满设备框，状态栏盖在页面上）。页面有没有适配安全区由桥判定：
+  // 有适配（用了 env()/constant()、调用了 __miyooSafeAreaAck、通过桥取了状态栏高度、画板或服务显式声明、URL 带全屏参数这个快速提示）保持全屏；
+  // 没适配则退回「非全屏」：画布模拟原生状态栏和标题栏（带返回），网页从标题栏下面开始。结果按路由记忆。
+  const fullscreenParam = typeof container?.fullscreen?.param === 'string' ? container.fullscreen.param : '';
+  adapterForm = container?.kind === 'app';
+  const formEvidence = { hint: false, ack: false, bridge: false, env: false };
+  try { formEvidence.hint = adapterForm && Boolean(fullscreenParam) && Boolean(new URLSearchParams(location.search).get(fullscreenParam)); } catch { /* 忽略。 */ }
+  formNow = adapterForm ? (formEvidence.hint ? 'fullscreen' : 'pending') : 'plain';
+  let formSource = formEvidence.hint ? 'hint' : 'default';
+  let formQuietStreak = 0;
   function fillTemplate(value) {
     if (typeof value === 'string') {
       const whole = /^\$\{(\w+)\}$/.exec(value);
@@ -218,6 +232,54 @@
         window.localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
       } catch { /* 沙箱或禁用存储时跳过。 */ }
     }
+  }
+
+  // 原生方法留痕：已模拟的与「未模拟的原生方法」都记下来，随检查器显示；未模拟的同时在页面控制台告警，绝不静默吞掉。
+  const nativeCalls = new Map();
+  let nativeFlushQueued = false;
+  function flushNativeCalls() {
+    if (binding && nativeCalls.size) signal('nativeCalls', { calls: [...nativeCalls.values()].slice(0, 24) });
+  }
+  function traceNative(channel, name, handled) {
+    const key = channel + ':' + name;
+    const entry = nativeCalls.get(key) ?? { channel, name: String(name).slice(0, 80), handled, count: 0 };
+    entry.count += 1;
+    entry.handled = handled;
+    nativeCalls.set(key, entry);
+    if (!handled) { try { console.warn('[MiYoo] 未模拟的原生方法 ' + channel + ' ' + entry.name); } catch { /* 忽略。 */ } }
+    if (!nativeFlushQueued) {
+      nativeFlushQueued = true;
+      Promise.resolve().then(() => { nativeFlushQueued = false; flushNativeCalls(); });
+    }
+  }
+  const pickPath = (data, path) => String(path || 'id').split('.').reduce((node, key) => (node && typeof node === 'object' ? node[key] : undefined), data);
+  // 导航类动作映射到画板：back 走（已接管的）history.back，先消费层内历史再弹栈；close 弹出当前层；openPage 压入新层。
+  // 打开新页面的转场：默认从右侧移入（push）；容器适配器声明了「弹出」参数（container.presentation.param）、
+  // 或桥方法声明 presentation: 'present' 时，从底部移入、关闭时向下退出。
+  const presentParam = typeof container?.presentation?.param === 'string' ? container.presentation.param : '';
+  function presentationOf(rawUrl) {
+    if (!presentParam) return 'push';
+    try { return new URL(rawUrl, location.href).searchParams.get(presentParam) ? 'present' : 'push'; } catch { return 'push'; }
+  }
+  function runNativeAction(spec, data) {
+    const action = spec?.action;
+    if (action === 'back') { try { history.back(); } catch { /* 忽略。 */ } return true; }
+    if (action === 'close') {
+      if (hasStackParent) signal('pop-page');
+      else traceNative('action', 'close（已是最底层，画板里忽略）', true);
+      return true;
+    }
+    if (action === 'openPage') {
+      const target = pickPath(data, spec.urlPath);
+      if (typeof target !== 'string' || !target) return false;
+      if (stackEnabled && binding && typeof classifyStackNavigation === 'function') {
+        const classified = classifyStackNavigation(target, '');
+        if (classified.intercept) { signal('push-page', { url: classified.url, presentation: spec.presentation === 'present' ? 'present' : presentationOf(classified.url) }); return true; }
+      }
+      location.href = target;
+      return true;
+    }
+    return action === 'none';
   }
   function installContainer() {
     if (!container) return;
@@ -240,16 +302,42 @@
     } catch { /* 无法改写地址时保持原样。 */ }
     seedContainerStorage();
     const config = container.bridge;
-    if (!config || typeof config.global !== 'string' || !config.global || window[config.global]) return;
-    const pick = (data, path) => String(path || 'id').split('.').reduce((node, key) => (node && typeof node === 'object' ? node[key] : undefined), data);
+    if (!config || typeof config !== 'object') return;
+    const legacy = config.legacy && typeof config.legacy === 'object' ? config.legacy : null;
+    if (legacy) {
+      // 旧通道：iOS 是 window.webkit.messageHandlers.<名>.postMessage({ type, shareData })，安卓是 window.<对象>.<方法>(type, data)。
+      const dispatch = (type, data) => {
+        const key = String(type);
+        const spec = legacy.calls?.[key];
+        if (spec) { runNativeAction(spec, data); traceNative('legacy', key + (spec.label ? ' ' + spec.label : ''), true); }
+        else traceNative('legacy', key, false);
+      };
+      try {
+        if (containerVars.clientType === 'ios' && legacy.webkitHandler) {
+          const handlers = { ...(window.webkit?.messageHandlers ?? {}), [legacy.webkitHandler]: { postMessage: message => dispatch(message?.type, message?.shareData) } };
+          Object.defineProperty(window, 'webkit', { configurable: true, value: { ...(window.webkit ?? {}), messageHandlers: handlers } });
+        } else if (containerVars.clientType === 'android' && legacy.nativeObject && legacy.nativeMethod) {
+          window[legacy.nativeObject] = { ...(window[legacy.nativeObject] ?? {}), [legacy.nativeMethod]: (type, data) => dispatch(type, data) };
+        }
+      } catch { /* 运行环境不允许时跳过。 */ }
+    }
+    if (typeof config.global !== 'string' || !config.global || window[config.global]) return;
     const stub = {
       callHandler(name, data, callback) {
         const handler = config.handlers?.[name];
-        const spec = handler?.methods?.[pick(data, handler.methodPath)];
+        const method = pickPath(data, handler?.methodPath);
+        const spec = handler?.methods?.[method];
         let result = null;
         if (spec) {
-          const value = fillTemplate(spec.response);
-          result = spec.as === 'string' && typeof value !== 'string' ? JSON.stringify(value) : value;
+          if (spec.action) runNativeAction(spec, data);
+          if (spec.adapts && adapterForm) { formEvidence.bridge = true; decideFormNow(); }
+          if (spec.response !== undefined) {
+            const value = fillTemplate(spec.response);
+            result = spec.as === 'string' && typeof value !== 'string' ? JSON.stringify(value) : value;
+          }
+          traceNative('callHandler', String(method), true);
+        } else {
+          traceNative('callHandler', handler ? String(method) : String(name), false);
         }
         Promise.resolve().then(() => { if (typeof callback === 'function') callback(result); });
       },
@@ -1705,7 +1793,9 @@
     explicitAck = true;
     unlater(autoConsumeTimer);
     autoConsumeTimer = 0;
+    if (adapterForm && explicitConsumed.top) formEvidence.ack = true;
     applyDecision();
+    if (adapterForm) decideFormNow();
   };
 
   // 自动接管检测：没有主动调用 __miyooSafeAreaAck 的真实页面（例如业务页自己用
@@ -1826,7 +1916,12 @@
     autoSent = consumed;
     autoSentSig = sig;
     autoPendingSig = null;
-    if (binding) signal('safeAreaAck', { consumed, source });
+    sendAck();
+  }
+
+  function sendAck() {
+    if (!binding) return;
+    signal('safeAreaAck', { consumed: pendingConsumed ?? allEdges(true), source: decisionSource, form: adapterForm ? formNow : 'plain', formSource });
   }
 
   function applyDecision() {
@@ -1885,15 +1980,82 @@
     scheduleAutoConsumeScan(500);
   }
 
+  // ——— App 容器的全屏 / 非全屏判定 ———
+  const formMemoryKey = 'miyoo-form-memory';
+  function readFormMemory() {
+    try { const value = (JSON.parse(sessionStorage.getItem(formMemoryKey) || '{}') || {})[routeKey()]; return value === 'fullscreen' || value === 'titlebar' ? value : null; } catch { return null; }
+  }
+  function writeFormMemory(form) {
+    try {
+      const memory = JSON.parse(sessionStorage.getItem(formMemoryKey) || '{}') || {};
+      memory[routeKey()] = form;
+      sessionStorage.setItem(formMemoryKey, JSON.stringify(memory));
+    } catch { /* 沙箱或禁用存储时不记忆。 */ }
+  }
+  const formEvidenceSource = () => (formEvidence.hint ? 'hint' : formEvidence.ack ? 'ack' : formEvidence.bridge ? 'bridge' : formEvidence.env ? 'env' : null);
+  function commitForm(next, source) {
+    if (next === formNow && source === formSource) return;
+    const topChanged = (next === 'titlebar') !== (formNow === 'titlebar');
+    formNow = next;
+    formSource = source;
+    if (topChanged && !isPc) applySafeArea(deviceSafeArea, false);
+    sendAck();
+  }
+  function decideFormNow() {
+    if (!adapterForm || isPc) return;
+    const forced = sceneMode !== 'auto' ? [sceneMode, 'override'] : serviceMode !== 'auto' ? [serviceMode, 'service'] : null;
+    if (forced) { commitForm(forced[0] === 'page' ? 'fullscreen' : 'titlebar', forced[1]); return; }
+    const source = formEvidenceSource();
+    if (source) { commitForm('fullscreen', source); return; }
+    if (formNow === 'pending') {
+      const remembered = readFormMemory();
+      if (remembered) commitForm(remembered, 'remembered');
+    }
+  }
+  function runFormScan() {
+    autoConsumeTimer = 0;
+    if (!adapterForm || isPc) return;
+    if (sceneMode !== 'auto' || serviceMode !== 'auto') { decideFormNow(); return; }
+    try { if (rewriteEnabled && detectConsumedEdges().top) formEvidence.env = true; } catch { /* 忽略不可读样式。 */ }
+    decideFormNow();
+    const source = formEvidenceSource();
+    if (source) {
+      formQuietStreak = 0;
+      if (formNow === 'fullscreen' && source !== 'hint') writeFormMemory('fullscreen');
+      return;
+    }
+    // 没有任何适配证据：页面渲染完、安静 1s、连续两次一致，才退回非全屏（SPA 还没渲染完时不下结论）。
+    const settled = document.readyState === 'complete' && Date.now() - lastMutationAt >= 1000 && Boolean(document.body?.children?.length);
+    if (!settled) { formQuietStreak = 0; scheduleAutoConsumeScan(400); return; }
+    formQuietStreak += 1;
+    if (formQuietStreak >= 2) { commitForm('titlebar', 'fallback'); writeFormMemory('titlebar'); return; }
+    scheduleAutoConsumeScan(450);
+  }
+  // SPA 路由切换：证据按路由重算，第一帧沿用这条路由上次的判定。
+  function onRouteChangeForForm() {
+    if (!adapterForm) return;
+    formEvidence.env = false;
+    formEvidence.bridge = false;
+    formQuietStreak = 0;
+    const remembered = readFormMemory();
+    if (remembered && !formEvidence.hint && !formEvidence.ack) commitForm(remembered, 'remembered');
+    scheduleAutoConsumeScan(150);
+  }
+
   function scheduleAutoConsumeScan(delay = 150) {
+    if (adapterForm && !isPc) {
+      if (!autoConsumeTimer) autoConsumeTimer = later(runFormScan, delay);
+      return;
+    }
     if (autoConsumeTimer || isPc || !rewriteEnabled || effectiveMode().mode !== 'auto') return;
     autoConsumeTimer = later(runAutoConsumeScan, delay);
   }
 
   // 文档一开始就给出判定：非自动模式直接确定；自动模式先套用该路由上次的结果，再由检测校正。
   if (effectiveMode().mode === 'auto') applyRemembered(); else applyDecision();
+  if (adapterForm) { decideFormNow(); scheduleAutoConsumeScan(200); }
   for (const type of ['hashchange', 'popstate']) {
-    window.addEventListener(type, () => { if (!applyRemembered()) scheduleAutoConsumeScan(); }, true);
+    window.addEventListener(type, () => { onRouteChangeForForm(); if (!applyRemembered()) scheduleAutoConsumeScan(); }, true);
   }
 
 
@@ -2483,12 +2645,14 @@
       publishedState = JSON.stringify(state);
       signal('state', { state });
       publishNavigationState();
-      if (pendingConsumed) signal('safeAreaAck', { consumed: pendingConsumed, source: decisionSource });
+      if (pendingConsumed || adapterForm) sendAck();
+      flushNativeCalls();
       scheduleStatusSample();
       return;
     }
     if (binding && data.frameId === binding.frameId && data.token === binding.token && data.type === 'safeAreaUpdate') {
-      applySafeArea(data.safeArea ?? data, data.isPc ?? isPc);
+      if (data.deviceSafeArea && typeof data.deviceSafeArea === 'object') deviceSafeArea = normalizeSafeArea(data.deviceSafeArea);
+      applySafeArea(adapterForm ? deviceSafeArea : (data.safeArea ?? data), data.isPc ?? isPc);
       if (typeof data.stackEnabled === 'boolean') stackEnabled = data.stackEnabled && !isPc;
       if (typeof data.hasStackParent === 'boolean') hasStackParent = data.hasStackParent;
       if (typeof data.themeParam === 'string') themeParam = data.themeParam;
@@ -2765,7 +2929,7 @@
     });
     if (!classified.intercept) return;
     event.preventDefault();
-    signal('push-page', { url: classified.url });
+    signal('push-page', { url: classified.url, presentation: presentationOf(classified.url) });
   });
 
   if (typeof window.open === 'function') {
@@ -2774,7 +2938,7 @@
       if (binding && stackEnabled) {
         const classified = classifyStackNavigation(typeof url === 'string' ? url : String(url ?? ''), target);
         if (classified.intercept) {
-          signal('push-page', { url: classified.url });
+          signal('push-page', { url: classified.url, presentation: presentationOf(classified.url) });
           return null;
         }
       }
@@ -2816,7 +2980,7 @@
     const classified = classifyStackNavigation(event.destination?.url, '');
     if (!classified.intercept) return;
     event.preventDefault();
-    signal('push-page', { url: classified.url });
+    signal('push-page', { url: classified.url, presentation: presentationOf(classified.url) });
   });
 
   window.navigation?.addEventListener?.('currententrychange', updatePage);

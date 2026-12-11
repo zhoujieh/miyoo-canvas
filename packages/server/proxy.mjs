@@ -78,7 +78,12 @@ export function proxyRuntime(profile, host, previews = []) {
         safeAreaRewrite: service.safeAreaRewrite !== false,
         safeAreaMode: safeAreaModes.includes(service.safeAreaMode) ? service.safeAreaMode : 'auto',
         container: service.container && typeof service.container === 'object'
-          ? { kind: service.container.kind === 'app' ? 'app' : 'browser', label: typeof service.container.label === 'string' ? service.container.label : undefined }
+          ? {
+            kind: service.container.kind === 'app' ? 'app' : 'browser',
+            label: typeof service.container.label === 'string' ? service.container.label : undefined,
+            fullscreenParam: typeof service.container.fullscreen?.param === 'string' ? service.container.fullscreen.param : undefined,
+            clientType: typeof service.container.defaults?.clientType === 'string' ? service.container.defaults.clientType : undefined,
+          }
           : null,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
@@ -399,6 +404,8 @@ function containerPayload(service, context, isPc) {
   return {
     kind: config.kind === 'app' ? 'app' : 'browser',
     ...(typeof config.userAgentAppend === 'string' && config.userAgentAppend && { userAgentAppend: config.userAgentAppend }),
+    ...(config.fullscreen && typeof config.fullscreen === 'object' && { fullscreen: config.fullscreen }),
+    ...(config.presentation && typeof config.presentation === 'object' && { presentation: config.presentation }),
     ...(config.query && { query: config.query }),
     ...(config.storage && { storage: config.storage }),
     ...(config.bridge && { bridge: config.bridge }),

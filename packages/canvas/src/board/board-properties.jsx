@@ -351,6 +351,22 @@ const safeAreaModeOptions = [
   { value: 'page', label: '页面自理' },
   { value: 'host', label: '画布代垫' },
 ];
+// App 容器：全屏 / 非全屏的判定来源。
+const formSourceLabels = {
+  hint: '网址带全屏参数', ack: '页面声明了已适配', bridge: '页面通过桥取了状态栏高度', env: '检测到页面用了 env() 安全区',
+  override: '画板设置', service: '服务配置', remembered: '沿用该路由上次判定', fallback: '未检测到适配，已退回', default: '默认',
+};
+const appModeOptions = [
+  { value: 'auto', label: '自动' },
+  { value: 'page', label: '全屏' },
+  { value: 'host', label: '非全屏' },
+];
+export function appFormText(shell) {
+  const source = formSourceLabels[shell.formSource] ?? formSourceLabels.default;
+  if (shell.form === 'fullscreen') return '全屏（' + (shell.formSource === 'override' || shell.formSource === 'service' ? source : '检测到适配：' + source) + '）';
+  if (shell.form === 'titlebar') return '非全屏（' + source + '）';
+  return '判定中…（默认全屏，等页面渲染完再确认）';
+}
 const safeAreaSourceLabels = {
   override: '画板设置', declared: '页面主动声明', service: '服务配置', adapter: '容器适配器',
   detected: '检测到页面使用 env()', cover: '页面声明 viewport-fit=cover', remembered: '沿用该路由上次判定', default: '默认',
@@ -370,18 +386,23 @@ function SafeAreaSetting({ id, item, board, data, bridges, history, etag, oversi
   const mode = item.context?.safeAreaMode ?? 'auto';
   const live = board.source?.kind === 'url' && !board.device.isPc;
   const service = board.source?.kind === 'url' ? data.runtime?.services?.find(entry => entry.id === board.source.service) : null;
+  const appContainer = service?.container?.kind === 'app' && board.context?.host !== 'browser';
   async function save(next) {
     if (next === mode) return;
     const result = await history.save({ scene: id }, { context: { safeAreaMode: next === 'auto' ? null : next } }, { item, etag });
     if (!result.ok) history.report(result);
   }
   return <VStack gap={1}>
-    <Segmented label="安全区" layout="fill" options={safeAreaModeOptions} value={mode}
+    <Segmented label="安全区" layout="fill" options={appContainer ? appModeOptions : safeAreaModeOptions} value={mode}
       isDisabled={!live || history.pending} onChange={save} />
-    <Text type="caption" data-testid="safe-area-decision">{live ? safeAreaDecisionText(board, shell) : (board.device.isPc ? 'PC 没有安全区' : '仅网页画板可用')}</Text>
+    <Text type="caption" data-testid="safe-area-decision">{!live ? (board.device.isPc ? 'PC 没有安全区' : '仅网页画板可用')
+      : appContainer ? appFormText(shell) : safeAreaDecisionText(board, shell)}</Text>
     {service?.container && <Text type="caption" color="tertiary" data-testid="container-adapter">
       {'容器：' + (service.container.label || (service.container.kind === 'app' ? 'App 容器' : '浏览器'))}
     </Text>}
+    {live && (shell.native ?? []).filter(call => !call.handled).map(call => <Text key={call.channel + call.name} type="caption" color="tertiary" data-testid="native-unmocked">
+      {'未模拟的原生方法 ' + (call.channel === 'legacy' ? '旧通道 ' : '') + call.name + (call.count > 1 ? '（' + call.count + ' 次）' : '')}
+    </Text>)}
     {oversizedServices?.includes(board.source?.service) && <Text type="caption" color="tertiary">页面超限，未改写 env()</Text>}
   </VStack>;
 }

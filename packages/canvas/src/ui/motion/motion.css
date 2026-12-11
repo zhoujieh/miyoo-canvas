@@ -252,6 +252,12 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   transition: transform var(--motion-stack) var(--ease-in);
   pointer-events: none;
 }
+/* 弹出（present）：从底部移入，关闭时向下退出；其余页面（push）从右侧移入、向右退出。 */
+.device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] { transform: translateY(0); }
+@starting-style {
+  .device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] { transform: translateY(100%); }
+}
+.device-stack-layer[data-stack-presentation="present"][data-stack-exiting="true"] { transform: translateY(100%); }
 @media (prefers-reduced-motion: reduce) {
   .device-stack-layer[data-stack-enter="true"],
   .device-stack-layer[data-stack-exiting="true"] {

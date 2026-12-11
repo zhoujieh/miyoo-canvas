@@ -371,19 +371,24 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   f.service.safeAreaMode = 'page';
   f.service.container = {
     kind: 'app', defaults: { clientType: 'ios', version: '3000' }, query: { client_type: '${clientType}' },
-    userAgentAppend: ' Probe/1', bridge: { global: 'Bridge', handlers: {} },
+    userAgentAppend: ' Probe/1', fullscreen: { param: 'navigatorType' }, presentation: { param: 'present' },
+    bridge: { global: 'Bridge', handlers: {}, legacy: { webkitHandler: 'webViewApp', calls: { 29: { action: 'back' } } } },
   };
   await f.configure();
   const adapted = (await f.request('/gz.html', { headers: { Accept: 'text/html' } })).body.toString('utf8');
   assert.match(adapted, /data-miyoo-safe-mode="page"/);
   const containerAttr = /data-miyoo-container="([^"]*)"/.exec(adapted)?.[1].replaceAll('&quot;', '"');
   assert.deepEqual(JSON.parse(containerAttr), {
-    kind: 'app', userAgentAppend: ' Probe/1', query: { client_type: '${clientType}' }, bridge: { global: 'Bridge', handlers: {} },
+    kind: 'app', userAgentAppend: ' Probe/1', fullscreen: { param: 'navigatorType' }, presentation: { param: 'present' },
+    query: { client_type: '${clientType}' },
+    bridge: { global: 'Bridge', handlers: {}, legacy: { webkitHandler: 'webViewApp', calls: { 29: { action: 'back' } } } },
     vars: { clientType: 'ios', version: '3000' },
   });
   assert.doesNotMatch(adapted, /data-miyoo-declared-cover/);
   const runtimeSummary = JSON.parse((await f.request('/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime.services.find(item => item.id === 'shop-web');
   assert.deepEqual([runtimeSummary.safeAreaMode, runtimeSummary.container?.kind], ['page', 'app']);
+  assert.equal(runtimeSummary.container.fullscreenParam, 'navigatorType');
+  assert.equal(runtimeSummary.container.clientType, 'ios');
   const ctx = resolveProxyBoardContext({ canvas: { scenes: [{ id: 'x', device: 'iphone-16-pro', context: { safeAreaMode: 'host', clientType: 'android' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } }] } }, f.service, null, '/gz.html');
   assert.deepEqual([ctx.context.safeAreaMode, ctx.context.clientType], ['host', 'android']);
   delete f.service.safeAreaMode;

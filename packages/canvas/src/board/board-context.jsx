@@ -58,8 +58,8 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
   const stack = bridges.getStack?.(menu?.boardId);
   const stackBackDisabled = stack?.stackActive ? stack.depth <= 1 : !frame?.ready;
   const navigate = action => {
-    if (action === 'back' && stack?.stackActive && stack.depth > 1 && !frame?.ready) {
-      bridges.popPage?.(menu.boardId);
+    if (action === 'back') {
+      bridges.back(menu.boardId);
       return;
     }
     if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});

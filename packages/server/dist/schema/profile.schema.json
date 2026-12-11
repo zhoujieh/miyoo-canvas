@@ -186,7 +186,73 @@
                                   "string",
                                   "object"
                                 ]
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "back",
+                                  "close",
+                                  "openPage",
+                                  "none"
+                                ]
+                              },
+                              "urlPath": {
+                                "type": "string"
+                              },
+                              "presentation": {
+                                "type": "string",
+                                "enum": [
+                                  "push",
+                                  "present"
+                                ]
+                              },
+                              "adapts": {
+                                "type": "boolean"
                               }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "legacy": {
+                    "type": "object",
+                    "properties": {
+                      "webkitHandler": {
+                        "type": "string"
+                      },
+                      "nativeObject": {
+                        "type": "string"
+                      },
+                      "nativeMethod": {
+                        "type": "string"
+                      },
+                      "calls": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "back",
+                                "close",
+                                "openPage",
+                                "none"
+                              ]
+                            },
+                            "urlPath": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "presentation": {
+                              "type": "string",
+                              "enum": [
+                                "push",
+                                "present"
+                              ]
                             }
                           }
                         }
@@ -197,6 +263,24 @@
               },
               "userAgentAppend": {
                 "type": "string"
+              },
+              "fullscreen": {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "presentation": {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               }
             }
           }

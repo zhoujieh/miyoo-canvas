@@ -178,6 +178,7 @@
 - `packages/canvas/src/board/board-status.mjs`
 - `packages/canvas/src/board/app-stack.mjs`
 - `packages/canvas/src/board/app-tab-bar.jsx`
+- `packages/canvas/src/board/app-title-bar.jsx`
 - `packages/canvas/src/ui/icon-names.mjs`
 - `packages/canvas/src/agents/agent-palette.mjs`
 

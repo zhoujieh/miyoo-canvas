@@ -8,8 +8,7 @@
     },
     "query": {
       "client_type": "${clientType}",
-      "version": "${version}",
-      "navigatorType": "2"
+      "version": "${version}"
     },
     "storage": {
       "client_type": "${clientType}",
@@ -31,7 +30,25 @@
             }
           }
         }
+      },
+      "legacy": {
+        "webkitHandler": "webViewApp",
+        "nativeObject": "native",
+        "nativeMethod": "appclienShare",
+        "calls": {
+          "29": {
+            "action": "back",
+            "label": "返回上一页"
+          },
+          "67": {
+            "action": "close",
+            "label": "关闭 WebView"
+          }
+        }
       }
+    },
+    "fullscreen": {
+      "param": "navigatorType"
     }
   }
 }

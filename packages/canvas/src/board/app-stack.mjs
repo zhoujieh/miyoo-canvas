@@ -11,6 +11,26 @@ export function isAppHost(host) {
   return host === 'app-ios' || host === 'app-android';
 }
 
+// 服务的容器适配器声明了「App」时，画板就是一个 App 容器（不需要再逐板写 context.host）；画板上显式写 host: browser 可关闭。
+export function isAdapterApp(board, source) {
+  return Boolean(source?.container?.kind === 'app' && board?.context?.host !== 'browser');
+}
+
+// App 容器由适配器接管状态栏、标题栏与安全区；画板 / 服务手动指定的 page（全屏）、host（非全屏）由桥按同一套形态处理。
+export function isAdapterDriven(board, source) {
+  return Boolean(isAdapterApp(board, source) && isAppDevice(board?.device));
+}
+
+// App 容器里每个页面（层）有两种形态：全屏（页面铺满，状态栏盖在页面上）和非全屏（原生状态栏 + 标题栏，网页在标题栏下面）。
+// 形态由页面桥按适配证据判定，经握手回传；握手之前只能靠 URL 里的全屏参数这个快速提示，没有提示时是 'pending'（待判定）。
+export function appLayerForm(url, container, reported) {
+  if (container?.kind !== 'app') return 'plain';
+  if (reported === 'fullscreen' || reported === 'titlebar') return reported;
+  const param = container.fullscreenParam;
+  if (!param) return 'pending';
+  try { return new URL(url).searchParams.get(param) ? 'fullscreen' : 'pending'; } catch { return 'pending'; }
+}
+
 export function isAppDevice(device) {
   return Boolean(device && !device.isPc && (device.kind === 'phone' || device.kind === 'tablet'));
 }
@@ -70,7 +90,7 @@ export function normalizeTabBar(rawTabBar) {
 
 export function isAppTabBarActive(board, source) {
   return Boolean(
-    isAppHost(board?.context?.host) &&
+    (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
     isAppDevice(board?.device) &&
     source && !source.offline && source.url &&
     normalizeTabBar(board?.context?.tabBar)
@@ -79,7 +99,7 @@ export function isAppTabBarActive(board, source) {
 
 export function isStackActive(board, source) {
   return Boolean(
-    isAppHost(board?.context?.host) &&
+    (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
     isAppDevice(board?.device) &&
     source && !source.offline && source.url &&
     board?.context?.navigation !== 'single'
@@ -174,14 +194,14 @@ export function syncStackConfig(state, { baseUrl, tabBar, stackActive }) {
   };
 }
 
-export function pushStackLayer(state, { url, route = null, source = null, maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
+export function pushStackLayer(state, { url, route = null, source = null, presentation = 'push', maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
   if (!state || !state.stackActive || typeof url !== 'string' || !url) return state;
   if (state.layers.length >= maxDepth) {
     if (state.stackNotice === '已达栈深上限，已拒绝压栈') return state;
     return { ...state, stackNotice: '已达栈深上限，已拒绝压栈' };
   }
   const resolvedUrl = source ? (applySourceTheme(url, source) ?? url) : url;
-  const nextLayers = [...state.layers, { id: createLayerId(), url: resolvedUrl, route, animateEnter: true }];
+  const nextLayers = [...state.layers, { id: createLayerId(), url: resolvedUrl, route, animateEnter: true, presentation: presentation === 'present' ? 'present' : 'push' }];
   return {
     ...state,
     layers: nextLayers,
