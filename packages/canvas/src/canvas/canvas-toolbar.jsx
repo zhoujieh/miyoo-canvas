@@ -47,8 +47,11 @@ function AnnotationTool({ mode, mobile, onMode, onOpenReview }) {
     onClick={() => onMode(active ? 'preview' : 'comment')} />;
 }
 
-export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, inspectorOpen, onToggleInspector, onOpenReview }) {
+export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, inspectorOpen, onToggleInspector, onOpenReview, overlays = true, onToggleOverlays }) {
   const inspectorLabel = mobile ? '打开检查器' : '属性 / 修改单';
+  const overlaysLabel = mobile
+    ? (overlays ? '隐藏连线和标注气泡' : '显示连线和标注气泡')
+    : (overlays ? '隐藏侧栏和画布辅助内容' : '显示侧栏和画布辅助内容');
   return <section className="canvas-controls" data-viewport-edge="right" data-canvas-controls="" aria-label="画布工具">
     <ToolCapsule groups={[{ id: 'mode', label: '模式', actions: <>
       <ModeTool label="预览 / 抓手" shortcut="Z" selected={mode === 'preview'} icon="Hand" onClick={() => onMode('preview')} />
@@ -60,6 +63,10 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, in
         <ToolButton label="显示全部" aria-keyshortcuts="Meta+0" icon="Scan" onClick={() => onZoomCommand('zoom-fit')} />
       </ShortcutTooltip>
       <ToolButton label="聚焦当前页面" icon="Focus" disabled={!onFocus} onClick={onFocus} />
+      <ShortcutTooltip label={overlaysLabel} shortcut={['⌘', '.']} keepFocus>
+        <ToolButton label={overlaysLabel} aria-keyshortcuts="Meta+. Tab"
+          icon={overlays ? 'Eye' : 'EyeOff'} selected={!overlays} onClick={onToggleOverlays} />
+      </ShortcutTooltip>
     </> }, { id: 'panel', label: '面板', actions: <>
       <ToolButton label={inspectorLabel} aria-expanded={inspectorOpen}
         aria-controls={mobile ? undefined : 'canvas-inspector'} icon="PanelRight" onClick={onToggleInspector} />
