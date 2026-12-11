@@ -118,7 +118,7 @@
 
 ### 3.4 连线 `links[]`
 
-`id`（**必填**，MCP 按它定位）、`kind`（`navigate` / `state` / `data` / `event`，开放枚举，未知按 `navigate` 样式画）、`from`、`to`（**必须是场景 ID**；全景档的分组间连线由场景连线聚合得到）、`label`、`anchor`（可选，触发元素：`{ "selector": "…", "text": "…", "route": "…", "point": {x,y} }`，`point` 为相对场景视口的归一化坐标，用于没有可靠选择器时）。
+`id`（**必填**，MCP 按它定位）、`kind`（`navigate` / `state` / `data` / `event`，开放枚举，未知按 `navigate` 样式画）、`from`、`to`（**必须是场景 ID**；全景档的分组间连线由场景连线聚合得到）、`label`、`anchor`（可选，触发元素：`{ "selector": "…", "text": "…", "route": "…", "side": "top|right|bottom|left", "point": {x,y} }`，`point` 为相对场景视口的归一化坐标，用于没有可靠选择器时；`side` 为开放枚举，指定从元素哪一侧外缘中点连出，缺省按目标方位与最短引线自动选侧，未知值报 warning 并按缺省处理；解析优先级 `selector` > `text` > `point`，`selector` 可用 `miyoo-frame:["#frame","#target"]` 表示同源嵌套子帧；元素找不到或不可见时回退板边起点）。
 
 ## 4. `layout.json`：布局
 
