@@ -17,6 +17,7 @@ const enums = {
   theme: [['light', 'dark'], 'light'],
   'data.mode': [['real', 'mock'], 'real'],
   'link.kind': [['navigate', 'state', 'data', 'event'], 'navigate'],
+  'link.anchor.side': [['top', 'right', 'bottom', 'left'], undefined],
   'annotation.status': [['open', 'resolved', 'orphaned'], 'open'],
   'writes.mode': [['block', 'allow'], 'block'],
   'writes.match': [['exact', 'prefix'], 'exact'],
@@ -344,6 +345,7 @@ export async function validate(project, {
     for (const [index, link] of (canvas.links ?? []).entries()) {
       const at = '/canvas.json/links/' + index;
       enumValue('link.kind', link.kind, at + '/kind');
+      enumValue('link.anchor.side', link.anchor?.side, at + '/anchor/side');
       for (const end of ['from', 'to']) contentRef(link[end], at + '/' + end, ['scenes'], 'LINK_ENDPOINT_NOT_SCENE');
     }
 

@@ -7,7 +7,7 @@ import { boardStatusLabels, previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
-
+import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
@@ -71,7 +71,7 @@ function showTruncatedBoardTitle(event) {
 }
 
 const BoardNode = memo(function BoardNode({ id, data: board }) {
-  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards } = useContext(Selection);
+  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
   const pressed = id === selected;
@@ -110,6 +110,7 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
       {!pressed && !onAnnotate && <button className="board-hit-target" type="button"
         aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
     </div>
+    <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
     <span className="ui-board-selection" aria-hidden="true" />
     {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
       {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}
@@ -134,23 +135,29 @@ const noEdges = [];
 const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0, height: 0 });
 
 const noLabel = () => undefined;
-function graphOf(scene, onFollow, moving) {
+function graphOf(scene, onFollow, moving, resolvedAnchors) {
   const ports = new Map(scene.boards.map(board => [board.id, [
     port("in", "target", Position.Left, 0, board.h / 2),
     port("out", "source", Position.Right, board.w, board.h / 2),
     port("back-out", "source", Position.Left, 0, board.h / 2),
     port("back-in", "target", Position.Right, board.w, board.h / 2),
   ]]));
-  const endpoints = allocateEdgeEndpoints(scene.boards, scene.edges);
+  const endpoints = allocateEdgeEndpoints(scene.boards, scene.edges, resolvedAnchors);
+  const boardLeads = new Map();
   const entries = new Map();
   const entryKey = ({ target, end }) => JSON.stringify([target.id, end.x, end.y]);
   for (const endpoint of endpoints) {
+    if (endpoint.lead) {
+      const list = boardLeads.get(endpoint.source.id) ?? [];
+      list.push({ id: endpoint.edge.id, lead: endpoint.lead });
+      boardLeads.set(endpoint.source.id, list);
+    }
     if (endpoint.source === endpoint.target) continue;
     const key = entryKey(endpoint);
     entries.set(key, (entries.get(key) ?? 0) + 1);
   }
   const edges = endpoints.map(endpoint => {
-    const { edge, source, target, start, end, back } = endpoint;
+    const { edge, source, target, start, end, back, lead } = endpoint;
     const sharedEntry = entries.get(entryKey(endpoint)) > 1;
     const route = moving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
       : routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
@@ -165,7 +172,7 @@ function graphOf(scene, onFollow, moving) {
     }
     return { id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: target.title, onFollow, route } };
+      data: { ...edge, targetTitle: target.title, onFollow, route, hasLead: Boolean(lead) } };
   });
   const labelAt = moving ? noLabel : flowLabelPositions(edges, scene.boards);
   for (const edge of edges) edge.data.labelAt = labelAt;
@@ -185,15 +192,17 @@ function graphOf(scene, onFollow, moving) {
   const adornments = edges.map(edge => ({
     ...edge, id: `:adornment:${edge.id}`, zIndex: 2, data: { ...edge.data, adornment: true },
   }));
-  return { nodes, edges: [...edges, ...adornments] };
+  return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
 export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
-  const { nodes, edges } = useMemo(() => graphOf(scene, onFollow, moving), [scene, onFollow, moving]);
+  const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
+  const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
+  const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
-  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards }),
-    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards]);
+  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
+    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>
@@ -206,6 +215,7 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onS
           panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
           zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
           <PreserveStaticPorts />
+          <LinkAnchorZoomGuard onChange={setZoomReady} />
         </ReactFlow>
       </HoverLink.Provider>
     </Selection.Provider>

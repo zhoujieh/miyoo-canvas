@@ -137,6 +137,7 @@
 ## 自建前端文件
 
 - `packages/canvas/src/flow/flow-adapter.jsx`
+- `packages/canvas/src/flow/link-anchors.jsx`
 - `packages/canvas/src/workspace/scene-model.mjs`
 - `packages/canvas/src/canvas/canvas-data.jsx`
 - `packages/canvas/src/board/board-properties.jsx`

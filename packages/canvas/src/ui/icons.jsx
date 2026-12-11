@@ -91,3 +91,9 @@ export function MorphGlyph({ name, kind, size = 16 }) {
 export function AlignmentLayer({ children }) {
   return <svg className="ui-alignment-layer" aria-hidden="true">{children}</svg>;
 }
+
+// This SVG hosts board-local link lead geometry, with no icon path or size variant.
+export function LinkLeadLayer({ width, height, children }) {
+  return <svg className="flow-link-leads" width={width} height={height}
+    viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
+}

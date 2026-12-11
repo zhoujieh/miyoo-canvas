@@ -100,3 +100,213 @@ test('危险或无效样式值使整个桥接补丁被拒绝', async () => {
     assert.equal(inline.getPropertyValue('left'), '');
   }
 });
+
+function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements = [], nested = null } = {}) {
+  const listeners = new Map();
+  const signals = [];
+  const rafQueue = [];
+  const origin = 'https://canvas.example';
+  const parent = { postMessage: message => signals.push(message) };
+  const makeCss = (props = {}) => ({
+    display: 'block', visibility: 'visible', opacity: '1', overflowX: 'visible', overflowY: 'visible', ...props,
+    getPropertyValue: name => props[name] ?? '',
+  });
+  const docEl = {
+    isConnected: true, nodeType: 1, tagName: 'HTML', style: makeCss(), parentElement: null,
+    hasAttribute: () => false, setAttribute() {}, getAttribute: () => null, append() {},
+    scrollWidth: viewport.w, scrollHeight: viewport.h,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: viewport.w, bottom: viewport.h, width: viewport.w, height: viewport.h }),
+  };
+  const bodyEl = {
+    isConnected: true, nodeType: 1, tagName: 'BODY', style: makeCss(), parentElement: docEl,
+    hasAttribute: () => false, getAttribute: () => null, closest: () => null, append() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: viewport.w, bottom: viewport.h, width: viewport.w, height: viewport.h }),
+  };
+  const allElements = [docEl, bodyEl, ...elements];
+  for (const el of elements) {
+    el.isConnected ??= true;
+    el.nodeType ??= 1;
+    el.parentElement ??= bodyEl;
+    el.style ??= makeCss();
+    el.id ??= '';
+    el.classList ??= [];
+    el.localName ??= (el.tagName || 'button').toLowerCase();
+    el.hasAttribute ??= name => Boolean(el.attrs && Object.hasOwn(el.attrs, name));
+    el.getAttribute ??= name => el.attrs?.[name] ?? null;
+    el.closest ??= sel => sel === '[data-miyoo-overlay]' ? null : null;
+    el.matches ??= sel => sel.includes('button') && (el.tagName === 'BUTTON' || el.localName === 'button');
+    el.contains ??= other => other === el;
+    el.addEventListener ??= () => {};
+    el.removeEventListener ??= () => {};
+  }
+  const document = {
+    documentElement: docEl, body: bodyEl, title: 'Test', readyState: 'loading',
+    currentScript: { dataset: { miyooCanvasOrigin: origin }, src: 'https://canvas.example/__miyoo_bridge.js' },
+    querySelector: sel => elements.find(el => el.selectors?.includes(sel)) ?? null,
+    querySelectorAll: sel => sel === 'iframe' ? (nested ? [nested.frame] : []) : (sel === '*' ? elements : []),
+    elementsFromPoint: (x, y) => allElements.filter(el => {
+      const r = el.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    }).reverse(),
+    addEventListener() {},
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  const window = {
+    parent, origin, innerWidth: viewport.w, innerHeight: viewport.h, scrollX: 0, scrollY: 0,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener() {},
+  };
+  const parsedUrl = new URL(origin + route);
+  runInNewContext(source, {
+    window, document, innerWidth: viewport.w, innerHeight: viewport.h, scrollX: 0, scrollY: 0,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { rafQueue.push(fn); return rafQueue.length; },
+    cancelAnimationFrame() {},
+    location: { href: parsedUrl.href, pathname: parsedUrl.pathname, search: parsedUrl.search, hash: parsedUrl.hash },
+    history: { pushState() {}, replaceState() {} },
+    devicePixelRatio: 1, CSS: { escape: s => s, supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: el => el.style ?? makeCss(),
+  });
+  const send = (data, sourceObj = parent, msgOrigin = origin) => listeners.get('message')({
+    source: sourceObj, origin: msgOrigin, data: { channel: 'miyoo-bridge/1', frameId: 'frame', token: 'secret', ...data },
+  });
+  const flushRaf = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const fn of batch) fn();
+  };
+  const plain = value => JSON.parse(JSON.stringify(value));
+  return { send, signals, flushRaf, rafQueue, listeners, plain };
+}
+
+test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {
+  const btn = {
+    tagName: 'BUTTON', localName: 'button', id: 'pay', selectors: ['#pay'],
+    textContent: '去结算', attrs: { 'aria-label': '去结算' },
+    getBoundingClientRect: () => ({ left: 40, top: 700, right: 350, bottom: 748, width: 310, height: 48 }),
+  };
+  const byText = {
+    tagName: 'BUTTON', localName: 'button', selectors: [],
+    textContent: '提交订单',
+    getBoundingClientRect: () => ({ left: 20, top: 200, right: 160, bottom: 244, width: 140, height: 44 }),
+  };
+  const byPoint = {
+    tagName: 'BUTTON', localName: 'button', selectors: [],
+    textContent: '点选按钮',
+    getBoundingClientRect: () => ({ left: 100, top: 300, right: 200, bottom: 350, width: 100, height: 50 }),
+  };
+  const hiddenBtn = {
+    tagName: 'BUTTON', localName: 'button', selectors: ['#hidden'],
+    textContent: '隐藏按钮', attrs: { hidden: '' },
+    getBoundingClientRect: () => ({ left: 20, top: 100, right: 120, bottom: 140, width: 100, height: 40 }),
+  };
+  let offY = 900;
+  const scrollBtn = {
+    tagName: 'BUTTON', localName: 'button', selectors: ['#scroll'],
+    textContent: '滚动按钮',
+    getBoundingClientRect: () => ({ left: 50, top: offY, right: 190, bottom: offY + 44, width: 140, height: 44 }),
+  };
+  const b = linkBridge({ route: '/cart?step=1', elements: [btn, byText, byPoint, hiddenBtn, scrollBtn] });
+  await b.send({ type: 'init' });
+  await b.send({
+    id: 'req-1', type: 'request', cmd: 'syncLinkAnchors', payload: {
+      anchors: [
+        { id: 'l-sel', anchor: { selector: '#pay', text: '提交订单', route: '/cart?step=1' } },
+        { id: 'l-broken', anchor: { selector: '#missing', text: '提交订单', point: { x: 0.4, y: 0.38 } } },
+        { id: 'l-text', anchor: { text: '提交订单', route: '/cart' } },
+        { id: 'l-point', anchor: { point: { x: 0.38, y: 0.38 } } },
+        { id: 'l-hidden', anchor: { selector: '#hidden' } },
+        { id: 'l-offscreen', anchor: { selector: '#scroll' } },
+        { id: 'l-route-miss', anchor: { selector: '#pay', route: '/other' } },
+      ],
+    },
+  });
+  b.flushRaf();
+  assert.equal(b.rafQueue.length, 0, '不留下空转 rAF');
+  const msg = b.plain(b.signals.filter(item => item.type === 'link-anchors').at(-1));
+  assert.ok(msg);
+  assert.deepEqual(msg.anchors['l-sel'], { status: 'resolved', rect: { x: 40, y: 700, w: 310, h: 48 }, viewport: { w: 390, h: 844 } });
+  assert.deepEqual(msg.anchors['l-broken'], { status: 'not-found', rect: null, viewport: { w: 390, h: 844 } });
+  assert.deepEqual(msg.anchors['l-text'], { status: 'resolved', rect: { x: 20, y: 200, w: 140, h: 44 }, viewport: { w: 390, h: 844 } });
+  assert.deepEqual(msg.anchors['l-point'], { status: 'resolved', rect: { x: 100, y: 300, w: 100, h: 50 }, viewport: { w: 390, h: 844 } });
+  assert.deepEqual(msg.anchors['l-hidden'], { status: 'hidden', rect: null, viewport: { w: 390, h: 844 } });
+  assert.deepEqual(msg.anchors['l-offscreen'], { status: 'offscreen', rect: null, viewport: { w: 390, h: 844 } });
+  assert.deepEqual(msg.anchors['l-route-miss'], { status: 'not-found', rect: null, viewport: { w: 390, h: 844 } });
+  for (const entry of Object.values(msg.anchors)) {
+    assert.deepEqual(Object.keys(entry).sort(), ['rect', 'status', 'viewport']);
+  }
+
+  // 多次滚动合帧，且内容未变时不重复发送。
+  const beforeCount = b.signals.filter(item => item.type === 'link-anchors').length;
+  b.listeners.get('scroll')();
+  b.listeners.get('scroll')();
+  b.flushRaf();
+  assert.equal(b.signals.filter(item => item.type === 'link-anchors').length, beforeCount);
+
+  offY = 500;
+  b.listeners.get('scroll')();
+  b.flushRaf();
+  assert.equal(b.signals.filter(item => item.type === 'link-anchors').length, beforeCount + 1);
+  assert.deepEqual(b.plain(b.signals.filter(item => item.type === 'link-anchors').at(-1).anchors['l-offscreen']), {
+    status: 'resolved', rect: { x: 50, y: 500, w: 140, h: 44 }, viewport: { w: 390, h: 844 },
+  });
+});
+
+test('syncLinkAnchors 支持同源嵌套子帧并在跨源子帧安全回退', async () => {
+  const frameWindow = { postMessage() {} };
+  const nestedDoc = {
+    URL: 'https://canvas.example/child',
+    head: {},
+    documentElement: { hasAttribute: () => true },
+    querySelector: () => null,
+  };
+  const sameOriginFrame = {
+    tagName: 'IFRAME', localName: 'iframe', selectors: ['#sub'],
+    offsetWidth: 300, offsetHeight: 400, clientLeft: 2, clientTop: 2,
+    contentWindow: Object.assign(frameWindow, { origin: 'https://canvas.example' }),
+    contentDocument: nestedDoc,
+    getBoundingClientRect: () => ({ left: 40, top: 100, right: 340, bottom: 500, width: 300, height: 400 }),
+  };
+  const crossOriginFrame = {
+    tagName: 'IFRAME', localName: 'iframe', selectors: ['#cross'],
+    offsetWidth: 300, offsetHeight: 200, clientLeft: 0, clientTop: 0,
+    contentWindow: { get origin() { throw new Error('跨域'); } },
+    get contentDocument() { throw new Error('跨域'); },
+    getBoundingClientRect: () => ({ left: 40, top: 520, right: 340, bottom: 720, width: 300, height: 200 }),
+  };
+  const b = linkBridge({ elements: [sameOriginFrame, crossOriginFrame], nested: { frame: sameOriginFrame } });
+  await b.send({ type: 'init' });
+  // 模拟同源子帧完成握手并回报内部锚点。
+  await b.send({ type: 'hello', sandboxed: false }, frameWindow, 'https://canvas.example');
+  const initMsg = [];
+  frameWindow.postMessage = msg => initMsg.push(msg);
+  await b.send({ type: 'hello', sandboxed: false }, frameWindow, 'https://canvas.example');
+  await b.send({
+    id: 'req-nested', type: 'request', cmd: 'syncLinkAnchors', payload: {
+      anchors: [
+        { id: 'l-in', anchor: { selector: 'miyoo-frame:["#sub","#inner"]' } },
+        { id: 'l-cross', anchor: { selector: 'miyoo-frame:["#cross","#inner"]' } },
+      ],
+    },
+  });
+  b.flushRaf();
+  let msg = b.plain(b.signals.filter(item => item.type === 'link-anchors').at(-1));
+  assert.equal(msg.anchors['l-cross'].status, 'not-found');
+  // 构造子帧 token/frameId 回信。
+  const helloReply = b.listeners.get('message');
+  const frameObj = initMsg[0];
+  assert.ok(frameObj);
+  helloReply({
+    source: frameWindow, origin: 'https://canvas.example',
+    data: {
+      channel: 'miyoo-bridge/1', type: 'link-anchors', frameId: frameObj.frameId, token: frameObj.token,
+      anchors: { 'l-in': { status: 'resolved', rect: { x: 10, y: 20, w: 80, h: 30 }, viewport: { w: 296, h: 396 } } },
+    },
+  });
+  b.flushRaf();
+  msg = b.plain(b.signals.filter(item => item.type === 'link-anchors').at(-1));
+  assert.deepEqual(msg.anchors['l-in'], {
+    status: 'resolved', rect: { x: 52, y: 122, w: 80, h: 30 }, viewport: { w: 390, h: 844 },
+  });
+});
