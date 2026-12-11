@@ -357,7 +357,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
 }
 
 export function DeviceFrame({ board, source, display, interactive, mode, bridges, children }) {
-  const { w, h, kind, top, bottom, left, right, island } = board.device;
+  const { w, h, kind, top, bottom, left, right, island, statusPosition, cameraCutout } = board.device;
   const tabBar = useMemo(
     () => (isAppTabBarActive(board, source) ? normalizeTabBar(board.context?.tabBar) : null),
     [board, source],
@@ -384,12 +384,13 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
   const contentBottom = consumedBottom ? 0 : bottom;
   const contentLeft = consumedLeft ? 0 : left;
 
+  const statusConsumed = statusPosition === 'right' ? consumedRight : consumedTop;
   const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
   const overrideColor = activeLayerIndex === 0 ? parseStatusBarColor(board.context?.statusBarColor) : null;
   let stripBg;
   let leftTone = defaultTone;
   let rightTone = defaultTone;
-  if (consumedTop) {
+  if (statusConsumed) {
     leftTone = appearance?.leftTone ?? defaultTone;
     rightTone = appearance?.rightTone ?? defaultTone;
   } else if (overrideColor) {
@@ -410,7 +411,7 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
 
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     style={{ '--screen-width': w + 'px', width: w, height: h }}>
-    {top > 0 && <div className="device-status" data-overlay={consumedTop || undefined}
+    {statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay={consumedTop || undefined}
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
         <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
@@ -419,6 +420,14 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
           <img src={cellular} alt="" /><img src={wifi} alt="" /><img src={battery} alt="" />
         </HStack>
       </>}
+    </div>}
+    {statusPosition === 'right' && right > 0 && <div className="device-duo-status" data-overlay={consumedRight || undefined}
+      style={{ width: right, ...(stripBg && !consumedRight && { background: stripBg }) }} aria-hidden="true">
+      <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
+      {cameraCutout && <div className="device-duo-camera" />}
+      <div className="device-duo-icons device-status-slot" data-slot="right" data-tone={rightTone}>
+        <img src={cellular} alt="" /><img src={wifi} alt="" /><img src={battery} alt="" />
+      </div>
     </div>}
     <div className="device-content" style={{
       width: Math.max(0, w - contentLeft - contentRight),
