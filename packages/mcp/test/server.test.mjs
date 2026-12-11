@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createCanvasTools, MAX_STDIN_LINE_BYTES } from '../server.mjs';
-import { computeAutoPosition } from '../layout-helper.mjs';
+import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
+import { devicePresets } from '../../canvas/src/board/devices.mjs';
+import { iconNames } from '../../canvas/src/ui/icon-names.mjs';
 import { CANVAS_HOSTNAME, canvasOriginFor, LEGACY_CANVAS_HOSTNAME, stopRunningServer } from '../../server/control.mjs';
 import { projectIdFor, resolveProjectLocation } from '../../server/project-location.mjs';
 import { start } from '../../server/server.mjs';
@@ -817,4 +819,107 @@ test('MCP 默认使用 miyoo.localhost、拒绝旧域名主机并原样透传显
   const [legacyCode] = await once(legacyProc, 'exit');
   assert.equal(legacyCode, 1);
   assert.match(legacyErr, /画布服务必须使用无凭据的本机 HTTP\(S\) 地址/);
+});
+
+test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t => {
+  assert.deepEqual(Object.keys(DEVICE_PRESETS), Object.keys(devicePresets));
+  const iconsSource = await readFile(new URL('../../canvas/src/ui/icons.jsx', import.meta.url), 'utf8');
+  const start = iconsSource.indexOf('export const icons = Object.freeze({');
+  const end = iconsSource.indexOf('});', start);
+  assert.ok(start >= 0 && end > start, '未找到 icons.jsx 的导出表');
+  const jsxKeys = iconsSource
+    .slice(start + 'export const icons = Object.freeze({'.length, end)
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(part => part.split(':')[0].trim());
+  assert.deepEqual([...iconNames].sort(), [...new Set(jsxKeys)].sort(), 'icon-names.mjs 必须与 icons.jsx 保持 1:1 同步');
+
+  const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-sync-'));
+  await cp(fixture, project, { recursive: true });
+  t.after(() => rm(project, { recursive: true, force: true }));
+
+  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49994)]);
+  const listed = await c.rpc('tools/list', {});
+  const upsertTool = listed.result.tools.find(item => item.name === 'miyoo_upsert_board');
+  assert.ok(upsertTool);
+  const deviceDesc = upsertTool.inputSchema.properties.device.description;
+  const contextDesc = upsertTool.inputSchema.properties.context.description;
+  for (const id of Object.keys(devicePresets)) {
+    assert.ok(deviceDesc.includes(id), `device 描述缺少预设 ${id}`);
+  }
+  for (const icon of iconNames) {
+    assert.ok(contextDesc.includes(icon), `context 描述缺少图标 ${icon}`);
+  }
+
+  const guideFromTool = await c.tool('miyoo_guide', {}, { raw: true });
+  const guideFromDisk = await readFile(new URL('../guide.md', import.meta.url), 'utf8');
+  assert.equal(guideFromTool, guideFromDisk);
+  for (const [id, preset] of Object.entries(devicePresets)) {
+    assert.ok(guideFromDisk.includes(id), `guide.md 缺少预设 ${id}`);
+    assert.ok(guideFromDisk.includes(`${preset.w}×${preset.h}`), `guide.md 缺少预设尺寸 ${id} (${preset.w}×${preset.h})`);
+  }
+  for (const icon of iconNames) {
+    assert.ok(guideFromDisk.includes(`\`${icon}\``), `guide.md 缺少 tabBar 图标 ${icon}`);
+  }
+});
+
+test('miyoo_upsert_board 支持 context 合并/删键/白名单校验及横屏布局尺寸互换', async t => {
+  const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-ctx-'));
+  await cp(fixture, project, { recursive: true });
+  t.after(() => rm(project, { recursive: true, force: true }));
+
+  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49995)]);
+  const res1 = await c.tool('miyoo_upsert_board', {
+    boardId: 'app-home',
+    title: 'App 首页',
+    device: 'iphone-15-pro',
+    context: {
+      orientation: 'landscape',
+      host: 'app-ios',
+      navigation: 'stack',
+      statusBarColor: '#112233',
+      safeArea: { top: 0, bottom: 21 },
+      tabBar: {
+        items: [
+          { id: 'home', label: '首页', icon: 'LayoutGrid', path: '/home' },
+          { id: 'bag', label: '购物袋', icon: 'ShoppingBag', path: '/bag' },
+        ],
+        active: 'home',
+      },
+      'x-custom': 'yes',
+    },
+  });
+  assert.equal(res1.board.device, 'iphone-15-pro');
+  assert.equal(res1.board.context.orientation, 'landscape');
+  assert.equal(res1.board.context.host, 'app-ios');
+  assert.deepEqual(resolveBoardSize(res1.board, {}, undefined), { w: 852, h: 393 });
+
+  // 合并更新：只传 statusBarColor 与 safeArea.top: null，其余保留；随后整键传 null 清除。
+  const res2 = await c.tool('miyoo_upsert_board', {
+    boardId: 'app-home',
+    context: { statusBarColor: null, safeArea: { top: null } },
+  });
+  assert.equal(res2.board.context.host, 'app-ios');
+  assert.equal(res2.board.context.statusBarColor, undefined);
+  assert.deepEqual(res2.board.context.safeArea, { bottom: 21 });
+
+  const state = await c.tool('miyoo_get_state', {});
+  const appBoard = state.boards.find(item => item.id === 'app-home');
+  assert.equal(appBoard.device, 'iphone-15-pro');
+  assert.equal(appBoard.context.host, 'app-ios');
+
+  // 非法字段（非白名单且非 x-*）与非法 orientation 均拒绝。
+  await c.tool('miyoo_upsert_board', {
+    boardId: 'app-home',
+    context: { unknownField: 1 },
+  }, { fail: true });
+  await c.tool('miyoo_upsert_board', {
+    boardId: 'app-home',
+    context: { orientation: 'upside-down' },
+  }, { fail: true });
+
+  // context: null 清除整个 context。
+  const res3 = await c.tool('miyoo_upsert_board', { boardId: 'app-home', context: null });
+  assert.equal(res3.board.context, undefined);
 });

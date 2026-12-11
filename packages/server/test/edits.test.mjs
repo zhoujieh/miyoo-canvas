@@ -503,4 +503,44 @@ test('context 字段支持部分合并、null 删除及横竖屏与状态栏色�
   assert.equal(s2.context.orientation, 'landscape');
   assert.equal(s2.context.statusBarColor, undefined);
   assert.equal(s2.context.safeArea, undefined);
+
+  for (const bad of [
+    { navigation: 'drawer' },
+    { tabBar: { items: [{ id: 'a', label: 'A', icon: 'User' }] } },
+    { tabBar: { items: [{ id: 'a', label: '', icon: 'User' }, { id: 'b', label: 'B', icon: 'User' }] } },
+  ]) {
+    const res = await send('canvas', delPatch.body.etag, { scene, changes: { context: bad } });
+    assert.equal(res.status, 422, JSON.stringify(bad));
+  }
+
+  const tabPatch = await send('canvas', delPatch.body.etag, {
+    scene,
+    changes: {
+      context: {
+        host: 'app-ios',
+        navigation: 'stack',
+        tabBar: {
+          active: 'home',
+          items: [
+            { id: 'home', label: '首页', icon: 'LayoutGrid', path: '/home' },
+            { id: 'me', label: '我的', icon: 'User' },
+          ],
+        },
+      },
+    },
+  });
+  assert.equal(tabPatch.status, 200);
+  const s3 = tabPatch.body.data.scenes.find(item => item.id === scene);
+  assert.equal(s3.context.host, 'app-ios');
+  assert.equal(s3.context.navigation, 'stack');
+  assert.equal(s3.context.tabBar.items.length, 2);
+
+  const clearTabPatch = await send('canvas', tabPatch.body.etag, {
+    scene,
+    changes: { context: { tabBar: null, navigation: null } },
+  });
+  assert.equal(clearTabPatch.status, 200);
+  const s4 = clearTabPatch.body.data.scenes.find(item => item.id === scene);
+  assert.equal(s4.context.tabBar, undefined);
+  assert.equal(s4.context.navigation, undefined);
 });

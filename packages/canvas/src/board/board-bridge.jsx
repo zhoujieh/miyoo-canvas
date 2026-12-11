@@ -1,18 +1,61 @@
 import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
+import {
+  clearExitingLayer,
+  createStackState,
+  markStackUnloaded,
+  MAX_STACK_DEPTH,
+  popStackLayer,
+  pushStackLayer,
+  switchStackTab,
+  syncStackConfig,
+} from './app-stack.mjs';
 
 const channel = 'miyoo-bridge/1';
+const noopSubscribe = () => () => {};
+
+function toStackSnapshot(stack) {
+  if (!stack) return null;
+  const activeLayer = stack.layers[stack.layers.length - 1] ?? null;
+  return {
+    ...stack,
+    depth: stack.layers.length,
+    maxDepth: MAX_STACK_DEPTH,
+    activeLayerId: activeLayer?.id ?? null,
+    activeLayerIndex: Math.max(0, stack.layers.length - 1),
+  };
+}
 
 export function useBoardBridges() {
   const [bridges] = useState(() => {
     const frames = new Map();
+    const layerFrames = new Map();
+    const stacks = new Map();
+    const stackSnapshots = new WeakMap();
+    const exitTimers = new Map();
     const listeners = new Set();
     let version = 0;
     const changed = () => {
       version += 1;
       for (const listener of listeners) listener();
     };
-    return {
+    const clearExitTimer = id => {
+      const timer = exitTimers.get(id);
+      if (timer) {
+        clearTimeout(timer);
+        exitTimers.delete(id);
+      }
+    };
+    const snapshotFor = stack => {
+      if (!stack) return null;
+      let snap = stackSnapshots.get(stack);
+      if (!snap) {
+        snap = toStackSnapshot(stack);
+        stackSnapshots.set(stack, snap);
+      }
+      return snap;
+    };
+    const api = {
       get: id => frames.get(id),
       version: () => version,
       subscribe(listener) {
@@ -29,10 +72,113 @@ export function useBoardBridges() {
           }
         };
       },
+      mountLayer(id, layerId, isTop, frame) {
+        let boardLayers = layerFrames.get(id);
+        if (!boardLayers) {
+          boardLayers = new Map();
+          layerFrames.set(id, boardLayers);
+        }
+        boardLayers.set(layerId, frame);
+        if (isTop) frames.set(id, frame);
+        else if (frames.get(id) === frame) frames.delete(id);
+        changed();
+        return () => {
+          const current = layerFrames.get(id);
+          if (current?.get(layerId) === frame) {
+            current.delete(layerId);
+            if (!current.size) layerFrames.delete(id);
+          }
+          if (frames.get(id) === frame) frames.delete(id);
+          changed();
+        };
+      },
+      peekOrInitStack(id, baseUrl, tabBar, stackActive) {
+        let current = stacks.get(id);
+        if (!current) {
+          current = createStackState(baseUrl, tabBar, { stackActive });
+          stacks.set(id, current);
+        }
+        return snapshotFor(current);
+      },
+      syncStack(id, baseUrl, tabBar, stackActive) {
+        const prev = stacks.get(id);
+        const next = prev ? syncStackConfig(prev, { baseUrl, tabBar, stackActive }) : createStackState(baseUrl, tabBar, { stackActive });
+        if (next !== prev) {
+          if (prev && next.layers.length === 1 && prev.baseUrl !== next.baseUrl) clearExitTimer(id);
+          stacks.set(id, next);
+          changed();
+        }
+        return snapshotFor(next);
+      },
+      getStack: id => snapshotFor(stacks.get(id)),
+      pushPage(id, payload) {
+        const prev = stacks.get(id);
+        if (!prev) return { pushed: false };
+        const next = pushStackLayer(prev, payload);
+        if (next === prev) return { pushed: false, depth: prev.layers.length };
+        if (next.layers.length > prev.layers.length) clearExitTimer(id);
+        stacks.set(id, next);
+        changed();
+        return { pushed: next.layers.length > prev.layers.length, depth: next.layers.length };
+      },
+      popPage(id) {
+        const prev = stacks.get(id);
+        if (!prev || prev.layers.length <= 1) return false;
+        const next = popStackLayer(prev);
+        if (next === prev) return false;
+        stacks.set(id, next);
+        const topLayerId = next.layers[next.layers.length - 1]?.id;
+        const nextFrame = topLayerId ? layerFrames.get(id)?.get(topLayerId) : undefined;
+        if (nextFrame) frames.set(id, nextFrame);
+        else frames.delete(id);
+        clearExitTimer(id);
+        const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        exitTimers.set(id, setTimeout(() => api.clearExit(id), reduced ? 16 : 360));
+        changed();
+        return true;
+      },
+      selectTab(id, item, source) {
+        const prev = stacks.get(id);
+        if (!prev) return;
+        const next = switchStackTab(prev, item, source);
+        if (next !== prev) {
+          clearExitTimer(id);
+          stacks.set(id, next);
+          changed();
+        }
+      },
+      markStackUnloaded(id) {
+        const prev = stacks.get(id);
+        if (!prev) return;
+        const next = markStackUnloaded(prev);
+        if (next !== prev) {
+          clearExitTimer(id);
+          stacks.set(id, next);
+          changed();
+        }
+      },
+      clearExit(id) {
+        clearExitTimer(id);
+        const prev = stacks.get(id);
+        const next = clearExitingLayer(prev);
+        if (next && next !== prev) {
+          stacks.set(id, next);
+          changed();
+        }
+      },
+      clearStack(id) {
+        clearExitTimer(id);
+        if (stacks.delete(id)) changed();
+      },
       changed,
     };
+    return api;
   });
   return bridges;
+}
+
+export function useAppStackState(bridges, id) {
+  return useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
 }
 
 export function useBridgeUpdates(bridges) {
@@ -69,13 +215,15 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, changed, onStatus, onLinkAnchors) {
+function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
   let binding;
+  let probingBinding;
   let loaded = false;
   let space = false;
+  let canGoBack = false;
   let state;
   let appliedTheme;
   let anchorPoints = {}, linkAnchors = {};
@@ -125,7 +273,9 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
   function reset(clearShell = false) {
     const hadLinks = Object.keys(linkAnchors).length > 0;
     binding = undefined;
+    probingBinding = undefined;
     state = undefined;
+    canGoBack = false;
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
     anchorPoints = {};
@@ -152,8 +302,35 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
     changed();
   }
 
+  function sendRequest(cmd, payload, timeoutMs = cmd === 'focusAnchor' ? 16000 : 1500) {
+    const id = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('页面桥响应超时'));
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      send({ type: 'request', id, cmd, payload });
+    });
+  }
+
   function onLoad() {
     loaded = true;
+    if (binding) {
+      // Chromium 跨域 OOPIF 在同文档 history.pushState + history.back() 后会补发一次 load；若 ping 仍响应则保留现存绑定。
+      const current = binding;
+      probingBinding = current;
+      void sendRequest('ping', {}, 400).then(() => {
+        if (probingBinding === current) probingBinding = undefined;
+      }, () => {
+        if (probingBinding === current) probingBinding = undefined;
+        if (binding === current) {
+          invalidate(false);
+          if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
+        }
+      });
+      return;
+    }
     invalidate(false);
     if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
     if (!source.bridgeOrigin) onStatus('ready');
@@ -164,9 +341,14 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
     const data = event.data;
     if (data?.channel !== channel) return;
     if (data.type === 'hello') {
-      if (!loaded || binding) return;
+      if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
+      if (binding && binding === probingBinding) {
+        probingBinding = undefined;
+        invalidate(false);
+        if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
+      }
       binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
       send({ type: 'init' });
       if (desiredSafeArea) {
@@ -246,6 +428,15 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
         clientX: rect.left + data.x * rect.width / iframe.clientWidth,
         clientY: rect.top + data.y * rect.height / iframe.clientHeight,
       }));
+    } else if (data.type === 'navigationState' && typeof data.canGoBack === 'boolean') {
+      if (canGoBack !== data.canGoBack) {
+        canGoBack = data.canGoBack;
+        changed();
+      }
+    } else if (data.type === 'push-page' && typeof data.url === 'string' && data.url) {
+      onStackEvent?.({ type: 'push-page', url: data.url });
+    } else if (data.type === 'pop-page') {
+      onStackEvent?.({ type: 'pop-page' });
     } else if (data.type === 'link-anchors') {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     }
@@ -259,6 +450,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
     get anchorPoints() { return anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
+    get canGoBack() { return canGoBack; },
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
     supportsInspection: Boolean(source.bridgeOrigin),
@@ -268,15 +460,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
     },
     request(cmd, payload) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
-      const id = crypto.randomUUID();
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error('页面桥响应超时'));
-        }, cmd === 'focusAnchor' ? 16000 : 1500);
-        pending.set(id, { resolve, reject, timer });
-        send({ type: 'request', id, cmd, payload });
-      });
+      return sendRequest(cmd, payload);
     },
     applyTheme(theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;
@@ -293,6 +477,9 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
         },
         isPc: Boolean(next?.isPc),
         theme: next?.theme === 'dark' ? 'dark' : 'light',
+        stackEnabled: Boolean(next?.stackEnabled),
+        hasStackParent: Boolean(next?.hasStackParent),
+        themeParam: typeof next?.themeParam === 'string' ? next.themeParam : '',
       };
       desiredSafeArea = normalized;
       if (!binding) return;
@@ -316,34 +503,57 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
     },
   };
 }
-export function LiveFrame({ board, source, interactive, mode, bridges, hidden, onStatus }) {
+export function LiveFrame({
+  board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
+  interactive, mode, bridges, hidden, onStatus, onStackEvent,
+}) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
   const controller = useRef(null);
+  const stackEventRef = useRef(onStackEvent);
+  const [frameInstance, setFrameInstance] = useState(null);
+  stackEventRef.current = onStackEvent;
+  const frameUrl = url ?? source.url;
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
-    const frame = connect(ref.current, source, () => {
-      frame.applyTheme(theme.current);
-      bridges.changed();
-    }, onStatus, () => notifyLinkAnchors(bridges));
+    const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
+    const frame = connect(
+      ref.current,
+      layerSource,
+      () => {
+        frame.applyTheme(theme.current);
+        bridges.changed();
+      },
+      onStatus,
+      () => notifyLinkAnchors(bridges),
+      event => stackEventRef.current?.(event),
+    );
     controller.current = frame;
-    const unmount = bridges.mount(board.id, frame);
+    setFrameInstance(frame);
     return () => {
       frame.close();
       controller.current = null;
-      unmount();
+      setFrameInstance(null);
     };
-  }, [board.id, bridges, source.url, source.bridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.themeVia, onStatus]);
+
+  useLayoutEffect(() => {
+    if (!frameInstance) return undefined;
+    if (layerId) return bridges.mountLayer(board.id, layerId, isTop, frameInstance);
+    return bridges.mount(board.id, frameInstance);
+  }, [board.id, bridges, layerId, isTop, frameInstance]);
+
   useLayoutEffect(() => {
     controller.current?.applyTheme(board.theme);
   }, [board.theme]);
 
-  const key = useBridgeDocument(bridges, board.id);
+  const key = useSyncExternalStore(bridges.subscribe, () => frameInstance?.documentKey);
+  const activeInteractive = Boolean(interactive && isTop);
   useLayoutEffect(() => {
     const frame = controller.current;
     if (!key) return;
-    void frame.request('setCanvasTool', { tool: interactive ? mode : 'preview' }).catch(() => {});
-    void frame.request('canvas-zoom-shortcuts', { active: interactive }).catch(() => {});
+    void frame.request('setCanvasTool', { tool: activeInteractive ? mode : 'preview' }).catch(() => {});
+    void frame.request('canvas-zoom-shortcuts', { active: activeInteractive }).catch(() => {});
     const node = ref.current;
     let animation, prior;
     function measure() {
@@ -357,22 +567,25 @@ export function LiveFrame({ board, source, interactive, mode, bridges, hidden, o
       const signature = JSON.stringify(metrics);
       if (signature !== prior) {
         prior = signature;
-        void frame.request('canvas-metrics', { active: interactive, metrics }).catch(() => {});
+        void frame.request('canvas-metrics', { active: activeInteractive, metrics }).catch(() => {});
       }
-      if (interactive) animation = requestAnimationFrame(measure);
+      if (activeInteractive) animation = requestAnimationFrame(measure);
     }
     measure();
     return () => cancelAnimationFrame(animation);
-  }, [key, interactive, mode]);
+  }, [key, activeInteractive, mode]);
 
   const { top, right, bottom, left, isPc } = board.device;
   useLayoutEffect(() => {
-    controller.current?.applySafeArea({ top, right, bottom, left, isPc, theme: board.theme });
-  }, [key, top, right, bottom, left, isPc, board.theme]);
+    controller.current?.applySafeArea({
+      top, right, bottom, left, isPc, theme: board.theme,
+      stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
+    });
+  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam]);
 
-  return <iframe ref={ref} className="board-live-frame" title={board.title} src={source.url}
+  return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
-    tabIndex={interactive && !hidden ? 0 : -1} data-interactive={interactive} />;
+    tabIndex={activeInteractive && !hidden ? 0 : -1} data-interactive={activeInteractive} />;
 }
 
 const linkAnchorStatuses = new Set(['resolved', 'not-found', 'hidden', 'offscreen']);

@@ -1,15 +1,11 @@
+import { devicePresets } from '../canvas/src/board/devices.mjs';
+
 export const COL_GAP = 160;
 export const ROW_GAP = 120;
 export const HEADING_HEIGHT = 44;
 export const MAX_ROW_WIDTH = 2400;
 
-export const DEVICE_PRESETS = {
-  phone: { w: 390, h: 844 },
-  'phone-small': { w: 360, h: 640 },
-  tablet: { w: 768, h: 1024 },
-  desktop: { w: 1440, h: 900 },
-  'desktop-wide': { w: 1920, h: 1080 },
-};
+export const DEVICE_PRESETS = devicePresets;
 
 export function resolveBoardSize(board, canvas, profile) {
   const resolve = value => {
@@ -22,7 +18,13 @@ export function resolveBoardSize(board, canvas, profile) {
     }
     return null;
   };
-  return resolve(board?.device) ?? resolve(canvas?.defaults?.device) ?? DEVICE_PRESETS.phone;
+  const resolved = resolve(board?.device) ?? resolve(canvas?.defaults?.device) ?? DEVICE_PRESETS.phone;
+  const isPc = resolved.kind === 'pc' || resolved.category === 'pc';
+  const landscape = !isPc && board?.context?.orientation === 'landscape';
+  return {
+    w: landscape ? resolved.h : resolved.w,
+    h: landscape ? resolved.w : resolved.h,
+  };
 }
 
 function boxesOverlap(a, b) {

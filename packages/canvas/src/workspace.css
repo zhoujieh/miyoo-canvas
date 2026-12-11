@@ -137,6 +137,27 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   background: var(--colors-device-light); color: var(--colors-device-dark);
 }
 .device-content { position: relative; flex: none; overflow: hidden; background: var(--colors-device-light); }
+.device-stack { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.device-stack-layer {
+  position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--colors-device-light);
+}
+.device-stack-layer[data-stack-parked="true"] { visibility: hidden; pointer-events: none; }
+.device-layer-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.device-tabbar {
+  flex: none; height: 49px; display: flex; align-items: stretch; justify-content: space-around;
+  background: var(--colors-device-light); color: var(--colors-device-muted);
+  box-shadow: inset 0 1px 0 var(--edge-weak);
+}
+.device-tabbar[data-interactive="false"] { pointer-events: none; }
+.device-tab {
+  flex: 1; min-width: 0; border: 0; padding: 4px 2px; margin: 0; background: transparent;
+  color: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  cursor: pointer; font: inherit;
+}
+.device-tab[data-tab-active="true"] { color: var(--colors-review); }
+.device-tab:focus-visible { outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color); outline-offset: -2px; }
+.device-tab-label { font: 500 10px/12px var(--typography-family); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-live-frame { display: block; width: 100%; height: 100%; border: 0; }
 .board-live-frame[data-interactive="false"], .canvas-plane[data-space-pan] .board-live-frame { pointer-events: none; }
 .board-image { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -154,7 +175,8 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .device-status-slot { display: inline-flex; align-items: center; }
 .device-status-end { display: flex; align-items: center; gap: 6px; }
 .device-status-end img { height: 12px; width: auto; }
-.device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content { background: var(--colors-device-dark); }
+.device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content,
+.device-screen[data-board-theme="dark"] .device-stack-layer, .device-screen[data-board-theme="dark"] .device-tabbar { background: var(--colors-device-dark); }
 .device-screen[data-board-theme="dark"] :is(.device-status, .pending-board, .pending-board .astryx-text) { color: var(--colors-device-light); }
 .device-screen[data-board-theme="dark"] .device-status-end img { filter: brightness(0) invert(1); }
 .device-screen[data-board-theme="dark"] .device-home::before { background: var(--colors-device-light); }

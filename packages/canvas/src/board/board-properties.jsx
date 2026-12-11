@@ -8,6 +8,7 @@ import { PreviewDialog } from '../workspace/preview-dialog';
 import { Field, Segmented } from '../ui';
 import { InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
+import { useAppStackState } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
 
 const scenesFields = {
@@ -193,9 +194,14 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
       {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
     </VStack>;
   }
-  function device({ board, data, oversizedServices, onSelect, onOrientation }) {
+  function device({ board, data, oversizedServices, stack, onSelect, onOrientation }) {
     const raw = draft?.values.device;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
+    const stackText = stack?.stackActive
+      ? (stack.stackNotice
+        ? `页面栈：第 ${stack.depth} 层 / 上限 ${stack.maxDepth} · ${stack.stackNotice}`
+        : `页面栈：第 ${stack.depth} 层 / 上限 ${stack.maxDepth}`)
+      : null;
     return <VStack gap={1}>
       <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
         orientation={board.device.orientation} disabled={history.pending || dirty}
@@ -207,6 +213,8 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
           readOnly={history.pending} onChange={event => change('device', w + ' × ' + event.target.value)} />
       </HStack>
       <Text type="caption" data-testid="safe-area-rewrite-status">{rewriteStatusText(board, data, oversizedServices)}</Text>
+      {stackText && <Text type="caption" data-testid="stack-status">{stackText}</Text>}
+      {stack?.tabNotice && <Text type="caption" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
       {errors.device && <Text type="caption" role="alert">{errors.device}</Text>}
     </VStack>;
   }
@@ -249,10 +257,11 @@ export function BoardHistoryMenu({ history }) {
     ]} />;
 }
 
-export function BoardProperties({ data, id, boards, history, oversizedServices }) {
+export function BoardProperties({ data, id, boards, bridges, history, oversizedServices }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
   const [customPreset, setCustomPreset] = useState(false);
   const [sizeDialog, setSizeDialog] = useState(null);
+  const stack = useAppStackState(bridges, id);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
   if (!item) return null;
   const etag = data.etags.canvas;
@@ -285,7 +294,7 @@ export function BoardProperties({ data, id, boards, history, oversizedServices }
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
         {section('基本', <>{field('title')}<HStack gap={1} className="ui-board-dimensions">{field('status')}{field('theme')}</HStack></>)}
-        {section('设备', <>{device({ board, data, oversizedServices, onSelect: selectDevice, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
+        {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
       </>}
     </PropertyForm>
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}

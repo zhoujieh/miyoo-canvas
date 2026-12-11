@@ -31,8 +31,15 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       const boards = new Map(scene.boards.map(board => [board.id, board]));
       const geometry = new Map();
       const anchors = new Map();
+      function routeMatchesLayer(item) {
+        const stack = bridges.getStack?.(item?.scene);
+        if (!stack?.stackActive) return true;
+        const activeRoute = bridges.get(item.scene)?.state?.route;
+        if (!activeRoute || item.route === undefined) return true;
+        return item.route === activeRoute;
+      }
       function include(item, id = item?.id) {
-        if (!item?.['x-anchor'] || !boards.has(item.scene)) return;
+        if (!item?.['x-anchor'] || !boards.has(item.scene) || !routeMatchesLayer(item)) return;
         if (!anchors.has(item.scene)) anchors.set(item.scene, []);
         anchors.get(item.scene).push({ id, anchor: item['x-anchor'] });
       }
@@ -54,11 +61,15 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       }
       function point(item, keepOffscreen = false, id = item?.id) {
         if (!item || !boards.has(item.scene)) return null;
+        if (!keepOffscreen && !routeMatchesLayer(item)) return null;
         if (!geometry.has(item.scene)) {
-          const node = viewport.querySelector('[data-board="' + CSS.escape(item.scene) + '"] .device-content');
-          const size = contentSize(boards.get(item.scene));
+          const esc = CSS.escape(item.scene);
+          const node = viewport.querySelector(`[data-board="${esc}"] .device-stack-layer[data-stack-top="true"] .device-layer-body`) ??
+            viewport.querySelector(`[data-board="${esc}"] .device-content`);
+          const activeBridge = bridges.get(item.scene);
+          const size = activeBridge?.state?.viewport ?? contentSize(boards.get(item.scene));
           geometry.set(item.scene, node && {
-            rect: node.getBoundingClientRect(), size, scroll: Math.max(0, bridges.get(item.scene)?.state?.scrollY ?? 0),
+            rect: node.getBoundingClientRect(), size, scroll: Math.max(0, activeBridge?.state?.scrollY ?? 0),
           });
         }
         const owner = geometry.get(item.scene);

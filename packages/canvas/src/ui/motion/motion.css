@@ -237,3 +237,24 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   pointer-events: none;
 }
+
+.device-stack-layer[data-stack-enter="true"] {
+  transform: translateX(0);
+  transition: transform var(--motion-stack) var(--ease-out);
+}
+@starting-style {
+  .device-stack-layer[data-stack-enter="true"] {
+    transform: translateX(100%);
+  }
+}
+.device-stack-layer[data-stack-exiting="true"] {
+  transform: translateX(100%);
+  transition: transform var(--motion-stack) var(--ease-in);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .device-stack-layer[data-stack-enter="true"],
+  .device-stack-layer[data-stack-exiting="true"] {
+    transition: none;
+  }
+}

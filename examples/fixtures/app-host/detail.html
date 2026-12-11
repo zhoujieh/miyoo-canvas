@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>二级详情页</title>
+  <style>
+    html, body { margin: 0; padding: 0; font-family: system-ui, sans-serif; background: #fef2f2; color: #18181b; }
+    .hdr { padding: 12px 16px; background: #fef2f2; color: #18181b; font-weight: 600; }
+    .main { padding: 16px; display: grid; gap: 12px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 14px; border-radius: 8px;
+      background: #18181b; color: #ffffff; text-decoration: none; border: 0; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header class="hdr">详情页</header>
+  <main class="main">
+    <p id="page-id">DETAIL</p>
+    <p id="sub-state">base</p>
+    <button class="btn" type="button" data-testid="push-local-state">页内 pushState</button>
+    <button class="btn" type="button" data-testid="back-btn">返回</button>
+    <a class="btn" data-testid="next-layer" href="/subpage.html?level=3">进入第 3 层</a>
+  </main>
+  <script>
+    document.querySelector('[data-testid="push-local-state"]').addEventListener('click', () => {
+      history.pushState({ step: 2 }, '', '#step-2');
+      document.getElementById('sub-state').textContent = 'step-2';
+    });
+    window.addEventListener('popstate', () => {
+      document.getElementById('sub-state').textContent = location.hash === '#step-2' ? 'step-2' : 'base';
+    });
+    document.querySelector('[data-testid="back-btn"]').addEventListener('click', () => history.back());
+  </script>
+</body>
+</html>

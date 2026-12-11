@@ -339,3 +339,90 @@ test('P24a 新增设备预设、context.orientation/statusBarColor 与 safeAreaR
     services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', safeAreaRewrite: 'yes' }],
   }), 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/safeAreaRewrite');
 });
+
+test('P24b context.navigation 与 tabBar（path/icon/id/active）及 overrides 校验', async () => {
+  const validTabBar = {
+    active: 'home',
+    items: [
+      { id: 'home', label: '首页', icon: 'LayoutGrid', path: '/home?tab=1#top' },
+      { id: 'shop', label: '商城', icon: 'ShoppingBag', path: '/shop' },
+      { id: 'me', label: '我的', icon: 'User' },
+    ],
+  };
+  assert.deepEqual(await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      scenes: [{
+        ...first, device: 'iphone-15-pro',
+        context: { host: 'app-ios', navigation: 'stack', tabBar: validTabBar },
+      }],
+    },
+  }, local), []);
+
+  // 数量限制 2..5
+  for (const items of [[{ id: 'a', label: 'A', icon: 'User' }], Array.from({ length: 6 }, (_, i) => ({ id: 't' + i, label: 'T' + i, icon: 'User' }))]) {
+    check(validateDocument('canvas', {
+      ...canvas,
+      scenes: [{ ...first, context: { tabBar: { items } } }],
+    }), 'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/context/tabBar/items');
+  }
+
+  // path 越界、未知 icon、重复 id、未知 active、未知 navigation 均给 warning（非 error）
+  const warned = await validate({
+    profile,
+    canvas: {
+      ...canvas,
+      scenes: [{
+        ...first,
+        context: {
+          host: 'app-android',
+          navigation: 'custom-nav',
+          tabBar: {
+            active: 'missing',
+            items: [
+              { id: 'dup', label: 'A', icon: 'LayoutGrid', path: 'https://evil.example/p' },
+              { id: 'dup', label: 'B', icon: 'NotAnIcon', path: 'relative/path' },
+              { id: 'user', label: 'C', icon: 'User', path: '//user:pass@evil.example/c' },
+            ],
+          },
+        },
+      }],
+    },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/scenes/0/context/navigation');
+  check(warned, 'TAB_ITEM_PATH_INVALID', 'warning', '/canvas.json/scenes/0/context/tabBar/items/0/path');
+  check(warned, 'TAB_ITEM_PATH_INVALID', 'warning', '/canvas.json/scenes/0/context/tabBar/items/1/path');
+  check(warned, 'TAB_ITEM_PATH_INVALID', 'warning', '/canvas.json/scenes/0/context/tabBar/items/2/path');
+  check(warned, 'TAB_ID_DUPLICATE', 'warning', '/canvas.json/scenes/0/context/tabBar/items/1/id');
+  check(warned, 'TAB_ICON_UNKNOWN', 'warning', '/canvas.json/scenes/0/context/tabBar/items/1/icon');
+  check(warned, 'TAB_ACTIVE_UNKNOWN', 'warning', '/canvas.json/scenes/0/context/tabBar/active');
+
+  // overrides.scenes[].context 也复用同一套校验
+  const overrideWarned = await validate({
+    profile,
+    canvas,
+    overrides: {
+      schema: 'miyoo/0',
+      scenes: {
+        [first.id]: {
+          context: {
+            host: 'app-ios',
+            tabBar: {
+              active: 'missing',
+              items: [
+                { id: 'a', label: 'A', icon: 'BadIcon', path: 'http://example.com' },
+                { id: 'b', label: 'B', icon: 'User', path: '/b' },
+              ],
+            },
+          },
+        },
+      },
+    },
+  }, local);
+  assert.deepEqual(errors(overrideWarned), []);
+  check(overrideWarned, 'TAB_ICON_UNKNOWN', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/items/0/icon');
+  check(overrideWarned, 'TAB_ITEM_PATH_INVALID', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/items/0/path');
+  check(overrideWarned, 'TAB_ACTIVE_UNKNOWN', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/active');
+});

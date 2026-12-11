@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { CANVAS_HOSTNAME } from '../control.mjs';
+
+const appOrigin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
 
 const source = await readFile(new URL('../bridge.js', import.meta.url), 'utf8');
 
@@ -309,4 +312,186 @@ test('syncLinkAnchors 支持同源嵌套子帧并在跨源子帧安全回退', a
   assert.deepEqual(msg.anchors['l-in'], {
     status: 'resolved', rect: { x: 52, y: 122, w: 80, h: 30 }, viewport: { w: 390, h: 844 },
   });
+});
+
+function stackBridge({ route = '/home', canGoBackValues = [], navigationEvents = [] } = {}) {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const signals = [];
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage: message => signals.push(message) };
+  let nativeBackCalls = 0;
+  let openCalls = [];
+  let canGoBackIdx = 0;
+  const parsed = new URL(origin + route);
+  const history = {
+    back() { nativeBackCalls += 1; },
+    forward() {},
+    go() { nativeBackCalls += 1; },
+    pushState() {},
+    replaceState() {},
+  };
+  const window = {
+    parent, origin, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener() {},
+    open(url, target) { openCalls.push({ url, target }); return {}; },
+    navigation: {
+      get canGoBack() { return canGoBackValues[Math.min(canGoBackIdx, Math.max(0, canGoBackValues.length - 1))] ?? false; },
+      addEventListener: (name, fn) => navigationEvents.push([name, fn]),
+    },
+  };
+  const document = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App', readyState: 'loading',
+    currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin, miyooThemeParam: 'theme', miyooTestHooks: 'true' } },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (name, fn) => docListeners.set(name, fn),
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  const sandbox = {
+    window, document, URL,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    location: { href: parsed.href, pathname: parsed.pathname, search: parsed.search, hash: parsed.hash, origin },
+    history, devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  };
+  runInNewContext(source, sandbox);
+  const send = data => listeners.get('message')({
+    source: parent, origin: canvasOrigin, data: { channel: 'miyoo-bridge/1', frameId: 'f1', token: 't1', ...data },
+  });
+  return {
+    send, signals, docListeners, navigationEvents, window, history,
+    classify: (...a) => JSON.parse(JSON.stringify(sandbox.__miyooClassifyStackNavigation(...a))),
+    getNativeBackCalls: () => nativeBackCalls,
+    getOpenCalls: () => openCalls,
+    setCanGoBackIndex: i => { canGoBackIdx = i; },
+  };
+}
+
+test('页面桥私有参数过滤、大小写与分词边界及同文档判定', () => {
+  const b = stackBridge({ route: '/list?page=1' });
+  const origin = appOrigin;
+  const currentHref = origin + '/list?page=1';
+  const classify = (href, target = '', opts = {}) => b.classify(href, target, { currentHref, origin, themeParam: 'theme', ...opts });
+
+  // 正常同源整页导航与 target="_blank" 允许压栈
+  assert.deepEqual(classify('/detail?id=9'), { intercept: true, url: origin + '/detail?id=9' });
+  assert.deepEqual(classify('/detail', '_blank'), { intercept: true, url: origin + '/detail' });
+  // 分词边界反例：monkey / keyboard / barcode / design 不应因包含 key/code/sign 被放行
+  assert.deepEqual(classify('/item?monkey=1&keyboard=2&barcode=3&design=4'), {
+    intercept: true, url: origin + '/item?monkey=1&keyboard=2&barcode=3&design=4',
+  });
+
+  // 私有参数放行：userinfo、__miyoo*、themeParam、分词敏感词（含驼峰、下划线、短横线、全大写）
+  for (const href of [
+    `https://user:pass@app--proj.${CANVAS_HOSTNAME}:47631/detail`,
+    '/detail?__miyoo=1',
+    '/detail?__MIYOO_TOKEN=abc',
+    '/detail?theme=dark',
+    '/detail?token=abc',
+    '/detail?tokenId=abc',
+    '/detail?access_token=abc',
+    '/detail?x-auth-header=1',
+    '/detail?XAuthToken=1',
+    '/detail?session=1',
+    '/detail?sessionId=1',
+    '/detail?sid=1',
+    '/detail?ticket=1',
+    '/detail?password=1',
+    '/detail?passwd=1',
+    '/detail?clientSecret=1',
+    '/detail?signature=1',
+    '/detail?urlSign=1',
+    '/detail?OAUTHCode=1',
+    '/detail?api-key=1',
+    '/detail?credential=1',
+  ]) {
+    assert.deepEqual(classify(href), { intercept: false }, href);
+  }
+
+  // 跨源、非 http(s)、同文档 hash、download、命名 target 不拦截
+  for (const [href, target, opts] of [
+    ['https://other.example/detail', '', {}],
+    ['mailto:hi@example.com', '', {}],
+    ['javascript:void(0)', '', {}],
+    ['/list?page=1#section', '', {}],
+    ['#only-hash', '', {}],
+    ['/detail', '_top', {}],
+    ['/detail', 'namedFrame', {}],
+    ['/detail.pdf', '', { hasDownload: true }],
+  ]) {
+    assert.deepEqual(classify(href, target, opts), { intercept: false }, href + ' ' + target);
+  }
+});
+
+test('页面桥拦截 click、window.open、navigate，放行 pushState 并按层内历史优先级返回', async () => {
+  const b = stackBridge({ canGoBackValues: [true, false] });
+  await b.send({ type: 'init' });
+  await b.send({
+    type: 'safeAreaUpdate',
+    safeArea: { top: 47, right: 0, bottom: 0, left: 0 },
+    isPc: false,
+    stackEnabled: true,
+    hasStackParent: true,
+  });
+
+  // <a> 点击（普通同源与 _blank）触发 push-page 并阻止默认跳转
+  const click = b.docListeners.get('click');
+  let prevented = false;
+  click({
+    button: 0, defaultPrevented: false,
+    target: { closest: () => ({ getAttribute: k => ({ href: '/detail?id=1', target: '_blank' }[k] ?? null), hasAttribute: () => false }) },
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'push-page').at(-1).url, `${appOrigin}/detail?id=1`);
+
+  // SPA 已 preventDefault 时不拦截
+  const pushCountBefore = b.signals.filter(m => m.type === 'push-page').length;
+  click({
+    button: 0, defaultPrevented: true,
+    target: { closest: () => ({ getAttribute: () => '/spa', hasAttribute: () => false }) },
+    preventDefault() {},
+  });
+  assert.equal(b.signals.filter(m => m.type === 'push-page').length, pushCountBefore);
+
+  // window.open 拦截同源并放行私有参数
+  assert.equal(b.window.open('/sub?monkey=ok', '_blank'), null);
+  assert.equal(b.signals.filter(m => m.type === 'push-page').at(-1).url, `${appOrigin}/sub?monkey=ok`);
+  assert.notEqual(b.window.open('/sub?tokenId=secret', '_blank'), null);
+  assert.equal(b.getOpenCalls().length, 1);
+
+  // window.navigation navigate 事件拦截程序化跳转，但忽略 pushState 引起的 navigate
+  const navHandler = b.navigationEvents.find(([name]) => name === 'navigate')[1];
+  let navPrevented = false;
+  navHandler({
+    canIntercept: true, hashChange: false, formData: null, downloadRequest: null, navigationType: 'replace',
+    destination: { url: `${appOrigin}/programmatic` },
+    preventDefault() { navPrevented = true; },
+  });
+  assert.equal(navPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'push-page').at(-1).url, `${appOrigin}/programmatic`);
+
+  // pushState 本身不发 push-page
+  const beforePushState = b.signals.filter(m => m.type === 'push-page').length;
+  b.history.pushState({}, '', '/spa-step');
+  assert.equal(b.signals.filter(m => m.type === 'push-page').length, beforePushState);
+
+  // history.back(): 层内有历史时先消费原 history.back，不弹栈；无层内历史时发 pop-page
+  b.history.back();
+  assert.equal(b.getNativeBackCalls(), 1);
+  assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 0);
+
+  b.setCanGoBackIndex(1); // canGoBack === false
+  b.history.back();
+  assert.equal(b.getNativeBackCalls(), 1);
+  assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 1);
 });
