@@ -301,8 +301,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
         <ReviewInspector review={review} selected={selected} boards={model.boards} />
       </InspectorPanel>
       : styles.element
-        ? <StyleInspector key={styles.frame.documentKey + ":" + styles.element.selector}
-          styles={styles} notice={fileError || styles.notice} />
+        ? <StyleInspector styles={styles} notice={fileError || styles.notice} />
         : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}
           actions={<BoardHistoryMenu history={history} />}>
           <DraftRefresh styles={styles} />

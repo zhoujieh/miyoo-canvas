@@ -25,13 +25,13 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
     const status = workspace.querySelector('.workspace-statusbar');
     const obstacles = [...workspace.querySelectorAll(viewportObstacle)].filter(node => node !== panel && !status.contains(node));
     const surface = panel.querySelector('.workspace-inspector');
-    const content = panel.querySelector('.inspector-content');
     const width = 280;
     let frame, geometry, sizeDirty = true;
 
     function place() {
       frame = undefined;
       if (sizeDirty) {
+        const content = panel.querySelector('.inspector-content');
         const rect = plane.getBoundingClientRect();
         const edges = [{ edge: 'bottom', rect: status.getBoundingClientRect() }];
         const avoid = [];
@@ -73,9 +73,31 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
     }
     const cameraChanges = new MutationObserver(schedule);
     if (flow) cameraChanges.observe(flow, { attributes: true, attributeFilter: ['style'] });
+    const observed = new Set();
     const layoutChanges = new ResizeObserver(invalidateSize);
+    function syncObserved() {
+      const content = panel.querySelector('.inspector-content');
+      const next = new Set([plane, status, surface, ...(content?.children ?? []), ...obstacles]);
+      for (const node of observed) {
+        if (!next.has(node)) {
+          layoutChanges.unobserve(node);
+          observed.delete(node);
+        }
+      }
+      for (const node of next) {
+        if (!observed.has(node)) {
+          layoutChanges.observe(node);
+          observed.add(node);
+        }
+      }
+    }
+    const contentChanges = new MutationObserver(() => {
+      syncObserved();
+      invalidateSize();
+    });
+    contentChanges.observe(surface, { childList: true, subtree: true });
     const visibility = new MutationObserver(invalidateSize);
-    for (const node of [plane, status, surface, ...(content?.children ?? []), ...obstacles]) layoutChanges.observe(node);
+    syncObserved();
     for (const node of obstacles) visibility.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert'] });
     if (panel.dataset.floatingSide) motion.snapshot(panel);
     place();
@@ -83,6 +105,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
     return () => {
       cancelAnimationFrame(frame);
       cameraChanges.disconnect();
+      contentChanges.disconnect();
       visibility.disconnect();
       layoutChanges.disconnect();
     };

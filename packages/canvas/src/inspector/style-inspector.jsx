@@ -33,7 +33,7 @@ function NumberField({ item, onChange, icon, steppers, min, max }) {
   if (numeric === null && !keyword) return <CssInput item={item} icon={icon} onChange={onChange} />;
   return <AxisInput icon={icon} label={item.label} units={keyword ? null : opacity ? '%' : unit} disabled={item.disabled}
     value={opacity && !percent ? numeric * 100 : numeric} placeholder={keyword} steppers={steppers}
-    min={min} max={opacity ? 100 : max}
+    min={min} max={opacity ? 100 : max} targetKey={item.targetKey}
     onChange={(value, group) => onChange(opacity ? String(value / 100) : value + unit, group)} />;
 }
 
@@ -46,9 +46,9 @@ function PaddingRow({ item, onChange, children, changed }) {
   const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
   return <InspectorField changed={changed}>
     {perSide || !compact ? <CssInput item={item} icon="SquareSquare" onChange={onChange} /> : <>
-      <AxisInput disabled={item.disabled} icon="ArrowLeftRight" label="水平内边距" min={0} value={numericValue(right)}
+      <AxisInput disabled={item.disabled} icon="ArrowLeftRight" label="水平内边距" min={0} value={numericValue(right)} targetKey={item.targetKey}
         onChange={(value, group) => onChange(valueFor(top, value + 'px'), group)} />
-      <AxisInput disabled={item.disabled} icon="ArrowDownUp" label="垂直内边距" min={0} value={numericValue(top)}
+      <AxisInput disabled={item.disabled} icon="ArrowDownUp" label="垂直内边距" min={0} value={numericValue(top)} targetKey={item.targetKey}
         onChange={(value, group) => onChange(valueFor(value + 'px', right), group)} />
     </>}
     {compact && <IconButton className="ui-padding-edit" label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
@@ -93,7 +93,7 @@ const columnPairs = {
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
 };
 
-function StyleSections({ css, onlyChanges, element, changes, disabled, onChange, onRestore }) {
+function StyleSections({ css, onlyChanges, element, targetKey, changes, disabled, onChange, onRestore }) {
   const [expanded, setExpanded] = usePanelState('miyoo-inspector-groups', defaultInspectorGroups);
   const getValue = property => {
     const style = element.styles[property];
@@ -105,19 +105,21 @@ function StyleSections({ css, onlyChanges, element, changes, disabled, onChange,
   return <VStack gap={0} data-testid="selected-element">
     {onlyChanges && !changes.length && <EmptyState title="暂无已改动字段" />}
     {styleGroups.map(([title, props]) => {
+      const available = Object.keys(props).filter(name => element.styles?.[name]);
+      if (!available.length) return null;
       const groups = tokenGroups(element.tokens ?? [], props);
       const changed = changedFields(changes, props);
       if (onlyChanges && !changed.size) return null;
       const open = css || onlyChanges || expanded.includes(title);
       function field(property) {
-        if (onlyChanges && !changed.has(property)) return null;
+        if (!element.styles?.[property] || (onlyChanges && !changed.has(property))) return null;
         const style = element.styles[property];
         const value = getValue(property);
         const label = props[property];
         const change = changes.find(candidate => candidate.prop === property);
         const group = groups.find(candidate => candidate.property === property);
         const token = group?.tokens.find(token => tokenReference(token) === value);
-        const item = { property, label, value, original: change?.before ?? style.computed, disabled, tokens: element.tokens };
+        const item = { property, label, value, original: change?.before ?? style.computed, disabled, tokens: element.tokens, targetKey };
         const update = (input, interaction) => onChange(property, input, interaction);
         const reset = change && <IconButton size="sm" variant="ghost" label={'还原' + label} tooltip={'还原' + label}
           isDisabled={disabled} icon={<Glyph name="RotateCcw" />} onClick={() => update(null)} />;
@@ -145,7 +147,7 @@ function StyleSections({ css, onlyChanges, element, changes, disabled, onChange,
         expanded={open} onToggle={css || onlyChanges ? undefined : () => setExpanded(open ? expanded.filter(item => item !== title) : [...expanded, title])}
         action={!disabled && <TokenPicker title={title} groups={groups} getValue={getValue} onSelect={bind} />}>
         {pairs.map(pair => <HStack key={pair[0]} className="canvas-inspector-columns">{pair.map(field)}</HStack>)}
-        {Object.keys(props).filter(name => !paired.includes(name)).map(field)}
+        {available.filter(name => !paired.includes(name)).map(field)}
       </InspectorSection>;
     })}
   </VStack>;
@@ -185,7 +187,7 @@ export function StyleInspector({ styles, notice }) {
         </ShortcutTooltip>
         {redo}
       </div>
-      <StyleSections key={frame.documentKey + ":" + element.selector} css={css} element={element} onlyChanges={onlyChanges}
+      <StyleSections css={css} element={element} targetKey={frame.documentKey + ':' + element.selector} onlyChanges={onlyChanges}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
     </VStack>

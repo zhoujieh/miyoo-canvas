@@ -288,6 +288,7 @@ try {
     await b.call('Page.navigate', { url: app.origin });
     await ready('checkout');
     await b.click(focus);
+    await b.wait(plane + ':not([data-camera-moving])');
     await openInspector();
     await visibleText(panelTitle, "修改单");
     assert.equal(await b.query(".inspector-title [role=combobox]"), false);
@@ -720,9 +721,115 @@ try {
     console.log('实测 原有变量简写与 !important 长写混用可精准还原');
     await command('checkout', 'clearSelection');
 
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await b.evaluate(() => { try { localStorage.removeItem('miyoo-inspector-groups'); } catch {} });
+    await b.focus(plane);
+    await b.key('v');
+    await b.wait(plane + '[data-mode="edit"]');
+    await openInspector();
+    if (await b.query(button('取消固定'))) {
+      await b.click(button('取消固定'));
+      await b.wait('#canvas-inspector.desktop-panel--floating');
+    }
+    await b.click(focus);
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await b.wait(plane + ':not([data-camera-moving])');
+    const rapidTargets = ['h1', 'article:nth-of-type(1) > h2', 'article:nth-of-type(1) > p', '[data-testid="pay"]', '#checkout-link'];
+    let panelRootFlag = false;
+    for (let index = 0; index < rapidTargets.length; index++) {
+      const target = rapidTargets[index];
+      const pt = await hoverAt('checkout', target);
+      if (index > 0) {
+        await b.evaluate(() => {
+          window.__panelRoot = document.querySelector('#canvas-inspector .canvas-style-inspector');
+          window.__collapseAnims = 0;
+          window.__trackCollapse = true;
+          const tick = () => {
+            window.__collapseAnims += document.getAnimations().filter(animation =>
+              animation.playState === 'running' && animation.effect?.target?.matches?.('#canvas-inspector [data-motion-collapse]')).length;
+            if (window.__trackCollapse) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+      }
+      await b.clickAt(...pt);
+      await waitFor(async () => {
+        const sub = await b.text('.workspace-inspector .ui-panel-subtitle');
+        return sub && sub.includes(target.replace(/^.*\s/, '').replace(/\[.*\]/, ''));
+      }, '切换到 ' + target);
+      if (index > 0) {
+        await new Promise(resolve => setTimeout(resolve, 60));
+        const switched = await b.evaluate(() => {
+          window.__trackCollapse = false;
+          return {
+            sameRoot: window.__panelRoot === document.querySelector('#canvas-inspector .canvas-style-inspector'),
+            collapseAnims: window.__collapseAnims,
+          };
+        });
+        assert.equal(switched.sameRoot, true, '切换元素时面板根节点保持同一个：' + target);
+        assert.equal(switched.collapseAnims, 0, '切换元素后无展开动画在跑：' + target);
+        panelRootFlag = true;
+      }
+      await waitFor(() => b.evaluate(() => {
+        const content = document.querySelector('#canvas-inspector .inspector-content');
+        const panel = document.querySelector('#canvas-inspector');
+        if (!content || !panel) return false;
+        const sections = [...panel.querySelectorAll('.canvas-inspector-section')];
+        const panelRect = panel.getBoundingClientRect();
+        const lastRect = sections.at(-1)?.getBoundingClientRect();
+        return content.scrollHeight <= content.clientHeight + 1 &&
+          sections.length === 6 &&
+          sections.every(section => section.getBoundingClientRect().height > 0) &&
+          lastRect && lastRect.bottom <= panelRect.bottom + 1;
+      }), '面板内容完整可见无截断：' + target);
+      if (index === 0) {
+        await waitFor(() => b.evaluate(() => !document.querySelector('#canvas-inspector')?.getAnimations({ subtree: true })
+          .some(a => a.playState === 'running' && a.effect?.target?.matches?.('[data-motion-collapse]'))), '首个元素初始展开完成');
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.floor(Math.random() * 301)));
+    }
+    assert.ok(panelRootFlag);
+
+    // 验证受视口高度限制时出现内部滚动，且切换元素后 scrollTop 不回顶
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 520, deviceScaleFactor: 2, mobile: false });
+    await waitFor(() => b.evaluate(() => {
+      const content = document.querySelector('#canvas-inspector .inspector-content');
+      return content && content.scrollHeight > content.clientHeight + 20;
+    }), '窄高视口出现内部滚动');
+    await b.evaluate(() => {
+      document.querySelector('#canvas-inspector .inspector-content').scrollTop = 48;
+    });
+    const ptBeforeScroll = await hoverAt('checkout', 'article:nth-of-type(1) > h2');
+    await b.clickAt(...ptBeforeScroll);
+    await waitFor(async () => (await b.text('.workspace-inspector .ui-panel-subtitle'))?.includes('h2'), '滚动后切换到 h2');
+    const keptScroll = await b.evaluate(() => document.querySelector('#canvas-inspector .inspector-content')?.scrollTop);
+    assert.ok(keptScroll >= 40, '切换元素后 scrollTop 不回顶，实际：' + keptScroll);
+
+    // 验证程序化切换元素时输入焦点不丢失
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await b.focus(field('margin'));
+    assert.equal(await b.evaluate(() => document.activeElement?.dataset?.styleProperty), 'margin', '聚焦外边距输入框');
+    // 通过真实桥接选中另一元素时，保持焦点不丢失
+    await command('checkout', 'selectElement', { selector: '#checkout-link' });
+    await waitFor(async () => (await b.text('.workspace-inspector .ui-panel-subtitle'))?.includes('#checkout-link'), '切回 #checkout-link');
+    assert.equal(await b.evaluate(() => document.activeElement?.dataset?.styleProperty), 'margin', '切换元素后输入焦点不丢失');
+    console.log('实测 连续点选 5 个不同元素（0-300ms 随机间隔）面板完整展开、根节点不重建、无展开动画、scrollTop 与输入焦点均保留');
+
+    await command('checkout', 'clearSelection');
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    if (await b.query(button('固定到右侧'))) {
+      await b.click(button('固定到右侧'));
+      await b.wait('#canvas-inspector:not(.desktop-panel--floating)');
+    }
+    await b.focus(plane);
+    await b.key('z');
+    await b.wait(plane + '[data-mode="preview"]');
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
+
     await b.click('[data-scene-order-id="sandbox-flow"] .scene-nav-item');
     await ready('isolation', 'sandboxed');
     await b.click(focus);
+    await b.wait(plane + ':not([data-camera-moving])');
     await openInspector();
     await clickNamed('去选择元素');
     await b.wait(plane + '[data-mode="edit"]');
