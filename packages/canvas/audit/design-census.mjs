@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hoverDesignLink, runDesignStates, runLinkZoomStates, sampleOriginalGlassEdges, states } from './design-states.mjs';
+import { hoverDesignLink, runDesignStates, runLinkZoomStates, runSelectionLabelZoomStates, sampleOriginalGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agents/agent-palette.mjs';
 import { sceneNavIcons } from '../src/workspace/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
@@ -80,7 +80,7 @@ const edgeTokens = {
 };
 
 const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hierarchy', 'height', 'overlap', 'linkStyle',
-  'linkStrokeConstant', 'linkEndpointRoles',
+  'linkStrokeConstant', 'linkEndpointRoles', 'selectionLabelConstant',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'toolIconContrast', 'floatEdge', 'minimalBorder', 'dashedGuide', 'p20Tokens', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
   'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy'];
@@ -1261,7 +1261,7 @@ const stateCounterexamples = {
   '--self-test-board-title-width': { state: 'S18', variant: '25', check: 'boardTitleFit', mutation: 'title' },
 };
 const args = process.argv.slice(2);
-const counterexample = args.find(arg => Object.hasOwn(stateCounterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping"].includes(arg));
+const counterexample = args.find(arg => Object.hasOwn(stateCounterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping", "--self-test-selection-label"].includes(arg));
 if (counterexample === "--self-test-palette") {
   const violation = { token: "--colors-p9-counterexample", value: "#FF00FF" };
   const actual = unexpectedTokens(cssTokens + "\n:root { " + violation.token + ": " + violation.value + "; }");
@@ -1555,7 +1555,70 @@ async function inspectLinkZoom(browser, { state, width, height, zoom }) {
     JSON.stringify({ ...measurements.find(({ id }) => id === "link-1"), violations }));
 }
 
-if (!reboundOnly && !loadingOnly) await runDesignStates(directory, inspectState, stateCounterexample ? [stateCounterexample.state] : subset.length ? subset : states, {
+async function inspectSelectionLabelZoom(browser, { state, width, height, theme, zoom, board }) {
+  const disableInverseScale = counterexample === '--self-test-selection-label';
+  const frameScale = await browser.evaluate(boardSelector => {
+    const iframe = document.querySelector(`${boardSelector} iframe:not([hidden])`);
+    if (!iframe) return null;
+    const rect = iframe.getBoundingClientRect();
+    return { sx: rect.width / iframe.clientWidth, sy: rect.height / iframe.clientHeight };
+  }, board);
+  assert.ok(frameScale, '选中画板须渲染活跃 iframe');
+  const expression = '(' + ((disableInverseScale, sx, sy) => {
+    const shadow = document.querySelector('[data-miyoo-overlay]')?.shadowRoot;
+    const label = shadow?.querySelector('.measure-label.size');
+    if (!label) return null;
+    if (disableInverseScale) {
+      shadow.append(Object.assign(document.createElement('style'), {
+        id: 'selection-label-counterexample',
+        textContent: '.measure-label.size { transform: none !important; }',
+      }));
+    }
+    const labelRect = label.getBoundingClientRect();
+    const cs = getComputedStyle(label);
+    const matrix = cs.transform === 'none' ? new DOMMatrix() : new DOMMatrix(cs.transform);
+    return {
+      zoom: sy,
+      sx,
+      sy,
+      text: label.textContent,
+      screenFontSize: Number.parseFloat(cs.fontSize) * matrix.d * sy,
+      screenHeight: labelRect.height * sy,
+    };
+  }).toString() + `)(${JSON.stringify(disableInverseScale)}, ${frameScale.sx}, ${frameScale.sy})`;
+  const { frameTree } = await browser.call('Page.getFrameTree');
+  const child = frameTree.childFrames?.find(({ frame }) => new URL(frame.url).pathname === '/inspect')?.frame;
+  let reply;
+  if (child) {
+    const { executionContextId } = await browser.call('Page.createIsolatedWorld', { frameId: child.id, worldName: 'miyoo-design-label' });
+    reply = await browser.call('Runtime.evaluate', { contextId: executionContextId, returnByValue: true, expression });
+  } else {
+    const { targetInfos } = await browser.call('Target.getTargets');
+    const target = targetInfos.find(info => info.type === 'iframe' && new URL(info.url).pathname === '/inspect');
+    assert.ok(target, '载入检查器示例页');
+    const { sessionId } = await browser.call('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+    try {
+      reply = await browser.call('Runtime.evaluate', { returnByValue: true, expression }, sessionId);
+    } finally {
+      await browser.call('Target.detachFromTarget', { sessionId });
+    }
+  }
+  assert.equal(reply.exceptionDetails, undefined);
+  const measurement = reply.result.value;
+  assert.ok(measurement, '选中元素后须渲染 .measure-label.size');
+  const close = (value, expected, tolerance) => Math.abs(value - expected) <= tolerance;
+  const bad = !close(measurement.zoom, zoom, 0.0001) ||
+    !close(measurement.screenFontSize, 11, 0.5) ||
+    !close(measurement.screenHeight, 18, 0.5) ||
+    !/^\d+(\.\d+)? Fill × \d+(\.\d+)? Hug$/.test(measurement.text ?? '');
+  const violations = { selectionLabelConstant: bad ? 1 : 0 };
+  const failed = bad ? ['selectionLabelConstant'] : [];
+  report.push({ theme, state, width, height, zoom, measurement, violations, failed,
+    details: { selectionLabelConstant: bad ? [measurement] : [] } });
+  console.log(`${theme} 选中标签缩放 ${Math.round(zoom * 100)}%`, JSON.stringify({ ...measurement, violations }));
+}
+
+if (!reboundOnly && !loadingOnly && counterexample !== '--self-test-selection-label') await runDesignStates(directory, inspectState, stateCounterexample ? [stateCounterexample.state] : subset.length ? subset : states, {
   drawers: !stateCounterexample, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
   ...(stateCounterexample && { sizes: [[1440, 900]] }),
 });
@@ -1577,9 +1640,13 @@ if (strict || loadingOnly) {
 if (strict) {
   await runDesignStates(directory, inspectState, ['S1'], { theme, sizes: [[1440, 900]], verifyBoards: true, edgeStripFixture: true });
   await runLinkZoomStates(directory, inspectLinkZoom, { theme });
+  await runSelectionLabelZoomStates(directory, inspectSelectionLabelZoom, { theme });
   await runDesignStates(directory, inspectState, ['S15'], { theme, sizes: [[1440, 900]], cameraZoom: 0.24 });
   await runDesignStates(directory, inspectState, ["S1"], { theme, sizes: [[1440, 1400]], verifyLinks: true, verifyBoards: true });
   await runDesignStates(directory, inspectState, ["S2"], { theme, sizes: [[3200, 2880]], verifyLinks: true, verifyBoards: true });
+}
+if (counterexample === '--self-test-selection-label') {
+  await runSelectionLabelZoomStates(directory, inspectSelectionLabelZoom, { theme });
 }
 if (strict || process.env.MIYOO_FILL_CONTROL_OVERRIDE) {
   const gallery = await startGalleryServer({ fillControlOverride: process.env.MIYOO_FILL_CONTROL_OVERRIDE });
