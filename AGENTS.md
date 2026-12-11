@@ -24,7 +24,7 @@
   - 辅助标签 `blocked`（非互斥）：卡在人工拍板或外部依赖时挂上，解除即摘。
 - **核心流转动作**：
   1. **立项**：讨论对齐后在 Issue 正文写清任务书并打 `ready`。
-  2. **派工**：负责人 `gh issue view <n>` 导出临时 spec 到 `/tmp/task-issue-<n>.md`（不入库）传 `--spec-file`；标签切 `in-progress`；子项工作区命名 `issue-<n>-<中文短名>` 并绑定 Issue（`orca worktree set --issue <n>`）。并行（上限 4 个）时在各 Issue 写清文件归属与合入顺序。
+  2. **派工**：负责人 `gh issue view <n>` 导出临时 spec 到 `/tmp/task-issue-<n>.md`（不入库）传 `--spec-file`；标签切 `in-progress`；每个 Orca 任务工作区的显示名统一为 `issue-<编号>-<中文任务名>`（如 `issue-17-微购相册真实项目接入`）。新建任务工作区前先关联或建立对应 Issue。首次派工、复用或接管工作区时，负责人用精确工作区标识核对实际显示名和绑定的 Issue；有偏差即用 `orca worktree set --worktree <精确标识> --display-name '<规范显示名>' --issue <编号>` 校正，再用 `orca worktree list` 回读确认。并行（上限 4 个）时在各 Issue 写清文件归属与合入顺序。
   3. **自动验收与独立评审**：每次合入代码或脚本（含人工验收后的返修）前，负责人按下文「评审与验收」取得独立评审结论并写回原 Issue。
   4. **干完即合 `main`**：同一待审提交的自动验收通过、独立评审通过结论已写入原 Issue 后，合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；更新 `main` 预览，在根目录 `CHANGELOG.md` 的 `[Unreleased]` 下追加一条 `- [ ] **<标题>（#<n>）**：<一句话场景化说明>`（不写技术术语），Issue 评论贴结果与实测证据，标签切 `in-review` 并同步看板 #1 到 `In Review`，暂留子项工作区。
   5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`、看板回 `In Progress`，原工作区先同步最新 `main` 再改；验收通过（用户在会话确认、在 Issue 评论「通过 / LGTM」或在 `CHANGELOG.md` 勾了 `[x]`）则评论记录 → 将 `CHANGELOG.md` 对应条目改为 `- [x]` → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（大里程碑打 `v0.0.<n>` 标签时一并归档 `CHANGELOG.md`）。
