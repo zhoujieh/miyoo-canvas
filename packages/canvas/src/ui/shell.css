@@ -224,46 +224,6 @@
 .ui-inspector-fields { padding-block: var(--spacing-xs); }
 .ui-inspector-fields[hidden] { display: none; }
 .canvas-inspector-field { position: relative; min-inline-size: 0; }
-.canvas-inspector-field[data-changed] > .ui-stack[data-direction="row"],
-.canvas-inspector-field[data-changed] > .ui-panel-field-cell { position: relative; }
-.canvas-inspector-field[data-changed] > .ui-stack[data-direction="row"]::before,
-.canvas-inspector-field[data-changed] > .ui-panel-field-cell::before {
-  position: absolute;
-  content: '';
-  inset-inline-start: var(--spacing-xxs);
-  inset-block-start: 50%;
-  translate: 0 -50%;
-  z-index: 1;
-  pointer-events: none;
-  inline-size: var(--inspect-marker-size);
-  block-size: var(--inspect-marker-size);
-  border-radius: var(--rounded-full);
-  background: var(--colors-inspect);
-}
-.canvas-inspector-field:has(.canvas-inspector-color-field)[data-changed] > .ui-stack[data-direction="row"]::before,
-.canvas-inspector-field:has(.canvas-inspector-color-field)[data-changed] > .ui-panel-field-cell::before {
-  inset-block-start: var(--spacing-xxs);
-  translate: none;
-}
-.canvas-inspector-field button[aria-label^="还原"] {
-  position: absolute;
-  inset-inline-end: var(--spacing-xs);
-  inset-block-start: 50%;
-  translate: 0 -50%;
-  inline-size: var(--grid-action);
-  block-size: var(--grid-action);
-  min-inline-size: var(--grid-action);
-  min-block-size: var(--grid-action);
-  padding: 0;
-  background: var(--colors-surface);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 2;
-}
-.canvas-inspector-field:has(.ui-field-combo, [role="combobox"]) button[aria-label^="还原"] {
-  inset-inline-end: calc(var(--grid-action) + var(--spacing-sm));
-}
-.canvas-inspector-field:is(:hover, :focus-within) button[aria-label^="还原"] { opacity: 1; pointer-events: auto; }
 .ui-field-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; font: var(--typography-caption); }
 .ui-change-filter { display: flex; gap: var(--spacing-xs); align-items: center; padding-block: var(--spacing-xs); }
 .ui-change-filter .ui-segmented button[role="radio"] { color: var(--colors-text-secondary); font: var(--typography-label-strong); }
