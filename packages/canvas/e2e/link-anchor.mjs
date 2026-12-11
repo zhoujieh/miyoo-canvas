@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import http from 'node:http';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -119,6 +121,12 @@ const upstreamServer = http.createServer((req, res) => {
       <button id="cta" type="button">去确认订单</button>
       <iframe id="child" src="/child"></iframe>
       <iframe id="cross" src="http://127.0.0.1:${crossPort}/x"></iframe>
+    </body></html>`);
+    return;
+  }
+  if (url.pathname === '/mcp-src') {
+    res.end(`<!doctype html><html><body style="margin:0;background:#ffffff;position:relative">
+      <button data-testid="mcp-next" style="position:absolute;left:180px;top:300px;width:120px;height:44px">去结账</button>
     </body></html>`);
     return;
   }
@@ -540,6 +548,76 @@ try {
     const perf = await framesPromise;
     console.log('S20 与 14板/10锚点连线性能实测:', JSON.stringify({ shotsDir, ...perf, memSamples }));
     assert.ok(perf.medianFps >= 45, `14 实时画板 + 10 锚点连线平移中位帧率 ${perf.medianFps} < 45fps`);
+  });
+  await canvasServer.close();
+  canvasServer = null;
+
+  // 第三阶段（C 阶段验收）：通过 MCP 建两块画板并创建带 anchor 的连线，验证画布起点落在元素边中点。
+  const projectMcp = path.join(temp, 'project-mcp');
+  await mkdir(projectMcp, { recursive: true });
+  const mcpBin = fileURLToPath(new URL('../../mcp/server.mjs', import.meta.url));
+  const mcpChild = spawn(process.execPath, [mcpBin, '--project', projectMcp, '--server', 'http://canvas.localhost:49993'], {
+    env: process.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const mcpPending = new Map();
+  let mcpSeq = 0;
+  createInterface({ input: mcpChild.stdout }).on('line', line => {
+    const packet = JSON.parse(line);
+    const entry = mcpPending.get(packet.id);
+    if (entry) { mcpPending.delete(packet.id); entry.resolve(packet); }
+  });
+  const callMcp = async (name, args) => {
+    const id = ++mcpSeq;
+    const reply = new Promise((resolve, reject) => mcpPending.set(id, { resolve, reject }));
+    mcpChild.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+    const { result, error } = await reply;
+    assert.equal(error, undefined);
+    assert.equal(Boolean(result.isError), false, result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  };
+  try {
+    await callMcp('miyoo_init_project', { startServer: false, serviceId: 'web', serviceOrigin: upstreamOrigin });
+    await callMcp('miyoo_upsert_board', {
+      boardId: 'mcp-src', title: 'MCP 源页', parent: 'g-mcp', parentTitle: 'MCP 流程', parentKind: 'flow',
+      device: 'phone', source: { kind: 'url', service: 'web', path: '/mcp-src' },
+    });
+    await callMcp('miyoo_upsert_board', {
+      boardId: 'mcp-dst', title: 'MCP 目标页', parent: 'g-mcp',
+      device: 'phone', source: { kind: 'url', service: 'web', path: '/mcp-dst' },
+    });
+    await callMcp('miyoo_upsert_link', {
+      linkId: 'mcp-link', from: 'mcp-src', to: 'mcp-dst', label: '下单',
+      anchor: { selector: '[data-testid="mcp-next"]', side: 'right' },
+    });
+  } finally {
+    mcpChild.stdin.end();
+    await once(mcpChild, 'exit');
+  }
+
+  canvasServer = await start({ port: 0, project: projectMcp });
+  const mcpApi = await (await fetch(canvasServer.origin + '/api/canvas')).json();
+  await withBrowser(path.join(temp, 'chrome-mcp'), async b => {
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await openScene(b, canvasServer.origin + '/?scene=g-mcp', mcpApi.scope, { sceneId: 'g-mcp', views: { 'g-mcp': { x: 80, y: 60, zoom: 1 } } });
+    await b.wait('.canvas-board[data-board="mcp-src"] iframe[data-miyoo-bridge="ready"]');
+    await b.wait('[data-board="mcp-src"] [data-link-lead="mcp-link"]');
+    const mcpCheck = await b.evaluate(() => {
+      const board = document.querySelector('[data-board="mcp-src"]');
+      const surface = board.querySelector('.board-surface').getBoundingClientRect();
+      const frame = board.querySelector('iframe').getBoundingClientRect();
+      const scale = surface.width / board.querySelector('.board-surface').offsetWidth;
+      const dot = board.querySelector('[data-link-lead="mcp-link"] circle').getBoundingClientRect();
+      const expectedX = frame.left + (180 + 120) * scale;
+      const expectedY = frame.top + (300 + 22) * scale;
+      return {
+        side: board.querySelector('[data-link-lead="mcp-link"]').getAttribute('data-link-lead-side'),
+        midpointErr: Math.hypot(dot.left + dot.width / 2 - expectedX, dot.top + dot.height / 2 - expectedY),
+      };
+    });
+    assert.equal(mcpCheck.side, 'right');
+    assert.ok(mcpCheck.midpointErr <= 1, `MCP 建线起点误差 ${mcpCheck.midpointErr} > 1px`);
+    console.log('MCP 建板建线端到端实测:', JSON.stringify(mcpCheck));
   });
 } finally {
   if (canvasServer) await canvasServer.close();

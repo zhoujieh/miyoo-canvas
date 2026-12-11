@@ -494,3 +494,84 @@ test('Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓
   assert.equal(mainCanvas.scenes[0].id, 'wt-board');
   await assert.rejects(lstat(path.join(wtDir, 'canvas')), { code: 'ENOENT' });
 });
+
+test('miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与 guide 说明', { timeout: 8000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-anchor-'));
+  const project = path.join(tmp, 'proj');
+  await mkdir(project, { recursive: true });
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49994'], {
+    ...process.env,
+    MIYOO_HOME: path.join(tmp, 'miyoo-home'),
+  });
+  await c.tool('miyoo_init_project', { startServer: false, serviceId: 'web', serviceOrigin: 'http://127.0.0.1:5173' });
+
+  const guide = await c.tool('miyoo_guide', {}, { raw: true });
+  assert.match(guide, /anchor/);
+  assert.match(guide, /data-\*/);
+  assert.match(guide, /selector/);
+  assert.match(guide, /side/);
+
+  const upsertTool = (await c.rpc('tools/list')).result.tools.find(item => item.name === 'miyoo_upsert_link');
+  assert.ok(upsertTool.inputSchema.properties.anchor);
+
+  await c.tool('miyoo_upsert_board', { boardId: 'page-a', title: '页面 A', parent: 'g1', parentTitle: '流程' });
+  await c.tool('miyoo_upsert_board', { boardId: 'page-b', title: '页面 B', parent: 'g1' });
+
+  const created = await c.tool('miyoo_upsert_link', {
+    linkId: 'go-b',
+    from: 'page-a',
+    to: 'page-b',
+    label: '下一步',
+    anchor: { selector: '[data-testid="next"]', side: 'top', route: '/a' },
+  });
+  assert.deepEqual(created.link.anchor, { selector: '[data-testid="next"]', side: 'top', route: '/a' });
+
+  // 增量更新只改传入的 anchor 字段，其余字段与已有绑定保持不变。
+  const merged = await c.tool('miyoo_upsert_link', {
+    from: 'page-a',
+    to: 'page-b',
+    anchor: { side: 'bottom', point: { x: 0.5, y: 0.8 } },
+  });
+  assert.equal(merged.link.id, 'go-b');
+  assert.deepEqual(merged.link.anchor, {
+    selector: '[data-testid="next"]',
+    side: 'bottom',
+    route: '/a',
+    point: { x: 0.5, y: 0.8 },
+  });
+
+  // 省略 anchor 更新 label 时保留既有 anchor。
+  const relabeled = await c.tool('miyoo_upsert_link', {
+    linkId: 'go-b',
+    from: 'page-a',
+    to: 'page-b',
+    label: '去结账',
+  });
+  assert.deepEqual(relabeled.link.anchor, merged.link.anchor);
+
+  const state = await c.tool('miyoo_get_state', {});
+  assert.deepEqual(state.links.find(item => item.id === 'go-b').anchor, merged.link.anchor);
+
+  // 传 null 移除 anchor。
+  const cleared = await c.tool('miyoo_upsert_link', {
+    linkId: 'go-b',
+    from: 'page-a',
+    to: 'page-b',
+    anchor: null,
+  });
+  assert.equal(cleared.link.anchor, undefined);
+
+  // 非法 anchor（越界 point、非法 side、未知字段、空对象、空白 selector）均被拒绝。
+  for (const bad of [
+    {},
+    { side: 'diagonal' },
+    { point: { x: 1.5, y: 0.2 } },
+    { point: { x: 0.5 } },
+    { extra: 'bad' },
+    { selector: '   ' },
+  ]) {
+    await c.tool('miyoo_upsert_link', { from: 'page-a', to: 'page-b', anchor: bad }, { fail: true });
+  }
+});

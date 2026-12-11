@@ -13,7 +13,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需拉起或重新指向画布服务。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
-- **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线。
+- **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
 - **调整布局与属性**：用 `miyoo_upsert_board` 修改坐标（`x`、`y`）、标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标**：长耗时构建时可用 `miyoo_set_presence` / `miyoo_clear_presence` 显示或清除 Agent 光标。
@@ -66,3 +66,12 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 2. **绑定到画板**：调用 `miyoo_upsert_board` 时传 `preview: "<previewId>"` 写入 `board['x-preview']`；未绑定的画板继续使用主预览。
 3. **解绑回主预览**：合入主分支或改用主服务时，传 `preview: null` 移除 `x-preview`；省略 `preview` 参数则保持原有绑定不变。
 4. **掉线与恢复行为**：预览 TTL 过期或调用 `miyoo_unregister_preview` 下线后，绑定该预览的画板会明确显示「预览已下线」，**不会自动改绑回主预览或清理画板**；使用相同 `previewId` 重新登记后会自动恢复显示。
+
+## 9. 连线元素锚点规则（anchor）
+
+调用 `miyoo_upsert_link` 时，**连线要从触发它的元素连出**，通过 `anchor`（支持 `selector`、`text`、`point`、`side`、`route`）定位源画板内元素外缘四向中点：
+
+1. **尽量给稳定的 `selector`**：优先使用稳定的 `data-*` 属性（如 `[data-testid="submit-order"]`），其次使用唯一 `id`（如 `#cta`），避免依赖易变的 DOM 层级路径（如 `div > div:nth-child(3)`）；同源嵌套子帧可使用 `miyoo-frame:["#frame","#target"]`。无法定位选择器时再退而使用 `text` 或归一化坐标 `point`（`x` / `y` ∈ `[0, 1]`）；多路由画板可用 `route` 限定匹配路由。
+2. **默认留空才走板边**：**无法确定触发元素时才不写 `anchor`**（此时从源画板边缘连出）。
+3. **出口方向按需指定 `side`**：默认按目标画板方位与最短引线原则自动选侧；需要强制指定从元素哪一侧连出时写 `side`（`top` / `right` / `bottom` / `left`）。
+4. **增量更新与清除**：后续调用 `miyoo_upsert_link` 传入 `anchor` 时仅合并更新本次传入的字段（未传字段与已有 `anchor` 均保留）；传 `anchor: null` 可清除整条连线的锚点。
