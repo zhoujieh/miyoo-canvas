@@ -92,17 +92,23 @@ const panelBaseByTheme = {
   light: compositeOver([250, 250, 251, 0.88], [242, 242, 244, 1]),
   dark: compositeOver([26, 26, 29, 0.88], [14, 14, 16, 1]),
 };
+const controlBaseByTheme = {
+  light: compositeOver([120, 120, 128, 0.16], panelBaseByTheme.light),
+  dark: compositeOver([120, 120, 128, 0.28], panelBaseByTheme.dark),
+};
 
 /**
  * 判断色块相对当前主题面板有效底色的亮度比是否低于阈值（默认 1.5:1）。
  * @param {string} color
  * @param {'light' | 'dark'} mode
  * @param {number} threshold
+ * @param {{ backdrop?: 'panel' | 'control' }} options
  */
-export function isLowContrastSwatch(color, mode = 'light', threshold = 1.5) {
+export function isLowContrastSwatch(color, mode = 'light', threshold = 1.5, { backdrop = 'panel' } = {}) {
   const parsed = parseCssColor(color);
   if (!parsed) return false;
-  const panel = panelBaseByTheme[mode] ?? panelBaseByTheme.light;
-  const composited = compositeOver(parsed, panel);
-  return contrastRatio(composited, panel) < threshold;
+  const bases = backdrop === 'control' ? controlBaseByTheme : panelBaseByTheme;
+  const base = bases[mode] ?? bases.light;
+  const composited = compositeOver(parsed, base);
+  return contrastRatio(composited, base) < threshold;
 }

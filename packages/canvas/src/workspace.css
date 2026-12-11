@@ -428,13 +428,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .inspector-footer { padding-block-start: var(--spacing-xs); }
 .inspector-fields { padding: 0; }
-.canvas-inspector-section-title:has(> .canvas-token-section-trigger) > button.ui-section-header > svg {
-  margin-inline-start: var(--spacing-xl);
-}
-.canvas-inspector-section-title:has(> button.ui-section-header) > .canvas-token-section-trigger {
-  position: absolute;
-  inset-inline-end: var(--spacing-lg);
-}
 .style-handoff .astryx-collapsible :is(.astryx-collapsible-trigger, .astryx-collapsible-content) { padding-inline: 0; }
 .canvas-pin-layer { position:fixed; inset:0; z-index:999; pointer-events:none; }
 .canvas-screen-pin { box-sizing:border-box; position:fixed; transform:translateY(-100%); width:28px; height:28px; padding:0; border:2px solid var(--colors-cursor-outline); border-radius:14px 14px 14px 3px; background:var(--colors-review); color:var(--colors-on-primary); box-shadow:0 2px 8px var(--colors-pin-shadow); pointer-events:auto; cursor:pointer; font:600 14px/24px system-ui,sans-serif; text-align:center; overflow:hidden; }
@@ -598,7 +591,6 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 
 .canvas-inspector-heading { letter-spacing: 0.015em; }
 .canvas-inspector-field { min-inline-size: 0; }
-.canvas-inspector-section-title { min-block-size: var(--spacing-6); }
 .canvas-token-section-trigger {
   display: inline-flex;
   flex: none;
@@ -610,20 +602,11 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .canvas-token-section-trigger .astryx-icon-button[aria-expanded="true"] {
   background: var(--color-background-muted);
 }
-.canvas-inspector-columns {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6em), 1fr));
-  align-items: end;
-  gap: var(--spacing-2);
-}
 .canvas-style-inspector input { font-variant-numeric: tabular-nums; }
 .canvas-token-value-trigger { display: flex; flex: 1; min-inline-size: 0; }
 .canvas-token-bound-value.astryx-button {
   inline-size: 100%; min-inline-size: 0; justify-content: flex-start;
   background: var(--color-background-muted);
-}
-.canvas-style-inspector .astryx-button[aria-pressed="true"] {
-  background-color: var(--color-background-muted);
 }
 .canvas-inspector-swatch {
   position: relative; isolation: isolate; overflow: hidden; cursor: pointer;

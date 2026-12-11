@@ -83,7 +83,7 @@ const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hie
   'linkStrokeConstant', 'linkEndpointRoles', 'selectionLabelConstant',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'toolIconContrast', 'floatEdge', 'minimalBorder', 'dashedGuide', 'p20Tokens', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
-  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy'];
+  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy', 'panelGrid'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -281,7 +281,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       selected: isDark ? 1.25 : 1.12,
       thumb: 1.18,
     };
-    const fillControlSelector = '.ui-field:not(:has(:disabled)), .ui-input:not(:has(:disabled, [aria-disabled="true"]), .ui-board-select .ui-input), .ui-segmented:not(:has(:disabled)), .ui-button[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]), .ui-shortcut-key, .annotation-attachment, .annotation-image-draft, .ui-badge';
+    const fillControlSelector = '.ui-field:not(:has(:disabled)), .ui-input:not(:has(:disabled, [aria-disabled="true"]), .ui-field .ui-input), .ui-segmented:not(:has(:disabled)), .ui-button[data-variant="secondary"]:not(:disabled, [aria-disabled="true"]), .ui-shortcut-key, .annotation-attachment, .annotation-image-draft, .ui-badge';
     for (const node of document.querySelectorAll(fillControlSelector)) {
       if (!visible(node)) continue;
       const r = bgRatio(effectiveBg(node, true), effectiveBg(node, false));
@@ -1184,7 +1184,197 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     if (!['board-1', 'board-2'].every(id => sampled.includes(id))) issue('boardTitleFit', root, sampled);
   }
 
+  function checkPanelGrid() {
+    if (!['S4a', 'S4b', 'S4c', 'S11', 'S21', 'S22'].includes(state) || activeDialog) return;
+    const panel = nodes.find(node => (node.matches('.canvas-style-inspector') ||
+      (node.matches('.ui-inspector') && node.querySelector('.ui-board-properties'))));
+    if (!panel) return;
+    const body = panel.querySelector(':scope > .ui-panel-body');
+    const grids = [...panel.querySelectorAll('.ui-panel-grid')].filter(visible);
+    if (!body || !grids.length) {
+      issue('panelGrid', panel, '缺少面板栅格');
+      return;
+    }
+    const steppers = panel.querySelectorAll(
+      'button:is([aria-label^="Increment "], [aria-label^="Decrement "]), [class*="stepper" i], input[type="number"]'
+    );
+    if (steppers.length) issue('panelGrid', steppers[0], { kind: 'stepperFound', count: steppers.length });
+
+    const matchesLabel = (node, expected) => node.getAttribute('aria-label') === expected ||
+      [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === expected) ||
+      (node.getAttribute('aria-labelledby') || '').split(/\s+/).some(id => id && document.getElementById(id)?.textContent.trim() === expected);
+    const hasLabeled = (scope, selector, expected) => [...scope.querySelectorAll(selector)].some(node => matchesLabel(node, expected));
+    const cssMode = Boolean(panel.querySelector('button[aria-label="编辑 CSS 值"][aria-pressed="true"]'));
+    if (!cssMode) {
+      const unitSelector = '.ui-field-unit, .astryx-number-input > span:not(.ui-field-prefix, .astryx-icon)';
+      for (const node of panel.querySelectorAll('input, button[role="combobox"], ' + unitSelector)) {
+        if (!visible(node)) continue;
+        if (node.matches('input[data-style-property="padding"]')) continue;
+        const text = node.matches('input') ? node.value : node.textContent;
+        if (/\b\d+(?:\.\d+)?px\b/i.test(text) || text.trim().toLowerCase() === 'px') {
+          issue('panelGrid', node, { kind: 'unexpectedPx', text: text.trim() });
+        }
+      }
+      const opacityInput = [...panel.querySelectorAll('input')].find(node => matchesLabel(node, '不透明度'));
+      if (opacityInput && visible(opacityInput)) {
+        const field = opacityInput.closest('.ui-field, .astryx-number-input');
+        const unit = field?.querySelector(unitSelector);
+        if (!unit || !visible(unit) || unit.textContent.trim() !== '%') {
+          issue('panelGrid', opacityInput, { kind: 'missingPercentUnit' });
+        } else if (Math.abs(bounds(unit).right - (bounds(field).right - 8)) > 1.5) {
+          issue('panelGrid', unit, { kind: 'unitAlignment', unitRight: bounds(unit).right, fieldRight: bounds(field).right });
+        }
+      }
+    }
+
+    const bodyLeftEdge = bounds(body).left + 16;
+    const gridBoxes = grids.map(grid => ({ grid, box: bounds(grid) }));
+    const lefts = gridBoxes.map(({ box }) => box.left);
+    const rights = gridBoxes.map(({ box }) => box.right);
+    if (Math.max(...lefts) - Math.min(...lefts) > 1 || Math.max(...rights) - Math.min(...rights) > 1) {
+      issue('panelGrid', body, { kind: 'gridTrackMismatch', lefts, rights });
+    }
+    const checkChild = (child, tracks) => {
+      const box = bounds(child);
+      if (child.matches('.ui-panel-grid-action')) {
+        if (box.left < tracks.actionLeft - 1 || box.right > tracks.actionRight + 1 ||
+            Math.abs((box.left + box.right) / 2 - (tracks.actionLeft + 12)) > 1.5) {
+          issue('panelGrid', child, { kind: 'actionCol', box: [box.left, box.right], expected: [tracks.actionLeft, tracks.actionRight] });
+        }
+        return;
+      }
+      if (child.matches('.ui-panel-grid-row')) {
+        const children = [...child.children].filter(visible);
+        const cells = children.filter(item => !item.matches('.ui-panel-grid-action'));
+        for (const item of children) {
+          if (item.matches('.ui-panel-grid-action')) checkChild(item, tracks);
+        }
+        if (cells.length === 1) {
+          const itemBox = bounds(cells[0]);
+          const expectedRight = cells[0].matches('.ui-panel-grid-span-2') ? tracks.mainRight : tracks.col1Right;
+          if (Math.abs(itemBox.left - tracks.mainLeft) > 1 || Math.abs(itemBox.right - expectedRight) > 1) {
+            issue('panelGrid', cells[0], { kind: 'rowSingle', box: [itemBox.left, itemBox.right], expected: [tracks.mainLeft, expectedRight] });
+          }
+        } else if (cells.length === 2) {
+          const [firstBox, secondBox] = cells.map(bounds);
+          if (Math.abs(firstBox.left - tracks.mainLeft) > 1 || Math.abs(firstBox.right - tracks.col1Right) > 1 ||
+              Math.abs(secondBox.left - tracks.col2Left) > 1 || Math.abs(secondBox.right - tracks.mainRight) > 1) {
+            issue('panelGrid', child, {
+              kind: 'rowPair',
+              first: [firstBox.left, firstBox.right],
+              second: [secondBox.left, secondBox.right],
+              expected: [[tracks.mainLeft, tracks.col1Right], [tracks.col2Left, tracks.mainRight]],
+            });
+          }
+        }
+        return;
+      }
+      if (child.matches('.ui-panel-grid-span-2, form')) {
+        if (Math.abs(box.left - tracks.mainLeft) > 1 || Math.abs(box.right - tracks.mainRight) > 1) {
+          issue('panelGrid', child, { kind: 'span2', box: [box.left, box.right], expected: [tracks.mainLeft, tracks.mainRight] });
+        }
+        return;
+      }
+      if (child.matches('.canvas-inspector-field')) {
+        if (Math.abs(box.left - tracks.mainLeft) > 1 || Math.abs(box.right - tracks.col1Right) > 1) {
+          issue('panelGrid', child, { kind: 'col1', box: [box.left, box.right], expected: [tracks.mainLeft, tracks.col1Right] });
+        }
+      }
+    };
+
+    for (const { grid, box } of gridBoxes) {
+      const style = css(grid);
+      if (Math.abs(parseFloat(style.columnGap) - 8) > 0.5 || Math.abs(parseFloat(style.rowGap) - 8) > 0.5) {
+        issue('panelGrid', grid, { kind: 'gridGap', columnGap: style.columnGap, rowGap: style.rowGap });
+      }
+      if (Math.abs(box.left - bodyLeftEdge) > 1) {
+        issue('panelGrid', grid, { kind: 'bodyPaddingLeft', left: box.left, expected: bodyLeftEdge });
+      }
+      const gap = 8;
+      const actionW = 24;
+      const colW = (box.width - actionW - gap * 2) / 2;
+      const tracks = {
+        mainLeft: box.left,
+        col1Right: box.left + colW,
+        col2Left: box.left + colW + gap,
+        mainRight: box.left + colW * 2 + gap,
+        actionLeft: box.left + colW * 2 + gap * 2,
+        actionRight: box.right,
+      };
+      if (grid.matches('.canvas-inspector-section-title')) {
+        const title = grid.querySelector('.ui-section-title');
+        const chevron = grid.querySelector('.ui-section-header > .ui-morph-glyph');
+        if (!title || Math.abs(bounds(title).left - tracks.mainLeft) > 1) {
+          issue('panelGrid', grid, { kind: 'sectionTitleLeft', left: title && bounds(title).left, expected: tracks.mainLeft });
+        }
+        if (chevron && visible(chevron)) {
+          const cb = bounds(chevron);
+          if (cb.left < tracks.actionLeft - 1 || cb.right > tracks.actionRight + 1 ||
+              Math.abs((cb.left + cb.right) / 2 - (tracks.actionLeft + 12)) > 1.5) {
+            issue('panelGrid', chevron, { kind: 'sectionChevron', box: [cb.left, cb.right], expected: [tracks.actionLeft, tracks.actionRight] });
+          }
+        }
+        for (const extra of [...grid.children].filter(node => visible(node) && !node.matches('.ui-section-header'))) {
+          const eb = bounds(extra);
+          if (eb.left < tracks.col2Left - 1 || eb.right > tracks.mainRight + 1) {
+            issue('panelGrid', extra, { kind: 'sectionAction', box: [eb.left, eb.right], expected: [tracks.col2Left, tracks.mainRight] });
+          }
+        }
+      } else {
+        for (const child of [...grid.children].filter(visible)) checkChild(child, tracks);
+      }
+    }
+
+    const valueOffsets = [];
+    for (const prefix of panel.querySelectorAll('.ui-field-prefix, .canvas-inspector-color-field .canvas-inspector-swatch')) {
+      if (!visible(prefix)) continue;
+      const pBox = bounds(prefix);
+      const isSwatch = prefix.classList.contains('canvas-inspector-swatch');
+      const expectedSize = isSwatch ? 24 : 20;
+      if (Math.abs(pBox.width - expectedSize) > 1 || Math.abs(pBox.height - expectedSize) > 1) {
+        issue('panelGrid', prefix, { kind: 'prefixSlotSize', width: pBox.width, height: pBox.height, expected: expectedSize });
+      }
+      const fieldBoxNode = prefix.closest('.ui-field, button[role="combobox"], .ui-input');
+      if (!fieldBoxNode) continue;
+      const valueNode = fieldBoxNode.matches('button[role="combobox"]')
+        ? fieldBoxNode.querySelector('.astryx-selector-value')
+        : fieldBoxNode.querySelector('input, .astryx-selector-value');
+      if (valueNode && visible(valueNode)) {
+        const offset = bounds(valueNode).left - bounds(fieldBoxNode).left;
+        valueOffsets.push({ node: valueNode, offset: Number(offset.toFixed(2)) });
+      }
+    }
+    if (valueOffsets.length > 1) {
+      const offsets = valueOffsets.map(item => item.offset);
+      if (Math.max(...offsets) - Math.min(...offsets) > 1) {
+        issue('panelGrid', panel, { kind: 'valueLeftSpread', sample: valueOffsets.slice(0, 8) });
+      }
+    }
+
+    const typoSection = panel.querySelector('.canvas-inspector-section[aria-label="排版"]');
+    const typoFields = typoSection?.querySelector('.ui-inspector-fields');
+    if (typoFields && visible(typoFields)) {
+      const children = [...typoFields.children].filter(visible);
+      const hasVerticalAlign = typoFields.querySelector('[aria-label*="垂直对齐"]');
+      const r1 = children[0], r2 = children[1], r3 = children[2];
+      const ok = !hasVerticalAlign && children.length === 3 &&
+        r1?.matches('.canvas-inspector-columns') &&
+        hasLabeled(r1, 'button[role="combobox"]', '字重') &&
+        hasLabeled(r1, 'input', '字号') &&
+        r1.querySelector('button[aria-label="选择字号预设"]') &&
+        r2?.matches('.canvas-inspector-columns') &&
+        hasLabeled(r2, 'button[role="combobox"]', '行高') &&
+        hasLabeled(r2, 'input', '字距') &&
+        r3?.matches('.canvas-inspector-field.ui-panel-grid-span-2') &&
+        r3.querySelectorAll('.ui-segmented[aria-label="对齐"] [role="radio"]').length === 4;
+      if (!ok) {
+        issue('panelGrid', typoFields, { kind: 'typographyStructure', rows: children.length, hasVerticalAlign: Boolean(hasVerticalAlign) });
+      }
+    }
+  }
+
   checkFillHierarchy();
+  checkPanelGrid();
 
   const spacing = Object.fromEntries(spacingByRegion);
   const grid = [...spacingByRegion.values()].reduce((result, value) => ({ total: result.total + value.total,
@@ -1259,6 +1449,8 @@ const stateCounterexamples = {
   '--self-test-keycaps': { state: 'S17', variant: 'zoom-menu', check: 'shortcutNotation', mutation: 'shortcut' },
   '--self-test-sticky': { state: 'S16', variant: 'scrolled', check: 'stickyCoverage', mutation: 'sticky' },
   '--self-test-board-title-width': { state: 'S18', variant: '25', check: 'boardTitleFit', mutation: 'title' },
+  '--self-test-panel-grid-shift': { state: 'S4a', check: 'panelGrid', mutation: 'grid-shift' },
+  '--self-test-panel-grid-px': { state: 'S4a', check: 'panelGrid', mutation: 'grid-px' },
 };
 const args = process.argv.slice(2);
 const counterexample = args.find(arg => Object.hasOwn(stateCounterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping", "--self-test-selection-label"].includes(arg));
@@ -1341,8 +1533,18 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
       'input-border': '.canvas-inspector-field input { border: 1px solid red !important; }',
       'float-border': '.ui-panel { border: 1px solid red !important; }',
       'guide-dash': '[data-board-alignment] { stroke-dasharray: none !important; }',
+      'grid-shift': '[aria-label="排版"] .canvas-inspector-columns .canvas-inspector-field:first-child { margin-inline-start: 4px !important; }',
     }[mutation];
     if (patch) document.head.append(Object.assign(document.createElement('style'), { id: 'p20-census-counterexample', textContent: patch }));
+    if (mutation === 'grid-px') {
+      const target = [...document.querySelectorAll('[aria-label="外观"] input')].find(node =>
+        [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === '不透明度') || node.getAttribute('aria-label') === '不透明度')?.closest('.ui-field, .astryx-number-input');
+      if (target) {
+        const badge = Object.assign(document.createElement('span'), { className: 'ui-field-unit', textContent: 'px' });
+        target.append(badge);
+        window.restoreP19Sticky = () => { badge.remove(); delete window.restoreP19Sticky; };
+      }
+    }
     if (mutation === 'button') document.querySelector('.canvas-annotation-card button[aria-label="关闭标注"]').style.borderRadius = '8px';
     if (mutation === 'shortcut') document.querySelector('[popover]:popover-open [role="menu"] .ui-shortcut-keys').replaceWith(document.createTextNode('⌘++'));
     if (mutation === 'sticky') {
@@ -1447,6 +1649,85 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
       result.violations.handoffFooter = 1;
       result.details.handoffFooter = footer;
       result.failed.push('handoffFooter');
+    }
+  }
+  if (['S4a', 'S4c'].includes(state) && !variant && !drawer && width === 1440 && !counterexample) {
+    const panelProbe = await browser.evaluate(async state => {
+      const issues = [];
+      const raf = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const linear = v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      const lum = ([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+      const blend = (f, b) => b.map((c, i) => f[i] * f[3] + c * (1 - f[3]));
+      const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const parse = val => {
+        ctx.globalCompositeOperation = 'copy';
+        ctx.fillStyle = val;
+        ctx.fillRect(0, 0, 1, 1);
+        return [...ctx.getImageData(0, 0, 1, 1).data].map(c => c / 255);
+      };
+      const bgOf = (node, includeSelf = true) => {
+        const layers = [];
+        for (let cur = includeSelf ? node : node.parentElement; cur; cur = cur.parentElement) {
+          const bg = parse(getComputedStyle(cur).backgroundColor);
+          if (bg[3] === 0) continue;
+          layers.push(bg);
+          if (bg[3] >= 1) break;
+        }
+        return layers.reduceRight((back, front) => blend(front, back), parse(getComputedStyle(document.documentElement).getPropertyValue('--colors-canvas').trim()));
+      };
+      if (state === 'S4a') {
+        const toggle = document.querySelector('.canvas-style-inspector button[aria-label="编辑 CSS 值"]');
+        const sibling = [...document.querySelectorAll('.canvas-style-inspector .ui-panel-actions button')].find(btn => btn !== toggle);
+        if (!toggle || !sibling) issues.push({ kind: 'missingCssToggle' });
+        else {
+          toggle.click();
+          await raf();
+          const toggleColor = getComputedStyle(toggle).color;
+          const siblingColor = getComputedStyle(sibling).color;
+          const activeBg = bgOf(toggle, true);
+          const panelBg = bgOf(toggle, false);
+          const fillContrast = ratio(activeBg, panelBg);
+          const iconContrast = ratio(blend(parse(toggleColor), activeBg), activeBg);
+          const minSelected = document.documentElement.dataset.theme === 'dark' ? 1.25 : 1.12;
+          if (toggle.getAttribute('aria-pressed') !== 'true' || toggleColor !== siblingColor || fillContrast < minSelected || iconContrast < 3) {
+            issues.push({ kind: 'cssToggleSelected', toggleColor, siblingColor, fillContrast, minSelected, iconContrast });
+          }
+          toggle.click();
+          await raf();
+        }
+      }
+      const host = document.querySelector('#canvas-inspector');
+      const prevWidth = host?.style.inlineSize ?? '';
+      if (host) {
+        host.style.inlineSize = '240px';
+        await raf();
+        const grids = [...host.querySelectorAll('.ui-inspector-fields.ui-panel-grid')].filter(g => g.getClientRects().length);
+        for (const grid of grids) {
+          const box = grid.getBoundingClientRect();
+          const colW = (box.width - 24 - 16) / 2;
+          if (colW < 70) issues.push({ kind: 'narrowColTooSmall', width: box.width, colW });
+        }
+        const opacity = [...host.querySelectorAll('input')].find(node =>
+          node.getAttribute('aria-label') === '不透明度' || [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === '不透明度'));
+        if (opacity) {
+          const unit = opacity.closest('.ui-field, .astryx-number-input')
+            ?.querySelector('.ui-field-unit, .astryx-number-input > span:not(.ui-field-prefix, .astryx-icon)');
+          const ob = opacity.getBoundingClientRect();
+          const ub = unit?.getBoundingClientRect();
+          if (!ub || ob.width < 24 || ub.left < ob.right - 0.5) {
+            issues.push({ kind: 'narrowOpacityClip', inputWidth: ob.width, inputRight: ob.right, unitLeft: ub?.left });
+          }
+        }
+        host.style.inlineSize = prevWidth;
+        await raf();
+      }
+      return issues;
+    }, state);
+    if (panelProbe.length) {
+      result.violations.panelGrid += panelProbe.length;
+      result.details.panelGrid = [...(result.details.panelGrid ?? []), ...panelProbe];
+      if (!result.failed.includes('panelGrid')) result.failed.push('panelGrid');
     }
   }
   if (shellProbe) {
