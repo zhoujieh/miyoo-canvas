@@ -155,7 +155,7 @@ try {
     await key('v', 'v', 'edit');
     await select('#card', '#card');
     const padding = await measure();
-    assert.match(padding.size, /^验收卡片 · \d+(\.\d+)? × \d+(\.\d+)? px$/);
+    assert.match(padding.size, /^\d+(\.\d+)? Fill × \d+(\.\d+)? Hug$/);
     assert.equal(padding.padding, 4);
     assert.equal(padding.border, '#9533ec');
     assert.equal(padding.stripes, true);
@@ -213,7 +213,7 @@ try {
     await dom(() => document.querySelector('#modal').showModal());
     await waitFor(() => dom(() => document.querySelector('dialog:modal > [data-miyoo-overlay]')?.checkVisibility()), '提升到顶层弹窗');
     await select('#modal-target', '#modal-target');
-    await waitFor(async () => (await measure()).size?.startsWith('div · ') || (await measure()).size?.startsWith('弹窗标注目标 · '), '弹窗内尺寸标签');
+    await waitFor(async () => /^\d+(\.\d+)?( (Fill|Hug))? × \d+(\.\d+)?( (Fill|Hug))?$/.test((await measure()).size ?? ''), '弹窗内尺寸标签');
     await shot('04-modal-overlay');
     await dom(() => document.querySelector('#modal').close());
     await waitFor(() => dom(() => Boolean(document.querySelector('body > [data-miyoo-overlay]'))), '叠层返回 body');
@@ -328,6 +328,62 @@ try {
     await b.wait(pin(nested.id));
     assert.deepEqual((await annotations()).find(item => item.id === old.id), old);
     console.log('实测 x-anchor 写盘、容器滚动跟随与恢复、遮挡隐藏、重载前后列表自动打开弹窗、同源子页标注、旧标注仍按坐标通过');
+
+    await b.key('v');
+    await mode('edit');
+    await dom(() => {
+      const box = document.createElement('div');
+      box.id = 'layout-size-probe';
+      box.innerHTML = `
+        <style>
+          #layout-size-probe .probe-fixed { width: 280px; height: 39px; }
+          #layout-size-probe .probe-btn { display: inline-block; padding: 6px 12px; }
+          #layout-size-probe .probe-flex { display: flex; width: 200px; height: 60px; }
+          #layout-size-probe .probe-grow { flex-grow: 1; align-self: stretch; }
+          #layout-size-probe .probe-pct-wrap { width: 200px; height: 80px; }
+          #layout-size-probe .probe-pct { width: 100%; height: 100%; }
+          #layout-size-probe .probe-tiny { position: fixed; width: 8px; height: 8px; }
+        </style>
+        <p id="probe-block">块级文本</p>
+        <button id="probe-btn" class="probe-btn">按钮</button>
+        <div class="probe-flex"><div id="probe-grow" class="probe-grow">弹性子项</div></div>
+        <div id="probe-fixed" class="probe-fixed">固定尺寸</div>
+        <div class="probe-pct-wrap"><div id="probe-pct" class="probe-pct">百分比</div></div>
+        <div id="probe-edge-tl" class="probe-tiny" style="left:0;top:0"></div>
+        <div id="probe-edge-tr" class="probe-tiny" style="right:0;top:0"></div>
+        <div id="probe-edge-bl" class="probe-tiny" style="left:0;bottom:0"></div>
+        <div id="probe-edge-br" class="probe-tiny" style="right:0;bottom:0"></div>
+      `;
+      document.body.append(box);
+    });
+    for (const [id, pattern] of [
+      ['#probe-block', /^\d+(\.\d+)? Fill × \d+(\.\d+)? Hug$/],
+      ['#probe-btn', /^\d+(\.\d+)? Hug × \d+(\.\d+)? Hug$/],
+      ['#probe-grow', /^\d+(\.\d+)? Fill × 60 Fill$/],
+      ['#probe-fixed', /^280 × 39$/],
+      ['#probe-pct', /^200 Fill × 80 Fill$/],
+    ]) {
+      await command('selectElement', { selector: id });
+      const label = (await measure()).size;
+      assert.match(label ?? '', pattern, id + ' 布局标签');
+    }
+    for (const id of ['#probe-edge-tl', '#probe-edge-tr', '#probe-edge-bl', '#probe-edge-br']) {
+      await command('selectElement', { selector: id });
+      const box = await dom(() => {
+        const node = document.querySelector('[data-miyoo-overlay]')?.shadowRoot?.querySelector('.measure-label.size');
+        const r = node?.getBoundingClientRect();
+        return r && { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: innerWidth, h: innerHeight };
+      });
+      assert.ok(box && box.left >= -0.5 && box.right <= box.w + 0.5 && box.top >= -0.5 && box.bottom <= box.h + 0.5,
+        id + ' 四边小元素标签完整可见: ' + JSON.stringify(box));
+    }
+    await dom(() => {
+      const sheet = document.styleSheets[0];
+      Object.defineProperty(sheet, 'cssRules', { configurable: true, get() { throw new DOMException('', 'SecurityError'); } });
+    });
+    await command('selectElement', { selector: '#probe-block' });
+    assert.match((await measure()).size ?? '', /^\d+(\.\d+)? × \d+(\.\d+)?$/, '不可读样式表回退数字');
+    console.log('实测 布局宽高(Fill/Hug/数字)、不可读样式表回退与四边小元素完整可见通过');
     console.log('实测 四张截图 ' + shots);
   });
 } finally {

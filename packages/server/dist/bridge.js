@@ -357,7 +357,7 @@
     .measure{position:fixed;pointer-events:none;overflow:hidden;inset:0}
     .measure-area{position:fixed;pointer-events:none;overflow:hidden}
     .measure-label{position:fixed;pointer-events:none;max-width:min(180px,100vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border-radius:3px;background:var(--review-bubble-blue);color:white;font:11px/16px system-ui,sans-serif}
-    .measure-label.size{background:#9533ec}`;
+    .measure-label.size{background:#9533ec;transform-origin:0 0}`;
     shadow.append(style);
     measurement = document.createElement('div'); measurement.className = 'measure'; measurement.setAttribute('aria-hidden','true'); shadow.append(measurement);
     (document.body || document.documentElement).append(host);
@@ -606,6 +606,178 @@
     } else {editHit=el;selectForEdit(el);}
   }
   let measureSignature = '';
+  function splitSelectors(text) {
+    const out = [];
+    let start = 0, paren = 0, bracket = 0, quote = '';
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i];
+      if (quote) {
+        if (ch === '\\') { i += 1; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(') paren += 1;
+      else if (ch === ')' && paren > 0) paren -= 1;
+      else if (ch === '[') bracket += 1;
+      else if (ch === ']' && bracket > 0) bracket -= 1;
+      else if (ch === ',' && !paren && !bracket) { out.push(text.slice(start, i).trim()); start = i + 1; }
+    }
+    const tail = text.slice(start).trim();
+    if (tail) out.push(tail);
+    return out;
+  }
+
+  function selectorSpecificity(sel) {
+    const cleaned = sel
+      .replace(/(["'])(?:\\.|(?!\1).)*\1/g, '')
+      .replace(/:where\([^()]*\)/g, '');
+    const ids = (cleaned.match(/#[\w-]+/g) || []).length;
+    const classes = (cleaned.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)(?!where\b|is\b|not\b|has\b)[\w-]+/g) || []).length;
+    const types = (cleaned.replace(/#[\w-]+|\.[\w-]+|\[[^\]]+\]|::?[\w-]+(?:\([^)]*\))?/g, '').match(/(?:^|[\s>+~])([a-zA-Z][\w-]*)/g) || []).length;
+    return [ids, classes, types];
+  }
+
+  function compareSpecificity(a, b) {
+    return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+  }
+
+  function resolveAuthorLength(el, prop, depth = 0) {
+    if (!el || el.nodeType !== 1 || depth > 16) return null;
+    const inlineVal = el.style?.getPropertyValue(prop)?.trim().toLowerCase() ?? '';
+    const inlineImportant = el.style?.getPropertyPriority(prop) === 'important';
+    if (inlineVal && inlineImportant) {
+      if (inlineVal === 'initial' || inlineVal === 'unset') return 'auto';
+      if (inlineVal === 'inherit') return resolveAuthorLength(el.parentElement, prop, depth + 1);
+      if (/\bvar\s*\(|^revert/.test(inlineVal)) return null;
+      return inlineVal;
+    }
+
+    let bestImp = null, bestNorm = null, order = 0;
+    const visited = new Set();
+    function record(value, priority, specificity) {
+      const candidate = { value, specificity, order };
+      if (priority === 'important') {
+        if (!bestImp || compareSpecificity(specificity, bestImp.specificity) >= 0) bestImp = candidate;
+      } else if (!bestNorm || compareSpecificity(specificity, bestNorm.specificity) >= 0) {
+        bestNorm = candidate;
+      }
+    }
+    function scanRules(rules) {
+      for (let i = 0; rules && i < rules.length; i += 1) {
+        const rule = rules[i];
+        if (rule.type === 1 && rule.style) {
+          order += 1;
+          const raw = rule.style.getPropertyValue(prop)?.trim().toLowerCase();
+          if (raw) {
+            let matched = false;
+            try { matched = el.matches(rule.selectorText); } catch {}
+            if (matched) {
+              let maxSpec = [0, 0, 0];
+              for (const s of splitSelectors(rule.selectorText)) {
+                try {
+                  if (!el.matches(s)) continue;
+                  const spec = selectorSpecificity(s);
+                  if (compareSpecificity(spec, maxSpec) > 0) maxSpec = spec;
+                } catch {}
+              }
+              record(raw, rule.style.getPropertyPriority(prop), maxSpec);
+            }
+          }
+        } else if (rule.type === 3 && rule.styleSheet) {
+          if (!scanSheet(rule.styleSheet)) return false;
+        } else if (rule.type === 4) {
+          const cond = rule.conditionText || rule.media?.mediaText;
+          if (!cond || matchMedia(cond).matches) { if (!scanRules(rule.cssRules)) return false; }
+        } else if (rule.type === 12) {
+          if (rule.conditionText && CSS.supports(rule.conditionText)) { if (!scanRules(rule.cssRules)) return false; }
+        } else if (rule.cssRules) {
+          if (!scanRules(rule.cssRules)) return false;
+        }
+      }
+      return true;
+    }
+    function scanSheet(sheet) {
+      if (!sheet || sheet.disabled || visited.has(sheet)) return true;
+      visited.add(sheet);
+      let rules;
+      try { rules = sheet.cssRules; } catch { return false; }
+      return scanRules(rules);
+    }
+    for (const sheet of document.styleSheets) {
+      if (!scanSheet(sheet)) return null;
+    }
+
+    const chosen = bestImp ? bestImp.value : inlineVal || bestNorm?.value || 'auto';
+    if (chosen === 'initial' || chosen === 'unset') return 'auto';
+    if (chosen === 'inherit') return resolveAuthorLength(el.parentElement, prop, depth + 1);
+    if (/\bvar\s*\(|^revert/.test(chosen)) return null;
+    return chosen;
+  }
+
+  function hasDefiniteHeight(el, depth = 0) {
+    if (!el || el.nodeType !== 1 || depth > 32) return false;
+    if (el === document.documentElement) return true;
+    const h = resolveAuthorLength(el, 'height');
+    if (h === null) return false;
+    if (/^(auto|fit-content|max-content|min-content)$/.test(h)) {
+      const parent = el.parentElement;
+      if (!parent) return false;
+      const ps = getComputedStyle(parent), s = getComputedStyle(el);
+      if (/^(inline-)?flex$/.test(ps.display) && !['absolute', 'fixed'].includes(s.position)) {
+        const isCol = ps.flexDirection.startsWith('column');
+        if ((isCol && Number.parseFloat(s.flexGrow) > 0) || (!isCol && s.alignSelf === 'stretch')) {
+          return hasDefiniteHeight(parent, depth + 1);
+        }
+      }
+      return false;
+    }
+    if (h.endsWith('%')) return hasDefiniteHeight(el.parentElement, depth + 1);
+    return true;
+  }
+
+  function layoutSizeMode(el, s) {
+    const aw = resolveAuthorLength(el, 'width'), ah = resolveAuthorLength(el, 'height');
+    const parent = el.parentElement, ps = parent ? getComputedStyle(parent) : null;
+    const inFlow = !['absolute', 'fixed'].includes(s.position);
+    const isFlexItem = Boolean(ps && /^(inline-)?flex$/.test(ps.display) && inFlow);
+    const isRowFlex = isFlexItem && ps.flexDirection.startsWith('row');
+    const isColFlex = isFlexItem && ps.flexDirection.startsWith('column');
+    const flexGrow = Number.parseFloat(s.flexGrow) || 0;
+    const isReplaced = el.matches('img,svg,video,canvas,iframe,input,textarea,select');
+
+    let wMode = '';
+    if (aw !== null) {
+      if (isRowFlex && flexGrow > 0) wMode = 'Fill';
+      else if (aw === '100%') wMode = 'Fill';
+      else if (/^(fit-content|max-content|min-content)$/.test(aw)) wMode = 'Hug';
+      else if (aw === 'auto') {
+        if (!inFlow || s.float !== 'none' || /^(inline-block|inline-flex|inline-grid|table|inline-table)$/.test(s.display)) {
+          wMode = 'Hug';
+        } else if (isRowFlex) {
+          wMode = 'Hug';
+        } else if (isColFlex) {
+          wMode = (s.alignSelf === 'stretch' || (s.alignSelf === 'auto' && /^(stretch|normal)$/.test(ps.alignItems))) ? 'Fill' : 'Hug';
+        } else if (!isReplaced && /^(block|flex|grid|list-item|flow-root)$/.test(s.display)) {
+          wMode = 'Fill';
+        }
+      }
+    }
+
+    let hMode = '';
+    if (ah !== null) {
+      if (isColFlex && flexGrow > 0) hMode = 'Fill';
+      else if (isRowFlex && ah === 'auto' && s.alignSelf === 'stretch') hMode = 'Fill';
+      else if (ah === '100%') {
+        if (hasDefiniteHeight(parent)) hMode = 'Fill';
+      } else if (/^(auto|fit-content|max-content|min-content)$/.test(ah)) {
+        if (!isReplaced || ah !== 'auto') hMode = 'Hug';
+      }
+    }
+
+    return [wMode, hMode];
+  }
+
   function renderMeasurement() {
     const el = (canvasTool === 'edit' || locatingElement) && editTarget;
     if (!el || !visible(el)) {
@@ -671,8 +843,9 @@
         }
       }
     }
-    const name=(el.getAttribute('aria-label') || (el.matches('input,textarea,select')?'':textOf(el)) || el.tagName.toLowerCase()).trim().slice(0,40);
-    labels.unshift({kind:'size',x:Math.max(0,r.left),y:Math.max(0,r.top-20),text:name+' · '+px(width)+' × '+px(height)+' px'});
+    const [wMode, hMode] = layoutSizeMode(el, s);
+    const dimText = (v, mode) => mode ? px(v) + ' ' + mode : String(px(v));
+    labels.unshift({kind:'size',x:r.left,y:r.top,text:dimText(width,wMode)+' × '+dimText(height,hMode)});
     const signature=JSON.stringify({areas,labels,rect:[r.left,r.top,r.right,r.bottom],metrics:canvasMetrics,viewport:[innerWidth,innerHeight]});if(signature===measureSignature)return;measureSignature=signature;
     const fragment=document.createDocumentFragment();
     const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg');
@@ -692,17 +865,21 @@
       const rect=document.createElementNS(ns,'rect');for(const [k,v] of Object.entries(box))rect.setAttribute(k,Math.max(k==='width'||k==='height'?0:-Infinity,v));rect.setAttribute('fill','#9533ec');svg.append(rect);
     }
     fragment.append(svg);
-    for(const label of labels){const div=document.createElement('div');div.className='measure-label '+label.kind;div.textContent=label.text;Object.assign(div.style,{left:label.x+'px',top:label.y+'px'});fragment.append(div);}
+    const invX=1/canvasMetrics.sx, invY=1/canvasMetrics.sy;
+    for(const label of labels){const div=document.createElement('div');div.className='measure-label '+label.kind;div.textContent=label.text;Object.assign(div.style,{left:label.x+'px',top:label.y+'px'});if(label.kind==='size')div.style.transform=`scale(${invX},${invY})`;fragment.append(div);}
     measurement.replaceChildren(fragment);
     const occupied=[];
     for(const [index,node] of [...measurement.querySelectorAll('.measure-label')].entries()){
-      const width=node.offsetWidth,height=node.offsetHeight,anchor=labels[index];
-      const left=Math.max(0,Math.min(innerWidth-width,anchor.kind==='size'?anchor.x:anchor.x-width/2));
-      const base=Math.max(0,Math.min(innerHeight-height,anchor.kind==='size'?anchor.y:anchor.y-height/2));
+      const anchor=labels[index], isSize=anchor.kind==='size';
+      const scaleX=isSize?invX:1, scaleY=isSize?invY:1;
+      const width=node.offsetWidth*scaleX, height=node.offsetHeight*scaleY;
+      const anchorX=anchor.x, anchorY=isSize?anchor.y-height-2*scaleY:anchor.y;
+      const left=Math.max(0,Math.min(innerWidth-width,isSize?anchorX:anchorX-width/2));
+      const base=Math.max(0,Math.min(innerHeight-height,isSize?anchorY:anchorY-height/2));
       let top=base;
-      const overlaps=y=>occupied.some(r=>left<r.right+2&&left+width>r.left-2&&y<r.bottom+2&&y+height>r.top-2);
+      const overlaps=y=>occupied.some(r=>left<r.right+2*scaleX&&left+width>r.left-2*scaleX&&y<r.bottom+2*scaleY&&y+height>r.top-2*scaleY);
       if(overlaps(top)) for(let step=1;step<=occupied.length+1;step++){
-        const candidates=[base+step*(height+2),base-step*(height+2)];
+        const candidates=[base+step*(height+2*scaleY),base-step*(height+2*scaleY)];
         const fit=candidates.find(y=>y>=0&&y+height<=innerHeight&&!overlaps(y));
         if(fit!==undefined){top=fit;break;}
       }

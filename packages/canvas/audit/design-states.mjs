@@ -591,6 +591,11 @@ export async function runLinkZoomStates(output, inspect, { theme = "light", zoom
   await runDesignStates(output, inspect, ["S2"], { theme, sizes: [[1440, 900]], linkZooms: zooms, linkZoomProbe: probe });
 }
 
+export async function runSelectionLabelZoomStates(output, inspect, { theme = "light", zooms = [0.25, 1, 4] } = {}) {
+  const probe = zooms.includes(4) ? await buildLinkZoomProbe() : undefined;
+  await runDesignStates(output, inspect, ["S2"], { theme, sizes: [[1440, 900]], selectionLabelZooms: zooms, linkZoomProbe: probe });
+}
+
 export async function runDesignStates(output, inspect, selected = states, options = {}) {
   const standard = selected.filter(state => state !== 'S18' && state !== 'S22');
   if (standard.length) await runDesignSession(output, inspect, standard, options);
@@ -605,7 +610,7 @@ export async function runDesignStates(output, inspect, selected = states, option
 }
 
 async function runDesignSession(output, inspect, selected, {
-  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, linkZoomProbe, panelVariants = false, dragChecks = false, measureDragPerformance = dragChecks, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false, motionPreference = 'reduce', motionDrag,
+  theme = 'light', sizes = dimensions, drawers = false, evidence, cameraZoom, verifyLinks = false, linkZooms, selectionLabelZooms, linkZoomProbe, panelVariants = false, dragChecks = false, measureDragPerformance = dragChecks, captureDrag, reboundChecks = false, verifyBoards = false, performanceFixture, edgeStripFixture = false, loadingFixture, posterFixture = false, motionPreference = 'reduce', motionDrag,
 } = {}) {
   const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-design-runtime-'));
   const project = path.join(temporary, 'dense');
@@ -721,11 +726,54 @@ async function runDesignSession(output, inspect, selected, {
             document.open();
             document.write(zoom === 4 ? html.replace("/ui/workspace.js", probeURL) : html);
             document.close();
+            window.addEventListener('message', event => {
+              if (event.data?.channel !== 'miyoo-bridge/1' || event.source !== document.querySelector('[data-board="board-1"] iframe')?.contentWindow) return;
+              if (event.data.type === 'inspect-hover') window.miyooDesignHover = event.data.element?.selector;
+              if (event.data.type === 'inspect-select') window.miyooDesignPick = event.data.element?.selector;
+            });
           }, scope, zoom, html, probeURL);
           await waitFor(async () => (await b.text(".workspace-zoom"))?.trim() === Math.round(zoom * 100) + "%", "连线量测缩放 " + zoom);
           await b.wait(".react-flow__edge[data-id=link-1] path.flow-link");
           await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
           await inspect(b, { state: "link-zoom", width, height, theme, zoom, output });
+        }
+        return;
+      }
+      if (selectionLabelZooms) {
+        const { origin, scope } = apps[0];
+        const [width, height] = sizes[0];
+        await b.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+        await b.call("Emulation.setEmulatedMedia", { features: [
+          { name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: theme },
+        ] });
+        await b.call("Page.setBypassCSP", { enabled: true });
+        const html = await (await fetch(origin)).text();
+        const probeURL = "http://127.0.0.1:" + upstream.address().port + "/link-zoom.js";
+        for (const zoom of selectionLabelZooms) {
+          await b.call("Page.navigate", { url: origin + "/selection-label-zoom-fixture" });
+          await waitFor(() => b.evaluate(url => location.href === url, origin + "/selection-label-zoom-fixture"), "选中标签量测入口");
+          await b.evaluate((scope, zoom, html, probeURL) => {
+            localStorage.removeItem("miyoo-theme");
+            localStorage.setItem("miyoo-canvas-view:" + scope, JSON.stringify({ sceneId: "flow-1",
+              views: { "flow-1": { x: 720 - 184 * zoom, y: 450 - 222 * zoom, zoom } } }));
+            document.open();
+            document.write(zoom === 4 ? html.replace("/ui/workspace.js", probeURL) : html);
+            document.close();
+            window.addEventListener('message', event => {
+              if (event.data?.channel !== 'miyoo-bridge/1' || event.source !== document.querySelector('[data-board="board-1"] iframe')?.contentWindow) return;
+              if (event.data.type === 'inspect-hover') window.miyooDesignHover = event.data.element?.selector;
+              if (event.data.type === 'inspect-select') window.miyooDesignPick = event.data.element?.selector;
+            });
+          }, scope, zoom, html, probeURL);
+          await waitFor(async () => (await b.text(".workspace-zoom"))?.trim() === Math.round(zoom * 100) + "%", "选中标签量测缩放 " + zoom);
+          const board = '[data-board="board-1"]';
+          await b.wait(board + ' .board-title');
+          await b.click(board + ' .board-title');
+          await b.key('v');
+          await b.wait('.canvas-plane[data-mode="edit"]');
+          await chooseElement(b, 1, { hover: false });
+          await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
+          await inspect(b, { state: "selection-label-zoom", width, height, theme, zoom, board, output });
         }
         return;
       }
