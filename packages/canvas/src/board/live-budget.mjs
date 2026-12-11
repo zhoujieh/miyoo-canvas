@@ -1,11 +1,21 @@
-export function liveSource(board, services) {
+export function liveSource(board, services, previews = []) {
   const source = board.source;
   if (source.kind !== 'url') return null;
   if (source.url) return { url: source.url };
   const service = services.get(source.service);
   if (!service) return null;
+  const previewId = typeof board['x-preview'] === 'string' && board['x-preview'] ? board['x-preview'] : null;
+  let origin = service.proxy ? service.proxyOrigin : service.origin;
+  if (previewId) {
+    if (!service.proxy) return { offline: true, previewId };
+    const previewList = Array.isArray(previews) ? previews : [...(previews?.values?.() ?? [])];
+    const now = Date.now();
+    const preview = previewList.find(item =>
+      item.previewId === previewId && item.serviceId === source.service && (!item.expiresAt || item.expiresAt > now));
+    if (!preview) return { offline: true, previewId };
+    origin = preview.proxyOrigin;
+  }
   // 服务路径已经过 schema 校验。再次限定来源，避免 URL 解析把路径变成主机。
-  const origin = service.proxy ? service.proxyOrigin : service.origin;
   const url = new URL(origin + source.path);
   if (url.origin !== origin) return null;
   if (service.proxy && service.themeVia === 'query' && service.themeParam) {
@@ -15,6 +25,7 @@ export function liveSource(board, services) {
     url: url.href,
     bridgeOrigin: service.proxy && board.embed?.bridge !== false ? origin : null,
     themeVia: service.themeVia,
+    ...(previewId && { previewId }),
   };
 }
 
@@ -58,7 +69,8 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   const { x, y, zoom } = camera;
   const candidates = [];
   for (const board of boards) {
-    if (!sources.has(board.id)) continue;
+    const source = typeof sources.get === 'function' ? sources.get(board.id) : sources.has(board.id);
+    if (!source || source.offline) continue;
     const device = board.device;
     const left = x + (board.x + device.left) * zoom;
     const top = y + (board.y + device.top) * zoom;

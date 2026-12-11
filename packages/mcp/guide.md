@@ -17,6 +17,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **调整布局与属性**：用 `miyoo_upsert_board` 修改坐标（`x`、`y`）、标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标**：长耗时构建时可用 `miyoo_set_presence` / `miyoo_clear_presence` 显示或清除 Agent 光标。
+- **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
 
 ## 3. 两种内容来源的标准做法
 
@@ -56,3 +57,12 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 每次批量或单次修改后，务必：
 1. 调用 `miyoo_get_state` 核对新增/修改的画板、连线、父子关系与坐标是否符合预期；
 2. 调用 `miyoo_status` 检查画布服务是否运行、当前指向项目是否正确，以及诊断信息（`diagnostics`）是否有 `error`。
+
+## 8. 多工作树并行预览与绑定规则
+
+多个 Agent 在不同子工作树并行开发时，画布描述文件始终写回主检出目录 `canvas/`，本地服务通过独立「预览」隔离展示：
+
+1. **登记与续期预览**：调用 `miyoo_register_preview({ serviceId, origin, agentName, label, previewId?, ttlMs? })` 向画布服务登记纯内存预览（默认 TTL `60s`，支持 `5_000..300_000` ms 心跳续期）。返回 `previewId`、反代二级子域 `proxyOrigin`（`<previewId>.<service>--<project>.canvas.localhost:<port>`）以及可用空闲端口建议 `suggestedPort`。
+2. **绑定到画板**：调用 `miyoo_upsert_board` 时传 `preview: "<previewId>"` 写入 `board['x-preview']`；未绑定的画板继续使用主预览。
+3. **解绑回主预览**：合入主分支或改用主服务时，传 `preview: null` 移除 `x-preview`；省略 `preview` 参数则保持原有绑定不变。
+4. **掉线与恢复行为**：预览 TTL 过期或调用 `miyoo_unregister_preview` 下线后，绑定该预览的画板会明确显示「预览已下线」，**不会自动改绑回主预览或清理画板**；使用相同 `previewId` 重新登记后会自动恢复显示。

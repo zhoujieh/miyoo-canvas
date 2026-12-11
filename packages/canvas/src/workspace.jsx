@@ -94,7 +94,7 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header,
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError, connected, agents = [], slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, fileError, connected, agents = [], previews = [], slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
@@ -330,7 +330,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], slo
             selectBoard(id);
           }} title={current.title}
             active={canvasActive} overlays={overlays}
-            mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime}
+            mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
             inspecting={styles.inspecting} boardFocus={boardFocus}
             onOpenReview={() => {
               if (mode === 'comment') setInspectorOpen(open => !open);
@@ -381,7 +381,7 @@ function App() {
   const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
 
   return <Theme theme={neutralTheme} mode={mode}>
-    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} patchDocument={state.patchDocument} fileError={state.error}
+    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews} patchDocument={state.patchDocument} fileError={state.error}
       connected={state.connected} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
     </Center>}

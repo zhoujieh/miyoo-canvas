@@ -96,15 +96,26 @@ export function useBoardMoves(data, model, patchDocument) {
 
 const documents = ['canvas', 'layout', 'annotations'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
+const noPreviews = [];
+const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
 
 export function useCanvasData() {
   const { agents, receivePresence, resetPresence } = useAgentPresence();
+  const [previews, setPreviews] = useState(noPreviews);
   const [state, setState] = useState({});
   const [connected, setConnected] = useState(false);
   const current = useRef(null);
   const failed = useRef(false);
   const sequence = useRef(0);
   const latestRefresh = useRef(null);
+
+  const receivePreviews = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      const next = Array.isArray(payload?.previews) ? payload.previews : noPreviews;
+      setPreviews(old => previewSignature(old) === previewSignature(next) ? old : next);
+    } catch { /* 忽略格式异常的预览事件。 */ }
+  }, []);
 
   const refresh = useCallback(signal => {
     const revision = ++sequence.current;
@@ -115,6 +126,10 @@ export function useCanvasData() {
         if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
         if (sequence.current !== revision) return;
         if (!sameEtags(current.current?.etags, data.etags) || current.current?.scope !== data.scope) current.current = data;
+        if (Array.isArray(data.runtime?.previews)) {
+          const next = data.runtime.previews;
+          setPreviews(old => previewSignature(old) === previewSignature(next) ? old : next);
+        }
         failed.current = false;
         setState(old => old.data === current.current && !old.error ? old : { data: current.current });
       } catch (error) {
@@ -133,6 +148,7 @@ export function useCanvasData() {
     const controller = new AbortController();
     const events = new EventSource('/api/events');
     events.addEventListener('presence', receivePresence);
+    events.addEventListener('previews', receivePreviews);
     events.onopen = () => {
       setConnected(true);
       void refresh(controller.signal);
@@ -149,7 +165,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh, receivePresence, resetPresence]);
+  }, [refresh, receivePresence, receivePreviews, resetPresence]);
 
   async function patchDocument(name, body, etag) {
     const response = await fetch('/api/' + name, {
@@ -170,7 +186,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, agents, patchDocument };
+  return { ...state, connected, agents, previews, patchDocument };
 }
 
 export function writeMessage(result) {

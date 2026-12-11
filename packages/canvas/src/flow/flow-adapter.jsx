@@ -3,7 +3,7 @@ import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xy
 import '@xyflow/react/dist/style.css';
 import { useBridgeDocument } from '../board/board-bridge';
 import { DeviceFrame } from '../board/device-frame';
-import { boardStatusLabels } from '../board/board-status.mjs';
+import { boardStatusLabels, previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
@@ -71,8 +71,9 @@ function showTruncatedBoardTitle(event) {
 }
 
 const BoardNode = memo(function BoardNode({ id, data: board }) {
-  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards } = useContext(Selection);
+  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards } = useContext(Selection);
   const work = boardWork(board, agents);
+  const preview = previewBadge(board, previews);
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
@@ -83,6 +84,8 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
       <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
         onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
         <span className="board-title-label">{board.title}</span>
+        {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
+          data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
         {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
       </button>
       {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
@@ -185,12 +188,12 @@ function graphOf(scene, onFollow, moving) {
   return { nodes, edges: [...edges, ...adornments] };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, moving, canMoveBoards }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
   const { nodes, edges } = useMemo(() => graphOf(scene, onFollow, moving), [scene, onFollow, moving]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
-  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards }),
-    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, canMoveBoards]);
+  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards }),
+    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>

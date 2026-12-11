@@ -3,6 +3,7 @@ import https from 'node:https';
 import { lookup } from 'node:dns';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
+import { validPreviewId } from './previews.mjs';
 
 function loadBridgeScript() {
   for (const rel of ['./bridge.js', '../bridge.js']) {
@@ -45,7 +46,7 @@ export function serviceDiagnostics(services) {
   return diagnostics;
 }
 
-export function proxyRuntime(profile, host) {
+export function proxyRuntime(profile, host, previews = []) {
   const services = new Map();
   const canvasOrigin = 'http://' + host;
   for (const service of profile?.services ?? []) {
@@ -53,8 +54,10 @@ export function proxyRuntime(profile, host) {
     services.set(proxyHost, { ...service, proxyOrigin: service.proxy === false ? null : 'http://' + proxyHost });
   }
   const policy = profile?.policy;
+  const activePreviews = Array.isArray(previews) ? previews.map(preview => ({ ...preview })) : [];
   return {
     services, policy, canvasOrigin,
+    previews: activePreviews,
     summary: {
       id: profile?.id ?? null,
       services: [...services.values()].map(service => ({
@@ -64,15 +67,50 @@ export function proxyRuntime(profile, host) {
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
       })),
+      previews: activePreviews,
       policy: { liveBudget: policy?.liveBudget ?? {} },
     },
   };
 }
 
-export function frameSources(data, runtime) {
+export function resolveProxyTarget(routing, reqHost, previews = routing?.previews ?? []) {
+  if (!routing || typeof reqHost !== 'string') return { kind: 'invalid' };
+  const main = routing.services.get(reqHost);
+  if (main) return { kind: 'main', service: main };
+  const dot = reqHost.indexOf('.');
+  if (dot > 0) {
+    const previewId = reqHost.slice(0, dot);
+    const baseHost = reqHost.slice(dot + 1);
+    const baseService = routing.services.get(baseHost);
+    if (validPreviewId(previewId) && baseService && baseService.proxy !== false) {
+      const expectedProxyOrigin = 'http://' + reqHost;
+      const now = Date.now();
+      const preview = (previews ?? []).find(item =>
+        item.previewId === previewId &&
+        item.serviceId === baseService.id &&
+        item.proxyOrigin === expectedProxyOrigin &&
+        item.expiresAt > now);
+      if (!preview) return { kind: 'preview-offline', previewId, baseService };
+      return {
+        kind: 'preview',
+        preview,
+        service: {
+          ...baseService,
+          origin: preview.origin,
+          aliases: [],
+          proxyOrigin: preview.proxyOrigin,
+        },
+      };
+    }
+  }
+  return { kind: 'invalid' };
+}
+
+export function frameSources(data, runtime, previews = runtime.previews ?? runtime.summary?.previews ?? []) {
   const origins = new Set();
   const direct = new Map(runtime.summary.services.filter(service => !service.proxy).map(service => [service.id, service.origin]));
   for (const service of runtime.services.values()) if (service.proxyOrigin) origins.add(service.proxyOrigin);
+  for (const preview of previews ?? []) if (preview?.proxyOrigin) origins.add(preview.proxyOrigin);
   for (const board of data.view?.scenes ?? []) {
     if (board.source.kind !== 'url') continue;
     const origin = board.source.url ? new URL(board.source.url).origin : direct.get(board.source.service);

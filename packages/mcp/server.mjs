@@ -4,9 +4,10 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { fetchServerStatus } from '../server/control.mjs';
+import { fetchServerStatus, localRequest } from '../server/control.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
@@ -14,6 +15,8 @@ import { computeAutoPosition, resolveBoardSize } from './layout-helper.mjs';
 
 const agentId = { type: 'string', pattern: '^[A-Za-z0-9._:-]{1,64}$' };
 const boardId = { type: 'string', pattern: '^[a-z][a-z0-9_-]{1,63}$' };
+const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
+const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
 const name = { type: 'string', minLength: 1, maxLength: 40 };
 const label = { type: 'string', maxLength: 80 };
 const number = { type: 'number' };
@@ -51,6 +54,7 @@ const tools = [
     parentKind: enumeration('flow', 'state', 'free'),
     source: { type: 'object', description: '画板源，例如 {kind:"url",service:"web",path:"/"} 或 {kind:"placeholder"}。' },
     device: { anyOf: [{ type: 'string' }, { type: 'object' }], description: '设备预设名（phone/phone-small/tablet/desktop/desktop-wide）或 {w,h}。' },
+    preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
     x: number,
     y: number,
     status: enumeration('draft', 'ready', 'todo', 'deprecated'),
@@ -84,6 +88,15 @@ const tools = [
     ttlMs: { type: 'integer', minimum: 1000, maximum: 60000 },
   }, ['agentId', 'name']),
   tool('miyoo_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
+  tool('miyoo_register_preview', '向本机画布服务登记或心跳续期子工作树独立预览（纯内存，带 TTL），返回 previewId、proxyOrigin、suggestedPort 与 expiresAt。', {
+    serviceId,
+    origin: { type: 'string', minLength: 1, description: '子工作树本地开发服务回环地址，例如 http://127.0.0.1:5174。' },
+    agentName: name,
+    label,
+    previewId,
+    ttlMs: { type: 'integer', minimum: 5000, maximum: 300000 },
+  }, ['serviceId', 'origin']),
+  tool('miyoo_unregister_preview', '从本机画布服务主动注销指定预览。', { previewId }, ['previewId']),
 ];
 
 const prompts = [
@@ -147,6 +160,7 @@ function defaultCanvasDist() {
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function matches(schema, value) {
   if (schema.anyOf) return schema.anyOf.some(option => matches(option, value));
+  if (schema.type === 'null') return value === null;
   if (schema.type === 'boolean') return typeof value === 'boolean';
   if (schema.type === 'array') {
     return Array.isArray(value) && (!schema.items || value.every(item => matches(schema.items, item)));
@@ -216,7 +230,8 @@ async function retryConflict(run) {
   for (let attempt = 0; ; attempt++) {
     try { return await run(); }
     catch (error) {
-      if (error.code !== 'ETAG_CONFLICT' || attempt >= 7) throw error;
+      if (error.code !== 'ETAG_CONFLICT' || attempt >= 15) throw error;
+      await delay(5 + Math.floor(Math.random() * 15));
     }
   }
 }
@@ -250,6 +265,7 @@ async function getState(file) {
       source: board.source,
       device: board.device,
       'x-agent-status': board['x-agent-status'],
+      ...(board['x-preview'] !== undefined && { 'x-preview': board['x-preview'] }),
       ...(board.status !== undefined && { status: board.status }),
     })),
     links: links.map(link => ({
@@ -351,7 +367,7 @@ async function getStatus({ project, origin }) {
 }
 
 async function upsertBoard(file, args) {
-  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, ...fields } = args;
+  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
@@ -383,6 +399,8 @@ async function upsertBoard(file, args) {
       }
       const index = canvas.scenes.findIndex(board => board.id === id);
       const board = { ...(canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } }), ...fields };
+      if (preview === null) delete board['x-preview'];
+      else if (preview !== undefined) board['x-preview'] = preview;
       if (index < 0) canvas.scenes.push(board);
       else canvas.scenes[index] = board;
 
@@ -636,6 +654,15 @@ export function createCanvasTools({
     if (!response.ok) throw new Error(result.message ?? '光标服务返回 HTTP ' + response.status);
     return result;
   }
+  async function requestPreviews(pathname, options) {
+    const res = await localRequest(origin.href, pathname, options);
+    if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
+    const result = res.json ?? {};
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(result.message ?? '预览服务返回 HTTP ' + res.status);
+    }
+    return result;
+  }
   return async function call(toolName, args = {}) {
     const spec = tools.find(entry => entry.name === toolName);
     if (!spec) throw new Error('未知工具：' + toolName);
@@ -643,6 +670,24 @@ export function createCanvasTools({
     if (toolName === 'miyoo_guide') return loadGuideText();
     if (toolName === 'miyoo_set_presence') return report(args);
     if (toolName === 'miyoo_clear_presence') return report(args, true);
+    if (toolName === 'miyoo_register_preview') {
+      const data = await requestPreviews('/api/previews', { method: 'POST', body: args, timeoutMs: 3000 });
+      return {
+        ok: true,
+        previewId: data.preview.previewId,
+        proxyOrigin: data.preview.proxyOrigin,
+        suggestedPort: data.suggestedPort,
+        expiresAt: data.preview.expiresAt,
+        preview: data.preview,
+      };
+    }
+    if (toolName === 'miyoo_unregister_preview') {
+      const data = await requestPreviews('/api/previews/' + encodeURIComponent(args.previewId), {
+        method: 'DELETE',
+        timeoutMs: 2000,
+      });
+      return { ok: true, previewId: args.previewId, removed: Boolean(data.removed) };
+    }
     if (toolName === 'miyoo_status') {
       await pendingWrite;
       return getStatus({ project, origin });
