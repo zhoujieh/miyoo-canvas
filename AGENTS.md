@@ -28,6 +28,7 @@
   3. **自动验收与独立评审**：评审结论直接 `gh issue comment <n>` 盖楼；不通过则原会话 `send` 返工。
   4. **干完即合 `main`**：自动验收通过后合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；更新 `main` 预览，在根目录 `CHANGELOG.md` 的 `[Unreleased]` 下追加一条 `- [ ] **<标题>（#<n>）**：<一句话场景化说明>`（不写技术术语），Issue 评论贴结果与实测证据，标签切 `in-review` 并同步看板 #1 到 `In Review`，暂留子项工作区。
   5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`、看板回 `In Progress`，原工作区先同步最新 `main` 再改；验收通过（用户在会话确认、在 Issue 评论「通过 / LGTM」或在 `CHANGELOG.md` 勾了 `[x]`）则评论记录 → 将 `CHANGELOG.md` 对应条目改为 `- [x]` → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（大里程碑打 `v0.0.<n>` 标签时一并归档 `CHANGELOG.md`）。
+  - **Orca 工作区同步**：自动派工先按本仓 Issue 查已有工作区，续做或返修复用原区，首次改代码才从 main 创建顶层工作区。记录派工回执中的工作区标识与来源。每次流转用 `orca worktree set --worktree <精确标识> --workspace-status <状态>` 更新对应的自动工作区：待派工为 `todo`（仅已有工作区），开发或返修为 `in-progress`，合入并刷新预览后为 `in-review`，人工验收通过后设为 `completed` 再按约定回收。手建子项及来源不明的工作区保留原有层级、状态和现场。
   - **看板同步提醒**：每次 `gh issue edit` 改流转标签后，务必同步执行 `gh project item-edit --project-id PVT_kwHOALfIWM4BvaXL --id <itemId> --field-id PVTSSF_lAHOALfIWM4BvaXLzhtar90 --single-select-option-id <Backlog:32df0001|Ready:53ff3fd2|InProgress:7eebd2fe|InReview:eabba253|Done:c2796c1e>`，防止标签与看板列脱节。
 - **自动循环与熔断红线（定时巡检 / 一句话「领下一条 `ready`」均遵守）**：
   - **并发上限**：自动循环默认 `in-progress` 上限 **1**（全串行零冲突）；用户当次明确要求并行时可手动并开至多 4 个无文件重叠的 `ready` 单。
@@ -41,10 +42,10 @@
 
 凡是要派 agent 干活（单个或多个并行），**一律用 Orca 编排技能**（先 `Skill` 调用 `orchestration`，再 `orca skills get orchestration` 读当前版本指南），不再手工 `orca agent launch` 加读终端。要点：
 
-- **起 worker**：`orca orchestration worker-start --environment local --spec-file /tmp/task-issue-<n>.md --worktree <current|选择器|new-child> --agent <antigravity|claude|…> --model <模型id> --effort <等级> --json`。任务书从 GitHub Issue 导出为临时文件（不入库）再 `--spec-file` 传入，**不用 heredoc**；`--effort` 必须与 `--model` 同传（都不传则走默认配置）。
-- **2 层工作树与分支摘要**（细则与回收命令见 `docs/conventions/分支与工作树管理约定.md` §3）：
-  - 主检出目录（`main`）做规划、验收、合流与常驻预览；改代码子项在主检出目录用 `--worktree new-child --name issue-<n>-<中文短名> --base-branch main` 创建（并行上限约 4 个，读 `references/parallel-start.md`；**同一工作区同一时间只让一个 worker 改文件**），同一子项返工/续做复用原工作区。
-  - **只读独立评审禁止 `new-child`**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
+- **起 worker**：`orca orchestration worker-start --environment local --spec-file /tmp/task-issue-<n>.md --worktree <current|选择器|new-top-level> --agent <antigravity|claude|…> --model <模型id> --effort <等级> --json`。任务书从 GitHub Issue 导出为临时文件（不入库）再 `--spec-file` 传入，**不用 heredoc**；`--effort` 必须与 `--model` 同传（都不传则走默认配置）。
+- **独立工作区与任务分支**（细则与回收命令见 `docs/conventions/分支与工作树管理约定.md` §3）：
+  - 主检出目录（`main`）做规划、验收、合流与常驻预览；改代码子项在主检出目录用 `--worktree new-top-level --name issue-<n>-<中文短名> --base-branch main` 创建（并行上限约 4 个，读 `references/parallel-start.md`；**同一工作区同一时间只让一个 worker 改文件**），同一子项返工/续做复用原工作区。
+  - **只读独立评审复用已有工作区**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
   - **干完即合 `main`，人工验收后再清现场**：子项过自动验收后直接合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留子项工作区以便返工；用户人工验收通过后关单并当场回收。
 - **稳定预览（`MiYoo Preview`）**：
   - 人工预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm start" --keep-open`（独占默认端口 `47631`；有则复用，断了在该终端重启）。
@@ -59,11 +60,11 @@
 
 | 场景 | 权限与工作树 | 优先 Agent | 推理等级 | 适用例子 |
 | --- | --- | --- | --- | --- |
-| 机械杂活 / 固定脚本 | 改代码，子项 `new-child`（续做复用） | `antigravity`（较快型号） | `low` | 重命名、格式化、搬文件、补注释、跑固定脚本并整理输出 |
-| 常规实现 / 缺陷修复 / 常规探针 | 改代码，子项 `new-child`（续做复用） | `antigravity`（主力） | `medium` | 按任务书写功能、补单测、修已定位缺陷、常规 UI/探针 |
-| 跨模块 / 疑难调试 / UI 精修 / 复杂合流 | 改代码，子项 `new-child`（续做复用） | `antigravity`（主力或更强） | `high` | 路由/状态机联动、复杂视觉/动效打磨、性能调优、复杂冲突合流 |
-| 安全 / 数据 / 并发高危实现 | 改代码，子项 `new-child`（续做复用） | `antigravity`（最强） | `xhigh` | 服务端写入、代理/隔离/权限边界、文件校验、并发正确性 |
-| 独立评审（常规复核 / 规格深审 / 终审） | **只读**，复用待审工作区（禁 `new-child`、不写文件） | `antigravity` → 回退 `claude` Sonnet → 命中门槛再升级 `claude` Opus | `medium`–`high` | 验收前复核、截图与普查核验、高危把关、争议终审 |
+| 机械杂活 / 固定脚本 | 改代码，独立工作区（续做复用） | `antigravity`（较快型号） | `low` | 重命名、格式化、搬文件、补注释、跑固定脚本并整理输出 |
+| 常规实现 / 缺陷修复 / 常规探针 | 改代码，独立工作区（续做复用） | `antigravity`（主力） | `medium` | 按任务书写功能、补单测、修已定位缺陷、常规 UI/探针 |
+| 跨模块 / 疑难调试 / UI 精修 / 复杂合流 | 改代码，独立工作区（续做复用） | `antigravity`（主力或更强） | `high` | 路由/状态机联动、复杂视觉/动效打磨、性能调优、复杂冲突合流 |
+| 安全 / 数据 / 并发高危实现 | 改代码，独立工作区（续做复用） | `antigravity`（最强） | `xhigh` | 服务端写入、代理/隔离/权限边界、文件校验、并发正确性 |
+| 独立评审（常规复核 / 规格深审 / 终审） | **只读**，复用待审工作区（禁止新建工作区、不写文件） | `antigravity` → 回退 `claude` Sonnet → 命中门槛再升级 `claude` Opus | `medium`–`high` | 验收前复核、截图与普查核验、高危把关、争议终审 |
 
 **Claude 选用与 Opus 额度门槛**：
 
