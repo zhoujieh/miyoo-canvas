@@ -56,6 +56,7 @@
 | `writes` | 否 | 写请求策略：`{ "mode": "block" | "allow", "allow": [ { "method": "POST", "path": "/login", "match": "exact" | "prefix" } ] }`，默认 `block`（只读）；**只覆盖经代理的同源请求**，页面直连的跨域 API 管不到；真正的保护是只读测试账号 |
 | `originAgentCluster` | 否 | 默认 `true`（S1d 实测：画布长任务降为 0，但帧率不稳）；项目不兼容时可关 |
 | `themeVia` | 否 | 怎么施加主题：`query`（`themeParam` 指定参数名）/ `bridge` / `color-scheme`；空则不支持主题 |
+| `safeAreaRewrite` | 否 | 是否由代理把页面里的 `env(safe-area-inset-*)` / `constant(...)` 改写为画布提供的安全区变量；缺省手机与平板开启、PC 不改写；`false` 保留原样（页面自己处理）。仅改写 HTML/CSS 响应，单个响应超过 5 MiB 不改写并在画布提示；JS 动态写入的样式由页面桥补充改写，覆盖范围见 `docs/results/canvas/P24a结果.md`（**实测**常见路径，Shadow DOM 内部未覆盖） |
 
 **代理主机名（已定）**：`<服务id>--<项目id>.canvas.localhost:<固定端口>`（**单层**子域，用 `--` 连接；两个 ID 都禁用 `--`，所以可无歧义拆分）。依据：S0-b/S1c-2c 实测 `<label>.canvas.localhost` 同站成立；单层避免多层 `*.localhost` 的未测风险（**推测**多层可行，留待 P2 小探针，通过后可改为 `<服务>.<项目>.canvas.localhost`）。每个服务独立主机，Cookie 与本地存储按服务隔离。总长度每段 ≤ 63。
 
@@ -95,7 +96,7 @@
 | `theme` | 否 | `light` / `dark`（开放枚举）；缺省取 `defaults.theme`；预留 `locale`（字符串，v0 不使用） |
 | `data` | 否 | `{ "mode": "real" | "mock", "note": "…" }`，默认 `real`；`mock` 在 v0 **只占位**：渲染同 `real`，加「模拟」徽标；规则字段（`rules`）二期以新增可选字段加入；`mock` 需要桥，只对经代理的场景生效，直连给 warning |
 | `status` | 否 | **工作流状态**：`draft`（默认）/ `ready` / `todo` / `deprecated`；与 `source.kind` **互相独立**：`todo` + `url` = 实时页加「待接入」徽标；`todo` + `placeholder` = 占位框；未知值按 `draft` |
-| `context` | 否 | 宿主上下文，**与 `device` 分开**：`{ "host": "<宿主 ID>", "safeArea": {top,bottom,left,right}, "clientType": "…", "version": "…" }`。**`host` 是用户可声明的宿主 ID（任意字符串，不报 `ENUM_UNKNOWN`）**，内置识别 `browser`（缺省）、`app-android`、`app-ios`，其余宿主由可信运行时（代理/桥）按 ID 适配；命名安全区预设等写 `x-` 前缀键（如 `x-safe-area-preset`）；用户自加键用 `x-` 前缀 |
+| `context` | 否 | 宿主上下文，**与 `device` 分开**：`{ "host": "<宿主 ID>", "safeArea": {top,bottom,left,right}, "clientType": "…", "version": "…", "orientation": "portrait|landscape", "statusBarColor": "#RRGGBB" }`。**`host` 是用户可声明的宿主 ID（任意字符串，不报 `ENUM_UNKNOWN`）**，内置识别 `browser`（缺省）、`app-android`、`app-ios`，其余宿主由可信运行时（代理/桥）按 ID 适配；命名安全区预设等写 `x-` 前缀键（如 `x-safe-area-preset`）；用户自加键用 `x-` 前缀；**`orientation`**（开放枚举，缺省 `portrait`，仅手机与平板生效，PC 忽略；切换时互换宽高并换用横屏安全区，页面不重载）；**`statusBarColor`**（`#RGB` / `#RRGGBB`，显式指定缩进模式下状态栏色带底色，缺省自动取页面顶部颜色，图标深浅随对比度自动反色）。**设备预设**：`device` 除原 5 个键外新增 12 个机型键（`iphone-se`、`iphone-13-mini`、`iphone-14`、`iphone-15-pro`、`iphone-15-pro-max`、`iphone-16-pro`、`iphone-16-pro-max`、`pixel-8`、`galaxy-s24`、`ipad-mini`、`ipad-air-11`、`ipad-pro-13`），每个预设属于 `mobile` / `tablet` / `pc` 三类之一，自带竖屏与横屏安全区；Android 机型安全区为 **推测**（低置信度），iPhone 与 iPad 为文档核对。 |
 | `embed` | 否 | **仅覆盖**：`{ "bridge": false, "inspect": false }`；**传输方式（代理/直连）由 service 决定，场景不写**；沙箱页由代理在运行时检测，不在这里声明 |
 | `readyWhen` | 否 | 渲染就绪信号：`{ "selector": "…" }` / `{ "event": "…" }` / `{ "delayMs": 800 }`（旧草案叫 `ready`，与 `status: "ready"` 易混，已改名） |
 | `poster` | 否 | 参考图（设计稿/截图）路径或 http(s) URL，属事实而非派生物；缩略图拿不到时兜底 |
