@@ -1,0 +1,363 @@
+{
+  "schema": "miyoo/0",
+  "title": "人工验收演示画布（P23c～P26 / P24a / P24b）",
+  "defaults": {
+    "device": "iphone-14",
+    "theme": "light"
+  },
+  "groups": [
+    {
+      "id": "g-device-container",
+      "title": "1. 设备容器验收（竖/横屏、平板、PC、刘海/灵动岛、安全区开关、状态栏、浅/深色）",
+      "kind": "state"
+    },
+    {
+      "id": "g-link-anchor",
+      "title": "2. 连线锚点验收（selector / text / point / 缺失回退边缘）",
+      "kind": "flow"
+    },
+    {
+      "id": "g-app-host",
+      "title": "3. App 容器验收（app-ios / app-android / Tab / 栈导航 / single 对照）",
+      "kind": "flow"
+    },
+    {
+      "id": "g-multi-preview",
+      "title": "4. 多预览验收（<预览>.<服务>--<项目>.miyoo.localhost）",
+      "kind": "flow"
+    },
+    {
+      "id": "g-device-switch",
+      "title": "5. 设备切换验收（默认 iPhone 14 · 切类别自动换型号）",
+      "kind": "state"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "dc-phone-portrait-notch",
+      "parent": "g-device-container",
+      "title": "验收点：手机竖屏（刘海 iPhone 14 · 浅色 · 安全区改写开）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "context": {
+        "orientation": "portrait"
+      },
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/device-light.html"
+      },
+      "notes": "验收点：刘海机型 iPhone 14 竖屏安全区（top 47 / bottom 34）、浅色外观、safeAreaRewrite 开启时 env(safe-area-inset-*) 生效。"
+    },
+    {
+      "id": "dc-phone-landscape-island-dark",
+      "parent": "g-device-container",
+      "title": "验收点：手机横屏（灵动岛 iPhone 16 Pro · 深色 · 安全区改写关）",
+      "device": "iphone-16-pro",
+      "theme": "dark",
+      "status": "ready",
+      "context": {
+        "orientation": "landscape"
+      },
+      "source": {
+        "kind": "url",
+        "service": "demo-raw",
+        "path": "/device-dark.html"
+      },
+      "notes": "验收点：灵动岛机型 iPhone 16 Pro 横屏、深色外观、绑定 safeAreaRewrite: false 的 demo-raw 服务以对照关闭安全区改写效果。"
+    },
+    {
+      "id": "dc-statusbar-override",
+      "parent": "g-device-container",
+      "title": "验收点：状态栏 statusBarColor 手动覆盖（#123456）",
+      "device": "iphone-16-pro",
+      "theme": "light",
+      "status": "ready",
+      "context": {
+        "orientation": "portrait",
+        "statusBarColor": "#123456"
+      },
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/device-statusbar.html"
+      },
+      "notes": "验收点：灵动岛机型竖屏 + context.statusBarColor 手动覆盖为 #123456，状态栏前景自动适配对比度。"
+    },
+    {
+      "id": "dc-tablet",
+      "parent": "g-device-container",
+      "title": "验收点：平板容器（iPad Air 11\" · 浅色）",
+      "device": "ipad-air-11",
+      "theme": "light",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/device-light.html"
+      },
+      "notes": "验收点：平板预设 iPad Air 11\"（820×1180）及平板安全区渲染。"
+    },
+    {
+      "id": "dc-pc",
+      "parent": "g-device-container",
+      "title": "验收点：PC 容器（桌面 1440×900 · 无安全区）",
+      "device": "desktop",
+      "theme": "light",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/device-pc.html"
+      },
+      "notes": "验收点：PC 预设 desktop（1440×900），无状态栏与安全区遮挡。"
+    },
+    {
+      "id": "anchor-source",
+      "parent": "g-link-anchor",
+      "title": "验收点：连线锚点源画板（selector / text / point / 缺失回退）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/anchor-source.html"
+      },
+      "notes": "验收点：四条出边分别测试 selector、text、point 与找不到元素时退回画板边缘。"
+    },
+    {
+      "id": "anchor-target",
+      "parent": "g-link-anchor",
+      "title": "验收点：连线锚点目标画板",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/anchor-target.html"
+      }
+    },
+    {
+      "id": "app-ios-stack",
+      "parent": "g-app-host",
+      "title": "验收点：app-ios 栈导航（4 Tab · 含未配置 Tab · 压栈/back/token/8层）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "context": {
+        "host": "app-ios",
+        "navigation": "stack",
+        "statusBarColor": "#123456",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/app/index.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/app/bag.html"
+            },
+            {
+              "id": "orders",
+              "label": "订单",
+              "icon": "FileText",
+              "path": "/app/subpage.html?level=2"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      },
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/app/index.html"
+      },
+      "notes": "验收点：app-ios 宿主、4 项 Tab（其中「我的」无 path 触发「该 Tab 未配置页面」）、同源压栈、history.back()、带 token 参数放行、连压至 8 层上限。"
+    },
+    {
+      "id": "app-android-stack",
+      "parent": "g-app-host",
+      "title": "验收点：app-android 栈导航（3 Tab · 含未配置 Tab）",
+      "device": "pixel-8",
+      "theme": "light",
+      "status": "ready",
+      "context": {
+        "host": "app-android",
+        "navigation": "stack",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/app/index.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/app/bag.html"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      },
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/app/index.html"
+      },
+      "notes": "验收点：app-android 宿主 + Pixel 8 机型 + 3 项 Tab（含未配置 path 的「我的」Tab）。"
+    },
+    {
+      "id": "app-single-control",
+      "parent": "g-app-host",
+      "title": "验收点：App 单页对照（navigation: single）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "context": {
+        "host": "app-ios",
+        "navigation": "single",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/app/index.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/app/bag.html"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      },
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/app/index.html"
+      },
+      "notes": "验收点：navigation: single 对照画板，点击链接在当前层内跳转而不新增页面栈。"
+    },
+    {
+      "id": "preview-a",
+      "parent": "g-multi-preview",
+      "title": "验收点：多预览 A（x-preview: preview-a）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "x-preview": "preview-a",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/preview.html"
+      },
+      "notes": "验收点：绑定 x-preview: preview-a，加载 preview-a.demo-web--<项目>.miyoo.localhost。"
+    },
+    {
+      "id": "preview-b",
+      "parent": "g-multi-preview",
+      "title": "验收点：多预览 B（x-preview: preview-b）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "x-preview": "preview-b",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/preview.html"
+      },
+      "notes": "验收点：绑定 x-preview: preview-b，加载 preview-b.demo-web--<项目>.miyoo.localhost。"
+    },
+    {
+      "id": "device-switch-demo",
+      "parent": "g-device-switch",
+      "title": "验收点：设备切换（默认 iPhone 14 · 切类别自动换型号）",
+      "device": "iphone-14",
+      "theme": "light",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/device-light.html"
+      },
+      "notes": "验收点：进入编辑模式打开属性面板，切换设备类别（移动端 / 平板 / PC）观察自动切换为该类别默认型号（iPhone 14 / iPad Air 11\" / 桌面）。"
+    }
+  ],
+  "links": [
+    {
+      "id": "link-anchor-selector",
+      "kind": "navigate",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "验收点：selector 锚点",
+      "anchor": {
+        "selector": "[data-testid=\"anchor-cta\"]",
+        "side": "right"
+      }
+    },
+    {
+      "id": "link-anchor-text",
+      "kind": "navigate",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "验收点：text 锚点",
+      "anchor": {
+        "text": "查看物流详情",
+        "side": "right"
+      }
+    },
+    {
+      "id": "link-anchor-point",
+      "kind": "state",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "验收点：point 锚点",
+      "anchor": {
+        "point": {
+          "x": 0.82,
+          "y": 0.65
+        },
+        "side": "right"
+      }
+    },
+    {
+      "id": "link-anchor-fallback",
+      "kind": "event",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "验收点：锚点缺失退回边缘",
+      "anchor": {
+        "selector": "#non-existent-anchor-element"
+      }
+    }
+  ]
+}

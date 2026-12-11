@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PC 容器示例</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      min-height: 100vh;
+    }
+    .topbar {
+      height: 56px;
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      font-weight: 600;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      gap: 20px;
+      padding: 24px;
+    }
+    .panel {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .panel h2 { font-size: 16px; margin-bottom: 8px; }
+    .panel p { font-size: 14px; color: #475569; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <span>PC 桌面控制台示例</span>
+    <span id="pc-size">1440 × 900</span>
+  </header>
+  <div class="grid">
+    <aside class="panel">
+      <h2>侧边导航</h2>
+      <p>概览 / 订单 / 设置</p>
+    </aside>
+    <main class="panel">
+      <h2>PC 容器验收点</h2>
+      <p>桌面端预设（1440×900）不显示手机状态栏、刘海/灵动岛与底部手势条，也不触发安全区改写。</p>
+    </main>
+  </div>
+  <script>
+    document.getElementById('pc-size').textContent = window.innerWidth + ' × ' + window.innerHeight;
+  </script>
+</body>
+</html>
