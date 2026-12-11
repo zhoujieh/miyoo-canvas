@@ -6,7 +6,7 @@
 
 用户要把画布当真实 App 容器：手机或平板画板里，**主 Tab 页面带底部 Tab**，页面里点链接进入**二级页面时，像 App 新开一个 WebView 那样压栈**，可以返回，并保持每一层的安全区与状态栏正确。
 
-起点依赖：**P24a 合入 `main` 之后的 `main`**（本任务复用 P24a 的安全区协商与状态栏取色；两者都改 `device-frame.jsx`，不能并行）。起步时 P24a 还没合入，先停下问我。
+起点依赖：**P24a 合入 `main` 之后的 `main`**（本任务复用 P24a 的安全区协商与状态栏取色；两者都改 `device-frame.jsx`，不能并行）。P24a 已合入 `main`（`85ed253`），起点就是当前 `main`；P25（元素锚点连线）、P23c 也已合入，注意 P25 的锚点坐标换算要在 Tab 占位与二级页面层下仍正确。
 
 ## 已确认的决策与参考做法
 
@@ -30,8 +30,9 @@
 - `packages/canvas/test/`、`packages/canvas/e2e/`（新增 `app-host.mjs` 与夹具状态 S22，纳入 `npm run test:e2e`）；夹具页放 `examples/` 的夹具目录。
 - 重新构建 `packages/canvas/dist/`、`packages/server/dist/`。
 - 结果文档：`docs/results/canvas/P24b结果.md`。
+- **`packages/mcp/` 仅限以下增量（H 节）**：`server.mjs` 里 `miyoo_upsert_board` 的 `device` 参数描述与校验、新增 `orientation`、`tabBar`、`navigation`、`host`、`statusBarColor` 等 `context` 参数，以及 `guide.md` 的设备章节；不许动 P23c 的输入上限、进程与锁逻辑。
 
-不许碰：`packages/mcp/`、连线与画板拖动逻辑、`docs/` 下一切文档、`worker/`、`orca-plugin.json`、P24a 已定的安全区与状态栏取色的既有行为（只复用，不改语义）。
+不许碰：连线路由与画板拖动逻辑、`docs/` 下一切文档、`worker/`、`orca-plugin.json`、P24a 已定的安全区与状态栏取色的既有行为（只复用，不改语义）。
 
 改 `packages/canvas/src/` 界面前先读 `DESIGN.md`、`组件库与设计规范索引.md`、`设计验收清单.md`；Tab 外壳属于画板内容，沿用现有 token，不新增风格。
 
@@ -62,6 +63,16 @@
 6. 状态保持：画板切换设备、横竖屏、缩放档位变化时，栈里各层的目标页面保留并重建；刷新当前画板只刷新栈顶层；画板卸载（像素预算降级）后再加载，只恢复栈顶层并在诊断里记录栈深。
 7. 标注与元素检查**跟随当前层**：标注的 `route` 记录该层页面路径；样式检查器与测量叠层只作用于栈顶层。
 
+### H. MCP 同步（让 AI 知道怎么选设备、横竖屏与 App 容器）
+
+现状（**实测**，读 `main`）：`miyoo_upsert_board` 的 `device` 参数描述只列 5 个旧预设名，没有任何 `context` 参数，AI 无法通过 MCP 设置横竖屏、宿主、Tab、状态栏色。要做：
+
+1. `device` 的参数描述与 `guide.md` 设备章节改为按三大类列出全部预设键（手机、平板、PC），说明「按页面目标端选类，再选机型；PC 页面不要用手机」。预设键清单从 `packages/canvas/src/board/devices.mjs` 同步，**不要手抄**——写一条单测，断言 MCP 描述里的键集合与 `devices.mjs` 一致，以后加机型漏同步会变红。
+2. 新增可选参数 `context`（对象，字段白名单：`orientation`、`host`、`statusBarColor`、`tabBar`、`navigation`，沿用 P23c 的字段与容器上限写法）。语义是**按键合并**，传 `null` 值删除该键；其它未知键拒绝（`x-` 前缀键放行）。写入前走既有校验。
+3. `guide.md` 增一节「设备与 App 容器」：何时用 `app-ios` / `app-android`、何时带 Tab、二级页面何时用栈、横竖屏怎么设、状态栏颜色默认自动不用设；与 P24a、P24b 实现一致，不写没做的能力。
+4. `miyoo_get_state` 回出每块板的 `device` 与 `context`，便于 AI 读后增量改。
+5. 测试：`packages/mcp/test/` 增量，覆盖合并、删除键、非法值拒绝、键集合一致性，并做反向验证（临时在 `devices.mjs` 加一个键而不同步，单测应变红）。
+
 ## 约束
 
 - `AGENTS.md`「共同约束」全部适用；不引入新依赖。
@@ -83,8 +94,9 @@
    - 转场：`prefers-reduced-motion` 开关两种情形；转场期间帧间隔 P95 ≤ 33ms；
    - 切设备与横竖屏后栈保留；`browser` 宿主画板行为与现状一致（逐项对照）；
    - 标注在二级层创建后，`route` 记录该层路径，回到下层不显示该标注。
-4. 夹具状态 S22（带 Tab 的主页、压栈中的二级页、转场中、浅深各一套），沿用既有普查不新增违规。
-5. 如实写出：与真机转场的差距、没做的返回入口、没测的情形（如 Safari 对多层 iframe 的表现）、依赖推测的结论，一条不漏。
+4. **MCP（H 节）**：`packages/mcp` 单测全过，含键集合一致性单测的反向验证；用真实 MCP 调用建一块 `iphone-15-pro` 横屏、`app-ios`、带 Tab 的画板，`miyoo_get_state` 读回一致。
+5. 夹具状态 S22（带 Tab 的主页、压栈中的二级页、转场中、浅深各一套），沿用既有普查不新增违规。
+6. 如实写出：与真机转场的差距、没做的返回入口、没测的情形（如 Safari 对多层 iframe 的表现）、依赖推测的结论，一条不漏。
 
 ## 产出位置
 
