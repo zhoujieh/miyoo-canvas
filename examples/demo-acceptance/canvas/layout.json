@@ -2,27 +2,27 @@
   "schema": "miyoo/0",
   "nodes": {
     "g-device-container": { "x": 40, "y": 40 },
-    "dc-phone-portrait-notch": { "x": 60, "y": 110 },
-    "dc-phone-landscape-island-dark": { "x": 520, "y": 110 },
-    "dc-statusbar-override": { "x": 1460, "y": 110 },
-    "dc-tablet": { "x": 1920, "y": 110 },
-    "dc-pc": { "x": 2810, "y": 110 },
+    "dc-phone-portrait-notch": { "x": 20, "y": 70 },
+    "dc-phone-landscape-island-dark": { "x": 480, "y": 70 },
+    "dc-statusbar-override": { "x": 1420, "y": 70 },
+    "dc-tablet": { "x": 1880, "y": 70 },
+    "dc-pc": { "x": 2770, "y": 70 },
 
     "g-link-anchor": { "x": 40, "y": 1380 },
-    "anchor-source": { "x": 60, "y": 1450 },
-    "anchor-target": { "x": 680, "y": 1450 },
+    "anchor-source": { "x": 20, "y": 70 },
+    "anchor-target": { "x": 640, "y": 70 },
 
     "g-app-host": { "x": 1240, "y": 1380 },
-    "app-ios-stack": { "x": 1260, "y": 1450 },
-    "app-android-stack": { "x": 1730, "y": 1450 },
-    "app-single-control": { "x": 2220, "y": 1450 },
+    "app-ios-stack": { "x": 20, "y": 70 },
+    "app-android-stack": { "x": 490, "y": 70 },
+    "app-single-control": { "x": 980, "y": 70 },
 
     "g-multi-preview": { "x": 2760, "y": 1380 },
-    "preview-a": { "x": 2780, "y": 1450 },
-    "preview-b": { "x": 3240, "y": 1450 },
+    "preview-a": { "x": 20, "y": 70 },
+    "preview-b": { "x": 480, "y": 70 },
 
     "g-device-switch": { "x": 3760, "y": 1380 },
-    "device-switch-demo": { "x": 3780, "y": 1450 }
+    "device-switch-demo": { "x": 20, "y": 70 }
   },
   "view": {
     "x": 0,
