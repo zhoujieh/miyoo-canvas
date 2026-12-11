@@ -31,12 +31,18 @@ export function CssInput({ item, icon, color, onChange }) {
   const [draft, setDraft] = useState(displayValue);
   const [invalid, setInvalid] = useState(false);
   const interaction = useRef(null);
+  const lastTarget = useRef(item.targetKey);
   useEffect(() => {
-    if (!interaction.current) {
+    if (lastTarget.current !== item.targetKey) {
+      lastTarget.current = item.targetKey;
+      interaction.current = null;
+      setDraft(displayValue);
+      setInvalid(false);
+    } else if (!interaction.current) {
       setDraft(displayValue);
       setInvalid(false);
     }
-  }, [displayValue]);
+  }, [displayValue, item.targetKey]);
   return <StackItem size="fill">
     <TextInput label={item.label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%" value={draft}
       title={color && displayValue !== item.value ? item.value : undefined}
@@ -61,8 +67,9 @@ export function CssInput({ item, icon, color, onChange }) {
   </StackItem>;
 }
 
-export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled, placeholder }) {
+export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled, placeholder, targetKey }) {
   const interaction = useRef(null);
+  useEffect(() => { interaction.current = null; }, [targetKey]);
   return <StackItem size="fill">
     <NumberInput label={label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%"
       value={value} isDisabled={disabled} placeholder={placeholder}
@@ -190,7 +197,7 @@ export function Swatch({ item, previewValue, onChange, onRestore }) {
       }
     }}>
       <Text type="label" weight="semibold">{item.label}</Text>
-      <ColorPicker initial={toHex(value) || '#ffffff'} onChange={onChange} />
+      <ColorPicker key={item.targetKey} initial={toHex(value) || '#ffffff'} onChange={onChange} />
     </VStack>}>
     <IconButton size="sm" variant="ghost" isDisabled={item.disabled} label={'选取' + item.label} className="canvas-inspector-swatch"
       data-painted={swatch ? '' : undefined} data-low-contrast={lowContrast ? 'true' : undefined}

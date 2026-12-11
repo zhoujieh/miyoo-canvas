@@ -213,6 +213,48 @@ async function inspect(browser, { tools, project, width }, reduced) {
   await sample('检查器取消固定', inspector, () => click(action('取消固定')), { duration: 280 });
   const other = '[data-board="board-2"] .board-title';
   await sample('跟随检查器换对象', inspector, () => click(other), { duration: 280 });
+  await activate('[data-board="board-1"] .board-title');
+  await pause();
+  if (!await browser.query(plane + '[data-mode="edit"]')) await keyboard('v');
+  await browser.wait('[data-board="board-1"] iframe[data-interactive="true"]');
+  const boardTargets = await browser.evaluate(() => {
+    const iframe = document.querySelector('[data-board="board-1"] iframe');
+    const box = iframe.getBoundingClientRect();
+    return [
+      [box.left + box.width * 0.5, box.top + box.height * 0.22],
+      [box.left + box.width * 0.5, box.top + box.height * 0.45],
+    ];
+  });
+  await browser.mouse('mouseMoved', ...boardTargets[0], 'none');
+  await browser.clickAt(...boardTargets[0]);
+  await browser.wait('[data-testid="selected-element"]');
+  await pause();
+  const firstSubtitle = await browser.text('.workspace-inspector .ui-panel-subtitle');
+  await browser.evaluate(() => {
+    window.__censusStyleRoot = document.querySelector('#canvas-inspector .canvas-style-inspector');
+    window.p20ElementSwitch = new Promise(resolve => {
+      const start = performance.now();
+      let active = 0;
+      function measure(now) {
+        active += document.getAnimations().filter(animation =>
+          animation.playState === 'running' && animation.effect?.target?.matches?.('#canvas-inspector [data-motion-collapse]')).length;
+        if (now - start >= 200) resolve(active);
+        else requestAnimationFrame(measure);
+      }
+      requestAnimationFrame(measure);
+    });
+  });
+  await browser.mouse('mouseMoved', ...boardTargets[1], 'none');
+  await browser.clickAt(...boardTargets[1]);
+  const switchAnims = await browser.evaluate(() => window.p20ElementSwitch);
+  const secondSubtitle = await browser.text('.workspace-inspector .ui-panel-subtitle');
+  const sameRootAfterSwitch = await browser.evaluate(() => window.__censusStyleRoot === document.querySelector('#canvas-inspector .canvas-style-inspector'));
+  assert.notEqual(secondSubtitle, firstSubtitle, '切换元素不重放展开动画：实际切换到不同元素');
+  assert.equal(sameRootAfterSwitch, true, '切换元素不重放展开动画：面板根节点保持同一个');
+  assert.equal(switchAnims, 0, '切换元素不重放展开动画：无展开动画运行');
+  report.push({ name: '切换元素不重放展开动画', reduced, activeAnimations: switchAnims });
+  await activate(other);
+  await pause();
   await sample('选中框', '.ui-board-selection', () => activate(board + ' .board-title'), { duration: 120 });
   await keyboard('c');
   await click(action('查看评审'));
