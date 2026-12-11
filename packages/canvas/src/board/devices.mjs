@@ -72,6 +72,18 @@ export const devicePresets = {
     // 推测：逻辑尺寸 420×912（1260×2736 @3x），安全区采用第三方设备视图参考值，待 Xcode Simulator 实测校准。
     source: 'ios-resolution.com 逻辑分辨率 420×912；mobileviewers.org 安全区（推测）', confidence: 'medium', estimated: true,
   },
+  // 推测：iPhone Duo 外屏/展开尺寸取自第三方资料（improvs.com / thenextlevelsoftware.com），安全区未经官方确认，
+  // 顶部暂按标准状态栏高度 24pt、其余三边 0（不使用刘海/灵动岛安全区值）。
+  'iphone-duo-outer': {
+    w: 466, h: 678, kind: 'phone', category: 'mobile', label: 'iPhone Duo 外屏', listed: true,
+    insets: [24, 0], insetsPortrait: [24, 0, 0, 0], insetsLandscape: [24, 0, 0, 0],
+    source: '第三方资料（improvs.com / thenextlevelsoftware.com）466×678；尺寸与安全区均为推测，安全区未经官方确认', confidence: 'low', estimated: true,
+  },
+  'iphone-duo-unfolded': {
+    w: 626, h: 890, kind: 'phone', category: 'mobile', label: 'iPhone Duo 展开', listed: true,
+    insets: [24, 0], insetsPortrait: [24, 0, 0, 0], insetsLandscape: [24, 0, 0, 0],
+    source: '第三方资料（improvs.com / thenextlevelsoftware.com）626×890；尺寸与安全区均为推测，安全区未经官方确认', confidence: 'low', estimated: true,
+  },
   'pixel-8': {
     w: 412, h: 915, kind: 'phone', category: 'mobile', label: 'Pixel 8', listed: true,
     insets: [24, 24], insetsPortrait: [24, 0, 24, 0], insetsLandscape: [24, 0, 24, 0],

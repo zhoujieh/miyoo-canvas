@@ -489,6 +489,8 @@ try {
     const mobileOpts = await b.evaluate(() =>
       [...document.querySelectorAll('[popover]:popover-open [role="option"]')].map(n => n.textContent));
     assert.ok(mobileOpts.some(t => t.includes('iPhone Air · 420 × 912')), '移动端下拉包含 iPhone Air');
+    assert.ok(mobileOpts.some(t => t.includes('iPhone Duo 外屏 · 466 × 678')), '移动端下拉包含 iPhone Duo 外屏');
+    assert.ok(mobileOpts.some(t => t.includes('iPhone Duo 展开 · 626 × 890')), '移动端下拉包含 iPhone Duo 展开');
     assert.ok(!mobileOpts.some(t => t.includes('Galaxy Z Fold')), '移动端下拉不包含 Galaxy Z Fold');
     for (const hiddenLabel of ['手机 · 390 × 844', '小屏手机 · 360 × 640', 'iPhone 13 mini', 'iPhone 15 Pro']) {
       assert.ok(!mobileOpts.some(t => t.includes(hiddenLabel)), `移动端下拉不应包含隐藏旧键 ${hiddenLabel}`);
