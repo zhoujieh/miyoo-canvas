@@ -10,7 +10,8 @@ import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest } fro
 import { profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
-import { computeAutoPosition, resolveBoardSize } from './layout-helper.mjs';
+import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from './layout-helper.mjs';
+import { iconNames } from '../canvas/src/ui/icon-names.mjs';
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {
@@ -37,6 +38,100 @@ const tool = (toolName, description, properties = {}, required = []) => ({
   description,
   inputSchema: { type: 'object', additionalProperties: false, properties, required },
 });
+
+const devicePresetNames = Object.keys(DEVICE_PRESETS).join('/');
+const tabIconSummary = iconNames.join(', ');
+const contextWhitelist = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const safeAreaFields = ['top', 'right', 'bottom', 'left'];
+const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+function normalizeContextPatch(existing, patchContext) {
+  if (patchContext === null) return null;
+  if (!object(patchContext)) throw new Error('工具参数无效：context');
+  for (const key of Object.keys(patchContext)) {
+    if (!contextWhitelist.includes(key) && !key.startsWith('x-')) {
+      throw new Error('context 包含不支持的字段：' + key);
+    }
+  }
+  for (const key of ['host', 'clientType', 'version']) {
+    if (Object.hasOwn(patchContext, key) && patchContext[key] !== null && typeof patchContext[key] !== 'string') {
+      throw new Error('context.' + key + ' 必须是字符串或 null');
+    }
+  }
+  if (Object.hasOwn(patchContext, 'orientation') && patchContext.orientation !== null &&
+      !['portrait', 'landscape'].includes(patchContext.orientation)) {
+    throw new Error('context.orientation 必须是 portrait、landscape 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'navigation') && patchContext.navigation !== null &&
+      !['stack', 'single'].includes(patchContext.navigation)) {
+    throw new Error('context.navigation 必须是 stack、single 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'statusBarColor') && patchContext.statusBarColor !== null &&
+      (typeof patchContext.statusBarColor !== 'string' || !statusBarColorPattern.test(patchContext.statusBarColor))) {
+    throw new Error('context.statusBarColor 必须是 #RGB、#RRGGBB 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'safeArea') && patchContext.safeArea !== null) {
+    if (!object(patchContext.safeArea)) throw new Error('context.safeArea 必须是对象或 null');
+    for (const [edge, value] of Object.entries(patchContext.safeArea)) {
+      if (!safeAreaFields.includes(edge)) throw new Error('context.safeArea 包含不支持的字段：' + edge);
+      if (value !== null && !(Number.isFinite(value) && value >= 0)) {
+        throw new Error('context.safeArea.' + edge + ' 必须是非负数或 null');
+      }
+    }
+  }
+  if (Object.hasOwn(patchContext, 'tabBar') && patchContext.tabBar !== null) {
+    const tabBar = patchContext.tabBar;
+    if (!object(tabBar)) throw new Error('context.tabBar 必须是对象或 null');
+    for (const key of Object.keys(tabBar)) {
+      if (!['items', 'active'].includes(key) && !key.startsWith('x-')) {
+        throw new Error('context.tabBar 包含不支持的字段：' + key);
+      }
+    }
+    if (!Array.isArray(tabBar.items) || tabBar.items.length < 2 || tabBar.items.length > 5) {
+      throw new Error('context.tabBar.items 必须包含 2 到 5 项');
+    }
+    if (Object.hasOwn(tabBar, 'active') && typeof tabBar.active !== 'string') {
+      throw new Error('context.tabBar.active 必须是字符串');
+    }
+    for (const [index, entry] of tabBar.items.entries()) {
+      if (!object(entry)) throw new Error(`context.tabBar.items[${index}] 必须是对象`);
+      for (const key of Object.keys(entry)) {
+        if (!['id', 'label', 'icon', 'path'].includes(key) && !key.startsWith('x-')) {
+          throw new Error(`context.tabBar.items[${index}] 包含不支持的字段：` + key);
+        }
+      }
+      for (const field of ['id', 'label', 'icon']) {
+        if (typeof entry[field] !== 'string' || !entry[field].length) {
+          throw new Error(`context.tabBar.items[${index}].${field} 必须是非空字符串`);
+        }
+      }
+      if (Object.hasOwn(entry, 'path') && typeof entry.path !== 'string') {
+        throw new Error(`context.tabBar.items[${index}].path 必须是字符串`);
+      }
+    }
+  }
+  const next = object(existing) ? { ...existing } : {};
+  for (const [key, value] of Object.entries(patchContext)) {
+    if (key === 'safeArea') {
+      if (value === null) {
+        delete next.safeArea;
+      } else {
+        const merged = object(next.safeArea) ? { ...next.safeArea } : {};
+        for (const [edge, edgeVal] of Object.entries(value)) {
+          if (edgeVal === null) delete merged[edge];
+          else merged[edge] = edgeVal;
+        }
+        if (Object.keys(merged).length) next.safeArea = merged;
+        else delete next.safeArea;
+      }
+    } else if (value === null) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+  }
+  return Object.keys(next).length ? next : null;
+}
 
 const tools = [
   tool('miyoo_guide', '获取 MiYoo ux Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
@@ -95,7 +190,22 @@ const tools = [
         { type: 'string', minLength: 1, maxLength: 40 },
         { type: 'object', maxDepth: 1, maxProperties: 4, maxBytes: 256, maxStringLength: 40 },
       ],
-      description: '设备预设名（phone/phone-small/tablet/desktop/desktop-wide）或 {w,h}。',
+      description: `设备预设名（${devicePresetNames}）或 {w,h}。`,
+    },
+    context: {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: true,
+          maxDepth: 5,
+          maxProperties: 16,
+          maxItems: 16,
+          maxBytes: 8192,
+          maxStringLength: 1024,
+        },
+        { type: 'null' },
+      ],
+      description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
     },
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
     x: number,
@@ -420,6 +530,7 @@ async function getState(file) {
       ...positionOf(board),
       source: board.source,
       device: board.device,
+      ...(board.context !== undefined && { context: board.context }),
       'x-agent-status': board['x-agent-status'],
       ...(board['x-preview'] !== undefined && { 'x-preview': board['x-preview'] }),
       ...(board.status !== undefined && { status: board.status }),
@@ -524,7 +635,7 @@ async function getStatus({ project, origin }) {
 }
 
 async function upsertBoard(file, args) {
-  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, ...fields } = args;
+  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
@@ -555,7 +666,13 @@ async function upsertBoard(file, args) {
         }
       }
       const index = canvas.scenes.findIndex(board => board.id === id);
-      const board = { ...(canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } }), ...fields };
+      const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
+      const board = { ...baseBoard, ...fields };
+      if (contextPatch !== undefined) {
+        const mergedContext = normalizeContextPatch(baseBoard.context, contextPatch);
+        if (mergedContext === null) delete board.context;
+        else board.context = mergedContext;
+      }
       if (preview === null) delete board['x-preview'];
       else if (preview !== undefined) board['x-preview'] = preview;
       if (index < 0) canvas.scenes.push(board);

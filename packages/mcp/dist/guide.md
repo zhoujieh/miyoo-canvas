@@ -33,19 +33,48 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **字段与载荷上限**（Unicode 码点数计长）：
   - `title` / `parentTitle` ≤ 120 字符；`label` ≤ 80 字符；`agentName` / `name` / 设备名 ≤ 40 字符；`agentId` ≤ 64 字符；`serviceId` / `previewId` ≤ 30 字符。
   - `project` 相对路径 ≤ 260 字符；`canvasDir` ≤ 64 字符；`serviceOrigin` / `serviceUrl` / `origin` / `command` ≤ 512 字符；`anchor.selector` / `anchor.route` ≤ 512 字符；`anchor.text` ≤ 200 字符；`sceneId` ≤ 128 字符。
-  - 容器上限：`services` ≤ 16 项、深度 ≤ 6、序列化 ≤ 16 KiB（单项 ≤ 4 KiB、≤ 16 个属性、字符串 ≤ 1024 字符）；`source` 深度 ≤ 4、≤ 16 个属性、≤ 16 项、字符串 ≤ 1024 字符、≤ 4 KiB；`device` 对象深度 ≤ 1、≤ 4 个属性、≤ 256 B；`anchor` 深度 ≤ 2、≤ 5 个属性、≤ 2 KiB。
+  - 容器上限：`services` ≤ 16 项、深度 ≤ 6、序列化 ≤ 16 KiB（单项 ≤ 4 KiB、≤ 16 个属性、字符串 ≤ 1024 字符）；`source` 深度 ≤ 4、≤ 16 个属性、≤ 16 项、字符串 ≤ 1024 字符、≤ 4 KiB；`device` 对象深度 ≤ 1、≤ 4 个属性、≤ 256 B；`context` 深度 ≤ 5、≤ 16 个属性、≤ 16 项、字符串 ≤ 1024 字符、≤ 8 KiB；`anchor` 深度 ≤ 2、≤ 5 个属性、≤ 2 KiB。
   - stdio 单行 JSON-RPC 请求 ≤ 1 MiB（`1,048,576` 字节），超限将丢弃该行并返回错误，不影响后续请求。
 
-## 5. 设备选择规则（不要一律用默认手机）
+## 5. 设备选择规则与 App 容器上下文（不要一律用默认手机）
 
 建板时必须根据页面的目标端选择 `device` 参数，**禁止所有页面一律使用默认手机**：
 
-- **手机端**：`phone`（`390×844`）或 `phone-small`（`360×640`）
-- **平板端**：`tablet`（`768×1024`）
-- **桌面端**：`desktop`（`1440×900`）或 `desktop-wide`（`1920×1080`）
+- **手机端（mobile）**：
+  - `phone`（`390×844`，手机兼容预设）
+  - `phone-small`（`360×640`，小屏手机）
+  - `iphone-se`（`375×667`，iPhone SE）
+  - `iphone-13-mini`（`375×812`，iPhone 13 mini）
+  - `iphone-14`（`390×844`，iPhone 14）
+  - `iphone-15-pro`（`393×852`，iPhone 15 Pro）
+  - `iphone-15-pro-max`（`430×932`，iPhone 15 Pro Max）
+  - `iphone-16-pro`（`402×874`，iPhone 16 Pro）
+  - `iphone-16-pro-max`（`440×956`，iPhone 16 Pro Max）
+  - `pixel-8`（`412×915`，Pixel 8）
+  - `galaxy-s24`（`360×780`，Galaxy S24）
+- **平板端（tablet）**：
+  - `tablet`（`768×1024`，平板兼容预设）
+  - `ipad-mini`（`744×1133`，iPad mini）
+  - `ipad-air-11`（`820×1180`，iPad Air 11"）
+  - `ipad-pro-13`（`1032×1376`，iPad Pro 13"）
+- **桌面端（pc）**：
+  - `desktop`（`1440×900`，桌面）
+  - `desktop-wide`（`1920×1080`，宽屏桌面）
 - **自定义尺寸**：`{ "w": 宽, "h": 高 }`（正数像素）
 
-注：安全区与 App 容器模拟行为由后续设备容器阶段提供，当前建板只需按目标端准确填写 `device`。
+### 设备与 App 容器上下文（`context`）
+
+`miyoo_upsert_board` 支持 `context` 参数（对象或 `null` 清除，对象内任意单键传 `null` 可删除该键，并支持 `x-*` 扩展键）：
+
+- **`orientation`**：`portrait`（竖屏，默认）或 `landscape`（横屏，非 PC 设备自动互换宽高与横屏安全区）。
+- **`host`**：宿主类型，如 `app-ios`、`app-android`、`browser` 或自定义字符串。当设备为手机或平板、源为真实页面且 `host` 为 `app-ios` / `app-android` 时启用 App 容器模式。
+- **`navigation`**：`stack`（默认，点击页面内同源链接压入二级页面栈，上限 8 层）或 `single`（仅单层，不拦截压栈）。
+- **`statusBarColor`**：`#RGB` 或 `#RRGGBB`，覆盖主层状态栏底色；二级页面不继承宿主 `tabBar` 与 `statusBarColor`。
+- **`safeArea`**：`{ top?, right?, bottom?, left? }`（非负数 px，传 `null` 删除单边或整组）。
+- **`tabBar`**：底部 Tab 配置 `{ items: [{ id, label, icon, path? }], active? }`（2–5 项）：
+  - `id` 在 `items` 内唯一；`active` 指向默认高亮项 `id`（缺省或无效时回退首项并给出 warning）。
+  - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
+  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：`Activity`, `AlignCenter`, `AlignJustify`, `AlignLeft`, `AlignRight`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BetweenHorizontalStart`, `Bold`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Code`, `Copy`, `Crosshair`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Focus`, `Folder`, `FolderOpen`, `Hand`, `ImagePlus`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `LockKeyhole`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Monitor`, `Moon`, `MousePointer2`, `Navigation`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelRight`, `Paperclip`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `Redo2`, `RefreshCw`, `RotateCcw`, `Scan`, `Search`, `SeparatorHorizontal`, `SeparatorVertical`, `Share`, `ShoppingBag`, `Square`, `SquareDashed`, `SquareSquare`, `Sun`, `Tags`, `Trash2`, `Type`, `Undo2`, `User`, `Users`, `Workflow`, `X`。
 
 ## 6. 默认摆放规则与调整办法
 

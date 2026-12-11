@@ -1,5 +1,6 @@
 import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { useViewportStore } from '@xyflow/react';
+import { TAB_BAR_HEIGHT } from '../board/app-stack.mjs';
 import { useLinkAnchorUpdates } from '../board/board-bridge';
 import { LinkLeadLayer } from '../ui/icons';
 
@@ -70,6 +71,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
 
   return useMemo(() => {
     if (!overlays || !zoomReady) return null;
+    const boardsById = new Map(scene.boards.map(board => [board.id, board]));
     const resolved = new Map();
     for (const edge of scene.edges) {
       if (!hasAnchorQuery(edge.anchor)) continue;
@@ -78,11 +80,25 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
       if (!bridge?.ready) continue;
       const entry = bridge.linkAnchors?.[edge.id];
       if (entry?.status === 'resolved' && entry.rect) {
-        resolved.set(edge.id, { ...entry, consumed: bridge.shellState?.consumed });
+        const stack = bridges.getStack?.(edge.from);
+        const tabOnTop = Boolean(stack?.hasTabBar && stack.activeLayerIndex === 0);
+        const rawConsumed = bridge.shellState?.consumed;
+        const consumed = tabOnTop ? { ...rawConsumed, bottom: false } : rawConsumed;
+        let viewport = entry.viewport;
+        const board = tabOnTop ? boardsById.get(edge.from) : null;
+        if (tabOnTop && board) {
+          const dt = consumed?.top ? 0 : (board.device?.top ?? 0);
+          const db = consumed?.bottom ? 0 : (board.device?.bottom ?? 0);
+          const ch = Math.max(1, board.h - dt - db);
+          if (ch > TAB_BAR_HEIGHT) {
+            viewport = { w: entry.viewport.w, h: entry.viewport.h * (ch / (ch - TAB_BAR_HEIGHT)) };
+          }
+        }
+        resolved.set(edge.id, { ...entry, viewport, consumed });
       }
     }
     return resolved.size ? resolved : null;
-  }, [scene.edges, live, bridges, bridgeVersion, overlays, zoomReady]);
+  }, [scene.boards, scene.edges, live, bridges, bridgeVersion, overlays, zoomReady]);
 }
 
 const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads }) {

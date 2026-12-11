@@ -75,6 +75,7 @@
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-slow: 280ms;
+  --motion-stack: 320ms;
   --motion-exit: 120ms;
   --ease-out: cubic-bezier(.2,.8,.2,1);
   --ease-in: cubic-bezier(.4,0,1,1);
@@ -155,5 +156,6 @@
   :root {
     --motion-fast-duration: 0ms;
     --motion-base-duration: 0ms;
+    --motion-stack: 0ms;
   }
 }

@@ -93,7 +93,12 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
     const services = new Map(runtime?.services.map(service => [service.id, service]));
     return new Map(scene.boards.flatMap(board => {
       const source = liveSource(board, services, previews);
-      return source ? [[board.id, source]] : [];
+      if (!source) return [];
+      const service = board.source?.kind === 'url' && board.source.service ? services.get(board.source.service) : null;
+      const enriched = service?.proxy && service.themeVia === 'query' && service.themeParam
+        ? { ...source, themeParam: service.themeParam, themeValue: board.theme }
+        : source;
+      return [[board.id, enriched]];
     }));
   }, [scene, runtime, previews]);
   const policy = runtime?.policy.liveBudget;

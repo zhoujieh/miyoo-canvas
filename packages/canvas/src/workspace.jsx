@@ -305,7 +305,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
         : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}
           actions={<BoardHistoryMenu history={history} />}>
           <DraftRefresh styles={styles} />
-          <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history}
+          <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
             oversizedServices={oversizedServices} />
         </InspectorPanel>;
   const scenePanelHeader = <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {

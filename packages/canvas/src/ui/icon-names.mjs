@@ -1,0 +1,16 @@
+export const iconNames = Object.freeze([
+  'Activity', 'AlignCenter', 'AlignJustify', 'AlignLeft', 'AlignRight', 'ArrowDownUp', 'ArrowLeft',
+  'ArrowLeftRight', 'ArrowRight', 'ArrowUp', 'BetweenHorizontalStart', 'Bold', 'Check',
+  'ChevronDown', 'ChevronRight', 'CircleHelp', 'ClipboardCheck', 'Clock', 'Code',
+  'Copy', 'Crosshair', 'Ellipsis', 'Eraser', 'ExternalLink', 'Eye',
+  'EyeOff', 'FileText', 'Film', 'Focus', 'Folder', 'FolderOpen', 'Hand', 'ImagePlus', 'Layers', 'LayoutGrid', 'Link', 'Link2', 'List',
+  'LockKeyhole', 'Menu', 'MessageSquare', 'MessageSquarePlus', 'MessagesSquare', 'Monitor', 'Moon',
+  'MousePointer2', 'Navigation', 'PaintbrushVertical', 'PaintBucket', 'Palette', 'PanelRight', 'Paperclip', 'PictureInPicture2',
+  'Pencil', 'Pin', 'PinOff', 'Plus', 'Redo2', 'RefreshCw', 'RotateCcw', 'Scan', 'Search',
+  'SeparatorHorizontal', 'SeparatorVertical', 'Share', 'ShoppingBag', 'Square', 'SquareDashed', 'SquareSquare', 'Sun',
+  'Tags', 'Trash2', 'Type', 'Undo2', 'User', 'Users', 'Workflow', 'X',
+]);
+
+export const defaultTabIcon = 'LayoutGrid';
+export const iconNameSet = new Set(iconNames);
+export const resolveTabIcon = name => (typeof name === 'string' && iconNameSet.has(name) ? name : defaultTabIcon);

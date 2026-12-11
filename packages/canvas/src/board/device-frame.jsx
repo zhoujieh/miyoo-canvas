@@ -1,10 +1,12 @@
 import { Presence } from '../ui/motion';
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, HStack, Text } from '../ui/controls';
 import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
-import { LiveFrame, useBridgeShell } from './board-bridge';
+import { AppTabBar } from './app-tab-bar';
+import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
+import { LiveFrame, useAppStackState, useBridgeShell } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 
@@ -59,17 +61,9 @@ function LoadStatus({ status, retry }) {
   </section>;
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges }) {
+function useLiveLoadStatus(active, attempt) {
   const [status, setStatus] = useState('loading');
-  const [attempt, setAttempt] = useState(0);
-  const [liveAttempt, setLiveAttempt] = useState(0);
-  const [snapshot, setSnapshot] = useState(null);
-  const [snapshotStatus, setSnapshotStatus] = useState('loading');
-  const [posterBroken, setPosterBroken] = useState(false);
   const timers = useRef(null);
-  const refresh = useRef(false);
-  const image = useRef(null);
-  const live = display === 'live';
   const stopTimers = useCallback(() => {
     timers.current?.forEach(clearTimeout);
     timers.current = null;
@@ -86,9 +80,123 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
     }
   }, [stopTimers]);
   useLayoutEffect(() => {
-    if (live) liveStatus('loading');
+    if (active) liveStatus('loading');
     return stopTimers;
-  }, [live, liveAttempt, liveStatus, stopTimers]);
+  }, [active, attempt, liveStatus, stopTimers]);
+  return [status, liveStatus];
+}
+
+function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadStatus, showCover, retry, onPosterError }) {
+  return <>
+    <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
+      {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
+        alt={title + '的页面快照'} draggable={false} />}
+    </Presence>
+    {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
+      <LoadStatus status="failed" retry={retry} />
+    </div>}
+    {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
+      alt={title} draggable={false} referrerPolicy="no-referrer" onError={onPosterError} />}
+    <Presence show={!ready && !snapshot && !failure && !fallback && showCover}
+      className="ui-board-content-cover" motion="content">
+      <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />
+    </Presence>
+  </>;
+}
+
+function LiveLayer({
+  board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
+  activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, poster,
+  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
+}) {
+  const [liveAttempt, setLiveAttempt] = useState(0);
+  const [status, liveStatus] = useLiveLoadStatus(true, liveAttempt);
+  const layerBoard = useMemo(
+    () => (showTab ? { ...board, device: { ...board.device, bottom: 0 } } : board),
+    [board, showTab],
+  );
+  const ready = status === 'ready';
+  const showSnapshot = index === 0 ? snapshot : null;
+  const loadStatus = status;
+  const layerFallback = index === 0 ? fallback : false;
+  const failure = loadStatus === 'failed' && !layerFallback;
+  const handleStackEvent = useCallback(event => {
+    if (!isTop || !stackActive) return;
+    if (event.type === 'push-page') bridges.pushPage(board.id, { url: event.url, source });
+    else if (event.type === 'pop-page') bridges.popPage(board.id);
+  }, [isTop, stackActive, bridges, board.id, source]);
+  const retry = () => {
+    setLiveAttempt(value => value + 1);
+    if (index === 0 && display === 'snapshot') onRetrySnapshot();
+  };
+  return (
+    <div
+      className="device-stack-layer"
+      data-stack-layer={index}
+      data-stack-top={isTop ? 'true' : undefined}
+      data-stack-enter={layer.animateEnter ? 'true' : undefined}
+      data-stack-exiting={exiting ? 'true' : undefined}
+      data-stack-parked={isParked ? 'true' : undefined}
+      inert={!isTop}
+      onTransitionEnd={exiting ? event => {
+        if (event.target === event.currentTarget && event.propertyName === 'transform') onClearExit?.();
+      } : undefined}
+    >
+      <div className="device-layer-body">
+        <LiveFrame
+          key={liveAttempt}
+          board={layerBoard}
+          source={source}
+          url={layer.url}
+          layerId={layer.id}
+          isTop={isTop}
+          stackEnabled={stackActive && Boolean(source.bridgeOrigin)}
+          hasStackParent={index > 0}
+          interactive={interactive}
+          mode={mode}
+          bridges={bridges}
+          hidden={!ready}
+          onStatus={liveStatus}
+          onStackEvent={handleStackEvent}
+        />
+        <LayerCover
+          ready={ready}
+          snapshot={showSnapshot}
+          failure={failure}
+          fallback={layerFallback}
+          poster={poster}
+          title={board.title}
+          loadStatus={index === 0 ? (status === 'ready' ? snapshotStatus : status) : loadStatus}
+          showCover={true}
+          retry={retry}
+          onPosterError={onPosterError}
+        />
+      </div>
+      {showTab && (
+        <AppTabBar
+          tabBar={tabBar}
+          activeId={activeTabId}
+          interactive={interactive && isTop}
+          mode={mode}
+          theme={board.theme}
+          onSelectTab={onSelectTab}
+        />
+      )}
+    </div>
+  );
+}
+
+function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
+  const [attempt, setAttempt] = useState(0);
+  const [liveAttempt, setLiveAttempt] = useState(0);
+  const [snapshot, setSnapshot] = useState(null);
+  const [snapshotStatus, setSnapshotStatus] = useState('loading');
+  const [posterBroken, setPosterBroken] = useState(false);
+  const refresh = useRef(false);
+  const image = useRef(null);
+  const live = display === 'live';
+  const appContainer = Boolean(tabBar || stackActive);
+  const [status, liveStatus] = useLiveLoadStatus(live && !appContainer, liveAttempt);
 
   const { w, h, top, bottom, left, right } = board.device;
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
@@ -143,46 +251,133 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
     };
   }, [display, board.id, version, attempt]);
 
+  const stack = useAppStackState(bridges, board.id);
+  useLayoutEffect(() => {
+    if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
+    else bridges.clearStack(board.id);
+  }, [appContainer, bridges, board.id, source.url, tabBar, stackActive]);
+  useLayoutEffect(() => {
+    if (appContainer && !live) bridges.markStackUnloaded(board.id);
+  }, [appContainer, bridges, board.id, live]);
+
+  const fallback = !live && snapshotStatus === 'failed' && poster;
+  const retrySnapshot = () => {
+    refresh.current = true;
+    setAttempt(value => value + 1);
+  };
+
+  if (appContainer) {
+    const activeStack = stack ?? bridges.peekOrInitStack(board.id, source.url, tabBar, stackActive);
+    if (!live) {
+      const failure = display === 'snapshot' && snapshotStatus === 'failed' && !fallback;
+      return <LayerCover
+        ready={false}
+        snapshot={snapshot}
+        failure={failure}
+        fallback={fallback}
+        poster={poster}
+        title={board.title}
+        loadStatus={snapshotStatus}
+        showCover={display === 'snapshot'}
+        retry={retrySnapshot}
+        onPosterError={() => setPosterBroken(true)}
+      />;
+    }
+    const mounted = [];
+    for (let idx = 0; idx < activeStack.layers.length; idx++) {
+      if (idx >= activeStack.minMountedIndex) {
+        mounted.push({ layer: activeStack.layers[idx], index: idx, exiting: false });
+      }
+    }
+    if (activeStack.exitingLayer) {
+      mounted.push({ layer: activeStack.exitingLayer, index: activeStack.layers.length, exiting: true });
+    }
+    return (
+      <div className="device-stack">
+        {mounted.map(({ layer, index, exiting }) => {
+          const isTop = !exiting && index === activeStack.layers.length - 1;
+          const isParked = !exiting && index < activeStack.layers.length - 2;
+          const showTab = index === 0 && Boolean(tabBar);
+          return (
+            <LiveLayer
+              key={layer.id}
+              board={board}
+              source={source}
+              layer={layer}
+              index={index}
+              isTop={isTop}
+              isParked={isParked}
+              exiting={exiting}
+              stackActive={stackActive}
+              showTab={showTab}
+              tabBar={tabBar}
+              activeTabId={activeStack.activeTabId}
+              display={display}
+              interactive={interactive}
+              mode={mode}
+              bridges={bridges}
+              snapshot={snapshot}
+              snapshotStatus={snapshotStatus}
+              poster={poster}
+              fallback={fallback}
+              onRetrySnapshot={retrySnapshot}
+              onPosterError={() => setPosterBroken(true)}
+              onSelectTab={item => bridges.selectTab(board.id, item, source)}
+              onClearExit={() => bridges.clearExit(board.id)}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+
   const ready = live && status === 'ready';
   const loadStatus = live ? status : snapshotStatus;
-  const fallback = !live && snapshotStatus === 'failed' && poster;
   const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
   const retry = () => {
     if (live) setLiveAttempt(value => value + 1);
-    else {
-      refresh.current = true;
-      setAttempt(value => value + 1);
-    }
+    else retrySnapshot();
   };
   return <>
     {live && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges}
       hidden={!ready} onStatus={liveStatus} />}
-    <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
-      {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
-        alt={board.title + '的页面快照'} draggable={false} />}
-    </Presence>
-    {!ready && failure && <div style={snapshot ? { position: 'absolute', inset: 0 } : undefined}>
-      <LoadStatus status="failed" retry={retry} />
-    </div>}
-    {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
-      alt={board.title} draggable={false} referrerPolicy="no-referrer" onError={() => setPosterBroken(true)} />}
-    <Presence show={!ready && !snapshot && !failure && !fallback && (live || display === 'snapshot')}
-      className="ui-board-content-cover" motion="content">
-      <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />
-    </Presence>
+    <LayerCover
+      ready={ready}
+      snapshot={snapshot}
+      failure={failure}
+      fallback={fallback}
+      poster={poster}
+      title={board.title}
+      loadStatus={loadStatus}
+      showCover={live || display === 'snapshot'}
+      retry={retry}
+      onPosterError={() => setPosterBroken(true)}
+    />
   </>;
 }
 
 export function DeviceFrame({ board, source, display, interactive, mode, bridges, children }) {
   const { w, h, kind, top, bottom, left, right, island } = board.device;
+  const tabBar = useMemo(
+    () => (isAppTabBarActive(board, source) ? normalizeTabBar(board.context?.tabBar) : null),
+    [board, source],
+  );
+  const stackActive = isStackActive(board, source);
+  const stack = useAppStackState(bridges, board.id);
+  const activeLayerIndex = stack ? stack.activeLayerIndex : 0;
+  const activeLayerId = stack?.activeLayerId ?? ':single';
+  const activeLayerHasTab = Boolean(tabBar) && activeLayerIndex === 0;
   const shell = useBridgeShell(bridges, board.id);
-  const lastAppearance = useRef(null);
-  if (display === 'live' && shell.statusAppearance) lastAppearance.current = shell.statusAppearance;
-  const appearance = display === 'live' ? (shell.statusAppearance ?? lastAppearance.current) : lastAppearance.current;
+  const appearanceByLayer = useRef(new Map());
+  if (display === 'live' && shell.statusAppearance) {
+    appearanceByLayer.current.set(activeLayerId, shell.statusAppearance);
+  }
+  const cachedAppearance = appearanceByLayer.current.get(activeLayerId) ?? null;
+  const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
   const consumed = display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
   const consumedTop = Boolean(consumed.top);
   const consumedRight = Boolean(consumed.right);
-  const consumedBottom = Boolean(consumed.bottom);
+  const consumedBottom = activeLayerHasTab ? false : Boolean(consumed.bottom);
   const consumedLeft = Boolean(consumed.left);
   const contentTop = consumedTop ? 0 : top;
   const contentRight = consumedRight ? 0 : right;
@@ -190,7 +385,7 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
   const contentLeft = consumedLeft ? 0 : left;
 
   const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
-  const overrideColor = parseStatusBarColor(board.context?.statusBarColor);
+  const overrideColor = activeLayerIndex === 0 ? parseStatusBarColor(board.context?.statusBarColor) : null;
   let stripBg;
   let leftTone = defaultTone;
   let rightTone = defaultTone;
@@ -232,7 +427,8 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
     }}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
-          board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges} />
+          board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
+          tabBar={tabBar} stackActive={stackActive} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>

@@ -40,7 +40,9 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   }, [anchor, scrollX, scrollY]);
   const wantsInspect = active && mode === 'edit' && Boolean(key);
   const inspecting = wantsInspect;
-  const refreshed = Boolean(key && drafts.has(boardId) && applied.current.get(boardId) !== key);
+  const currentDraft = drafts.get(boardId);
+  const sameDraftRoute = !currentDraft?.route || !frame?.state?.route || currentDraft.route === frame.state.route;
+  const refreshed = Boolean(key && currentDraft && sameDraftRoute && applied.current.get(boardId) !== key);
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
 
   function save(next) {
@@ -188,7 +190,9 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const before = elementDraft(saved.current, sceneId, target.selector);
       const targetFrame = bridges.get(sceneId);
       if (targetFrame?.ready) {
-        if (saved.current.has(sceneId) && applied.current.get(sceneId) !== targetFrame.documentKey) {
+        const existingDraft = saved.current.get(sceneId);
+        const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
+        if (existingDraft && sameRoute && applied.current.get(sceneId) !== targetFrame.documentKey) {
           await replay(sceneId, targetFrame);
         }
         const documentKey = targetFrame.documentKey;
@@ -221,7 +225,9 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const current = elementDraft(saved.current, page.sceneId, target.selector);
       let changes = value?.changes ?? [];
       if (targetFrame?.ready) {
-        if (saved.current.has(page.sceneId) && applied.current.get(page.sceneId) !== targetFrame.documentKey) {
+        const existingDraft = saved.current.get(page.sceneId);
+        const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
+        if (existingDraft && sameRoute && applied.current.get(page.sceneId) !== targetFrame.documentKey) {
           await replay(page.sceneId, targetFrame);
         }
         const documentKey = targetFrame.documentKey;
@@ -268,6 +274,6 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
     handoff, drafts, locate, edit, note, clear, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
-    selectedPage: key && board ? saved.current.get(boardId) ?? pageInfo(board, frame) : null,
+    selectedPage: key && board ? (sameDraftRoute && currentDraft ? currentDraft : pageInfo(board, frame)) : null,
   };
 }

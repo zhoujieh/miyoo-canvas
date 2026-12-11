@@ -8,7 +8,7 @@ export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const sceneFields = ['title', 'device', 'theme', 'status', 'context', 'x-agent-status'];
-const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor'];
+const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
@@ -58,6 +58,32 @@ function mergeContext(target, patch, at) {
   if (Object.hasOwn(patch, 'orientation') && patch.orientation !== null &&
       !['portrait', 'landscape'].includes(patch.orientation)) {
     reject(422, 'PATCH_INVALID', at + '/orientation', '屏幕方向必须是 portrait 或 landscape');
+  }
+  if (Object.hasOwn(patch, 'navigation') && patch.navigation !== null &&
+      !['stack', 'single'].includes(patch.navigation)) {
+    reject(422, 'PATCH_INVALID', at + '/navigation', '导航模式必须是 stack 或 single');
+  }
+  if (Object.hasOwn(patch, 'tabBar') && patch.tabBar !== null) {
+    const tabAt = at + '/tabBar';
+    requireObject(patch.tabBar, ['items', 'active'], tabAt, true);
+    if (!Array.isArray(patch.tabBar.items) || patch.tabBar.items.length < 2 || patch.tabBar.items.length > 5) {
+      reject(422, 'STRUCTURE_INVALID', tabAt + '/items', 'tabBar.items 必须包含 2 到 5 项');
+    }
+    if (Object.hasOwn(patch.tabBar, 'active') && typeof patch.tabBar.active !== 'string') {
+      reject(422, 'STRUCTURE_INVALID', tabAt + '/active', 'tabBar.active 必须是字符串');
+    }
+    for (const [index, entry] of patch.tabBar.items.entries()) {
+      const entryAt = tabAt + '/items/' + index;
+      requireObject(entry, ['id', 'label', 'icon', 'path'], entryAt, true);
+      for (const field of ['id', 'label', 'icon']) {
+        if (typeof entry[field] !== 'string' || !entry[field].length) {
+          reject(422, 'STRUCTURE_INVALID', entryAt + '/' + field, 'Tab 项缺少有效字符串字段 ' + field);
+        }
+      }
+      if (Object.hasOwn(entry, 'path') && typeof entry.path !== 'string') {
+        reject(422, 'STRUCTURE_INVALID', entryAt + '/path', 'Tab 项 path 必须是字符串');
+      }
+    }
   }
   if (Object.hasOwn(patch, 'statusBarColor') && patch.statusBarColor !== null &&
       (typeof patch.statusBarColor !== 'string' || !statusBarColorPattern.test(patch.statusBarColor))) {

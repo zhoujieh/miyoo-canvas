@@ -1,0 +1,34 @@
+import React from 'react';
+import { Glyph } from '../ui/icons';
+
+export function AppTabBar({ tabBar, activeId, interactive, mode, theme, onSelectTab }) {
+  if (!tabBar?.items?.length) return null;
+  const canInteract = Boolean(interactive && mode === 'preview');
+  return (
+    <nav
+      className="device-tabbar"
+      aria-label="应用标签栏"
+      data-board-theme={theme}
+      data-interactive={canInteract}
+    >
+      {tabBar.items.map((item, index) => {
+        const isActive = item.id === activeId;
+        return (
+          <button
+            key={item.id + ':' + index}
+            type="button"
+            className="device-tab nodrag"
+            data-tab-id={item.id}
+            data-tab-active={isActive ? 'true' : undefined}
+            aria-current={isActive ? 'page' : undefined}
+            tabIndex={canInteract ? 0 : -1}
+            onClick={() => onSelectTab?.(item)}
+          >
+            <Glyph name={item.icon} size={20} />
+            <span className="device-tab-label">{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

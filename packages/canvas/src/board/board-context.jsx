@@ -55,13 +55,19 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
   ];
   const prefix = [];
   const frame = bridges.get(menu?.boardId);
+  const stack = bridges.getStack?.(menu?.boardId);
+  const stackBackDisabled = stack?.stackActive ? stack.depth <= 1 : !frame?.ready;
   const navigate = action => {
+    if (action === 'back' && stack?.stackActive && stack.depth > 1 && !frame?.ready) {
+      bridges.popPage?.(menu.boardId);
+      return;
+    }
     if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});
     else if (action === 'reload') frame?.reload();
   };
   if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });
   else if (menu?.boardId) prefix.push(
-    { label: '返回上一页', icon: 'ArrowLeft', isDisabled: !frame?.ready, onClick: () => navigate('back') },
+    { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
     { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
     { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame, onClick: () => navigate('reload') },
     { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },

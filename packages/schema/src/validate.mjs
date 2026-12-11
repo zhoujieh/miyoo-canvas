@@ -2,15 +2,12 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
+import { devicePresets } from '../../canvas/src/board/devices.mjs';
+import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
 const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides'];
-const devices = new Set([
-  'phone', 'phone-small', 'tablet', 'desktop', 'desktop-wide',
-  'iphone-se', 'iphone-13-mini', 'iphone-14', 'iphone-15-pro', 'iphone-15-pro-max',
-  'iphone-16-pro', 'iphone-16-pro-max', 'pixel-8', 'galaxy-s24',
-  'ipad-mini', 'ipad-air-11', 'ipad-pro-13',
-]);
+const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
 const unsafeUrlCharacters = /[\s\p{Cc}\\]/u;
@@ -27,6 +24,7 @@ const enums = {
   'writes.mode': [['block', 'allow'], 'block'],
   'writes.match': [['exact', 'prefix'], 'exact'],
   'context.orientation': [['portrait', 'landscape'], 'portrait'],
+  'context.navigation': [['stack', 'single'], 'stack'],
   themeVia: [['query', 'bridge', 'color-scheme'], undefined],
 };
 
@@ -48,11 +46,18 @@ function dateTime(value) {
   return new Date(match[1]).toISOString().startsWith(match[1]);
 }
 
+export function isValidServicePath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || unsafeUrlCharacters.test(value)) {
+    return false;
+  }
+  const parsed = URL.parse('http://placeholder.invalid' + value);
+  return parsed !== null && parsed.origin === 'http://placeholder.invalid' && !parsed.username && !parsed.password;
+}
+
 const ajv = new Ajv2020({ allErrors: true, ownProperties: true });
 ajv.addFormat('miyoo-http-url', value => httpUrl(value) !== null);
 ajv.addFormat('miyoo-date-time', dateTime);
-ajv.addFormat('miyoo-service-path', value => value.startsWith('/') &&
-  !value.startsWith('//') && !unsafeUrlCharacters.test(value));
+ajv.addFormat('miyoo-service-path', isValidServicePath);
 
 function readSchema(name) {
   for (const dir of ['../schema/', './schema/']) {
@@ -251,6 +256,32 @@ export async function validate(project, {
   }
 
   const ids = new Map();
+  function checkContext(context, at) {
+    if (!context || typeof context !== 'object') return;
+    enumValue('context.orientation', context.orientation, at + '/orientation');
+    enumValue('context.navigation', context.navigation, at + '/navigation');
+    const tabBar = context.tabBar;
+    if (!tabBar || typeof tabBar !== 'object' || !Array.isArray(tabBar.items)) return;
+    const seenIds = new Set();
+    for (const [index, item] of tabBar.items.entries()) {
+      if (!item || typeof item !== 'object') continue;
+      const itemAt = at + '/tabBar/items/' + index;
+      if (typeof item.id === 'string') {
+        if (seenIds.has(item.id)) warning(itemAt + '/id', 'TAB_ID_DUPLICATE', 'Tab ID 重复，切换与激活将取首项');
+        else seenIds.add(item.id);
+      }
+      if (typeof item.icon === 'string' && !iconNameSet.has(item.icon)) {
+        warning(itemAt + '/icon', 'TAB_ICON_UNKNOWN', '未知图标名，回退为 LayoutGrid');
+      }
+      if (item.path !== undefined && !isValidServicePath(item.path)) {
+        warning(itemAt + '/path', 'TAB_ITEM_PATH_INVALID', 'Tab 目标路径必须是同服务相对路径，当前按未配置页面处理');
+      }
+    }
+    if (tabBar.active !== undefined && !seenIds.has(tabBar.active)) {
+      warning(at + '/tabBar/active', 'TAB_ACTIVE_UNKNOWN', 'tabBar.active 未匹配任何项，回退为第一项');
+    }
+  }
+
   if (canvas) {
     for (const type of ['groups', 'pages', 'scenes', 'links']) {
       (canvas[type] ?? []).forEach(({ id }, index) => {
@@ -321,6 +352,32 @@ export async function validate(project, {
     }
   }
 
+  function checkContext(context, at) {
+    if (!context || typeof context !== 'object') return;
+    enumValue('context.orientation', context.orientation, at + '/orientation');
+    enumValue('context.navigation', context.navigation, at + '/navigation');
+    const tabBar = context.tabBar;
+    if (!tabBar || typeof tabBar !== 'object' || !Array.isArray(tabBar.items)) return;
+    const seenIds = new Set();
+    for (const [index, item] of tabBar.items.entries()) {
+      if (!item || typeof item !== 'object') continue;
+      const itemAt = at + '/tabBar/items/' + index;
+      if (typeof item.id === 'string') {
+        if (seenIds.has(item.id)) warning(itemAt + '/id', 'TAB_ID_DUPLICATE', 'Tab ID 重复，切换与激活将取首项');
+        else seenIds.add(item.id);
+      }
+      if (typeof item.icon === 'string' && !iconNameSet.has(item.icon)) {
+        warning(itemAt + '/icon', 'TAB_ICON_UNKNOWN', '未知图标名，回退为 LayoutGrid');
+      }
+      if (item.path !== undefined && !isValidServicePath(item.path)) {
+        warning(itemAt + '/path', 'TAB_ITEM_PATH_INVALID', 'Tab 目标路径必须是同服务相对路径，当前按未配置页面处理');
+      }
+    }
+    if (tabBar.active !== undefined && !seenIds.has(tabBar.active)) {
+      warning(at + '/tabBar/active', 'TAB_ACTIVE_UNKNOWN', 'tabBar.active 未匹配任何项，回退为第一项');
+    }
+  }
+
   if (canvas) {
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
@@ -341,7 +398,7 @@ export async function validate(project, {
       enumValue('scene.status', scene.status, at + '/status');
       enumValue('theme', scene.theme, at + '/theme');
       enumValue('data.mode', scene.data?.mode, at + '/data/mode');
-      enumValue('context.orientation', scene.context?.orientation, at + '/context/orientation');
+      checkContext(scene.context, at + '/context');
       checkSource(scene.source, at + '/source');
       mockBridge(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
@@ -391,7 +448,7 @@ export async function validate(project, {
     checkSource(overlay.source, at + '/source');
     if (overlay.context) {
       checkFields(overlay.context, schemas.canvas.$defs.context, schemas.canvas, at + '/context', report);
-      enumValue('context.orientation', overlay.context.orientation, at + '/context/orientation');
+      checkContext(overlay.context, at + '/context');
     }
     if (overlay.source) {
       checkFields(overlay.source, schemas.canvas.$defs.source, schemas.canvas, at + '/source', report);

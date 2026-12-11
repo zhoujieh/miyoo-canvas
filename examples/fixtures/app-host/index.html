@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>App 首页</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: system-ui, sans-serif; background: #ffffff; color: #18181b; }
+    .hdr { padding: 12px 16px; background: #123456; color: #ffffff; font-weight: 600; }
+    .main { padding: 16px; display: grid; gap: 12px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 14px; border-radius: 8px;
+      background: #009bff; color: #ffffff; text-decoration: none; font-weight: 600; border: 0; cursor: pointer; }
+    .bottom-cta { position: fixed; left: 16px; right: 16px; bottom: 12px; padding: 12px; border-radius: 8px;
+      background: #18181b; color: #ffffff; text-decoration: none; text-align: center; }
+  </style>
+</head>
+<body>
+  <header class="hdr">首页主栏</header>
+  <main class="main">
+    <p id="page-id">HOME</p>
+    <a class="btn" data-testid="go-detail" href="/detail.html">进入详情页</a>
+    <a class="btn" data-testid="go-monkey" href="/detail.html?monkey=1">普通参数跳转</a>
+    <a class="btn" data-testid="go-tokenid" href="/detail.html?tokenId=42">私有参数跳转</a>
+    <a class="btn" data-testid="go-miyoo-param" href="/detail.html?__miyoo_raw=1">桥参数跳转</a>
+    <a class="btn" data-testid="go-hash" href="#section-two">页内锚点</a>
+    <button class="btn" type="button" data-testid="open-detail" onclick="window.open('/detail.html?via=open')">window.open 详情</button>
+    <section id="section-two" style="margin-top: 24px;">页内段落二</section>
+  </main>
+  <a class="bottom-cta" data-testid="home-anchor-cta" href="/detail.html">底部锚点入口</a>
+</body>
+</html>

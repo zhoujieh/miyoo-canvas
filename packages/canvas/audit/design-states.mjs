@@ -11,9 +11,9 @@ import { start } from '../../server/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from '../e2e/cdp.mjs';
 import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from '../e2e/fixtures/board-drag.mjs';
 
-export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18', 'S21'];
+export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18', 'S21', 'S22'];
 const dimensions = [[1440, 900], [1024, 720]];
-export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7', 'S21'];
+export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7', 'S21', 'S22'];
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
@@ -460,6 +460,7 @@ function cameraFor(state, width, scale) {
     S16: [290, 80, 0.8, 'flow-1'], S17: [295, 85, 0.8, 'flow-1'],
     S18: [scale === 2 ? 105 : 270, 84, 1, 'flow-1'],
     S21: [295, 85, 0.8, 'flow-1'],
+    S22: [295, 85, 0.8, 'flow-1'],
   };
   const [x, y, zoom, sceneId] = positions[state];
   return { sceneId, views: { [sceneId]: { x, y, zoom: scale ?? zoom } } };
@@ -591,12 +592,15 @@ export async function runLinkZoomStates(output, inspect, { theme = "light", zoom
 }
 
 export async function runDesignStates(output, inspect, selected = states, options = {}) {
-  const standard = selected.filter(state => state !== 'S18');
+  const standard = selected.filter(state => state !== 'S18' && state !== 'S22');
   if (standard.length) await runDesignSession(output, inspect, standard, options);
   if (selected.includes('S18')) {
     for (const cameraZoom of [0.25, 0.42, 1, 2]) {
       await runDesignSession(output, inspect, ['S18'], { ...options, cameraZoom, sizes: [[1440, 900]], drawers: false });
     }
+  }
+  if (selected.includes('S22')) {
+    await runDesignSession(output, inspect, ['S22'], options);
   }
 }
 
@@ -628,6 +632,20 @@ async function runDesignSession(output, inspect, selected, {
       if (posterFixture && index === 0) board.poster = board.source.src;
       else delete board.poster;
       board.source = { kind: 'url', service: 'design', path: index ? '/inspect?board=' + board.id : '/inspect' };
+    }
+    if (selected.includes('S22')) {
+      canvas.scenes[0].device = 'iphone-14';
+      canvas.scenes[0].context = {
+        host: 'app-ios',
+        tabBar: {
+          items: [
+            { id: 'home', label: '首页', icon: 'LayoutGrid', path: '/inspect' },
+            { id: 'bag', label: '购物袋', icon: 'ShoppingBag', path: '/inspect?tab=bag' },
+            { id: 'me', label: '我的', icon: 'User' },
+          ],
+          active: 'home',
+        },
+      };
     }
     if (selected.includes('S18')) {
       const layout = JSON.parse(await readFile(new URL('canvas/layout.json', source)));
@@ -720,7 +738,7 @@ async function runDesignSession(output, inspect, selected, {
           if (width === 560 && !['S13', 'S19'].includes(state)) continue;
           if (['S11', 'S14'].includes(state) && width !== 1440) continue;
           if (state === 'S13' && ![1440, 560].includes(width)) continue;
-          if (drawer && !['S2', 'S4c', 'S5a', 'S6', 'S21'].includes(state)) continue;
+          if (drawer && !['S2', 'S4c', 'S5a', 'S6', 'S21', 'S22'].includes(state)) continue;
           try {
             await b.call('Emulation.setEmulatedMedia', { features: [
               { name: 'prefers-reduced-motion', value: motionPreference }, { name: 'prefers-color-scheme', value: theme },
@@ -1004,7 +1022,7 @@ async function runDesignSession(output, inspect, selected, {
                   return /^#[A-F\d]{6}$/.test(field.value) && style.fontSize === '11px' && style.fontFamily.includes('monospace');
                 }), true, '颜色以大写十六进制和 mono-sm 显示');
               }
-            } else if (state === 'S4c' || state === 'S21') {
+            } else if (state === 'S4c' || state === 'S21' || state === 'S22') {
               await b.focus(plane);
               await b.key('v');
               await b.wait(plane + '[data-mode="edit"]');
@@ -1014,10 +1032,14 @@ async function runDesignSession(output, inspect, selected, {
                 await b.wait(`.ui-board-properties [aria-label="${title}"] [aria-expanded="true"]`);
               }
               await b.wait('.ui-board-properties [aria-label="画板宽度"]');
-              if (state === 'S21') {
+              if (state === 'S21' || state === 'S22') {
                 await b.wait('.ui-board-properties [data-testid="safe-area-rewrite-status"]');
                 await b.wait('.ui-board-properties button[role="radio"][data-value="mobile"]');
                 await b.wait('.ui-board-properties button[role="radio"][data-value="portrait"]');
+              }
+              if (state === 'S22') {
+                await b.wait(first + ' .device-tabbar .device-tab[data-tab-active="true"]');
+                await b.wait('.ui-board-properties [data-testid="stack-status"]');
               }
               assert.match(await b.text('.ui-board-properties'), /就绪/);
             } else if (state === 'S5a' || state === 'S5b') {

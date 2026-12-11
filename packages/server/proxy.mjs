@@ -374,7 +374,7 @@ function viewportWithCover(html) {
 }
 
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '' } = options;
   const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
@@ -384,9 +384,10 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
     : '';
   const pcAttr = isPc ? ' data-miyoo-pc="true"' : '';
   const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
+  const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    safeAreaAttr + pcAttr + rewriteAttr + styleNonceAttr +
+    safeAreaAttr + pcAttr + rewriteAttr + themeParamAttr + styleNonceAttr +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
 
   let out = html;
@@ -609,8 +610,9 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       let body;
       if (isHtml) {
         const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
+        const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
         body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled });
+          { safeArea, isPc, rewriteEnabled, themeParam });
         headers['content-type'] = 'text/html; charset=utf-8';
       } else {
         body = rewriteSafeAreaCss(text);

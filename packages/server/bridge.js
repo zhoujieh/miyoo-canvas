@@ -1308,6 +1308,13 @@
     getState: snapshot,
     navigate({ action }) {
       if (!Object.hasOwn(navigation, action)) throw new Error('导航操作无效');
+      if (action === 'back' && stackEnabled) {
+        setTimeout(() => {
+          if (canGoBackInLayer()) origHistoryBack ? origHistoryBack.call(history) : navigation.back();
+          else if (hasStackParent) signal('pop-page');
+        }, 0);
+        return;
+      }
       setTimeout(navigation[action], 0);
     },
     scrollTo({ x, y }) {
@@ -1334,6 +1341,71 @@
     pendingConsumed = normalized;
     if (binding) signal('safeAreaAck', { consumed: normalized });
   };
+
+  let stackEnabled = false;
+  let hasStackParent = false;
+  let themeParam = script?.dataset?.miyooThemeParam || '';
+  let inHistoryCall = 0;
+  let fallbackHistoryDepth = 0;
+  let publishedCanGoBack = null;
+  const origHistoryBack = typeof history?.back === 'function' ? history.back : null;
+  const origHistoryGo = typeof history?.go === 'function' ? history.go : null;
+  const privateParamTokens = new Set([
+    'token', 'auth', 'authorization', 'session', 'sid', 'ticket',
+    'password', 'passwd', 'secret', 'signature', 'sign', 'code', 'key', 'credential',
+  ]);
+  function isPrivateParamName(name, activeThemeParam) {
+    if (typeof name !== 'string' || !name) return false;
+    if (/^__miyoo/i.test(name)) return true;
+    if (activeThemeParam && name === activeThemeParam) return true;
+    const tokenized = name
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+      .toLowerCase()
+      .split(/[_-]+/)
+      .filter(Boolean);
+    return tokenized.some(part => privateParamTokens.has(part));
+  }
+  function classifyStackNavigation(rawHref, targetAttr, options = {}) {
+    const currentHref = options.currentHref ?? location.href;
+    const activeOrigin = options.origin ?? window.origin;
+    const activeThemeParam = options.themeParam ?? themeParam;
+    if (!rawHref || typeof rawHref !== 'string' || options.hasDownload) return { intercept: false };
+    const normalizedTarget = typeof targetAttr === 'string' ? targetAttr.trim().toLowerCase() : '';
+    if (normalizedTarget && normalizedTarget !== '_self' && normalizedTarget !== '_blank') {
+      return { intercept: false };
+    }
+    if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(rawHref)) return { intercept: false };
+    let parsed, current;
+    try {
+      parsed = new URL(rawHref, currentHref);
+      current = new URL(currentHref);
+    } catch {
+      return { intercept: false };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { intercept: false };
+    if (parsed.username || parsed.password) return { intercept: false };
+    if (!activeOrigin || activeOrigin === 'null' || parsed.origin !== activeOrigin) return { intercept: false };
+    if (parsed.pathname === current.pathname && parsed.search === current.search) return { intercept: false };
+    for (const [paramName] of parsed.searchParams) {
+      if (isPrivateParamName(paramName, activeThemeParam)) return { intercept: false };
+    }
+    return { intercept: true, url: parsed.href };
+  }
+  function canGoBackInLayer() {
+    if (window.navigation && typeof window.navigation.canGoBack === 'boolean') {
+      return window.navigation.canGoBack;
+    }
+    return fallbackHistoryDepth > 0;
+  }
+  function publishNavigationState() {
+    if (!binding) return;
+    const next = canGoBackInLayer();
+    if (next !== publishedCanGoBack) {
+      publishedCanGoBack = next;
+      signal('navigationState', { canGoBack: next });
+    }
+  }
 
   const colorCache = new Map();
   let sampleCanvas, sampleCtx, imageSampleCanvas, imageSampleCtx;
@@ -1751,6 +1823,7 @@
       lastRoute = cleanURL();
     }
     publish();
+    publishNavigationState();
     renderOverlay();
     scheduleStatusSample();
     if (styleEntries.size) scheduleStyles();
@@ -1763,12 +1836,22 @@
   for (const name of ['scroll', 'resize', 'hashchange', 'popstate', 'toggle', 'close']) {
     window.addEventListener(name, updatePage, { capture: true, passive: true });
   }
+  window.addEventListener('hashchange', () => {
+    if (!window.navigation) fallbackHistoryDepth += 1;
+  }, { capture: true, passive: true });
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
+    if (typeof original !== 'function') continue;
     history[name] = function (...args) {
-      const result = Reflect.apply(original, this, args);
-      updatePage();
-      return result;
+      inHistoryCall += 1;
+      try {
+        const result = Reflect.apply(original, this, args);
+        if (name === 'pushState' && !window.navigation) fallbackHistoryDepth += 1;
+        updatePage();
+        return result;
+      } finally {
+        inHistoryCall -= 1;
+      }
     };
   }
   window.addEventListener('pageshow', event => {
@@ -1840,17 +1923,22 @@
       const state = snapshot();
       publishedState = JSON.stringify(state);
       signal('state', { state });
+      publishNavigationState();
       if (pendingConsumed) signal('safeAreaAck', { consumed: pendingConsumed });
       scheduleStatusSample();
       return;
     }
     if (binding && data.frameId === binding.frameId && data.token === binding.token && data.type === 'safeAreaUpdate') {
       applySafeArea(data.safeArea ?? data, data.isPc ?? isPc);
+      if (typeof data.stackEnabled === 'boolean') stackEnabled = data.stackEnabled && !isPc;
+      if (typeof data.hasStackParent === 'boolean') hasStackParent = data.hasStackParent;
+      if (typeof data.themeParam === 'string') themeParam = data.themeParam;
       if (typeof data.theme === 'string') boardTheme = data.theme === 'dark' ? 'dark' : 'light';
       if (typeof CustomEvent === 'function') {
         window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...currentSafeArea } }));
       }
       publish();
+      publishNavigationState();
       scheduleStatusSample();
       return;
     }
@@ -2102,5 +2190,74 @@
       record.linkAnchors = data.anchors && typeof data.anchors === 'object' ? data.anchors : {};
       if (linkAnchorEntries.length) scheduleLinkAnchors();
     }
+  }
+
+  document.addEventListener?.('click', event => {
+    if (!binding || !stackEnabled || canvasTool !== 'preview' || event.defaultPrevented) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target?.closest?.('a[href]');
+    if (!anchor) return;
+    const classified = classifyStackNavigation(anchor.getAttribute('href'), anchor.getAttribute('target'), {
+      hasDownload: anchor.hasAttribute('download'),
+    });
+    if (!classified.intercept) return;
+    event.preventDefault();
+    signal('push-page', { url: classified.url });
+  });
+
+  if (typeof window.open === 'function') {
+    const origOpen = window.open;
+    window.open = function (url, target, ...rest) {
+      if (binding && stackEnabled) {
+        const classified = classifyStackNavigation(typeof url === 'string' ? url : String(url ?? ''), target);
+        if (classified.intercept) {
+          signal('push-page', { url: classified.url });
+          return null;
+        }
+      }
+      return Reflect.apply(origOpen, this, [url, target, ...rest]);
+    };
+  }
+
+  if (origHistoryBack) {
+    history.back = function () {
+      if (stackEnabled) {
+        if (canGoBackInLayer()) {
+          if (!window.navigation) fallbackHistoryDepth = Math.max(0, fallbackHistoryDepth - 1);
+          return Reflect.apply(origHistoryBack, this, arguments);
+        }
+        if (hasStackParent) signal('pop-page');
+        return;
+      }
+      return Reflect.apply(origHistoryBack, this, arguments);
+    };
+  }
+
+  if (origHistoryGo) {
+    history.go = function (delta) {
+      if (stackEnabled && typeof delta === 'number' && delta < 0) {
+        if (!canGoBackInLayer()) {
+          if (hasStackParent && delta === -1) signal('pop-page');
+          return;
+        }
+        if (!window.navigation) fallbackHistoryDepth = Math.max(0, fallbackHistoryDepth + delta);
+      }
+      return Reflect.apply(origHistoryGo, this, arguments);
+    };
+  }
+
+  window.navigation?.addEventListener?.('navigate', event => {
+    if (!binding || !stackEnabled || inHistoryCall > 0) return;
+    if (!event.canIntercept || event.hashChange || event.formData || event.downloadRequest) return;
+    if (event.navigationType === 'traverse' || event.navigationType === 'reload') return;
+    const classified = classifyStackNavigation(event.destination?.url, '');
+    if (!classified.intercept) return;
+    event.preventDefault();
+    signal('push-page', { url: classified.url });
+  });
+
+  window.navigation?.addEventListener?.('currententrychange', updatePage);
+  if (typeof globalThis !== 'undefined' && script?.dataset?.miyooTestHooks === 'true') {
+    globalThis.__miyooClassifyStackNavigation = classifyStackNavigation;
   }
 })();
