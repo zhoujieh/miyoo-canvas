@@ -454,23 +454,87 @@ try {
     const splitLandscapeErr = await measureLeadError('b-split', '/immersive-gz', '#dyn-box', 'l-split-anchor', 'right');
     assert.ok(splitLandscapeErr <= 1, `沉浸横屏元素锚点起点误差需 <= 1px，实测 ${splitLandscapeErr.toFixed(3)}px`);
 
-    // 切换三大类至 PC（不改写、无方向切换），再切换回平板与手机
+    // 切换三大类自动换默认型号：移动端(iphone-16-pro 横屏) -> PC(1440×900, 无方向切换) -> 平板(820×1180, 从 PC 切回按竖屏) -> 移动端(390×844 竖屏)，并逐级撤销
     await b.click('.ui-board-properties button[role="radio"][data-value="pc"]');
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === 1440 && el.offsetHeight === 900 &&
+        document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：PC 不改写';
+    }, content('b-split')), '切到 PC 后画板变为 1440×900 且展示 PC 不改写');
+    assert.equal(await b.query('.ui-board-properties button[role="radio"][data-value="landscape"]'), false, 'PC 隐藏横竖屏切换');
+
+    await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === 820 && el.offsetHeight === 1180;
+    }, content('b-split')), '从 PC 切到平板后画板变为 820×1180 竖屏');
+
+    // 验证平板下拉不含隐藏旧键 tablet
     await b.click('.ui-board-properties [aria-label="设备"] button[role="combobox"]');
     await b.wait('[popover]:popover-open [role="listbox"]');
-    await b.evaluate(() => {
-      const opt = [...document.querySelectorAll('[role="option"]')].find(n => n.textContent.includes('桌面 · 1440'));
-      opt?.click();
-    });
-    await waitFor(() => b.evaluate(() =>
-      document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：PC 不改写'),
-    'PC 画板展示 PC 不改写');
-    assert.equal(await b.query('.ui-board-properties button[role="radio"][data-value="landscape"]'), false, 'PC 隐藏横竖屏切换');
-    // 撤销恢复回 iphone-16-pro 横屏
+    const tabletOpts = await b.evaluate(() =>
+      [...document.querySelectorAll('[popover]:popover-open [role="option"]')].map(n => n.textContent));
+    assert.ok(!tabletOpts.some(t => t.includes('768 × 1024')), '平板下拉不出现隐藏旧键 tablet');
+    await b.key('Escape');
+
+    await b.click('.ui-board-properties button[role="radio"][data-value="mobile"]');
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === 390 && el.offsetHeight === 844;
+    }, content('b-split')), '切回移动端后画板变为 390×844 竖屏');
+
+    // 验证移动端下拉含新增机型、不含隐藏旧键
+    await b.click('.ui-board-properties [aria-label="设备"] button[role="combobox"]');
+    await b.wait('[popover]:popover-open [role="listbox"]');
+    const mobileOpts = await b.evaluate(() =>
+      [...document.querySelectorAll('[popover]:popover-open [role="option"]')].map(n => n.textContent));
+    assert.ok(mobileOpts.some(t => t.includes('iPhone Air · 420 × 912')), '移动端下拉包含 iPhone Air');
+    assert.ok(!mobileOpts.some(t => t.includes('Galaxy Z Fold')), '移动端下拉不包含 Galaxy Z Fold');
+    for (const hiddenLabel of ['手机 · 390 × 844', '小屏手机 · 360 × 640', 'iPhone 13 mini', 'iPhone 15 Pro']) {
+      assert.ok(!mobileOpts.some(t => t.includes(hiddenLabel)), `移动端下拉不应包含隐藏旧键 ${hiddenLabel}`);
+    }
+    await b.key('Escape');
+
+    // 连续撤销回到平板 -> PC -> iphone-16-pro 横屏
+    await b.click('button[aria-label="撤销属性修改"], button[aria-label="撤销属性"]');
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === 820 && el.offsetHeight === 1180;
+    }, content('b-split')), '撤销一次回到平板 820×1180');
+    await b.click('button[aria-label="撤销属性修改"], button[aria-label="撤销属性"]');
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === 1440 && el.offsetHeight === 900;
+    }, content('b-split')), '撤销二次回到 PC 1440×900');
     await b.click('button[aria-label="撤销属性修改"], button[aria-label="撤销属性"]');
     await waitFor(() => b.evaluate(() =>
       document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：已启用'),
-    '撤销恢复为手机设备');
+    '撤销三次恢复为原手机设备');
+
+    // 验证隐藏旧键仍可正常渲染且下拉显示当前名称（不空白）
+    const legacyPresetPatch = await b.evaluate(async () => {
+      const current = await fetch('/api/canvas').then(r => r.json());
+      const res = await fetch('/api/canvas', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
+        body: JSON.stringify({ scene: 'b-split', changes: { device: 'iphone-15-pro', context: { orientation: null } } }),
+      });
+      return res.status;
+    });
+    assert.equal(legacyPresetPatch, 200);
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      const trigger = document.querySelector('.ui-board-properties [aria-label="设备"] button[role="combobox"]');
+      return el && el.offsetWidth === 393 && el.offsetHeight === 852 && trigger?.textContent?.includes('iPhone 15 Pro');
+    }, content('b-split')), '隐藏旧键 iphone-15-pro 仍按 393×852 渲染且下拉显示当前名称');
+    await b.evaluate(async () => {
+      const current = await fetch('/api/canvas').then(r => r.json());
+      await fetch('/api/canvas', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
+        body: JSON.stringify({ scene: 'b-split', changes: { device: 'iphone-16-pro', context: { orientation: 'landscape' } } }),
+      });
+    });
 
     // 6. 验证无效 token / frameId 的 safeAreaAck 被丢弃，以及 5 MiB 超限样式触发状态提示
     await b.click('button[aria-label="显示全部"]');

@@ -3,7 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { categoryForDevice, deviceCategoryLabels, devicePresets } from './devices.mjs';
+import { categoryForDevice, defaultDeviceForCategory, deviceCategoryLabels, devicePresets, listedPresetsForCategory } from './devices.mjs';
 import { PreviewDialog } from '../workspace/preview-dialog';
 import { Field, Segmented } from '../ui';
 import { InspectorSection } from '../inspector/canvas-inspector-controls';
@@ -194,7 +194,7 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
       {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
     </VStack>;
   }
-  function device({ board, data, oversizedServices, stack, onSelect, onOrientation }) {
+  function device({ board, data, oversizedServices, stack, onSelect, onCategory, onOrientation }) {
     const raw = draft?.values.device;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
     const stackText = stack?.stackActive
@@ -205,7 +205,7 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
     return <VStack gap={1}>
       <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
         orientation={board.device.orientation} disabled={history.pending || dirty}
-        onSelect={onSelect} onOrientation={onOrientation} />
+        onSelect={onSelect} onCategory={onCategory} onOrientation={onOrientation} />
       <HStack className="ui-board-dimensions" gap={1}>
         <Field icon={<span aria-hidden="true">W</span>} unit="px" aria-label="画板宽度" inputMode="decimal" value={w}
           readOnly={history.pending} onChange={event => change('device', event.target.value + ' × ' + h)} />
@@ -290,11 +290,22 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     if (next === customSize) setSizeDialog(base);
     else void saveDevice(next, base);
   }
+  async function selectCategory(nextCategory) {
+    const currentCategory = categoryForDevice(item.device ?? data.canvas.defaults?.device ?? 'phone', data.devices);
+    if (nextCategory === currentCategory) return;
+    setCustomPreset(false);
+    const changes = { device: defaultDeviceForCategory(nextCategory) };
+    if (currentCategory === 'pc' && nextCategory !== 'pc' && item.context?.orientation) {
+      changes.context = { orientation: null };
+    }
+    const result = await history.save({ scene: id }, changes, { item, etag });
+    if (!result.ok) history.report(result);
+  }
   return <VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
         {section('基本', <>{field('title')}<HStack gap={1} className="ui-board-dimensions">{field('status')}{field('theme')}</HStack></>)}
-        {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
+        {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
       </>}
     </PropertyForm>
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
@@ -359,12 +370,9 @@ function SizeDialog({ size, pending, onClose, onApply }) {
   </PreviewDialog>;
 }
 
-function DeviceSelector({ board, data, device, orientation, disabled, onSelect, onOrientation }) {
-  const [category, setCategory] = useState(() => categoryForDevice(device, data.devices));
-  useEffect(() => {
-    setCategory(categoryForDevice(device, data.devices));
-  }, [board.id, device, data.devices]);
-  const defaults = Object.entries(devicePresets).filter(([, preset]) => preset.category === category);
+function DeviceSelector({ board, data, device, orientation, disabled, onSelect, onCategory, onOrientation }) {
+  const category = categoryForDevice(device, data.devices);
+  const defaults = listedPresetsForCategory(category);
   const profile = Object.entries(data.devices).filter(([id]) => !Object.hasOwn(devicePresets, id));
   const sections = [
     { type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) },
@@ -381,7 +389,7 @@ function DeviceSelector({ board, data, device, orientation, disabled, onSelect, 
     : `${Math.round(device.w)} × ${Math.round(device.h)}`;
   return <VStack gap={1}>
     <Segmented label="设备类别" layout="fill" options={deviceCategories} value={category}
-      isDisabled={disabled} onChange={setCategory} />
+      isDisabled={disabled} onChange={onCategory} />
     <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
       <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
         renderValue={option => presetName(option.value)}

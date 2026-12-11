@@ -50,6 +50,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `iphone-15-pro-max`（`430×932`，iPhone 15 Pro Max）
   - `iphone-16-pro`（`402×874`，iPhone 16 Pro）
   - `iphone-16-pro-max`（`440×956`，iPhone 16 Pro Max）
+  - `iphone-air`（`420×912`，iPhone Air）
   - `pixel-8`（`412×915`，Pixel 8）
   - `galaxy-s24`（`360×780`，Galaxy S24）
 - **平板端（tablet）**：
