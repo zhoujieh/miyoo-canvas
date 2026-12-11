@@ -396,7 +396,10 @@ function DeviceSelector({ board, data, device, orientation, disabled, onSelect, 
         placeholder={placeholder}
         isDisabled={disabled} onChange={onSelect} />
     </Field>
-    {category !== 'pc' && !board.device.isPc && <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
-      value={orientation} isDisabled={disabled} onChange={onOrientation} />}
+    {category !== 'pc' && !board.device.isPc && <>
+      <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
+        value={orientation} isDisabled={disabled || Boolean(board.device.orientationLocked)} onChange={onOrientation} />
+      {board.device.orientationLocked && <Text type="caption" color="tertiary" data-testid="orientation-lock-reason">iPhone Duo 不支持横竖屏切换</Text>}
+    </>}
   </VStack>;
 }

@@ -51,8 +51,8 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `iphone-16-pro`（`402×874`，iPhone 16 Pro）
   - `iphone-16-pro-max`（`440×956`，iPhone 16 Pro Max）
   - `iphone-air`（`420×912`，iPhone Air，安全区为推测）
-  - `iphone-duo-outer`（`466×678`，iPhone Duo 外屏，尺寸与安全区为第三方资料推测，安全区未经官方确认）
-  - `iphone-duo-unfolded`（`626×890`，iPhone Duo 展开，尺寸与安全区为第三方资料推测，安全区未经官方确认）
+  - `iphone-duo-outer`（`466×678`，iPhone Duo 外屏，状态栏在右侧竖排，不支持横竖屏切换，旧原型画布取值）
+  - `iphone-duo-unfolded`（`951×669`，iPhone Duo 内屏，状态栏在右侧竖排，不支持横竖屏切换，旧原型画布取值）
   - `pixel-8`（`412×915`，Pixel 8）
   - `galaxy-s24`（`360×780`，Galaxy S24）
 - **平板端（tablet）**：

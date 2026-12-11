@@ -27,10 +27,16 @@ test('既有 5 个预设尺寸保持不变且所有 20 个预设均包含分类�
   }
   assert.equal(devicePresets['iphone-16-pro'].insetsPortrait[0], 62);
   assert.equal(devicePresets['iphone-air'].estimated, true);
-  assert.equal(devicePresets['iphone-duo-outer'].estimated, true);
-  assert.equal(devicePresets['iphone-duo-unfolded'].estimated, true);
-  assert.deepEqual(devicePresets['iphone-duo-outer'].insetsPortrait, [24, 0, 0, 0]);
-  assert.deepEqual(devicePresets['iphone-duo-unfolded'].insetsPortrait, [24, 0, 0, 0]);
+  assert.equal(devicePresets['iphone-duo-outer'].estimated, undefined);
+  assert.equal(devicePresets['iphone-duo-unfolded'].estimated, undefined);
+  assert.equal(devicePresets['iphone-duo-outer'].source, '旧原型画布取值');
+  assert.equal(devicePresets['iphone-duo-unfolded'].source, '旧原型画布取值');
+  assert.equal(devicePresets['iphone-duo-outer'].confidence, 'high');
+  assert.equal(devicePresets['iphone-duo-unfolded'].confidence, 'high');
+  assert.equal(devicePresets['iphone-duo-outer'].label, 'iPhone Duo 外屏');
+  assert.equal(devicePresets['iphone-duo-unfolded'].label, 'iPhone Duo 内屏');
+  assert.deepEqual(devicePresets['iphone-duo-outer'].insetsPortrait, [0, 84, 34, 0]);
+  assert.deepEqual(devicePresets['iphone-duo-unfolded'].insetsPortrait, [0, 84, 34, 0]);
   assert.equal(deviceGeometry({ device: 'iphone-duo-outer' }).island, false);
   assert.equal(deviceGeometry({ device: 'iphone-duo-unfolded' }).island, false);
   assert.equal(devicePresets['pixel-8'].estimated, true);
@@ -80,6 +86,33 @@ test('categoryForDevice 与 deviceGeometry 正确处理横竖屏、安全区、�
 
   const customSafe = deviceGeometry({ device: 'iphone-14', context: { safeArea: { top: 20, bottom: 10 } } });
   assert.deepEqual([customSafe.top, customSafe.bottom], [20, 10]);
+  assert.deepEqual([portrait.statusPosition, portrait.cameraCutout, portrait.orientationLocked], ['top', false, false]);
+  assert.deepEqual([landscape.statusPosition, landscape.cameraCutout, landscape.orientationLocked], ['top', false, false]);
+  assert.deepEqual([ipadLand.statusPosition, ipadLand.cameraCutout, ipadLand.orientationLocked], ['top', false, false]);
+});
+
+test('iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标记与横屏锁定', () => {
+  const outer = deviceGeometry({ device: 'iphone-duo-outer' });
+  assert.deepEqual(
+    [outer.w, outer.h, outer.top, outer.right, outer.bottom, outer.left, outer.statusPosition, outer.cameraCutout, outer.orientationLocked, outer.orientation],
+    [466, 678, 0, 84, 34, 0, 'right', true, true, 'portrait'],
+  );
+
+  const unfolded = deviceGeometry({ device: 'iphone-duo-unfolded' });
+  assert.deepEqual(
+    [unfolded.w, unfolded.h, unfolded.top, unfolded.right, unfolded.bottom, unfolded.left, unfolded.statusPosition, unfolded.cameraCutout, unfolded.orientationLocked, unfolded.orientation],
+    [951, 669, 0, 84, 34, 0, 'right', false, true, 'portrait'],
+  );
+
+  const forcedLandscape = deviceGeometry({ device: 'iphone-duo-unfolded', context: { orientation: 'landscape' } });
+  assert.deepEqual(
+    [forcedLandscape.w, forcedLandscape.h, forcedLandscape.top, forcedLandscape.right, forcedLandscape.bottom, forcedLandscape.left, forcedLandscape.orientation],
+    [951, 669, 0, 84, 34, 0, 'portrait'],
+  );
+
+  const shortOuter = deviceGeometry({ device: 'iphone-duo-outer' }, { h: 18 });
+  assert.equal(shortOuter.top, 0);
+  assert.equal(shortOuter.bottom, 17);
 });
 
 test('parseStatusBarColor 与 contrastTone 符合 WCAG 阈值判断', () => {
