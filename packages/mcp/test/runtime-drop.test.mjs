@@ -1,16 +1,30 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFile, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, unlink, utimes, writeFile } from 'node:fs/promises';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ensureRuntimeDropped } from '../../../worker/main.mjs';
+import { stopRunningServer } from '../../../packages/server/control.mjs';
+import { ensureRuntimeDropped, parseTempRuntimeOwnerPid } from '../../../worker/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const workerMainPath = fileURLToPath(new URL('../../../worker/main.mjs', import.meta.url));
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(err => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
 
 async function createTaggedPluginRoot(dir, tag) {
   await mkdir(path.join(dir, 'packages/mcp'), { recursive: true });
@@ -108,7 +122,7 @@ test('ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退�
   const upgrader = (async () => {
     for (let round = 0; round < 12 && !stopUpgrading; round++) {
       const targetRoot = round % 2 === 0 ? pluginV2 : pluginV1;
-      await ensureRuntimeDropped(targetRoot, { cleanupGraceMs: 1500 });
+      await ensureRuntimeDropped(targetRoot);
     }
   })();
 
@@ -123,38 +137,204 @@ test('ensureRuntimeDropped 原子升级、连续读者零残缺、失败回退�
   stopUpgrading = true;
   assert.ok(seenVersions.has('v1') || seenVersions.has('v2'));
 
-  // 3) 切换成功后清理旧版本（cleanupGraceMs: 0 验证旧 releases 清理干净）。
-  await ensureRuntimeDropped(pluginV1, { cleanupGraceMs: 0 });
-  await ensureRuntimeDropped(pluginV2, { cleanupGraceMs: 0 });
-  const remainingReleases = await readdir(path.join(runtimeDir, 'releases'));
-  assert.equal(remainingReleases.length, 1);
-  assert.equal(JSON.parse(await readFile(path.join(runtimeDir, 'version.json'), 'utf8')).version, 'v2');
+  // 3) B1 保留策略：保留当前 + 最近 3 个 release，仅删除「不是当前 + 不在最近 3 个内 + 超过 24 小时」的旧目录。
+  const releasesDir = path.join(runtimeDir, 'releases');
+  await rm(releasesDir, { recursive: true, force: true });
+  await mkdir(releasesDir, { recursive: true });
+  const pluginV3 = path.join(tmp, 'plugin-v3');
+  const pluginV4 = path.join(tmp, 'plugin-v4');
+  const pluginV5 = path.join(tmp, 'plugin-v5');
+  await Promise.all([
+    createTaggedPluginRoot(pluginV3, 'v3'),
+    createTaggedPluginRoot(pluginV4, 'v4'),
+    createTaggedPluginRoot(pluginV5, 'v5'),
+  ]);
+  await ensureRuntimeDropped(pluginV1);
+  await ensureRuntimeDropped(pluginV2);
+  await ensureRuntimeDropped(pluginV3);
+  await ensureRuntimeDropped(pluginV4);
 
-  // 4) 升级中途 kill 掉升级进程，旧运行时完好且下次启动自动清理残留并完成自愈。
-  await ensureRuntimeDropped(pluginV1, { cleanupGraceMs: 0 });
-  const killerChild = spawn(process.execPath, [
+  const nowSec = Date.now() / 1000;
+  const oldTime = new Date((nowSec - 25 * 3600) * 1000);
+  const recentOldEnoughTime = new Date((nowSec - 1 * 3600) * 1000);
+  const relList = (await readdir(releasesDir)).sort();
+  const v1Rel = relList.find(name => name.startsWith('v1-'));
+  const v2Rel = relList.find(name => name.startsWith('v2-'));
+  assert.ok(v1Rel && v2Rel);
+  await utimes(path.join(releasesDir, v1Rel), oldTime, oldTime);
+  await utimes(path.join(releasesDir, v2Rel), recentOldEnoughTime, recentOldEnoughTime);
+
+  await ensureRuntimeDropped(pluginV5);
+  const remainingReleases = await readdir(releasesDir);
+  assert.equal(remainingReleases.includes(v1Rel), false, '不是当前、不在最近 3 个内且超过 24 小时的旧 release 应被清理');
+  assert.equal(remainingReleases.includes(v2Rel), true, '未满 24 小时的旧 release 即使不在最近 3 个内也不得删除');
+  assert.ok(remainingReleases.length >= 4, '最近 3 个与当前 release 应全部保留');
+  assert.equal(JSON.parse(await readFile(path.join(runtimeDir, 'version.json'), 'utf8')).version, 'v5');
+
+  // 4) J7: 等待 .staging-* 目录实际出现后再发送 SIGKILL，旧运行时完好且下次启动自愈。
+  const pluginSlow = path.join(tmp, 'plugin-slow');
+  await createTaggedPluginRoot(pluginSlow, 'v6');
+  const extraDir = path.join(pluginSlow, 'packages/canvas/dist/extra');
+  await mkdir(extraDir, { recursive: true });
+  await Promise.all(
+    Array.from({ length: 300 }, (_, idx) => writeFile(path.join(extraDir, `chunk-${idx}.txt`), `chunk-${idx}\n`)),
+  );
+
+  let killerChild = null;
+  t.after(() => {
+    try { killerChild?.kill('SIGKILL'); } catch {}
+  });
+  killerChild = spawn(process.execPath, [
     '--input-type=module',
     '-e',
-    `import { ensureRuntimeDropped } from ${JSON.stringify(workerMainPath)}; await ensureRuntimeDropped(${JSON.stringify(pluginV2)}, { cleanupGraceMs: 0 });`,
+    `import { ensureRuntimeDropped } from ${JSON.stringify(workerMainPath)}; await ensureRuntimeDropped(${JSON.stringify(pluginSlow)});`,
   ], {
     env: { ...process.env, MIYOO_HOME: miyooHome },
     stdio: 'ignore',
   });
-  // 等待 staging 目录出现或迅速发送 SIGKILL 模拟中途强杀，同时再补一个遗留半残 staging 目录确保自愈清理覆盖两种时机。
-  await new Promise(resolve => setTimeout(resolve, 15));
+
+  let observedStaging = null;
+  const waitDeadline = Date.now() + 8000;
+  while (Date.now() < waitDeadline) {
+    const names = await readdir(runtimeDir).catch(() => []);
+    observedStaging = names.find(name => name.startsWith(`.staging-${killerChild.pid}-`)) ?? null;
+    if (observedStaging) break;
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.ok(observedStaging, '必须等到真实 .staging-* 目录出现后再触发 SIGKILL');
   killerChild.kill('SIGKILL');
-  await once(killerChild, 'exit');
-  await mkdir(path.join(runtimeDir, '.staging-999999-crashed'), { recursive: true });
-  await writeFile(path.join(runtimeDir, '.staging-999999-crashed/partial.txt'), 'broken');
+  const [, killSignal] = await once(killerChild, 'exit');
+  assert.equal(killSignal, 'SIGKILL');
 
-  // 中断后读取，或已是完整 v1 或已是完整 v2，绝不残缺。
-  const afterKillTag = await runMcpReaderOnce(runtimeDir, projectDir, miyooHome);
-  assert.ok(afterKillTag === 'v1' || afterKillTag === 'v2');
+  // J5: 验证带点与不带点临时名都能准确提取 ownerPid（且不把时间戳当 ownerPid）。
+  assert.equal(parseTempRuntimeOwnerPid('.staging-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('staging-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('.current.tmp-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('current.tmp-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('.link.tmp-mcp-stdio.mjs-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('link.tmp-mcp-stdio.mjs-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('.link.tmp-canvas-dist-12345-1733875000000-abc123'), 12345);
+  assert.equal(parseTempRuntimeOwnerPid('link.tmp-guide.md-999999-crashed'), 999999);
 
-  // 下次启动自愈到 v2，且清理残余 staging 目录。
-  await ensureRuntimeDropped(pluginV2, { cleanupGraceMs: 0 });
+  const aliveTempName = `.link.tmp-mcp-stdio.mjs-${process.pid}-${Date.now()}-alive1`;
+  const deadTempNames = [
+    'staging-999999-crashed',
+    '.link.tmp-mcp-stdio.mjs-999999-1733875000000-dead01',
+    'link.tmp-guide.md-999999-1733875000000-dead02',
+    'current.tmp-999999-1733875000000-dead03',
+  ];
+  await Promise.all([
+    mkdir(path.join(runtimeDir, aliveTempName), { recursive: true }),
+    ...deadTempNames.map(name => mkdir(path.join(runtimeDir, name), { recursive: true })),
+  ]);
+
+  // 中断后读取，仍保持完整 v5（因未完成 rename 与 version 切换）。
+  assert.equal(await runMcpReaderOnce(runtimeDir, projectDir, miyooHome), 'v5');
+
+  // 下次升级自愈到 v2，清理真实中断残留与死进程临时目录，同时保留存活进程的新鲜临时目录。
+  await ensureRuntimeDropped(pluginV2);
   assert.equal(await runMcpReaderOnce(runtimeDir, projectDir, miyooHome), 'v2');
   const topNames = await readdir(runtimeDir);
-  assert.equal(topNames.some(name => name.startsWith('.staging-')), false, '残留 staging 目录应被自动清理');
+  assert.equal(topNames.includes(observedStaging), false, '强杀留下的真实 staging 目录应被清理');
+  for (const deadName of deadTempNames) {
+    assert.equal(topNames.includes(deadName), false, `死进程临时目录 ${deadName} 应被清理`);
+  }
+  assert.equal(topNames.includes(aliveTempName), true, '存活 ownerPid 的新鲜临时目录不得把时间戳当 PID 误删');
   assert.equal((await lstat(path.join(runtimeDir, 'current'))).isSymbolicLink(), true);
+});
+
+test('长驻读者跨升级：先落盘 A 起长驻 MCP 读 guide，再升级到 B，同一会话调用 miyoo_guide 与 miyoo_init_project 仍成功', { timeout: 30000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-runtime-longlived-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const projectDir = path.join(tmp, 'proj');
+  const pluginA = path.join(tmp, 'plugin-a');
+  const pluginB = path.join(tmp, 'plugin-b');
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  const port = await getFreePort();
+  const origin = `http://canvas.localhost:${port}`;
+  let child = null;
+
+  t.after(async () => {
+    try { child?.kill('SIGKILL'); } catch {}
+    await stopRunningServer({ origin, port }).catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  await mkdir(projectDir, { recursive: true });
+  await createTaggedPluginRoot(pluginA, 'v1');
+  await createTaggedPluginRoot(pluginB, 'v2');
+
+  const first = await ensureRuntimeDropped(pluginA);
+  assert.equal(first.version, 'v1');
+
+  const entryPath = await realpath(path.join(first.runtime, 'mcp-stdio.mjs'));
+  child = spawn(process.execPath, [entryPath, '--project', projectDir, '--server', origin], {
+    env: { ...process.env, MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+
+  const waiters = new Map();
+  const rl = createInterface({ input: child.stdout });
+  rl.on('line', line => {
+    const msg = JSON.parse(line);
+    const resolve = waiters.get(msg.id);
+    if (resolve) {
+      waiters.delete(msg.id);
+      resolve(msg);
+    }
+  });
+
+  let nextId = 1;
+  const rpc = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      waiters.delete(id);
+      reject(new Error(`MCP 请求超时(${method}): ${stderr}`));
+    }, 8000);
+    waiters.set(id, msg => {
+      clearTimeout(timer);
+      resolve(msg);
+    });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+
+  const initRes = await rpc('initialize', { protocolVersion: '2025-11-25' });
+  assert.ok(initRes.result?.protocolVersion);
+
+  const guideBefore = await rpc('tools/call', { name: 'miyoo_guide', arguments: {} });
+  assert.notEqual(guideBefore.result?.isError, true);
+  assert.match(guideBefore.result.content[0].text, /<!-- TAG:v1 -->/);
+
+  // 故意等待超过 1500ms（若退回 1.5 秒宽限清理，升级到 B 时会把 A 目录删掉）。
+  await new Promise(resolve => setTimeout(resolve, 1600));
+
+  const upgraded = await ensureRuntimeDropped(pluginB);
+  assert.equal(upgraded.updated, true);
+  assert.equal(upgraded.version, 'v2');
+  assert.equal(JSON.parse(await readFile(path.join(first.runtime, 'version.json'), 'utf8')).version, 'v2');
+
+  // 同一长驻 MCP 会话仍绑在旧 release A 目录内，再次调用 miyoo_guide 与 miyoo_init_project 必须成功。
+  const guideAfter = await rpc('tools/call', { name: 'miyoo_guide', arguments: {} });
+  assert.notEqual(guideAfter.result?.isError, true, `升级后 miyoo_guide 失败: ${JSON.stringify(guideAfter)}`);
+  assert.match(guideAfter.result.content[0].text, /<!-- TAG:v1 -->/);
+
+  const initProjAfter = await rpc('tools/call', {
+    name: 'miyoo_init_project',
+    arguments: { serviceOrigin: 'http://127.0.0.1:5173', startServer: true },
+  });
+  assert.notEqual(initProjAfter.result?.isError, true, `升级后 miyoo_init_project 失败: ${JSON.stringify(initProjAfter)}`);
+  const initPayload = JSON.parse(initProjAfter.result.content[0].text);
+  assert.equal(initPayload.server?.origin, origin);
+  assert.equal(initPayload.created.canvas, true);
+
+  child.stdin.end();
+  const [exitCode] = await once(child, 'exit');
+  rl.close();
+  assert.equal(exitCode, 0, stderr);
 });

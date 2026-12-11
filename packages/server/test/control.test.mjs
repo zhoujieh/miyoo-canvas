@@ -13,6 +13,7 @@ import {
   matchCanvasServerCommand,
   pidAlive,
   readServerLock,
+  stopLegacyProbeIfPresent,
   stopRunningServer,
 } from '../control.mjs';
 import { legacyLockFilePath, legacyProbeLockFilePath, lockFilePath } from '../project-location.mjs';
@@ -43,13 +44,14 @@ test('GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口�
   const prevHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = miyooHome;
 
-  const app = await start({ project, port: 0, lock: true });
+  let app = null;
   t.after(async () => {
-    await app.close().catch(() => {});
+    await app?.close().catch(() => {});
     if (prevHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = prevHome;
     await rm(tmp, { recursive: true, force: true });
   });
+  app = await start({ project, port: 0, lock: true });
 
   // 锁文件按端口分文件，权限应为 0o600，包含 port、token 与版本。
   const lockPath = lockFilePath(app.port);
@@ -188,33 +190,43 @@ test('进程身份判定精确校验可执行文件与脚本参数位置，且�
     envText: '',
   }), false);
 
-  const fakeArgsProc = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)', 'packages/server/server.mjs'], { stdio: 'ignore' });
-  const fakeScriptDir = path.join(tmp, 'evil.mjs');
-  await writeFile(fakeScriptDir, 'setTimeout(()=>{}, 60000);\n');
-  const fakeSecondArgProc = spawn(process.execPath, [fakeScriptDir, 'packages/server/server.mjs'], { stdio: 'ignore' });
-
-  // 模拟 Electron + ELECTRON_RUN_AS_NODE。
-  const electronBin = path.join(tmp, 'Electron');
-  await symlink(process.execPath, electronBin);
-  const fakeElectronNoFlag = spawn(electronBin, [fakeScriptDir], { stdio: 'ignore' });
-  const fakeElectronNoEnvOnServer = spawn(electronBin, [serverScript, '--port', '0'], { stdio: 'ignore' });
-  const electronRealServer = spawn(electronBin, [serverScript, '--port', '0', '--idle-ms', '60000'], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MIYOO_HOME: miyooHome },
-    stdio: 'ignore',
-  });
-
-  const port = await getFreePort();
-  const origin = `http://canvas.localhost:${port}`;
+  const children = [];
+  let port = null;
 
   t.after(async () => {
-    await stopRunningServer({ origin }).catch(() => {});
-    for (const child of [fakeArgsProc, fakeSecondArgProc, fakeElectronNoFlag, fakeElectronNoEnvOnServer, electronRealServer]) {
+    if (port !== null) {
+      await stopRunningServer({ origin: `http://canvas.localhost:${port}`, port }).catch(() => {});
+    }
+    for (const child of children) {
       try { child.kill('SIGKILL'); } catch {}
     }
     if (prevHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = prevHome;
     await rm(tmp, { recursive: true, force: true });
   });
+
+  const fakeArgsProc = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)', 'packages/server/server.mjs'], { stdio: 'ignore' });
+  children.push(fakeArgsProc);
+  const fakeScriptDir = path.join(tmp, 'evil.mjs');
+  await writeFile(fakeScriptDir, 'setTimeout(()=>{}, 60000);\n');
+  const fakeSecondArgProc = spawn(process.execPath, [fakeScriptDir, 'packages/server/server.mjs'], { stdio: 'ignore' });
+  children.push(fakeSecondArgProc);
+
+  // 模拟 Electron + ELECTRON_RUN_AS_NODE。
+  const electronBin = path.join(tmp, 'Electron');
+  await symlink(process.execPath, electronBin);
+  const fakeElectronNoFlag = spawn(electronBin, [fakeScriptDir], { stdio: 'ignore' });
+  children.push(fakeElectronNoFlag);
+  const fakeElectronNoEnvOnServer = spawn(electronBin, [serverScript, '--port', '0'], { stdio: 'ignore' });
+  children.push(fakeElectronNoEnvOnServer);
+  const electronRealServer = spawn(electronBin, [serverScript, '--port', '0', '--idle-ms', '60000'], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MIYOO_HOME: miyooHome },
+    stdio: 'ignore',
+  });
+  children.push(electronRealServer);
+
+  port = await getFreePort();
+  const origin = `http://canvas.localhost:${port}`;
 
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(await isCanvasServerPid(fakeArgsProc.pid), false);
@@ -261,16 +273,18 @@ test('实例锁防死锁、损坏锁恢复、旧锁兼容及同 MIYOO_HOME 多�
   const portB = await getFreePort();
   const originA = `http://canvas.localhost:${portA}`;
   const originB = `http://canvas.localhost:${portB}`;
-  const unrelated = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'ignore' });
+  let unrelated = null;
 
   t.after(async () => {
     await stopRunningServer({ origin: originA }).catch(() => {});
     await stopRunningServer({ origin: originB }).catch(() => {});
-    try { unrelated.kill('SIGKILL'); } catch {}
+    try { unrelated?.kill('SIGKILL'); } catch {}
     if (prevHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = prevHome;
     await rm(tmp, { recursive: true, force: true });
   });
+
+  unrelated = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'ignore' });
 
   await new Promise(resolve => setTimeout(resolve, 100));
   await mkdir(path.dirname(lockFilePath(portA)), { recursive: true });
@@ -339,4 +353,137 @@ test('实例锁防死锁、损坏锁恢复、旧锁兼容及同 MIYOO_HOME 多�
     extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
   });
   assert.equal(srvARecovered.action, 'started');
+});
+
+async function spawnStubStatusServer(cmd, args, children) {
+  const proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  children.push(proc);
+  let stderr = '';
+  proc.stderr.on('data', chunk => { stderr += chunk; });
+  await new Promise((resolve, reject) => {
+    let buf = '';
+    const timer = setTimeout(() => reject(new Error(`假服务启动超时: ${stderr}`)), 5000);
+    proc.once('exit', code => {
+      clearTimeout(timer);
+      reject(new Error(`假服务提前退出(${code}): ${stderr}`));
+    });
+    proc.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      if (buf.includes('READY\n')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+  return proc;
+}
+
+function makeStubServerSource(port, reportedPortExpression) {
+  return [
+    "import http from 'node:http';",
+    'const srv = http.createServer((req, res) => {',
+    "  res.writeHead(200, { 'Content-Type': 'application/json' });",
+    `  const body = { ok: true, pid: process.pid${reportedPortExpression} };`,
+    '  res.end(JSON.stringify(body));',
+    '});',
+    `srv.listen(${port}, '127.0.0.1', () => process.stdout.write('READY\\n'));`,
+  ].join('\n');
+}
+
+test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、status.port 及旧探针锁 PID，不误杀假进程或跨端口服务', { timeout: 15000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-s2-'));
+  const miyooHome = path.join(tmp, 'home');
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  const children = [];
+  t.after(async () => {
+    for (const child of children) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) stopRunningServer：命令行带 packages/server/server.mjs 的假进程监听端口并响应 /api/status，不得被 kill 且返回 false。
+  const port1 = await getFreePort();
+  const origin1 = `http://canvas.localhost:${port1}`;
+  const fakeSrv = await spawnStubStatusServer(
+    process.execPath,
+    ['--input-type=module', '-e', makeStubServerSource(port1, `, port: ${port1}`), 'packages/server/server.mjs'],
+    children,
+  );
+  assert.equal(await isCanvasServerPid(fakeSrv.pid), false);
+  assert.equal(await stopRunningServer({ origin: origin1, port: port1 }), false);
+  assert.equal(pidAlive(fakeSrv.pid), true, '假进程即使响应 /api/status 且命令行含 server.mjs 也绝不能被 kill');
+
+  // 2) stopRunningServer：真实脚本路径但 status.port 与目标端口不一致，或非 47631 端口缺少 port 字段，均不得 kill。
+  const port2 = await getFreePort();
+  const wrongPort = port2 + 1;
+  const origin2 = `http://canvas.localhost:${port2}`;
+  const fakeEntryServerDir = path.join(tmp, 'packages/server');
+  await mkdir(fakeEntryServerDir, { recursive: true });
+  const fakeEntryServer = path.join(fakeEntryServerDir, 'server.mjs');
+  await writeFile(fakeEntryServer, makeStubServerSource(port2, `, port: ${wrongPort}`), 'utf8');
+  const wrongPortSrv = await spawnStubStatusServer(process.execPath, [fakeEntryServer], children);
+  assert.equal(await isCanvasServerPid(wrongPortSrv.pid), true);
+  assert.equal(await stopRunningServer({ origin: origin2, port: port2 }), false);
+  assert.equal(pidAlive(wrongPortSrv.pid), true, 'status.port 与目标端口不一致时绝不能 kill');
+  wrongPortSrv.kill('SIGKILL');
+
+  const port2b = await getFreePort();
+  const origin2b = `http://canvas.localhost:${port2b}`;
+  const missingPortServer = path.join(fakeEntryServerDir, 'missing-port/packages/server/server.mjs');
+  await mkdir(path.dirname(missingPortServer), { recursive: true });
+  await writeFile(missingPortServer, makeStubServerSource(port2b, ''), 'utf8');
+  const noPortSrv = await spawnStubStatusServer(process.execPath, [missingPortServer], children);
+  assert.equal(await stopRunningServer({ origin: origin2b, port: port2b }), false);
+  assert.equal(pidAlive(noPortSrv.pid), true, '非 47631 端口响应缺少 port 字段时绝不能 kill');
+  noPortSrv.kill('SIGKILL');
+
+  // 3) stopLegacyProbeIfPresent：假进程监听 /status 并写在 detached.lock 里，不得被 kill 且返回 false。
+  const port3 = await getFreePort();
+  const origin3 = `http://canvas.localhost:${port3}`;
+  const fakeProbe = await spawnStubStatusServer(
+    process.execPath,
+    ['--input-type=module', '-e', makeStubServerSource(port3, `, port: ${port3}`), 'server/probe-server.mjs'],
+    children,
+  );
+  await mkdir(path.dirname(legacyProbeLockFilePath()), { recursive: true });
+  await writeFile(legacyProbeLockFilePath(), JSON.stringify({ pid: fakeProbe.pid, port: port3 }), { mode: 0o600 });
+  assert.equal(await stopLegacyProbeIfPresent(origin3), false);
+  assert.equal(pidAlive(fakeProbe.pid), true, '旧探针分支遇到假进程绝不能 kill');
+
+  // 4) stopLegacyProbeIfPresent：真实 server/probe-server.mjs 路径，校验 status.port 与 detached.lock PID 一致性。
+  const port4 = await getFreePort();
+  const origin4 = `http://canvas.localhost:${port4}`;
+  const probeDir = path.join(tmp, 'server');
+  await mkdir(probeDir, { recursive: true });
+  const realProbeScript = path.join(probeDir, 'probe-server.mjs');
+
+  // 4a) status.port 与目标端口不一致 -> 不 kill。
+  await writeFile(realProbeScript, makeStubServerSource(port4, `, port: ${port4 + 2}`), 'utf8');
+  const mismatchPortProbe = await spawnStubStatusServer(process.execPath, [realProbeScript], children);
+  await writeFile(legacyProbeLockFilePath(), JSON.stringify({ pid: mismatchPortProbe.pid, port: port4 }), { mode: 0o600 });
+  assert.equal(await stopLegacyProbeIfPresent(origin4), false);
+  assert.equal(pidAlive(mismatchPortProbe.pid), true, '旧探针 status.port 与目标端口不一致时绝不能 kill');
+  mismatchPortProbe.kill('SIGKILL');
+
+  // 4b) status.port 匹配，但 detached.lock PID 不匹配或缺失 -> 不 kill。
+  const port4b = await getFreePort();
+  const origin4b = `http://canvas.localhost:${port4b}`;
+  await writeFile(realProbeScript, makeStubServerSource(port4b, `, port: ${port4b}`), 'utf8');
+  const validProbe = await spawnStubStatusServer(process.execPath, [realProbeScript], children);
+  await writeFile(legacyProbeLockFilePath(), JSON.stringify({ pid: 999999, port: port4b }), { mode: 0o600 });
+  assert.equal(await stopLegacyProbeIfPresent(origin4b), false);
+  assert.equal(pidAlive(validProbe.pid), true, '旧探针锁 PID 与状态 PID 不一致时绝不能 kill');
+  assert.equal(await stopLegacyProbeIfPresent(origin4b), false);
+  assert.equal(pidAlive(validProbe.pid), true, '缺失旧探针锁时绝不能 kill');
+
+  // 4c) 探针锁 PID 与端口均匹配且脚本合法 -> 正常终止并删旧锁。
+  await writeFile(legacyProbeLockFilePath(), JSON.stringify({ pid: validProbe.pid, port: port4b }), { mode: 0o600 });
+  assert.equal(await stopLegacyProbeIfPresent(origin4b), true);
+  assert.equal(pidAlive(validProbe.pid), false);
+  await assert.rejects(lstat(legacyProbeLockFilePath()), { code: 'ENOENT' });
 });

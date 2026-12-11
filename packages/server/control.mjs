@@ -358,7 +358,13 @@ async function waitForStop({ origin, port, pid, timeoutMs = 2500 }) {
   return false;
 }
 
-async function stopLegacyProbeIfPresent(origin) {
+function statusMatchesTargetPort(status, targetPort) {
+  if (!status || typeof status !== 'object') return false;
+  if (status.port === undefined) return targetPort === 47631;
+  return status.port === targetPort;
+}
+
+export async function stopLegacyProbeIfPresent(origin) {
   const port = portFromOrigin(origin);
   const legacyLockPath = legacyProbeLockFilePath();
   const legacyLockStat = await lstat(legacyLockPath).catch(() => null);
@@ -372,9 +378,10 @@ async function stopLegacyProbeIfPresent(origin) {
     localRequest(origin, '/status', { hostHeader: `127.0.0.1:${port}` }),
     fetchServerStatus(origin),
   ]);
-  const portPid = legacyRes?.status === 200 && Number.isSafeInteger(legacyRes.json?.pid)
-    ? legacyRes.json.pid
-    : (apiStatus?.ok && Number.isSafeInteger(apiStatus.pid) ? apiStatus.pid : null);
+  const statusPayload = legacyRes?.status === 200 && Number.isSafeInteger(legacyRes.json?.pid)
+    ? legacyRes.json
+    : (apiStatus?.ok && Number.isSafeInteger(apiStatus.pid) ? apiStatus : null);
+  const portPid = statusPayload?.pid ?? null;
 
   if (!portPid) {
     if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === 47631) || !legacyLock || !pidAlive(legacyLock?.pid))) {
@@ -384,9 +391,16 @@ async function stopLegacyProbeIfPresent(origin) {
     return false;
   }
 
-  if (legacyLock?.pid !== undefined && legacyLock.pid !== portPid) {
-    console.error(`[miyoo-control] 旧探针锁 PID(${legacyLock.pid}) 与端口 ${port} 状态 PID(${portPid}) 不一致，跳过终止并清理旧锁`);
-    if (legacyLockStat) await unlink(legacyLockPath).catch(() => {});
+  if (!statusMatchesTargetPort(statusPayload, port)) {
+    console.error(`[miyoo-control] 拒绝终止旧探针服务: pid=${portPid}, port=${port}, 依据=状态端口(${statusPayload?.port ?? '缺失'}) 与目标端口不一致`);
+    return false;
+  }
+
+  if (!Number.isSafeInteger(legacyLock?.pid) || legacyLock.pid !== portPid) {
+    console.error(`[miyoo-control] 旧探针锁 PID(${legacyLock?.pid ?? 'none'}) 与端口 ${port} 状态 PID(${portPid}) 不一致，跳过终止`);
+    if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === 47631) || !legacyLock || !pidAlive(legacyLock?.pid))) {
+      await unlink(legacyLockPath).catch(() => {});
+    }
     return false;
   }
 
@@ -443,18 +457,22 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
   }
 
   if (status?.ok && Number.isSafeInteger(status.pid)) {
-    const targetPid = status.pid;
-    if (await isCanvasServerPid(targetPid)) {
-      console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid`);
-      try { process.kill(targetPid, 'SIGTERM'); } catch { /* 已退出。 */ }
-      if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500 })) {
-        return true;
-      }
-      if (!pidAlive(targetPid) && !(await fetchServerStatus(targetOrigin))) {
-        await unlink(lockFilePath(port)).catch(() => {});
-      }
+    if (!statusMatchesTargetPort(status, port)) {
+      console.error(`[miyoo-control] 拒绝终止进程: pid=${status.pid}, port=${port}, 依据=/api/status 返回端口(${status.port ?? '缺失'}) 与目标端口不一致`);
     } else {
-      console.error(`[miyoo-control] 拒绝终止进程: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为假`);
+      const targetPid = status.pid;
+      if (await isCanvasServerPid(targetPid)) {
+        console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid 与端口`);
+        try { process.kill(targetPid, 'SIGTERM'); } catch { /* 已退出。 */ }
+        if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500 })) {
+          return true;
+        }
+        if (!pidAlive(targetPid) && !(await fetchServerStatus(targetOrigin))) {
+          await unlink(lockFilePath(port)).catch(() => {});
+        }
+      } else {
+        console.error(`[miyoo-control] 拒绝终止进程: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为假`);
+      }
     }
   } else if (currentLock?.pid || await lockFileExists(port)) {
     console.error(`[miyoo-control] 跳过 kill 并按失效锁处理: lockPid=${currentLock?.pid ?? 'none'}, port=${port}, 依据=未获取到匹配的 /api/status 第二证据`);

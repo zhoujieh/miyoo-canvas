@@ -62,6 +62,28 @@ const CORE_RUNTIME_FILES = [
 ];
 
 const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'server', 'canvas-dist', 'version.json'];
+const DEFAULT_KEEP_RELEASES = 3;
+const DEFAULT_RELEASE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export function parseTempRuntimeOwnerPid(name) {
+  if (typeof name !== 'string' || !name) return null;
+  const stagingOrCurrent = /^\.?(?:staging|current\.tmp)-(\d+)(?:-|$)/.exec(name);
+  if (stagingOrCurrent) {
+    const pid = Number(stagingOrCurrent[1]);
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  }
+  const linkWithTs = /^\.?link\.tmp-.+?-(\d+)-\d+-[A-Za-z0-9]+$/.exec(name);
+  if (linkWithTs) {
+    const pid = Number(linkWithTs[1]);
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  }
+  const linkFallback = /^\.?link\.tmp-.+?-(\d+)-[^-]+$/.exec(name);
+  if (linkFallback) {
+    const pid = Number(linkFallback[1]);
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  }
+  return null;
+}
 
 async function existsNonEmptyReadable(targetPath) {
   try {
@@ -125,13 +147,15 @@ async function atomicSymlink(target, linkPath, type = undefined) {
   }
 }
 
-async function cleanupRuntimeLeftovers(runtime, activeReleaseName, cleanupGraceMs) {
+async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
+  keepReleases = DEFAULT_KEEP_RELEASES,
+  releaseMaxAgeMs = DEFAULT_RELEASE_MAX_AGE_MS,
+} = {}) {
   const now = Date.now();
   const topEntries = await readdir(runtime, { withFileTypes: true }).catch(() => []);
   for (const entry of topEntries) {
-    const match = /^\.(?:staging|link\.tmp-[^.]+|current\.tmp)-(\d+)-/.exec(entry.name);
-    if (!match) continue;
-    const ownerPid = Number(match[1]);
+    const ownerPid = parseTempRuntimeOwnerPid(entry.name);
+    if (!ownerPid) continue;
     const full = path.join(runtime, entry.name);
     const info = await lstat(full).catch(() => null);
     if (!info) continue;
@@ -144,13 +168,22 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, cleanupGraceM
   const activeTarget = await readlink(path.join(runtime, 'current')).catch(() => null);
   const activeFromLink = activeTarget ? path.basename(activeTarget) : activeReleaseName;
   const releases = await readdir(releasesDir, { withFileTypes: true }).catch(() => []);
+  const releaseEntries = [];
   for (const entry of releases) {
-    if (entry.name === activeReleaseName || entry.name === activeFromLink) continue;
+    if (!entry.isDirectory()) continue;
     const full = path.join(releasesDir, entry.name);
     const info = await lstat(full).catch(() => null);
     if (!info) continue;
-    if (now - info.mtimeMs >= cleanupGraceMs) {
-      await rm(full, { recursive: true, force: true }).catch(() => {});
+    releaseEntries.push({ name: entry.name, full, mtimeMs: info.mtimeMs });
+  }
+  releaseEntries.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+  const recentNames = new Set(releaseEntries.slice(0, Math.max(0, keepReleases)).map(item => item.name));
+
+  for (const item of releaseEntries) {
+    if (item.name === activeReleaseName || item.name === activeFromLink) continue;
+    if (recentNames.has(item.name)) continue;
+    if (now - item.mtimeMs >= releaseMaxAgeMs) {
+      await rm(item.full, { recursive: true, force: true }).catch(() => {});
     }
   }
 }
@@ -163,7 +196,8 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   const manifestPath = path.join(mcpDist, 'runtime-manifest.json');
   const manifest = await readFile(manifestPath, 'utf8').then(JSON.parse).catch(() => null);
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
-  const cleanupGraceMs = options.cleanupGraceMs ?? 1500;
+  const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
+  const releaseMaxAgeMs = options.releaseMaxAgeMs ?? DEFAULT_RELEASE_MAX_AGE_MS;
 
   const discoveredFiles = [
     ...await listRelativeFiles(mcpDist, '', new Set(['runtime-manifest.json'])),
@@ -249,7 +283,7 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
     await atomicSymlink(target, path.join(runtime, name), linkType);
   }
 
-  await cleanupRuntimeLeftovers(runtime, releaseName, cleanupGraceMs);
+  await cleanupRuntimeLeftovers(runtime, releaseName, { keepReleases, releaseMaxAgeMs });
   return { runtime, updated: true, version: targetVersion, release: releaseName };
 }
 
