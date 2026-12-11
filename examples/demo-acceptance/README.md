@@ -21,9 +21,27 @@
 npm run build
 ```
 
-> 说明：仓库根目录的 `npm run demo` 用于启动 `examples/dense-v0` 快速体验；验收本演示项目请按下方步骤先起本机静态服务，再通过 `miyoo_init_project` 或画布服务打开 `examples/demo-acceptance`。
+### 一键启动（推荐）
 
-### 方式一：通过 `miyoo_init_project` 打开（推荐）
+在仓库根目录执行一条命令即可启动完整验收演示（默认监听 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定端口）：
+
+```sh
+npm run demo
+```
+
+该命令会自动完成：
+- 将 `examples/demo-acceptance` 复制到临时目录 `.demo/project`、生成 `.demo/profile/profile.json`（演示中的画布改动不会写回仓库）。
+- 拉起 4 个本地静态夹具服务（`demo-web`、`demo-raw`、`preview-a`、`preview-b`，默认端口 `4173`～`4176`；若端口被占用则自动改用空闲端口并同步写入 `.demo/profile/profile.json`）。
+- 自动向画布服务登记 `preview-a` / `preview-b` 并每 60 秒续期心跳。
+- 终端输出画布地址与每组验收点对应的画板分组名；按 `Ctrl+C` 退出时自动清理画布服务、静态服务与 `.demo/`。
+
+> 如需启动旧的 14 块画板密集布局示例（`examples/dense-v0`），可运行 `npm run demo:dense`。
+
+### 备选：手工分步启动
+
+若需直接对仓库内 `examples/demo-acceptance` 目录进行持久化调试，或配合 `miyoo_init_project` 使用，可按以下步骤分步启动：
+
+#### 方式 A：通过 `miyoo_init_project` 打开
 
 1. 启动本机静态页面服务（默认监听 `127.0.0.1:4173`～`4176`）：
 
@@ -40,7 +58,7 @@ node examples/demo-acceptance/serve.mjs
 node examples/demo-acceptance/serve.mjs --canvas http://miyoo.localhost:47631
 ```
 
-### 方式二：直接用独立 `MIYOO_HOME` 与临时端口启动（隔离验收）
+#### 方式 B：直接用独立 `MIYOO_HOME` 与临时端口启动（隔离验收）
 
 1. 先起静态服务：
 

@@ -7,16 +7,6 @@ import { parseArgs } from 'node:util';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const fixturesDir = path.join(root, 'fixtures');
 
-const { values } = parseArgs({
-  options: {
-    'web-port': { type: 'string', default: '4173' },
-    'raw-port': { type: 'string', default: '4174' },
-    'preview-a-port': { type: 'string', default: '4175' },
-    'preview-b-port': { type: 'string', default: '4176' },
-    canvas: { type: 'string' },
-  },
-});
-
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -54,15 +44,49 @@ function createFixtureServer(tag) {
   });
 }
 
-async function listen(server, port) {
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(Number(port), '127.0.0.1', resolve);
-  });
-  return `http://127.0.0.1:${server.address().port}`;
+function parsePort(value, flag) {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`端口参数 ${flag}=${value} 无效`);
+  }
+  return port;
 }
 
-async function registerPreview(canvasOrigin, previewId, origin, label) {
+function listenOnce(server, port) {
+  return new Promise((resolve, reject) => {
+    const onError = error => reject(error);
+    server.once('error', onError);
+    server.listen(port, '127.0.0.1', () => {
+      server.removeListener('error', onError);
+      resolve(`http://127.0.0.1:${server.address().port}`);
+    });
+  });
+}
+
+async function listenWithOptions(server, { port, name, flag, autoFallback }) {
+  try {
+    return await listenOnce(server, port);
+  } catch (error) {
+    if (error?.code === 'EADDRINUSE') {
+      if (autoFallback && port !== 0) {
+        const origin = await listenOnce(server, 0);
+        const actualPort = server.address().port;
+        console.log(`提示：端口 ${port}（${name}）已被占用，已自动改用空闲端口 ${actualPort}`);
+        return origin;
+      }
+      throw new Error(`端口 ${port}（${name}）已被占用，请通过 ${flag} <端口> 指定其他端口`);
+    }
+    throw error;
+  }
+}
+
+async function closeHttpServer(server) {
+  server.closeAllConnections?.();
+  if (!server.listening) return;
+  await new Promise(resolve => server.close(resolve));
+}
+
+export async function registerPreview(canvasOrigin, previewId, origin, label) {
   const res = await fetch(`${canvasOrigin.replace(/\/$/, '')}/api/previews`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -81,46 +105,142 @@ async function registerPreview(canvasOrigin, previewId, origin, label) {
   return res.json();
 }
 
-const webServer = createFixtureServer();
-const rawServer = createFixtureServer();
-const previewAServer = createFixtureServer('预览分支 A · preview-a');
-const previewBServer = createFixtureServer('预览分支 B · preview-b');
+export async function startDemoFixtures({
+  webPort = 4173,
+  rawPort = 4174,
+  previewAPort = 4175,
+  previewBPort = 4176,
+  canvasOrigin,
+  autoFallback = false,
+} = {}) {
+  const webServer = createFixtureServer();
+  const rawServer = createFixtureServer();
+  const previewAServer = createFixtureServer('预览分支 A · preview-a');
+  const previewBServer = createFixtureServer('预览分支 B · preview-b');
+  const servers = [webServer, rawServer, previewAServer, previewBServer];
 
-const [webOrigin, rawOrigin, previewAOrigin, previewBOrigin] = await Promise.all([
-  listen(webServer, values['web-port']),
-  listen(rawServer, values['raw-port']),
-  listen(previewAServer, values['preview-a-port']),
-  listen(previewBServer, values['preview-b-port']),
-]);
+  let webOrigin;
+  let rawOrigin;
+  let previewAOrigin;
+  let previewBOrigin;
 
-console.log('演示静态服务已启动：');
-console.log(`  demo-web (safeAreaRewrite=true):  ${webOrigin}`);
-console.log(`  demo-raw (safeAreaRewrite=false): ${rawOrigin}`);
-console.log(`  preview-a 上游:                   ${previewAOrigin}`);
-console.log(`  preview-b 上游:                   ${previewBOrigin}`);
+  try {
+    [webOrigin, rawOrigin, previewAOrigin, previewBOrigin] = await Promise.all([
+      listenWithOptions(webServer, {
+        port: parsePort(webPort, '--web-port'),
+        name: 'demo-web',
+        flag: '--web-port',
+        autoFallback,
+      }),
+      listenWithOptions(rawServer, {
+        port: parsePort(rawPort, '--raw-port'),
+        name: 'demo-raw',
+        flag: '--raw-port',
+        autoFallback,
+      }),
+      listenWithOptions(previewAServer, {
+        port: parsePort(previewAPort, '--preview-a-port'),
+        name: 'preview-a',
+        flag: '--preview-a-port',
+        autoFallback,
+      }),
+      listenWithOptions(previewBServer, {
+        port: parsePort(previewBPort, '--preview-b-port'),
+        name: 'preview-b',
+        flag: '--preview-b-port',
+        autoFallback,
+      }),
+    ]);
+  } catch (error) {
+    await Promise.all(servers.map(closeHttpServer));
+    throw error;
+  }
 
-let timer;
-if (values.canvas) {
-  const sync = async () => {
-    try {
-      const a = await registerPreview(values.canvas, 'preview-a', previewAOrigin, '演示分支 A');
-      const b = await registerPreview(values.canvas, 'preview-b', previewBOrigin, '演示分支 B');
-      console.log(`已登记多预览：${a.preview?.proxyOrigin} | ${b.preview?.proxyOrigin}`);
-    } catch (err) {
-      console.error('多预览心跳登记失败:', err.message);
+  let timer;
+  async function startPreviewHeartbeat(targetCanvasOrigin) {
+    if (timer) clearInterval(timer);
+    const sync = async () => {
+      try {
+        const a = await registerPreview(targetCanvasOrigin, 'preview-a', previewAOrigin, '演示分支 A');
+        const b = await registerPreview(targetCanvasOrigin, 'preview-b', previewBOrigin, '演示分支 B');
+        console.log(`已登记多预览：${a.preview?.proxyOrigin} | ${b.preview?.proxyOrigin}`);
+      } catch (err) {
+        console.error('多预览心跳登记失败:', err.message);
+      }
+    };
+    await sync();
+    timer = setInterval(sync, 60000).unref();
+  }
+
+  if (canvasOrigin) {
+    await startPreviewHeartbeat(canvasOrigin);
+  }
+
+  async function close() {
+    if (timer) {
+      clearInterval(timer);
+      timer = undefined;
     }
+    await Promise.all(servers.map(closeHttpServer));
+  }
+
+  return {
+    webOrigin,
+    rawOrigin,
+    previewAOrigin,
+    previewBOrigin,
+    ports: {
+      web: webServer.address().port,
+      raw: rawServer.address().port,
+      previewA: previewAServer.address().port,
+      previewB: previewBServer.address().port,
+    },
+    startPreviewHeartbeat,
+    close,
   };
-  await sync();
-  timer = setInterval(sync, 60000).unref();
 }
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.once(sig, () => {
-    if (timer) clearInterval(timer);
-    webServer.close();
-    rawServer.close();
-    previewAServer.close();
-    previewBServer.close();
-    process.exit(0);
+async function runCli() {
+  const { values } = parseArgs({
+    options: {
+      'web-port': { type: 'string', default: '4173' },
+      'raw-port': { type: 'string', default: '4174' },
+      'preview-a-port': { type: 'string', default: '4175' },
+      'preview-b-port': { type: 'string', default: '4176' },
+      canvas: { type: 'string' },
+    },
+  });
+
+  const fixtures = await startDemoFixtures({
+    webPort: values['web-port'],
+    rawPort: values['raw-port'],
+    previewAPort: values['preview-a-port'],
+    previewBPort: values['preview-b-port'],
+    canvasOrigin: values.canvas,
+    autoFallback: false,
+  });
+
+  console.log('演示静态服务已启动：');
+  console.log(`  demo-web (safeAreaRewrite=true):  ${fixtures.webOrigin}`);
+  console.log(`  demo-raw (safeAreaRewrite=false): ${fixtures.rawOrigin}`);
+  console.log(`  preview-a 上游:                   ${fixtures.previewAOrigin}`);
+  console.log(`  preview-b 上游:                   ${fixtures.previewBOrigin}`);
+
+  let closing = false;
+  async function shutdown() {
+    if (closing) return;
+    closing = true;
+    await fixtures.close();
+  }
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => void shutdown());
+  }
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  runCli().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
   });
 }
