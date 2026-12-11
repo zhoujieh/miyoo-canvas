@@ -382,14 +382,17 @@ try {
     assert.deepEqual(await style('checkout', 'color'), ['rgb(18, 52, 86)', 'rgb(18, 52, 86)', 'important']);
 
     const fontSize = await labeledInput('字号');
-    const step = await b.evaluate(selector => {
-      const wrapper = document.querySelector(selector).closest('.astryx-number-input');
-      const button = [...wrapper.querySelectorAll('button')][0];
-      button.dataset.testStepper = '';
-      return '[data-test-stepper]';
-    }, fontSize);
-    await b.click(step);
+    assert.equal(await b.evaluate(() => document.querySelectorAll(
+      '[data-testid="element-editor"] button:is([aria-label^="Increment "], [aria-label^="Decrement "]), [data-testid="element-editor"] [class*="stepper" i], [data-testid="element-editor"] input[type="number"]'
+    ).length), 0);
+    await b.focus(fontSize);
+    await b.key('ArrowUp');
     await computed('checkout', 'font-size', '17px');
+    await b.key('ArrowUp', 8);
+    await computed('checkout', 'font-size', '27px');
+    await b.click(button('选择字号预设'));
+    await chooseOption('20');
+    await computed('checkout', 'font-size', '20px');
     await editNumber('字号', '22');
     await computed('checkout', 'font-size', '22px');
     await editNumber('不透明度', '65');
@@ -403,6 +406,13 @@ try {
     await b.click(button('编辑内边距 CSS 值'));
     await b.wait('input[data-style-property="padding"]');
     await rawMode(true);
+    assert.equal(await b.evaluate(() => {
+      const toggle = document.querySelector('button[aria-label="编辑 CSS 值"]');
+      const sibling = [...document.querySelectorAll('.canvas-style-inspector .ui-panel-actions button')]
+        .find(node => node !== toggle);
+      return toggle?.getAttribute('aria-pressed') === 'true' && sibling &&
+        getComputedStyle(toggle).color === getComputedStyle(sibling).color;
+    }), true);
     assert.equal(await b.evaluate(() => document.querySelectorAll('input[data-style-property]').length), 20);
     await edit('color', 'rgb(160, 35, 70)');
     await computed('checkout', 'color', 'rgb(160, 35, 70)');
@@ -807,12 +817,13 @@ try {
 
     // 验证程序化切换元素时输入焦点不丢失
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-    await b.focus(field('margin'));
-    assert.equal(await b.evaluate(() => document.activeElement?.dataset?.styleProperty), 'margin', '聚焦外边距输入框');
+    const marginInput = await labeledInput('外边距');
+    await b.focus(marginInput);
+    assert.equal(await b.evaluate(() => [...document.activeElement?.labels ?? []].some(label => label.textContent.trim() === '外边距')), true, '聚焦外边距输入框');
     // 通过真实桥接选中另一元素时，保持焦点不丢失
     await command('checkout', 'selectElement', { selector: '#checkout-link' });
     await waitFor(async () => (await b.text('.workspace-inspector .ui-panel-subtitle'))?.includes('#checkout-link'), '切回 #checkout-link');
-    assert.equal(await b.evaluate(() => document.activeElement?.dataset?.styleProperty), 'margin', '切换元素后输入焦点不丢失');
+    assert.equal(await b.evaluate(() => [...document.activeElement?.labels ?? []].some(label => label.textContent.trim() === '外边距')), true, '切换元素后输入焦点不丢失');
     console.log('实测 连续点选 5 个不同元素（0-300ms 随机间隔）面板完整展开、根节点不重建、无展开动画、scrollTop 与输入焦点均保留');
 
     await command('checkout', 'clearSelection');

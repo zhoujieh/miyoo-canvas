@@ -72,6 +72,9 @@
   --spacing-lg: 16px;
   --spacing-xl: 24px;
   --spacing-xxl: 32px;
+  --grid-gap: 8px;
+  --grid-action: 24px;
+  --field-prefix: 20px;
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-slow: 280ms;
