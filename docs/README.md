@@ -17,6 +17,7 @@
 | 产品定位、技术路线、架构决策与总阶段计划 | [`docs/plan/方案v5.md`](plan/方案v5.md) |
 | 描述文件 Schema v0 规格 | [`docs/plan/schema/schema-v0.md`](plan/schema/schema-v0.md) |
 | 画布外壳视觉规范与 Token | [`docs/conventions/canvas/DESIGN.md`](conventions/canvas/DESIGN.md) |
+| DESIGN.md 的收录范围、改动流程与篇幅上限 | [`docs/conventions/canvas/DESIGN维护规则.md`](conventions/canvas/DESIGN维护规则.md)（变更历史见同目录 `DESIGN变更记录.md`；拆分方案见 [`docs/plan/canvas/DESIGN拆分方案.md`](plan/canvas/DESIGN拆分方案.md)） |
 | 组件库三层结构、原语一览与新增界面清单 | [`docs/conventions/canvas/组件库与设计规范索引.md`](conventions/canvas/组件库与设计规范索引.md) |
 | 设计验收三道关口、状态清单与普查指标 | [`docs/conventions/canvas/设计验收清单.md`](conventions/canvas/设计验收清单.md) |
 | 代码借用登记与原样度守卫 | 仓库根 [`PROVENANCE.md`](../PROVENANCE.md)、`packages/canvas/check-verbatim.json` |
@@ -39,7 +40,7 @@ docs/
 ├── conventions/               # 长期生效的规范与治理约定
 │   ├── 分支与工作树管理约定.md # 工程治理放角色根
 │   ├── 命名规范.md            # 全场景命名规范放角色根
-│   └── canvas/                # DESIGN.md、组件库与设计规范索引.md、设计验收清单.md
+│   └── canvas/                # DESIGN.md、DESIGN维护规则.md、DESIGN变更记录.md、组件库与设计规范索引.md、设计验收清单.md
 ├── tasks/                     # 给 Worker 的一次性任务书
 │   ├── canvas/
 │   ├── server-bridge/
