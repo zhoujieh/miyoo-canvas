@@ -100,6 +100,145 @@ function separatePort(y, height, occupied, toward) {
     .sort((a, b) => wrongSide(a) - wrongSide(b) || Math.abs(a - y) - Math.abs(b - y) || b - a)[0] ?? y;
 }
 
+const anchorSides = ['top', 'right', 'bottom', 'left'];
+export const anchorSideThreshold = 80;
+const clampValue = (value, low, high) => Math.max(low, Math.min(high, value));
+const roundCoord = value => Math.round(value * 100) / 100;
+
+export function boardElementRect(board, measurement) {
+  if (!board || !measurement || measurement.status !== 'resolved' || !measurement.rect || !measurement.viewport) return null;
+  const { rect, viewport } = measurement;
+  if (!(viewport.w > 0 && viewport.h > 0 && rect.w > 0 && rect.h > 0)) return null;
+  const dl = board.device?.left ?? 0, dt = board.device?.top ?? 0;
+  const dr = board.device?.right ?? 0, db = board.device?.bottom ?? 0;
+  const cw = Math.max(1, board.w - dl - dr), ch = Math.max(1, board.h - dt - db);
+  const left = clampValue(dl + (rect.x / viewport.w) * cw, 0, board.w);
+  const top = clampValue(dt + (rect.y / viewport.h) * ch, 0, board.h);
+  const right = clampValue(dl + ((rect.x + rect.w) / viewport.w) * cw, 0, board.w);
+  const bottom = clampValue(dt + ((rect.y + rect.h) / viewport.h) * ch, 0, board.h);
+  if (right - left <= 0.5 || bottom - top <= 0.5) return null;
+  return { left: roundCoord(left), top: roundCoord(top), right: roundCoord(right), bottom: roundCoord(bottom), w: roundCoord(right - left), h: roundCoord(bottom - top) };
+}
+
+export function elementSideMidpoint(rect, side) {
+  const cx = (rect.left + rect.right) / 2, cy = (rect.top + rect.bottom) / 2;
+  if (side === 'top') return point(cx, rect.top);
+  if (side === 'right') return point(rect.right, cy);
+  if (side === 'bottom') return point(cx, rect.bottom);
+  return point(rect.left, cy);
+}
+
+function connectHorizontalApproach(from, to, exitDir) {
+  const dx = Math.abs(to.x - from.x), dy = to.y - from.y;
+  if (dx < 0.5 && Math.abs(dy) < 0.5) return [[from, from, to, to]];
+  if (Math.abs(dy) > 1 && dx >= 14) {
+    const stub = Math.min(10, dx * 0.28);
+    const pre = point(to.x - exitDir.x * stub, to.y);
+    const h = (dx - stub) * 0.5;
+    return [
+      [from, offset(from, exitDir, h), offset(pre, exitDir, -h), pre],
+      [pre, offset(pre, exitDir, stub * 0.33), offset(to, exitDir, -stub * 0.33), to],
+    ];
+  }
+  const h = dx * 0.5;
+  return [[from, offset(from, exitDir, h), offset(to, exitDir, -h), to]];
+}
+
+export function buildAnchorLead({ elemRect, side, portY, board, back }) {
+  const exitDir = back ? point(-1, 0) : east;
+  const portX = back ? 0 : board.w;
+  const start = elementSideMidpoint(elemRect, side);
+  const cy = (elemRect.top + elemRect.bottom) / 2;
+  const topClear = elemRect.top >= 10 ? Math.max(2, elemRect.top - clampValue(elemRect.h * 0.35 + 8, 12, 22)) : Math.max(0, elemRect.top - 4);
+  const botClear = board.h - elemRect.bottom >= 10 ? Math.min(board.h - 2, elemRect.bottom + clampValue(elemRect.h * 0.35 + 8, 12, 22)) : Math.min(board.h, elemRect.bottom + 4);
+  const defaultPortY = side === 'top' ? topClear : side === 'bottom' ? botClear : cy;
+  const port = point(portX, clampValue(portY ?? defaultPortY, 0, board.h));
+  const elemExitX = back ? elemRect.left : elemRect.right;
+  const exitSpace = back ? elemExitX : board.w - elemExitX;
+  const cornerX = back
+    ? Math.max(0, elemExitX - clampValue(exitSpace * 0.4, 6, 24))
+    : Math.min(board.w, elemExitX + clampValue(exitSpace * 0.4, 6, 24));
+  let segments;
+
+  if ((side === 'right' && !back) || (side === 'left' && back)) {
+    segments = connectHorizontalApproach(start, port, exitDir);
+  } else if (side === 'top' || side === 'bottom') {
+    const normalY = side === 'top' ? -1 : 1;
+    const clear = side === 'top' ? port.y <= elemRect.top + 0.5 : port.y >= elemRect.bottom - 0.5;
+    if (clear) {
+      const dx = Math.abs(port.x - start.x), dy = Math.abs(port.y - start.y);
+      const stub = dx >= 14 && dy > 1 ? Math.min(10, dx * 0.22) : 0;
+      const pre = stub ? point(port.x - exitDir.x * stub, port.y) : port;
+      const hy = clampValue(dy * 0.7, 6, 44);
+      const c1y = clampValue(start.y + normalY * hy, 0, board.h);
+      const c2x = pre.x - exitDir.x * Math.abs(pre.x - start.x) * 0.55;
+      segments = [[start, point(start.x, c1y), point(c2x, pre.y), pre]];
+      if (stub) segments.push([pre, offset(pre, exitDir, stub * 0.33), offset(port, exitDir, -stub * 0.33), port]);
+    } else {
+      const laneY = side === 'top' ? topClear : botClear;
+      const wp = point(cornerX, laneY);
+      const c1y = clampValue(start.y + normalY * Math.max(4, Math.abs(laneY - start.y) * 0.85), 0, board.h);
+      const c2x = wp.x - exitDir.x * Math.abs(wp.x - start.x) * 0.5;
+      segments = [
+        [start, point(start.x, c1y), point(c2x, wp.y), wp],
+        ...connectHorizontalApproach(wp, port, exitDir),
+      ];
+    }
+  } else {
+    // 起点在背向出口一侧：先沿横向离板内元素，再从上或下外缘绕向出口。
+    const oppDir = point(-exitDir.x, 0);
+    const backSpace = back ? board.w - elemRect.right : elemRect.left;
+    const laneX = back
+      ? Math.min(board.w, elemRect.right + clampValue(backSpace * 0.45, 6, 22))
+      : Math.max(0, elemRect.left - clampValue(backSpace * 0.45, 6, 22));
+    const canTop = elemRect.top >= 12;
+    const canBot = board.h - elemRect.bottom >= 12;
+    const useTop = canTop && (!canBot || Math.abs(topClear - port.y) <= Math.abs(botClear - port.y));
+    const laneY = useTop ? topClear : botClear;
+    const wrapDir = useTop ? -1 : 1;
+    const apex = point(laneX, (start.y + laneY) / 2);
+    const over = point(start.x, laneY);
+    const seg1H = Math.abs(apex.x - start.x) * 0.55, seg1V = Math.abs(apex.y - start.y) * 0.55;
+    const seg2V = Math.abs(over.y - apex.y) * 0.55, seg2H = Math.abs(over.x - apex.x) * 0.55;
+    segments = [
+      [start, point(start.x + oppDir.x * seg1H, start.y), point(apex.x, apex.y - wrapDir * seg1V), apex],
+      [apex, point(apex.x, apex.y + wrapDir * seg2V), point(over.x - exitDir.x * seg2H, over.y), over],
+    ];
+    const clearAfterOver = useTop ? port.y <= elemRect.top + 0.5 : port.y >= elemRect.bottom - 0.5;
+    if (clearAfterOver) {
+      segments.push(...connectHorizontalApproach(over, port, exitDir));
+    } else {
+      const wp = point(cornerX, laneY);
+      const span = Math.abs(wp.x - over.x) * 0.4;
+      segments.push([over, offset(over, exitDir, span), offset(wp, exitDir, -span), wp]);
+      segments.push(...connectHorizontalApproach(wp, port, exitDir));
+    }
+  }
+
+  const clampedSegments = segments.map(seg => seg.map(p => point(clampValue(p.x, 0, board.w), clampValue(p.y, 0, board.h))));
+  const path = `M ${clampedSegments[0][0].x} ${clampedSegments[0][0].y}` +
+    clampedSegments.map(([, a, b, c]) => ` C ${a.x} ${a.y}, ${b.x} ${b.y}, ${c.x} ${c.y}`).join("");
+  const length = samplesOf(clampedSegments).at(-1).length;
+  return { side, start: clampedSegments[0][0], end: port, segments: clampedSegments, path, length, direction: exitDir };
+}
+
+export function chooseAnchorSide({ elemRect, board, target, preferredSide, back, threshold = anchorSideThreshold }) {
+  if (anchorSides.includes(preferredSide)) {
+    const lead = buildAnchorLead({ elemRect, side: preferredSide, board, back });
+    return { side: preferredSide, lead, towardSide: preferredSide };
+  }
+  const ex = board.x + (elemRect.left + elemRect.right) / 2;
+  const ey = board.y + (elemRect.top + elemRect.bottom) / 2;
+  const tx = target.x + target.w / 2, ty = target.y + target.h / 2;
+  const dx = tx - ex, dy = ty - ey;
+  const towardSide = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top');
+  const candidates = anchorSides.map(side => ({ side, lead: buildAnchorLead({ elemRect, side, board, back }) }));
+  const shortest = candidates.reduce((best, item) => item.lead.length < best.lead.length ? item : best);
+  const preferred = candidates.find(item => item.side === towardSide);
+  const chosen = preferred.lead.length <= shortest.lead.length + threshold ? preferred : shortest;
+  return { side: chosen.side, lead: chosen.lead, towardSide, candidates };
+}
+
 export function edgeEndpoints(source, target, anchor) {
   const back = source.id !== target.id && target.x + target.w / 2 < source.x + source.w / 2;
   return {
@@ -109,11 +248,21 @@ export function edgeEndpoints(source, target, anchor) {
   };
 }
 
-export function allocateEdgeEndpoints(boards, edges) {
+export function allocateEdgeEndpoints(boards, edges, resolvedAnchors = null) {
   const byId = new Map(boards.map(board => [board.id, board]));
+  const lookupAnchor = id => resolvedAnchors instanceof Map ? resolvedAnchors.get(id) : resolvedAnchors?.[id];
   const endpoints = edges.map(edge => {
     const source = byId.get(edge.from), target = byId.get(edge.to);
-    return { edge, source, target, ...edgeEndpoints(source, target, edge.anchor?.point) };
+    const base = edgeEndpoints(source, target, edge.anchor?.point);
+    const elemRect = boardElementRect(source, lookupAnchor(edge.id));
+    if (!elemRect) return { edge, source, target, ...base, elemRect: null, lead: null };
+    const { side, lead } = chooseAnchorSide({ elemRect, board: source, target, preferredSide: edge.anchor?.side, back: base.back });
+    return {
+      edge, source, target, back: base.back,
+      start: point(source.x + lead.end.x, source.y + lead.end.y),
+      end: base.end,
+      elemRect, side, lead,
+    };
   });
   const used = new Map();
   function reserve(board, side, port, move, toward = 0) {
@@ -125,9 +274,15 @@ export function allocateEdgeEndpoints(boards, edges) {
     used.set(key, offsets);
     port.y = board.y + offset;
   }
-  for (const { source, target, start, end, back } of endpoints) {
-    if (back) continue;
+  for (const { source, target, start, end, back, elemRect } of endpoints) {
+    if (back || elemRect) continue;
     reserve(source, "right", start, false);
+    reserve(target, "left", end, false);
+  }
+  for (const { source, target, start, end, back, elemRect } of endpoints) {
+    if (back || !elemRect) continue;
+    const toward = Math.abs(end.y - start.y) > 16 ? Math.sign(end.y - start.y) : 0;
+    reserve(source, "right", start, true, toward);
     reserve(target, "left", end, false);
   }
   for (const { source, target, start, end, back } of endpoints) {
@@ -135,6 +290,17 @@ export function allocateEdgeEndpoints(boards, edges) {
     const toward = Math.abs(end.y - start.y) > 16 ? Math.sign(end.y - start.y) : 0;
     reserve(source, "left", start, true, toward);
     reserve(target, "right", end, true, -toward);
+  }
+  for (const endpoint of endpoints) {
+    if (!endpoint.elemRect) continue;
+    const lead = buildAnchorLead({
+      elemRect: endpoint.elemRect,
+      side: endpoint.side,
+      portY: endpoint.start.y - endpoint.source.y,
+      board: endpoint.source,
+      back: endpoint.back,
+    });
+    endpoint.lead = { ...lead, worldStart: point(endpoint.source.x + lead.start.x, endpoint.source.y + lead.start.y) };
   }
   return endpoints;
 }

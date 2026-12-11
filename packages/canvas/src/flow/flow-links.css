@@ -33,3 +33,9 @@
 }
 
 .flow-viewport .react-flow__nodes { position: relative; z-index: 1; }
+.flow-link-leads {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}

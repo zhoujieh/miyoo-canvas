@@ -84,7 +84,7 @@ export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targe
     <clipPath id={hitClip}>
       <rect x={tx - (direction.x >= 0 ? outside : inside)} y={ty - height} width={outside + inside} height={2 * height} />
     </clipPath>
-    <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} strokeWidth={strokeWidth} />
+    {!data.hasLead && <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} strokeWidth={strokeWidth} />}
     <path d={arrowPath} className="flow-link" strokeWidth={strokeWidth} />
     <path d={arrowPath} className="flow-link-hit" strokeWidth={12 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
       onPointerEnter={() => setHovered(data.id)} onPointerLeave={() => setHovered(null)}

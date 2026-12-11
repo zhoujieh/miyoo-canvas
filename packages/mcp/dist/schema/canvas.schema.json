@@ -222,6 +222,9 @@
               "route": {
                 "type": "string"
               },
+              "side": {
+                "type": "string"
+              },
               "point": {
                 "type": "object",
                 "required": [

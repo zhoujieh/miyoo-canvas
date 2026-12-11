@@ -50,7 +50,7 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, changed, onStatus) {
+function connect(iframe, source, changed, onStatus, onLinkAnchors) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
@@ -59,7 +59,7 @@ function connect(iframe, source, changed, onStatus) {
   let space = false;
   let state;
   let appliedTheme;
-  let anchorPoints = {};
+  let anchorPoints = {}, linkAnchors = {};
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
@@ -71,16 +71,16 @@ function connect(iframe, source, changed, onStatus) {
   }
 
   function reset() {
-    binding = undefined;
+    const hadLinks = Object.keys(linkAnchors).length > 0; binding = undefined;
     state = undefined;
     appliedTheme = undefined;
-    anchorPoints = {};
+    anchorPoints = {}; linkAnchors = {};
     setSpace(false);
     for (const request of pending.values()) {
       clearTimeout(request.timer);
       request.reject(new Error('页面桥已断开'));
     }
-    pending.clear();
+    pending.clear(); if (hadLinks) onLinkAnchors?.();
   }
 
   function invalidate(notifyLoading = true) {
@@ -141,17 +141,18 @@ function connect(iframe, source, changed, onStatus) {
         clientX: rect.left + data.x * rect.width / iframe.clientWidth,
         clientY: rect.top + data.y * rect.height / iframe.clientHeight,
       }));
+    } else if (data.type === 'link-anchors') {
+      const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     }
   }
-
   const onError = () => onStatus('failed');
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
   if (source.bridgeOrigin) window.addEventListener('message', receive);
-
   return {
     get state() { return state; },
     get anchorPoints() { return anchorPoints; },
+    get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
     get documentKey() { return state ? binding.token : undefined; },
     supportsInspection: Boolean(source.bridgeOrigin),
@@ -189,7 +190,6 @@ function connect(iframe, source, changed, onStatus) {
     },
   };
 }
-
 export function LiveFrame({ board, source, interactive, mode, bridges, hidden, onStatus }) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
@@ -199,7 +199,7 @@ export function LiveFrame({ board, source, interactive, mode, bridges, hidden, o
     const frame = connect(ref.current, source, () => {
       frame.applyTheme(theme.current);
       bridges.changed();
-    }, onStatus);
+    }, onStatus, () => notifyLinkAnchors(bridges));
     controller.current = frame;
     const unmount = bridges.mount(board.id, frame);
     return () => {
@@ -242,4 +242,53 @@ export function LiveFrame({ board, source, interactive, mode, bridges, hidden, o
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={source.url}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
     tabIndex={interactive && !hidden ? 0 : -1} data-interactive={interactive} />;
+}
+
+const linkAnchorStatuses = new Set(['resolved', 'not-found', 'hidden', 'offscreen']);
+function normalizeLinkAnchors(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = Object.create(null);
+  for (const [id, entry] of Object.entries(raw)) {
+    if (!entry || typeof entry !== 'object' || !linkAnchorStatuses.has(entry.status)) continue;
+    const vp = entry.viewport;
+    if (!vp || !(Number.isFinite(vp.w) && vp.w > 0 && Number.isFinite(vp.h) && vp.h > 0)) continue;
+    const r = entry.rect;
+    const validRect = entry.status === 'resolved' && r &&
+      Number.isFinite(r.x) && Number.isFinite(r.y) &&
+      Number.isFinite(r.w) && r.w > 0 && Number.isFinite(r.h) && r.h > 0;
+    out[id] = {
+      status: validRect ? 'resolved' : (entry.status === 'resolved' ? 'not-found' : entry.status),
+      rect: validRect ? { x: r.x, y: r.y, w: r.w, h: r.h } : null,
+      viewport: { w: vp.w, h: vp.h },
+    };
+  }
+  return out;
+}
+
+const linkAnchorChannels = new WeakMap();
+function linkChannel(bridges) {
+  let entry = linkAnchorChannels.get(bridges);
+  if (!entry) {
+    entry = { version: 0, listeners: new Set() };
+    linkAnchorChannels.set(bridges, entry);
+  }
+  return entry;
+}
+
+export function notifyLinkAnchors(bridges) {
+  const entry = linkChannel(bridges);
+  entry.version += 1;
+  for (const listener of entry.listeners) listener();
+}
+
+export function useLinkAnchorUpdates(bridges) {
+  return useSyncExternalStore(listener => {
+    const entry = linkChannel(bridges);
+    entry.listeners.add(listener);
+    const unsubBridge = bridges.subscribe(listener);
+    return () => {
+      entry.listeners.delete(listener);
+      unsubBridge();
+    };
+  }, () => bridges.version() + ':' + linkChannel(bridges).version);
 }

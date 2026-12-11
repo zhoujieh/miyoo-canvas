@@ -63,12 +63,37 @@ const tools = [
     agentName: name,
     label,
   }, ['boardId']),
-  tool('miyoo_upsert_link', '新增或更新画板之间的连线（起点、终点、类型、标签）。', {
+  tool('miyoo_upsert_link', '新增或更新画板之间的连线（起点、终点、类型、标签、页面元素锚点）。', {
     linkId: boardId,
     from: boardId,
     to: boardId,
     kind: enumeration('navigate', 'state', 'data', 'event'),
     label: { type: 'string' },
+    anchor: {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            selector: { type: 'string', minLength: 1 },
+            text: { type: 'string', minLength: 1 },
+            route: { type: 'string', minLength: 1 },
+            side: enumeration('top', 'right', 'bottom', 'left'),
+            point: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['x', 'y'],
+              properties: {
+                x: { type: 'number', minimum: 0, maximum: 1 },
+                y: { type: 'number', minimum: 0, maximum: 1 },
+              },
+            },
+          },
+        },
+        { type: 'null' },
+      ],
+      description: '源画板内触发该连线的元素锚点（支持 selector、text、point、side、route）；更新时仅合并传入字段，传 null 移除锚点。',
+    },
   }, ['from', 'to']),
   tool('miyoo_remove', '删除画板、连线、页面或分组。删除分组必须传 cascade: true 显式确认。', {
     id: boardId,
@@ -165,7 +190,14 @@ function matches(schema, value) {
   if (schema.type === 'array') {
     return Array.isArray(value) && (!schema.items || value.every(item => matches(schema.items, item)));
   }
-  if (schema.type === 'object') return object(value);
+  if (schema.type === 'object') {
+    if (!object(value)) return false;
+    if (schema.required?.some(key => !Object.hasOwn(value, key))) return false;
+    return Object.entries(value).every(([key, entry]) =>
+      Object.hasOwn(schema.properties ?? {}, key)
+        ? matches(schema.properties[key], entry)
+        : schema.additionalProperties !== false);
+  }
   if (schema.type === 'number' || schema.type === 'integer') {
     return Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value)) &&
       value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
@@ -274,6 +306,7 @@ async function getState(file) {
       to: link.to,
       kind: link.kind ?? 'navigate',
       ...(link.label !== undefined && { label: link.label }),
+      ...(link.anchor !== undefined && { anchor: link.anchor }),
     })),
   };
 }
@@ -480,7 +513,11 @@ function generateLinkId(canvas, from, to) {
 }
 
 async function upsertLink(file, args) {
-  const { linkId, from, to, kind, label: linkLabel } = args;
+  const { linkId, from, to, kind, label: linkLabel, anchor } = args;
+  if (object(anchor) && (!Object.keys(anchor).length ||
+      ['selector', 'text', 'route'].some(key => anchor[key] !== undefined && !anchor[key].trim()))) {
+    throw new Error('工具参数无效：anchor');
+  }
   const canvasFile = await file('canvas');
   let targetId;
 
@@ -502,6 +539,14 @@ async function upsertLink(file, args) {
         ...(kind !== undefined && { kind }),
         ...(linkLabel !== undefined && { label: linkLabel }),
       };
+      if (anchor === null) delete next.anchor;
+      else if (object(anchor)) {
+        next.anchor = {
+          ...(object(prior.anchor) ? prior.anchor : {}),
+          ...anchor,
+          ...(anchor.point && { point: { ...anchor.point } }),
+        };
+      }
       if (index < 0) canvas.links.push(next);
       else canvas.links[index] = next;
       checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));

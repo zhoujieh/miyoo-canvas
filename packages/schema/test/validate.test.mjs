@@ -282,3 +282,17 @@ test('历史标注空文本只报 warning，非空文本可含首尾空白', asy
     ['warning', '/annotations.json/items/0/text'], ['warning', '/annotations.json/items/1/text'],
   ]);
 });
+
+test('连线 anchor.side 支持四向开放枚举并向后兼容', async () => {
+  for (const side of ['top', 'right', 'bottom', 'left', undefined]) {
+    const anchor = side ? { selector: '#next', side } : { selector: '#next' };
+    const issues = await validate({ canvas: { ...canvas, links: [{ id: 'link-1', from: first.id, to: first.id, anchor }] } });
+    assert.deepEqual(issues.filter(item => item.path.includes('/anchor')), []);
+  }
+  const unknown = await validate({ canvas: { ...canvas, links: [{ id: 'link-1', from: first.id, to: first.id, anchor: { side: 'diagonal' } }] } });
+  assert.deepEqual(errors(unknown), []);
+  check(unknown, 'ENUM_UNKNOWN', 'warning', '/canvas.json/links/0/anchor/side');
+  assert.equal(effectiveEnum('link.anchor.side', 'diagonal'), undefined);
+  check(validateDocument('canvas', { ...canvas, links: [{ id: 'link-1', from: first.id, to: first.id, anchor: { side: 123 } }] }),
+    'STRUCTURE_INVALID', 'error', '/canvas.json/links/0/anchor/side');
+});
