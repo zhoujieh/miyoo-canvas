@@ -397,7 +397,12 @@ try {
     await computed('checkout', 'font-size', '22px');
     await editNumber('不透明度', '65');
     await computed('checkout', 'opacity', '0.65');
-    await clickNamed('还原不透明度');
+    assert.deepEqual(await b.evaluate(() => ({
+      dots: document.querySelectorAll('.canvas-inspector-field[data-changed]').length,
+      inlineResets: document.querySelectorAll('.canvas-inspector-field button[aria-label^="还原"]').length,
+      panelUndo: document.querySelectorAll('.canvas-style-inspector button[aria-label^="撤销"], .canvas-style-inspector button[aria-label^="重做"]').length,
+    })), { dots: 0, inlineResets: 0, panelUndo: 0 });
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'opacity', '1');
     await editNumber('水平内边距', '20');
     await computed('checkout', 'padding', '10px 20px');
@@ -495,7 +500,7 @@ try {
       assert.equal((await command('checkout', 'applyStyles', { selector: '#checkout-link', patch: { [prop]: value } })).ok, false);
     }
 
-    await clickNamed('还原字号');
+    await edit('fontSize', '');
     await computed('checkout', 'font-size', '16px');
     assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     await b.focus(plane);
@@ -647,16 +652,18 @@ try {
     await b.focus(plane);
     await b.key('v');
     await visibleText(panelTitle, '确认订单');
-    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-actions');
-    await clickNamed('撤销属性修改', '[popover]:popover-open');
+    assert.deepEqual(await b.evaluate(() => ({
+      historyMenu: document.querySelectorAll('.workspace-inspector [aria-label="属性修改记录"]').length,
+      panelUndo: document.querySelectorAll('.workspace-inspector button[aria-label^="撤销"], .workspace-inspector button[aria-label^="重做"]').length,
+    })), { historyMenu: 0, panelUndo: 0 });
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '撤销自定义设备');
     await visibleText(device, "studio-tablet");
     await waitFor(() => b.evaluate(selector => {
       const frame = document.querySelector(selector);
       return frame.offsetWidth === 720 && frame.offsetHeight === 960;
     }, iframe("checkout")), "预设画板渲染为 720 × 960");
-    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-actions');
-    await clickNamed('撤销属性修改', '[popover]:popover-open');
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
     await waitFor(async () => (await savedDevice()) === undefined, '撤销设备预设');
     await visibleText('.workspace-inspector', '390 × 700');
 

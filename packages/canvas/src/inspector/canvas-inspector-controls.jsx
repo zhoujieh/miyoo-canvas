@@ -19,8 +19,8 @@ export function InspectorSection({ title, action, count, expanded = true, onTogg
   </section>;
 }
 
-export function InspectorField({ label, children, changed, span }) {
-  return <VStack gap={0.5} className={['canvas-inspector-field', span === 2 && 'ui-panel-grid-span-2'].filter(Boolean).join(' ')} data-changed={changed || undefined}>
+export function InspectorField({ label, children, span }) {
+  return <VStack gap={0.5} className={['canvas-inspector-field', span === 2 && 'ui-panel-grid-span-2'].filter(Boolean).join(' ')}>
     {label && <Text type="caption" size="sm" color="secondary" maxLines={1}>{label}</Text>}
     <HStack gap={1} vAlign="center">{children}</HStack>
   </VStack>;

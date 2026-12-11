@@ -1047,7 +1047,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.point(changed);
               await b.fill(changed, '15px');
               await b.key('Tab');
-              await b.wait('.canvas-inspector-section[aria-label="排版"] [data-changed="true"]');
+              await b.wait('.canvas-inspector-section[aria-label="排版"] .ui-section-count');
               await setCssMode(b, false);
               const toggles = '.canvas-inspector-section button.ui-section-header[aria-expanded][aria-controls]';
               const group = title => `.canvas-inspector-section[aria-label="${title}"] button.ui-section-header`;

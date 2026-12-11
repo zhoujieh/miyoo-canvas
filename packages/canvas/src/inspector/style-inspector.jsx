@@ -1,11 +1,10 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
+import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
 import { AxisInput, CssInput, InspectorField, InspectorSection, numericValue, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
-import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
 import { usePanelState } from '../ui/use-panel-state';
@@ -43,17 +42,16 @@ function NumberField({ item, onChange, icon, min, max }) {
     onChange={(next, group) => onChange(opacity ? String(next / 100) : next + unit, group)} />;
 }
 
-function PaddingRow({ item, onChange, children, changed }) {
+function PaddingRow({ item, onChange }) {
   const [perSide, setPerSide] = useState(false);
   const parts = item.value.split(/\s+/);
   const [top, right = top, bottom = top, left = right] = parts;
   const compact = parts.length <= 4 && top === bottom && right === left
     && [top, right].every(part => numericValue(part) !== null);
   const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
-  return <div className="canvas-inspector-field ui-panel-grid-row" data-changed={changed || undefined}>
+  return <div className="canvas-inspector-field ui-panel-grid-row">
     {perSide || !compact ? <div className="ui-panel-grid-span-2 ui-panel-field-cell">
       <CssInput item={item} icon="SquareSquare" onChange={onChange} />
-      {children}
     </div> : <>
       <div className="ui-panel-field-cell">
         <AxisInput disabled={item.disabled} icon="ArrowLeftRight" label="水平内边距" min={0} value={numericValue(right)} targetKey={item.targetKey}
@@ -62,7 +60,6 @@ function PaddingRow({ item, onChange, children, changed }) {
       <div className="ui-panel-field-cell">
         <AxisInput disabled={item.disabled} icon="ArrowDownUp" label="垂直内边距" min={0} value={numericValue(top)} targetKey={item.targetKey}
           onChange={(value, group) => onChange(valueFor(value + 'px', right), group)} />
-        {children}
       </div>
     </>}
     {compact && <IconButton className="ui-padding-edit ui-panel-grid-action" label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
@@ -250,18 +247,16 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         const token = group?.tokens.find(token => tokenReference(token) === value);
         const item = { property, label, value, original: change?.before ?? style.computed, disabled, tokens: element.tokens, targetKey };
         const update = (input, interaction) => onChange(property, input, interaction);
-        const reset = change && <IconButton size="sm" variant="ghost" label={'还原' + label} tooltip={'还原' + label}
-          isDisabled={disabled} icon={<Glyph name="RotateCcw" />} onClick={() => update(null)} />;
         const picker = !css && token && !disabled && <TokenPicker title={label} groups={[group]}
           boundName={token.name} getValue={getValue} onSelect={bind} />;
         if (!css && !picker && property === 'padding') {
-          return <PaddingRow key={property} item={item} onChange={update} changed={Boolean(change)}>{reset}</PaddingRow>;
+          return <PaddingRow key={property} item={item} onChange={update} />;
         }
         const number = numbers[property];
         const color = colorProperties.has(property);
         const icon = number?.icon ?? fieldIcons[property];
         const span = span2Properties.has(property) || picker ? 2 : undefined;
-        return <InspectorField key={property} span={span} changed={Boolean(change)} label={picker || !icon ? label : undefined}>
+        return <InspectorField key={property} span={span} label={picker || !icon ? label : undefined}>
           {!css && color && picker && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
           {picker || (css ? <CssInput item={item} icon={icon} color={color} onChange={update} />
             : color ? <Field className="canvas-inspector-color-field">
@@ -274,7 +269,6 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
                   : property === 'lineHeight' ? <LineHeightField item={item} onChange={update} />
                     : property === 'textAlign' ? <AlignmentField item={item} onChange={update} />
                       : <CssInput item={item} icon={icon} onChange={update} />)}
-          {reset}
         </InspectorField>;
       }
       const pairs = columnPairs[title] ?? [];
@@ -305,12 +299,8 @@ export function DraftRefresh({ styles }) {
 export function StyleInspector({ styles, notice }) {
   const [css, setCss] = useState(false);
   const [onlyChanges, setOnlyChanges] = useState(false);
-  const { frame, element, selectedPage, refreshed, pending } = styles;
+  const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
-  const redo = styles.canRedo && <ShortcutTooltip label="重做样式修改" shortcut={redoKeys}>
-    <IconButton size="sm" variant="ghost" label="重做样式修改" aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z"
-      isDisabled={pending} icon={<Glyph name="Redo2" />} onClick={() => styles.restore(true)} />
-  </ShortcutTooltip>;
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
@@ -322,12 +312,6 @@ export function StyleInspector({ styles, notice }) {
       <div className="ui-change-filter">
         <Segmented label="字段筛选" value={onlyChanges ? 'changed' : 'all'} onChange={value => setOnlyChanges(value === 'changed')}
           options={[{ value: 'all', label: '全部字段' }, { value: 'changed', label: '仅看已改动' }]} />
-        <ShortcutTooltip label="撤销样式修改" shortcut={undoKeys}>
-          <IconButton size="sm" variant="ghost" label="撤销样式修改" aria-keyshortcuts="Meta+Z Control+Z"
-            aria-disabled={pending || !styles.canUndo || undefined} icon={<Glyph name="Undo2" />}
-            onClick={() => { if (styles.canUndo && !pending) styles.restore(); }} />
-        </ShortcutTooltip>
-        {redo}
       </div>
       <StyleSections css={css} element={element} targetKey={frame.documentKey + ':' + element.selector} onlyChanges={onlyChanges}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}

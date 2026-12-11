@@ -157,6 +157,18 @@ test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且�
     const slotPos = slotSection.indexOf('reserved-font-family');
     const weightAfterSlot = slotSection.indexOf('字重');
     assert.ok(slotPos > 0 && slotPos < weightAfterSlot, '字体族占位行须位于排版首行、字重|字号之前');
+
+    const changedMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
+      css: false,
+      element,
+      targetKey: 'doc:#demo',
+      onlyChanges: false,
+      changes: [{ prop: 'fontSize', value: '18px', before: '16px' }],
+      disabled: false,
+      onChange: () => {},
+    }));
+    assert.ok(!changedMarkup.includes('data-changed'), '已改属性行不得渲染 data-changed 圆点');
+    assert.ok(!/aria-label="还原/.test(changedMarkup), '已改属性行不得渲染行内还原按钮');
   } finally {
     if (savedWindow === undefined) delete globalThis.window;
     else globalThis.window = savedWindow;
