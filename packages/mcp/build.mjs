@@ -1,12 +1,15 @@
 import { build } from 'esbuild';
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RUNTIME_VERSION } from '../server/version.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const distDir = path.join(root, 'dist');
 const schemaSrc = path.resolve(root, '../schema/schema');
 const schemaDst = path.join(distDir, 'schema');
+const serverDist = path.resolve(root, '../server/dist');
+const canvasDist = path.resolve(root, '../canvas/dist');
 
 await mkdir(schemaDst, { recursive: true });
 
@@ -24,8 +27,70 @@ await build({
 });
 
 await copyFile(path.join(root, 'guide.md'), path.join(distDir, 'guide.md'));
-for (const file of await readdir(schemaSrc)) {
-  if (file.endsWith('.json')) {
-    await copyFile(path.join(schemaSrc, file), path.join(schemaDst, file));
+const schemaFiles = (await readdir(schemaSrc)).filter(file => file.endsWith('.json'));
+for (const file of schemaFiles) {
+  await copyFile(path.join(schemaSrc, file), path.join(schemaDst, file));
+}
+
+async function assertNonEmptyFile(filePath, label) {
+  const info = await stat(filePath).catch(() => null);
+  if (!info?.isFile() || info.size === 0) {
+    throw new Error(`运行时构建产物缺失或为空: ${label} (${filePath})`);
   }
 }
+
+async function collectFiles(dir, prefix = '', exclude = new Set()) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const results = [];
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (exclude.has(rel)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...await collectFiles(full, rel, exclude));
+    } else if (entry.isFile()) {
+      await assertNonEmptyFile(full, rel);
+      results.push(rel);
+    }
+  }
+  return results;
+}
+
+const coreChecks = [
+  [path.join(distDir, 'mcp-stdio.mjs'), 'mcp-stdio.mjs'],
+  [path.join(distDir, 'guide.md'), 'guide.md'],
+  [path.join(serverDist, 'server.mjs'), 'server/server.mjs'],
+  [path.join(serverDist, 'bridge.js'), 'server/bridge.js'],
+  [path.join(canvasDist, 'index.html'), 'canvas-dist/index.html'],
+  [path.join(canvasDist, 'workspace.js'), 'canvas-dist/workspace.js'],
+  [path.join(canvasDist, 'workspace.css'), 'canvas-dist/workspace.css'],
+  ...schemaFiles.map(file => [path.join(distDir, 'schema', file), `schema/${file}`]),
+  ...schemaFiles.map(file => [path.join(serverDist, 'schema', file), `server/schema/${file}`]),
+];
+for (const [filePath, label] of coreChecks) {
+  await assertNonEmptyFile(filePath, label);
+}
+
+// 自动对照 canvas-dist 内引用的 /ui/ 静态资源（SVG/字体等），防止打包漏项。
+const canvasAssetRefs = new Set();
+for (const entry of ['index.html', 'workspace.js', 'workspace.css']) {
+  const text = await readFile(path.join(canvasDist, entry), 'utf8');
+  for (const match of text.matchAll(/\/ui\/([A-Za-z0-9_.-]+\.(?:js|css|svg|woff2?|ttf))/g)) {
+    canvasAssetRefs.add(match[1]);
+  }
+}
+for (const asset of canvasAssetRefs) {
+  await assertNonEmptyFile(path.join(canvasDist, asset), `canvas-dist/${asset}`);
+}
+
+const requiredFiles = Array.from(new Set([
+  ...(await collectFiles(distDir, '', new Set(['runtime-manifest.json']))),
+  ...(await collectFiles(serverDist, 'server')),
+  ...(await collectFiles(canvasDist, 'canvas-dist')),
+])).sort();
+
+await writeFile(
+  path.join(distDir, 'runtime-manifest.json'),
+  JSON.stringify({ version: RUNTIME_VERSION, requiredFiles }, null, 2) + '\n',
+  'utf8',
+);
