@@ -81,6 +81,7 @@ export const devicePresets = {
   },
   'iphone-duo-unfolded': {
     w: 951, h: 669, kind: 'phone', category: 'mobile', label: 'iPhone Duo 内屏', listed: true,
+    defaultOrientation: 'landscape',
     insets: [0, 34], insetsPortrait: [0, 84, 34, 0], insetsLandscape: [0, 84, 34, 0],
     statusPosition: 'right', cameraCutout: false,
     source: '旧原型画布取值', confidence: 'high',
@@ -164,10 +165,15 @@ export function deviceGeometry(scene, layout, defaults, devices) {
   const category = categoryForDevice(size, devices);
   const isPc = kind === 'pc' || category === 'pc';
   const orientationLocked = Boolean(isPc || size.orientationLocked);
-  const orientation = !orientationLocked && scene.context?.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const defaultOrientation = size.defaultOrientation === 'landscape' ? 'landscape' : 'portrait';
+  const requestedOrientation = scene.context?.orientation === 'landscape' || scene.context?.orientation === 'portrait'
+    ? scene.context.orientation
+    : defaultOrientation;
+  const orientation = orientationLocked ? defaultOrientation : requestedOrientation;
   const landscape = orientation === 'landscape';
-  const baseW = landscape ? size.h : size.w;
-  const baseH = landscape ? size.w : size.h;
+  const rotated = orientation !== defaultOrientation;
+  const baseW = rotated ? size.h : size.w;
+  const baseH = rotated ? size.w : size.h;
   const w = layout?.w ?? baseW;
   const h = layout?.h ?? baseH;
   const safeArea = scene.context?.safeArea;
@@ -186,7 +192,7 @@ export function deviceGeometry(scene, layout, defaults, devices) {
   const horizontal = Math.min(1, Math.max(0, w - 1) / (left + right || 1));
   const statusPosition = size.statusPosition === 'right' ? 'right' : 'top';
   return {
-    w, h, kind, category, orientation, isPc,
+    w, h, kind, category, orientation, defaultOrientation, isPc,
     presetId,
     label: size.label ?? presetId ?? `${w} × ${h}`,
     radius: Math.min(w, h) * radiusRatio[kind],

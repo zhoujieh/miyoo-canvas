@@ -292,7 +292,8 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
   async function saveOrientation(orientation) {
     if (orientation === board.device.orientation) return;
     const base = { item, etag };
-    const next = orientation === 'portrait' && !item.context?.orientation ? null : orientation;
+    const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
+    const next = orientation === defaultOrientation && !item.context?.orientation ? null : orientation;
     const result = await history.save({ scene: id }, { context: { orientation: next } }, base);
     if (!result.ok) history.report(result);
   }

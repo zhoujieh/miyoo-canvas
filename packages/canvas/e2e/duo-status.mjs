@@ -236,76 +236,77 @@ try {
       assert.equal(clicked, true, `未找到方向按钮: ${label}`);
     };
 
-    const verifyOrientationToggle = async ({ boardId, defaultSize, toggledSize, hasCamera }) => {
-      await b.click(`[data-board="${boardId}"] .board-title`);
-      await waitFor(
-        () => b.evaluate(([id, expectedW]) => {
-          const boardSelected = document.querySelector(`[data-board="${id}"]`)?.hasAttribute('data-board-selected');
-          const widthInput = document.querySelector('input[aria-label="画板宽度"]');
-          const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
-          const enabled = radios.length === 2 && radios.every(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled') && el.dataset.disabled !== 'true');
-          return boardSelected && widthInput?.value === String(expectedW) && enabled;
-        }, [boardId, defaultSize.w]),
-        `${boardId} 属性面板方向开关`,
-      );
-      const lockInfo = await b.evaluate(() => {
-        const reason = document.querySelector('[data-testid="orientation-lock-reason"]');
-        const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
-        return {
-          hasReason: Boolean(reason),
-          radioCount: radios.length,
-          anyDisabled: radios.some(el => el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('disabled') || el.dataset.disabled === 'true'),
-        };
-      });
-      assert.equal(lockInfo.hasReason, false);
-      assert.equal(lockInfo.radioCount, 2);
-      assert.equal(lockInfo.anyDisabled, false);
+    const verifyOrientationToggle = async ({ boardId, defaultOrientation, toggledOrientation, defaultSize, toggledSize, hasCamera }) => {
+      const selectAndWaitInspector = async (expectedW, expectedOrientation, label) => {
+        await b.click(`[data-board="${boardId}"] .board-title`);
+        await waitFor(
+          () => b.evaluate(([id, w, orientation]) => {
+            const boardSelected = document.querySelector(`[data-board="${id}"]`)?.hasAttribute('data-board-selected');
+            const widthInput = document.querySelector('input[aria-label="画板宽度"]');
+            const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
+            const active = radios.find(el => el.getAttribute('aria-checked') === 'true')?.dataset.value;
+            const enabled = radios.length === 2 && radios.every(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled') && el.dataset.disabled !== 'true');
+            return boardSelected && widthInput?.value === String(w) && active === orientation && enabled;
+          }, [boardId, expectedW, expectedOrientation]),
+          label,
+        );
+      };
 
-      // 1. 从默认方向切到另一方向
-      await clickOrientation('横屏');
+      const orientationLabel = value => (value === 'landscape' ? '横屏' : '竖屏');
+
+      await selectAndWaitInspector(defaultSize.w, defaultOrientation, `${boardId} 默认方向属性面板`);
+      assert.equal(await b.evaluate(() => Boolean(document.querySelector('[data-testid="orientation-lock-reason"]'))), false);
+      assertDuoLayout(await readBoardMetrics(boardId), { ...defaultSize, hasCamera });
+
+      // 1. 从默认方向切到另一方向并验证刷新持久化
+      await clickOrientation(orientationLabel(toggledOrientation));
       await waitFor(
         () => b.evaluate(([id, expectedW]) => {
           const el = document.querySelector(`[data-board="${id}"] .device-screen`);
           return el && parseFloat(el.style.width) === expectedW;
         }, [boardId, toggledSize.w]),
-        `${boardId} 切换横屏尺寸`,
+        `${boardId} 切换为 ${toggledOrientation}`,
       );
       assertDuoLayout(await readBoardMetrics(boardId), { ...toggledSize, hasCamera });
 
-      // 2. 刷新页面确认配置持久化
       await b.call('Page.reload');
       await waitFor(
         () => b.evaluate(([id, expectedW]) => {
           const el = document.querySelector(`[data-board="${id}"] .device-screen`);
           return el && parseFloat(el.style.width) === expectedW;
         }, [boardId, toggledSize.w]),
-        `${boardId} 刷新后保持横屏尺寸`,
+        `${boardId} 刷新后保持 ${toggledOrientation}`,
       );
       assertDuoLayout(await readBoardMetrics(boardId), { ...toggledSize, hasCamera });
 
-      // 3. 进入编辑模式并切回默认方向
       await b.key('v');
       await b.wait('#canvas-inspector:not([inert])');
-      await b.click(`[data-board="${boardId}"] .board-title`);
-      await waitFor(
-        () => b.evaluate(([id, expectedW]) => {
-          const boardSelected = document.querySelector(`[data-board="${id}"]`)?.hasAttribute('data-board-selected');
-          const widthInput = document.querySelector('input[aria-label="画板宽度"]');
-          const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
-          const enabled = radios.length === 2 && radios.every(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled') && el.dataset.disabled !== 'true');
-          return boardSelected && widthInput?.value === String(expectedW) && enabled;
-        }, [boardId, toggledSize.w]),
-        `${boardId} 刷新后方向开关`,
-      );
-      await clickOrientation('竖屏');
+      await selectAndWaitInspector(toggledSize.w, toggledOrientation, `${boardId} 刷新后方向控件同步`);
+
+      // 2. 切回原方向并再次验证刷新持久化
+      await clickOrientation(orientationLabel(defaultOrientation));
       await waitFor(
         () => b.evaluate(([id, expectedW]) => {
           const el = document.querySelector(`[data-board="${id}"] .device-screen`);
           return el && parseFloat(el.style.width) === expectedW;
         }, [boardId, defaultSize.w]),
-        `${boardId} 切回默认方向尺寸`,
+        `${boardId} 切回 ${defaultOrientation}`,
       );
       assertDuoLayout(await readBoardMetrics(boardId), { ...defaultSize, hasCamera });
+
+      await b.call('Page.reload');
+      await waitFor(
+        () => b.evaluate(([id, expectedW]) => {
+          const el = document.querySelector(`[data-board="${id}"] .device-screen`);
+          return el && parseFloat(el.style.width) === expectedW;
+        }, [boardId, defaultSize.w]),
+        `${boardId} 切回后刷新保持 ${defaultOrientation}`,
+      );
+      assertDuoLayout(await readBoardMetrics(boardId), { ...defaultSize, hasCamera });
+
+      await b.key('v');
+      await b.wait('#canvas-inspector:not([inert])');
+      await selectAndWaitInspector(defaultSize.w, defaultOrientation, `${boardId} 切回后方向控件同步`);
     };
 
     // 进入编辑模式并验证外屏与内屏均可切换横竖屏、刷新后保持且两侧状态栏/安全区一致
@@ -313,12 +314,16 @@ try {
     await b.wait('#canvas-inspector:not([inert])');
     await verifyOrientationToggle({
       boardId: 'duo-outer',
+      defaultOrientation: 'portrait',
+      toggledOrientation: 'landscape',
       defaultSize: { w: 466, h: 678 },
       toggledSize: { w: 678, h: 466 },
       hasCamera: true,
     });
     await verifyOrientationToggle({
       boardId: 'duo-unfolded',
+      defaultOrientation: 'landscape',
+      toggledOrientation: 'portrait',
       defaultSize: { w: 951, h: 669 },
       toggledSize: { w: 669, h: 951 },
       hasCamera: false,
