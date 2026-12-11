@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
+import { Button, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { categoryForDevice, defaultDeviceForCategory, deviceCategoryLabels, devicePresets, listedPresetsForCategory } from './devices.mjs';
@@ -258,16 +258,6 @@ export function HistoryActions({ history, subject = '属性修改' }) {
         isDisabled={history.pending || !history.canRedo} onClick={() => history.restore(true)} />
     </ShortcutTooltip>
   </>;
-}
-
-export function BoardHistoryMenu({ history }) {
-  return <DropdownMenu placement="below" alignment="end" presentation="popover"
-    renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost" label="属性修改记录"
-      icon={<Glyph name="Ellipsis" />} />}
-    items={[
-      { label: "撤销属性修改", icon: <Glyph name="Undo2" />, isDisabled: history.pending || !history.canUndo, onClick: () => history.restore() },
-      { label: "重做属性修改", icon: <Glyph name="Redo2" />, isDisabled: history.pending || !history.canRedo, onClick: () => history.restore(true) },
-    ]} />;
 }
 
 export function BoardProperties({ data, id, boards, bridges, history, oversizedServices }) {

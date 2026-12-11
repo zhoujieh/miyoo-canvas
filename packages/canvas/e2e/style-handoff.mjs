@@ -652,16 +652,18 @@ try {
     await b.focus(plane);
     await b.key('v');
     await visibleText(panelTitle, '确认订单');
-    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-actions');
-    await clickNamed('撤销属性修改', '[popover]:popover-open');
+    assert.deepEqual(await b.evaluate(() => ({
+      historyMenu: document.querySelectorAll('.workspace-inspector [aria-label="属性修改记录"]').length,
+      panelUndo: document.querySelectorAll('.workspace-inspector button[aria-label^="撤销"], .workspace-inspector button[aria-label^="重做"]').length,
+    })), { historyMenu: 0, panelUndo: 0 });
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '撤销自定义设备');
     await visibleText(device, "studio-tablet");
     await waitFor(() => b.evaluate(selector => {
       const frame = document.querySelector(selector);
       return frame.offsetWidth === 720 && frame.offsetHeight === 960;
     }, iframe("checkout")), "预设画板渲染为 720 × 960");
-    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-actions');
-    await clickNamed('撤销属性修改', '[popover]:popover-open');
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
     await waitFor(async () => (await savedDevice()) === undefined, '撤销设备预设');
     await visibleText('.workspace-inspector', '390 × 700');
 

@@ -687,10 +687,10 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       }
     }
     if (state === 'S17' && variant === 'board-properties' && body.querySelector('.ui-board-properties')) {
-      if (!buttons.some(button => button.getAttribute('aria-label') === '属性修改记录') ||
-          buttons.at(-1)?.getAttribute('aria-label') !== '关闭检查器' ||
-          body.querySelector('[aria-label="属性修改记录"]')) {
-        issue('panelStructure', header, '属性修改记录位于头块，关闭检查器在最右端');
+      if (header.querySelector('[aria-label="属性修改记录"]') ||
+          body.querySelector('[aria-label="属性修改记录"]') ||
+          (buttons.length && buttons.at(-1)?.getAttribute('aria-label') !== '关闭检查器')) {
+        issue('panelStructure', header, '画板属性面板不得包含属性修改记录，关闭检查器在最右端');
       }
     }
     const firstGap = bodyFirst ? bounds(bodyFirst).top + body.scrollTop - bounds(header).bottom : null;
