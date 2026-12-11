@@ -191,6 +191,10 @@ try {
       { id: 'b-tablet', title: '平板容器', device: 'ipad-pro-13', status: 'ready', source: { kind: 'url', service: 'app-web', path: '/legacy' } },
       { id: 'b-raw', title: '禁用改写', device: 'phone', status: 'ready', source: { kind: 'url', service: 'raw-web', path: '/raw-immersive' } },
     ],
+    links: [
+      { id: 'l-split-anchor', kind: 'navigate', from: 'b-split', to: 'b-legacy', label: '沉浸连线', anchor: { selector: '#dyn-box', side: 'right' } },
+      { id: 'l-legacy-anchor', kind: 'navigate', from: 'b-legacy', to: 'b-explicit', label: '缩进连线', anchor: { selector: 'header', side: 'right' } },
+    ],
     defaults: { device: 'phone', theme: 'light' },
   };
   const layoutDoc = {
@@ -410,6 +414,46 @@ try {
     assert.equal(afterRotateProbe.topVar, '0px');
     assert.equal(afterRotateProbe.heroPaddingLeft, '74px');
 
+    const measureLeadError = async (boardId, framePath, selector, linkId, side = 'right') => {
+      let lastErr = Infinity;
+      await waitFor(async () => {
+        if (!await b.query(`[data-board="${boardId}"] [data-link-lead="${linkId}"] .flow-link-dot`)) return false;
+        const elemRect = await evalFrame(framePath, `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        })()`);
+        if (!elemRect) return false;
+        const coords = await b.evaluate((bid, lid) => {
+          const iframe = document.querySelector(`[data-board="${bid}"] iframe.board-live-frame`);
+          const dot = document.querySelector(`[data-board="${bid}"] [data-link-lead="${lid}"] .flow-link-dot`);
+          if (!iframe || !dot || !iframe.offsetWidth || !iframe.offsetHeight) return null;
+          const fr = iframe.getBoundingClientRect();
+          const dr = dot.getBoundingClientRect();
+          return {
+            sx: fr.width / iframe.offsetWidth,
+            sy: fr.height / iframe.offsetHeight,
+            frLeft: fr.left,
+            frTop: fr.top,
+            dotX: dr.left + dr.width / 2,
+            dotY: dr.top + dr.height / 2,
+          };
+        }, boardId, linkId);
+        if (!coords) return false;
+        const localX = side === 'left' ? elemRect.left : side === 'right' ? elemRect.right : (elemRect.left + elemRect.right) / 2;
+        const localY = side === 'top' ? elemRect.top : side === 'bottom' ? elemRect.bottom : (elemRect.top + elemRect.bottom) / 2;
+        const expX = coords.frLeft + localX * coords.sx;
+        const expY = coords.frTop + localY * coords.sy;
+        lastErr = Math.hypot(coords.dotX - expX, coords.dotY - expY);
+        return lastErr <= 1;
+      }, `${linkId} 连线锚点收敛到 <= 1px (当前 ${lastErr.toFixed(3)}px)`, 4000);
+      return lastErr;
+    };
+
+    const splitLandscapeErr = await measureLeadError('b-split', '/immersive-gz', '#dyn-box', 'l-split-anchor', 'right');
+    assert.ok(splitLandscapeErr <= 1, `沉浸横屏元素锚点起点误差需 <= 1px，实测 ${splitLandscapeErr.toFixed(3)}px`);
+
     // 切换三大类至 PC（不改写、无方向切换），再切换回平板与手机
     await b.click('.ui-board-properties button[role="radio"][data-value="pc"]');
     await b.click('.ui-board-properties [aria-label="设备"] button[role="combobox"]');
@@ -470,6 +514,30 @@ try {
       const tone = strip?.querySelector('[data-slot="left"]')?.dataset.tone;
       return strip?.style.background?.includes('254, 240, 138') && tone === 'dark';
     }, board('b-legacy')), 'context.statusBarColor=#fef08a 覆盖宿主条并切深色图标');
+    const legacyPortraitErr = await measureLeadError('b-legacy', '/legacy', 'header', 'l-legacy-anchor', 'right');
+    assert.ok(legacyPortraitErr <= 1, `未消费安全区竖屏锚点起点误差需 <= 1px，实测 ${legacyPortraitErr.toFixed(3)}px`);
+    const legacyLandscapePatch = await b.evaluate(async () => {
+      const current = await fetch('/api/canvas').then(r => r.json());
+      const res = await fetch('/api/canvas', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
+        body: JSON.stringify({ scene: 'b-legacy', changes: { context: { orientation: 'landscape' } } }),
+      });
+      return res.status;
+    });
+    assert.equal(legacyLandscapePatch, 200);
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === (874 - 62 - 62) && el.offsetHeight === (402 - 21);
+    }, content('b-legacy')), 'b-legacy 切横屏后缩进左右 62px 底 21px');
+    await delay(150);
+    const legacyLandscapeErr = await measureLeadError('b-legacy', '/legacy', 'header', 'l-legacy-anchor', 'right');
+    assert.ok(legacyLandscapeErr <= 1, `未消费安全区横屏锚点起点误差需 <= 1px，实测 ${legacyLandscapeErr.toFixed(3)}px`);
+    console.log('实测 连线元素锚点误差(px)', JSON.stringify({
+      splitLandscape: Number(splitLandscapeErr.toFixed(3)),
+      legacyPortrait: Number(legacyPortraitErr.toFixed(3)),
+      legacyLandscape: Number(legacyLandscapeErr.toFixed(3)),
+    }));
 
     // 导航到无 safeAreaAck 页面验证 ~4.5s 超时回退
     await ensureLive('b-dark-img');

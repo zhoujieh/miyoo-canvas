@@ -77,7 +77,9 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
       const bridge = bridges.get(edge.from);
       if (!bridge?.ready) continue;
       const entry = bridge.linkAnchors?.[edge.id];
-      if (entry?.status === 'resolved' && entry.rect) resolved.set(edge.id, entry);
+      if (entry?.status === 'resolved' && entry.rect) {
+        resolved.set(edge.id, { ...entry, consumed: bridge.shellState?.consumed });
+      }
     }
     return resolved.size ? resolved : null;
   }, [scene.edges, live, bridges, bridgeVersion, overlays, zoomReady]);

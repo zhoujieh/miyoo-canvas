@@ -155,7 +155,7 @@
 
   let rewritingDynamicCss = false;
   function rewriteDomCssNode(node) {
-    if (isPc || !rewriteEnabled || rewritingDynamicCss || !(node instanceof Element)) return;
+    if (isPc || !rewriteEnabled || rewritingDynamicCss || !(typeof Element !== 'undefined' ? node instanceof Element : node?.nodeType === 1)) return;
     if (node.id === 'miyoo-safe-style' || node.closest('[data-miyoo-overlay]')) return;
     rewritingDynamicCss = true;
     try {
@@ -1512,15 +1512,20 @@
       return entry;
     }
   }
+  const isElementNode = node => (typeof Element !== 'undefined' ? node instanceof Element : Boolean(node && node.nodeType === 1));
+  const isImageEl = el => typeof HTMLImageElement !== 'undefined' && el instanceof HTMLImageElement;
+  const isMediaOrCanvasEl = el => isImageEl(el)
+    || (typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)
+    || (typeof HTMLCanvasElement !== 'undefined' && el instanceof HTMLCanvasElement);
   function sampleImageElement(el, rect, x, y, fit = 'fill') {
-    if (el instanceof HTMLImageElement && (!el.complete || !el.naturalWidth)) {
+    if (isImageEl(el) && (!el.complete || !el.naturalWidth)) {
       if (!el.dataset.miyooWatchLoad) {
         el.dataset.miyooWatchLoad = '1';
         el.addEventListener('load', () => scheduleStatusSample(), { once: true });
       }
       return { status: 'pending' };
     }
-    const key = el instanceof HTMLImageElement ? el.currentSrc || el.src : el;
+    const key = isImageEl(el) ? el.currentSrc || el.src : el;
     const grid = getImageGrid(el, key);
     if (grid.status !== 'ok') return grid;
     const nw = grid.nw || rect.width, nh = grid.nh || rect.height;
@@ -1589,7 +1594,7 @@
   function samplePoint(x, y) {
     const cx = Math.min(Math.max(1, x), Math.max(1, window.innerWidth - 1));
     const cy = Math.min(Math.max(1, y), Math.max(1, window.innerHeight - 1));
-    const hit = document.elementsFromPoint(cx, cy).filter(el => el instanceof Element && !el.closest('[data-miyoo-overlay]'));
+    const hit = document.elementsFromPoint(cx, cy).filter(el => isElementNode(el) && !el.closest?.('[data-miyoo-overlay]'));
     const explicit = explicitToneFor(hit);
     if (explicit) return { explicit, confidence: 'high' };
     let r = 0, g = 0, b = 0, a = 0;
@@ -1604,7 +1609,7 @@
       const elOpacity = Math.max(0, Math.min(1, parseFloat(cs.opacity) || 0));
       if (cs.visibility === 'hidden' || elOpacity === 0) continue;
       const rect = el.getBoundingClientRect();
-      if (el instanceof HTMLImageElement || el instanceof HTMLVideoElement || el instanceof HTMLCanvasElement) {
+      if (isMediaOrCanvasEl(el)) {
         const fit = cs.objectFit || 'fill';
         const sampled = sampleImageElement(el, rect, cx, cy, fit);
         if (sampled?.status === 'tainted' && rect.width >= window.innerWidth * 0.8 && rect.height >= 64 && rect.top <= 4) {
@@ -1820,7 +1825,7 @@
             else if (m.type === 'characterData') rewriteDomCssNode(m.target.parentElement);
             else if (m.type === 'childList') {
               for (const node of m.addedNodes) {
-                if (node instanceof Element) {
+                if (isElementNode(node)) {
                   rewriteDomCssNode(node);
                   node.querySelectorAll?.('style, [style]').forEach(rewriteDomCssNode);
                 }
