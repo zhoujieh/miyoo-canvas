@@ -51,8 +51,8 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `iphone-16-pro`（`402×874`，iPhone 16 Pro）
   - `iphone-16-pro-max`（`440×956`，iPhone 16 Pro Max）
   - `iphone-air`（`420×912`，iPhone Air，安全区为推测）
-  - `iphone-duo-outer`（`466×678`，iPhone Duo 外屏，状态栏在右侧竖排，不支持横竖屏切换，旧原型画布取值）
-  - `iphone-duo-unfolded`（`951×669`，iPhone Duo 内屏，状态栏在右侧竖排，不支持横竖屏切换，旧原型画布取值）
+  - `iphone-duo-outer`（`466×678`，iPhone Duo 外屏，状态栏在右侧竖排，默认竖屏，支持横竖屏切换，旧原型画布取值）
+  - `iphone-duo-unfolded`（`951×669`，iPhone Duo 内屏，状态栏在右侧竖排，默认横屏 `landscape`，支持横竖屏切换，旧原型画布取值）
   - `pixel-8`（`412×915`，Pixel 8）
   - `galaxy-s24`（`360×780`，Galaxy S24）
 - **平板端（tablet）**：
@@ -69,7 +69,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 `miyoo_upsert_board` 支持 `context` 参数（对象或 `null` 清除，对象内任意单键传 `null` 可删除该键，并支持 `x-*` 扩展键）：
 
-- **`orientation`**：`portrait`（竖屏，默认）或 `landscape`（横屏，非 PC 设备自动互换宽高与横屏安全区）。
+- **`orientation`**：`portrait`（竖屏，大多数移动端/平板预设默认）或 `landscape`（横屏，非 PC 设备切换方向时自动互换宽高与横屏安全区；例外：`iphone-duo-unfolded` 默认 `landscape`）。
 - **`host`**：宿主类型，如 `app-ios`、`app-android`、`browser` 或自定义字符串。当设备为手机或平板、源为真实页面且 `host` 为 `app-ios` / `app-android` 时启用 App 容器模式。
 - **`navigation`**：`stack`（默认，点击页面内同源链接压入二级页面栈，上限 8 层）或 `single`（仅单层，不拦截压栈）。
 - **`statusBarColor`**：`#RGB` 或 `#RRGGBB`，覆盖主层状态栏底色；二级页面不继承宿主 `tabBar` 与 `statusBarColor`。

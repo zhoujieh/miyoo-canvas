@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createCanvasTools, MAX_STDIN_LINE_BYTES } from '../server.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
-import { devicePresets } from '../../canvas/src/board/devices.mjs';
+import { deviceGeometry, devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNames } from '../../canvas/src/ui/icon-names.mjs';
 import { CANVAS_HOSTNAME, canvasOriginFor, LEGACY_CANVAS_HOSTNAME, stopRunningServer } from '../../server/control.mjs';
 import { projectIdFor, resolveProjectLocation } from '../../server/project-location.mjs';
@@ -859,6 +859,9 @@ test('MCP 设备预设、图标键名与 guide.md/schema 保持同步', async t 
     assert.ok(guideFromDisk.includes(id), `guide.md 缺少预设 ${id}`);
     assert.ok(guideFromDisk.includes(`${preset.w}×${preset.h}`), `guide.md 缺少预设尺寸 ${id} (${preset.w}×${preset.h})`);
   }
+  assert.ok(!guideFromDisk.includes('不支持横竖屏切换'), 'guide.md 不应再写 Duo 不支持横竖屏切换');
+  assert.ok(!guideFromDisk.includes('不支持切换方向'), 'guide.md 不应再写 Duo 不支持切换方向');
+  assert.ok(guideFromDisk.includes('`iphone-duo-unfolded` 默认 `landscape`'), 'guide.md 应写明 iphone-duo-unfolded 默认横屏例外');
   for (const icon of iconNames) {
     assert.ok(guideFromDisk.includes(`\`${icon}\``), `guide.md 缺少 tabBar 图标 ${icon}`);
   }
@@ -922,4 +925,74 @@ test('miyoo_upsert_board 支持 context 合并/删键/白名单校验及横屏�
   // context: null 清除整个 context。
   const res3 = await c.tool('miyoo_upsert_board', { boardId: 'app-home', context: null });
   assert.equal(res3.board.context, undefined);
+});
+
+test('Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 MCP 与画布尺寸一致且相邻排布不重叠', async t => {
+  const cases = [
+    { device: 'iphone-duo-unfolded', orientation: undefined, expected: { w: 951, h: 669 } },
+    { device: 'iphone-duo-unfolded', orientation: 'landscape', expected: { w: 951, h: 669 } },
+    { device: 'iphone-duo-unfolded', orientation: 'portrait', expected: { w: 669, h: 951 } },
+    { device: 'iphone-duo-outer', orientation: undefined, expected: { w: 466, h: 678 } },
+    { device: 'iphone-duo-outer', orientation: 'portrait', expected: { w: 466, h: 678 } },
+    { device: 'iphone-duo-outer', orientation: 'landscape', expected: { w: 678, h: 466 } },
+  ];
+
+  for (const { device, orientation, expected } of cases) {
+    const board = orientation ? { device, context: { orientation } } : { device };
+    const mcpSize = resolveBoardSize(board, {}, undefined);
+    const canvasGeo = deviceGeometry(board, undefined, {}, undefined);
+    assert.deepEqual(mcpSize, expected, `${device} (${orientation ?? 'unset'}) MCP 尺寸不符`);
+    assert.deepEqual({ w: canvasGeo.w, h: canvasGeo.h }, expected, `${device} (${orientation ?? 'unset'}) 画布尺寸不符`);
+  }
+
+  const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-duo-layout-'));
+  await cp(fixture, project, { recursive: true });
+  t.after(() => rm(project, { recursive: true, force: true }));
+
+  const c = launch(t, ['--project', project, '--server', canvasOriginFor(49996)]);
+  const parent = 'duo-group';
+  const created = [];
+  for (let i = 0; i < cases.length; i++) {
+    const { device, orientation, expected } = cases[i];
+    const boardId = `duo-${i}`;
+    const res = await c.tool('miyoo_upsert_board', {
+      boardId,
+      title: `Duo ${i}`,
+      parent,
+      parentTitle: 'Duo 分组',
+      device,
+      ...(orientation ? { context: { orientation } } : {}),
+    });
+    assert.deepEqual(resolveBoardSize(res.board, {}, undefined), expected);
+    const geo = deviceGeometry(res.board, undefined, {}, undefined);
+    assert.deepEqual({ w: geo.w, h: geo.h }, expected);
+    created.push({ id: boardId, ...expected });
+  }
+
+  const state = await c.tool('miyoo_get_state', {});
+  const rects = created.map(item => {
+    const found = state.boards.find(b => b.id === item.id);
+    assert.ok(
+      found?.position && Number.isFinite(found.position.x) && Number.isFinite(found.position.y),
+      `缺少画板 ${item.id} 坐标`,
+    );
+    return { id: item.id, x: found.position.x, y: found.position.y, w: item.w, h: item.h };
+  });
+
+  // 校验首个画板与相邻画板间距及所有画板均无重叠（含 44px 标题带）。
+  assert.equal(rects[0].x, 0);
+  assert.equal(rects[0].y, 0);
+  assert.equal(rects[1].x, rects[0].x + 951 + 160);
+  assert.equal(rects[1].y, 0);
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i];
+      const b = rects[j];
+      const overlap = a.x < b.x + b.w &&
+        a.x + a.w > b.x &&
+        a.y < b.y + b.h + 44 &&
+        a.y + a.h + 44 > b.y;
+      assert.equal(overlap, false, `${a.id} 与 ${b.id} 发生重叠`);
+    }
+  }
 });
