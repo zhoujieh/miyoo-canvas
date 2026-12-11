@@ -191,6 +191,80 @@
 
   if (!isPc) applySafeArea(currentSafeArea, false);
 
+  // —— 容器适配器：把画板模拟成真实 App 容器（由服务配置 container 声明，核心代码不含任何业务写死） ——
+  // 让页面走和真机一致的分支：URL 带上 App 标识参数、预置本地缓存、提供与当前设备框一致的 JSBridge 桩。
+  let container = null;
+  try {
+    const raw = !isPc && script?.dataset.miyooContainer && JSON.parse(script.dataset.miyooContainer);
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) container = raw;
+  } catch { /* 忽略格式异常的容器配置。 */ }
+  let containerVars = { ...(container?.vars && typeof container.vars === 'object' ? container.vars : {}) };
+  const containerValues = () => ({ top: currentSafeArea.top, right: currentSafeArea.right, bottom: currentSafeArea.bottom, left: currentSafeArea.left, ...containerVars });
+  function fillTemplate(value) {
+    if (typeof value === 'string') {
+      const whole = /^\$\{(\w+)\}$/.exec(value);
+      if (whole) return containerValues()[whole[1]] ?? '';
+      return value.replace(/\$\{(\w+)\}/g, (_, key) => String(containerValues()[key] ?? ''));
+    }
+    if (Array.isArray(value)) return value.map(fillTemplate);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fillTemplate(item)]));
+    return value;
+  }
+  function seedContainerStorage() {
+    if (!container?.storage || typeof container.storage !== 'object') return;
+    for (const [key, template] of Object.entries(container.storage)) {
+      try {
+        const value = fillTemplate(template);
+        window.localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+      } catch { /* 沙箱或禁用存储时跳过。 */ }
+    }
+  }
+  function installContainer() {
+    if (!container) return;
+    if (typeof container.userAgentAppend === 'string' && container.userAgentAppend) {
+      // 只改页面里读到的 UA（容器标识，如微信 WebView 的 MicroMessenger）；请求头不变。
+      try {
+        const original = navigator.userAgent;
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => original + container.userAgentAppend });
+      } catch { /* 运行环境不允许覆盖时跳过。 */ }
+    }
+    if (container.kind !== 'app') return;
+    try {
+      const url = new URL(location.href);
+      let changed = false;
+      for (const [key, template] of Object.entries(container.query && typeof container.query === 'object' ? container.query : {})) {
+        const value = fillTemplate(template);
+        if (value !== '' && !url.searchParams.has(key)) { url.searchParams.set(key, String(value)); changed = true; }
+      }
+      if (changed) history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    } catch { /* 无法改写地址时保持原样。 */ }
+    seedContainerStorage();
+    const config = container.bridge;
+    if (!config || typeof config.global !== 'string' || !config.global || window[config.global]) return;
+    const pick = (data, path) => String(path || 'id').split('.').reduce((node, key) => (node && typeof node === 'object' ? node[key] : undefined), data);
+    const stub = {
+      callHandler(name, data, callback) {
+        const handler = config.handlers?.[name];
+        const spec = handler?.methods?.[pick(data, handler.methodPath)];
+        let result = null;
+        if (spec) {
+          const value = fillTemplate(spec.response);
+          result = spec.as === 'string' && typeof value !== 'string' ? JSON.stringify(value) : value;
+        }
+        Promise.resolve().then(() => { if (typeof callback === 'function') callback(result); });
+      },
+      registerHandler() {}, init() {}, send() {}, disableJavascriptAlerts() {},
+    };
+    try { window[config.global] = stub; } catch { return; }
+    const ready = typeof config.readyEvent === 'string' && config.readyEvent;
+    const fire = () => { try { document.dispatchEvent(new Event(ready)); } catch { /* 忽略。 */ } };
+    if (ready) {
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fire, { once: true });
+      else fire();
+    }
+  }
+  installContainer();
+
   const safeAreaVarMap = {
     'safe-area-inset-top': '--miyoo-safe-top',
     'safe-area-inset-right': '--miyoo-safe-right',
@@ -1622,7 +1696,7 @@
   };
 
   window.__miyooSafeAreaAck = function (consumed) {
-    const normalized = {
+    explicitConsumed = {
       top: Boolean(consumed?.top),
       right: Boolean(consumed?.right),
       bottom: Boolean(consumed?.bottom),
@@ -1631,8 +1705,7 @@
     explicitAck = true;
     unlater(autoConsumeTimer);
     autoConsumeTimer = 0;
-    pendingConsumed = normalized;
-    if (binding) signal('safeAreaAck', { consumed: normalized });
+    applyDecision();
   };
 
   // 自动接管检测：没有主动调用 __miyooSafeAreaAck 的真实页面（例如业务页自己用
@@ -1729,32 +1802,100 @@
     return found;
   }
 
-  function commitAutoConsumed(consumed) {
-    autoSent = consumed;
-    autoSentSig = JSON.stringify(consumed);
-    autoPendingSig = null;
-    pendingConsumed = consumed;
-    if (binding) signal('safeAreaAck', { consumed });
+  // —— 安全区判定：优先级 画板设置 > 页面显式声明 > 服务配置 / 容器适配器 > 自动检测（含路由记忆）> 默认由画布代垫 ——
+  const allEdges = value => ({ top: value, right: value, bottom: value, left: value });
+  const validModes = ['auto', 'page', 'host'];
+  const serviceMode = validModes.includes(script?.dataset.miyooSafeMode) ? script.dataset.miyooSafeMode : 'auto';
+  let sceneMode = validModes.includes(script?.dataset.miyooSceneMode) ? script.dataset.miyooSceneMode : 'auto';
+  let explicitConsumed = null;
+  let lastMutationAt = 0;
+  let decisionSource = 'default';
+
+  function effectiveMode() {
+    if (sceneMode !== 'auto') return { mode: sceneMode, source: 'override' };
+    if (explicitAck) return { mode: 'fixed', source: 'declared', consumed: explicitConsumed };
+    if (serviceMode !== 'auto') return { mode: serviceMode, source: 'service' };
+    if (container?.kind === 'app') return { mode: 'page', source: 'adapter' };
+    return { mode: 'auto', source: 'default' };
   }
+
+  function commitConsumed(consumed, source) {
+    const sig = JSON.stringify(consumed) + '|' + source;
+    pendingConsumed = consumed;
+    decisionSource = source;
+    autoSent = consumed;
+    autoSentSig = sig;
+    autoPendingSig = null;
+    if (binding) signal('safeAreaAck', { consumed, source });
+  }
+
+  function applyDecision() {
+    if (isPc) return;
+    const eff = effectiveMode();
+    if (eff.mode === 'page') commitConsumed(allEdges(true), eff.source);
+    else if (eff.mode === 'host') commitConsumed(allEdges(false), eff.source);
+    else if (eff.mode === 'fixed') commitConsumed(eff.consumed, eff.source);
+    else scheduleAutoConsumeScan(50);
+  }
+
+  // 自动模式下的路由记忆：同一路由上次判定的结果，在新文档 / 路由切换的第一帧就沿用，避免「先缩进、渲染后再铺满」的跳动。
+  const routeKey = () => location.pathname + (location.hash || '').split('?')[0];
+  const memoryKey = 'miyoo-safe-memory';
+  function readMemory() {
+    try { return JSON.parse(sessionStorage.getItem(memoryKey) || '{}') || {}; } catch { return {}; }
+  }
+  function writeMemory(consumed) {
+    try {
+      const memory = readMemory();
+      memory[routeKey()] = consumed;
+      sessionStorage.setItem(memoryKey, JSON.stringify(memory));
+    } catch { /* 沙箱或禁用存储时不记忆。 */ }
+  }
+  function applyRemembered() {
+    if (effectiveMode().mode !== 'auto') return false;
+    const remembered = readMemory()[routeKey()];
+    if (!remembered || typeof remembered !== 'object') return false;
+    commitConsumed({ top: Boolean(remembered.top), right: Boolean(remembered.right), bottom: Boolean(remembered.bottom), left: Boolean(remembered.left) }, 'remembered');
+    return true;
+  }
+  const detectedSource = consumed => (consumed.top || consumed.right || consumed.bottom || consumed.left)
+    ? (declaredCover && !consumed.top && !consumed.left && !consumed.right ? 'cover' : 'detected') : 'default';
 
   function runAutoConsumeScan() {
     autoConsumeTimer = 0;
-    if (explicitAck || isPc || !rewriteEnabled) return;
+    if (isPc || !rewriteEnabled || effectiveMode().mode !== 'auto') return;
     let consumed;
     try { consumed = detectConsumedEdges(); } catch { return; }
-    const sig = JSON.stringify(consumed);
-    if (sig === autoSentSig) { autoPendingSig = null; return; }
-    // 新增接管的边立即回执，避免首屏多占一次；撤销接管（或首个全否结果）要连续两次一致才回执，防止页面渲染中途抖动。
+    const source = detectedSource(consumed);
+    const sig = JSON.stringify(consumed) + '|' + source;
+    const currentSig = autoSent ? JSON.stringify(autoSent) : null;
+    if (JSON.stringify(consumed) === currentSig) {
+      autoPendingSig = null;
+      if (sig !== autoSentSig) commitConsumed(consumed, source);
+      writeMemory(consumed);
+      return;
+    }
+    // 新增接管的边立即回执；撤销接管（或首个全否结果）要求页面已安静 1s 且连续两次一致，避免渲染中途抖动、
+    // 也避免尚未渲染完的页面被误判为「没用安全区」。
     const gained = safeEdges.some(edge => consumed[edge] && !(autoSent && autoSent[edge]));
-    if (gained || autoPendingSig === sig) { commitAutoConsumed(consumed); return; }
-    autoPendingSig = sig;
-    scheduleAutoConsumeScan(450);
+    if (gained) { commitConsumed(consumed, source); writeMemory(consumed); return; }
+    const quiet = Date.now() - lastMutationAt >= 1000;
+    if (quiet && autoPendingSig === sig) { commitConsumed(consumed, source); writeMemory(consumed); return; }
+    autoPendingSig = quiet ? sig : null;
+    scheduleAutoConsumeScan(500);
   }
 
   function scheduleAutoConsumeScan(delay = 150) {
-    if (autoConsumeTimer || explicitAck || isPc || !rewriteEnabled) return;
+    if (autoConsumeTimer || isPc || !rewriteEnabled || effectiveMode().mode !== 'auto') return;
     autoConsumeTimer = later(runAutoConsumeScan, delay);
   }
+
+  // 文档一开始就给出判定：非自动模式直接确定；自动模式先套用该路由上次的结果，再由检测校正。
+  if (effectiveMode().mode === 'auto') applyRemembered(); else applyDecision();
+  for (const type of ['hashchange', 'popstate']) {
+    window.addEventListener(type, () => { if (!applyRemembered()) scheduleAutoConsumeScan(); }, true);
+  }
+
 
   let stackEnabled = false;
   let hasStackParent = false;
@@ -2316,6 +2457,7 @@
       mountSurface();
       if (!sandboxed) startNested();
       pageObserver ??= new MutationObserver(mutations => {
+        lastMutationAt = Date.now();
         if (!isPc && rewriteEnabled) {
           for (const m of mutations) {
             if (m.type === 'attributes') rewriteDomCssNode(m.target);
@@ -2335,13 +2477,13 @@
       });
       if (!isPc && rewriteEnabled) document.querySelectorAll('style, [style]').forEach(rewriteDomCssNode);
       pageObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});
-      scheduleAutoConsumeScan();
+      applyDecision();
       window.addEventListener('load', () => scheduleAutoConsumeScan(), { once: true });
       const state = snapshot();
       publishedState = JSON.stringify(state);
       signal('state', { state });
       publishNavigationState();
-      if (pendingConsumed) signal('safeAreaAck', { consumed: pendingConsumed });
+      if (pendingConsumed) signal('safeAreaAck', { consumed: pendingConsumed, source: decisionSource });
       scheduleStatusSample();
       return;
     }
@@ -2350,11 +2492,14 @@
       if (typeof data.stackEnabled === 'boolean') stackEnabled = data.stackEnabled && !isPc;
       if (typeof data.hasStackParent === 'boolean') hasStackParent = data.hasStackParent;
       if (typeof data.themeParam === 'string') themeParam = data.themeParam;
+      if (data.safeAreaMode !== undefined) sceneMode = validModes.includes(data.safeAreaMode) ? data.safeAreaMode : 'auto';
+      containerVars = { ...containerVars, ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }), ...(typeof data.version === 'string' && data.version && { version: data.version }) };
+      seedContainerStorage();
       if (typeof data.theme === 'string') boardTheme = data.theme === 'dark' ? 'dark' : 'light';
       if (typeof CustomEvent === 'function') {
         window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...currentSafeArea } }));
       }
-      scheduleAutoConsumeScan();
+      applyDecision();
       publish();
       publishNavigationState();
       scheduleStatusSample();

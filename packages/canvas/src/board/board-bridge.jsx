@@ -190,7 +190,8 @@ export function useBridgeDocument(bridges, id) {
 }
 
 const defaultConsumed = Object.freeze({ top: false, right: false, bottom: false, left: false });
-const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null });
+const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null, source: 'default' });
+const safeAreaSources = ['override', 'declared', 'service', 'adapter', 'detected', 'cover', 'remembered', 'default'];
 
 export function useBridgeShell(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
@@ -230,9 +231,11 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   let consumed = defaultConsumed;
   let statusAppearance = null;
   let shellSnapshot = defaultShellSnapshot;
+  let decisionSource = 'default';
   let desiredSafeArea = null;
   let appliedSafeAreaSig = '';
   let pendingEarlyAck = null;
+  let pendingEarlySource = 'default';
   let ackTimer = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
@@ -240,13 +243,15 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     space = active;
   }
 
-  function updateShell(nextConsumed, nextAppearance) {
+  function updateShell(nextConsumed, nextAppearance, nextSource = decisionSource) {
     const cChanged = JSON.stringify(consumed) !== JSON.stringify(nextConsumed);
     const aChanged = JSON.stringify(statusAppearance) !== JSON.stringify(nextAppearance);
-    if (!cChanged && !aChanged) return false;
+    const sChanged = decisionSource !== nextSource;
+    if (!cChanged && !aChanged && !sChanged) return false;
     consumed = nextConsumed;
     statusAppearance = nextAppearance;
-    shellSnapshot = { consumed, statusAppearance };
+    decisionSource = nextSource;
+    shellSnapshot = { consumed, statusAppearance, source: decisionSource };
     return true;
   }
 
@@ -262,7 +267,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (!hasAnyConsumed(consumed)) return;
     ackTimer = setTimeout(() => {
       ackTimer = null;
-      if (updateShell(defaultConsumed, statusAppearance)) changed();
+      if (updateShell(defaultConsumed, statusAppearance, 'default')) changed();
     }, 4500);
   }
 
@@ -283,7 +288,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (clearShell) {
       clearAckTimer();
       pendingEarlyAck = null;
-      updateShell(defaultConsumed, null);
+      updateShell(defaultConsumed, null, 'default');
     } else {
       updateShell(consumed, null);
     }
@@ -359,7 +364,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         clearAckTimer();
         const next = pendingEarlyAck;
         pendingEarlyAck = null;
-        if (updateShell(next, statusAppearance)) changed();
+        if (updateShell(next, statusAppearance, pendingEarlySource)) changed();
       }
       return;
     }
@@ -374,12 +379,14 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       }
       const nextConsumed = normalizeConsumed(data.consumed);
       if (!nextConsumed) return;
+      const nextSource = safeAreaSources.includes(data.source) ? data.source : 'declared';
       clearAckTimer();
       if (!binding) {
         pendingEarlyAck = nextConsumed;
+        pendingEarlySource = nextSource;
         return;
       }
-      if (updateShell(nextConsumed, statusAppearance)) changed();
+      if (updateShell(nextConsumed, statusAppearance, nextSource)) changed();
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
@@ -480,6 +487,9 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         stackEnabled: Boolean(next?.stackEnabled),
         hasStackParent: Boolean(next?.hasStackParent),
         themeParam: typeof next?.themeParam === 'string' ? next.themeParam : '',
+        safeAreaMode: ['auto', 'page', 'host'].includes(next?.safeAreaMode) ? next.safeAreaMode : 'auto',
+        ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
+        ...(typeof next?.version === 'string' && next.version && { version: next.version }),
       };
       desiredSafeArea = normalized;
       if (!binding) return;
@@ -580,8 +590,10 @@ export function LiveFrame({
     controller.current?.applySafeArea({
       top, right, bottom, left, isPc, theme: board.theme,
       stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
+      safeAreaMode: board.context?.safeAreaMode, clientType: board.context?.clientType, version: board.context?.version,
     });
-  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam]);
+  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam,
+    board.context?.safeAreaMode, board.context?.clientType, board.context?.version]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}

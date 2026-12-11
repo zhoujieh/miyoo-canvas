@@ -8,7 +8,7 @@ import { PreviewDialog } from '../workspace/preview-dialog';
 import { Field, Segmented } from '../ui';
 import { InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
-import { useAppStackState } from './board-bridge';
+import { useAppStackState, useBridgeShell } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
 
 const scenesFields = {
@@ -19,7 +19,7 @@ const scenesFields = {
 };
 const linkFields = { label: { label: '连线标签', placeholder: '添加连线标签' } };
 const customProperty = ':custom-property';
-const boardGroups = ['基本', '设备', '连线'];
+const boardGroups = ['基本', '设备', '安全区', '连线'];
 
 const asText = value => value && typeof value === 'object' ? value.w + ' × ' + value.h : value ?? '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -308,6 +308,8 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
         {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
       </>}
     </PropertyForm>
+    {section('安全区', <SafeAreaSetting id={id} item={item} board={board} data={data} bridges={bridges} history={history}
+      etag={etag} oversizedServices={oversizedServices} />)}
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
       item={link} fields={linkFields} etag={etag} history={history}>
       {({ field }) => <>
@@ -342,6 +344,46 @@ function rewriteStatusText(board, data, oversizedServices) {
   if (!service || service.proxy === false || service.safeAreaRewrite === false) return '安全区改写：已关闭';
   if (oversizedServices?.includes(service.id)) return '安全区改写：超限未改写';
   return '安全区改写：已启用';
+}
+
+const safeAreaModeOptions = [
+  { value: 'auto', label: '自动' },
+  { value: 'page', label: '页面自理' },
+  { value: 'host', label: '画布代垫' },
+];
+const safeAreaSourceLabels = {
+  override: '画板设置', declared: '页面主动声明', service: '服务配置', adapter: '容器适配器',
+  detected: '检测到页面使用 env()', cover: '页面声明 viewport-fit=cover', remembered: '沿用该路由上次判定', default: '默认',
+};
+const edgeLabels = { top: '上', right: '右', bottom: '下', left: '左' };
+
+export function safeAreaDecisionText(board, shell) {
+  if (board.device.isPc) return 'PC 没有安全区';
+  const edges = Object.keys(edgeLabels).filter(edge => shell.consumed[edge] && board.device[edge] > 0);
+  const source = safeAreaSourceLabels[shell.source] ?? safeAreaSourceLabels.default;
+  if (!edges.length) return '当前：画布代垫（' + source + '）';
+  return '当前：页面自理 ' + edges.map(edge => edgeLabels[edge]).join('、') + '（' + source + '）';
+}
+
+function SafeAreaSetting({ id, item, board, data, bridges, history, etag, oversizedServices }) {
+  const shell = useBridgeShell(bridges, id);
+  const mode = item.context?.safeAreaMode ?? 'auto';
+  const live = board.source?.kind === 'url' && !board.device.isPc;
+  const service = board.source?.kind === 'url' ? data.runtime?.services?.find(entry => entry.id === board.source.service) : null;
+  async function save(next) {
+    if (next === mode) return;
+    const result = await history.save({ scene: id }, { context: { safeAreaMode: next === 'auto' ? null : next } }, { item, etag });
+    if (!result.ok) history.report(result);
+  }
+  return <VStack gap={1}>
+    <Segmented label="安全区" layout="fill" options={safeAreaModeOptions} value={mode}
+      isDisabled={!live || history.pending} onChange={save} />
+    <Text type="caption" data-testid="safe-area-decision">{live ? safeAreaDecisionText(board, shell) : (board.device.isPc ? 'PC 没有安全区' : '仅网页画板可用')}</Text>
+    {service?.container && <Text type="caption" color="tertiary" data-testid="container-adapter">
+      {'容器：' + (service.container.label || (service.container.kind === 'app' ? 'App 容器' : '浏览器'))}
+    </Text>}
+    {oversizedServices?.includes(board.source?.service) && <Text type="caption" color="tertiary">页面超限，未改写 env()</Text>}
+  </VStack>;
 }
 
 function SizeDialog({ size, pending, onClose, onApply }) {

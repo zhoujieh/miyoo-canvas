@@ -1,0 +1,37 @@
+{
+  "container": {
+    "kind": "app",
+    "label": "微购 App（iOS）",
+    "defaults": {
+      "clientType": "ios",
+      "version": "3000"
+    },
+    "query": {
+      "client_type": "${clientType}",
+      "version": "${version}",
+      "navigatorType": "2"
+    },
+    "storage": {
+      "client_type": "${clientType}",
+      "statusBarStorageKey": "{\"statusBarHeight\":${top},\"bottomSafeHeight\":${bottom},\"titleBarHeight\":44}"
+    },
+    "bridge": {
+      "global": "WebViewJavascriptBridge",
+      "readyEvent": "WebViewJavascriptBridgeReady",
+      "handlers": {
+        "callFromTDWeb": {
+          "methodPath": "param.id",
+          "methods": {
+            "get_status_bar_height": {
+              "response": {
+                "statusBarHeight": "${top}",
+                "bottomSafeHeight": "${bottom}"
+              },
+              "as": "object"
+            }
+          }
+        }
+      }
+    }
+  }
+}

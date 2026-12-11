@@ -41,7 +41,7 @@ const tool = (toolName, description, properties = {}, required = []) => ({
 
 const devicePresetNames = Object.keys(DEVICE_PRESETS).join('/');
 const tabIconSummary = iconNames.join(', ');
-const contextWhitelist = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const contextWhitelist = ['host', 'safeArea', 'safeAreaMode', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -61,6 +61,10 @@ function normalizeContextPatch(existing, patchContext) {
   if (Object.hasOwn(patchContext, 'orientation') && patchContext.orientation !== null &&
       !['portrait', 'landscape'].includes(patchContext.orientation)) {
     throw new Error('context.orientation 必须是 portrait、landscape 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'safeAreaMode') && patchContext.safeAreaMode !== null &&
+      !['auto', 'page', 'host'].includes(patchContext.safeAreaMode)) {
+    throw new Error('context.safeAreaMode 必须是 auto、page、host 或 null');
   }
   if (Object.hasOwn(patchContext, 'navigation') && patchContext.navigation !== null &&
       !['stack', 'single'].includes(patchContext.navigation)) {
@@ -205,7 +209,7 @@ const tools = [
         },
         { type: 'null' },
       ],
-      description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
+      description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、safeAreaMode、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
     },
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
     x: number,

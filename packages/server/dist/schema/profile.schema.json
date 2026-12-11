@@ -108,6 +108,97 @@
           "themeParam": {
             "type": "string",
             "minLength": 1
+          },
+          "safeAreaMode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "page",
+              "host"
+            ]
+          },
+          "container": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "browser",
+                  "app"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "defaults": {
+                "type": "object",
+                "properties": {
+                  "clientType": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              },
+              "query": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "storage": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "bridge": {
+                "type": "object",
+                "properties": {
+                  "global": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "readyEvent": {
+                    "type": "string"
+                  },
+                  "handlers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "methodPath": {
+                          "type": "string"
+                        },
+                        "methods": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "response": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              },
+                              "as": {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "object"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "userAgentAppend": {
+                "type": "string"
+              }
+            }
           }
         }
       }

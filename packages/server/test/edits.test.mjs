@@ -506,6 +506,7 @@ test('context 字段支持部分合并、null 删除及横竖屏与状态栏色�
 
   for (const bad of [
     { navigation: 'drawer' },
+    { safeAreaMode: 'none' },
     { tabBar: { items: [{ id: 'a', label: 'A', icon: 'User' }] } },
     { tabBar: { items: [{ id: 'a', label: '', icon: 'User' }, { id: 'b', label: 'B', icon: 'User' }] } },
   ]) {
@@ -519,6 +520,7 @@ test('context 字段支持部分合并、null 删除及横竖屏与状态栏色�
       context: {
         host: 'app-ios',
         navigation: 'stack',
+        safeAreaMode: 'page',
         tabBar: {
           active: 'home',
           items: [
@@ -533,6 +535,7 @@ test('context 字段支持部分合并、null 删除及横竖屏与状态栏色�
   const s3 = tabPatch.body.data.scenes.find(item => item.id === scene);
   assert.equal(s3.context.host, 'app-ios');
   assert.equal(s3.context.navigation, 'stack');
+  assert.equal(s3.context.safeAreaMode, 'page');
   assert.equal(s3.context.tabBar.items.length, 2);
 
   const clearTabPatch = await send('canvas', tabPatch.body.etag, {

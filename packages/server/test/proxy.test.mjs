@@ -366,8 +366,30 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   const offCss = await f.request('/plain.css');
   assert.equal(offCss.body.toString('utf8'), '.plain{padding-top:env(safe-area-inset-top)}');
 
-  // 重新开启但画板为 PC 时不改写 CSS / 不注入 cover
+  // 重新开启后：服务级安全区模式与容器适配器经桥脚本属性下发，页面自己声明的 cover 单独标记。
   f.service.safeAreaRewrite = true;
+  f.service.safeAreaMode = 'page';
+  f.service.container = {
+    kind: 'app', defaults: { clientType: 'ios', version: '3000' }, query: { client_type: '${clientType}' },
+    userAgentAppend: ' Probe/1', bridge: { global: 'Bridge', handlers: {} },
+  };
+  await f.configure();
+  const adapted = (await f.request('/gz.html', { headers: { Accept: 'text/html' } })).body.toString('utf8');
+  assert.match(adapted, /data-miyoo-safe-mode="page"/);
+  const containerAttr = /data-miyoo-container="([^"]*)"/.exec(adapted)?.[1].replaceAll('&quot;', '"');
+  assert.deepEqual(JSON.parse(containerAttr), {
+    kind: 'app', userAgentAppend: ' Probe/1', query: { client_type: '${clientType}' }, bridge: { global: 'Bridge', handlers: {} },
+    vars: { clientType: 'ios', version: '3000' },
+  });
+  assert.doesNotMatch(adapted, /data-miyoo-declared-cover/);
+  const runtimeSummary = JSON.parse((await f.request('/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime.services.find(item => item.id === 'shop-web');
+  assert.deepEqual([runtimeSummary.safeAreaMode, runtimeSummary.container?.kind], ['page', 'app']);
+  const ctx = resolveProxyBoardContext({ canvas: { scenes: [{ id: 'x', device: 'iphone-16-pro', context: { safeAreaMode: 'host', clientType: 'android' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } }] } }, f.service, null, '/gz.html');
+  assert.deepEqual([ctx.context.safeAreaMode, ctx.context.clientType], ['host', 'android']);
+  delete f.service.safeAreaMode;
+  delete f.service.container;
+
+  // 重新开启但画板为 PC 时不改写 CSS / 不注入 cover
   await f.configure();
   const canvasFile = path.join(f.desc, 'canvas.json');
   const pcCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));

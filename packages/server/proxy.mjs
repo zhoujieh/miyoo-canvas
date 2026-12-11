@@ -76,6 +76,10 @@ export function proxyRuntime(profile, host, previews = []) {
         ...(service.proxy === false && { origin: service.origin }),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
+        safeAreaMode: safeAreaModes.includes(service.safeAreaMode) ? service.safeAreaMode : 'auto',
+        container: service.container && typeof service.container === 'object'
+          ? { kind: service.container.kind === 'app' ? 'app' : 'browser', label: typeof service.container.label === 'string' ? service.container.label : undefined }
+          : null,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
       })),
@@ -381,8 +385,29 @@ function declaresViewportCover(html) {
   return false;
 }
 
+// 服务的安全区配置：auto（默认，检测）/ page（页面自理）/ host（画布代垫）。
+const safeAreaModes = ['auto', 'page', 'host'];
+
+// 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
+function containerPayload(service, context, isPc) {
+  const config = service?.container;
+  if (isPc || !config || typeof config !== 'object' || Array.isArray(config)) return null;
+  const vars = { ...(config.defaults && typeof config.defaults === 'object' ? config.defaults : {}) };
+  for (const key of ['clientType', 'version']) {
+    if (typeof context?.[key] === 'string' && context[key]) vars[key] = context[key];
+  }
+  return {
+    kind: config.kind === 'app' ? 'app' : 'browser',
+    ...(typeof config.userAgentAppend === 'string' && config.userAgentAppend && { userAgentAppend: config.userAgentAppend }),
+    ...(config.query && { query: config.query }),
+    ...(config.storage && { storage: config.storage }),
+    ...(config.bridge && { bridge: config.bridge }),
+    vars,
+  };
+}
+
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '' } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', container = null, safeMode = 'auto', sceneMode = 'auto' } = options;
   const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
@@ -393,10 +418,13 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const pcAttr = isPc ? ' data-miyoo-pc="true"' : '';
   const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
   const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
+  const containerAttr = container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(container)) + '"' : '';
+  const modeAttr = (safeMode !== 'auto' ? ' data-miyoo-safe-mode="' + safeMode + '"' : '') +
+    (sceneMode !== 'auto' ? ' data-miyoo-scene-mode="' + sceneMode + '"' : '');
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + themeParamAttr + styleNonceAttr +
+    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + containerAttr + modeAttr + themeParamAttr + styleNonceAttr +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
 
   let out = html;
@@ -488,6 +516,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
   return {
     isPc: geom.isPc,
+    context: chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
     safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
       top: Math.round(geom.top * 100) / 100,
       right: Math.round(geom.right * 100) / 100,
@@ -525,13 +554,18 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const bridgeOptionsExtra = {
+    container: containerPayload(service, boardContext.context, isPc),
+    safeMode: safeAreaModes.includes(service.safeAreaMode) ? service.safeAreaMode : 'auto',
+    sceneMode: safeAreaModes.includes(boardContext.context?.safeAreaMode) ? boardContext.context.safeAreaMode : 'auto',
+  };
 
   const fail = () => {
     if (response.destroyed) return;
     if (response.headersSent) response.destroy();
     else if (request.headers['sec-fetch-dest'] === 'iframe') {
       response.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' })
-        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled }));
+        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled, ...bridgeOptionsExtra }));
     } else response.writeHead(502).end('上游连接失败');
   };
   const maybeRewritableRequest = readOnly && (
@@ -621,7 +655,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
         const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
         body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam });
+          { safeArea, isPc, rewriteEnabled, themeParam, ...bridgeOptionsExtra });
         headers['content-type'] = 'text/html; charset=utf-8';
       } else {
         body = rewriteSafeAreaCss(text);
