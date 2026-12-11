@@ -10,9 +10,11 @@
   document.documentElement.setAttribute('data-miyoo-bridge', '');
 
   const channel = 'miyoo-bridge/1';
+  const miyooOverlaySelector = '[data-miyoo-overlay],[data-miyoo-vscroll]';
   const sandboxed = window.origin === 'null';
   const loadFailed = script?.dataset.miyooLoadFailed === 'true';
   let isPc = script?.dataset.miyooPc === 'true';
+  const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
   const rewriteEnabled = script?.dataset.miyooSafeAreaRewrite !== 'false';
   let currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   let boardTheme = 'light';
@@ -30,6 +32,115 @@
       bottom: clean(area?.bottom),
       left: clean(area?.left),
     };
+  }
+
+  // 虚拟滚动条：手机 / 平板设备像真机一样隐藏桌面原生滚动条（同时让页面可用宽度与真机一致），
+  // 滚动时在滚动容器右缘显示一条细长的叠加滚动条，停止后渐隐。PC 设备保留原生滚动条。
+  const nativeScrollbarCss = '*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
+  let scrollbarSheet, scrollbarStyleEl, vscrollHost, vscrollThumb, vscrollFadeTimer = 0, vscrollListening = false;
+
+  const later = (fn, ms) => (typeof setTimeout === 'function' ? setTimeout(fn, ms) : 0);
+  const unlater = id => { if (id && typeof clearTimeout === 'function') clearTimeout(id); };
+
+  function removeVirtualScrollbar() {
+    try {
+      if (scrollbarSheet && document.adoptedStyleSheets) {
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== scrollbarSheet);
+      }
+    } catch { /* 忽略不可写的 adoptedStyleSheets。 */ }
+    scrollbarSheet = undefined;
+    scrollbarStyleEl?.remove?.();
+    scrollbarStyleEl = undefined;
+    unlater(vscrollFadeTimer);
+    vscrollHost?.remove?.();
+    vscrollHost = vscrollThumb = undefined;
+  }
+
+  function showVirtualScrollbar(event) {
+    if (isPc || !vscrollThumb) return;
+    const target = event.target;
+    const isDoc = target === document || target === document.documentElement || target === document.body;
+    const el = isDoc ? (document.scrollingElement || document.documentElement) : target;
+    if (!isDoc && (!el || el.nodeType !== 1 || el.closest?.(miyooOverlaySelector))) return;
+    const client = isDoc ? window.innerHeight : el.clientHeight;
+    const total = el.scrollHeight;
+    const max = total - client;
+    if (!(max > 1) || client < 24) { vscrollThumb.style.opacity = '0'; return; }
+    let top, bottom, right;
+    if (isDoc) {
+      const consumed = pendingConsumed || {};
+      top = consumed.top ? currentSafeArea.top : 0;
+      bottom = window.innerHeight - (consumed.bottom ? currentSafeArea.bottom : 0);
+      right = window.innerWidth;
+    } else {
+      const rect = el.getBoundingClientRect();
+      top = Math.max(0, rect.top);
+      bottom = Math.min(window.innerHeight, rect.bottom);
+      right = Math.min(window.innerWidth, rect.right);
+      if (bottom - top < 24) { vscrollThumb.style.opacity = '0'; return; }
+    }
+    const trackTop = top + 3;
+    const track = Math.max(0, bottom - top - 6);
+    const length = Math.max(24, Math.min(track, track * client / total));
+    const position = Math.min(max, Math.max(0, el.scrollTop)) / max;
+    const style = vscrollThumb.style;
+    style.height = length + 'px';
+    style.transform = `translate(${Math.round(right - 5)}px,${(trackTop + (track - length) * position).toFixed(1)}px)`;
+    style.background = boardTheme === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)';
+    style.transition = 'none';
+    style.opacity = '1';
+    unlater(vscrollFadeTimer);
+    vscrollFadeTimer = later(() => {
+      if (!vscrollThumb) return;
+      vscrollThumb.style.transition = 'opacity .35s ease';
+      vscrollThumb.style.opacity = '0';
+    }, 800);
+  }
+
+  function syncVirtualScrollbar() {
+    try {
+      if (isPc) removeVirtualScrollbar();
+      else mountVirtualScrollbar();
+    } catch { /* 运行环境不支持时保持原生滚动条。 */ }
+  }
+
+  function mountVirtualScrollbar() {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    if (!scrollbarSheet && !scrollbarStyleEl) {
+      try {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(nativeScrollbarCss);
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        scrollbarSheet = sheet;
+      } catch {
+        const style = document.createElement?.('style');
+        const parent = document.head || document.documentElement;
+        if (style && parent) {
+          const nonce = script?.dataset.miyooStyleNonce;
+          if (nonce) style.setAttribute('nonce', nonce);
+          style.id = 'miyoo-scrollbar-style';
+          style.textContent = nativeScrollbarCss;
+          parent.appendChild(style);
+          scrollbarStyleEl = style;
+        }
+      }
+    }
+    if (!vscrollHost && typeof document.documentElement.attachShadow === 'function') {
+      const host = document.createElement('miyoo-virtual-scrollbar');
+      host.setAttribute('data-miyoo-vscroll', '');
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483646;pointer-events:none;display:block';
+      const thumb = document.createElement('div');
+      thumb.style.cssText = 'position:fixed;left:0;top:0;width:3px;height:24px;border-radius:2px;opacity:0;pointer-events:none;will-change:transform,opacity';
+      host.attachShadow({ mode: 'open' }).appendChild(thumb);
+      document.documentElement.appendChild(host);
+      vscrollHost = host;
+      vscrollThumb = thumb;
+    }
+    if (!vscrollListening && typeof document.addEventListener === 'function') {
+      vscrollListening = true;
+      document.addEventListener('scroll', showVirtualScrollbar, { capture: true, passive: true });
+    }
   }
 
   function ensureViewportCover() {
@@ -60,6 +171,7 @@
     if (isPc) {
       for (const edge of ['top', 'right', 'bottom', 'left']) root.style?.removeProperty?.('--miyoo-safe-' + edge);
       document.getElementById?.('miyoo-safe-style')?.remove?.();
+      syncVirtualScrollbar();
       return;
     }
     currentSafeArea = normalizeSafeArea(area);
@@ -74,6 +186,7 @@
       window.__MIYOO_SAFE_AREA__ = Object.freeze({ ...currentSafeArea });
     } catch { /* 只读属性场景跳过。 */ }
     ensureViewportCover();
+    syncVirtualScrollbar();
   }
 
   if (!isPc) applySafeArea(currentSafeArea, false);
@@ -156,7 +269,7 @@
   let rewritingDynamicCss = false;
   function rewriteDomCssNode(node) {
     if (isPc || !rewriteEnabled || rewritingDynamicCss || !(typeof Element !== 'undefined' ? node instanceof Element : node?.nodeType === 1)) return;
-    if (node.id === 'miyoo-safe-style' || node.closest('[data-miyoo-overlay]')) return;
+    if (node.id === 'miyoo-safe-style' || node.closest(miyooOverlaySelector)) return;
     rewritingDynamicCss = true;
     try {
       if (node.localName === 'style' && node.textContent && /(?:env|constant)\s*\(/i.test(node.textContent)) {
@@ -256,7 +369,7 @@
     if (typeof selector !== 'string') return null;
     try {
       const element = document.querySelector(selector);
-      return element?.closest('[data-miyoo-overlay]') ? null : element;
+      return element?.closest(miyooOverlaySelector) ? null : element;
     } catch {
       return null;
     }
@@ -1437,7 +1550,7 @@
 
   function targetAt(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('点选坐标无效');
-    return document.elementsFromPoint(x, y).find(element => !element.closest('[data-miyoo-overlay]'));
+    return document.elementsFromPoint(x, y).find(element => !element.closest(miyooOverlaySelector));
   }
 
   const commands = {
@@ -1515,9 +1628,133 @@
       bottom: Boolean(consumed?.bottom),
       left: Boolean(consumed?.left),
     };
+    explicitAck = true;
+    unlater(autoConsumeTimer);
+    autoConsumeTimer = 0;
     pendingConsumed = normalized;
     if (binding) signal('safeAreaAck', { consumed: normalized });
   };
+
+  // 自动接管检测：没有主动调用 __miyooSafeAreaAck 的真实页面（例如业务页自己用
+  // env(safe-area-inset-top) 做导航栏内边距）也要被识别为「已接管该边」，否则宿主缩进一次、
+  // 页面再按改写后的安全区缩进一次，同一条边被占位两次。
+  // 判定：被代理 / 桥改写成 var(--miyoo-safe-*) 的样式，当前确有「已渲染」的元素命中，才算接管。
+  const safeEdges = ['top', 'right', 'bottom', 'left'];
+  let explicitAck = false;
+  let autoConsumeTimer = 0;
+  let autoSentSig = null;
+  let autoSent = null;
+  let autoPendingSig = null;
+  const sheetEdgeCache = new WeakMap();
+
+  function collectSheetEntries(sheet) {
+    const rules = (() => { try { return sheet.cssRules; } catch { return null; } })();
+    if (!rules) return [];
+    const cached = sheetEdgeCache.get(sheet);
+    if (cached && cached.length === rules.length) return cached.entries;
+    const entries = [];
+    const walk = (list, conditions) => {
+      for (const rule of list) {
+        if (rule.styleSheet) {
+          for (const entry of collectSheetEntries(rule.styleSheet)) entries.push(entry);
+          continue;
+        }
+        if (rule.type === 7 || rule.type === 8) continue; // @keyframes 不命中元素
+        if (rule.selectorText !== undefined) {
+          const text = rule.cssText;
+          if (!text || !text.includes('var(--miyoo-safe-')) continue;
+          const edges = safeEdges.filter(edge => text.includes('var(--miyoo-safe-' + edge));
+          if (!edges.length) continue;
+          const selector = rule.selectorText.replace(/::?(?:before|after|first-line|first-letter|placeholder|selection|backdrop|marker|-[\w-]+)(?:\([^)]*\))?/gi, '')
+            .split(',').map(part => part.trim()).filter(Boolean).join(',');
+          if (selector) entries.push({ selector, edges, conditions });
+          continue;
+        }
+        if (rule.cssRules) {
+          let next = conditions;
+          if (rule.media) next = [...conditions, { media: rule.media.mediaText }];
+          else if (rule.conditionText !== undefined && rule.type === 12) next = [...conditions, { supports: rule.conditionText }];
+          walk(rule.cssRules, next);
+        }
+      }
+    };
+    try { walk(rules, []); } catch { /* 跨域或不可读规则跳过。 */ }
+    sheetEdgeCache.set(sheet, { length: rules.length, entries });
+    return entries;
+  }
+
+  function conditionsActive(conditions) {
+    for (const condition of conditions) {
+      try {
+        if (condition.media !== undefined && !window.matchMedia(condition.media).matches) return false;
+        if (condition.supports !== undefined && !(window.CSS?.supports?.(condition.supports) ?? true)) return false;
+      } catch { return false; }
+    }
+    return true;
+  }
+
+  function hasRenderedMatch(selector) {
+    let list;
+    try { list = document.querySelectorAll(selector); } catch { return false; }
+    const limit = Math.min(list.length, 60);
+    for (let i = 0; i < limit; i++) {
+      const el = list[i];
+      if (el.closest?.(miyooOverlaySelector)) continue;
+      if (el.getClientRects().length > 0) return true;
+    }
+    return false;
+  }
+
+  function detectConsumedEdges() {
+    const found = { top: false, right: false, bottom: false, left: false };
+    const pending = () => safeEdges.filter(edge => !found[edge]);
+    for (const el of document.querySelectorAll('[style*="var(--miyoo-safe-"]')) {
+      if (el.closest?.(miyooOverlaySelector) || el.getClientRects().length === 0) continue;
+      const inline = el.getAttribute('style') || '';
+      for (const edge of safeEdges) if (inline.includes('var(--miyoo-safe-' + edge)) found[edge] = true;
+    }
+    for (const sheet of document.styleSheets) {
+      if (!pending().length) break;
+      if (sheet.disabled) continue;
+      for (const entry of collectSheetEntries(sheet)) {
+        const want = entry.edges.filter(edge => !found[edge]);
+        if (!want.length || !conditionsActive(entry.conditions)) continue;
+        if (hasRenderedMatch(entry.selector)) for (const edge of want) found[edge] = true;
+      }
+    }
+    // 页面自己声明了 viewport-fit=cover：按 Web 标准它要铺满整屏，底部由页面负责（背景延伸到底，
+    // 固定底栏自己用 env() 留位）。顶部仍只按「env() 确有渲染」判定，避免页面内容被状态栏文字压住；
+    // 左右只按 env() 实际使用判定，保持横屏下未适配页面的宿主缩进。
+    if (declaredCover) found.bottom = true;
+    return found;
+  }
+
+  function commitAutoConsumed(consumed) {
+    autoSent = consumed;
+    autoSentSig = JSON.stringify(consumed);
+    autoPendingSig = null;
+    pendingConsumed = consumed;
+    if (binding) signal('safeAreaAck', { consumed });
+  }
+
+  function runAutoConsumeScan() {
+    autoConsumeTimer = 0;
+    if (explicitAck || isPc || !rewriteEnabled) return;
+    let consumed;
+    try { consumed = detectConsumedEdges(); } catch { return; }
+    const sig = JSON.stringify(consumed);
+    if (sig === autoSentSig) { autoPendingSig = null; return; }
+    // 新增接管的边立即回执，避免首屏多占一次；撤销接管（或首个全否结果）要连续两次一致才回执，防止页面渲染中途抖动。
+    const gained = safeEdges.some(edge => consumed[edge] && !(autoSent && autoSent[edge]));
+    if (gained || autoPendingSig === sig) { commitAutoConsumed(consumed); return; }
+    autoPendingSig = sig;
+    scheduleAutoConsumeScan(450);
+  }
+
+  function scheduleAutoConsumeScan(delay = 150) {
+    if (autoConsumeTimer || explicitAck || isPc || !rewriteEnabled) return;
+    autoConsumeTimer = later(runAutoConsumeScan, delay);
+  }
 
   let stackEnabled = false;
   let hasStackParent = false;
@@ -1829,7 +2066,7 @@
 
   function explicitToneFor(elements) {
     for (const el of elements) {
-      if (el.closest?.('[data-miyoo-overlay]')) continue;
+      if (el.closest?.(miyooOverlaySelector)) continue;
       for (let node = el; node; node = node.parentElement) {
         const attr = node.getAttribute?.('data-miyoo-status-bar-tone');
         if (attr === 'light' || attr === 'dark') return attr;
@@ -1843,7 +2080,7 @@
   function samplePoint(x, y) {
     const cx = Math.min(Math.max(1, x), Math.max(1, window.innerWidth - 1));
     const cy = Math.min(Math.max(1, y), Math.max(1, window.innerHeight - 1));
-    const hit = document.elementsFromPoint(cx, cy).filter(el => isElementNode(el) && !el.closest?.('[data-miyoo-overlay]'));
+    const hit = document.elementsFromPoint(cx, cy).filter(el => isElementNode(el) && !el.closest?.(miyooOverlaySelector));
     const explicit = explicitToneFor(hit);
     if (explicit) return { explicit, confidence: 'high' };
     let r = 0, g = 0, b = 0, a = 0;
@@ -2094,9 +2331,12 @@
           }
         }
         updatePage();
+        scheduleAutoConsumeScan();
       });
       if (!isPc && rewriteEnabled) document.querySelectorAll('style, [style]').forEach(rewriteDomCssNode);
       pageObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});
+      scheduleAutoConsumeScan();
+      window.addEventListener('load', () => scheduleAutoConsumeScan(), { once: true });
       const state = snapshot();
       publishedState = JSON.stringify(state);
       signal('state', { state });
@@ -2114,6 +2354,7 @@
       if (typeof CustomEvent === 'function') {
         window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...currentSafeArea } }));
       }
+      scheduleAutoConsumeScan();
       publish();
       publishNavigationState();
       scheduleStatusSample();
@@ -2178,7 +2419,7 @@
     const matches = [];
     for (const el of document.querySelectorAll('*')) {
       if (el === document.documentElement || el === document.body) continue;
-      if (el.closest('[data-miyoo-overlay],script,style,noscript,template,svg')) continue;
+      if (el.closest(miyooOverlaySelector + ',script,style,noscript,template,svg')) continue;
       const aria = normAnchorText(el.getAttribute('aria-label'));
       const text = el.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(el.type)
         ? normAnchorText(el.value)
@@ -2214,7 +2455,7 @@
     const vpArea = innerWidth * innerHeight || 1;
     for (const hit of hits) {
       if (!hit || hit === document.documentElement || hit === document.body) continue;
-      if (hit.closest('[data-miyoo-overlay]')) continue;
+      if (hit.closest(miyooOverlaySelector)) continue;
       const interactive = hit.closest(interactiveAnchorSelector);
       const candidate = interactive && interactive !== document.body && interactive !== document.documentElement ? interactive : hit;
       const r = candidate.getBoundingClientRect();
