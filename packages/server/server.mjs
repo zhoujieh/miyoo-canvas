@@ -10,11 +10,12 @@ import { pipeline } from 'node:stream/promises';
 import { loadProject, within } from './project.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
-import { frameSources, proxyRequest, proxyUpgrade } from './proxy.mjs';
+import { frameSources, proxyRequest, proxyUpgrade, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
+import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = 47631;
@@ -142,7 +143,9 @@ function projectEvents(descDir) {
     }
   };
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
+  const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
+  const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   let snapshot;
   let reading = false;
   async function poll() {
@@ -170,11 +173,13 @@ function projectEvents(descDir) {
   const timer = setInterval(poll, 400).unref();
   return {
     presence,
+    previews,
     clientCount: () => clients.size,
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
       response.write(presenceEvent(presence.snapshot()));
+      response.write(previewsEvent(previews.snapshot()));
       clients.add(response);
       response.on('close', () => clients.delete(response));
       void poll();
@@ -182,6 +187,7 @@ function projectEvents(descDir) {
     close() {
       clearInterval(timer);
       presence.close();
+      previews.close();
       for (const client of clients) client.end();
     },
   };
@@ -225,7 +231,7 @@ export async function start({
   const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
   const snapshots = createBoardSnapshots();
-  const load = () => loadProject(projectDir, profileDir, undefined, host);
+  const load = () => loadProject(projectDir, profileDir, undefined, host, events.previews.active());
   let close;
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -243,15 +249,17 @@ export async function start({
     if (request.headers.host !== host) {
       lastActivity = Date.now();
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
-          pathname === '/api/status' || pathname === '/api/shutdown') {
+          pathname === '/api/status' || pathname === '/api/shutdown' ||
+          pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
         return send(response, 421, 'Host 不匹配');
       }
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
         const { routing } = await load();
-        const service = routing?.services.get(request.headers.host);
-        return proxyRequest(request, response, service, routing);
+        const resolved = resolveProxyTarget(routing, request.headers.host, events.previews.active());
+        if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
+        return proxyRequest(request, response, resolved.service, routing);
       } catch {
         if (response.headersSent) return response.destroy();
         return send(response, 502, '无法加载代理服务');
@@ -298,6 +306,14 @@ export async function start({
         const { status, body, headers } = await handlePresence(events.presence, request, pathname, 'http://' + host);
         return json(response, status, body, headers);
       }
+      if (pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
+        const { status, body, headers } = await handlePreviews(events.previews, request, pathname, {
+          origin: 'http://' + host,
+          host,
+          load,
+        });
+        return json(response, status, body, headers);
+      }
       if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
       if (request.method === 'PATCH') {
         const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
@@ -341,7 +357,9 @@ export async function start({
     socket.on('error', () => socket.destroy());
     try {
       const { routing } = await load();
-      proxyUpgrade(request, socket, head, routing?.services.get(request.headers.host), routing?.policy);
+      const resolved = resolveProxyTarget(routing, request.headers.host, events.previews.active());
+      if (resolved.kind !== 'main' && resolved.kind !== 'preview') return socket.destroy();
+      proxyUpgrade(request, socket, head, resolved.service, routing?.policy);
     } catch {
       socket.destroy();
     }
@@ -368,7 +386,7 @@ export async function start({
     });
     const boundPort = server.address().port;
     host = 'canvas.localhost:' + boundPort;
-    proxyHost = new RegExp('^[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.canvas\\.localhost:' + boundPort + '$');
+    proxyHost = new RegExp('^(?:(?=[a-z0-9-]{2,30}\\.)(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*\\.)?[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.canvas\\.localhost:' + boundPort + '$');
     release = lock
       ? await acquireLock(boundPort, {
           version: RUNTIME_VERSION,

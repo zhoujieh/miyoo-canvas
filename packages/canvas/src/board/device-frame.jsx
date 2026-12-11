@@ -36,6 +36,14 @@ function BoardContent({ board }) {
   </section>;
 }
 
+function PreviewOffline({ board, previewId }) {
+  return <section className="pending-board" data-content-state="preview-offline" role="status">
+    <Text weight="semibold">{board.title}</Text>
+    <Text className="board-source" size="sm">{previewId}</Text>
+    <Text size="sm">{boardLoadLabels.previewOffline}</Text>
+  </section>;
+}
+
 function LoadStatus({ status, retry }) {
   const failed = status === 'failed';
   return <section className="pending-board" data-content-state={status}>
@@ -178,8 +186,9 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
       </>}
     </div>}
     <div className="device-content" style={{ width: w - left - right, marginLeft: left, height: h - top - bottom }}>
-      {source ? <LiveContent key={source.url}
-        board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges} />
+      {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
+        : source ? <LiveContent key={source.url}
+          board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>

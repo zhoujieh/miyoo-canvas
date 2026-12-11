@@ -70,9 +70,10 @@ test('代理 Host 精确匹配、请求头改写、响应错误与回环监听',
   assert.equal(headers.referer, f.origin + '/ref?q=2');
   assert.equal(headers['accept-encoding'], 'identity');
   assert.equal(url, '/items?q=1');
-  for (const host of ['localhost:' + f.address.port, f.host + '1', 'sub.' + f.host, 'other--demo.' + f.canvasHost]) {
+  for (const host of ['localhost:' + f.address.port, f.host + '1', 'a.b.' + f.host, 'xn--bad.' + f.host, 'a--b.' + f.host, 'other--demo.' + f.canvasHost]) {
     assert.equal((await f.request('/', { headers: { Host: host } })).status, 421);
   }
+  assert.equal((await f.request('/', { headers: { Host: 'sub.' + f.host } })).status, 503);
   f.service.proxy = false;
   await f.configure();
   assert.equal((await f.request('/')).status, 421);

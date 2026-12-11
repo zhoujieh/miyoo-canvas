@@ -234,14 +234,25 @@ export async function boardSnapshot(request, url, origin, load, snapshots) {
   const defaults = (view ?? canvas).defaults;
   const theme = (board.theme ?? defaults?.theme) === 'dark' ? 'dark' : 'light';
   const services = new Map(routing.summary.services.map(service => [service.id, service]));
-  const source = liveSource({ ...board, theme }, services);
+  const previews = routing.summary.previews ?? routing.previews ?? [];
+  const source = liveSource({ ...board, theme }, services, previews);
   if (!source) return { status: 404 };
+  if (source.offline) {
+    return {
+      status: 503,
+      body: JSON.stringify({ offline: true, previewId: source.previewId }),
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    };
+  }
   const device = deviceGeometry(board, layout?.nodes?.[id], defaults, devices);
   const width = Math.round(device.w - device.left - device.right);
   const height = Math.round(device.h - device.top - device.bottom);
   if (width > 8192 || height > 8192) return { status: 422 };
   const input = { url: source.url, width, height, theme, themeVia: source.themeVia };
-  const upstream = [...routing.services.values()].find(service => service.id === board.source.service)?.origin;
+  const preview = board['x-preview']
+    ? previews.find(item => item.previewId === board['x-preview'] && item.serviceId === board.source.service)
+    : null;
+  const upstream = preview?.origin ?? [...routing.services.values()].find(service => service.id === board.source.service)?.origin;
   const key = JSON.stringify([id, etags.canvas, upstream, input]);
   try {
     return { status: 200, body: await snapshots.get(key, input, url.searchParams.get('refresh') === '1'),

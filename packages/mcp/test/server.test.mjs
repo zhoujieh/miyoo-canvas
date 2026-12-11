@@ -125,6 +125,8 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     'miyoo_remove',
     'miyoo_set_presence',
     'miyoo_clear_presence',
+    'miyoo_register_preview',
+    'miyoo_unregister_preview',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
@@ -354,6 +356,89 @@ test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除�
   assert.deepEqual(after.boards, []);
   assert.deepEqual(after.links, []);
   assert.deepEqual((await readJson(path.join(project, 'canvas/layout.json'))).nodes, {});
+});
+
+test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解绑、多进程并发重算不重叠', { timeout: 15000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-preview-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const project = path.join(tmp, 'proj');
+  await mkdir(project, { recursive: true });
+  const env = { ...process.env, MIYOO_HOME: miyooHome };
+
+  const port = await getFreePort();
+  const origin = `http://canvas.localhost:${port}`;
+  const c1 = launch(t, ['--project', project, '--server', origin], env);
+  const c2 = launch(t, ['--project', project, '--server', origin], env);
+
+  await c1.tool('miyoo_init_project', {
+    startServer: true,
+    serviceId: 'web',
+    serviceOrigin: 'http://127.0.0.1:5173',
+  });
+  t.after(async () => {
+    await stopRunningServer({ origin }).catch(() => {});
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 登记与注销预览。
+  const reg = await c1.tool('miyoo_register_preview', {
+    serviceId: 'web',
+    origin: 'http://127.0.0.1:5174',
+    agentName: 'Codex',
+    label: 'feat-a',
+    previewId: 'feat-a',
+    ttlMs: 30_000,
+  });
+  assert.equal(reg.ok, true);
+  assert.equal(reg.previewId, 'feat-a');
+  assert.match(reg.proxyOrigin, new RegExp('^http://feat-a\\.web--[a-z0-9-]+\\.canvas\\.localhost:' + port + '$'));
+  assert.ok(Number.isInteger(reg.suggestedPort) && reg.suggestedPort > 0);
+  assert.ok(reg.expiresAt > Date.now());
+
+  await assert.rejects(c1.tool('miyoo_register_preview', {
+    serviceId: 'web',
+    origin: 'http://example.com:5174',
+  }), /回环/);
+
+  // 2) miyoo_upsert_board 绑定 preview / 省略保留 / null 解绑。
+  await c1.tool('miyoo_upsert_board', {
+    boardId: 'prev-board',
+    title: '预览板',
+    parent: 'g1',
+    parentTitle: '分组1',
+    source: { kind: 'url', service: 'web', path: '/' },
+    preview: 'feat-a',
+  });
+  let state = await c1.tool('miyoo_get_state', {});
+  assert.equal(state.boards.find(b => b.id === 'prev-board')['x-preview'], 'feat-a');
+
+  await c1.tool('miyoo_upsert_board', { boardId: 'prev-board', title: '预览板更新' });
+  state = await c1.tool('miyoo_get_state', {});
+  assert.equal(state.boards.find(b => b.id === 'prev-board')['x-preview'], 'feat-a');
+
+  await c1.tool('miyoo_upsert_board', { boardId: 'prev-board', preview: null });
+  state = await c1.tool('miyoo_get_state', {});
+  assert.equal(state.boards.find(b => b.id === 'prev-board')['x-preview'], undefined);
+
+  const unreg = await c1.tool('miyoo_unregister_preview', { previewId: 'feat-a' });
+  assert.equal(unreg.ok, true);
+  assert.equal(unreg.removed, true);
+
+  // 3) 两个独立 MCP 进程并发新增画板（省略坐标），验证 ETAG_CONFLICT 重试后位置重算且不重叠。
+  const [r1, r2] = await Promise.all([
+    c1.tool('miyoo_upsert_board', { boardId: 'race-a', title: '并发A', parent: 'race-group', parentTitle: '并发组', device: 'phone' }),
+    c2.tool('miyoo_upsert_board', { boardId: 'race-b', title: '并发B', parent: 'race-group', parentTitle: '并发组', device: 'phone' }),
+  ]);
+  const finalState = await c1.tool('miyoo_get_state', {});
+  const a = finalState.boards.find(b => b.id === 'race-a');
+  const b = finalState.boards.find(b => b.id === 'race-b');
+  assert.ok(a && b && a.position && b.position, '两块板及坐标均已写入');
+  assert.deepEqual(r1.position, a.position);
+  assert.deepEqual(r2.position, b.position);
+  const overlaps = (p1, p2) =>
+    p1.x < p2.x + 390 && p1.x + 390 > p2.x &&
+    p1.y < p2.y + 844 + 44 && p1.y + 844 + 44 > p2.y;
+  assert.equal(overlaps(a.position, b.position), false, `并发双写坐标不得重叠: ${JSON.stringify([a.position, b.position])}`);
 });
 
 test('Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓带提示回退', { timeout: 12000 }, async t => {

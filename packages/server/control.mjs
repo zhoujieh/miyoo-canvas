@@ -43,7 +43,7 @@ export async function readServerLock() {
   }
 }
 
-function localRequest(origin, pathname, { method = 'GET', headers = {}, hostHeader, timeoutMs = 1500 } = {}) {
+export function localRequest(origin, pathname, { method = 'GET', headers = {}, body, hostHeader, timeoutMs = 1500 } = {}) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (value) => {
@@ -58,12 +58,19 @@ function localRequest(origin, pathname, { method = 'GET', headers = {}, hostHead
       return finish(null);
     }
     const connectHost = parsed.hostname === 'localhost' || parsed.hostname.endsWith('.localhost') ? '127.0.0.1' : parsed.hostname;
+    const payload = body === undefined || typeof body === 'string' || Buffer.isBuffer(body)
+      ? body
+      : JSON.stringify(body);
+    const reqHeaders = { Host: hostHeader ?? parsed.host, ...headers };
+    if (payload !== undefined && !Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-type')) {
+      reqHeaders['Content-Type'] = 'application/json';
+    }
     const req = http.request({
       host: connectHost,
       port: Number(parsed.port) || 80,
       path: parsed.pathname + parsed.search,
       method,
-      headers: { Host: hostHeader ?? parsed.host, ...headers },
+      headers: reqHeaders,
     }, (res) => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
@@ -76,7 +83,7 @@ function localRequest(origin, pathname, { method = 'GET', headers = {}, hostHead
     });
     req.setTimeout(timeoutMs, () => { req.destroy(); finish(null); });
     req.on('error', () => finish(null));
-    req.end();
+    req.end(payload);
   });
 }
 

@@ -52,7 +52,7 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, cameraOrigin, title,
-  mode, onMode, review, bridges, runtime, mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
+  mode, onMode, review, bridges, runtime, previews = [], mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards }) {
   const sceneAgents = useMemo(() => {
     const visible = agents.filter(agent => agentInScene(agent, scene));
@@ -92,10 +92,10 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
   const sources = useMemo(() => {
     const services = new Map(runtime?.services.map(service => [service.id, service]));
     return new Map(scene.boards.flatMap(board => {
-      const source = liveSource(board, services);
+      const source = liveSource(board, services, previews);
       return source ? [[board.id, source]] : [];
     }));
-  }, [scene, runtime]);
+  }, [scene, runtime, previews]);
   const policy = runtime?.policy.liveBudget;
   const ceiling = capacity(navigator, policy);
   const limit = useRef(ceiling);
@@ -503,7 +503,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
-          selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents}
+          selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>

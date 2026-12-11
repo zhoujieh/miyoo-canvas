@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { capacity, liveFrames } from '../src/board/live-budget.mjs';
+import { previewBadge } from '../src/board/board-status.mjs';
+import { capacity, liveFrames, liveSource } from '../src/board/live-budget.mjs';
 
 test('右、上、下窄条中超出优先区的画板仍分配快照', () => {
   const narrow = [{ id: 'right', x: 970, y: 100 }, { id: 'top', x: 100, y: -70 }, { id: 'bottom', x: 100, y: 974 }]
@@ -39,4 +40,66 @@ test('25% 以下只用快照，已挂载页面和选中页优先占用席位', (
   assert.deepEqual(state(1, 2, null, mounted), { a: 'live', b: 'live', c: 'snapshot' });
   assert.deepEqual(state(1, 2, 'c', mounted), { a: 'snapshot', b: 'live', c: 'live' });
   assert.deepEqual(state(1, 3, 'a', mounted, 0.01), { a: 'live', b: 'snapshot', c: 'snapshot' });
+});
+
+test('liveSource 按 x-preview 解析二级子域并标记掉线状态，不回退主预览', () => {
+  const services = new Map([
+    ['web', { id: 'web', proxy: true, proxyOrigin: 'http://web--demo.canvas.localhost:47631', themeVia: 'query', themeParam: 't' }],
+    ['direct', { id: 'direct', proxy: false, origin: 'http://127.0.0.1:4321' }],
+  ]);
+  const previews = [
+    {
+      previewId: 'wt-a',
+      serviceId: 'web',
+      origin: 'http://127.0.0.1:5174',
+      agentName: 'Codex',
+      label: 'p23b',
+      proxyOrigin: 'http://wt-a.web--demo.canvas.localhost:47631',
+      expiresAt: Date.now() + 60_000,
+    },
+  ];
+  const baseBoard = { id: 'b1', theme: 'dark', source: { kind: 'url', service: 'web', path: '/checkout' } };
+
+  assert.deepEqual(liveSource(baseBoard, services, previews), {
+    url: 'http://web--demo.canvas.localhost:47631/checkout?t=dark',
+    bridgeOrigin: 'http://web--demo.canvas.localhost:47631',
+    themeVia: 'query',
+  });
+
+  assert.deepEqual(liveSource({ ...baseBoard, 'x-preview': 'wt-a' }, services, previews), {
+    url: 'http://wt-a.web--demo.canvas.localhost:47631/checkout?t=dark',
+    bridgeOrigin: 'http://wt-a.web--demo.canvas.localhost:47631',
+    themeVia: 'query',
+    previewId: 'wt-a',
+  });
+
+  // 未登记或已过期预览返回离线状态，绝不回退主预览。
+  assert.deepEqual(liveSource({ ...baseBoard, 'x-preview': 'wt-missing' }, services, previews), {
+    offline: true,
+    previewId: 'wt-missing',
+  });
+  assert.deepEqual(liveSource({ ...baseBoard, 'x-preview': 'wt-a' }, services, [
+    { ...previews[0], expiresAt: Date.now() - 1 },
+  ]), {
+    offline: true,
+    previewId: 'wt-a',
+  });
+
+  // 离线画板不占用 liveFrames 席位或触发快照。
+  const mapSources = new Map([
+    ['a', { url: 'http://web--demo.canvas.localhost:47631/a' }],
+    ['b', { offline: true, previewId: 'wt-missing' }],
+  ]);
+  assert.deepEqual(
+    Object.fromEntries(liveFrames(boards, mapSources, viewport, { x: 0, y: 0, zoom: 1 }, 'b', { maxFrames: 2 }, new Map())),
+    { a: 'live' },
+  );
+
+  // previewBadge 展示来源标签与掉线标识。
+  assert.equal(previewBadge(baseBoard, previews), undefined);
+  assert.equal(previewBadge({ ...baseBoard, 'x-preview': 'wt-a' }, previews).text, 'Codex · p23b');
+  assert.equal(previewBadge({ ...baseBoard, 'x-preview': 'wt-a' }, [{ ...previews[0], label: undefined }]).text, 'Codex · wt-a');
+  const offBadge = previewBadge({ ...baseBoard, 'x-preview': 'wt-missing' }, previews);
+  assert.equal(offBadge.offline, true);
+  assert.equal(offBadge.text, 'wt-missing · 已下线');
 });

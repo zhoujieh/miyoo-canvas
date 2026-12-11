@@ -10,7 +10,7 @@ export async function projectScope(descDir, profileDir) {
   return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
 }
 
-export async function loadProject(projectDir, profileDir, replacement, host) {
+export async function loadProject(projectDir, profileDir, replacement, host, previews = []) {
   const descDir = path.join(projectDir, 'canvas');
   const readDiagnostics = [];
   const etags = { canvas: null, layout: null, annotations: null };
@@ -81,6 +81,6 @@ export async function loadProject(projectDir, profileDir, replacement, host) {
     view: applyOverrides(canvas, overrides),
     devices: profile?.devices ?? {},
     diagnostics, scope, etags,
-    ...(host && { routing: proxyRuntime(profile, host) }),
+    ...(host && { routing: proxyRuntime(profile, host, previews) }),
   };
 }
