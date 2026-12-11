@@ -97,11 +97,13 @@ export function useBoardMoves(data, model, patchDocument) {
 const documents = ['canvas', 'layout', 'annotations'];
 const sameEtags = (a, b) => a && b && documents.every(name => a[name] === b[name]);
 const noPreviews = [];
+const noOversized = [];
 const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
 
 export function useCanvasData() {
   const { agents, receivePresence, resetPresence } = useAgentPresence();
   const [previews, setPreviews] = useState(noPreviews);
+  const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [state, setState] = useState({});
   const [connected, setConnected] = useState(false);
   const current = useRef(null);
@@ -117,6 +119,14 @@ export function useCanvasData() {
     } catch { /* 忽略格式异常的预览事件。 */ }
   }, []);
 
+  const receiveSafeAreaStatus = useCallback(event => {
+    try {
+      const payload = JSON.parse(event.data);
+      const next = Array.isArray(payload?.oversizedServices) ? payload.oversizedServices : noOversized;
+      setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+    } catch { /* 忽略格式异常的状态事件。 */ }
+  }, []);
+
   const refresh = useCallback(signal => {
     const revision = ++sequence.current;
     async function load() {
@@ -129,6 +139,10 @@ export function useCanvasData() {
         if (Array.isArray(data.runtime?.previews)) {
           const next = data.runtime.previews;
           setPreviews(old => previewSignature(old) === previewSignature(next) ? old : next);
+        }
+        if (Array.isArray(data.runtime?.oversizedServices)) {
+          const next = data.runtime.oversizedServices;
+          setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
         }
         failed.current = false;
         setState(old => old.data === current.current && !old.error ? old : { data: current.current });
@@ -149,6 +163,7 @@ export function useCanvasData() {
     const events = new EventSource('/api/events');
     events.addEventListener('presence', receivePresence);
     events.addEventListener('previews', receivePreviews);
+    events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.onopen = () => {
       setConnected(true);
       void refresh(controller.signal);
@@ -165,7 +180,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh, receivePresence, receivePreviews, resetPresence]);
+  }, [refresh, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   async function patchDocument(name, body, etag) {
     const response = await fetch('/api/' + name, {
@@ -186,7 +201,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, agents, previews, patchDocument };
+  return { ...state, connected, agents, previews, oversizedServices, patchDocument };
 }
 
 export function writeMessage(result) {

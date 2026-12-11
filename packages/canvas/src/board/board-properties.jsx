@@ -1,11 +1,11 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { devicePresets } from './devices.mjs';
+import { categoryForDevice, deviceCategoryLabels, devicePresets } from './devices.mjs';
 import { PreviewDialog } from '../workspace/preview-dialog';
-import { Field } from '../ui';
+import { Field, Segmented } from '../ui';
 import { InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
 import { boardStatusLabels } from './board-status.mjs';
@@ -76,6 +76,17 @@ export function usePropertyHistory(data, patchDocument) {
       // 旧设备对象里的未知键会在服务端合并时保留，无需重新送入白名单校验。
       changes.device = Object.fromEntries(Object.entries(changes.device).filter(([key, value]) =>
         key === 'w' || key === 'h' || key.startsWith('x-') || !same(value, current.device[key])));
+    }
+    if (Object.hasOwn(changes, 'context') && changes.context && typeof changes.context === 'object' &&
+        current.context && typeof current.context === 'object') {
+      const nextContext = {};
+      for (const [key, value] of Object.entries(changes.context)) {
+        if (!same(value, current.context[key])) nextContext[key] = value;
+      }
+      for (const key of Object.keys(current.context)) {
+        if (!Object.hasOwn(changes.context, key)) nextContext[key] = null;
+      }
+      changes.context = nextContext;
     }
     void write(entry.target, changes, data.etags.canvas).then(result => {
       if (!result.ok) setNotice(writeMessage(result));
@@ -182,18 +193,20 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
       {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
     </VStack>;
   }
-  function device({ board, data, onSelect }) {
+  function device({ board, data, oversizedServices, onSelect, onOrientation }) {
     const raw = draft?.values.device;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
     return <VStack gap={1}>
-      <DeviceSelector data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
-        disabled={history.pending || dirty} onSelect={onSelect} />
+      <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
+        orientation={board.device.orientation} disabled={history.pending || dirty}
+        onSelect={onSelect} onOrientation={onOrientation} />
       <HStack className="ui-board-dimensions" gap={1}>
         <Field icon={<span aria-hidden="true">W</span>} unit="px" aria-label="画板宽度" inputMode="decimal" value={w}
           readOnly={history.pending} onChange={event => change('device', event.target.value + ' × ' + h)} />
         <Field icon={<span aria-hidden="true">H</span>} unit="px" aria-label="画板高度" inputMode="decimal" value={h ?? board.h}
           readOnly={history.pending} onChange={event => change('device', w + ' × ' + event.target.value)} />
       </HStack>
+      <Text type="caption" data-testid="safe-area-rewrite-status">{rewriteStatusText(board, data, oversizedServices)}</Text>
       {errors.device && <Text type="caption" role="alert">{errors.device}</Text>}
     </VStack>;
   }
@@ -236,7 +249,7 @@ export function BoardHistoryMenu({ history }) {
     ]} />;
 }
 
-export function BoardProperties({ data, id, boards, history }) {
+export function BoardProperties({ data, id, boards, history, oversizedServices }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
   const [customPreset, setCustomPreset] = useState(false);
   const [sizeDialog, setSizeDialog] = useState(null);
@@ -254,6 +267,13 @@ export function BoardProperties({ data, id, boards, history }) {
     setSizeDialog(null);
     if (!result.ok) history.report(result);
   }
+  async function saveOrientation(orientation) {
+    if (orientation === board.device.orientation) return;
+    const base = { item, etag };
+    const next = orientation === 'portrait' && !item.context?.orientation ? null : orientation;
+    const result = await history.save({ scene: id }, { context: { orientation: next } }, base);
+    if (!result.ok) history.report(result);
+  }
   function selectDevice(next) {
     const base = { item, etag };
     setCustomPreset(next === customPresetOption);
@@ -265,7 +285,7 @@ export function BoardProperties({ data, id, boards, history }) {
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
         {section('基本', <>{field('title')}<HStack gap={1} className="ui-board-dimensions">{field('status')}{field('theme')}</HStack></>)}
-        {section('设备', <>{device({ board, data, onSelect: selectDevice })}{customPreset && field('device')}</>)}
+        {section('设备', <>{device({ board, data, oversizedServices, onSelect: selectDevice, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
       </>}
     </PropertyForm>
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
@@ -280,14 +300,29 @@ export function BoardProperties({ data, id, boards, history }) {
   </VStack>;
 }
 
-const presetLabels = {
-  phone: '手机', 'phone-small': '小屏手机', tablet: '平板', desktop: '桌面', 'desktop-wide': '宽屏桌面',
-};
 const customSize = ':custom';
 const customPresetOption = ':custom-preset';
-const presetName = id => Object.hasOwn(presetLabels, id) ? presetLabels[id] : id;
+const deviceCategories = [
+  { value: 'mobile', label: '移动端' },
+  { value: 'tablet', label: '平板' },
+  { value: 'pc', label: 'PC' },
+];
+const orientationOptions = [
+  { value: 'portrait', label: '竖屏' },
+  { value: 'landscape', label: '横屏' },
+];
+const presetName = id => Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id;
 const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
+
+function rewriteStatusText(board, data, oversizedServices) {
+  if (board.device.isPc) return '安全区改写：PC 不改写';
+  if (board.source?.kind !== 'url' || !board.source.service) return '安全区改写：已关闭';
+  const service = data.runtime?.services?.find(item => item.id === board.source.service);
+  if (!service || service.proxy === false || service.safeAreaRewrite === false) return '安全区改写：已关闭';
+  if (oversizedServices?.includes(service.id)) return '安全区改写：超限未改写';
+  return '安全区改写：已启用';
+}
 
 function SizeDialog({ size, pending, onClose, onApply }) {
   const id = useId();
@@ -315,23 +350,36 @@ function SizeDialog({ size, pending, onClose, onApply }) {
   </PreviewDialog>;
 }
 
-function DeviceSelector({ data, device, disabled, onSelect }) {
-  const defaults = Object.entries(devicePresets);
+function DeviceSelector({ board, data, device, orientation, disabled, onSelect, onOrientation }) {
+  const [category, setCategory] = useState(() => categoryForDevice(device, data.devices));
+  useEffect(() => {
+    setCategory(categoryForDevice(device, data.devices));
+  }, [board.id, device, data.devices]);
+  const defaults = Object.entries(devicePresets).filter(([, preset]) => preset.category === category);
   const profile = Object.entries(data.devices).filter(([id]) => !Object.hasOwn(devicePresets, id));
   const sections = [
-    { type: 'section', title: '手机与平板', options: defaults.filter(([, preset]) => preset.kind !== 'pc').map(optionFor) },
-    { type: 'section', title: '桌面', options: defaults.filter(([, preset]) => preset.kind === 'pc').map(optionFor) },
+    { type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) },
     ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
     { type: 'divider' },
     { value: customSize, label: '自定义尺寸…' },
     { value: customPresetOption, label: '输入预设名…' },
   ];
-  const value = typeof device === 'string' && (Object.hasOwn(devicePresets, device) || Object.hasOwn(data.devices, device))
-    ? device : '';
-  return <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
-    <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
-      renderValue={option => presetName(option.value)}
-      placeholder={typeof device === 'string' ? device : `${device.w} × ${device.h}`}
-      isDisabled={disabled} onChange={onSelect} />
-  </Field>;
+  const inOptions = typeof device === 'string' &&
+    (defaults.some(([id]) => id === device) || profile.some(([id]) => id === device));
+  const value = inOptions ? device : '';
+  const placeholder = typeof device === 'string'
+    ? presetName(device)
+    : `${Math.round(device.w)} × ${Math.round(device.h)}`;
+  return <VStack gap={1}>
+    <Segmented label="设备类别" layout="fill" options={deviceCategories} value={category}
+      isDisabled={disabled} onChange={setCategory} />
+    <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
+      <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
+        renderValue={option => presetName(option.value)}
+        placeholder={placeholder}
+        isDisabled={disabled} onChange={onSelect} />
+    </Field>
+    {category !== 'pc' && !board.device.isPc && <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
+      value={orientation} isDisabled={disabled} onChange={onOrientation} />}
+  </VStack>;
 }

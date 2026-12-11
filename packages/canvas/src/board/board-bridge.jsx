@@ -43,6 +43,25 @@ export function useBridgeDocument(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.documentKey);
 }
 
+const defaultConsumed = Object.freeze({ top: false, right: false, bottom: false, left: false });
+const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null });
+
+export function useBridgeShell(bridges, id) {
+  return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
+}
+
+function normalizeConsumed(value) {
+  if (!value || typeof value !== 'object') return null;
+  return {
+    top: Boolean(value.top),
+    right: Boolean(value.right),
+    bottom: Boolean(value.bottom),
+    left: Boolean(value.left),
+  };
+}
+
+const hasAnyConsumed = value => Boolean(value && (value.top || value.right || value.bottom || value.left));
+
 function validState(state, sandboxed) {
   return state && state.sandboxed === sandboxed && typeof state.route === 'string' &&
     Number.isFinite(state.scrollX) && Number.isFinite(state.scrollY) &&
@@ -60,21 +79,64 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
   let state;
   let appliedTheme;
   let anchorPoints = {}, linkAnchors = {};
+  let consumed = defaultConsumed;
+  let statusAppearance = null;
+  let shellSnapshot = defaultShellSnapshot;
+  let desiredSafeArea = null;
+  let appliedSafeAreaSig = '';
+  let pendingEarlyAck = null;
+  let ackTimer = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
     space = active;
   }
 
+  function updateShell(nextConsumed, nextAppearance) {
+    const cChanged = JSON.stringify(consumed) !== JSON.stringify(nextConsumed);
+    const aChanged = JSON.stringify(statusAppearance) !== JSON.stringify(nextAppearance);
+    if (!cChanged && !aChanged) return false;
+    consumed = nextConsumed;
+    statusAppearance = nextAppearance;
+    shellSnapshot = { consumed, statusAppearance };
+    return true;
+  }
+
+  function clearAckTimer() {
+    if (ackTimer) {
+      clearTimeout(ackTimer);
+      ackTimer = null;
+    }
+  }
+
+  function scheduleAckFallback() {
+    clearAckTimer();
+    if (!hasAnyConsumed(consumed)) return;
+    ackTimer = setTimeout(() => {
+      ackTimer = null;
+      if (updateShell(defaultConsumed, statusAppearance)) changed();
+    }, 4500);
+  }
+
   function send(data) {
     iframe.contentWindow.postMessage({ channel, frameId, token: binding.token, ...data }, binding.target);
   }
 
-  function reset() {
-    const hadLinks = Object.keys(linkAnchors).length > 0; binding = undefined;
+  function reset(clearShell = false) {
+    const hadLinks = Object.keys(linkAnchors).length > 0;
+    binding = undefined;
     state = undefined;
     appliedTheme = undefined;
-    anchorPoints = {}; linkAnchors = {};
+    appliedSafeAreaSig = '';
+    anchorPoints = {};
+    linkAnchors = {};
+    if (clearShell) {
+      clearAckTimer();
+      pendingEarlyAck = null;
+      updateShell(defaultConsumed, null);
+    } else {
+      updateShell(consumed, null);
+    }
     setSpace(false);
     for (const request of pending.values()) {
       clearTimeout(request.timer);
@@ -84,7 +146,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
   }
 
   function invalidate(notifyLoading = true) {
-    reset();
+    reset(false);
     iframe.dataset.miyooBridge = source.bridgeOrigin ? 'waiting' : 'disabled';
     if (notifyLoading) onStatus('loading');
     changed();
@@ -93,6 +155,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
   function onLoad() {
     loaded = true;
     invalidate(false);
+    if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
     if (!source.bridgeOrigin) onStatus('ready');
   }
 
@@ -106,11 +169,53 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
       binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
       send({ type: 'init' });
+      if (desiredSafeArea) {
+        appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
+        send({ type: 'safeAreaUpdate', ...desiredSafeArea });
+      }
+      if (pendingEarlyAck) {
+        clearAckTimer();
+        const next = pendingEarlyAck;
+        pendingEarlyAck = null;
+        if (updateShell(next, statusAppearance)) changed();
+      }
+      return;
+    }
+    if (data.type === 'safeAreaAck') {
+      const hasIds = data.frameId !== undefined || data.token !== undefined;
+      if (hasIds) {
+        if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
+      } else if (binding) {
+        if (event.origin !== binding.origin) return;
+      } else if (event.origin !== 'null' && event.origin !== source.bridgeOrigin) {
+        return;
+      }
+      const nextConsumed = normalizeConsumed(data.consumed);
+      if (!nextConsumed) return;
+      clearAckTimer();
+      if (!binding) {
+        pendingEarlyAck = nextConsumed;
+        return;
+      }
+      if (updateShell(nextConsumed, statusAppearance)) changed();
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
     if (data.type === 'pagehide') {
+      pendingEarlyAck = null;
+      scheduleAckFallback();
       invalidate();
+    } else if (data.type === 'statusBarAppearance' && data.appearance && typeof data.appearance === 'object') {
+      const a = data.appearance;
+      const validTone = v => v === 'light' || v === 'dark';
+      const next = {
+        leftTone: validTone(a.leftTone) ? a.leftTone : 'dark',
+        rightTone: validTone(a.rightTone) ? a.rightTone : 'dark',
+        bottomTone: validTone(a.bottomTone) ? a.bottomTone : 'dark',
+        stripColor: typeof a.stripColor === 'string' && /^#[0-9a-f]{6}$/i.test(a.stripColor) ? a.stripColor : null,
+        confidence: a.confidence === 'low' ? 'low' : 'high',
+      };
+      if (updateShell(consumed, next)) changed();
     } else if (data.type === 'state' && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
         iframe.dataset.miyooBridge = 'failed';
@@ -155,6 +260,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
     get documentKey() { return state ? binding.token : undefined; },
+    get shellState() { return shellSnapshot; },
     supportsInspection: Boolean(source.bridgeOrigin),
     subscribeInspection(listener) {
       inspectionListeners.add(listener);
@@ -177,8 +283,28 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
       appliedTheme = theme;
       void this.request('setTheme', { theme }).catch(() => {});
     },
+    applySafeArea(next) {
+      const normalized = {
+        safeArea: {
+          top: Number.isFinite(next?.top) ? Math.round(next.top * 100) / 100 : 0,
+          right: Number.isFinite(next?.right) ? Math.round(next.right * 100) / 100 : 0,
+          bottom: Number.isFinite(next?.bottom) ? Math.round(next.bottom * 100) / 100 : 0,
+          left: Number.isFinite(next?.left) ? Math.round(next.left * 100) / 100 : 0,
+        },
+        isPc: Boolean(next?.isPc),
+        theme: next?.theme === 'dark' ? 'dark' : 'light',
+      };
+      desiredSafeArea = normalized;
+      if (!binding) return;
+      const sig = JSON.stringify(normalized);
+      if (sig === appliedSafeAreaSig) return;
+      appliedSafeAreaSig = sig;
+      send({ type: 'safeAreaUpdate', ...normalized });
+    },
     reload() {
       loaded = false;
+      pendingEarlyAck = null;
+      scheduleAckFallback();
       invalidate();
       iframe.src = source.url;
     },
@@ -186,7 +312,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors) {
       iframe.removeEventListener('load', onLoad);
       iframe.removeEventListener('error', onError);
       window.removeEventListener('message', receive);
-      reset();
+      reset(true);
     },
   };
 }
@@ -238,6 +364,11 @@ export function LiveFrame({ board, source, interactive, mode, bridges, hidden, o
     measure();
     return () => cancelAnimationFrame(animation);
   }, [key, interactive, mode]);
+
+  const { top, right, bottom, left, isPc } = board.device;
+  useLayoutEffect(() => {
+    controller.current?.applySafeArea({ top, right, bottom, left, isPc, theme: board.theme });
+  }, [key, top, right, bottom, left, isPc, board.theme]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={source.url}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}

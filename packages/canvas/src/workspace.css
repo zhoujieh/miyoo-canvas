@@ -141,27 +141,42 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .board-live-frame[data-interactive="false"], .canvas-plane[data-space-pan] .board-live-frame { pointer-events: none; }
 .board-image { display: block; width: 100%; height: 100%; object-fit: contain; }
 .board-source { overflow-wrap: anywhere; }
-.device-status, .device-home { flex: none; }
+.device-status, .device-home, .device-bottom-inset { flex: none; }
 .device-status {
   display: flex; position: relative; align-items: center; justify-content: space-between;
   gap: 6px; padding-inline: min(20px, calc(var(--screen-width) / 20));
   color: var(--colors-device-dark); font: 600 12px system-ui, sans-serif; white-space: nowrap;
 }
+.device-status[data-overlay="true"] {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2;
+  background: transparent; pointer-events: none;
+}
+.device-status-slot { display: inline-flex; align-items: center; }
 .device-status-end { display: flex; align-items: center; gap: 6px; }
 .device-status-end img { height: 12px; width: auto; }
 .device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content { background: var(--colors-device-dark); }
 .device-screen[data-board-theme="dark"] :is(.device-status, .pending-board, .pending-board .astryx-text) { color: var(--colors-device-light); }
 .device-screen[data-board-theme="dark"] .device-status-end img { filter: brightness(0) invert(1); }
 .device-screen[data-board-theme="dark"] .device-home::before { background: var(--colors-device-light); }
+.device-status-slot[data-tone="dark"] { color: var(--colors-device-dark); }
+.device-status-slot[data-tone="light"] { color: var(--colors-device-light); }
+.device-status-end[data-tone="dark"] img { filter: none; }
+.device-status-end[data-tone="light"] img { filter: brightness(0) invert(1); }
 .device-island {
   position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
   width: min(94px, calc(var(--screen-width) / 4)); height: 24px; border-radius: 16px; background: var(--colors-device-cutout);
 }
 .device-home { display: grid; place-items: center; }
+.device-home[data-overlay="true"] {
+  position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
+  background: transparent; pointer-events: none;
+}
 .device-home::before {
   content: ""; width: min(120px, calc(var(--screen-width) / 3)); height: 4px;
   border-radius: 2px; background: var(--colors-device-dark);
 }
+.device-home[data-tone="dark"]::before { background: var(--colors-device-dark); }
+.device-home[data-tone="light"]::before { background: var(--colors-device-light); }
 .canvas-controls {
   z-index: 2;
   position: absolute;

@@ -7,7 +7,10 @@ import { MediaError } from './review-media.mjs';
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
-const sceneFields = ['title', 'device', 'theme', 'status', 'x-agent-status'];
+const sceneFields = ['title', 'device', 'theme', 'status', 'context', 'x-agent-status'];
+const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor'];
+const safeAreaFields = ['top', 'right', 'bottom', 'left'];
+const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
 const annotationFields = ['id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
   'route', 'device', 'scrollY', 'sceneTitle'];
@@ -45,6 +48,46 @@ function requireDevice(value, at) {
   }
 }
 
+function mergeContext(target, patch, at) {
+  requireObject(patch, contextFields, at, true);
+  for (const key of ['host', 'clientType', 'version']) {
+    if (Object.hasOwn(patch, key) && patch[key] !== null && typeof patch[key] !== 'string') {
+      reject(422, 'STRUCTURE_INVALID', at + '/' + key, '上下文字段必须是字符串');
+    }
+  }
+  if (Object.hasOwn(patch, 'orientation') && patch.orientation !== null &&
+      !['portrait', 'landscape'].includes(patch.orientation)) {
+    reject(422, 'PATCH_INVALID', at + '/orientation', '屏幕方向必须是 portrait 或 landscape');
+  }
+  if (Object.hasOwn(patch, 'statusBarColor') && patch.statusBarColor !== null &&
+      (typeof patch.statusBarColor !== 'string' || !statusBarColorPattern.test(patch.statusBarColor))) {
+    reject(422, 'STRUCTURE_INVALID', at + '/statusBarColor', '状态栏颜色必须是 #RGB 或 #RRGGBB');
+  }
+  if (Object.hasOwn(patch, 'safeArea') && patch.safeArea !== null) {
+    requireObject(patch.safeArea, safeAreaFields, at + '/safeArea', false);
+    for (const edge of safeAreaFields) {
+      const value = patch.safeArea[edge];
+      if (Object.hasOwn(patch.safeArea, edge) && value !== null && !(Number.isFinite(value) && value >= 0)) {
+        reject(422, 'STRUCTURE_INVALID', at + '/safeArea/' + edge, '安全区边距必须是非负数');
+      }
+    }
+  }
+  const next = object(target.context) ? { ...target.context } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'safeArea') {
+      if (value === null) delete next.safeArea;
+      else {
+        const merged = object(next.safeArea) ? { ...next.safeArea } : {};
+        assignFields(merged, value);
+        if (Object.keys(merged).length) next.safeArea = merged;
+        else delete next.safeArea;
+      }
+    } else if (value === null) delete next[key];
+    else next[key] = value;
+  }
+  return Object.keys(next).length ? next : null;
+}
+
 function requireText(value, at, allowEmpty = false) {
   if (typeof value !== 'string' || (!allowEmpty && !value.trim())) reject(422, 'PATCH_INVALID', at, '评论内容不能为空');
 }
@@ -80,6 +123,9 @@ function editCanvas(data, body) {
   }
   if (object(target.device) && object(changes.device)) {
     changes.device = { ...target.device, ...changes.device };
+  }
+  if (Object.hasOwn(changes, 'context') && changes.context !== null) {
+    changes.context = mergeContext(target, changes.context, at + '/' + index + '/context');
   }
   assignFields(target, changes);
 }

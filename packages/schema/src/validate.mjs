@@ -5,7 +5,12 @@ import { parseJson, pointerPart } from './json.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
 const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides'];
-const devices = new Set(['phone', 'phone-small', 'tablet', 'desktop', 'desktop-wide']);
+const devices = new Set([
+  'phone', 'phone-small', 'tablet', 'desktop', 'desktop-wide',
+  'iphone-se', 'iphone-13-mini', 'iphone-14', 'iphone-15-pro', 'iphone-15-pro-max',
+  'iphone-16-pro', 'iphone-16-pro-max', 'pixel-8', 'galaxy-s24',
+  'ipad-mini', 'ipad-air-11', 'ipad-pro-13',
+]);
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
 const unsafeUrlCharacters = /[\s\p{Cc}\\]/u;
@@ -21,6 +26,7 @@ const enums = {
   'annotation.status': [['open', 'resolved', 'orphaned'], 'open'],
   'writes.mode': [['block', 'allow'], 'block'],
   'writes.match': [['exact', 'prefix'], 'exact'],
+  'context.orientation': [['portrait', 'landscape'], 'portrait'],
   themeVia: [['query', 'bridge', 'color-scheme'], undefined],
 };
 
@@ -335,6 +341,7 @@ export async function validate(project, {
       enumValue('scene.status', scene.status, at + '/status');
       enumValue('theme', scene.theme, at + '/theme');
       enumValue('data.mode', scene.data?.mode, at + '/data/mode');
+      enumValue('context.orientation', scene.context?.orientation, at + '/context/orientation');
       checkSource(scene.source, at + '/source');
       mockBridge(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
@@ -384,6 +391,7 @@ export async function validate(project, {
     checkSource(overlay.source, at + '/source');
     if (overlay.context) {
       checkFields(overlay.context, schemas.canvas.$defs.context, schemas.canvas, at + '/context', report);
+      enumValue('context.orientation', overlay.context.orientation, at + '/context/orientation');
     }
     if (overlay.source) {
       checkFields(overlay.source, schemas.canvas.$defs.source, schemas.canvas, at + '/source', report);
