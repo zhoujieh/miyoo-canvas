@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>设备容器（浅色 / 安全区）</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    html, body {
+      min-height: 100%;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .header {
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 12px 16px;
+      padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+      padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
+      padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
+    }
+    .header h1 { font-size: 16px; font-weight: 700; }
+    .header p { font-size: 12px; color: #475569; margin-top: 4px; }
+    .content {
+      padding: 16px;
+      padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
+      padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+      display: grid;
+      gap: 12px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .mono { font-family: ui-monospace, monospace; font-size: 12px; color: #0369a1; }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <h1>设备容器 · 浅色页面</h1>
+    <p>用于验收竖屏/平板安全区与设备切换</p>
+  </header>
+  <main class="content">
+    <section class="card">
+      <div>安全区实测（由 <code>env(safe-area-inset-*)</code> 注入）：</div>
+      <div id="insets-readout" class="mono">读取中…</div>
+    </section>
+    <section class="card">
+      <div>当前视口尺寸：<span id="viewport-readout" class="mono">-</span></div>
+    </section>
+  </main>
+  <script>
+    function updateReadout() {
+      const hdr = document.querySelector('.header');
+      const main = document.querySelector('.content');
+      const hcs = getComputedStyle(hdr);
+      const mcs = getComputedStyle(main);
+      document.getElementById('insets-readout').textContent =
+        'top=' + Math.max(0, parseFloat(hcs.paddingTop) - 12).toFixed(1) + 'px, ' +
+        'right=' + Math.max(0, parseFloat(mcs.paddingRight) - 16).toFixed(1) + 'px, ' +
+        'bottom=' + Math.max(0, parseFloat(mcs.paddingBottom) - 16).toFixed(1) + 'px, ' +
+        'left=' + Math.max(0, parseFloat(mcs.paddingLeft) - 16).toFixed(1) + 'px';
+      document.getElementById('viewport-readout').textContent = window.innerWidth + ' × ' + window.innerHeight;
+    }
+    updateReadout();
+    window.addEventListener('resize', updateReadout);
+    window.addEventListener('miyoo:safe-area', updateReadout);
+  </script>
+</body>
+</html>
