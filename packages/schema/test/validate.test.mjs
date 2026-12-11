@@ -296,3 +296,46 @@ test('连线 anchor.side 支持四向开放枚举并向后兼容', async () => {
   check(validateDocument('canvas', { ...canvas, links: [{ id: 'link-1', from: first.id, to: first.id, anchor: { side: 123 } }] }),
     'STRUCTURE_INVALID', 'error', '/canvas.json/links/0/anchor/side');
 });
+
+test('P24a 新增设备预设、context.orientation/statusBarColor 与 safeAreaRewrite 校验', async () => {
+  const newDevices = [
+    'iphone-se', 'iphone-13-mini', 'iphone-14', 'iphone-15-pro', 'iphone-15-pro-max',
+    'iphone-16-pro', 'iphone-16-pro-max', 'pixel-8', 'galaxy-s24', 'ipad-mini', 'ipad-air-11', 'ipad-pro-13',
+  ];
+  for (const device of newDevices) {
+    const issues = await validate({
+      profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', safeAreaRewrite: true }] },
+      canvas: {
+        ...canvas,
+        scenes: [{
+          ...first, device,
+          context: { host: 'browser', orientation: 'landscape', statusBarColor: '#1a2B3c' },
+        }],
+      },
+    }, local);
+    assert.deepEqual(issues, [], device);
+  }
+  const shortHex = validateDocument('canvas', {
+    ...canvas,
+    scenes: [{ ...first, device: 'iphone-16-pro', context: { orientation: 'portrait', statusBarColor: '#fff' } }],
+  });
+  assert.deepEqual(shortHex, []);
+
+  const badEnum = await validate({
+    canvas: { ...canvas, scenes: [{ ...first, context: { orientation: 'sideways' } }] },
+  });
+  check(badEnum, 'ENUM_UNKNOWN', 'warning', '/canvas.json/scenes/0/context/orientation');
+
+  for (const badColor of ['red', '#12', '#12345', 'rgb(0,0,0)', 123]) {
+    const bad = validateDocument('canvas', {
+      ...canvas,
+      scenes: [{ ...first, context: { statusBarColor: badColor } }],
+    });
+    check(bad, 'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/context/statusBarColor');
+  }
+
+  check(validateDocument('profile', {
+    ...profile,
+    services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', safeAreaRewrite: 'yes' }],
+  }), 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/safeAreaRewrite');
+});

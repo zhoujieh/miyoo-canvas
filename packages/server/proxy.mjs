@@ -1,9 +1,20 @@
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
+import { deviceGeometry } from '../canvas/src/board/devices.mjs';
 import { validPreviewId } from './previews.mjs';
+
+const maxRewriteBytes = 5 * 1024 * 1024;
+const safeAreaVars = {
+  'safe-area-inset-top': '--miyoo-safe-top',
+  'safe-area-inset-right': '--miyoo-safe-right',
+  'safe-area-inset-bottom': '--miyoo-safe-bottom',
+  'safe-area-inset-left': '--miyoo-safe-left',
+};
 
 function loadBridgeScript() {
   for (const rel of ['./bridge.js', '../bridge.js']) {
@@ -64,6 +75,7 @@ export function proxyRuntime(profile, host, previews = []) {
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         originAgentCluster: service.originAgentCluster !== false,
+        safeAreaRewrite: service.safeAreaRewrite !== false,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
       })),
@@ -130,13 +142,17 @@ function cleanHeaders(headers) {
   return result;
 }
 
-function upstreamHeaders(request, source, target, upgrade) {
+function upstreamHeaders(request, source, target, upgrade, disableConditional = false) {
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
     if (name === 'forwarded' || name.startsWith('x-forwarded-')) delete headers[name];
   }
   headers.host = target.host;
   headers['accept-encoding'] = 'identity';
+  if (disableConditional) {
+    delete headers['if-none-match'];
+    delete headers['if-modified-since'];
+  }
   if (!upgrade && !headers['content-length'] && request.headers['transfer-encoding']?.toLowerCase() === 'chunked') {
     headers['transfer-encoding'] = 'chunked';
   }
@@ -213,28 +229,196 @@ function responseHeaders(response, target, path, service, policy) {
 const escapeAttribute = value => value.replace(/[&"'<>]/g, char =>
   ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' })[char]);
 
-function injectBridge(html, csp, canvasOrigin, loadFailed) {
-  const scriptPolicies = policies(csp).map(items =>
-    ['script-src-elem', 'script-src', 'default-src'].map(name => items.find(item => directive(item) === name)).find(Boolean))
+function scanQuoted(source, start) {
+  const quote = source[start];
+  let index = start + 1;
+  while (index < source.length) {
+    if (source[index] === '\\') index += 2;
+    else if (source[index] === quote) return index + 1;
+    else index += 1;
+  }
+  return source.length;
+}
+
+export function rewriteSafeAreaCss(css) {
+  if (typeof css !== 'string' || !/(?:env|constant)\s*\(/i.test(css)) return css;
+  let out = '';
+  let index = 0;
+  while (index < css.length) {
+    const ch = css[index];
+    if (ch === '/' && css[index + 1] === '*') {
+      const end = css.indexOf('*/', index + 2);
+      const next = end < 0 ? css.length : end + 2;
+      out += css.slice(index, next);
+      index = next;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const next = scanQuoted(css, index);
+      out += css.slice(index, next);
+      index = next;
+      continue;
+    }
+    if ((ch === 'e' || ch === 'E' || ch === 'c' || ch === 'C') && (index === 0 || !/[\w-]/.test(css[index - 1]))) {
+      const match = /^(?:env|constant)\s*\(/i.exec(css.slice(index));
+      if (match) {
+        const openParen = index + match[0].length - 1;
+        let scan = openParen + 1;
+        let depth = 1;
+        let commaAt = -1;
+        while (scan < css.length && depth > 0) {
+          const cur = css[scan];
+          if (cur === '/' && css[scan + 1] === '*') {
+            const end = css.indexOf('*/', scan + 2);
+            scan = end < 0 ? css.length : end + 2;
+            continue;
+          }
+          if (cur === '"' || cur === "'") {
+            scan = scanQuoted(css, scan);
+            continue;
+          }
+          if (cur === '(') depth += 1;
+          else if (cur === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          } else if (cur === ',' && depth === 1 && commaAt < 0) {
+            commaAt = scan;
+          }
+          scan += 1;
+        }
+        if (depth === 0) {
+          const arg = css.slice(openParen + 1, commaAt >= 0 ? commaAt : scan)
+            .replace(/\/\*[\s\S]*?\*\//g, '').trim().toLowerCase();
+          const token = safeAreaVars[arg];
+          if (token) {
+            const rawFallback = commaAt >= 0 ? css.slice(commaAt + 1, scan).trim() : '';
+            const fallback = rawFallback ? rewriteSafeAreaCss(rawFallback) : '0px';
+            out += `var(${token}, ${fallback})`;
+          } else {
+            out += match[0] + rewriteSafeAreaCss(css.slice(openParen + 1, scan)) + ')';
+          }
+          index = scan + 1;
+          continue;
+        }
+      }
+    }
+    out += ch;
+    index += 1;
+  }
+  return out;
+}
+
+export function rewriteSafeAreaHtml(html) {
+  if (typeof html !== 'string' || !/(?:env|constant)\s*\(/i.test(html)) return html;
+  const pattern = /<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>|<style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/style\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+  let out = '';
+  let last = 0;
+  for (const match of html.matchAll(pattern)) {
+    out += html.slice(last, match.index);
+    const full = match[0];
+    if (match[1] !== undefined) {
+      const openEnd = full.indexOf('>') + 1;
+      const closeStart = full.lastIndexOf('<');
+      out += full.slice(0, openEnd) + rewriteSafeAreaCss(match[1]) + full.slice(closeStart);
+    } else if (match[2] !== undefined && /\bstyle\s*=/i.test(match[3])) {
+      const attrs = match[3].replace(/(^|\s)(style\s*=\s*)("([^"]*)"|'([^']*)')/gi, (all, lead, prefix, quoted, dq, sq) => {
+        const quote = dq !== undefined ? '"' : "'";
+        const value = dq !== undefined ? dq : sq;
+        if (!/(?:env|constant)\s*\(/i.test(value)) return all;
+        return lead + prefix + quote + rewriteSafeAreaCss(value) + quote;
+      });
+      out += '<' + match[2] + attrs + '>';
+    } else {
+      out += full;
+    }
+    last = match.index + full.length;
+  }
+  return out + html.slice(last);
+}
+
+function cspNonce(csp, directiveNames) {
+  const matched = policies(csp).map(items =>
+    directiveNames.map(name => items.find(item => directive(item) === name)).find(Boolean))
     .filter(Boolean);
-  const fromCsp = scriptPolicies.flatMap(item => [...item.matchAll(/(?:^|\s)'nonce-([a-zA-Z0-9+/_-]+=*)'(?=\s|$)/g)]
+  const nonces = matched.flatMap(item => [...item.matchAll(/(?:^|\s)'nonce-([a-zA-Z0-9+/_-]+=*)'(?=\s|$)/g)]
     .map(match => match[1]));
-  const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
-  const nonce = fromCsp.find(value => scriptPolicies.every(item => {
+  const nonce = nonces.find(value => matched.every(item => {
     const sources = item.split(/\s+/);
     return !sources.some(source => source.startsWith("'nonce-")) || sources.includes("'nonce-" + value + "'");
-  })) ?? fromCsp[0] ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
+  })) ?? nonces[0];
+  const inlineAllowed = !matched.length || Boolean(nonce) || matched.every(item => {
+    const sources = item.split(/\s+/);
+    return sources.includes("'unsafe-inline'") && !sources.some(source => source.startsWith("'nonce-") || source.startsWith("'sha"));
+  });
+  return { nonce, inlineAllowed };
+}
+
+function viewportWithCover(html) {
+  let updated = false;
+  const result = html.replace(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, tag => {
+    if (!/\bname\s*=\s*(?:"viewport"|'viewport'|viewport\b)/i.test(tag)) return tag;
+    updated = true;
+    if (/\bcontent\s*=\s*("([^"]*)"|'([^']*)')/i.test(tag)) {
+      return tag.replace(/\bcontent\s*=\s*("([^"]*)"|'([^']*)')/i, (_, _q, dq, sq) => {
+        const quote = dq !== undefined ? '"' : "'";
+        const content = dq !== undefined ? dq : sq;
+        const next = /\bviewport-fit\s*=/i.test(content)
+          ? content.replace(/\bviewport-fit\s*=\s*[^\s,;]+/gi, 'viewport-fit=cover')
+          : (content.trim() ? content.trim() + ', viewport-fit=cover' : 'viewport-fit=cover');
+        return 'content=' + quote + next + quote;
+      });
+    }
+    return tag.replace(/\/?>$/, ' content="width=device-width, initial-scale=1, viewport-fit=cover"$&');
+  });
+  return { html: result, updated };
+}
+
+function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
+  const { safeArea, isPc = false, rewriteEnabled = true } = options;
+  const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
+  const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
+  const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
+  const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
+  const safeAreaAttr = !isPc && safeArea
+    ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(safeArea)) + '"'
+    : '';
+  const pcAttr = isPc ? ' data-miyoo-pc="true"' : '';
+  const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
+  const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (nonce ? ' nonce="' + escapeAttribute(nonce) + '"' : '') + '></script>';
+    safeAreaAttr + pcAttr + rewriteAttr + styleNonceAttr +
+    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
+
+  let out = html;
+  let injected = false;
   const tags = /<!--[\s\S]*?-->|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
   for (const tag of html.matchAll(tags)) {
     if (/^<head(?=[\s/>])/i.test(tag[0])) {
       const index = tag.index + tag[0].length;
-      return html.slice(0, index) + script + html.slice(index);
+      out = html.slice(0, index) + script + html.slice(index);
+      injected = true;
+      break;
     }
     if (!/^<(?:!--|html(?=[\s/>]))/i.test(tag[0])) break;
   }
-  return script + html;
+  if (!injected) out = script + html;
+  if (!isPc) {
+    const vp = viewportWithCover(out);
+    out = vp.html;
+    const headExtras = [];
+    if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
+    if (safeArea && styleInlineAllowed) {
+      const vars = `:root{--miyoo-safe-top:${safeArea.top}px;--miyoo-safe-right:${safeArea.right}px;--miyoo-safe-bottom:${safeArea.bottom}px;--miyoo-safe-left:${safeArea.left}px;}`;
+      headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
+    }
+    if (headExtras.length) {
+      const closeHead = /<\/head\s*>/i.exec(out);
+      if (closeHead) {
+        out = out.slice(0, closeHead.index) + headExtras.join('') + out.slice(closeHead.index);
+      }
+    }
+  }
+  return out;
 }
 
 // 即使本机解析配置变化，也只把 localhost 连接到允许的回环地址。
@@ -248,11 +432,11 @@ function lookupLoopback(hostname, options, callback) {
   });
 }
 
-function upstreamRequest(request, target, service, path = request.url, upgrade = false) {
+function upstreamRequest(request, target, service, path = request.url, upgrade = false, disableConditional = false) {
   const transport = target.protocol === 'https:' ? https : http;
   return transport.request(target, {
     path, method: request.method, lookup: lookupLoopback,
-    headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade),
+    headers: upstreamHeaders(request, service.proxyOrigin, target, upgrade, disableConditional),
   });
 }
 
@@ -264,7 +448,55 @@ function requestPath(url) {
   return url?.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url) ? url.split('?')[0] : null;
 }
 
-export function proxyRequest(request, response, service, runtime) {
+export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader) {
+  if (!service) return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
+  const scenes = (data?.view ?? data?.canvas)?.scenes ?? [];
+  const defaults = (data?.view ?? data?.canvas)?.defaults;
+  const candidates = scenes.filter(scene => {
+    if (scene.source?.kind !== 'url' || scene.source.service !== service.id) return false;
+    const previewId = typeof scene['x-preview'] === 'string' && scene['x-preview'] ? scene['x-preview'] : null;
+    return preview ? previewId === preview.previewId : !previewId;
+  });
+  if (!candidates.length) {
+    return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
+  }
+  const normalizedUrl = value => {
+    const parsed = URL.parse(value, 'http://localhost');
+    if (!parsed) return null;
+    if (service.themeVia === 'query' && service.themeParam) parsed.searchParams.delete(service.themeParam);
+    return parsed.pathname + parsed.search;
+  };
+  const reqTarget = normalizedUrl(requestUrl);
+  const refUrl = refererHeader ? URL.parse(refererHeader) : null;
+  const refTarget = refUrl ? normalizedUrl(refUrl.pathname + refUrl.search) : null;
+  const pathMatch = target => (target ? candidates.filter(scene => normalizedUrl(scene.source.path) === target) : []);
+  const reqMatches = pathMatch(reqTarget);
+  const refMatches = pathMatch(refTarget);
+  const matchedList = reqMatches.length ? reqMatches : refMatches.length ? refMatches : candidates;
+  const nonPc = matchedList.find(scene => !deviceGeometry(scene, data?.layout?.nodes?.[scene.id], defaults, data?.devices).isPc);
+  const chosen = nonPc ?? matchedList[0];
+  const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
+  return {
+    isPc: geom.isPc,
+    safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
+      top: Math.round(geom.top * 100) / 100,
+      right: Math.round(geom.right * 100) / 100,
+      bottom: Math.round(geom.bottom * 100) / 100,
+      left: Math.round(geom.left * 100) / 100,
+    },
+  };
+}
+
+function decompressBody(buffer, encoding) {
+  if (!encoding || encoding === 'identity') return buffer;
+  const options = { maxOutputLength: maxRewriteBytes };
+  if (encoding === 'gzip' || encoding === 'x-gzip') return gunzipSync(buffer, options);
+  if (encoding === 'br') return brotliDecompressSync(buffer, options);
+  if (encoding === 'deflate') return inflateSync(buffer, options);
+  return null;
+}
+
+export function proxyRequest(request, response, service, runtime, boardContext = {}) {
   if (response.destroyed) return;
   const target = targetFor(service);
   if (!target) return response.writeHead(421).end('Host 不匹配');
@@ -280,16 +512,24 @@ export function proxyRequest(request, response, service, runtime) {
   const path = readOnly ? pathname : normalizedPath(pathname);
   if (!allows(request, service, path)) return response.writeHead(405, { Allow: safeMethods.join(', ') }).end();
   const upstreamPath = path + request.url.slice(pathname.length);
+  const isPc = Boolean(boardContext.isPc);
+  const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
+  const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
 
   const fail = () => {
     if (response.destroyed) return;
     if (response.headersSent) response.destroy();
     else if (request.headers['sec-fetch-dest'] === 'iframe') {
       response.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' })
-        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true));
+        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled }));
     } else response.writeHead(502).end('上游连接失败');
   };
-  const upstream = upstreamRequest(request, target, service, upstreamPath);
+  const maybeRewritableRequest = readOnly && (
+    ['document', 'iframe', 'style', ''].includes(request.headers['sec-fetch-dest'] ?? '') ||
+    /\.(?:html?|css)(?:\?|$)/i.test(upstreamPath) ||
+    /(?:text\/html|text\/css)/i.test(request.headers.accept ?? '')
+  );
+  const upstream = upstreamRequest(request, target, service, upstreamPath, false, maybeRewritableRequest && rewriteEnabled);
   upstream.on('error', fail);
   upstream.on('upgrade', (_response, socket) => { socket.destroy(); fail(); });
   response.on('close', () => upstream.destroy());
@@ -298,22 +538,88 @@ export function proxyRequest(request, response, service, runtime) {
     try {
       const status = result.statusCode;
       const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
-      if (request.method !== 'HEAD' && status !== 206 && ![204, 205, 304].includes(status) &&
-          /^text\/html(?:\s*;|$)/i.test(headers['content-type'] ?? '') &&
-          (!headers['content-encoding'] || headers['content-encoding'].toLowerCase() === 'identity')) {
-        const chunks = [];
-        for await (const chunk of result) chunks.push(chunk);
-        const html = Buffer.concat(chunks).toString('utf8');
-        const body = injectBridge(html, headers['content-security-policy'], runtime.canvasOrigin, status >= 400);
-        headers['content-type'] = 'text/html; charset=utf-8';
-        headers['content-length'] = Buffer.byteLength(body);
-        for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
-        response.writeHead(status, headers).end(body);
-      } else {
+      const contentType = headers['content-type'] ?? '';
+      const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
+      const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
+      const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
+      const supportedEncoding = !encoding || ['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding);
+      const declaredLength = Number(headers['content-length']);
+      const shouldBuffer = request.method !== 'HEAD' && status !== 206 && ![204, 205, 304].includes(status) &&
+        supportedEncoding && (isHtml || (isCss && rewriteEnabled));
+
+      if (!shouldBuffer) {
         response.writeHead(status, headers);
         response.flushHeaders();
         await pipeline(result, response);
+        return;
       }
+
+      if (Number.isFinite(declaredLength) && declaredLength > maxRewriteBytes) {
+        boardContext.onOversized?.(service.id);
+        response.writeHead(status, headers);
+        response.flushHeaders();
+        await pipeline(result, response);
+        return;
+      }
+
+      const chunks = [];
+      let total = 0;
+      let oversized = false;
+      const iterator = result[Symbol.asyncIterator]();
+      while (true) {
+        const next = await iterator.next();
+        if (next.done) break;
+        const chunk = next.value;
+        total += chunk.length;
+        if (total > maxRewriteBytes) {
+          oversized = true;
+          boardContext.onOversized?.(service.id);
+          response.writeHead(status, headers);
+          response.flushHeaders();
+          const replay = Readable.from((async function* () {
+            yield* chunks;
+            yield chunk;
+            while (true) {
+              const rest = await iterator.next();
+              if (rest.done) break;
+              yield rest.value;
+            }
+          })());
+          await pipeline(replay, response);
+          return;
+        }
+        chunks.push(chunk);
+      }
+      if (oversized) return;
+
+      const rawBuffer = Buffer.concat(chunks);
+      let decoded;
+      try {
+        decoded = decompressBody(rawBuffer, encoding);
+      } catch (error) {
+        if (error?.code === 'ERR_BUFFER_TOO_LARGE') boardContext.onOversized?.(service.id);
+        decoded = null;
+      }
+      if (!decoded) {
+        response.writeHead(status, headers).end(rawBuffer);
+        return;
+      }
+
+      const text = decoded.toString('utf8');
+      let body;
+      if (isHtml) {
+        const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
+        body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
+          { safeArea, isPc, rewriteEnabled });
+        headers['content-type'] = 'text/html; charset=utf-8';
+      } else {
+        body = rewriteSafeAreaCss(text);
+        headers['content-type'] = 'text/css; charset=utf-8';
+      }
+      delete headers['content-encoding'];
+      headers['content-length'] = Buffer.byteLength(body);
+      for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
+      response.writeHead(status, headers).end(body);
     } catch {
       fail();
     }

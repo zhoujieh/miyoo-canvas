@@ -11,7 +11,7 @@ import { verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
 import { lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
-import { frameSources, proxyRequest, proxyUpgrade, resolveProxyTarget } from './proxy.mjs';
+import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
@@ -158,8 +158,11 @@ function projectEvents(descDir) {
   };
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
+  const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
+  const oversized = new Set();
+  const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
   let snapshot;
   let reading = false;
   async function poll() {
@@ -188,12 +191,19 @@ function projectEvents(descDir) {
   return {
     presence,
     previews,
+    oversizedServices: () => [...oversized],
+    markOversized(serviceId) {
+      if (!serviceId || oversized.has(serviceId)) return;
+      oversized.add(serviceId);
+      broadcast(safeAreaEvent(oversizedSnapshot()));
+    },
     clientCount: () => clients.size,
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
       response.write(presenceEvent(presence.snapshot()));
       response.write(previewsEvent(previews.snapshot()));
+      response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
       response.on('close', () => clients.delete(response));
       void poll();
@@ -270,10 +280,15 @@ export async function start({
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
-        const { routing } = await load();
+        const loaded = await load();
+        const { routing } = loaded;
         const resolved = resolveProxyTarget(routing, request.headers.host, events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
-        return proxyRequest(request, response, resolved.service, routing);
+        const boardContext = {
+          ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer),
+          onOversized: serviceId => events.markOversized(serviceId),
+        };
+        return proxyRequest(request, response, resolved.service, routing, boardContext);
       } catch {
         if (response.headersSent) return response.destroy();
         return send(response, 502, '无法加载代理服务');
@@ -346,7 +361,8 @@ export async function start({
       }
       if (pathname === '/api/canvas') {
         const { routing, ...data } = await load();
-        return json(response, data.canvas ? 200 : 422, { ...data, runtime: routing?.summary });
+        const runtime = routing?.summary ? { ...routing.summary, oversizedServices: events.oversizedServices() } : undefined;
+        return json(response, data.canvas ? 200 : 422, { ...data, runtime });
       }
       if (pathname === '/api/events') return events.connect(response);
       if (pathname.startsWith('/assets/')) return await serveAsset(response, descDir, pathname.slice(8).split('/'));

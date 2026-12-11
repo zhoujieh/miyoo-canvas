@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>显式状态栏色调声明</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; }
+    html, body { height: 100%; background: #ffffff; color: #18181b; font: 14px system-ui, sans-serif; }
+    header { padding-top: env(safe-area-inset-top, 0px); background: #ffffff; padding-bottom: 16px; }
+  </style>
+</head>
+<body data-miyoo-status-bar-tone="light">
+  <header>白色背景显式声明浅色图标</header>
+  <script>
+    window.__miyooSafeAreaAck?.({ top: true, right: true, bottom: true, left: true });
+  </script>
+</body>
+</html>

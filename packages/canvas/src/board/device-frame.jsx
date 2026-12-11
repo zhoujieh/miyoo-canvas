@@ -4,8 +4,9 @@ import { Button, HStack, Text } from '../ui/controls';
 import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
-import { LiveFrame } from './board-bridge';
+import { LiveFrame, useBridgeShell } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
+import { contrastTone, parseStatusBarColor } from './devices.mjs';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -174,25 +175,70 @@ function LiveContent({ board, source, display, interactive, mode, bridges }) {
 
 export function DeviceFrame({ board, source, display, interactive, mode, bridges, children }) {
   const { w, h, kind, top, bottom, left, right, island } = board.device;
+  const shell = useBridgeShell(bridges, board.id);
+  const lastAppearance = useRef(null);
+  if (display === 'live' && shell.statusAppearance) lastAppearance.current = shell.statusAppearance;
+  const appearance = display === 'live' ? (shell.statusAppearance ?? lastAppearance.current) : lastAppearance.current;
+  const consumed = display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
+  const consumedTop = Boolean(consumed.top);
+  const consumedRight = Boolean(consumed.right);
+  const consumedBottom = Boolean(consumed.bottom);
+  const consumedLeft = Boolean(consumed.left);
+  const contentTop = consumedTop ? 0 : top;
+  const contentRight = consumedRight ? 0 : right;
+  const contentBottom = consumedBottom ? 0 : bottom;
+  const contentLeft = consumedLeft ? 0 : left;
+
+  const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
+  const overrideColor = parseStatusBarColor(board.context?.statusBarColor);
+  let stripBg;
+  let leftTone = defaultTone;
+  let rightTone = defaultTone;
+  if (consumedTop) {
+    leftTone = appearance?.leftTone ?? defaultTone;
+    rightTone = appearance?.rightTone ?? defaultTone;
+  } else if (overrideColor) {
+    stripBg = overrideColor.hex;
+    const tone = contrastTone(overrideColor.rgb);
+    leftTone = tone;
+    rightTone = tone;
+  } else if (appearance?.stripColor) {
+    const sampled = parseStatusBarColor(appearance.stripColor);
+    if (sampled) {
+      stripBg = sampled.hex;
+      const tone = contrastTone(sampled.rgb);
+      leftTone = tone;
+      rightTone = tone;
+    }
+  }
+  const bottomTone = consumedBottom ? (appearance?.bottomTone ?? defaultTone) : defaultTone;
+
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     style={{ '--screen-width': w + 'px', width: w, height: h }}>
-    {top > 0 && <div className="device-status" style={{ height: top }} aria-hidden="true">
+    {top > 0 && <div className="device-status" data-overlay={consumedTop || undefined}
+      style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
-        <Text>9:41</Text>
+        <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
         {island && <div className="device-island" />}
-        <HStack className="device-status-end" align="center">
+        <HStack className="device-status-end device-status-slot" data-slot="right" data-tone={rightTone} align="center">
           <img src={cellular} alt="" /><img src={wifi} alt="" /><img src={battery} alt="" />
         </HStack>
       </>}
     </div>}
-    <div className="device-content" style={{ width: w - left - right, marginLeft: left, height: h - top - bottom }}>
+    <div className="device-content" style={{
+      width: Math.max(0, w - contentLeft - contentRight),
+      marginLeft: contentLeft,
+      height: Math.max(0, h - contentTop - contentBottom),
+    }}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>
-    {bottom > 0 && <div className={kind === 'phone' ? 'device-home' : undefined}
-      style={{ height: bottom }} aria-hidden="true" />}
+    {bottom > 0 && (kind === 'phone'
+      ? <div className="device-home" data-overlay={consumedBottom || undefined} data-tone={bottomTone}
+          style={{ height: bottom }} aria-hidden="true" />
+      : (!consumedBottom && <div className="device-bottom-inset" style={{ height: bottom }} aria-hidden="true" />))}
   </div>;
 }

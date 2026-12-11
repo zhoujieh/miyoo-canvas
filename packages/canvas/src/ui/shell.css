@@ -87,7 +87,8 @@
 .ui-board-properties .ui-field :is(input, [role="combobox"]) { min-block-size: var(--field-height); }
 .ui-board-properties .ui-field > [aria-hidden]:not(svg) { font: var(--typography-caption); color: var(--colors-text-secondary); }
 .ui-board-properties .ui-board-select [role="combobox"],
-.ui-board-properties .ui-board-select [role="combobox"] span:not(.astryx-icon, .astryx-icon *) {
+.ui-board-properties .ui-board-select [role="combobox"] span:not(.astryx-icon, .astryx-icon *),
+.ui-board-properties .ui-segmented button[role="radio"] {
   color: var(--colors-text);
   font: var(--typography-body);
 }

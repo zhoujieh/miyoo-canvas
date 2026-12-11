@@ -94,7 +94,7 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header,
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError, connected, agents = [], previews = [], slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, fileError, connected, agents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
@@ -306,7 +306,8 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
         : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}
           actions={<BoardHistoryMenu history={history} />}>
           <DraftRefresh styles={styles} />
-          <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history} />
+          <BoardProperties key={selected} data={data} id={selected} boards={model.boards} history={history}
+            oversizedServices={oversizedServices} />
         </InspectorPanel>;
   const scenePanelHeader = <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
     setTemporaryScenes(false);
@@ -381,7 +382,8 @@ function App() {
   const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
 
   return <Theme theme={neutralTheme} mode={mode}>
-    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews} patchDocument={state.patchDocument} fileError={state.error}
+    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews}
+      oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
       connected={state.connected} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
     </Center>}

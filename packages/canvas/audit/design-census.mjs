@@ -542,6 +542,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
   const panelRows = {
     S4a: '.ui-section-title, .canvas-inspector-columns, .ui-inspector-fields > .canvas-inspector-field',
     S4c: '.ui-section-title, .ui-field:first-child:not(.ui-board-dimensions > :not(:first-child) .ui-field)',
+    S21: '.ui-section-title, .ui-field:first-child:not(.ui-board-dimensions > :not(:first-child) .ui-field)',
     S5a: '.handoff-page-title .ui-text, .ui-draft-heading, .ui-diff-row',
     S6: '.review-sidebar-list .review-avatar',
   };
@@ -587,7 +588,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       issue('fullWidthLine', node, { ...box.toJSON(), outline: s.outline, borders: [s.borderTop, s.borderBottom] });
     }
   }
-  if (state === 'S4c') {
+  if (state === 'S4c' || state === 'S21') {
     const title = document.querySelector('.ui-board-properties')?.closest('.ui-inspector')?.querySelector('.ui-panel-title');
     if (!title || title.scrollWidth > title.clientWidth) issue('boardTitle', title ?? plane, title?.textContent);
   }
@@ -1496,7 +1497,7 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
   const expectedTitle = ({
     'custom-size': '自定义画板尺寸', 'clear-confirm': '清空样式修改单？',
     attachment: '对照截图.png', 'new-annotation': '新建标注',
-  })[variant] ?? { S2: '场景', S4c: '购物车', S5a: '修改单', S6: '评审标注', S13: '快捷键一览', S14: '标注详情' }[state];
+  })[variant] ?? { S2: '场景', S4c: '购物车', S21: '购物车', S5a: '修改单', S6: '评审标注', S13: '快捷键一览', S14: '标注详情' }[state];
   if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
   report.push({ theme, state, width, height, drawer, variant, boardDraggable, rebound, ...result });

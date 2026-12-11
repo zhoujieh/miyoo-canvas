@@ -99,6 +99,9 @@
           "originAgentCluster": {
             "type": "boolean"
           },
+          "safeAreaRewrite": {
+            "type": "boolean"
+          },
           "themeVia": {
             "type": "string"
           },

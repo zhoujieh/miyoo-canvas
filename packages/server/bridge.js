@@ -12,6 +12,196 @@
   const channel = 'miyoo-bridge/1';
   const sandboxed = window.origin === 'null';
   const loadFailed = script?.dataset.miyooLoadFailed === 'true';
+  let isPc = script?.dataset.miyooPc === 'true';
+  const rewriteEnabled = script?.dataset.miyooSafeAreaRewrite !== 'false';
+  let currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+  let boardTheme = 'light';
+  let pendingConsumed = null;
+  try {
+    const initial = script?.dataset.miyooSafeArea && JSON.parse(script.dataset.miyooSafeArea);
+    if (initial && typeof initial === 'object') currentSafeArea = normalizeSafeArea(initial);
+  } catch { /* 忽略格式异常的初始安全区。 */ }
+
+  function normalizeSafeArea(area) {
+    const clean = v => (Number.isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : 0);
+    return {
+      top: clean(area?.top),
+      right: clean(area?.right),
+      bottom: clean(area?.bottom),
+      left: clean(area?.left),
+    };
+  }
+
+  function ensureViewportCover() {
+    if (isPc || typeof document.querySelector !== 'function') return;
+    const head = document.head || document.documentElement;
+    if (!head) return;
+    const existing = document.querySelector('meta[name="viewport" i]');
+    if (existing) {
+      const content = existing.getAttribute?.('content') || '';
+      if (!/\bviewport-fit\s*=\s*cover\b/i.test(content)) {
+        const next = /\bviewport-fit\s*=/i.test(content)
+          ? content.replace(/\bviewport-fit\s*=\s*[^\s,;]+/gi, 'viewport-fit=cover')
+          : (content.trim() ? content.trim() + ', viewport-fit=cover' : 'width=device-width, initial-scale=1, viewport-fit=cover');
+        existing.setAttribute?.('content', next);
+      }
+      return;
+    }
+    const meta = document.createElement?.('meta');
+    if (!meta) return;
+    meta.name = 'viewport';
+    meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover';
+    (head.appendChild || head.append)?.call(head, meta);
+  }
+
+  function applySafeArea(area, pc = isPc) {
+    isPc = Boolean(pc);
+    const root = document.documentElement;
+    if (isPc) {
+      for (const edge of ['top', 'right', 'bottom', 'left']) root.style?.removeProperty?.('--miyoo-safe-' + edge);
+      document.getElementById?.('miyoo-safe-style')?.remove?.();
+      return;
+    }
+    currentSafeArea = normalizeSafeArea(area);
+    for (const edge of ['top', 'right', 'bottom', 'left']) {
+      root.style?.setProperty?.('--miyoo-safe-' + edge, currentSafeArea[edge] + 'px');
+    }
+    const styleEl = document.getElementById?.('miyoo-safe-style');
+    if (styleEl) {
+      styleEl.textContent = `:root{--miyoo-safe-top:${currentSafeArea.top}px;--miyoo-safe-right:${currentSafeArea.right}px;--miyoo-safe-bottom:${currentSafeArea.bottom}px;--miyoo-safe-left:${currentSafeArea.left}px;}`;
+    }
+    try {
+      window.__MIYOO_SAFE_AREA__ = Object.freeze({ ...currentSafeArea });
+    } catch { /* 只读属性场景跳过。 */ }
+    ensureViewportCover();
+  }
+
+  if (!isPc) applySafeArea(currentSafeArea, false);
+
+  const safeAreaVarMap = {
+    'safe-area-inset-top': '--miyoo-safe-top',
+    'safe-area-inset-right': '--miyoo-safe-right',
+    'safe-area-inset-bottom': '--miyoo-safe-bottom',
+    'safe-area-inset-left': '--miyoo-safe-left',
+  };
+  function scanQuoted(source, start) {
+    const quote = source[start];
+    let index = start + 1;
+    while (index < source.length) {
+      if (source[index] === '\\') index += 2;
+      else if (source[index] === quote) return index + 1;
+      else index += 1;
+    }
+    return source.length;
+  }
+  function rewriteSafeAreaCss(css) {
+    if (isPc || !rewriteEnabled || typeof css !== 'string' || !/(?:env|constant)\s*\(/i.test(css)) return css;
+    let out = '';
+    let index = 0;
+    while (index < css.length) {
+      const ch = css[index];
+      if (ch === '/' && css[index + 1] === '*') {
+        const end = css.indexOf('*/', index + 2);
+        const next = end < 0 ? css.length : end + 2;
+        out += css.slice(index, next);
+        index = next;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const next = scanQuoted(css, index);
+        out += css.slice(index, next);
+        index = next;
+        continue;
+      }
+      if ((ch === 'e' || ch === 'E' || ch === 'c' || ch === 'C') && (index === 0 || !/[\w-]/.test(css[index - 1]))) {
+        const match = /^(?:env|constant)\s*\(/i.exec(css.slice(index));
+        if (match) {
+          const openParen = index + match[0].length - 1;
+          let scan = openParen + 1, depth = 1, commaAt = -1;
+          while (scan < css.length && depth > 0) {
+            const cur = css[scan];
+            if (cur === '/' && css[scan + 1] === '*') {
+              const end = css.indexOf('*/', scan + 2);
+              scan = end < 0 ? css.length : end + 2;
+              continue;
+            }
+            if (cur === '"' || cur === "'") { scan = scanQuoted(css, scan); continue; }
+            if (cur === '(') depth += 1;
+            else if (cur === ')') { depth -= 1; if (depth === 0) break; }
+            else if (cur === ',' && depth === 1 && commaAt < 0) commaAt = scan;
+            scan += 1;
+          }
+          if (depth === 0) {
+            const arg = css.slice(openParen + 1, commaAt >= 0 ? commaAt : scan)
+              .replace(/\/\*[\s\S]*?\*\//g, '').trim().toLowerCase();
+            const token = safeAreaVarMap[arg];
+            if (token) {
+              const rawFallback = commaAt >= 0 ? css.slice(commaAt + 1, scan).trim() : '';
+              const fallback = rawFallback ? rewriteSafeAreaCss(rawFallback) : '0px';
+              out += `var(${token}, ${fallback})`;
+            } else {
+              out += match[0] + rewriteSafeAreaCss(css.slice(openParen + 1, scan)) + ')';
+            }
+            index = scan + 1;
+            continue;
+          }
+        }
+      }
+      out += ch;
+      index += 1;
+    }
+    return out;
+  }
+
+  let rewritingDynamicCss = false;
+  function rewriteDomCssNode(node) {
+    if (isPc || !rewriteEnabled || rewritingDynamicCss || !(typeof Element !== 'undefined' ? node instanceof Element : node?.nodeType === 1)) return;
+    if (node.id === 'miyoo-safe-style' || node.closest('[data-miyoo-overlay]')) return;
+    rewritingDynamicCss = true;
+    try {
+      if (node.localName === 'style' && node.textContent && /(?:env|constant)\s*\(/i.test(node.textContent)) {
+        const next = rewriteSafeAreaCss(node.textContent);
+        if (next !== node.textContent) node.textContent = next;
+      }
+      const inline = node.getAttribute?.('style');
+      if (inline && /(?:env|constant)\s*\(/i.test(inline)) {
+        const next = rewriteSafeAreaCss(inline);
+        if (next !== inline) node.setAttribute('style', next);
+      }
+    } finally {
+      rewritingDynamicCss = false;
+    }
+  }
+  if (!isPc && rewriteEnabled) {
+    try {
+      const origInsertRule = CSSStyleSheet.prototype.insertRule;
+      CSSStyleSheet.prototype.insertRule = function (rule, ...rest) {
+        return Reflect.apply(origInsertRule, this, [typeof rule === 'string' ? rewriteSafeAreaCss(rule) : rule, ...rest]);
+      };
+      for (const method of ['replace', 'replaceSync']) {
+        const orig = CSSStyleSheet.prototype[method];
+        if (typeof orig === 'function') {
+          CSSStyleSheet.prototype[method] = function (text, ...rest) {
+            return Reflect.apply(orig, this, [typeof text === 'string' ? rewriteSafeAreaCss(text) : text, ...rest]);
+          };
+        }
+      }
+      const origSetProperty = CSSStyleDeclaration.prototype.setProperty;
+      CSSStyleDeclaration.prototype.setProperty = function (prop, value, priority) {
+        return Reflect.apply(origSetProperty, this, [prop, typeof value === 'string' ? rewriteSafeAreaCss(value) : value, priority]);
+      };
+      const cssTextDesc = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, 'cssText');
+      if (cssTextDesc?.set) {
+        Object.defineProperty(CSSStyleDeclaration.prototype, 'cssText', {
+          ...cssTextDesc,
+          set(value) {
+            return cssTextDesc.set.call(this, typeof value === 'string' ? rewriteSafeAreaCss(value) : value);
+          },
+        });
+      }
+    } catch { /* 运行环境限制 CSSOM 原型修改时跳过。 */ }
+  }
+
   let binding;
   let scheduled = false, publishedState;
 
@@ -1128,9 +1318,427 @@
     },
     setTheme({ theme }) {
       if (typeof theme !== 'string') throw new Error('主题无效');
-      window.dispatchEvent(new CustomEvent('miyoo:theme', { detail: { theme } }));
+      boardTheme = theme === 'dark' ? 'dark' : 'light';
+      if (typeof CustomEvent === 'function') window.dispatchEvent?.(new CustomEvent('miyoo:theme', { detail: { theme } }));
+      scheduleStatusSample();
     },
   };
+
+  window.__miyooSafeAreaAck = function (consumed) {
+    const normalized = {
+      top: Boolean(consumed?.top),
+      right: Boolean(consumed?.right),
+      bottom: Boolean(consumed?.bottom),
+      left: Boolean(consumed?.left),
+    };
+    pendingConsumed = normalized;
+    if (binding) signal('safeAreaAck', { consumed: normalized });
+  };
+
+  const colorCache = new Map();
+  let sampleCanvas, sampleCtx, imageSampleCanvas, imageSampleCtx;
+  const imageCache = new Map();
+  function cacheSet(map, key, value, max = 64) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > max) map.delete(map.keys().next().value);
+  }
+  function ensureSampleCtx() {
+    if (!sampleCtx) {
+      sampleCanvas = document.createElement('canvas');
+      sampleCanvas.width = 1;
+      sampleCanvas.height = 1;
+      sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    return sampleCtx;
+  }
+  function parseCssColor(raw) {
+    if (!raw || raw === 'transparent' || raw === 'none') return [0, 0, 0, 0];
+    if (colorCache.has(raw)) return colorCache.get(raw);
+    const ctx = ensureSampleCtx();
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, 1, 1);
+    ctx.fillStyle = '#000000';
+    ctx.fillStyle = raw;
+    const before = ctx.fillStyle;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = raw;
+    if (ctx.fillStyle !== before && raw.toLowerCase() !== '#ffffff' && raw.toLowerCase() !== 'white') return null;
+    ctx.fillRect(0, 0, 1, 1);
+    const data = ctx.getImageData(0, 0, 1, 1).data;
+    const parsed = [data[0], data[1], data[2], data[3] / 255];
+    cacheSet(colorCache, raw, parsed, 128);
+    return parsed;
+  }
+  function srgbLuminance(r, g, b) {
+    const lin = c => {
+      const s = c / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  }
+  function splitTopLevel(input, sep = ',') {
+    const parts = [];
+    let depth = 0, start = 0;
+    for (let i = 0; i < input.length; i++) {
+      const c = input[i];
+      if (c === '"' || c === "'") { i = scanQuoted(input, i) - 1; continue; }
+      if (c === '(') depth += 1;
+      else if (c === ')') depth = Math.max(0, depth - 1);
+      else if (c === sep && depth === 0) {
+        parts.push(input.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    parts.push(input.slice(start).trim());
+    return parts.filter(Boolean);
+  }
+  function interpolateStops(stops, t) {
+    if (!stops.length) return null;
+    if (t <= stops[0].pos) return stops[0].color;
+    if (t >= stops.at(-1).pos) return stops.at(-1).color;
+    for (let i = 0; i < stops.length - 1; i++) {
+      const a = stops[i], b = stops[i + 1];
+      if (t >= a.pos && t <= b.pos) {
+        const span = b.pos - a.pos || 1;
+        const k = (t - a.pos) / span;
+        return [
+          a.color[0] + (b.color[0] - a.color[0]) * k,
+          a.color[1] + (b.color[1] - a.color[1]) * k,
+          a.color[2] + (b.color[2] - a.color[2]) * k,
+          a.color[3] + (b.color[3] - a.color[3]) * k,
+        ];
+      }
+    }
+    return stops[0].color;
+  }
+  function parseGradientStops(tokens, spanPx) {
+    const parsed = tokens.map(token => {
+      const parts = splitTopLevel(token, ' ');
+      let colorToken = parts[0];
+      let posToken = parts[1];
+      if (!parseCssColor(colorToken)) return null;
+      let pos = null;
+      if (posToken?.endsWith('%')) pos = parseFloat(posToken) / 100;
+      else if (posToken?.endsWith('px') && spanPx > 0) pos = parseFloat(posToken) / spanPx;
+      return { color: parseCssColor(colorToken), pos };
+    }).filter(Boolean);
+    if (!parsed.length) return null;
+    if (parsed[0].pos === null) parsed[0].pos = 0;
+    if (parsed.at(-1).pos === null) parsed.at(-1).pos = 1;
+    let lastIdx = 0;
+    for (let i = 1; i < parsed.length; i++) {
+      if (parsed[i].pos !== null) {
+        const count = i - lastIdx;
+        if (count > 1) {
+          const step = (parsed[i].pos - parsed[lastIdx].pos) / count;
+          for (let j = lastIdx + 1; j < i; j++) parsed[j].pos = parsed[lastIdx].pos + step * (j - lastIdx);
+        }
+        lastIdx = i;
+      }
+    }
+    return parsed;
+  }
+  function sampleGradient(layer, rect, x, y) {
+    const open = layer.indexOf('(');
+    const fn = layer.slice(0, open).trim().toLowerCase();
+    const inner = layer.slice(open + 1, -1);
+    const parts = splitTopLevel(inner, ',');
+    if (parts.length < 2) return null;
+    if (fn === 'linear-gradient' || fn === 'repeating-linear-gradient') {
+      let angle = 180;
+      let stopStart = 0;
+      const first = parts[0].toLowerCase();
+      if (first.startsWith('to ')) {
+        stopStart = 1;
+        const dirs = first.slice(3).trim().split(/\s+/);
+        let dx = 0, dy = 0;
+        if (dirs.includes('right')) dx = 1; else if (dirs.includes('left')) dx = -1;
+        if (dirs.includes('bottom')) dy = 1; else if (dirs.includes('top')) dy = -1;
+        angle = Math.atan2(dx, -dy) * 180 / Math.PI;
+      } else if (/^-?[\d.]+(?:deg|rad|turn|grad)$/.test(first)) {
+        stopStart = 1;
+        if (first.endsWith('deg')) angle = parseFloat(first);
+        else if (first.endsWith('turn')) angle = parseFloat(first) * 360;
+        else if (first.endsWith('rad')) angle = parseFloat(first) * 180 / Math.PI;
+        else if (first.endsWith('grad')) angle = parseFloat(first) * 0.9;
+      }
+      const rad = angle * Math.PI / 180;
+      const vx = Math.sin(rad), vy = -Math.cos(rad);
+      const halfSpan = (Math.abs(rect.width * vx) + Math.abs(rect.height * vy)) / 2 || 1;
+      const stops = parseGradientStops(parts.slice(stopStart), halfSpan * 2);
+      if (!stops) return null;
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      const proj = (x - cx) * vx + (y - cy) * vy;
+      let t = (proj + halfSpan) / (2 * halfSpan);
+      if (fn.startsWith('repeating-') && stops.at(-1).pos > stops[0].pos) {
+        const span = stops.at(-1).pos - stops[0].pos;
+        t = ((t - stops[0].pos) % span + span) % span + stops[0].pos;
+      }
+      return interpolateStops(stops, Math.max(0, Math.min(1, t)));
+    }
+    if (fn === 'radial-gradient') {
+      const hasShape = !parseCssColor(splitTopLevel(parts[0], ' ')[0]);
+      const stopStart = hasShape ? 1 : 0;
+      const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+      const radius = Math.hypot(rect.width / 2, rect.height / 2) || 1;
+      const stops = parseGradientStops(parts.slice(stopStart), radius);
+      if (!stops) return null;
+      const t = Math.max(0, Math.min(1, Math.hypot(x - cx, y - cy) / radius));
+      return interpolateStops(stops, t);
+    }
+    return null;
+  }
+  function getImageGrid(source, key) {
+    const cached = imageCache.get(key);
+    if (cached) { cacheSet(imageCache, key, cached); return cached; }
+    if (!imageSampleCtx) {
+      imageSampleCanvas = document.createElement('canvas');
+      imageSampleCanvas.width = 48;
+      imageSampleCanvas.height = 48;
+      imageSampleCtx = imageSampleCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    const w = 48, h = 48;
+    try {
+      imageSampleCtx.clearRect(0, 0, w, h);
+      imageSampleCtx.drawImage(source, 0, 0, w, h);
+      const data = imageSampleCtx.getImageData(0, 0, w, h).data;
+      const entry = { status: 'ok', w, h, data, nw: source.naturalWidth || source.videoWidth || source.width, nh: source.naturalHeight || source.videoHeight || source.height };
+      cacheSet(imageCache, key, entry);
+      return entry;
+    } catch {
+      const entry = { status: 'tainted' };
+      cacheSet(imageCache, key, entry);
+      return entry;
+    }
+  }
+  const isElementNode = node => (typeof Element !== 'undefined' ? node instanceof Element : Boolean(node && node.nodeType === 1));
+  const isImageEl = el => typeof HTMLImageElement !== 'undefined' && el instanceof HTMLImageElement;
+  const isMediaOrCanvasEl = el => isImageEl(el)
+    || (typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)
+    || (typeof HTMLCanvasElement !== 'undefined' && el instanceof HTMLCanvasElement);
+  function sampleImageElement(el, rect, x, y, fit = 'fill') {
+    if (isImageEl(el) && (!el.complete || !el.naturalWidth)) {
+      if (!el.dataset.miyooWatchLoad) {
+        el.dataset.miyooWatchLoad = '1';
+        el.addEventListener('load', () => scheduleStatusSample(), { once: true });
+      }
+      return { status: 'pending' };
+    }
+    const key = isImageEl(el) ? el.currentSrc || el.src : el;
+    const grid = getImageGrid(el, key);
+    if (grid.status !== 'ok') return grid;
+    const nw = grid.nw || rect.width, nh = grid.nh || rect.height;
+    let drawW = rect.width, drawH = rect.height, ox = rect.left, oy = rect.top;
+    if (fit === 'cover' || fit === 'contain') {
+      const scale = fit === 'cover' ? Math.max(rect.width / nw, rect.height / nh) : Math.min(rect.width / nw, rect.height / nh);
+      drawW = nw * scale;
+      drawH = nh * scale;
+      ox = rect.left + (rect.width - drawW) / 2;
+      oy = rect.top + (rect.height - drawH) / 2;
+    }
+    const u = (x - ox) / (drawW || 1), v = (y - oy) / (drawH || 1);
+    if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+    const px = Math.min(grid.w - 1, Math.max(0, Math.floor(u * grid.w)));
+    const py = Math.min(grid.h - 1, Math.max(0, Math.floor(v * grid.h)));
+    const idx = (py * grid.w + px) * 4;
+    return { status: 'ok', color: [grid.data[idx], grid.data[idx + 1], grid.data[idx + 2], grid.data[idx + 3] / 255] };
+  }
+  const bgProbes = new Map();
+  function sampleUrlBackground(rawUrl, rect, x, y, bgSize) {
+    const abs = URL.parse(rawUrl, location.href)?.href;
+    if (!abs) return null;
+    const cached = imageCache.get(abs);
+    if (cached?.status === 'tainted') return cached;
+    if (cached?.status === 'ok') {
+      const fakeEl = { naturalWidth: cached.nw, naturalHeight: cached.nh };
+      let drawW = rect.width, drawH = rect.height, ox = rect.left, oy = rect.top;
+      if (bgSize === 'cover' || bgSize === 'contain') {
+        const scale = bgSize === 'cover'
+          ? Math.max(rect.width / fakeEl.naturalWidth, rect.height / fakeEl.naturalHeight)
+          : Math.min(rect.width / fakeEl.naturalWidth, rect.height / fakeEl.naturalHeight);
+        drawW = fakeEl.naturalWidth * scale; drawH = fakeEl.naturalHeight * scale;
+        ox = rect.left + (rect.width - drawW) / 2; oy = rect.top + (rect.height - drawH) / 2;
+      }
+      const u = (x - ox) / (drawW || 1), v = (y - oy) / (drawH || 1);
+      if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+      const px = Math.min(cached.w - 1, Math.max(0, Math.floor(u * cached.w)));
+      const py = Math.min(cached.h - 1, Math.max(0, Math.floor(v * cached.h)));
+      const idx = (py * cached.w + px) * 4;
+      return { status: 'ok', color: [cached.data[idx], cached.data[idx + 1], cached.data[idx + 2], cached.data[idx + 3] / 255] };
+    }
+    if (!bgProbes.has(abs)) {
+      const img = new Image();
+      if (URL.parse(abs)?.origin !== location.origin) img.crossOrigin = 'anonymous';
+      img.onload = () => { getImageGrid(img, abs); scheduleStatusSample(); };
+      img.onerror = () => { cacheSet(imageCache, abs, { status: 'tainted' }); scheduleStatusSample(); };
+      img.src = abs;
+      bgProbes.set(abs, img);
+    }
+    return { status: 'pending' };
+  }
+
+  function explicitToneFor(elements) {
+    for (const el of elements) {
+      if (el.closest?.('[data-miyoo-overlay]')) continue;
+      for (let node = el; node; node = node.parentElement) {
+        const attr = node.getAttribute?.('data-miyoo-status-bar-tone');
+        if (attr === 'light' || attr === 'dark') return attr;
+        const cssTone = getComputedStyle(node).getPropertyValue('--miyoo-status-bar-tone').trim().replace(/^["']|["']$/g, '');
+        if (cssTone === 'light' || cssTone === 'dark') return cssTone;
+      }
+    }
+    return null;
+  }
+
+  function samplePoint(x, y) {
+    const cx = Math.min(Math.max(1, x), Math.max(1, window.innerWidth - 1));
+    const cy = Math.min(Math.max(1, y), Math.max(1, window.innerHeight - 1));
+    const hit = document.elementsFromPoint(cx, cy).filter(el => isElementNode(el) && !el.closest?.('[data-miyoo-overlay]'));
+    const explicit = explicitToneFor(hit);
+    if (explicit) return { explicit, confidence: 'high' };
+    let r = 0, g = 0, b = 0, a = 0;
+    let taintedHero = false;
+    const blendBehind = color => {
+      if (!color || color[3] <= 0) return;
+      const w = color[3] * (1 - a);
+      r += color[0] * w; g += color[1] * w; b += color[2] * w; a += w;
+    };
+    for (const el of hit) {
+      const cs = getComputedStyle(el);
+      const elOpacity = Math.max(0, Math.min(1, parseFloat(cs.opacity) || 0));
+      if (cs.visibility === 'hidden' || elOpacity === 0) continue;
+      const rect = el.getBoundingClientRect();
+      if (isMediaOrCanvasEl(el)) {
+        const fit = cs.objectFit || 'fill';
+        const sampled = sampleImageElement(el, rect, cx, cy, fit);
+        if (sampled?.status === 'tainted' && rect.width >= window.innerWidth * 0.8 && rect.height >= 64 && rect.top <= 4) {
+          taintedHero = true;
+        } else if (sampled?.status === 'ok') {
+          blendBehind([sampled.color[0], sampled.color[1], sampled.color[2], sampled.color[3] * elOpacity]);
+        }
+      }
+      if (a < 0.98 && cs.backgroundImage && cs.backgroundImage !== 'none') {
+        const layers = splitTopLevel(cs.backgroundImage, ',');
+        for (const layer of layers) {
+          if (a >= 0.98) break;
+          if (/^url\(/i.test(layer)) {
+            const match = /^url\(\s*("([^"]*)"|'([^']*)'|([^)]*))\s*\)/i.exec(layer);
+            const url = match?.[2] ?? match?.[3] ?? match?.[4];
+            if (url) {
+              const sampled = sampleUrlBackground(url, rect, cx, cy, cs.backgroundSize);
+              if (sampled?.status === 'tainted' && rect.width >= window.innerWidth * 0.8 && rect.height >= 64 && rect.top <= 4) {
+                taintedHero = true;
+              } else if (sampled?.status === 'ok') {
+                blendBehind([sampled.color[0], sampled.color[1], sampled.color[2], sampled.color[3] * elOpacity]);
+              }
+            }
+          } else if (/gradient\(/i.test(layer)) {
+            const gc = sampleGradient(layer, rect, cx, cy);
+            if (gc) blendBehind([gc[0], gc[1], gc[2], gc[3] * elOpacity]);
+          }
+        }
+      }
+      if (a < 0.98) {
+        const bg = parseCssColor(cs.backgroundColor);
+        if (bg && bg[3] > 0) blendBehind([bg[0], bg[1], bg[2], bg[3] * elOpacity]);
+      }
+      if (a >= 0.98) break;
+    }
+    if (a < 0.98) {
+      const base = boardTheme === 'dark' ? [28, 32, 38, 1] : [255, 255, 255, 1];
+      blendBehind(base);
+    }
+    return {
+      color: [Math.round(r), Math.round(g), Math.round(b)],
+      luminance: srgbLuminance(r, g, b),
+      taintedHero,
+      confidence: taintedHero ? 'low' : 'high',
+    };
+  }
+
+  let prevLeftTone = null, prevRightTone = null, prevBottomTone = null;
+  function chooseTone(sample, prevTone) {
+    if (sample.explicit) return sample.explicit;
+    if (sample.taintedHero) return 'light';
+    const lum = sample.luminance;
+    if (prevTone === 'dark') return lum < 0.18 ? 'light' : 'dark';
+    if (prevTone === 'light') return lum > 0.24 ? 'dark' : 'light';
+    return lum < 0.2094 ? 'light' : 'dark';
+  }
+  function sampleSlot(xs, y, prevTone) {
+    let explicit = null, taintedHero = false, sumLum = 0, sumR = 0, sumG = 0, sumB = 0, count = 0;
+    for (const x of xs) {
+      const s = samplePoint(x, y);
+      if (s.explicit) { explicit = s.explicit; break; }
+      if (s.taintedHero) taintedHero = true;
+      if (s.color) {
+        sumR += s.color[0]; sumG += s.color[1]; sumB += s.color[2]; sumLum += s.luminance; count += 1;
+      }
+    }
+    if (explicit) return { explicit, tone: explicit, confidence: 'high', color: null };
+    const avg = count ? {
+      luminance: sumLum / count,
+      color: [Math.round(sumR / count), Math.round(sumG / count), Math.round(sumB / count)],
+      taintedHero,
+    } : { luminance: boardTheme === 'dark' ? 0.014 : 1, color: null, taintedHero };
+    return {
+      tone: chooseTone(avg, prevTone),
+      color: avg.color,
+      confidence: taintedHero ? 'low' : 'high',
+    };
+  }
+  const toHex = ([r, g, b]) => '#' + [r, g, b].map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
+
+  const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  let lastSampleTime = 0, sampleTimer = 0, sampleRaf = 0, publishedAppearance = '';
+  function runStatusSample() {
+    sampleTimer = 0;
+    sampleRaf = 0;
+    if (!binding || document.hidden || isPc || typeof document.elementsFromPoint !== 'function') return;
+    lastSampleTime = now();
+    const w = window.innerWidth, h = window.innerHeight;
+    if (!w || !h) return;
+    const topY = currentSafeArea.top > 0
+      ? Math.max(4, Math.min(currentSafeArea.top - 4, currentSafeArea.top * 0.5, h - 2))
+      : 2;
+    const leftRes = sampleSlot([w * 0.10, w * 0.16, w * 0.22], topY, prevLeftTone);
+    const rightRes = sampleSlot([w * 0.78, w * 0.84, w * 0.90], topY, prevRightTone);
+    const stripRes = sampleSlot([w * 0.15, w * 0.50, w * 0.85], 2, prevLeftTone);
+    const bottomY = Math.max(2, h - Math.max(4, (currentSafeArea.bottom || 20) * 0.4));
+    const bottomRes = currentSafeArea.bottom > 0 ? sampleSlot([w * 0.35, w * 0.50, w * 0.65], bottomY, prevBottomTone) : null;
+    prevLeftTone = leftRes.tone;
+    prevRightTone = rightRes.tone;
+    if (bottomRes) prevBottomTone = bottomRes.tone;
+    const appearance = {
+      leftTone: leftRes.tone,
+      rightTone: rightRes.tone,
+      stripColor: stripRes.confidence === 'high' && stripRes.color ? toHex(stripRes.color) : null,
+      bottomTone: bottomRes ? bottomRes.tone : (boardTheme === 'dark' ? 'light' : 'dark'),
+      confidence: leftRes.confidence === 'low' || rightRes.confidence === 'low' ? 'low' : 'high',
+    };
+    const sig = JSON.stringify(appearance);
+    if (sig !== publishedAppearance) {
+      publishedAppearance = sig;
+      signal('statusBarAppearance', { appearance });
+    }
+  }
+  function scheduleStatusSample() {
+    if (!binding || document.hidden || isPc || sampleRaf || sampleTimer) return;
+    if (typeof document.elementsFromPoint !== 'function' || typeof requestAnimationFrame !== 'function') return;
+    const waitMs = Math.max(0, 125 - (now() - lastSampleTime));
+    if (waitMs > 0 && typeof setTimeout === 'function') {
+      sampleTimer = setTimeout(() => {
+        sampleTimer = 0;
+        if (!document.hidden && !sampleRaf) sampleRaf = requestAnimationFrame(runStatusSample);
+      }, waitMs);
+    } else {
+      sampleRaf = requestAnimationFrame(runStatusSample);
+    }
+  }
+  document.addEventListener?.('visibilitychange', () => {
+    if (!document.hidden) scheduleStatusSample();
+  });
 
   function announce() {
     setTimeout(() => send({ type: 'hello', sandboxed }), 0);
@@ -1144,6 +1752,7 @@
     }
     publish();
     renderOverlay();
+    scheduleStatusSample();
     if (styleEntries.size) scheduleStyles();
     if (linkAnchorEntries.length || linkAnchorSignature) scheduleLinkAnchors();
     for (const record of nestedFrames.values()) {
@@ -1209,11 +1818,40 @@
       canvas = true;
       mountSurface();
       if (!sandboxed) startNested();
-      pageObserver ??= new MutationObserver(updatePage);
+      pageObserver ??= new MutationObserver(mutations => {
+        if (!isPc && rewriteEnabled) {
+          for (const m of mutations) {
+            if (m.type === 'attributes') rewriteDomCssNode(m.target);
+            else if (m.type === 'characterData') rewriteDomCssNode(m.target.parentElement);
+            else if (m.type === 'childList') {
+              for (const node of m.addedNodes) {
+                if (isElementNode(node)) {
+                  rewriteDomCssNode(node);
+                  node.querySelectorAll?.('style, [style]').forEach(rewriteDomCssNode);
+                }
+              }
+            }
+          }
+        }
+        updatePage();
+      });
+      if (!isPc && rewriteEnabled) document.querySelectorAll('style, [style]').forEach(rewriteDomCssNode);
       pageObserver.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});
       const state = snapshot();
       publishedState = JSON.stringify(state);
       signal('state', { state });
+      if (pendingConsumed) signal('safeAreaAck', { consumed: pendingConsumed });
+      scheduleStatusSample();
+      return;
+    }
+    if (binding && data.frameId === binding.frameId && data.token === binding.token && data.type === 'safeAreaUpdate') {
+      applySafeArea(data.safeArea ?? data, data.isPc ?? isPc);
+      if (typeof data.theme === 'string') boardTheme = data.theme === 'dark' ? 'dark' : 'light';
+      if (typeof CustomEvent === 'function') {
+        window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...currentSafeArea } }));
+      }
+      publish();
+      scheduleStatusSample();
       return;
     }
     if (!binding || data.frameId !== binding.frameId || data.token !== binding.token ||

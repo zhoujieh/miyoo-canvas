@@ -473,3 +473,34 @@ test('MP4 同源上传、引用鉴权、范围流式播放、共享引用与孤�
   assert.deepEqual(await readdir(dir), []);
   assert.deepEqual(await readdir(canvas), projectFiles);
 });
+
+test('context 字段支持部分合并、null 删除及横竖屏与状态栏色校验', async t => {
+  const { get, send, file } = await fixture(t);
+  const { etags } = await get();
+  const raw = await readFile(file('canvas'), 'utf8');
+  for (const bad of ['landscape', { statusBarColor: 'red' }, { orientation: 1 }, { safeArea: { top: -1 } }]) {
+    const res = await send('canvas', etags.canvas, { scene, changes: { context: bad } });
+    assert.equal(res.status, 422, JSON.stringify(bad));
+  }
+  assert.equal(await readFile(file('canvas'), 'utf8'), raw);
+
+  const firstPatch = await send('canvas', etags.canvas, {
+    scene,
+    changes: { context: { orientation: 'landscape', statusBarColor: '#1A2B3C', safeArea: { top: 0, right: 47 } } },
+  });
+  assert.equal(firstPatch.status, 200);
+  const s1 = firstPatch.body.data.scenes.find(item => item.id === scene);
+  assert.equal(s1.context.orientation, 'landscape');
+  assert.equal(s1.context.statusBarColor, '#1A2B3C');
+  assert.deepEqual(s1.context.safeArea, { top: 0, bottom: 16, right: 47 });
+
+  const delPatch = await send('canvas', firstPatch.body.etag, {
+    scene,
+    changes: { context: { statusBarColor: null, safeArea: { right: null, top: null, bottom: null } } },
+  });
+  assert.equal(delPatch.status, 200);
+  const s2 = delPatch.body.data.scenes.find(item => item.id === scene);
+  assert.equal(s2.context.orientation, 'landscape');
+  assert.equal(s2.context.statusBarColor, undefined);
+  assert.equal(s2.context.safeArea, undefined);
+});

@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import http from 'node:http';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../server.mjs';
-import { frameSources, proxyRuntime } from '../proxy.mjs';
+import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml } from '../proxy.mjs';
 
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -292,4 +293,92 @@ test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配�
   assert.deepEqual(frameSources({ view: canvas }, proxyRuntime(f.profile, f.canvasHost)).split(' ').sort(),
     [f.proxyOrigin, 'http://127.0.0.1:4321', 'https://example.invalid:443'].sort());
   assert.equal(frameSources({ view: { scenes: [] } }, proxyRuntime(undefined, f.canvasHost)), "'none'");
+});
+
+test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、超限、关闭和 PC 设备', async t => {
+  const cssIn = `
+    /* env(safe-area-inset-top) in comment stays */
+    .a { padding-top: calc(env(safe-area-inset-top, max(8px, 1rem)) + 4px); content: "env(safe-area-inset-left)"; }
+    .b { padding-bottom: constant(safe-area-inset-bottom); }
+    .c { margin: env(unknown-var, 2px); }
+  `;
+  const cssOut = rewriteSafeAreaCss(cssIn);
+  assert.match(cssOut, /\/\* env\(safe-area-inset-top\) in comment stays \*\//);
+  assert.match(cssOut, /calc\(var\(--miyoo-safe-top, max\(8px, 1rem\)\) \+ 4px\)/);
+  assert.match(cssOut, /content: "env\(safe-area-inset-left\)"/);
+  assert.match(cssOut, /var\(--miyoo-safe-bottom, 0px\)/);
+  assert.match(cssOut, /env\(unknown-var, 2px\)/);
+
+  const htmlIn = '<!doctype html><html><head><style>.h{top:env(safe-area-inset-top)}</style><script>const x="env(safe-area-inset-top)";</script></head><body style="padding-bottom:env(safe-area-inset-bottom,10px)"></body></html>';
+  const htmlOut = rewriteSafeAreaHtml(htmlIn);
+  assert.match(htmlOut, /top:var\(--miyoo-safe-top, 0px\)/);
+  assert.match(htmlOut, /const x="env\(safe-area-inset-top\)"/);
+  assert.match(htmlOut, /style="padding-bottom:var\(--miyoo-safe-bottom,10px\)"|style="padding-bottom:var\(--miyoo-safe-bottom, 10px\)"/);
+
+  const bigCss = '.pad{top:env(safe-area-inset-top)}\n' + '/*x*/'.repeat(1100000);
+  assert.ok(Buffer.byteLength(bigCss) > 5 * 1024 * 1024);
+
+  const f = await fixture(t, (req, res) => {
+    if (req.url === '/gz.html') {
+      assert.equal(req.headers['if-none-match'], undefined);
+      const raw = gzipSync('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="padding-top:env(safe-area-inset-top)"></body></html>');
+      return res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Encoding': 'gzip', ETag: '"v1"' }).end(raw);
+    }
+    if (req.url === '/br.css') {
+      return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Encoding': 'br' })
+        .end(brotliCompressSync('.box{padding-left:env(safe-area-inset-left, 4px)}'));
+    }
+    if (req.url === '/deflate.css') {
+      return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Encoding': 'deflate' })
+        .end(deflateSync('.box{padding-right:constant(safe-area-inset-right)}'));
+    }
+    if (req.url === '/big.css') {
+      return res.writeHead(200, { 'Content-Type': 'text/css' }).end(bigCss);
+    }
+    res.writeHead(200, { 'Content-Type': 'text/css' }).end('.plain{padding-top:env(safe-area-inset-top)}');
+  });
+
+  // 默认配置下（example 中有 phone 场景）改写压缩 HTML/CSS 并剥离 ETag/Content-Encoding
+  const gz = await f.request('/gz.html', { headers: { 'If-None-Match': '"v1"', Accept: 'text/html' } });
+  const gzText = gz.body.toString('utf8');
+  assert.equal(gz.headers['content-encoding'], undefined);
+  assert.equal(gz.headers.etag, undefined);
+  assert.match(gzText, /viewport-fit=cover/);
+  assert.match(gzText, /id="miyoo-safe-style"/);
+  assert.match(gzText, /padding-top:var\(--miyoo-safe-top, 0px\)/);
+
+  const br = await f.request('/br.css', { headers: { Accept: 'text/css' } });
+  assert.equal(br.headers['content-encoding'], undefined);
+  assert.match(br.body.toString('utf8'), /var\(--miyoo-safe-left, 4px\)/);
+
+  const def = await f.request('/deflate.css', { headers: { Accept: 'text/css' } });
+  assert.match(def.body.toString('utf8'), /var\(--miyoo-safe-right, 0px\)/);
+
+  // 超过 5 MiB 不改写，原样流式透传且在 runtime 中标记超限服务
+  const big = await f.request('/big.css');
+  assert.equal(big.body.toString('utf8'), bigCss);
+  const runtimeAfterBig = JSON.parse((await f.request('/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime;
+  assert.ok(runtimeAfterBig.oversizedServices.includes('shop-web'));
+
+  // 服务级关闭 safeAreaRewrite
+  f.service.safeAreaRewrite = false;
+  await f.configure();
+  const offCss = await f.request('/plain.css');
+  assert.equal(offCss.body.toString('utf8'), '.plain{padding-top:env(safe-area-inset-top)}');
+
+  // 重新开启但画板为 PC 时不改写 CSS / 不注入 cover
+  f.service.safeAreaRewrite = true;
+  await f.configure();
+  const canvasFile = path.join(f.desc, 'canvas.json');
+  const pcCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));
+  pcCanvas.links = [];
+  pcCanvas.scenes = [{ id: 'pc-board', device: 'desktop', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } }];
+  await writeFile(canvasFile, JSON.stringify(pcCanvas));
+  const pcCtx = resolveProxyBoardContext({ canvas: pcCanvas }, f.service, null, '/gz.html');
+  assert.equal(pcCtx.isPc, true);
+  const pcCss = await f.request('/plain.css');
+  assert.equal(pcCss.body.toString('utf8'), '.plain{padding-top:env(safe-area-inset-top)}');
+  const pcHtml = (await f.request('/gz.html')).body.toString('utf8');
+  assert.match(pcHtml, /data-miyoo-pc="true"/);
+  assert.doesNotMatch(pcHtml, /viewport-fit=cover/);
 });

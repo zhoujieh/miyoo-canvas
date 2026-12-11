@@ -133,6 +133,9 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
     transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out),
       box-shadow var(--motion-base) var(--ease-in-out);
   }
+  :is(.device-status, .device-status-slot, .device-home::before) {
+    transition: background-color var(--motion-fast-duration) var(--ease-out), color var(--motion-fast-duration) var(--ease-out);
+  }
 }
 
 .ui-alignment-layer {

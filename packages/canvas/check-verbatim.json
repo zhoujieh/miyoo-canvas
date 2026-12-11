@@ -8,8 +8,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      165,
-      167
+      355,
+      357
     ],
     "change": "无",
     "kind": "behavior",
@@ -24,8 +24,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      168,
-      168
+      358,
+      358
     ],
     "change": "无",
     "kind": "behavior",
@@ -40,8 +40,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      417,
-      519
+      607,
+      709
     ],
     "change": "协议适配",
     "kind": "behavior",
@@ -56,8 +56,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      174,
-      174
+      364,
+      364
     ],
     "change": "词汇",
     "kind": "behavior",
@@ -72,8 +72,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      355,
-      360
+      545,
+      550
     ],
     "change": "词汇",
     "kind": "behavior",
@@ -88,8 +88,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      389,
-      394
+      579,
+      584
     ],
     "change": "无",
     "kind": "behavior",
@@ -104,8 +104,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      400,
-      402
+      590,
+      592
     ],
     "change": "词汇",
     "kind": "behavior",
@@ -120,8 +120,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      406,
-      408
+      596,
+      598
     ],
     "change": "词汇、协议适配",
     "kind": "adapter",
@@ -136,8 +136,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      410,
-      415
+      600,
+      605
     ],
     "change": "无",
     "kind": "behavior",
@@ -152,8 +152,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      1095,
-      1098
+      1285,
+      1288
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -168,8 +168,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      317,
-      336
+      507,
+      526
     ],
     "change": "协议适配",
     "reason": "边界命中在预览、Space 平移和定位恢复期间放行，主命中算法沿用原文。",
@@ -184,8 +184,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      337,
-      339
+      527,
+      529
     ],
     "change": "无",
     "kind": "behavior",
@@ -200,8 +200,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      531,
-      534
+      721,
+      724
     ],
     "change": "安全加固",
     "reason": "原版同一声明还含宿主已接管的草稿 dismissClick，独立对照四个多指监听器。",
@@ -216,8 +216,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      551,
-      557
+      741,
+      747
     ],
     "change": "无",
     "kind": "behavior",
@@ -232,8 +232,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      558,
-      563
+      748,
+      753
     ],
     "change": "无",
     "kind": "behavior",
@@ -248,8 +248,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      564,
-      568
+      754,
+      758
     ],
     "change": "协议适配、删除业务、安全加固",
     "kind": "adapter",
@@ -264,8 +264,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      585,
-      619
+      775,
+      809
     ],
     "change": "协议适配、删除业务、安全加固",
     "reason": "去除 R 和页内弹层的详情关闭分支，保留输入控件原生处理，重做由单独监听器负责。",
@@ -280,8 +280,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      866,
-      870
+      1056,
+      1060
     ],
     "change": "协议适配",
     "kind": "behavior",
@@ -296,8 +296,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      46,
-      51
+      236,
+      241
     ],
     "change": "无",
     "kind": "behavior",
@@ -312,8 +312,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      839,
-      844
+      1029,
+      1034
     ],
     "change": "协议适配、安全加固",
     "kind": "adapter",
@@ -328,8 +328,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      859,
-      864
+      1049,
+      1054
     ],
     "change": "无",
     "kind": "behavior",
@@ -344,8 +344,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      872,
-      876
+      1062,
+      1066
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -360,8 +360,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      878,
-      884
+      1068,
+      1074
     ],
     "change": "协议适配、删除业务、安全加固",
     "kind": "adapter",
@@ -376,8 +376,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      915,
-      938
+      1105,
+      1128
     ],
     "change": "协议适配、删除业务、安全加固",
     "kind": "adapter",
@@ -392,8 +392,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      940,
-      944
+      1130,
+      1134
     ],
     "change": "安全加固",
     "kind": "behavior",
@@ -408,8 +408,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      965,
-      1020
+      1155,
+      1210
     ],
     "change": "词汇、协议适配、删除业务、安全加固",
     "kind": "adapter",
@@ -424,8 +424,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      803,
-      823
+      993,
+      1013
     ],
     "change": "协议适配、删除业务、安全加固",
     "kind": "adapter",
@@ -440,8 +440,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      824,
-      828
+      1014,
+      1018
     ],
     "change": "无",
     "kind": "behavior",
@@ -456,8 +456,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      361,
-      367
+      551,
+      557
     ],
     "change": "词汇",
     "reason": "旧页内草稿由宿主关闭，子帧工具通过本仓请求同步。",
@@ -472,8 +472,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      370,
-      378
+      560,
+      568
     ],
     "change": "词汇",
     "reason": "切换工具时保留原版弹窗分支，DOM 和 close 事件的补充提升仍独立。",
@@ -488,8 +488,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      189,
-      234
+      379,
+      424
     ],
     "change": "无",
     "kind": "behavior",
@@ -504,8 +504,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      236,
-      257
+      426,
+      447
     ],
     "change": "安全加固",
     "reason": "原版 unsafe 与路径记录保留，延迟回调在切换工具或更新点击后取消。",
@@ -520,8 +520,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      272,
-      281
+      462,
+      471
     ],
     "change": "删除业务",
     "kind": "behavior",
@@ -536,8 +536,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      282,
-      294
+      472,
+      484
     ],
     "change": "协议适配、删除业务、安全加固",
     "kind": "behavior",
@@ -552,8 +552,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      299,
-      315
+      489,
+      505
     ],
     "change": "协议适配、删除业务、安全加固",
     "kind": "adapter",
@@ -568,8 +568,8 @@
     ],
     "target": [
       "packages/server/bridge.js",
-      1028,
-      1059
+      1218,
+      1249
     ],
     "change": "协议适配、删除业务",
     "kind": "adapter",
@@ -584,8 +584,8 @@
     ],
     "target": [
       "packages/canvas/src/board/board-bridge.jsx",
-      96,
-      136
+      159,
+      241
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -600,8 +600,8 @@
     ],
     "target": [
       "packages/canvas/src/board/board-bridge.jsx",
-      205,
-      235
+      331,
+      361
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -632,8 +632,8 @@
     ],
     "target": [
       "packages/canvas/src/board/device-frame.jsx",
-      52,
-      53
+      53,
+      54
     ],
     "change": "协议适配",
     "kind": "adapter",
@@ -786,8 +786,16 @@
   {
     "name": "画布连线 FlowLink",
     "sourceRef": "p5a-shell",
-    "source": ["packages/canvas/src/flow/flow-links.jsx", 1, 52],
-    "target": ["packages/canvas/src/flow/flow-links.jsx", 1, 54],
+    "source": [
+      "packages/canvas/src/flow/flow-links.jsx",
+      1,
+      52
+    ],
+    "target": [
+      "packages/canvas/src/flow/flow-links.jsx",
+      1,
+      54
+    ],
     "change": "概览档标签显示策略",
     "kind": "behavior",
     "reason": "曲线、端点、箭头与标签的几何和绘制沿用原版。"
@@ -795,8 +803,16 @@
   {
     "name": "画布连线样式",
     "sourceRef": "p5a-shell",
-    "source": ["packages/canvas/src/flow/flow-links.css", 1, 29],
-    "target": ["packages/canvas/src/flow/flow-links.css", 1, 29],
+    "source": [
+      "packages/canvas/src/flow/flow-links.css",
+      1,
+      29
+    ],
+    "target": [
+      "packages/canvas/src/flow/flow-links.css",
+      1,
+      29
+    ],
     "change": "主题色适配",
     "kind": "behavior",
     "reason": "白色端点与标签文字接入主题 token，几何与概览档的可见性及悬停命中规则沿用 P6a。"
