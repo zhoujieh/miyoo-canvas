@@ -92,7 +92,7 @@ const upMain = startUpstream('MAIN', '主预览 M');
 const upA = startUpstream('WORKTREE-A', '工作树预览 A');
 const upB = startUpstream('WORKTREE-B', '工作树预览 B');
 const port = await getFreePort();
-const origin = `http://canvas.localhost:${port}`;
+const origin = `http://miyoo.localhost:${port}`;
 const env = { ...process.env, MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' };
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 
@@ -132,9 +132,9 @@ try {
   });
 
   const projectId = initRes.projectId;
-  const mainProxyOrigin = `http://web--${projectId}.canvas.localhost:${port}`;
-  assert.equal(regA.proxyOrigin, `http://wt-a.web--${projectId}.canvas.localhost:${port}`);
-  assert.equal(regB.proxyOrigin, `http://wt-b.web--${projectId}.canvas.localhost:${port}`);
+  const mainProxyOrigin = `http://web--${projectId}.miyoo.localhost:${port}`;
+  assert.equal(regA.proxyOrigin, `http://wt-a.web--${projectId}.miyoo.localhost:${port}`);
+  assert.equal(regB.proxyOrigin, `http://wt-b.web--${projectId}.miyoo.localhost:${port}`);
 
   await tools('miyoo_upsert_board', {
     boardId: 'board-a',

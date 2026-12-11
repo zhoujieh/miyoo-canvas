@@ -16,12 +16,12 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureProjectServer, fetchServerStatus, pidAlive, readServerLock } from '../packages/server/control.mjs';
+import { canvasOriginFor, ensureProjectServer, fetchServerStatus, pidAlive, readServerLock } from '../packages/server/control.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/project-location.mjs';
 import { RUNTIME_VERSION } from '../packages/server/version.mjs';
 
 const SERVER_PORT = 47631;
-const CANVAS_ORIGIN = `http://canvas.localhost:${SERVER_PORT}`;
+const CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(HERE, '..');

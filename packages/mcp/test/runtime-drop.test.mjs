@@ -46,7 +46,7 @@ async function runMcpReaderOnce(runtimeDir, projectDir, miyooHome) {
   const entryPath = path.join(runtimeDir, 'mcp-stdio.mjs');
   const resolvedEntry = await realpath(entryPath);
   const releaseDir = path.dirname(resolvedEntry);
-  const child = spawn(process.execPath, [resolvedEntry, '--project', projectDir, '--server', 'http://canvas.localhost:49991'], {
+  const child = spawn(process.execPath, [resolvedEntry, '--project', projectDir, '--server', 'http://miyoo.localhost:49991'], {
     env: { ...process.env, MIYOO_HOME: miyooHome },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -253,7 +253,7 @@ test('长驻读者跨升级：先落盘 A 起长驻 MCP 读 guide，再升级到
   process.env.MIYOO_HOME = miyooHome;
 
   const port = await getFreePort();
-  const origin = `http://canvas.localhost:${port}`;
+  const origin = `http://miyoo.localhost:${port}`;
   let child = null;
 
   t.after(async () => {

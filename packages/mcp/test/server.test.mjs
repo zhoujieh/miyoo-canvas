@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createCanvasTools, MAX_STDIN_LINE_BYTES } from '../server.mjs';
 import { computeAutoPosition } from '../layout-helper.mjs';
-import { stopRunningServer } from '../../server/control.mjs';
+import { CANVAS_HOSTNAME, canvasOriginFor, LEGACY_CANVAS_HOSTNAME, stopRunningServer } from '../../server/control.mjs';
 import { projectIdFor, resolveProjectLocation } from '../../server/project-location.mjs';
 import { start } from '../../server/server.mjs';
 import { RUNTIME_VERSION } from '../../server/version.mjs';
@@ -187,7 +187,7 @@ test('miyoo_guide 与 MCP prompts/list & prompts/get 返回完整规则与参数
   const project = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-guide-'));
   t.after(() => rm(project, { recursive: true, force: true }));
   await cp(fixture, project, { recursive: true });
-  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49998']);
+  const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49998']);
 
   const guide = await c.tool('miyoo_guide', {}, { raw: true });
   for (const pattern of [
@@ -232,7 +232,7 @@ test('miyoo_init_project 端口推断、需确认、幂等、路径安全与服�
   const appBare = path.join(tmp, 'bare-app');
   const outsideTarget = path.join(tmp, 'outside-secret');
   const port = await getFreePort();
-  const origin = `http://canvas.localhost:${port}`;
+  const origin = `http://miyoo.localhost:${port}`;
 
   await mkdir(appWithPkg, { recursive: true });
   await mkdir(appBare, { recursive: true });
@@ -309,7 +309,7 @@ test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除�
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
   const env = { ...process.env, MIYOO_HOME: miyooHome };
-  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49997'], env);
+  const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49997'], env);
   await c.tool('miyoo_init_project', { startServer: false, serviceOrigin: 'http://127.0.0.1:5173' });
 
   // 1) 同组并发新增多块板：自动创建父分组、从左到右不重叠、超行宽换行（tablet 768x1024，两块共 1696<=2400，第三块超 2400 换行）。
@@ -386,7 +386,7 @@ test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解�
   const env = { ...process.env, MIYOO_HOME: miyooHome };
 
   const port = await getFreePort();
-  const origin = `http://canvas.localhost:${port}`;
+  const origin = `http://miyoo.localhost:${port}`;
   const c1 = launch(t, ['--project', project, '--server', origin], env);
   const c2 = launch(t, ['--project', project, '--server', origin], env);
 
@@ -411,7 +411,7 @@ test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解�
   });
   assert.equal(reg.ok, true);
   assert.equal(reg.previewId, 'feat-a');
-  assert.match(reg.proxyOrigin, new RegExp('^http://feat-a\\.web--[a-z0-9-]+\\.canvas\\.localhost:' + port + '$'));
+  assert.match(reg.proxyOrigin, new RegExp('^http://feat-a\\.web--[a-z0-9-]+\\.miyoo\\.localhost:' + port + '$'));
   assert.ok(Number.isInteger(reg.suggestedPort) && reg.suggestedPort > 0);
   assert.ok(reg.expiresAt > Date.now());
 
@@ -499,7 +499,7 @@ test('Git 工作树写回主检出目录且 projectId 一致；非 Git 与裸仓
   assert.match(fromBare.notice, /裸仓/);
 
   // 在工作树里运行 MCP：写入仍落在主检出目录 mainRepo/canvas/，不在 wtDir/canvas/。
-  const cWt = launch(t, ['--project', wtDir, '--server', 'http://canvas.localhost:49996'], {
+  const cWt = launch(t, ['--project', wtDir, '--server', 'http://miyoo.localhost:49996'], {
     ...process.env,
     MIYOO_HOME: miyooHome,
   });
@@ -521,7 +521,7 @@ test('miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与
   await mkdir(project, { recursive: true });
   t.after(() => rm(tmp, { recursive: true, force: true }));
 
-  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49994'], {
+  const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49994'], {
     ...process.env,
     MIYOO_HOME: path.join(tmp, 'miyoo-home'),
   });
@@ -610,7 +610,7 @@ test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快�
     await rm(tmp, { recursive: true, force: true });
   });
 
-  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49993'], {
+  const c = launch(t, ['--project', project, '--server', 'http://miyoo.localhost:49993'], {
     ...process.env,
     MIYOO_HOME: miyooHome,
   });
@@ -637,7 +637,7 @@ test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快�
   // serviceOrigin 512 字符在未初始化项目上通过 MCP 长度校验（由后续 URL/来源校验拦截），513 字符直接被 MCP 输入校验拦截。
   const projectOriginTest = path.join(tmp, 'proj-origin');
   await mkdir(projectOriginTest, { recursive: true });
-  const cOrigin = launch(t, ['--project', projectOriginTest, '--server', 'http://canvas.localhost:49993'], {
+  const cOrigin = launch(t, ['--project', projectOriginTest, '--server', 'http://miyoo.localhost:49993'], {
     ...process.env,
     MIYOO_HOME: miyooHome,
   });
@@ -731,7 +731,7 @@ test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快�
   assert.equal((await c.rpc('prompts/get', { name: 'add', arguments: { feature: 'f'.repeat(2001) } })).error.code, -32602);
 
   // 4) 5 MiB 超大载荷被线性算法快拒，内存与耗时可控。
-  const call = createCanvasTools({ project, server: 'http://canvas.localhost:49993' });
+  const call = createCanvasTools({ project, server: 'http://miyoo.localhost:49993' });
   const hugeTitle = 't'.repeat(5 * 1024 * 1024);
   const hugeSource = { kind: 'placeholder', reason: 's'.repeat(5 * 1024 * 1024) };
   const t0 = performance.now();
@@ -740,7 +740,7 @@ test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快�
   assert.ok(performance.now() - t0 < 200, '5 MiB 载荷应在 200ms 内快速拒绝');
 
   // 5) stdin 单行 1 MiB 上限：刚好 1 MiB 通过；超限返回 JSON-RPC 错误且丢弃，后续合法请求继续正常应答。
-  const rawProc = spawn(process.execPath, [server, '--project', project, '--server', 'http://canvas.localhost:49993'], {
+  const rawProc = spawn(process.execPath, [server, '--project', project, '--server', 'http://miyoo.localhost:49993'], {
     env: { ...process.env, MIYOO_HOME: miyooHome },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -772,4 +772,49 @@ test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快�
   assert.equal(replies[1].id, null);
   assert.equal(replies[1].error.code, -32600);
   assert.deepEqual(replies[2], { jsonrpc: '2.0', id: 2, result: {} });
+});
+
+test('MCP 默认使用 miyoo.localhost、拒绝旧域名主机并原样透传显式 MIYOO_SERVER', { timeout: 10000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-host-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const project = path.join(tmp, 'proj');
+  await mkdir(project, { recursive: true });
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  // 1) createCanvasTools 默认不允许旧域名主机。
+  assert.throws(
+    () => createCanvasTools({ project, server: `http://${LEGACY_CANVAS_HOSTNAME}:49993` }),
+    /画布服务必须使用无凭据的本机 HTTP\(S\) 地址/,
+  );
+
+  // 2) 未传 --server 与 MIYOO_SERVER 时默认指向 miyoo.localhost:<MIYOO_PORT>。
+  const defaultPort = await getFreePort();
+  const cDefault = launch(t, ['--project', project], {
+    ...process.env,
+    MIYOO_HOME: miyooHome,
+    MIYOO_PORT: String(defaultPort),
+  });
+  const initDefault = await cDefault.tool('miyoo_init_project', { startServer: false, serviceOrigin: 'http://127.0.0.1:5173' });
+  assert.equal(initDefault.url, `${canvasOriginFor(defaultPort)}/`);
+  assert.equal(initDefault.url, `http://${CANVAS_HOSTNAME}:${defaultPort}/`);
+
+  // 3) 显式设置 MIYOO_SERVER（如 127.0.0.1 或旧域名）原样使用，不被静默替换；旧域名在 createCanvasTools 校验时直接报错。
+  const explicitPort = await getFreePort();
+  const cLoopback = launch(t, ['--project', project], {
+    ...process.env,
+    MIYOO_HOME: miyooHome,
+    MIYOO_SERVER: `http://127.0.0.1:${explicitPort}`,
+  });
+  const statusLoopback = await cLoopback.tool('miyoo_status', {});
+  assert.equal(statusLoopback.server.origin, `http://127.0.0.1:${explicitPort}`);
+
+  const legacyProc = spawn(process.execPath, [server, '--project', project], {
+    env: { ...process.env, MIYOO_HOME: miyooHome, MIYOO_SERVER: `http://${LEGACY_CANVAS_HOSTNAME}:${explicitPort}` },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let legacyErr = '';
+  legacyProc.stderr.on('data', chunk => { legacyErr += chunk; });
+  const [legacyCode] = await once(legacyProc, 'exit');
+  assert.equal(legacyCode, 1);
+  assert.match(legacyErr, /画布服务必须使用无凭据的本机 HTTP\(S\) 地址/);
 });

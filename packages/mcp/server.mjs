@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { fetchServerStatus, localRequest } from '../server/control.mjs';
+import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest } from '../server/control.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
@@ -813,7 +813,7 @@ export function createCanvasTools({
   let pendingWrite = Promise.resolve();
   const origin = new URL(server);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
-      !['localhost', 'canvas.localhost', '127.0.0.1', '[::1]'].includes(origin.hostname)) {
+      !['localhost', CANVAS_HOSTNAME, '127.0.0.1', '[::1]'].includes(origin.hostname)) {
     throw new Error('画布服务必须使用无凭据的本机 HTTP(S) 地址');
   }
   async function report(agent, remove = false) {
@@ -1046,7 +1046,7 @@ if (isMainEntry()) {
       input: process.stdin,
       output: process.stdout,
       project: values.project ?? process.env.MIYOO_PROJECT ?? process.cwd(),
-      server: values.server ?? process.env.MIYOO_SERVER ?? `http://canvas.localhost:${port}`,
+      server: values.server ?? process.env.MIYOO_SERVER ?? canvasOriginFor(port),
     });
   } catch (error) {
     console.error(error.message);

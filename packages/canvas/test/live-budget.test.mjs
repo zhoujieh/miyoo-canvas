@@ -44,7 +44,7 @@ test('25% 以下只用快照，已挂载页面和选中页优先占用席位', (
 
 test('liveSource 按 x-preview 解析二级子域并标记掉线状态，不回退主预览', () => {
   const services = new Map([
-    ['web', { id: 'web', proxy: true, proxyOrigin: 'http://web--demo.canvas.localhost:47631', themeVia: 'query', themeParam: 't' }],
+    ['web', { id: 'web', proxy: true, proxyOrigin: 'http://web--demo.miyoo.localhost:47631', themeVia: 'query', themeParam: 't' }],
     ['direct', { id: 'direct', proxy: false, origin: 'http://127.0.0.1:4321' }],
   ]);
   const previews = [
@@ -54,21 +54,21 @@ test('liveSource 按 x-preview 解析二级子域并标记掉线状态，不回�
       origin: 'http://127.0.0.1:5174',
       agentName: 'Codex',
       label: 'p23b',
-      proxyOrigin: 'http://wt-a.web--demo.canvas.localhost:47631',
+      proxyOrigin: 'http://wt-a.web--demo.miyoo.localhost:47631',
       expiresAt: Date.now() + 60_000,
     },
   ];
   const baseBoard = { id: 'b1', theme: 'dark', source: { kind: 'url', service: 'web', path: '/checkout' } };
 
   assert.deepEqual(liveSource(baseBoard, services, previews), {
-    url: 'http://web--demo.canvas.localhost:47631/checkout?t=dark',
-    bridgeOrigin: 'http://web--demo.canvas.localhost:47631',
+    url: 'http://web--demo.miyoo.localhost:47631/checkout?t=dark',
+    bridgeOrigin: 'http://web--demo.miyoo.localhost:47631',
     themeVia: 'query',
   });
 
   assert.deepEqual(liveSource({ ...baseBoard, 'x-preview': 'wt-a' }, services, previews), {
-    url: 'http://wt-a.web--demo.canvas.localhost:47631/checkout?t=dark',
-    bridgeOrigin: 'http://wt-a.web--demo.canvas.localhost:47631',
+    url: 'http://wt-a.web--demo.miyoo.localhost:47631/checkout?t=dark',
+    bridgeOrigin: 'http://wt-a.web--demo.miyoo.localhost:47631',
     themeVia: 'query',
     previewId: 'wt-a',
   });
@@ -87,7 +87,7 @@ test('liveSource 按 x-preview 解析二级子域并标记掉线状态，不回�
 
   // 离线画板不占用 liveFrames 席位或触发快照。
   const mapSources = new Map([
-    ['a', { url: 'http://web--demo.canvas.localhost:47631/a' }],
+    ['a', { url: 'http://web--demo.miyoo.localhost:47631/a' }],
     ['b', { offline: true, previewId: 'wt-missing' }],
   ]);
   assert.deepEqual(

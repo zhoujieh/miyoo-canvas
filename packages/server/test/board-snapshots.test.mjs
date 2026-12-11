@@ -4,7 +4,7 @@ import { boardSnapshot, createBoardSnapshots } from '../board-snapshots.mjs';
 import { proxyRuntime } from '../proxy.mjs';
 import { start } from '../server.mjs';
 
-const host = 'canvas.localhost:47631';
+const host = 'miyoo.localhost:47631';
 const origin = 'http://' + host;
 const request = { method: 'POST', headers: { origin, 'sec-fetch-site': 'same-origin' } };
 const data = {
@@ -58,7 +58,7 @@ test('快照使用配置的来源、尺寸和主题，合并并发并按版本�
 test('代理 Host 无法调用画布快照接口', async () => {
   const app = await start({ port: 0 });
   try {
-    const proxy = app.origin.replace('canvas.localhost', 'site--test.canvas.localhost');
+    const proxy = app.origin.replace('miyoo.localhost', 'site--test.miyoo.localhost');
     const response = await fetch(proxy + '/api/board-snapshot?id=demo', { method: 'POST', headers: { Origin: app.origin } });
     assert.equal(response.status, 421);
   } finally {

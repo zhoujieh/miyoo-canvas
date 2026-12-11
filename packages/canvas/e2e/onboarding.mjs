@@ -106,7 +106,7 @@ const devServer = http.createServer((req, res) => {
 await new Promise(resolve => devServer.listen(0, '127.0.0.1', resolve));
 const devPort = devServer.address().port;
 const canvasPort = await getFreePort();
-const canvasOrigin = `http://canvas.localhost:${canvasPort}`;
+const canvasOrigin = `http://miyoo.localhost:${canvasPort}`;
 
 await writeFile(path.join(projA, 'package.json'), JSON.stringify({
   name: 'proj-a',

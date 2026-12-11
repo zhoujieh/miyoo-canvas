@@ -312,6 +312,39 @@ export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) 
   }
 }
 
+export const CANVAS_HOSTNAME = 'miyoo.localhost';
+// 一次性过渡路径：旧版画布服务仅认旧主机名，升级期间读状态与关闭时先探 miyoo.localhost，
+// 得不到有效 /api/status 时再回退到旧主机名试一次。移除条件：旧版服务已不存在后删除。
+export const LEGACY_CANVAS_HOSTNAME = 'canvas.localhost';
+
+export function canvasOriginFor(port, hostname = CANVAS_HOSTNAME) {
+  return `http://${hostname}:${port}`;
+}
+
+function isValidStatusPayload(status) {
+  return Boolean(status?.ok && Number.isSafeInteger(status.pid));
+}
+
+async function probeServerStatusWithLegacyFallback(primaryOrigin, port, { timeoutMs = 1500 } = {}) {
+  const primaryStatus = await fetchServerStatus(primaryOrigin, { timeoutMs });
+  if (isValidStatusPayload(primaryStatus)) {
+    return { status: primaryStatus, origin: primaryOrigin, viaLegacyHost: false };
+  }
+  const primaryHost = (() => {
+    try { return new URL(primaryOrigin).hostname; } catch { return null; }
+  })();
+  if (primaryHost === LEGACY_CANVAS_HOSTNAME) {
+    return { status: primaryStatus, origin: primaryOrigin, viaLegacyHost: false };
+  }
+  const legacyOrigin = canvasOriginFor(port, LEGACY_CANVAS_HOSTNAME);
+  const legacyStatus = await fetchServerStatus(legacyOrigin, { timeoutMs });
+  if (isValidStatusPayload(legacyStatus)) {
+    console.error(`[miyoo-control] 通过旧主机名路径(${LEGACY_CANVAS_HOSTNAME})探测到旧版画布服务: port=${port}, pid=${legacyStatus.pid}`);
+    return { status: legacyStatus, origin: legacyOrigin, viaLegacyHost: true };
+  }
+  return { status: primaryStatus ?? legacyStatus, origin: primaryOrigin, viaLegacyHost: false };
+}
+
 export async function verifyLockHolder(lock, port, { timeoutMs = 1000 } = {}) {
   if (!lock || typeof lock !== 'object' || !Number.isSafeInteger(lock.pid) || lock.pid <= 0) {
     return { valid: false, status: null, reason: '锁记录缺少有效 pid' };
@@ -325,16 +358,16 @@ export async function verifyLockHolder(lock, port, { timeoutMs = 1000 } = {}) {
   if (!(await isCanvasServerPid(lock.pid))) {
     return { valid: false, status: null, reason: `进程 ${lock.pid} 不是画布服务` };
   }
-  const origin = `http://canvas.localhost:${port}`;
-  const status = await fetchServerStatus(origin, { timeoutMs });
-  if (!status?.ok || status.pid !== lock.pid) {
+  const origin = canvasOriginFor(port);
+  const { status, viaLegacyHost } = await probeServerStatusWithLegacyFallback(origin, port, { timeoutMs });
+  if (!status?.ok || status.pid !== lock.pid || !statusMatchesTargetPort(status, port)) {
     return {
       valid: false,
       status,
-      reason: `端口 ${port} 的 /api/status 返回 pid(${status?.pid ?? '无响应'}) 与锁记录 pid(${lock.pid}) 不一致`,
+      reason: `端口 ${port} 的 /api/status 返回 pid(${status?.pid ?? '无响应'})、port(${status?.port ?? '缺失'}) 与锁记录(pid=${lock.pid}, port=${port}) 不一致`,
     };
   }
-  return { valid: true, status, reason: '锁持有者与端口状态一致' };
+  return { valid: true, status, reason: viaLegacyHost ? '锁持有者与旧主机名路径端口状态一致' : '锁持有者与端口状态一致' };
 }
 
 async function samePath(a, b) {
@@ -431,9 +464,11 @@ export async function stopLegacyProbeIfPresent(origin) {
 
 export async function stopRunningServer({ origin, lock, port: explicitPort } = {}) {
   const port = explicitPort ?? (origin ? portFromOrigin(origin) : (Number.isInteger(lock?.port) ? lock.port : 47631));
-  const targetOrigin = origin ?? `http://canvas.localhost:${port}`;
+  const primaryOrigin = origin ?? canvasOriginFor(port);
   let currentLock = lock && (lock.port === undefined || lock.port === port) ? lock : await readServerLock(port);
-  let status = await fetchServerStatus(targetOrigin);
+  let probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
+  let status = probe.status;
+  let targetOrigin = probe.origin;
 
   // 兼容旧 server.lock：只读其控制令牌辅助优雅退出，不作为强杀依据。
   let shutdownToken = currentLock?.token;
@@ -444,8 +479,9 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
     }
   }
 
-  if (status?.ok && shutdownToken && (!currentLock?.pid || currentLock.pid === status.pid)) {
-    console.error(`[miyoo-control] 发送 /api/shutdown 关闭画布服务: pid=${status.pid}, port=${port}, 依据=控制令牌与 /api/status 一致`);
+  if (status?.ok && shutdownToken && (!currentLock?.pid || currentLock.pid === status.pid) && statusMatchesTargetPort(status, port)) {
+    const hostLabel = probe.viaLegacyHost ? `旧主机名路径(${LEGACY_CANVAS_HOSTNAME})` : '当前主机名';
+    console.error(`[miyoo-control] 发送 /api/shutdown 关闭画布服务(${hostLabel}): pid=${status.pid}, port=${port}, 依据=控制令牌与 /api/status 一致`);
     await localRequest(targetOrigin, '/api/shutdown', {
       method: 'POST',
       headers: { 'X-Miyoo-Control-Token': shutdownToken },
@@ -453,7 +489,9 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
     if (await waitForStop({ origin: targetOrigin, port, pid: status.pid, timeoutMs: 2500 })) {
       return true;
     }
-    status = await fetchServerStatus(targetOrigin);
+    probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
+    status = probe.status;
+    targetOrigin = probe.origin;
   }
 
   if (status?.ok && Number.isSafeInteger(status.pid)) {
@@ -462,7 +500,8 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
     } else {
       const targetPid = status.pid;
       if (await isCanvasServerPid(targetPid)) {
-        console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid 与端口`);
+        const hostLabel = probe.viaLegacyHost ? `旧主机名路径(${LEGACY_CANVAS_HOSTNAME})` : '当前主机名';
+        console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务(${hostLabel}): pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid 与端口`);
         try { process.kill(targetPid, 'SIGTERM'); } catch { /* 已退出。 */ }
         if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500 })) {
           return true;
@@ -488,13 +527,14 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
 }
 
 export async function ensureProjectServer({ projectDir, profileDir, port, serverScript, canvasDist, extraEnv = {} }) {
-  const origin = `http://canvas.localhost:${port}`;
-  const [status, lock, hasLockFile] = await Promise.all([
-    fetchServerStatus(origin),
+  const origin = canvasOriginFor(port);
+  const [probe, lock, hasLockFile] = await Promise.all([
+    probeServerStatusWithLegacyFallback(origin, port),
     readServerLock(port),
     lockFileExists(port),
   ]);
-  if (status?.ok && status.version === RUNTIME_VERSION &&
+  const status = probe.status;
+  if (status?.ok && !probe.viaLegacyHost && status.version === RUNTIME_VERSION &&
       await samePath(status.projectDir, projectDir) &&
       await samePath(status.profileDir, profileDir)) {
     return { action: 'running', status, origin };
