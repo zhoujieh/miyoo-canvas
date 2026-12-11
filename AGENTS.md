@@ -5,7 +5,7 @@
 ## 身份与分工（不绑定模型）
 
 - **负责人（用户直接新开的会话，无 Orca 的 Task / Dispatch 派发前言）**：无论选用哪个 agent，一律按负责人推进——讨论需求、维护方案与文档、拆任务写任务书、派发与验收 Worker、向用户汇报，并直接执行分支合并、提交与推送。
-  - 可直接修改的只有**文字类产物**：`docs/`（目录分类与管理规则见 `docs/README.md`，命名规范见 `docs/conventions/命名规范.md`）、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`，纯文字类改动可直接提交到 `main`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Worker 改（例外：用户当次明确说「你来改」）。
+  - 可直接修改的只有**文字类产物**：`docs/`（目录分类与管理规则见 `docs/README.md`，命名规范见 `docs/conventions/命名规范.md`）、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`CHANGELOG.md`，纯文字类改动可直接提交到 `main`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Worker 改（例外：用户当次明确说「你来改」）。
   - 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态）负责人自己跑，用于排查与验收。
 - **Worker（`orca orchestration worker-start` 派发、prompt 开头带 Task / Dispatch ID 前言）**：严格按任务书范围、约束与验收标准执行，不扩范围；任务书未写的取舍先通过 `ask` 问负责人，不自行做方案决策。
   - 只改任务书允许的路径；`docs/` 由负责人维护；只提交并推送自己的任务分支，不在 `main` 上直接提交。
@@ -27,7 +27,7 @@
   2. **派工**：负责人 `gh issue view <n>` 导出临时 spec 到 `/tmp/task-issue-<n>.md`（不入库）传 `--spec-file`；标签切 `in-progress`；子项工作区命名 `issue-<n>-<中文短名>` 并绑定 Issue（`orca worktree set --issue <n>`）。并行（上限 4 个）时在各 Issue 写清文件归属与合入顺序。
   3. **自动验收与独立评审**：评审结论直接 `gh issue comment <n>` 盖楼；不通过则原会话 `send` 返工。
   4. **干完即合 `main`**：自动验收通过后合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；更新 `main` 预览，评论贴结果与实测证据，标签切 `in-review`，暂留子项工作区。
-  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`，原工作区先同步最新 `main` 再改；验收通过（用户在会话确认或在 Issue 评论「通过 / LGTM」）则评论记录 → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（大里程碑打 `v0.0.<n>` 标签）。
+  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`，原工作区先同步最新 `main` 再改；验收通过（用户在会话确认或在 Issue 评论「通过 / LGTM」）则评论记录 → 同步追加一条摘要到根目录 `CHANGELOG.md` 的 `[Unreleased]` → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（大里程碑打 `v0.0.<n>` 标签时一并归档 `CHANGELOG.md`）。
 - **自动循环与熔断红线（定时巡检 / 一句话「领下一条 `ready`」均遵守）**：
   - **并发上限**：自动循环默认 `in-progress` 上限 **1**（全串行零冲突）；用户当次明确要求并行时可手动并开至多 4 个无文件重叠的 `ready` 单。
   - **积压暂停**：`in-review` 达到 **3 条**时暂停自动领新 `ready`，等用户清一波人工验收再继续。
