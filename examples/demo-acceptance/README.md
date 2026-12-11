@@ -23,19 +23,26 @@ npm run build
 
 ### 一键启动（推荐）
 
-在仓库根目录执行一条命令即可启动完整验收演示（默认监听 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定端口）：
+在仓库根目录执行一条命令即可启动完整演示（默认监听 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定端口），旧示例（`examples/dense-v0`）和验收场景都在里面：
 
 ```sh
 npm run demo
 ```
 
 该命令会自动完成：
-- 将 `examples/demo-acceptance` 复制到临时目录 `.demo/project`、生成 `.demo/profile/profile.json`（演示中的画布改动不会写回仓库）。
-- 拉起 4 个本地静态夹具服务（`demo-web`、`demo-raw`、`preview-a`、`preview-b`，默认端口 `4173`～`4176`；若端口被占用则自动改用空闲端口并同步写入 `.demo/profile/profile.json`）。
+- 将 `examples/dense-v0`（14 块画板、23 条连线、17 个分组，含前 3 块检查器测试页 `/inspect`）与 `examples/demo-acceptance`（13 块验收画板、4 条锚点连线、5 组验收场景）合并生成到临时目录 `.demo/project`，同时生成 `.demo/profile/profile.json`（登记 `design`、`demo-web`、`demo-raw` 三个本机服务，演示中的画布改动不会写回仓库）。
+- 启动内置 `/inspect` 上游与 4 个本地静态夹具服务（`demo-web`、`demo-raw`、`preview-a`、`preview-b`，默认端口 `4173`～`4176`；若端口被占用则自动改用空闲端口并同步写入 `.demo/profile/profile.json`）。
 - 自动向画布服务登记 `preview-a` / `preview-b` 并每 60 秒续期心跳。
-- 终端输出画布地址与每组验收点对应的画板分组名；按 `Ctrl+C` 退出时自动清理画布服务、静态服务与 `.demo/`。
+- 终端输出画布地址、`/inspect` 上游地址、静态服务地址与验收场景分组名；按 `Ctrl+C` 退出时自动清理画布服务、静态服务与 `.demo/`。
 
-> 如需启动旧的 14 块画板密集布局示例（`examples/dense-v0`），可运行 `npm run demo:dense`。
+在左侧场景列表的「场景分组」分类下，带 `验收：` 前缀的以下 5 项为验收场景（与旧示例的购物流程 / 状态 / 自由分组互不混淆）：
+- `验收：1. 设备容器（竖/横屏、平板、PC、刘海/灵动岛、安全区开关、状态栏、浅/深色）`（`g-device-container`）
+- `验收：2. 连线锚点（selector / text / point / 缺失回退边缘）`（`g-link-anchor`）
+- `验收：3. App 容器（app-ios / app-android / Tab / 栈导航 / single 对照）`（`g-app-host`）
+- `验收：4. 多预览（<预览>.<服务>--<项目>.miyoo.localhost）`（`g-multi-preview`）
+- `验收：5. 设备切换（默认 iPhone 14 · 切类别自动换型号）`（`g-device-switch`）
+
+> 如需只启动旧的 14 块画板密集布局示例（`examples/dense-v0`），可运行 `npm run demo:dense`。
 
 ### 备选：手工分步启动
 

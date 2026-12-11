@@ -8,28 +8,28 @@
   "groups": [
     {
       "id": "g-device-container",
-      "title": "1. 设备容器验收（竖/横屏、平板、PC、刘海/灵动岛、安全区开关、状态栏、浅/深色）",
-      "kind": "state"
+      "title": "验收：1. 设备容器（竖/横屏、平板、PC、刘海/灵动岛、安全区开关、状态栏、浅/深色）",
+      "kind": "free"
     },
     {
       "id": "g-link-anchor",
-      "title": "2. 连线锚点验收（selector / text / point / 缺失回退边缘）",
-      "kind": "flow"
+      "title": "验收：2. 连线锚点（selector / text / point / 缺失回退边缘）",
+      "kind": "free"
     },
     {
       "id": "g-app-host",
-      "title": "3. App 容器验收（app-ios / app-android / Tab / 栈导航 / single 对照）",
-      "kind": "flow"
+      "title": "验收：3. App 容器（app-ios / app-android / Tab / 栈导航 / single 对照）",
+      "kind": "free"
     },
     {
       "id": "g-multi-preview",
-      "title": "4. 多预览验收（<预览>.<服务>--<项目>.miyoo.localhost）",
-      "kind": "flow"
+      "title": "验收：4. 多预览（<预览>.<服务>--<项目>.miyoo.localhost）",
+      "kind": "free"
     },
     {
       "id": "g-device-switch",
-      "title": "5. 设备切换验收（默认 iPhone 14 · 切类别自动换型号）",
-      "kind": "state"
+      "title": "验收：5. 设备切换（默认 iPhone 14 · 切类别自动换型号）",
+      "kind": "free"
     }
   ],
   "scenes": [
