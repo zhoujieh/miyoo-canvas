@@ -2,13 +2,14 @@ import http from 'node:http';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, open, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
-import os from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
+import { verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
-import { profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
+import { lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
@@ -51,37 +52,50 @@ const send = (response, status, body, headers = {}) => {
 const json = (response, status, body, headers) => send(response, status, JSON.stringify(body),
   { 'Content-Type': 'application/json; charset=utf-8', ...headers });
 
-function pidAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
-async function acquireLock(port, meta = {}) {
-  const runtime = path.join(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'runtime');
-  const lock = path.join(runtime, 'server.lock');
-  await mkdir(runtime, { recursive: true });
+export async function acquireLock(port, meta = {}) {
+  const lock = lockFilePath(port);
+  await mkdir(path.dirname(lock), { recursive: true });
   const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now(), port, ...meta });
   try {
     await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    let held;
-    try { held = JSON.parse(await readFile(lock, 'utf8')); } catch { /* 探针可能仍在写锁。 */ }
-    if (pidAlive(held?.pid) || !held?.pid && Date.now() - (await lstat(lock)).mtimeMs < 5000) {
-      throw new Error('固定端口的服务实例锁已被占用');
+    let raw = await readFile(lock, 'utf8').catch(() => null);
+    if (raw === '') {
+      await delay(50);
+      raw = await readFile(lock, 'utf8').catch(() => null);
     }
-    await unlink(lock);
-    await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
+    let held;
+    try {
+      held = raw ? JSON.parse(raw) : null;
+    } catch {
+      held = null;
+    }
+    if (held) {
+      const check = await verifyLockHolder(held, port, { timeoutMs: 1000 });
+      if (check.valid) {
+        throw new Error('固定端口的服务实例锁已被占用');
+      }
+      console.error(`[miyoo-server] 清理失效实例锁并重新获取: port=${port}, lockPid=${held.pid ?? 'none'}, 依据=${check.reason}`);
+    } else {
+      console.error(`[miyoo-server] 清理损坏或半写入的实例锁并重新获取: port=${port}`);
+    }
+    await unlink(lock).catch(unlinkError => {
+      if (unlinkError.code !== 'ENOENT') throw unlinkError;
+    });
+    try {
+      await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
+    } catch (retryError) {
+      if (retryError.code === 'EEXIST') {
+        throw new Error('固定端口的服务实例锁已被占用');
+      }
+      throw retryError;
+    }
   }
   return async () => {
     try {
       const held = JSON.parse(await readFile(lock, 'utf8'));
-      if (held.pid === process.pid) await unlink(lock);
+      if (held.pid === process.pid && held.port === port) await unlink(lock);
     } catch (error) {
       if (error.code !== 'ENOENT') console.error('无法释放实例锁', error.message);
     }
@@ -268,6 +282,10 @@ export async function start({
     try {
       if (pathname === '/api/status') {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+        const fetchSite = request.headers['sec-fetch-site'];
+        if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+          return json(response, 403, { message: '禁止跨站访问状态接口' });
+        }
         const data = await load().catch(error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: error.message }] }));
         return json(response, 200, {
           ok: true,
@@ -284,7 +302,9 @@ export async function start({
       }
       if (pathname === '/api/shutdown') {
         if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
-        if (request.headers.origin !== undefined) return json(response, 403, { message: '禁止浏览器来源调用关闭接口' });
+        if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
+          return json(response, 403, { message: '禁止浏览器来源调用关闭接口' });
+        }
         if (!validControlToken(request.headers['x-miyoo-control-token'], controlToken)) {
           return json(response, 403, { message: '控制令牌无效' });
         }
@@ -412,6 +432,7 @@ export async function start({
   }
   return {
     server,
+    port: server.address().port,
     origin: 'http://' + host,
     projectDir,
     profileDir: profileDir ?? null,

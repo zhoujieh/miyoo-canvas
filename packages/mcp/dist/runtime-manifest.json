@@ -1,0 +1,25 @@
+{
+  "version": "0.1.0",
+  "requiredFiles": [
+    "canvas-dist/index.html",
+    "canvas-dist/status-battery-JX5L3OY5.svg",
+    "canvas-dist/status-cellular-ES6KW3Z6.svg",
+    "canvas-dist/status-wifi-SMFBRCYW.svg",
+    "canvas-dist/workspace.css",
+    "canvas-dist/workspace.js",
+    "guide.md",
+    "mcp-stdio.mjs",
+    "schema/annotations.schema.json",
+    "schema/canvas.schema.json",
+    "schema/layout.schema.json",
+    "schema/overrides.schema.json",
+    "schema/profile.schema.json",
+    "server/bridge.js",
+    "server/schema/annotations.schema.json",
+    "server/schema/canvas.schema.json",
+    "server/schema/layout.schema.json",
+    "server/schema/overrides.schema.json",
+    "server/schema/profile.schema.json",
+    "server/server.mjs"
+  ]
+}

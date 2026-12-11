@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { createCanvasTools, MAX_STDIN_LINE_BYTES } from '../server.mjs';
 import { computeAutoPosition } from '../layout-helper.mjs';
 import { stopRunningServer } from '../../server/control.mjs';
 import { projectIdFor, resolveProjectLocation } from '../../server/project-location.mjs';
@@ -324,7 +325,7 @@ test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除�
   assert.equal(b3.position.y, 1024 + 44 + 120);
   assert.deepEqual(b4.position, { x: 768 + 160, y: 1024 + 44 + 120 });
 
-  // 验证直接调用 computeAutoPosition：若有入边指向新板，优先放源板右侧不重叠位置。
+  // 验证直接调用 computeAutoPosition：若有入边指向新板，优先放源板右侧不重叠位置，且有阻挡时自动避让。
   const linkedPos = computeAutoPosition({
     canvas: {
       groups: [{ id: 'g1', title: 'G1', kind: 'free' }],
@@ -337,9 +338,28 @@ test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除�
     layout: { nodes: { src: { x: 100, y: 200 } } },
     boardId: 'dst',
     parent: 'g1',
-    device: 'phone',
+    w: 390,
+    h: 844,
   });
   assert.deepEqual(linkedPos, { x: 100 + 390 + 160, y: 200 });
+
+  const avoidedPos = computeAutoPosition({
+    canvas: {
+      groups: [{ id: 'g1', title: 'G1', kind: 'free' }],
+      pages: [],
+      scenes: [
+        { id: 'src', parent: 'g1', source: { kind: 'placeholder' }, device: 'phone' },
+        { id: 'blocker', parent: 'g1', source: { kind: 'placeholder' }, device: 'phone' },
+      ],
+      links: [{ id: 'l1', from: 'src', to: 'dst', kind: 'navigate' }],
+    },
+    layout: { nodes: { src: { x: 100, y: 200 }, blocker: { x: 100 + 390 + 160, y: 200 } } },
+    boardId: 'dst',
+    parent: 'g1',
+    w: 390,
+    h: 844,
+  });
+  assert.deepEqual(avoidedPos, { x: 100 + 390 + 160, y: 200 + 844 + 44 + 120 });
 
   // 2) 新增与更新连线。
   const linkRes = await c.tool('miyoo_upsert_link', { from: 'p1', to: 'p2', kind: 'navigate', label: '下一步' });
@@ -574,4 +594,182 @@ test('miyoo_upsert_link 支持 anchor 校验、字段级增量合并、移除与
   ]) {
     await c.tool('miyoo_upsert_link', { from: 'page-a', to: 'page-b', anchor: bad }, { fail: true });
   }
+});
+
+test('MCP 输入上限：各工具字段边界、码点精算、5 MiB 载荷快拒与 stdin 1 MiB 单行丢弃恢复', { timeout: 12000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-limits-'));
+  const miyooHome = path.join(tmp, 'miyoo-home');
+  const project = path.join(tmp, 'proj');
+  await mkdir(project, { recursive: true });
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const c = launch(t, ['--project', project, '--server', 'http://canvas.localhost:49993'], {
+    ...process.env,
+    MIYOO_HOME: miyooHome,
+  });
+
+  // 1) miyoo_init_project 字段边界：title(120), project(260), canvasDir(64), serviceId(30), serviceOrigin/serviceUrl(512), services(16 项 / 4 KiB 单项).
+  const okId30 = 'a'.repeat(30);
+  const badId31 = 'a'.repeat(31);
+  const okOrigin512 = 'http://' + 'a'.repeat(512 - 7);
+  const badOrigin513 = okOrigin512 + 'a';
+
+  await c.tool('miyoo_init_project', {
+    title: 'a'.repeat(120),
+    project: '.',
+    canvasDir: 'canvas',
+    serviceId: okId30,
+    services: [{
+      id: okId30,
+      origin: 'http://127.0.0.1:5173',
+      label: '标'.repeat(80),
+      command: 'c'.repeat(512),
+    }],
+    startServer: false,
+  });
+  // serviceOrigin 512 字符在未初始化项目上通过 MCP 长度校验（由后续 URL/来源校验拦截），513 字符直接被 MCP 输入校验拦截。
+  const projectOriginTest = path.join(tmp, 'proj-origin');
+  await mkdir(projectOriginTest, { recursive: true });
+  const cOrigin = launch(t, ['--project', projectOriginTest, '--server', 'http://canvas.localhost:49993'], {
+    ...process.env,
+    MIYOO_HOME: miyooHome,
+  });
+  assert.match(await cOrigin.tool('miyoo_init_project', { serviceOrigin: okOrigin512, startServer: false }, { fail: true }), /非回环服务来源/);
+  assert.match(await c.tool('miyoo_init_project', { serviceOrigin: badOrigin513, startServer: false }, { fail: true }), /工具参数无效：serviceOrigin/);
+  assert.match(await c.tool('miyoo_init_project', { serviceUrl: badOrigin513, startServer: false }, { fail: true }), /工具参数无效：serviceUrl/);
+  assert.match(await c.tool('miyoo_init_project', { title: 'a'.repeat(121), startServer: false }, { fail: true }), /工具参数无效：title/);
+  assert.match(await c.tool('miyoo_init_project', { project: 'a'.repeat(261), startServer: false }, { fail: true }), /工具参数无效：project/);
+  assert.match(await c.tool('miyoo_init_project', { canvasDir: 'a'.repeat(65), startServer: false }, { fail: true }), /工具参数无效：canvasDir/);
+  assert.match(await c.tool('miyoo_init_project', { serviceId: badId31, startServer: false }, { fail: true }), /工具参数无效：serviceId/);
+
+  // services 数组上限：16 项内合法，17 项或深嵌套/超长字段拒绝。
+  const tooManyServices = Array.from({ length: 17 }, (_, i) => ({
+    id: `svc-${i + 1}`,
+    origin: `http://127.0.0.1:${5200 + i}`,
+  }));
+  await c.tool('miyoo_init_project', { services: tooManyServices, startServer: false }, { fail: true });
+  await c.tool('miyoo_init_project', {
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173', command: 'c'.repeat(513) }],
+    startServer: false,
+  }, { fail: true });
+  await c.tool('miyoo_init_project', {
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173', deep: { a: { b: { c: { d: { e: { f: 1 } } } } } } }],
+    startServer: false,
+  }, { fail: true });
+
+  // 2) miyoo_upsert_board 字段边界：boardId/parent(64), title/parentTitle(120, 含代理对码点), label(80), agentId(64), agentName(40), source, device.
+  const okBoard64 = 'b' + 'a'.repeat(63);
+  const badBoard65 = 'b' + 'a'.repeat(64);
+  const emojiTitle120 = '😀'.repeat(120);
+  const emojiTitle121 = '😀'.repeat(121);
+
+  await c.tool('miyoo_upsert_board', {
+    boardId: okBoard64,
+    title: emojiTitle120,
+    parent: 'g' + 'p'.repeat(63),
+    parentTitle: '父'.repeat(120),
+    parentKind: 'flow',
+    label: '标'.repeat(80),
+    agentId: 'x'.repeat(64),
+    agentName: '名'.repeat(40),
+    device: 'p'.repeat(40),
+    source: { kind: 'placeholder', reason: 'r'.repeat(1024) },
+  });
+  await c.tool('miyoo_upsert_board', {
+    boardId: 'board-two',
+    title: '第二块',
+    parent: 'g' + 'p'.repeat(63),
+    device: { w: 390, h: 844 },
+  });
+
+  await c.tool('miyoo_upsert_board', { boardId: badBoard65, title: 'x' }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: okBoard64, title: emojiTitle121 }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', parent: badBoard65 }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', parent: 'g2', parentTitle: 'a'.repeat(121) }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', label: 'a'.repeat(81) }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', agentId: 'a'.repeat(65) }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', agentName: 'a'.repeat(41) }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', device: 'a'.repeat(41) }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', device: { w: 390, h: 844, extra: { deep: 1 } } }, { fail: true });
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', source: { kind: 'placeholder', reason: 'r'.repeat(1025) } }, { fail: true });
+  await c.tool('miyoo_upsert_board', {
+    boardId: 'b2',
+    source: { kind: 'placeholder', nested: { a: { b: { c: { d: 1 } } } } },
+  }, { fail: true });
+  const bigPropsSource = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`k${i}`, 'v']));
+  await c.tool('miyoo_upsert_board', { boardId: 'b2', source: { kind: 'placeholder', ...bigPropsSource } }, { fail: true });
+
+  // 3) miyoo_upsert_link & anchor & miyoo_remove & prompts/get 字段边界。
+  await c.tool('miyoo_upsert_link', {
+    linkId: 'l' + 'k'.repeat(63),
+    from: okBoard64,
+    to: 'board-two',
+    label: '线'.repeat(80),
+    anchor: {
+      selector: 'a'.repeat(512),
+      text: '文'.repeat(200),
+      route: '/' + 'r'.repeat(511),
+      side: 'right',
+    },
+  });
+  await c.tool('miyoo_upsert_link', { linkId: 'l' + 'k'.repeat(64), from: okBoard64, to: 'board-two' }, { fail: true });
+  await c.tool('miyoo_upsert_link', { from: okBoard64, to: 'board-two', label: '线'.repeat(81) }, { fail: true });
+  await c.tool('miyoo_upsert_link', { from: okBoard64, to: 'board-two', anchor: { selector: 'a'.repeat(513) } }, { fail: true });
+  await c.tool('miyoo_upsert_link', { from: okBoard64, to: 'board-two', anchor: { text: '文'.repeat(201) } }, { fail: true });
+  await c.tool('miyoo_upsert_link', { from: okBoard64, to: 'board-two', anchor: { route: '/' + 'r'.repeat(512) } }, { fail: true });
+  await c.tool('miyoo_remove', { id: badBoard65 }, { fail: true });
+  await c.tool('miyoo_remove', { id: 'l' + 'k'.repeat(63) });
+
+  assert.equal((await c.rpc('prompts/get', { name: 'add', arguments: { feature: 'f'.repeat(2000) } })).error, undefined);
+  assert.equal((await c.rpc('prompts/get', { name: 'add', arguments: { feature: 'f'.repeat(2001) } })).error.code, -32602);
+
+  // 4) 5 MiB 超大载荷被线性算法快拒，内存与耗时可控。
+  const call = createCanvasTools({ project, server: 'http://canvas.localhost:49993' });
+  const hugeTitle = 't'.repeat(5 * 1024 * 1024);
+  const hugeSource = { kind: 'placeholder', reason: 's'.repeat(5 * 1024 * 1024) };
+  const t0 = performance.now();
+  await assert.rejects(call('miyoo_upsert_board', { boardId: 'huge', title: hugeTitle }), /title/);
+  await assert.rejects(call('miyoo_upsert_board', { boardId: 'huge', source: hugeSource }), /source/);
+  assert.ok(performance.now() - t0 < 200, '5 MiB 载荷应在 200ms 内快速拒绝');
+
+  // 5) stdin 单行 1 MiB 上限：刚好 1 MiB 通过；超限返回 JSON-RPC 错误且丢弃，后续合法请求继续正常应答。
+  const rawProc = spawn(process.execPath, [server, '--project', project, '--server', 'http://canvas.localhost:49993'], {
+    env: { ...process.env, MIYOO_HOME: miyooHome },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const replies = [];
+  const rawExited = once(rawProc, 'exit');
+  createInterface({ input: rawProc.stdout }).on('line', line => replies.push(JSON.parse(line)));
+  t.after(async () => {
+    rawProc.stdin.end();
+    await rawExited;
+  });
+
+  // 刚好 MAX_STDIN_LINE_BYTES (1 MiB) 的合法 ping 行（含空白填充）。
+  const exactPrefix = '{"jsonrpc":"2.0","id":1,"method":"ping"';
+  const exactPad = ' '.repeat(MAX_STDIN_LINE_BYTES - exactPrefix.length - 1);
+  const exactLine = exactPrefix + exactPad + '}';
+  assert.equal(Buffer.byteLength(exactLine, 'utf8'), MAX_STDIN_LINE_BYTES);
+  rawProc.stdin.write(exactLine + '\n');
+
+  // 超限 1 字节的畸形/超大行，紧跟一条合法请求。
+  const overLine = 'x'.repeat(MAX_STDIN_LINE_BYTES + 1);
+  rawProc.stdin.write(overLine + '\n');
+  rawProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }) + '\n');
+  rawProc.stdin.end();
+
+  const [rawCode] = await rawExited;
+  assert.equal(rawCode, 0, '超限单行不得导致 MCP 进程崩溃退出');
+  assert.equal(replies.length, 3);
+  assert.deepEqual(replies[0], { jsonrpc: '2.0', id: 1, result: {} });
+  assert.equal(replies[1].id, null);
+  assert.equal(replies[1].error.code, -32600);
+  assert.deepEqual(replies[2], { jsonrpc: '2.0', id: 2, result: {} });
 });

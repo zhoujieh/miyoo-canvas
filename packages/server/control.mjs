@@ -1,14 +1,155 @@
 import { execFile, spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
-import { readFile, realpath, unlink } from 'node:fs/promises';
+import { accessSync, constants, statSync } from 'node:fs';
+import { lstat, readFile, realpath, unlink } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { lockFilePath, runtimeDir } from './project-location.mjs';
+import {
+  legacyLockFilePath,
+  legacyProbeLockFilePath,
+  lockFilePath,
+} from './project-location.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
 const execFileAsync = promisify(execFile);
+
+const VALUE_NODE_FLAGS = new Set([
+  '-r', '--require',
+  '--import',
+  '--loader', '--experimental-loader',
+  '--env-file', '--env-file-if-optional',
+  '-C', '--conditions',
+  '--input-type',
+  '--title',
+  '--redirect-warnings',
+  '--diagnostic-dir',
+  '--report-dir',
+  '--heapsnapshot-signal',
+  '--watch-path',
+  '--disable-proto',
+  '--openssl-config',
+  '--icu-data-dir',
+  '--cpu-prof-dir', '--cpu-prof-name',
+  '--heap-prof-dir', '--heap-prof-name',
+  '--permission-fs-read', '--permission-fs-write',
+  '--allow-fs-read', '--allow-fs-write',
+]);
+
+const ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/server\.mjs|packages\/server\/dist\/server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs)$/;
+const LEGACY_ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/server\.mjs|packages\/server\/dist\/server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs|server\/probe-server\.mjs)$/;
+
+function normalizeSlashes(value) {
+  return value.replaceAll('\\', '/');
+}
+
+function isExistingFileSync(filePath) {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isNonScriptNodeFlag(tok) {
+  if (/^--(?:eval|print|check|help|version|interactive)(?:=|$)/.test(tok)) return true;
+  if (tok.startsWith('-') && !tok.startsWith('--') && /[epchvi]/.test(tok.slice(1))) return true;
+  return false;
+}
+
+function isNodeExecutable(execPath, envText = '') {
+  if (!execPath) return false;
+  const base = path.basename(execPath).toLowerCase();
+  if (base === 'node' || base === 'node.exe') return true;
+  const hasElectronRunAsNode = typeof envText === 'string' &&
+    /(?:^|[\s\0])ELECTRON_RUN_AS_NODE=(?:1|true)(?:$|[\s\0])/i.test(envText);
+  if (!hasElectronRunAsNode) return false;
+  return Boolean(process.versions.electron && execPath === process.execPath) ||
+    /electron|orca|\.app\/Contents\//i.test(normalizeSlashes(execPath));
+}
+
+function matchesKnownEntry(scriptPath, allowLegacyProbe) {
+  const re = allowLegacyProbe ? LEGACY_ENTRY_SUFFIX_RE : ENTRY_SUFFIX_RE;
+  return re.test(normalizeSlashes(scriptPath));
+}
+
+function scriptFromArgv(argv) {
+  for (let i = 1; i < argv.length; i++) {
+    const tok = argv[i];
+    if (!tok) continue;
+    if (tok === '--') return argv[i + 1] ?? null;
+    if (tok === '-') return null;
+    if (tok.startsWith('-')) {
+      if (isNonScriptNodeFlag(tok)) return null;
+      if (!tok.includes('=') && VALUE_NODE_FLAGS.has(tok)) i++;
+      continue;
+    }
+    return tok;
+  }
+  return null;
+}
+
+function restAfterExecPath(argsLine, execPath) {
+  if (!argsLine) return '';
+  if (execPath && argsLine === execPath) return '';
+  if (execPath && argsLine.startsWith(execPath + ' ')) {
+    return argsLine.slice(execPath.length + 1).trimStart();
+  }
+  const base = execPath ? path.basename(execPath) : '';
+  if (base && argsLine.startsWith(base + ' ')) {
+    return argsLine.slice(base.length + 1).trimStart();
+  }
+  const firstSpace = argsLine.search(/\s/);
+  return firstSpace === -1 ? '' : argsLine.slice(firstSpace + 1).trimStart();
+}
+
+function scriptRemainderFromArgsLine(argsLine, execPath) {
+  let rest = restAfterExecPath(argsLine, execPath);
+  while (rest.length > 0) {
+    if (!rest.startsWith('-')) return rest;
+    const spaceIdx = rest.search(/\s/);
+    const tok = spaceIdx === -1 ? rest : rest.slice(0, spaceIdx);
+    if (tok === '--') {
+      return spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1).trimStart();
+    }
+    if (tok === '-' || isNonScriptNodeFlag(tok)) return '';
+    rest = spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1).trimStart();
+    if (!tok.includes('=') && VALUE_NODE_FLAGS.has(tok)) {
+      const valSpace = rest.search(/\s/);
+      rest = valSpace === -1 ? '' : rest.slice(valSpace + 1).trimStart();
+    }
+  }
+  return '';
+}
+
+export function matchCanvasServerCommand({ execPath, argsLine, argv, envText = '', allowLegacyProbe = false }) {
+  const binary = execPath || argv?.[0] || '';
+  if (!isNodeExecutable(binary, envText)) return false;
+
+  if (Array.isArray(argv) && argv.length > 1) {
+    const script = scriptFromArgv(argv);
+    return Boolean(script && matchesKnownEntry(script, allowLegacyProbe));
+  }
+
+  if (typeof argsLine !== 'string' || !argsLine.trim()) return false;
+  const remainder = scriptRemainderFromArgsLine(argsLine.trim(), binary);
+  if (!remainder) return false;
+
+  const firstTok = remainder.split(/\s+/, 1)[0];
+  if (matchesKnownEntry(firstTok, allowLegacyProbe)) return true;
+
+  // 若脚本路径自身含空格（例如 macOS 的 Application Support 目录），仅在磁盘上确认为真实文件时才采信。
+  const suffixFinder = allowLegacyProbe
+    ? /(?:server\.mjs|probe-server\.mjs)(?=\s|$)/g
+    : /server\.mjs(?=\s|$)/g;
+  for (const match of remainder.matchAll(suffixFinder)) {
+    const candidate = remainder.slice(0, match.index + match[0].length);
+    if (matchesKnownEntry(candidate, allowLegacyProbe) && isExistingFileSync(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function pidAlive(pid) {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
@@ -35,9 +176,35 @@ export function findSystemNode() {
   return { cmd: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' }, how: 'execPath+ELECTRON_RUN_AS_NODE' };
 }
 
-export async function readServerLock() {
+export function portFromOrigin(origin, fallback = 47631) {
+  if (!origin) return fallback;
   try {
-    return JSON.parse(await readFile(lockFilePath(), 'utf8'));
+    return Number(new URL(origin).port) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function lockFileExists(port = 47631) {
+  try {
+    await lstat(lockFilePath(port));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readServerLock(port = 47631) {
+  try {
+    return JSON.parse(await readFile(lockFilePath(port), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export async function readLegacyServerLock() {
+  try {
+    return JSON.parse(await readFile(legacyLockFilePath(), 'utf8'));
   } catch {
     return null;
   }
@@ -87,19 +254,87 @@ export function localRequest(origin, pathname, { method = 'GET', headers = {}, b
   });
 }
 
-export async function fetchServerStatus(origin) {
-  const res = await localRequest(origin, '/api/status');
+export async function fetchServerStatus(origin, { timeoutMs = 1500 } = {}) {
+  const res = await localRequest(origin, '/api/status', { timeoutMs });
   return res?.status === 200 ? res.json : null;
 }
 
-export async function isCanvasServerPid(pid) {
+export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) {
   if (!pidAlive(pid)) return false;
+
+  if (process.platform === 'linux') {
+    try {
+      const rawCmdline = await readFile(`/proc/${pid}/cmdline`);
+      const argv = rawCmdline.toString('utf8').split('\0');
+      if (argv.length && argv.at(-1) === '') argv.pop();
+      const rawEnv = await readFile(`/proc/${pid}/environ`, 'utf8').catch(() => '');
+      return matchCanvasServerCommand({ execPath: argv[0], argv, envText: rawEnv, allowLegacyProbe });
+    } catch { /* 回退到 ps。 */ }
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress`],
+        { timeout: 3000 },
+      );
+      const info = JSON.parse(stdout || 'null');
+      if (!info?.CommandLine) return false;
+      return matchCanvasServerCommand({ execPath: info.ExecutablePath, argsLine: info.CommandLine, allowLegacyProbe });
+    } catch {
+      return false;
+    }
+  }
+
   try {
-    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'command='], { timeout: 2000 });
-    return /(?:packages\/server\/server\.mjs|server\/dist\/server\.mjs|runtime\/server\/server\.mjs|probe-server\.mjs)/.test(stdout);
+    const [{ stdout: commOut }, { stdout: argsOut }] = await Promise.all([
+      execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'comm='], { timeout: 2000 }),
+      execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'args='], { timeout: 2000 }),
+    ]);
+    const execPath = commOut.trim();
+    const argsLine = argsOut.trim();
+    if (!execPath || !argsLine) return false;
+
+    let envText = '';
+    const base = path.basename(execPath).toLowerCase();
+    if (base !== 'node' && base !== 'node.exe') {
+      const envOut = await execFileAsync('ps', ['-ww', '-E', '-p', String(pid), '-o', 'command='], { timeout: 2000 })
+        .then(res => res.stdout.trim())
+        .catch(() => '');
+      if (envOut.startsWith(argsLine)) {
+        envText = envOut.slice(argsLine.length);
+      }
+    }
+    return matchCanvasServerCommand({ execPath, argsLine, envText, allowLegacyProbe });
   } catch {
     return false;
   }
+}
+
+export async function verifyLockHolder(lock, port, { timeoutMs = 1000 } = {}) {
+  if (!lock || typeof lock !== 'object' || !Number.isSafeInteger(lock.pid) || lock.pid <= 0) {
+    return { valid: false, status: null, reason: '锁记录缺少有效 pid' };
+  }
+  if (lock.port !== undefined && lock.port !== port) {
+    return { valid: false, status: null, reason: `锁记录端口(${lock.port})与目标端口(${port})不匹配` };
+  }
+  if (!pidAlive(lock.pid)) {
+    return { valid: false, status: null, reason: `进程 ${lock.pid} 已退出` };
+  }
+  if (!(await isCanvasServerPid(lock.pid))) {
+    return { valid: false, status: null, reason: `进程 ${lock.pid} 不是画布服务` };
+  }
+  const origin = `http://canvas.localhost:${port}`;
+  const status = await fetchServerStatus(origin, { timeoutMs });
+  if (!status?.ok || status.pid !== lock.pid) {
+    return {
+      valid: false,
+      status,
+      reason: `端口 ${port} 的 /api/status 返回 pid(${status?.pid ?? '无响应'}) 与锁记录 pid(${lock.pid}) 不一致`,
+    };
+  }
+  return { valid: true, status, reason: '锁持有者与端口状态一致' };
 }
 
 async function samePath(a, b) {
@@ -112,78 +347,149 @@ async function samePath(a, b) {
   }
 }
 
-async function waitForStop({ origin, pid, timeoutMs = 2500 }) {
+async function waitForStop({ origin, port, pid, timeoutMs = 2500 }) {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
-    const [status, lock] = await Promise.all([fetchServerStatus(origin), readServerLock()]);
+    const [status, lockPresent] = await Promise.all([fetchServerStatus(origin), lockFileExists(port)]);
     const alive = pid ? pidAlive(pid) : false;
-    if (!status && !alive && !lock) return true;
+    if (!status && !alive && !lockPresent) return true;
     await delay(50);
   }
   return false;
 }
 
 async function stopLegacyProbeIfPresent(origin) {
-  const port = Number(new URL(origin).port) || 47631;
-  const legacyRes = await localRequest(origin, '/status', { hostHeader: `127.0.0.1:${port}` });
-  const legacyLockPath = path.join(runtimeDir(), 'detached.lock');
-  const legacyLock = await readFile(legacyLockPath, 'utf8').then(JSON.parse).catch(() => null);
-  const pid = legacyRes?.status === 200 ? legacyRes.json?.pid : legacyLock?.pid;
-  if (!pid || !await isCanvasServerPid(pid)) return false;
-  try { process.kill(pid, 'SIGTERM'); } catch { /* 已退出。 */ }
+  const port = portFromOrigin(origin);
+  const legacyLockPath = legacyProbeLockFilePath();
+  const legacyLockStat = await lstat(legacyLockPath).catch(() => null);
+  const legacyLock = legacyLockStat ? await readFile(legacyLockPath, 'utf8').then(JSON.parse).catch(() => null) : null;
+
+  if (legacyLock?.port !== undefined && legacyLock.port !== port) {
+    return false;
+  }
+
+  const [legacyRes, apiStatus] = await Promise.all([
+    localRequest(origin, '/status', { hostHeader: `127.0.0.1:${port}` }),
+    fetchServerStatus(origin),
+  ]);
+  const portPid = legacyRes?.status === 200 && Number.isSafeInteger(legacyRes.json?.pid)
+    ? legacyRes.json.pid
+    : (apiStatus?.ok && Number.isSafeInteger(apiStatus.pid) ? apiStatus.pid : null);
+
+  if (!portPid) {
+    if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === 47631) || !legacyLock || !pidAlive(legacyLock?.pid))) {
+      console.error(`[miyoo-control] 清理失效旧探针锁: port=${port}, lockPid=${legacyLock?.pid ?? 'none'}, 依据=端口状态无响应且不执行 kill`);
+      await unlink(legacyLockPath).catch(() => {});
+    }
+    return false;
+  }
+
+  if (legacyLock?.pid !== undefined && legacyLock.pid !== portPid) {
+    console.error(`[miyoo-control] 旧探针锁 PID(${legacyLock.pid}) 与端口 ${port} 状态 PID(${portPid}) 不一致，跳过终止并清理旧锁`);
+    if (legacyLockStat) await unlink(legacyLockPath).catch(() => {});
+    return false;
+  }
+
+  if (!(await isCanvasServerPid(portPid, { allowLegacyProbe: true }))) {
+    console.error(`[miyoo-control] 拒绝终止非画布服务进程: pid=${portPid}, port=${port}, 依据=isCanvasServerPid 为假`);
+    if (legacyLockStat) await unlink(legacyLockPath).catch(() => {});
+    return false;
+  }
+
+  console.error(`[miyoo-control] 发送 SIGTERM 终止旧探针服务: pid=${portPid}, port=${port}, 依据=isCanvasServerPid 为真且端口状态返回同一 pid`);
+  try { process.kill(portPid, 'SIGTERM'); } catch { /* 已退出。 */ }
   const deadline = performance.now() + 2500;
   while (performance.now() < deadline) {
-    if (!pidAlive(pid)) {
+    const stillAlive = pidAlive(portPid);
+    const stillServing = Boolean(await localRequest(origin, '/status', { hostHeader: `127.0.0.1:${port}` })) || Boolean(await fetchServerStatus(origin));
+    if (!stillAlive && !stillServing) {
       await unlink(legacyLockPath).catch(() => {});
       return true;
     }
     await delay(50);
   }
-  return !pidAlive(pid);
-}
-
-export async function stopRunningServer({ origin, lock } = {}) {
-  const currentLock = lock ?? await readServerLock();
-  if (currentLock?.token && origin) {
-    await localRequest(origin, '/api/shutdown', {
-      method: 'POST',
-      headers: { 'X-Miyoo-Control-Token': currentLock.token },
-    });
-  }
-  if (await waitForStop({ origin, pid: currentLock?.pid, timeoutMs: 2500 })) {
+  if (!pidAlive(portPid)) {
+    await unlink(legacyLockPath).catch(() => {});
     return true;
   }
-  if (currentLock?.pid && await isCanvasServerPid(currentLock.pid)) {
-    try { process.kill(currentLock.pid, 'SIGTERM'); } catch { /* 已退出。 */ }
-    if (await waitForStop({ origin, pid: currentLock.pid, timeoutMs: 2500 })) {
-      return true;
+  return false;
+}
+
+export async function stopRunningServer({ origin, lock, port: explicitPort } = {}) {
+  const port = explicitPort ?? (origin ? portFromOrigin(origin) : (Number.isInteger(lock?.port) ? lock.port : 47631));
+  const targetOrigin = origin ?? `http://canvas.localhost:${port}`;
+  let currentLock = lock && (lock.port === undefined || lock.port === port) ? lock : await readServerLock(port);
+  let status = await fetchServerStatus(targetOrigin);
+
+  // 兼容旧 server.lock：只读其控制令牌辅助优雅退出，不作为强杀依据。
+  let shutdownToken = currentLock?.token;
+  if (!shutdownToken && status?.ok && port === 47631) {
+    const legacy = await readLegacyServerLock();
+    if (legacy?.pid === status.pid && (legacy.port === undefined || legacy.port === port)) {
+      shutdownToken = legacy.token;
     }
   }
-  // 若锁已无对应存活的服务进程，清理残留锁。
-  const leftover = await readServerLock();
-  if (leftover && !pidAlive(leftover.pid)) {
-    await unlink(lockFilePath()).catch(() => {});
+
+  if (status?.ok && shutdownToken && (!currentLock?.pid || currentLock.pid === status.pid)) {
+    console.error(`[miyoo-control] 发送 /api/shutdown 关闭画布服务: pid=${status.pid}, port=${port}, 依据=控制令牌与 /api/status 一致`);
+    await localRequest(targetOrigin, '/api/shutdown', {
+      method: 'POST',
+      headers: { 'X-Miyoo-Control-Token': shutdownToken },
+    });
+    if (await waitForStop({ origin: targetOrigin, port, pid: status.pid, timeoutMs: 2500 })) {
+      return true;
+    }
+    status = await fetchServerStatus(targetOrigin);
   }
-  return !(await fetchServerStatus(origin));
+
+  if (status?.ok && Number.isSafeInteger(status.pid)) {
+    const targetPid = status.pid;
+    if (await isCanvasServerPid(targetPid)) {
+      console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid`);
+      try { process.kill(targetPid, 'SIGTERM'); } catch { /* 已退出。 */ }
+      if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500 })) {
+        return true;
+      }
+      if (!pidAlive(targetPid) && !(await fetchServerStatus(targetOrigin))) {
+        await unlink(lockFilePath(port)).catch(() => {});
+      }
+    } else {
+      console.error(`[miyoo-control] 拒绝终止进程: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为假`);
+    }
+  } else if (currentLock?.pid || await lockFileExists(port)) {
+    console.error(`[miyoo-control] 跳过 kill 并按失效锁处理: lockPid=${currentLock?.pid ?? 'none'}, port=${port}, 依据=未获取到匹配的 /api/status 第二证据`);
+  }
+
+  if (!(await fetchServerStatus(targetOrigin))) {
+    if (await lockFileExists(port)) {
+      await unlink(lockFilePath(port)).catch(() => {});
+    }
+  }
+
+  return !(await fetchServerStatus(targetOrigin)) && !(await lockFileExists(port));
 }
 
 export async function ensureProjectServer({ projectDir, profileDir, port, serverScript, canvasDist, extraEnv = {} }) {
   const origin = `http://canvas.localhost:${port}`;
-  const [status, lock] = await Promise.all([fetchServerStatus(origin), readServerLock()]);
+  const [status, lock, hasLockFile] = await Promise.all([
+    fetchServerStatus(origin),
+    readServerLock(port),
+    lockFileExists(port),
+  ]);
   if (status?.ok && status.version === RUNTIME_VERSION &&
       await samePath(status.projectDir, projectDir) &&
       await samePath(status.profileDir, profileDir)) {
     return { action: 'running', status, origin };
   }
 
-  let hadExisting = Boolean(status) || Boolean(lock && pidAlive(lock.pid));
-  if (hadExisting) {
-    const stopped = await stopRunningServer({ origin, lock });
+  let hadRunningServer = Boolean(status);
+  if (status || hasLockFile) {
+    const stopped = await stopRunningServer({ origin, lock, port });
     if (!stopped) {
       throw new Error(`端口 ${port} 上的旧画布服务未响应关闭请求`);
     }
   } else if (await stopLegacyProbeIfPresent(origin)) {
-    hadExisting = true;
+    hadRunningServer = true;
   }
 
   const node = findSystemNode();
@@ -202,7 +508,7 @@ export async function ensureProjectServer({ projectDir, profileDir, port, server
   while (performance.now() < deadline) {
     const next = await fetchServerStatus(origin);
     if (next?.ok) {
-      return { action: hadExisting ? 'repointed' : 'started', status: next, origin };
+      return { action: hadRunningServer ? 'repointed' : 'started', status: next, origin };
     }
     await delay(50);
   }

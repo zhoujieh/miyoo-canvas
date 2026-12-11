@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ensureProjectServer, isCanvasServerPid, readServerLock, stopRunningServer } from '../control.mjs';
-import { start } from '../server.mjs';
+import {
+  ensureProjectServer,
+  fetchServerStatus,
+  isCanvasServerPid,
+  matchCanvasServerCommand,
+  pidAlive,
+  readServerLock,
+  stopRunningServer,
+} from '../control.mjs';
+import { legacyLockFilePath, legacyProbeLockFilePath, lockFilePath } from '../project-location.mjs';
+import { acquireLock, start } from '../server.mjs';
 import { RUNTIME_VERSION } from '../version.mjs';
 
 const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
@@ -25,7 +35,7 @@ async function getFreePort() {
   });
 }
 
-test('GET /api/status 与受保护 POST /api/shutdown 安全校验及锁文件权限', async t => {
+test('GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口锁文件权限', async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-ctrl-'));
   const miyooHome = path.join(tmp, 'home');
   const project = path.join(tmp, 'project');
@@ -41,27 +51,34 @@ test('GET /api/status 与受保护 POST /api/shutdown 安全校验及锁文件�
     await rm(tmp, { recursive: true, force: true });
   });
 
-  // 锁文件权限应为 0o600，包含 token 与版本。
-  const lockPath = path.join(miyooHome, 'runtime', 'server.lock');
+  // 锁文件按端口分文件，权限应为 0o600，包含 port、token 与版本。
+  const lockPath = lockFilePath(app.port);
   const st = await lstat(lockPath);
   assert.equal(st.mode & 0o777, 0o600);
   const lock = JSON.parse(await readFile(lockPath, 'utf8'));
+  assert.equal(lock.port, app.port);
   assert.equal(lock.version, RUNTIME_VERSION);
   assert.equal(lock.token, app.controlToken);
 
-  // /api/status 返回完整状态，并拒绝错误方法与代理 Host。
+  // /api/status 返回完整状态，仅放行缺失 Sec-Fetch-Site、same-origin、none，拒绝跨站及代理 Host。
   const statusRes = await fetch(app.origin + '/api/status');
   assert.equal(statusRes.status, 200);
   const statusBody = await statusRes.json();
   assert.equal(statusBody.ok, true);
   assert.equal(statusBody.version, RUNTIME_VERSION);
   assert.equal(statusBody.pid, process.pid);
+  assert.equal(statusBody.port, app.port);
   assert.ok(statusBody.boardCount >= 1);
+
+  assert.equal((await fetch(app.origin + '/api/status', { headers: { 'Sec-Fetch-Site': 'same-origin' } })).status, 200);
+  assert.equal((await fetch(app.origin + '/api/status', { headers: { 'Sec-Fetch-Site': 'none' } })).status, 200);
+  assert.equal((await fetch(app.origin + '/api/status', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  assert.equal((await fetch(app.origin + '/api/status', { headers: { 'Sec-Fetch-Site': 'same-site' } })).status, 403);
 
   assert.equal((await fetch(app.origin + '/api/status', { method: 'POST' })).status, 405);
   assert.equal((await fetch(app.origin.replace('canvas.localhost', 'site--test.canvas.localhost') + '/api/status')).status, 421);
 
-  // /api/shutdown 安全护栏：拒绝 GET、错 token、无 token、带 Origin。
+  // /api/shutdown 安全护栏：拒绝 GET、错 token、带 Origin、以及任何带 Sec-Fetch-Site 的请求。
   assert.equal((await fetch(app.origin + '/api/shutdown')).status, 405);
   assert.equal((await fetch(app.origin + '/api/shutdown', {
     method: 'POST',
@@ -71,6 +88,12 @@ test('GET /api/status 与受保护 POST /api/shutdown 安全校验及锁文件�
     method: 'POST',
     headers: { 'X-Miyoo-Control-Token': app.controlToken, Origin: app.origin },
   })).status, 403);
+  for (const fetchSite of ['cross-site', 'same-origin', 'none']) {
+    assert.equal((await fetch(app.origin + '/api/shutdown', {
+      method: 'POST',
+      headers: { 'X-Miyoo-Control-Token': app.controlToken, 'Sec-Fetch-Site': fetchSite },
+    })).status, 403);
+  }
 
   // 合法请求关闭服务并释放锁文件。
   const okRes = await fetch(app.origin + '/api/shutdown', {
@@ -94,7 +117,6 @@ test('ensureProjectServer 启停、同项目复用、跨项目安全切换及 PI
   const prevHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = miyooHome;
 
-  // 当前测试 runner 进程不是画布服务，PID 身份校验必须返回 false。
   assert.equal(await isCanvasServerPid(process.pid), false);
 
   t.after(async () => {
@@ -136,5 +158,185 @@ test('ensureProjectServer 启停、同项目复用、跨项目安全切换及 PI
   });
   assert.equal(repointed.action, 'repointed');
   assert.notEqual(repointed.status.pid, started.status.pid);
-  assert.equal(repointed.status.projectDir, (await readServerLock()).projectDir);
+  assert.equal(repointed.status.projectDir, (await readServerLock(port)).projectDir);
+});
+
+test('进程身份判定精确校验可执行文件与脚本参数位置，且不误杀假进程', { timeout: 15000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-pidcheck-'));
+  const miyooHome = path.join(tmp, 'home');
+  const project = path.join(tmp, 'project');
+  await cp(fixture, project, { recursive: true });
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  // 纯命令行解析矩阵。
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node packages/server/server.mjs --port 47631' }), true);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node --no-warnings packages/server/dist/server.mjs --port 47631' }), true);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /home/a/.miyoo/runtime/server/server.mjs' }), true);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /home/a/.miyoo/runtime/releases/r1/server/server.mjs' }), true);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node -e setTimeout(()=>{},60000) packages/server/server.mjs' }), false);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /tmp/evil.mjs packages/server/server.mjs' }), false);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/bin/vim', argsLine: '/usr/bin/vim packages/server/server.mjs' }), false);
+  assert.equal(matchCanvasServerCommand({
+    execPath: '/Applications/Orca.app/Contents/MacOS/Orca',
+    argsLine: '/Applications/Orca.app/Contents/MacOS/Orca /tmp/runtime/server/server.mjs',
+    envText: ' ELECTRON_RUN_AS_NODE=1',
+  }), true);
+  assert.equal(matchCanvasServerCommand({
+    execPath: '/Applications/Orca.app/Contents/MacOS/Orca',
+    argsLine: '/Applications/Orca.app/Contents/MacOS/Orca /tmp/runtime/server/server.mjs',
+    envText: '',
+  }), false);
+
+  const fakeArgsProc = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)', 'packages/server/server.mjs'], { stdio: 'ignore' });
+  const fakeScriptDir = path.join(tmp, 'evil.mjs');
+  await writeFile(fakeScriptDir, 'setTimeout(()=>{}, 60000);\n');
+  const fakeSecondArgProc = spawn(process.execPath, [fakeScriptDir, 'packages/server/server.mjs'], { stdio: 'ignore' });
+
+  // 模拟 Electron + ELECTRON_RUN_AS_NODE。
+  const electronBin = path.join(tmp, 'Electron');
+  await symlink(process.execPath, electronBin);
+  const fakeElectronNoFlag = spawn(electronBin, [fakeScriptDir], { stdio: 'ignore' });
+  const fakeElectronNoEnvOnServer = spawn(electronBin, [serverScript, '--port', '0'], { stdio: 'ignore' });
+  const electronRealServer = spawn(electronBin, [serverScript, '--port', '0', '--idle-ms', '60000'], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', MIYOO_HOME: miyooHome },
+    stdio: 'ignore',
+  });
+
+  const port = await getFreePort();
+  const origin = `http://canvas.localhost:${port}`;
+
+  t.after(async () => {
+    await stopRunningServer({ origin }).catch(() => {});
+    for (const child of [fakeArgsProc, fakeSecondArgProc, fakeElectronNoFlag, fakeElectronNoEnvOnServer, electronRealServer]) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(await isCanvasServerPid(fakeArgsProc.pid), false);
+  assert.equal(await isCanvasServerPid(fakeSecondArgProc.pid), false);
+  assert.equal(await isCanvasServerPid(fakeElectronNoFlag.pid), false);
+  assert.equal(await isCanvasServerPid(fakeElectronNoEnvOnServer.pid), false);
+  assert.equal(await isCanvasServerPid(electronRealServer.pid), true, '带 ELECTRON_RUN_AS_NODE=1 的 Electron 画布服务进程应被识别');
+
+  // 把假进程 PID 写入锁文件与旧探针锁，验证不会被误杀，且真画布服务能正常启动并关闭。
+  await mkdir(path.dirname(lockFilePath(port)), { recursive: true });
+  await writeFile(lockFilePath(port), JSON.stringify({ pid: fakeArgsProc.pid, port }), { mode: 0o600 });
+  await writeFile(legacyProbeLockFilePath(), JSON.stringify({ pid: fakeSecondArgProc.pid, port }), { mode: 0o600 });
+
+  const started = await ensureProjectServer({
+    projectDir: project,
+    profileDir: null,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+  });
+  assert.equal(started.action, 'started');
+  assert.equal(await isCanvasServerPid(started.status.pid), true);
+  assert.equal(pidAlive(fakeArgsProc.pid), true, '带 server.mjs 参数的假进程绝不能被误杀');
+  assert.equal(pidAlive(fakeSecondArgProc.pid), true, '以 server.mjs 作为第二参数的假脚本绝不能被误杀');
+
+  assert.equal(await stopRunningServer({ origin }), true);
+  assert.equal(pidAlive(started.status.pid), false);
+  assert.equal(pidAlive(fakeArgsProc.pid), true);
+  await assert.rejects(lstat(lockFilePath(port)), { code: 'ENOENT' });
+});
+
+test('实例锁防死锁、损坏锁恢复、旧锁兼容及同 MIYOO_HOME 多端口互不干扰', { timeout: 15000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-lock-isolation-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projA = path.join(tmp, 'proj-a');
+  const projB = path.join(tmp, 'proj-b');
+  await cp(fixture, projA, { recursive: true });
+  await cp(fixture, projB, { recursive: true });
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  const portA = await getFreePort();
+  const portB = await getFreePort();
+  const originA = `http://canvas.localhost:${portA}`;
+  const originB = `http://canvas.localhost:${portB}`;
+  const unrelated = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'ignore' });
+
+  t.after(async () => {
+    await stopRunningServer({ origin: originA }).catch(() => {});
+    await stopRunningServer({ origin: originB }).catch(() => {});
+    try { unrelated.kill('SIGKILL'); } catch {}
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await mkdir(path.dirname(lockFilePath(portA)), { recursive: true });
+
+  // 1) 锁里写入存活但无关的 PID，acquireLock 与 ensureProjectServer 均应在 3 秒内恢复，不死锁、不杀无关进程。
+  await writeFile(lockFilePath(portA), JSON.stringify({ pid: unrelated.pid, startedAt: Date.now() }), { mode: 0o600 });
+  const t0 = performance.now();
+  const releaseA = await acquireLock(portA, { token: 't1' });
+  assert.ok(performance.now() - t0 < 3000, 'acquireLock 应在 3 秒内从无关 PID 锁恢复');
+  assert.equal(pidAlive(unrelated.pid), true);
+  await releaseA();
+
+  await writeFile(lockFilePath(portA), JSON.stringify({ pid: unrelated.pid, port: portA, startedAt: Date.now() }), { mode: 0o600 });
+  const t1 = performance.now();
+  const srvA = await ensureProjectServer({
+    projectDir: projA,
+    profileDir: null,
+    port: portA,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+  });
+  assert.ok(performance.now() - t1 < 3000, 'ensureProjectServer 应在 3 秒内从无关 PID 锁恢复');
+  assert.equal(srvA.action, 'started');
+  assert.equal(pidAlive(unrelated.pid), true);
+
+  // 2) 旧格式 server.lock（含无关存活 PID 且无 port）存在时，不影响端口 B 启动，也不误杀。
+  await writeFile(legacyLockFilePath(), JSON.stringify({ pid: unrelated.pid, startedAt: Date.now() }), { mode: 0o600 });
+
+  // 3) 同一 MIYOO_HOME 下启动端口 B，两端口各持一把锁，关闭 A 绝不影响 B，且即使在 A 上误传 B 的 PID 也不跨端口杀。
+  const srvB = await ensureProjectServer({
+    projectDir: projB,
+    profileDir: null,
+    port: portB,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+  });
+  assert.equal(srvB.action, 'started');
+  assert.equal((await readServerLock(portA)).port, portA);
+  assert.equal((await readServerLock(portB)).port, portB);
+
+  assert.equal(await stopRunningServer({ origin: originA }), true);
+  assert.equal(await fetchServerStatus(originA), null);
+  assert.equal((await fetchServerStatus(originB))?.pid, srvB.status.pid, '关闭端口 A 绝不能影响端口 B');
+  assert.equal((await readServerLock(portB))?.pid, srvB.status.pid, '端口 B 的锁必须完好保留');
+  assert.equal(pidAlive(unrelated.pid), true, '旧 server.lock 中的进程绝不能被终止');
+
+  // 4) 半写入或损坏的锁文件，acquireLock、stopRunningServer 与 ensureProjectServer 均明确恢复且不崩溃。
+  await writeFile(lockFilePath(portA), '{"pid": 123', { mode: 0o600 });
+  const releaseCorrupt = await acquireLock(portA, { token: 't2' });
+  assert.equal((await readServerLock(portA)).pid, process.pid);
+  await releaseCorrupt();
+
+  await writeFile(lockFilePath(portA), '', { mode: 0o600 });
+  assert.equal(await stopRunningServer({ origin: originA }), true);
+  await assert.rejects(lstat(lockFilePath(portA)), { code: 'ENOENT' });
+
+  await writeFile(lockFilePath(portA), '{"broken', { mode: 0o600 });
+  const srvARecovered = await ensureProjectServer({
+    projectDir: projA,
+    profileDir: null,
+    port: portA,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+  });
+  assert.equal(srvARecovered.action, 'started');
 });

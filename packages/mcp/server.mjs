@@ -2,7 +2,6 @@
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -13,12 +12,23 @@ import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
 import { computeAutoPosition, resolveBoardSize } from './layout-helper.mjs';
 
-const agentId = { type: 'string', pattern: '^[A-Za-z0-9._:-]{1,64}$' };
-const boardId = { type: 'string', pattern: '^[a-z][a-z0-9_-]{1,63}$' };
+export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
+const DEFAULT_CONTAINER_LIMITS = {
+  maxDepth: 6,
+  maxItems: 32,
+  maxProperties: 32,
+  maxBytes: 16384,
+  maxStringLength: 1024,
+};
+
+const agentId = { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9._:-]{1,64}$' };
+const boardId = { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' };
 const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
 const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
 const name = { type: 'string', minLength: 1, maxLength: 40 };
+const title = { type: 'string', maxLength: 120 };
 const label = { type: 'string', maxLength: 80 };
+const serviceOriginSchema = { type: 'string', minLength: 1, maxLength: 512 };
 const number = { type: 'number' };
 const boolean = { type: 'boolean' };
 const enumeration = (...values) => ({ type: 'string', enum: values });
@@ -31,29 +41,62 @@ const tool = (toolName, description, properties = {}, required = []) => ({
 const tools = [
   tool('miyoo_guide', '获取 MiYoo ux Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
   tool('miyoo_init_project', '初始化当前项目画布骨架（项目内 canvas/ 与本机 ~/.miyoo/projects/<id>/profile.json），并按需拉起或重新指向画布服务。幂等且不覆盖已有文件。', {
-    title: { type: 'string' },
-    project: { type: 'string', description: '项目内相对子路径（默认为当前工作区根）。禁止绝对路径与 ..。' },
-    canvasDir: { type: 'string', description: '描述目录相对路径，仅允许 canvas。' },
+    title,
+    project: { type: 'string', maxLength: 260, description: '项目内相对子路径（默认为当前工作区根）。禁止绝对路径与 ..。' },
+    canvasDir: { type: 'string', maxLength: 64, description: '描述目录相对路径，仅允许 canvas。' },
     services: {
       type: 'array',
+      maxItems: 16,
+      maxDepth: 6,
+      maxProperties: 16,
+      maxBytes: 16384,
+      maxStringLength: 1024,
       description: '项目开发服务登记列表，如 [{ id:"web", origin:"http://127.0.0.1:5173" }]。',
-      items: { type: 'object' },
+      items: {
+        type: 'object',
+        additionalProperties: true,
+        maxProperties: 16,
+        maxDepth: 5,
+        maxBytes: 4096,
+        maxStringLength: 1024,
+        properties: {
+          id: serviceId,
+          origin: serviceOriginSchema,
+          label,
+          command: { type: 'string', maxLength: 512 },
+          proxy: boolean,
+        },
+      },
     },
-    serviceOrigin: { type: 'string', description: '单个本地服务源地址，如 http://127.0.0.1:5173。' },
-    serviceUrl: { type: 'string', description: 'serviceOrigin 的别名。' },
-    serviceId: { type: 'string', pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' },
+    serviceOrigin: { type: 'string', maxLength: 512, description: '单个本地服务源地址，如 http://127.0.0.1:5173。' },
+    serviceUrl: { type: 'string', maxLength: 512, description: 'serviceOrigin 的别名。' },
+    serviceId,
     startServer: boolean,
   }),
   tool('miyoo_status', '查询画布服务运行状态、端口、指向项目、主检出归一化提示、诊断信息与画板数量。'),
   tool('miyoo_get_state', '读取画板项目的分组、页面、画板、连线及父节点内的布局坐标。'),
   tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；省略 x/y 坐标时按默认规则自动摆放不重叠位置。', {
     boardId,
-    title: { type: 'string' },
+    title,
     parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组。' },
-    parentTitle: { type: 'string', description: '当 parent 分组不存在时用于自动创建父分组的标题。' },
+    parentTitle: { ...title, description: '当 parent 分组不存在时用于自动创建父分组的标题。' },
     parentKind: enumeration('flow', 'state', 'free'),
-    source: { type: 'object', description: '画板源，例如 {kind:"url",service:"web",path:"/"} 或 {kind:"placeholder"}。' },
-    device: { anyOf: [{ type: 'string' }, { type: 'object' }], description: '设备预设名（phone/phone-small/tablet/desktop/desktop-wide）或 {w,h}。' },
+    source: {
+      type: 'object',
+      maxDepth: 4,
+      maxProperties: 16,
+      maxItems: 16,
+      maxBytes: 4096,
+      maxStringLength: 1024,
+      description: '画板源，例如 {kind:"url",service:"web",path:"/"} 或 {kind:"placeholder"}。',
+    },
+    device: {
+      anyOf: [
+        { type: 'string', minLength: 1, maxLength: 40 },
+        { type: 'object', maxDepth: 1, maxProperties: 4, maxBytes: 256, maxStringLength: 40 },
+      ],
+      description: '设备预设名（phone/phone-small/tablet/desktop/desktop-wide）或 {w,h}。',
+    },
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
     x: number,
     y: number,
@@ -68,21 +111,27 @@ const tools = [
     from: boardId,
     to: boardId,
     kind: enumeration('navigate', 'state', 'data', 'event'),
-    label: { type: 'string' },
+    label,
     anchor: {
       anyOf: [
         {
           type: 'object',
           additionalProperties: false,
+          maxDepth: 2,
+          maxProperties: 5,
+          maxBytes: 2048,
           properties: {
-            selector: { type: 'string', minLength: 1 },
-            text: { type: 'string', minLength: 1 },
-            route: { type: 'string', minLength: 1 },
+            selector: { type: 'string', minLength: 1, maxLength: 512 },
+            text: { type: 'string', minLength: 1, maxLength: 200 },
+            route: { type: 'string', minLength: 1, maxLength: 512 },
             side: enumeration('top', 'right', 'bottom', 'left'),
             point: {
               type: 'object',
               additionalProperties: false,
               required: ['x', 'y'],
+              maxDepth: 2,
+              maxProperties: 2,
+              maxBytes: 128,
               properties: {
                 x: { type: 'number', minimum: 0, maximum: 1 },
                 y: { type: 'number', minimum: 0, maximum: 1 },
@@ -104,7 +153,7 @@ const tools = [
     agentId,
     name,
     label,
-    color: { type: 'string', pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$' },
+    color: { type: 'string', minLength: 4, maxLength: 7, pattern: '^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$' },
     sceneId: { type: 'string', minLength: 1, maxLength: 128 },
     boardId,
     x: number,
@@ -115,7 +164,7 @@ const tools = [
   tool('miyoo_clear_presence', '立即移除本机画布中的 Agent 光标。', { agentId }, ['agentId']),
   tool('miyoo_register_preview', '向本机画布服务登记或心跳续期子工作树独立预览（纯内存，带 TTL），返回 previewId、proxyOrigin、suggestedPort 与 expiresAt。', {
     serviceId,
-    origin: { type: 'string', minLength: 1, description: '子工作树本地开发服务回环地址，例如 http://127.0.0.1:5174。' },
+    origin: { ...serviceOriginSchema, description: '子工作树本地开发服务回环地址，例如 http://127.0.0.1:5174。' },
     agentName: name,
     label,
     previewId,
@@ -183,16 +232,90 @@ function defaultCanvasDist() {
 }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function stringFitsLength(value, minLength = 0, maxLength = Infinity) {
+  if (typeof value !== 'string') return false;
+  if (value.length < minLength) return false;
+  if (Number.isFinite(maxLength) && value.length > maxLength * 2) return false;
+  let count = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) i++;
+    }
+    count++;
+    if (count > maxLength) return false;
+  }
+  return count >= minLength;
+}
+
+function withinContainerLimits(value, schema) {
+  const maxDepth = schema.maxDepth ?? DEFAULT_CONTAINER_LIMITS.maxDepth;
+  const maxItems = schema.maxItems ?? DEFAULT_CONTAINER_LIMITS.maxItems;
+  const maxProperties = schema.maxProperties ?? DEFAULT_CONTAINER_LIMITS.maxProperties;
+  const maxBytes = schema.maxBytes ?? DEFAULT_CONTAINER_LIMITS.maxBytes;
+  const maxStringLength = schema.maxStringLength ?? DEFAULT_CONTAINER_LIMITS.maxStringLength;
+
+  const state = { approxBytes: 0 };
+  const addBytes = count => {
+    state.approxBytes += count;
+    return state.approxBytes <= maxBytes;
+  };
+
+  function visit(node, depth) {
+    if (node === null || typeof node === 'boolean') return addBytes(5);
+    if (typeof node === 'number') return Number.isFinite(node) && addBytes(24);
+    if (typeof node === 'string') {
+      if (node.length > maxBytes) return false;
+      if (!stringFitsLength(node, 0, maxStringLength)) return false;
+      return addBytes(node.length + 2);
+    }
+    if (Array.isArray(node)) {
+      if (depth > maxDepth || node.length > maxItems) return false;
+      if (!addBytes(2 + Math.max(0, node.length - 1))) return false;
+      for (const item of node) {
+        if (!visit(item, depth + 1)) return false;
+      }
+      return true;
+    }
+    if (object(node)) {
+      if (depth > maxDepth) return false;
+      const entries = Object.entries(node);
+      if (entries.length > maxProperties) return false;
+      if (!addBytes(2 + Math.max(0, entries.length - 1))) return false;
+      for (const [key, entry] of entries) {
+        if (key.length > maxBytes || !stringFitsLength(key, 0, maxStringLength)) return false;
+        if (!addBytes(key.length + 3)) return false;
+        if (!visit(entry, depth + 1)) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  if (!visit(value, 1)) return false;
+  try {
+    return Buffer.byteLength(JSON.stringify(value), 'utf8') <= maxBytes;
+  } catch {
+    return false;
+  }
+}
+
 function matches(schema, value) {
   if (schema.anyOf) return schema.anyOf.some(option => matches(option, value));
   if (schema.type === 'null') return value === null;
   if (schema.type === 'boolean') return typeof value === 'boolean';
   if (schema.type === 'array') {
-    return Array.isArray(value) && (!schema.items || value.every(item => matches(schema.items, item)));
+    if (!Array.isArray(value)) return false;
+    if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return false;
+    if (!withinContainerLimits(value, schema)) return false;
+    return !schema.items || value.every(item => matches(schema.items, item));
   }
   if (schema.type === 'object') {
     if (!object(value)) return false;
     if (schema.required?.some(key => !Object.hasOwn(value, key))) return false;
+    if (!withinContainerLimits(value, schema)) return false;
     return Object.entries(value).every(([key, entry]) =>
       Object.hasOwn(schema.properties ?? {}, key)
         ? matches(schema.properties[key], entry)
@@ -202,9 +325,10 @@ function matches(schema, value) {
     return Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value)) &&
       value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
   }
-  return typeof value === 'string' && (!schema.enum || schema.enum.includes(value)) &&
-    (!schema.pattern || new RegExp(schema.pattern).test(value)) &&
-    [...value].length >= (schema.minLength ?? 0) && [...value].length <= (schema.maxLength ?? Infinity);
+  if (typeof value !== 'string') return false;
+  if (!stringFitsLength(value, schema.minLength ?? 0, schema.maxLength ?? Infinity)) return false;
+  return (!schema.enum || schema.enum.includes(value)) &&
+    (!schema.pattern || new RegExp(schema.pattern).test(value));
 }
 
 function checkArguments(schema, args) {
@@ -653,6 +777,11 @@ function renderPrompt(promptName, args = {}) {
     };
   }
   if (promptName === 'add') {
+    if (typeof args.feature === 'string' && !stringFitsLength(args.feature, 0, 2000)) {
+      const err = new Error('add prompt 参数 feature 超过 2000 字符上限');
+      err.rpcCode = -32602;
+      throw err;
+    }
     const feature = typeof args.feature === 'string' ? args.feature.trim() : '';
     if (!feature) {
       const err = new Error('add prompt 缺少必填参数 feature');
@@ -776,12 +905,12 @@ export function createCanvasTools({
 
 const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
-export function serve({ input, output, project, server, serverScript, canvasDist }) {
+export function serve({ input, output, project, server, serverScript, canvasDist, maxLineBytes = MAX_STDIN_LINE_BYTES }) {
   const call = createCanvasTools({ project, server, serverScript, canvasDist });
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const error = (id, code, message) => send({ id, error: { code, message } });
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  lines.on('line', async line => {
+
+  async function handleLine(line) {
     if (!line.trim()) return;
     let message;
     try { message = JSON.parse(line); }
@@ -828,8 +957,76 @@ export function serve({ input, output, project, server, serverScript, canvasDist
       default:
         return error(id, -32601, 'Method not found');
     }
-  });
-  return lines;
+  }
+
+  let chunks = [];
+  let lineBytes = 0;
+  let dropping = false;
+
+  const onData = raw => {
+    const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), 'utf8');
+    let offset = 0;
+    while (offset <= buf.length) {
+      const nl = buf.indexOf(0x0A, offset);
+      const end = nl === -1 ? buf.length : nl;
+      const segLen = end - offset;
+
+      if (!dropping) {
+        if (lineBytes + segLen > maxLineBytes) {
+          chunks = [];
+          lineBytes = 0;
+          dropping = true;
+          error(null, -32600, `请求行超过 ${maxLineBytes} 字节上限`);
+        } else if (segLen > 0) {
+          chunks.push(offset === 0 && end === buf.length ? buf : buf.subarray(offset, end));
+          lineBytes += segLen;
+        }
+      }
+
+      if (nl === -1) break;
+      if (dropping) {
+        dropping = false;
+      } else {
+        let joined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+        if (joined.length > 0 && joined[joined.length - 1] === 0x0D) {
+          joined = joined.subarray(0, joined.length - 1);
+        }
+        chunks = [];
+        lineBytes = 0;
+        void handleLine(joined.toString('utf8')).catch(failure => error(null, -32603, failure?.message ?? 'Internal error'));
+      }
+      offset = nl + 1;
+      if (offset === buf.length) break;
+    }
+  };
+
+  const onEnd = () => {
+    if (!dropping && lineBytes > 0) {
+      let joined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+      if (joined.length > 0 && joined[joined.length - 1] === 0x0D) {
+        joined = joined.subarray(0, joined.length - 1);
+      }
+      chunks = [];
+      lineBytes = 0;
+      void handleLine(joined.toString('utf8')).catch(failure => error(null, -32603, failure?.message ?? 'Internal error'));
+    } else {
+      chunks = [];
+      lineBytes = 0;
+      dropping = false;
+    }
+  };
+
+  input.on('data', onData);
+  input.on('end', onEnd);
+  return {
+    close() {
+      input.off('data', onData);
+      input.off('end', onEnd);
+      chunks = [];
+      lineBytes = 0;
+      dropping = false;
+    },
+  };
 }
 
 function isMainEntry() {

@@ -26,10 +26,15 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
    - 先调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），并设置 `x-agent-status: "building"`（构建中）；
    - 完成页面代码编写与路由接入后，再次调用 `miyoo_upsert_board` 更新为真实地址 `{ "kind": "url", "service": ..., "path": ... }`，并将 `x-agent-status` 更新为 `"ready"`（就绪）。
 
-## 4. ID 命名规则与范围约束
+## 4. ID 命名规则与输入上限
 
-- 所有分组、页面、画板与连线 ID 必须满足 `^[a-z][a-z0-9_-]{1,63}$`，优先使用简短小写 `kebab-case`（如 `checkout-flow`、`order-confirm`）。
+- 所有分组、页面、画板与连线 ID（`boardId`、`parent`、`linkId`、`from`、`to`、`id`）必须满足 `^[a-z][a-z0-9_-]{1,63}$`（长度 2–64 字符），优先使用简短小写 `kebab-case`（如 `checkout-flow`、`order-confirm`）。
 - **禁止一次铺满整个项目**：每次只添加当前用户明确要求的功能范围或单个页面，按需求增量生长，不要自动扫描整个仓库一次性建满所有页面。
+- **字段与载荷上限**（Unicode 码点数计长）：
+  - `title` / `parentTitle` ≤ 120 字符；`label` ≤ 80 字符；`agentName` / `name` / 设备名 ≤ 40 字符；`agentId` ≤ 64 字符；`serviceId` / `previewId` ≤ 30 字符。
+  - `project` 相对路径 ≤ 260 字符；`canvasDir` ≤ 64 字符；`serviceOrigin` / `serviceUrl` / `origin` / `command` ≤ 512 字符；`anchor.selector` / `anchor.route` ≤ 512 字符；`anchor.text` ≤ 200 字符；`sceneId` ≤ 128 字符。
+  - 容器上限：`services` ≤ 16 项、深度 ≤ 6、序列化 ≤ 16 KiB（单项 ≤ 4 KiB、≤ 16 个属性、字符串 ≤ 1024 字符）；`source` 深度 ≤ 4、≤ 16 个属性、≤ 16 项、字符串 ≤ 1024 字符、≤ 4 KiB；`device` 对象深度 ≤ 1、≤ 4 个属性、≤ 256 B；`anchor` 深度 ≤ 2、≤ 5 个属性、≤ 2 KiB。
+  - stdio 单行 JSON-RPC 请求 ≤ 1 MiB（`1,048,576` 字节），超限将丢弃该行并返回错误，不影响后续请求。
 
 ## 5. 设备选择规则（不要一律用默认手机）
 

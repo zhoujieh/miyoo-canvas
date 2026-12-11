@@ -22,8 +22,19 @@ export function runtimeDir() {
   return path.join(miyooHome(), 'runtime');
 }
 
-export function lockFilePath() {
+export function lockFilePath(port = 47631) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('锁文件端口无效：' + port);
+  }
+  return path.join(runtimeDir(), `server.${port}.lock`);
+}
+
+export function legacyLockFilePath() {
   return path.join(runtimeDir(), 'server.lock');
+}
+
+export function legacyProbeLockFilePath() {
+  return path.join(runtimeDir(), 'detached.lock');
 }
 
 export function projectIdFor(mainRoot) {

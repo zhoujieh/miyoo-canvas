@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,8 +24,14 @@ await build({
 });
 
 await copyFile(path.join(root, 'bridge.js'), path.join(distDir, 'bridge.js'));
-for (const file of await readdir(schemaSrc)) {
-  if (file.endsWith('.json')) {
-    await copyFile(path.join(schemaSrc, file), path.join(schemaDst, file));
+const schemaFiles = (await readdir(schemaSrc)).filter(file => file.endsWith('.json'));
+for (const file of schemaFiles) {
+  await copyFile(path.join(schemaSrc, file), path.join(schemaDst, file));
+}
+
+for (const rel of ['server.mjs', 'bridge.js', ...schemaFiles.map(file => path.join('schema', file))]) {
+  const info = await stat(path.join(distDir, rel)).catch(() => null);
+  if (!info?.isFile() || info.size === 0) {
+    throw new Error(`server 构建产物缺失或为空: ${rel}`);
   }
 }

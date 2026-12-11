@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { stopRunningServer } from '../../server/control.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
+import { lockFilePath, projectIdFor } from '../../server/project-location.mjs';
 import { withBrowser, waitFor } from './cdp.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -296,6 +296,9 @@ try {
   await execFileAsync('git', ['commit', '-m', 'init'], { cwd: gitMain });
   await execFileAsync('git', ['worktree', 'add', '-b', 'wt', gitWorktree], { cwd: gitMain });
 
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
   const clientWt = startMcpClient(gitWorktree, canvasOrigin, env);
   clients.push(clientWt);
   const initWt = await clientWt.tool('miyoo_init_project', { startServer: false, serviceOrigin: `http://127.0.0.1:${devPort}` });
@@ -305,6 +308,23 @@ try {
   const wtMainCanvas = JSON.parse(await readFile(path.join(gitMain, 'canvas/canvas.json'), 'utf8'));
   assert.equal(wtMainCanvas.scenes.length, 1);
   await assert.rejects(lstat(path.join(gitWorktree, 'canvas')), { code: 'ENOENT' });
+
+  // 9. P23c 补充断言：分端口实例锁存在、跨站 Sec-Fetch-Site 护栏生效、正常关闭清理锁。
+  const lockStat = await lstat(lockFilePath(canvasPort));
+  assert.equal(lockStat.isFile(), true);
+  const statusCrossSite = await fetch(canvasOrigin + '/api/status', { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+  assert.equal(statusCrossSite.status, 403);
+  const lockJson = JSON.parse(await readFile(lockFilePath(canvasPort), 'utf8'));
+  const shutdownCrossSite = await fetch(canvasOrigin + '/api/shutdown', {
+    method: 'POST',
+    headers: { 'X-Miyoo-Control-Token': lockJson.token, 'Sec-Fetch-Site': 'same-origin' },
+  });
+  assert.equal(shutdownCrossSite.status, 403);
+  assert.equal(await stopRunningServer({ origin: canvasOrigin }), true);
+  await assert.rejects(lstat(lockFilePath(canvasPort)), { code: 'ENOENT' });
+
+  if (prevHome === undefined) delete process.env.MIYOO_HOME;
+  else process.env.MIYOO_HOME = prevHome;
 
   console.log('onboarding E2E 全部通过');
 } finally {
