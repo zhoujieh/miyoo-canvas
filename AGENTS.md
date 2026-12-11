@@ -8,18 +8,43 @@
   - 可直接修改的只有**文字类产物**：`docs/`（目录分类与管理规则见 `docs/README.md`，命名规范见 `docs/conventions/命名规范.md`）、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`，纯文字类改动可直接提交到 `main`。其余文件（代码、脚本、清单、`.gitignore` 等）由 Worker 改（例外：用户当次明确说「你来改」）。
   - 只读命令（`git status/diff/log`、`grep`、读文件、`curl` 查状态）负责人自己跑，用于排查与验收。
 - **Worker（`orca orchestration worker-start` 派发、prompt 开头带 Task / Dispatch ID 前言）**：严格按任务书范围、约束与验收标准执行，不扩范围；任务书未写的取舍先通过 `ask` 问负责人，不自行做方案决策。
-  - 只改任务书允许的路径；`docs/` 由负责人维护，Worker 仅在任务书明确要求时写结果文档（放 `docs/results/<模块>/`，见 `docs/README.md`）；只提交并推送自己的任务分支，不在 `main` 上直接提交。
+  - 只改任务书允许的路径；`docs/` 由负责人维护；只提交并推送自己的任务分支，不在 `main` 上直接提交。
   - 完成后回报：改了哪些文件、跑了哪些验收命令及结果、遗留问题。
+
+## 任务流转（GitHub Issues 驱动）
+
+一次性任务书、评审意见与验收证据统一走 **GitHub Issues**，并联动 GitHub Project 看板 **#1 `MiYoo ux Canvas`**（`https://github.com/users/zhoujieh/projects/1`，列：`Backlog` / `Ready` / `In Progress` / `In Review` / `Done`）；仓库 `docs/plan/` 与 `docs/conventions/` 只放长期有效方案与规范，`docs/tasks/` 与 `docs/results/` 作为历史归档不再新增。
+
+- **状态机（3 个互斥流转标签 + Open/Closed + 1 个辅助标签）**：
+  - **草稿（Open，无流转标签）**：用户随时记的想法或待讨论需求。
+  - **`ready`（Open）**：负责人已补全标准任务书（选用、目标、范围、约束、验收标准），随时可派工。
+  - **`in-progress`（Open）**：已派 Worker 开发、跑验证或独立评审。
+  - **`in-review`（Open）**：自动验收通过、已合入 `main` 并刷新 `47631` 预览，暂留子项工作区等人工验收。
+  - **已完成（Closed，清流转标签）**：用户人工验收通过，由负责人关单并清理子项现场。
+  - 辅助标签 `blocked`（非互斥）：卡在人工拍板或外部依赖时挂上，解除即摘。
+- **核心流转动作**：
+  1. **立项**：讨论对齐后在 Issue 正文写清任务书并打 `ready`。
+  2. **派工**：负责人 `gh issue view <n>` 导出临时 spec 到 `/tmp/task-issue-<n>.md`（不入库）传 `--spec-file`；标签切 `in-progress`；子项工作区命名 `issue-<n>-<中文短名>` 并绑定 Issue（`orca worktree set --issue <n>`）。并行（上限 4 个）时在各 Issue 写清文件归属与合入顺序。
+  3. **自动验收与独立评审**：评审结论直接 `gh issue comment <n>` 盖楼；不通过则原会话 `send` 返工。
+  4. **干完即合 `main`**：自动验收通过后合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；更新 `main` 预览，评论贴结果与实测证据，标签切 `in-review`，暂留子项工作区。
+  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`，原工作区先同步最新 `main` 再改；验收通过（用户在会话确认或在 Issue 评论「通过 / LGTM」）则评论记录 → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（大里程碑打 `v0.0.<n>` 标签）。
+- **自动循环与熔断红线（定时巡检 / 一句话「领下一条 `ready`」均遵守）**：
+  - **并发上限**：自动循环默认 `in-progress` 上限 **1**（全串行零冲突）；用户当次明确要求并行时可手动并开至多 4 个无文件重叠的 `ready` 单。
+  - **积压暂停**：`in-review` 达到 **3 条**时暂停自动领新 `ready`，等用户清一波人工验收再继续。
+  - **准入门槛**：只领 `Open + ready + 无 blocked` 且正文齐备「目标 / 范围 / 验收标准」的 Issue；缺要素则评论指明缺项并挂 `blocked`，不盲干；绝不领无标签的 `Backlog` 草稿。
+  - **返工熔断**：单条 Issue 自动验收/独立评审失败最多自动返工 **2 轮**；超 2 轮仍不收敛则停止重试、评论卡点并挂 `blocked` 交用户拍板。
+  - **合入保护**：合入 `main` 优先 `ff-only`；遇非平凡冲突尝试同步一次，仍冲突则挂 `blocked`，绝不硬合或强推。
+  - **自动化任务**：Orca 已配置每 30 分钟巡检的 `MiYoo 自动领单循环`（带 `--precheck` 零消耗前置检查：无空位、无 `ready` 或 `in-review ≥ 3` 时直接跳过，不启动会话）。
 
 ## 派发 Worker（用 Orca 编排技能）
 
 凡是要派 agent 干活（单个或多个并行），**一律用 Orca 编排技能**（先 `Skill` 调用 `orchestration`，再 `orca skills get orchestration` 读当前版本指南），不再手工 `orca agent launch` 加读终端。要点：
 
-- **起 worker**：`orca orchestration worker-start --environment local --spec-file <任务书路径> --worktree <current|选择器|new-child> --agent <antigravity|claude|…> --model <模型id> --effort <等级> --json`。任务书先写成文件再 `--spec-file` 传入，**不用 heredoc**；`--effort` 必须与 `--model` 同传（都不传则走默认配置）。
+- **起 worker**：`orca orchestration worker-start --environment local --spec-file /tmp/task-issue-<n>.md --worktree <current|选择器|new-child> --agent <antigravity|claude|…> --model <模型id> --effort <等级> --json`。任务书从 GitHub Issue 导出为临时文件（不入库）再 `--spec-file` 传入，**不用 heredoc**；`--effort` 必须与 `--model` 同传（都不传则走默认配置）。
 - **2 层工作树与分支摘要**（细则与回收命令见 `docs/conventions/分支与工作树管理约定.md` §3）：
-  - 主检出目录（`main`）做规划、验收、合流与常驻预览；改代码子项在主检出目录用 `--worktree new-child --name <短名> --base-branch main` 创建（并行上限约 4 个，读 `references/parallel-start.md`；**同一工作区同一时间只让一个 worker 改文件**），同一子项返工/续做复用原工作区。
-  - **只读独立评审禁止 `new-child`**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人决定是否落盘到 `docs/results/<模块>/`。
-  - **干完即合 `main`，人工验收后再清现场**：子项过自动验收后直接合入 `main` 并更新预览，暂留子项工作区以便返工；用户人工验收通过后当场回收。
+  - 主检出目录（`main`）做规划、验收、合流与常驻预览；改代码子项在主检出目录用 `--worktree new-child --name issue-<n>-<中文短名> --base-branch main` 创建（并行上限约 4 个，读 `references/parallel-start.md`；**同一工作区同一时间只让一个 worker 改文件**），同一子项返工/续做复用原工作区。
+  - **只读独立评审禁止 `new-child`**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
+  - **干完即合 `main`，人工验收后再清现场**：子项过自动验收后直接合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留子项工作区以便返工；用户人工验收通过后关单并当场回收。
 - **稳定预览（`MiYoo Preview`）**：
   - 人工预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm start" --keep-open`（独占默认端口 `47631`；有则复用，断了在该终端重启）。
   - 子项合入 `main` 后，只改前端在 `main` 跑一次 `npm run build` 刷新浏览器即生效；改了 `packages/server/` 则重启该终端。
@@ -51,14 +76,14 @@
 
 通用零件优先用市场上验证过的开源方案，不重复造轮子；只自造差异化部分（清单与取向见 `docs/plan/方案v5.md` §8）。选依赖前先 `npm view` 核对许可证、版本、体积，结论写进汇报；许可证不明或非 MIT/Apache-2.0 的先问用户。探针与评测依赖装在仓库外临时目录，不污染仓库；正式代码引入依赖须在任务书里写明。
 
-## 任务书必须包含
+## 任务书必须包含（写在 GitHub Issue 正文）
 
 1. **选用**：`agent / 模型 / 等级 / 理由`。
 2. **目标**与**为什么**（一两句）。
 3. **范围**：允许改的路径；明确不许碰的路径。
 4. **约束**：本文件「共同约束」全部适用，再补本次特有的。
 5. **验收标准**：可执行命令与期望输出；结论分 **实测** 和 **推测**。
-6. **产出位置**：结果文档（如有）、分支名、是否提交与推送。
+6. **产出位置**：分支名（`issue-<n>-<中文短名>`）、是否提交与推送；验收证据回写本 Issue 评论。
 
 ## 评审与验收（负责人）
 
