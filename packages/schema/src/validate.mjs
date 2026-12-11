@@ -352,32 +352,6 @@ export async function validate(project, {
     }
   }
 
-  function checkContext(context, at) {
-    if (!context || typeof context !== 'object') return;
-    enumValue('context.orientation', context.orientation, at + '/orientation');
-    enumValue('context.navigation', context.navigation, at + '/navigation');
-    const tabBar = context.tabBar;
-    if (!tabBar || typeof tabBar !== 'object' || !Array.isArray(tabBar.items)) return;
-    const seenIds = new Set();
-    for (const [index, item] of tabBar.items.entries()) {
-      if (!item || typeof item !== 'object') continue;
-      const itemAt = at + '/tabBar/items/' + index;
-      if (typeof item.id === 'string') {
-        if (seenIds.has(item.id)) warning(itemAt + '/id', 'TAB_ID_DUPLICATE', 'Tab ID 重复，切换与激活将取首项');
-        else seenIds.add(item.id);
-      }
-      if (typeof item.icon === 'string' && !iconNameSet.has(item.icon)) {
-        warning(itemAt + '/icon', 'TAB_ICON_UNKNOWN', '未知图标名，回退为 LayoutGrid');
-      }
-      if (item.path !== undefined && !isValidServicePath(item.path)) {
-        warning(itemAt + '/path', 'TAB_ITEM_PATH_INVALID', 'Tab 目标路径必须是同服务相对路径，当前按未配置页面处理');
-      }
-    }
-    if (tabBar.active !== undefined && !seenIds.has(tabBar.active)) {
-      warning(at + '/tabBar/active', 'TAB_ACTIVE_UNKNOWN', 'tabBar.active 未匹配任何项，回退为第一项');
-    }
-  }
-
   if (canvas) {
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
