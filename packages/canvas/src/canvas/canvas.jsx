@@ -51,7 +51,7 @@ function fit(view, entries, ceiling) {
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, onSelect, active, overlays, scope, cameraSession, initialView, cameraOrigin, title,
+export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards }) {
   const sceneAgents = useMemo(() => {
@@ -519,7 +519,8 @@ export function Canvas({ scene, selected, onSelect, active, overlays, scope, cam
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
         mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}
-        onToggleInspector={onToggleInspector} onOpenReview={onOpenReview} />
+        onToggleInspector={onToggleInspector} onOpenReview={onOpenReview}
+        overlays={overlays} onToggleOverlays={onToggleOverlays} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && overlays && mode !== 'edit'} onZoomCluster={expandCluster} />

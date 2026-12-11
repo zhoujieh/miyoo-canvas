@@ -183,6 +183,11 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
     dispatchVisibility(temporaryScenes ? 'hide-overlays' : 'toggle-overlays');
   }
 
+  function toggleOverlays() {
+    if (!drawerLayout) setTemporaryScenes(false);
+    dispatchVisibility(temporaryScenes && !drawerLayout ? 'hide-overlays' : 'toggle-overlays');
+  }
+
   function closeInspector() {
     setInspectorOpen(false);
     document.querySelector('.canvas-controls button[aria-controls="canvas-inspector"]')?.focus({ preventScroll: true });
@@ -329,7 +334,7 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
           }} title={current.title}
-            active={canvasActive} overlays={overlays}
+            active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
             inspecting={styles.inspecting} boardFocus={boardFocus}
             onOpenReview={() => {
