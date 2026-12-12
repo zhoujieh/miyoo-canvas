@@ -56,12 +56,19 @@ function parseSpec(body) {
 
 function workers(orca) {
   const all = [], cursors = new Set(), ids = new Set();
+  let total;
   let cursor;
   do {
     const page = orca('orchestration', 'worker-list', '--limit', '100', ...(cursor ? ['--cursor', cursor] : []));
     requireFact(page.scope.source === 'all', 'Worker 查询受当前 Run 限制，请从未绑定 Run 的本机终端核对');
     requireFact((page.warnings ?? []).every(w => /^Showing \d+ of \d+ Dispatches,/.test(w) && page.nextCursor),
       'Worker 列表有未处理警告');
+    for (const warning of page.warnings ?? []) {
+      const count = Number(/ of (\d+) Dispatches/.exec(warning)?.[1]);
+      total ??= count;
+      requireFact(count === total, 'Worker 分页总数变化');
+    }
+    requireFact(!page.truncated || page.nextCursor, 'Worker 分页不全');
     for (const row of page.workers) {
       requireFact(row.dispatchId && !ids.has(row.dispatchId), 'Worker 分页出现重复或缺失派工标识');
       ids.add(row.dispatchId);
@@ -71,6 +78,7 @@ function workers(orca) {
     requireFact(!cursors.has(cursor), 'Worker 分页游标重复');
     cursors.add(cursor);
   } while (cursor);
+  requireFact(total == null || total === all.length, 'Worker 派工记录分页不全');
   return all;
 }
 
@@ -216,10 +224,127 @@ function receipt(orca, issue, dispatch) {
     typeof agent === 'string' && /^[a-z0-9-]+$/.test(agent) && (requested == null || requested === agent),
     '无法核实回执或 Agent');
   // Orca 的旧派工时间为 UTC SQLite 文本，结束时间为 ISO 8601。
-  const start = d.dispatchedAt?.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z');
-  return { dispatch, agent, started: Date.parse(start), completed: Date.parse(d.completedAt),
+  const stopped = worker.state === 'stopped' && d.status === 'failed';
+  const neverStarted = stopped && d.dispatchedAt === null && d.assigneeHandle === null && worker.effects?.length === 0;
+  return { dispatch, agent, stopped, neverStarted, started: utc(neverStarted ? d.createdAt : d.dispatchedAt), completed: utc(d.completedAt),
     run: d.runId, task: d.taskId, sender: d.assigneeHandle,
     succeeded: worker.state === 'succeeded' && d.status === 'completed' };
+}
+
+// 角色来自目标工作区历次派工的原始任务、回执与候选提交；评论只作受限的历史补证。
+const utc = value => Date.parse(value?.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z'));
+
+function dispatchRoles(source, issue, base, entries) {
+  const { git, orca } = source;
+  const scope = { issue: issue.id, workspace: hash(issue.workspace.id), base, sha: issue.head };
+  requireFact(/^[a-f0-9]{40}$/.test(base), '缺少对应原单的合入前通过记录');
+  const changes = git('log', '--format=%H %ct', base + '..' + issue.head).split('\n').filter(Boolean);
+  requireFact(changes.length && changes.every(line => /^[a-f0-9]{40} \d+$/.test(line)), '候选提交历史缺失');
+  const commits = changes.map(line => Number(line.split(' ')[1]) * 1000);
+  // 以仓内协议首次出现的提交为界，避免给新派工借用历史例外。
+  const intro = git('log', '--reverse', '--format=%ct', '-Smiyoo-role', issue.head, '--', 'scripts/workflow.mjs');
+  const cutoff = Number(intro.split('\n')[0]) * 1000;
+  requireFact(cutoff > 0, '无法核实角色协议起点，请核对候选 Git 历史');
+  const runs = new Map();
+  const seen = new Set();
+  return issue.history.map(row => {
+    const r = receipt(orca, issue, row.dispatchId);
+    const key = r.run + '/' + r.task;
+    requireFact(/^run_[\w-]+$/.test(r.run) && /^task_[\w-]+$/.test(r.task) &&
+      row.taskId === r.task && !seen.has(key), r.dispatch + ' 任务归属缺失或重复');
+    seen.add(key);
+    if (!runs.has(r.run)) {
+      const list = orca('orchestration', 'task-list', '--run', r.run, '--full');
+      requireFact(list.runId === r.run && list.count === list.tasks.length && !list.truncated && !list.nextCursor,
+        '任务列表不完整或跨 Run');
+      runs.set(r.run, list.tasks);
+    }
+    const matches = runs.get(r.run).filter(t => t.id === r.task);
+    requireFact(matches.length === 1 && matches[0].run_id === r.run && matches[0].spec?.trim(),
+      r.dispatch + ' 缺少可核实的原任务书');
+    const task = matches[0];
+    const result = task.result && JSON.parse(task.result);
+    const failedStop = row.state === 'stopped' && r.stopped && task.status === 'blocked' && !result;
+    const done = row.state === 'succeeded' && r.succeeded && task.status === 'completed' &&
+      result?.provenance === 'worker_report' && result.outcome === 'succeeded' && result.reportedBy === r.sender &&
+      result.completedBy === r.sender && result.messageId && Array.isArray(result.filesModified) &&
+      Math.abs(utc(result.completedAt) - r.completed) < 1000;
+    requireFact((done || failedStop) && r.started <= r.completed && utc(task.created_at) <= r.started,
+      r.dispatch + ' 派工尚未结束、任务和回执冲突或缺证');
+    const window = commits.filter(time => time >= r.started && time <= r.completed);
+    const binding = { ...scope, dispatch: r.dispatch, taskProof: hash([task.id, task.task_title, task.spec]),
+      receiptProof: hash([r, result, window]) };
+    const role = classifyRole(task, result, r, binding, entries, window.length, cutoff);
+    return { ...r, role, proof: hash([binding, role]), message: result?.messageId };
+  });
+}
+
+function classifyRole(task, result, r, binding, entries, committed, cutoff) {
+  const title = task.task_title ?? '';
+  const spec = task.spec.trim();
+  const lines = spec.split(/\r?\n/);
+  const markers = lines.filter(line => /^\s*miyoo-role\b/.test(line));
+  const tag = /^miyoo-role (implement|review|verify)$/.exec(markers[0]?.trim())?.[1];
+  const legacy = !markers.length && r.started < cutoff;
+  const label = r.dispatch + ' 角色证据';
+  requireFact(legacy || (tag && markers.length === 1 &&
+    (lines[0] === markers[0] || (/^选用/.test(lines[0]) && lines.filter(l => l.trim())[1] === markers[0]))),
+    label + '缺失或标记冲突；原任务书首行或选用行后应有 miyoo-role implement、review 或 verify');
+  const issues = [title.trim(), ...lines.slice(0, 3)].map(text => /^(?:Issue\s*)?#(\d+)\b/i.exec(text)?.[1]).filter(Boolean);
+  requireFact((legacy || issues.length) && issues.every(n => Number(n) === binding.issue), label + '与单号冲突或缺少任务标题 #编号');
+  const written = committed || result?.filesModified.length > 0 ||
+    /(?:^|[。；，\s])已(?:提交|修改|实现|推送|修复)/.test(result?.body ?? '');
+  const readOnly = /只读(?!桥接)|不得(?:改|修改).{0,48}(?:代码|脚本)|禁止写入/.test(spec);
+  const review = /只读(?:独立)?(?:复核|评审|复审|审查)|独立(?:只读|代码)?(?:评审|复审)(?!用)/.test(title + '\n' + spec.slice(0, 220));
+  const verify = /外置探测|核验访问证据|证据复核|只读验证|只读核验/.test(title + '\n' + spec.slice(0, 220));
+  const assignment = /实现功能|原实现者接续|仅修|修复并提交|请实做|续做实现|开发实现|修改并提交/.test(title + '\n' + spec.slice(0, 180));
+  const restricted = readOnly && (review || verify);
+  const supplements = entries.filter(e => e.data?.action === 'role' && e.data.dispatch === r.dispatch &&
+    e.data.base === binding.base && e.data.sha === binding.sha);
+  if (r.neverStarted) {
+    requireFact(!written && !result && !supplements.length, label + '未启动记录与实际活动冲突');
+    return 'not-started';
+  }
+  requireFact(!(restricted && (written || assignment || tag === 'implement')) &&
+    !((tag === 'review' || tag === 'verify') && (written || assignment || !readOnly || (tag === 'review' && !review))),
+    label + '冲突：只读与实际写入、实现任务或原始限制不一致');
+  let role;
+  if (written || assignment || tag === 'implement') role = 'implement';
+  else if (tag || restricted) role = tag ?? (review ? 'review' : 'verify');
+  if (role) {
+    requireFact(!supplements.length, label + '已可独立判定，禁止补录覆盖');
+    return role;
+  }
+  const entry = supplements[0];
+  const data = entry?.data;
+  const example = { action: 'role', ...binding, role: 'implement 或 verify', taskLine: 1, reportLine: 1 };
+  const reason = label + '不足。仅历史任务可核对原文后按行号逐项补证，勿公开正文\n' + marker + JSON.stringify(example);
+  requireFact(legacy && result && supplements.length === 1 && entry.time === entry.created &&
+    entry.created >= r.completed && same(data, binding) &&
+    Number.isSafeInteger(data.taskLine) && Number.isSafeInteger(data.reportLine), reason);
+  const taskLine = lines[data.taskLine - 1] ?? '';
+  const reportLine = result.body?.split(/\r?\n/)[data.reportLine - 1] ?? '';
+  const implementation = data.role === 'implement' && /实现|修改|修复|开发/.test(taskLine) &&
+    /已实现|已修改|已修复|已提交/.test(reportLine);
+  const verification = data.role === 'verify' && /只读|禁止修改|不得改动/.test(taskLine) &&
+    /只读|未修改|未写入/.test(reportLine) && !/已实现|已修改|已修复|已提交/.test(result.body);
+  requireFact(implementation || verification, reason);
+  return data.role;
+}
+
+const roster = roles => hash(roles.map(r => r.proof));
+const implementationIds = roles => roles.filter(r => r.role === 'implement').map(r => r.dispatch);
+
+function deliveryEvidence(entries, issue, base, roles) {
+  const delivery = entries.findLast(e => e.data?.action === 'deliver');
+  const index = roles.findIndex(r => r.dispatch === delivery?.data.after);
+  requireFact(index >= 0 && delivery.time === delivery.created &&
+    roles.slice(0, index).every(r => r.role !== 'implement' && r.started > delivery.created) &&
+    roles.slice(index).every(r => r.completed <= delivery.created) &&
+    same(delivery.data, { issue: issue.id, base, sha: issue.head, publishable: true, roster: roster(roles.slice(index)) }) &&
+    JSON.stringify(delivery.data.implementations) === JSON.stringify(implementationIds(roles)),
+    '交付角色记录缺失、已改写或不覆盖完整实现集合，请先重新核实 deliver');
+  return delivery;
 }
 
 function same(data, fields) {
@@ -251,7 +376,16 @@ function evidence(source, issue, action, runId, reviewer) {
     testsPassed: true, reviewPassed: true, readOnly: true, previousPreviewVerified: true,
   });
   if (action === 'in-review') required.previewVerified = true;
+  const merging = action === 'merge' || action === 'in-review';
+  const bound = merging || action === 'review' || action === 'deliver';
+  const roles = bound ? dispatchRoles(source, issue,
+    action === 'in-review' ? entries.at(-2)?.data?.base : main, entries) : [];
+  if (bound) Object.assign(required, { issue: id, roster: roster(roles) });
   const example = { ...required };
+  if (bound) {
+    requireFact(roles.every(r => r.role !== 'implement' || r.succeeded), '存在未成功结束的实现派工，请先核实执行状态');
+    example.implementations = implementationIds(roles);
+  }
   if (action === 'retry' && Number.isSafeInteger(data?.retries) && data.retries >= limits.retries) {
     example.approvedRound = data.retries + 1;
     example.approvedByAjie = true;
@@ -260,17 +394,22 @@ function evidence(source, issue, action, runId, reviewer) {
   if (required.earlierChecked) example.skipped = Object.fromEntries(issue.earlier.map(i => [i, '依赖或冲突']));
   if (action === 'retry') example.retries = '核对后填已用自动返工次数（整数）';
   if (action === 'review') Object.assign(example, {
-    implementations: ['本轮全部实现派工ID'], passedTests: '本提交实测通过项数（正整数）',
+    passedTests: '本提交实测通过项数（正整数）',
   });
   if (action === 'merge') {
     const plan = entries.findLast(e => e.data?.action === 'review');
     if (plan && /^[0-9a-f]{20}$/.test(plan.data.round) && Array.isArray(plan.data.implementations) &&
         plan.data.implementations.every(id => /^ctx_[a-z0-9]+$/.test(id))) {
-      Object.assign(example, { plan: plan.id, round: plan.data.round, implementations: plan.data.implementations });
+      Object.assign(example, { plan: plan.id, round: plan.data.round });
     }
   }
   const hint = '\n原单仓主另起一行，核实后填写（不得照抄未核实结论）\n' + marker + JSON.stringify(example);
   requireFact(same(data, required), '缺少本轮有效的原单记录或最新记录与动作不一致' + hint);
+  if (bound) {
+    requireFact(roles.some(r => r.role === 'implement') &&
+      JSON.stringify(data.implementations) === JSON.stringify(implementationIds(roles)) &&
+      roles.every(r => r.completed <= last.created), '实现者遗漏、角色冲突或记录早于派工完成' + hint);
+  }
   if (required.earlierChecked) requireFact(issue.earlier.every(i => ['依赖', '冲突'].includes(data.skipped?.[i])),
     '须核实编号更小的 Ready；每单只能填「依赖」或「冲突」' + hint);
   const prior = entries.slice(0, -1);
@@ -306,17 +445,19 @@ function evidence(source, issue, action, runId, reviewer) {
       fields.approvedByAjie = data.approvedByAjie;
     }
   }
+  if (action === 'deliver') return { ...fields, implementers: roles.filter(r => r.role === 'implement'),
+    roleEvidence: roles, declared: data.implementations };
   if (action === 'in-review') {
     const gate = prior.at(-1)?.data;
-    requireFact(gate?.action === 'merge' && gate.sha === head && gate.after === after &&
+    requireFact(gate?.action === 'merge' && gate.roster === roster(roles) && gate.issue === id && gate.sha === head && gate.after === after &&
       gate.testsPassed === true && gate.readOnly === true && gate.reviewPassed === true &&
       gate.previousPreviewVerified === true && gate.publishable === true && /^[a-f0-9]{40}$/.test(gate.base),
       '缺少对应原单的合入前通过记录');
     source.git('merge-base', '--is-ancestor', gate.base, main);
-    return validateReview(source, issue, gate, prior.at(-1), prior.slice(0, -1), hint);
+    return validateReview(source, issue, gate, prior.at(-1), prior.slice(0, -1), hint, roles);
   }
   if (action === 'review' || action === 'merge') {
-    return validateReview(source, issue, data, last, prior, hint);
+    return validateReview(source, issue, data, last, prior, hint, roles);
   }
   return fields;
 }
@@ -348,7 +489,7 @@ function verifyVerdict(orca, review, subject) {
   return verdict.msg.id;
 }
 
-function validateReview(source, issue, data, last, prior, hint) {
+function validateReview(source, issue, data, last, prior, hint, roles) {
   const { after, id, workspace, history } = issue;
   const merging = data.action === 'merge';
   const record = merging ? prior.at(-1) : last;
@@ -362,21 +503,28 @@ function validateReview(source, issue, data, last, prior, hint) {
     plan.after === history[merging ? 1 : 0]?.dispatchId && plan.after &&
     JSON.stringify(plan.implementations) === JSON.stringify(ids),
     '缺少本轮同版本、同工作区及相同实现清单的有效送审和验收记录' + hint);
-  const implementers = ids.map(dispatch => receipt(source.orca, issue, dispatch));
+  const planned = merging ? roles.slice(1) : roles;
+  const delivery = deliveryEvidence(prior, issue, data.base, planned);
+  requireFact(plan.roster === roster(planned) && delivery.created <= record.created && delivery.id < record.id &&
+    planned.every(r => r.completed <= record.created), '角色记录与交付或送审不一致');
+  const implementers = roles.filter(r => r.role === 'implement');
+  const fields = { implementers, roleEvidence: roles, declared: ids, localOnly: !data.publishable,
+    dependenciesMet: data.dependenciesMet, conflictFree: data.conflictFree };
   requireFact(implementers.every(i => i.succeeded && i.completed <= record.created),
     '实施派工未成功结束或晚于送审');
   const subject = passSubject(issue, record);
-  if (!merging) return { dependenciesMet: plan.dependenciesMet, conflictFree: plan.conflictFree,
-    localOnly: false, implementers, subject };
+  if (!merging) return { ...fields, subject };
   requireFact(data.plan === record.id && data.round === plan.round && record.id < last.id &&
     last.created === last.time && !prior.slice(0, -1).some(e => e.data?.action === 'merge' && e.data.after === after),
     '合入记录未绑定本轮送审或回执已用' + hint);
-  const review = receipt(source.orca, issue, after);
+  const review = roles[0];
+  requireFact(review.role === 'review', '最新派工不是可核实的只读评审');
   requireFact(history[0]?.state === 'succeeded' && review.succeeded && review.agent === plan.reviewer && after !== plan.after &&
     record.created < review.started && review.started <= review.completed && review.completed <= last.created,
     '评审类型或时序错误，评审停止或记录早于评审完成');
   const verdictId = verifyVerdict(source.orca, review, subject);
-  return { implementers, localOnly: false, previousPreviewVerified: data.previousPreviewVerified,
+  requireFact(verdictId === review.message, '评审结果与任务回执不一致');
+  return { ...fields, previousPreviewVerified: data.previousPreviewVerified,
     tests: { passed: plan.testsPassed, sha: plan.sha },
     reviewPlan: { ...plan, workspaceId: workspace.id, created: record.created },
     review: { ...review, verdictId, round: data.round, recorded: last.created, passed: true, issue: id, record: String(last.id),

@@ -74,6 +74,10 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
     check(!issue.closed && labels.includes('in-progress') && !labels.includes('blocked'), '不在可交付阶段');
     check(new RegExp('\\bRefs #' + number + '\\b').test(issue.message) &&
       !/\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#\d+/i.test(issue.message), '提交引用不符');
+    const actual = issue.roleEvidence?.filter(r => r.role === 'implement');
+    check(actual?.length && actual.length === issue.implementers?.length && actual.length === issue.declared?.length &&
+      actual.every((r, i) => r.dispatch === issue.declared[i] && r.dispatch === issue.implementers[i].dispatch &&
+        r.agent === issue.implementers[i].agent), '派工角色与实现者清单不一致');
     if (action === 'deliver') return errors;
     const agent = action === 'review' ? reviewer : review?.agent;
     check(named(agent) && Array.isArray(issue.implementers) && issue.implementers.length &&

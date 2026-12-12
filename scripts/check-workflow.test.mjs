@@ -10,6 +10,8 @@ const merge = { ...ready, labels: ['in-progress'], board: 'In Progress',
   delivery: { sha: head, branch, workspaceId: 'w' }, activeBranches: [branch], upstream: 'origin/' + branch,
   previousPreviewVerified: true, main, branch, head, remote: head, localOnly: false, message: '合入 Refs #7',
   tests: { sha: head, passed: true }, implementers: [{ agent: 'a', dispatch: 'one' }, { agent: 'b', dispatch: 'two' }],
+  declared: ['one', 'two'], roleEvidence: [
+    { role: 'implement', agent: 'a', dispatch: 'one' }, { role: 'implement', agent: 'b', dispatch: 'two' }],
   reviewPlan: { issue: 7, workspaceId: 'w', round: 'round', sha: head, base: main, reviewer: 'c',
     after: 'two', created: 10, passedTests: 25 },
   review: { round: 'round', verdictId: 'receipt', started: 11, completed: 12, recorded: 13, readOnly: true, workspaceId: 'w', sha: head, base: main, agent: 'c', dispatch: 'three', passed: true, issue: 7, record: '评论' } };
