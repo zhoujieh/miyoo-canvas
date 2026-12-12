@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest } from '../server/control.mjs';
+import { agentAckChanges, agentGetChanges, agentReportChanges } from '../server/changes.mjs';
 import { profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
@@ -26,6 +27,8 @@ const agentId = { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-
 const boardId = { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' };
 const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
 const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
+const batchIdSchema = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{1,128}$' };
+const changeItemIdSchema = { type: 'string', minLength: 1, maxLength: 512 };
 const name = { type: 'string', minLength: 1, maxLength: 40 };
 const title = { type: 'string', maxLength: 120 };
 const label = { type: 'string', maxLength: 80 };
@@ -281,6 +284,39 @@ const tools = [
     ttlMs: { type: 'integer', minimum: 5000, maximum: 300000 },
   }, ['serviceId', 'origin']),
   tool('miyoo_unregister_preview', '从本机画布服务主动注销指定预览。', { previewId }, ['previewId']),
+  tool('miyoo_get_changes', '读取当前项目已冻结并主动通知给已绑定 Agent 的修改单批次（绝不读取未送出草稿或通知后的新增编辑）。', {
+    agentId,
+    batchId: batchIdSchema,
+    projectId: serviceId,
+  }, ['agentId']),
+  tool('miyoo_ack_changes', '由已绑定的 Agent 显式确认已接单开始处理指定修改单批次。', {
+    agentId,
+    batchId: batchIdSchema,
+    projectId: serviceId,
+    note: { type: 'string', maxLength: 500 },
+  }, ['agentId', 'batchId']),
+  tool('miyoo_report_changes', '由已绑定的 Agent 按批次与条目修订号逐项回执改完状态（最高仅到待验证 done，不可标记 verified）。', {
+    agentId,
+    batchId: batchIdSchema,
+    projectId: serviceId,
+    results: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 64,
+      maxDepth: 4,
+      maxBytes: 32768,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'revision'],
+        properties: {
+          id: changeItemIdSchema,
+          revision: { type: 'integer', minimum: 1 },
+          summary: { type: 'string', maxLength: 1000 },
+        },
+      },
+    },
+  }, ['agentId', 'batchId', 'results']),
 ];
 
 const prompts = [
@@ -997,6 +1033,46 @@ export function createCanvasTools({
     if (toolName === 'miyoo_get_state') {
       await pendingWrite;
       return getState(await projectFiles(project));
+    }
+    if (toolName === 'miyoo_get_changes') {
+      await pendingWrite;
+      const location = await resolveProjectLocation(project);
+      const projectRoot = await realpath(location.root);
+      const profileDir = profileDirFor(projectIdFor(projectRoot));
+      return agentGetChanges({
+        projectDir: projectRoot,
+        profileDir,
+        agentId: args.agentId,
+        projectId: args.projectId,
+        batchId: args.batchId,
+      });
+    }
+    if (toolName === 'miyoo_ack_changes' || toolName === 'miyoo_report_changes') {
+      const writing = pendingWrite.then(async () => {
+        const location = await resolveProjectLocation(project);
+        const projectRoot = await realpath(location.root);
+        const profileDir = profileDirFor(projectIdFor(projectRoot));
+        if (toolName === 'miyoo_ack_changes') {
+          return agentAckChanges({
+            projectDir: projectRoot,
+            profileDir,
+            agentId: args.agentId,
+            projectId: args.projectId,
+            batchId: args.batchId,
+            note: args.note,
+          });
+        }
+        return agentReportChanges({
+          projectDir: projectRoot,
+          profileDir,
+          agentId: args.agentId,
+          projectId: args.projectId,
+          batchId: args.batchId,
+          results: args.results,
+        });
+      });
+      pendingWrite = writing.catch(() => {});
+      return writing;
     }
     const writing = pendingWrite.then(async () => {
       const file = await projectFiles(project);

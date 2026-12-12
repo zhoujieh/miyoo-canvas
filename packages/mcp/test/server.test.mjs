@@ -130,6 +130,9 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
     'miyoo_clear_presence',
     'miyoo_register_preview',
     'miyoo_unregister_preview',
+    'miyoo_get_changes',
+    'miyoo_ack_changes',
+    'miyoo_report_changes',
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);

@@ -11,6 +11,8 @@ import { CANVAS_HOSTNAME, verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
 import { DEFAULT_SERVER_PORT, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
+import { handleChangesRequest } from './changes.mjs';
+import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
@@ -164,12 +166,23 @@ function projectEvents(descDir) {
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
+  const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
   let snapshot;
+  let changesEtag;
   let reading = false;
+  async function readChangesEtag() {
+    const file = path.join(descDir, 'changes.json');
+    try {
+      if ((await lstat(file)).isFile()) {
+        return createHash('sha256').update(await readFile(file)).digest('hex');
+      }
+    } catch { /* 文件尚未创建或短暂不可读。 */ }
+    return null;
+  }
   async function poll() {
     if (!clients.size || reading) return;
     reading = true;
@@ -188,6 +201,11 @@ function projectEvents(descDir) {
         snapshot = next;
         broadcast('data: ' + snapshot + '\n\n');
       }
+      const nextChangesEtag = await readChangesEtag();
+      if (nextChangesEtag !== changesEtag) {
+        changesEtag = nextChangesEtag;
+        broadcast(changesEvent({ etag: changesEtag }));
+      }
     } finally {
       reading = false;
     }
@@ -197,6 +215,7 @@ function projectEvents(descDir) {
     presence,
     previews,
     oversizedServices: () => [...oversized],
+    notifyChangesUpdated: () => { void poll(); },
     markOversized(serviceId) {
       if (!serviceId || oversized.has(serviceId)) return;
       oversized.add(serviceId);
@@ -235,6 +254,7 @@ export async function start({
   port = defaultPort,
   lock = port > 0,
   idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
+  hostAdapter = createOrcaHostAdapter(),
 } = {}) {
   const dist = resolveCanvasDist();
   const location = await resolveProjectLocation(project);
@@ -260,7 +280,17 @@ export async function start({
   const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
   const snapshots = createBoardSnapshots();
-  const load = () => loadProject(projectDir, profileDir, undefined, host, events.previews.active());
+  const resolveEffectiveProfileDir = () => {
+    if (profileDir !== undefined) return profileDir;
+    const candidate = profileDirFor(projectId);
+    try {
+      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
+      return candidate;
+    } catch {
+      return undefined;
+    }
+  };
+  const load = () => loadProject(projectDir, resolveEffectiveProfileDir(), undefined, host, events.previews.active());
   let close;
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -279,6 +309,7 @@ export async function start({
       lastActivity = Date.now();
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
           pathname === '/api/status' || pathname === '/api/shutdown' ||
+          pathname === '/api/changes' || pathname.startsWith('/api/changes/') ||
           pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
@@ -351,6 +382,17 @@ export async function start({
           origin: 'http://' + host,
           host,
           load,
+        });
+        return json(response, status, body, headers);
+      }
+      if (pathname === '/api/changes' || pathname.startsWith('/api/changes/')) {
+        const { status, body, headers } = await handleChangesRequest(request, {
+          pathname,
+          origin: 'http://' + host,
+          projectDir,
+          profileDir: resolveEffectiveProfileDir(),
+          hostAdapter,
+          onMutated: events.notifyChangesUpdated,
         });
         return json(response, status, body, headers);
       }

@@ -6,7 +6,7 @@ import { devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNameSet } from '../../canvas/src/ui/icon-names.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
-const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides'];
+const names = ['profile', 'canvas', 'layout', 'annotations', 'overrides', 'changes'];
 const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
@@ -208,7 +208,7 @@ export async function validate(project, {
     }
   }
 
-  const { profile, canvas, layout, annotations, overrides } = valid;
+  const { profile, canvas, layout, annotations, overrides, changes } = valid;
   const trustedProfileSupplied = origin === 'local' && project.profile !== undefined;
   const services = new Map();
   const origins = new Set();
@@ -405,6 +405,33 @@ export async function validate(project, {
     enumValue('annotation.status', annotation.status, at + '/status');
     if (canvas && ids.get(annotation.scene) !== 'scenes') {
       warning(at + '/scene', 'ANNOTATION_SCENE_MISSING', '标注的场景不存在，渲染为孤立标注');
+    }
+  }
+
+  if (changes) {
+    const changeItemIds = new Set();
+    for (const [index, entry] of (changes.items ?? []).entries()) {
+      const at = '/changes.json/items/' + index;
+      if (changeItemIds.has(entry.id)) error(at + '/id', 'ID_DUPLICATE', '变更条目 ID 重复');
+      changeItemIds.add(entry.id);
+      if (entry.projectId !== changes.projectId) {
+        error(at + '/projectId', 'PROJECT_ID_MISMATCH', '条目所属项目与修改单不一致');
+      }
+      if (canvas && ids.get(entry.sceneId) !== 'scenes') {
+        warning(at + '/sceneId', 'CHANGE_SCENE_MISSING', '变更引用的画板不存在');
+      }
+      if (annotations && entry.kind === 'comment' && entry.annotationId && !annotationIds.has(entry.annotationId)) {
+        warning(at + '/annotationId', 'ANNOTATION_MISSING', '评论变更引用的标注不存在');
+      }
+    }
+    const batchIds = new Set();
+    for (const [index, batch] of (changes.batches ?? []).entries()) {
+      const at = '/changes.json/batches/' + index;
+      if (batchIds.has(batch.batchId)) error(at + '/batchId', 'ID_DUPLICATE', '交付批次 ID 重复');
+      batchIds.add(batch.batchId);
+      if (batch.projectId !== changes.projectId) {
+        error(at + '/projectId', 'PROJECT_ID_MISMATCH', '批次所属项目与修改单不一致');
+      }
     }
   }
 
