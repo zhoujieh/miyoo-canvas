@@ -97,7 +97,8 @@ function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadSta
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
       alt={title} draggable={false} referrerPolicy="no-referrer" onError={onPosterError} />}
-    <Presence show={!ready && !snapshot && !failure && !fallback && showCover}
+    {/* 挂载即显示占位，页面就绪后再淡出，避免加载时出现两次过渡。 */}
+    <Presence initial={false} show={!ready && !snapshot && !failure && !fallback && showCover}
       className="ui-board-content-cover" motion="content">
       <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />
     </Presence>

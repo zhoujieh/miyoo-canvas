@@ -69,14 +69,22 @@ async function fixture(heavy, maxFrames, check, stack = false) {
     app = await start({ project, profile, port: 0 });
     await withBrowser(browser, async b => {
       if (baseline || process.argv.includes('--perf')) {
-        const bundle = baseline
-          ? execFileSync('git', ['show', baseline + ':packages/canvas/dist/workspace.js'], { maxBuffer: 10 * 1024 * 1024 })
-          : await readFile(new URL('../dist/workspace.js', import.meta.url));
-        const body = bundle.toString('base64');
-        b.on('Fetch.requestPaused', ({ requestId }) => b.call('Fetch.fulfillRequest', {
-          requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }], body,
-        }));
-        await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/ui/workspace.js' }] });
+        // 同时替换脚本与样式，避免将候选版的离屏裁剪用于基线。
+        const bundles = new Map();
+        for (const ext of ['js', 'css']) {
+          const file = 'workspace.' + ext;
+          const bytes = baseline
+            ? execFileSync('git', ['show', baseline + ':packages/canvas/dist/' + file], { maxBuffer: 10 * 1024 * 1024 })
+            : await readFile(new URL('../dist/' + file, import.meta.url));
+          bundles.set('/ui/' + file, { body: bytes.toString('base64'), type: ext === 'js' ? 'application/javascript' : 'text/css' });
+        }
+        b.on('Fetch.requestPaused', ({ requestId, request }) => {
+          const { body, type } = bundles.get(new URL(request.url).pathname);
+          return b.call('Fetch.fulfillRequest', {
+            requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: type }], body,
+          });
+        });
+        await b.call('Fetch.enable', { patterns: [...bundles.keys()].map(file => ({ urlPattern: '*' + file })) });
       }
       await b.call('Network.enable');
       await b.call('Page.navigate', { url: app.origin });
@@ -98,6 +106,11 @@ async function fixture(heavy, maxFrames, check, stack = false) {
 
 function wheel(b, steps, zoom = 1) {
   return b.evaluate((deltaX, factor) => {
+    if (window.samples) {
+      window.samples.page += Math.sign(deltaX);
+      window.samples.stop++;
+      window.samples.phase = '平移';
+    }
     document.querySelector('.canvas-plane').dispatchEvent(new WheelEvent('wheel', {
       bubbles: true, cancelable: true, deltaX, deltaY: -Math.log(factor) / 0.005,
       clientX: 720, clientY: 480, ctrlKey: factor !== 1,
@@ -109,11 +122,17 @@ function wheel(b, steps, zoom = 1) {
 async function benchmark(heavy) {
   await fixture(heavy, 8, async (b, requests) => {
     await b.evaluate(() => {
-      window.samples = { peak: 0, frames: [], seen: new Set(), instances: new WeakSet() };
+      window.samples = { stop: 1, page: 0, phase: '初始', peak: 0, frames: [], seen: new Set(), instances: new WeakSet() };
       let previous;
       requestAnimationFrame(function tick(now) {
         const samples = window.samples;
-        if (previous) samples.frames.push(now - previous);
+        if (previous) {
+          const delta = now - previous;
+          samples.frames.push(delta);
+          if (delta > (samples.longest?.ms ?? 0)) {
+            samples.longest = { ms: delta, stop: samples.stop, page: samples.page, phase: samples.phase, atMs: Math.round(previous) };
+          }
+        }
         previous = now;
         samples.peak = Math.max(samples.peak, document.querySelectorAll('iframe').length);
         requestAnimationFrame(tick);
@@ -125,11 +144,15 @@ async function benchmark(heavy) {
     for (const i of route) {
       const startTime = performance.now();
       if (i !== from) await wheel(b, i - from);
-      await b.evaluate(sel => document.querySelector(sel + ' .board-title').click(), board(i));
+      await b.evaluate(sel => {
+        window.samples.phase = '选中至就绪';
+        document.querySelector(sel + ' .board-title').click();
+      }, board(i));
       await b.wait(ready(i) + '[data-interactive="true"]');
       const hit = await b.evaluate((sel, i) => {
         const frame = document.querySelector(sel), rect = frame.getBoundingClientRect();
         if (rect.left < 0 || rect.right > innerWidth || frame.closest('[inert]')) throw Error('目标未进入视野');
+        window.samples.phase = '就绪后';
         const { seen, instances } = window.samples;
         const hit = seen.has(i) ? instances.has(frame) : undefined;
         seen.add(i);
@@ -145,7 +168,7 @@ async function benchmark(heavy) {
     const result = await b.evaluate(() => {
       const { peak, frames, seen } = window.samples;
       frames.sort((a, b) => a - b);
-      return { peak, visits: seen.size, p95Ms: frames[Math.floor(frames.length * 0.95)], maxMs: frames.at(-1) };
+      return { peak, longest: window.samples.longest, visits: seen.size, p95Ms: frames[Math.floor(frames.length * 0.95)], maxMs: frames.at(-1) };
     });
     returns.sort((a, b) => a - b);
     console.log(JSON.stringify({ baseline, heavy, ...result, requests: requests.length, hits,
@@ -237,6 +260,12 @@ async function compare(b, requests) {
       return frame.getBoundingClientRect().right < 0 && frame.closest('[inert]') &&
         frame.dataset.interactive === 'false' && frame !== document.activeElement;
     }, top));
+    assert.deepEqual(await b.evaluate(sel => {
+      const warm = document.querySelector(sel);
+      const empty = document.querySelectorAll('.react-flow__node-board:empty');
+      return [getComputedStyle(warm).contentVisibility, empty.length > 0,
+        [...empty].every(node => !node.getClientRects().length)];
+    }, board(0)), ['hidden', true, true], '离屏保留实例，空节点不参与布局');
     await b.click(board(1) + ' .board-title');
     await b.wait(ready(1) + '[data-interactive="true"]');
     const other = await pageValue(b, '/page-1', "[document.body.dataset.instance,getComputedStyle(document.querySelector('a')).fontSize]");

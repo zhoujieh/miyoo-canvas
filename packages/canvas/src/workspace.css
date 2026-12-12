@@ -65,6 +65,9 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .flow-viewport { position: absolute; inset: 0; }
 .flow-viewport .react-flow { background: transparent; }
+/* 空节点保留图坐标，离屏保活仅保留实例，均无需绘制内容。 */
+.flow-viewport .react-flow__node-board:empty { display: none; }
+.flow-viewport .canvas-board[inert] { content-visibility: hidden; contain: strict; height: 100%; }
 .canvas-group-title {
   position: absolute; top: calc(-1 * var(--canvas-caption-gap)); transform: translateY(-100%);
   margin: 0;

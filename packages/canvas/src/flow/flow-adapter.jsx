@@ -62,6 +62,8 @@ function PreserveStaticPorts() {
 }
 
 const Selection = createContext(null);
+// 空节点只订阅调度变化，避免每次选中、桥状态或编辑器更新都重渲染全部占位节点。
+const Schedule = createContext(null);
 
 function showTruncatedBoardTitle(event) {
   const button = event.currentTarget;
@@ -126,7 +128,7 @@ function CaptionNode({ data }) {
 // 设备、图片和页面仍只为视野内、保活和单个预读目标挂载。
 function ScheduledBoard(props) {
   const { id, data } = props;
-  const { sources, live, bridges } = useContext(Selection);
+  const { sources, live, bridges } = useContext(Schedule);
   const visible = useViewportStore(({ width, height, transform: [x, y, zoom] }) =>
     x + data.x * zoom < width && x + (data.x + data.w) * zoom > 0 &&
     y + data.y * zoom < height && y + (data.y + data.h) * zoom > 0);
@@ -240,23 +242,26 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onS
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
+  const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
   const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
     [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
-    <Selection.Provider value={choice}>
-      <HoverLink.Provider value={hover}>
-        <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
-          proOptions={{ hideAttribution: true }}
-          defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
-          onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-          nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
-          panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
-          zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
-          <PreserveStaticPorts />
-          <LinkAnchorZoomGuard onChange={setZoomReady} />
-        </ReactFlow>
-      </HoverLink.Provider>
-    </Selection.Provider>
+    <Schedule.Provider value={schedule}>
+      <Selection.Provider value={choice}>
+        <HoverLink.Provider value={hover}>
+          <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
+            proOptions={{ hideAttribution: true }}
+            defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+            onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+            nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+            panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+            zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+            <PreserveStaticPorts />
+            <LinkAnchorZoomGuard onChange={setZoomReady} />
+          </ReactFlow>
+        </HoverLink.Provider>
+      </Selection.Provider>
+    </Schedule.Provider>
   </div>;
 });
