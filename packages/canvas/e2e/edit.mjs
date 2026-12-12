@@ -466,7 +466,7 @@ try {
       await b.clickAt(...option);
       await b.fill(`.ui-board-properties input[aria-label="${name}"]`, value);
     }
-    await visibleText('.inspector-fields form', '可保存自定义值');
+    await b.wait('.ui-board-properties input[aria-label="主题"]');
     await b.key('Enter');
     await waitFor(async () => (await parse(canvas)).scenes.some(item => item.id === 'review-order' &&
       item.status === 'archived' && item.theme === 'contrast'), '开放枚举写盘');

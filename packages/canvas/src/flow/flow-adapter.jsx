@@ -93,10 +93,14 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
           {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
         </button>
-        {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
-          data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
+        {canGoBack
+          ? <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+              data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => { event.stopPropagation(); bridges.back(id); }} />
+          : <IconButton className="board-title-back board-title-back-placeholder" size="sm" variant="ghost" label=""
+              icon={<Glyph name="ArrowLeft" />} aria-hidden="true" tabIndex={-1}
+              style={{ visibility: 'hidden', pointerEvents: 'none' }} />}
       </div>
       {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
       <span className="board-detail">{board.device.w} × {board.device.h} px

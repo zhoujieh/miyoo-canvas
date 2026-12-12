@@ -132,10 +132,7 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
           if (next !== customProperty) onChange(next);
         }} />
     </Field>
-    {(custom || (value && !known)) && <>
-      {input}
-      <Text type="caption" color="tertiary">可保存自定义值，显示时使用默认样式。</Text>
-    </>}
+    {(custom || (value && !known)) && input}
   </VStack>;
 }
 
@@ -194,14 +191,9 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
       {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
     </VStack>;
   }
-  function device({ board, data, oversizedServices, stack, onSelect, onCategory, onOrientation }) {
+  function device({ board, data, stack, onSelect, onCategory, onOrientation }) {
     const raw = draft?.values.device;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
-    const stackText = stack?.stackActive
-      ? (stack.stackNotice
-        ? `页面栈：第 ${stack.depth} 层 / 上限 ${stack.maxDepth} · ${stack.stackNotice}`
-        : `页面栈：第 ${stack.depth} 层 / 上限 ${stack.maxDepth}`)
-      : null;
     return <VStack gap={1}>
       <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
         orientation={board.device.orientation} disabled={history.pending || dirty}
@@ -212,8 +204,6 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
         <Field icon={<span aria-hidden="true">H</span>} unit="px" aria-label="画板高度" inputMode="decimal" value={h ?? board.h}
           readOnly={history.pending} onChange={event => change('device', w + ' × ' + event.target.value)} />
       </HStack>
-      <Text type="caption" data-testid="safe-area-rewrite-status">{rewriteStatusText(board, data, oversizedServices)}</Text>
-      {stackText && <Text type="caption" data-testid="stack-status">{stackText}</Text>}
       {stack?.tabNotice && <Text type="caption" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
       {errors.device && <Text type="caption" role="alert">{errors.device}</Text>}
     </VStack>;
@@ -301,6 +291,8 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     const result = await history.save({ scene: id }, changes, { item, etag });
     if (!result.ok) history.report(result);
   }
+  const service = board.source?.kind === 'url' ? data.runtime?.services?.find(entry => entry.id === board.source.service) : null;
+  const appContainer = service?.container?.kind === 'app' && board.context?.host !== 'browser';
   return <VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
@@ -308,7 +300,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
         {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
       </>}
     </PropertyForm>
-    {section('安全区', <SafeAreaSetting id={id} item={item} board={board} data={data} history={history} etag={etag} />)}
+    {!appContainer && section('安全区', <SafeAreaSetting id={id} item={item} board={board} history={history} etag={etag} />)}
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
       item={link} fields={linkFields} etag={etag} history={history}>
       {({ field }) => <>
@@ -336,37 +328,21 @@ const presetName = id => Object.hasOwn(devicePresets, id) ? devicePresets[id].la
 const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
 
-function rewriteStatusText(board, data, oversizedServices) {
-  if (board.device.isPc) return '安全区改写：PC 不改写';
-  if (board.source?.kind !== 'url' || !board.source.service) return '安全区改写：已关闭';
-  const service = data.runtime?.services?.find(item => item.id === board.source.service);
-  if (!service || service.proxy === false || service.safeAreaRewrite === false) return '安全区改写：已关闭';
-  if (oversizedServices?.includes(service.id)) return '安全区改写：超限未改写';
-  return '安全区改写：已启用';
-}
-
 const safeAreaModeOptions = [
   { value: 'auto', label: '自动' },
   { value: 'page', label: '页面自理' },
   { value: 'host', label: '画布代垫' },
 ];
-const appModeOptions = [
-  { value: 'auto', label: '自动' },
-  { value: 'page', label: '全屏' },
-  { value: 'host', label: '非全屏' },
-];
 
-function SafeAreaSetting({ id, item, board, data, history, etag }) {
+function SafeAreaSetting({ id, item, board, history, etag }) {
   const mode = item.context?.safeAreaMode ?? 'auto';
   const live = board.source?.kind === 'url' && !board.device.isPc;
-  const service = board.source?.kind === 'url' ? data.runtime?.services?.find(entry => entry.id === board.source.service) : null;
-  const appContainer = service?.container?.kind === 'app' && board.context?.host !== 'browser';
   async function save(next) {
     if (next === mode) return;
     const result = await history.save({ scene: id }, { context: { safeAreaMode: next === 'auto' ? null : next } }, { item, etag });
     if (!result.ok) history.report(result);
   }
-  return <Segmented label="安全区" layout="fill" options={appContainer ? appModeOptions : safeAreaModeOptions} value={mode}
+  return <Segmented label="安全区" layout="fill" options={safeAreaModeOptions} value={mode}
     isDisabled={!live || history.pending} onChange={save} />;
 }
 
@@ -422,10 +398,9 @@ function DeviceSelector({ board, data, device, orientation, disabled, onSelect, 
         placeholder={placeholder}
         isDisabled={disabled} onChange={onSelect} />
     </Field>
-    {category !== 'pc' && !board.device.isPc && <>
+    {category !== 'pc' && !board.device.isPc && <div title={board.device.orientationLocked ? 'iPhone Duo 不支持横竖屏切换' : undefined}>
       <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
         value={orientation} isDisabled={disabled || Boolean(board.device.orientationLocked)} onChange={onOrientation} />
-      {board.device.orientationLocked && <Text type="caption" color="tertiary" data-testid="orientation-lock-reason">iPhone Duo 不支持横竖屏切换</Text>}
-    </>}
+    </div>}
   </VStack>;
 }

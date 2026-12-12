@@ -38,7 +38,13 @@ try {
     const isReady = id => b.query(`[data-board="${id}"] iframe[data-miyoo-bridge="ready"]`);
     const ensureLive = async id => {
       if (await isReady(id)) return;
+      if (!await b.query(`[data-board="${id}"] .board-title`)) {
+        await b.click('button[aria-label="显示全部"]');
+        await waitFor(() => b.query(`[data-board="${id}"] .board-title`), id + ' 出现在画布上', 5000);
+      }
       await b.evaluate(boardId => document.querySelector(`[data-board="${boardId}"] .board-title`)?.click(), id);
+      await delay(100);
+      if (!await isReady(id)) await b.click('button[aria-label="聚焦当前页面"]');
       await waitFor(() => isReady(id), id + ' 画板就绪', 30000);
     };
     const evalIn = async (match, expression) => {
@@ -143,7 +149,7 @@ try {
     await settled('e-mpa', { top: false, home: false, h: 874 - 62 - 34 }, '一级页由画布代垫');
     await click('e-mpa', 'next');
     await settled('e-mpa', { top: true, home: true, h: 874 }, '二级页自理');
-    const eBack = await flips('e-mpa', () => evalIn(url => url.pathname === '/e-mpa-2', `document.getElementById('back').click()`), 1200);
+    const eBack = await flips('e-mpa', () => evalIn(url => url.pathname === '/e-mpa-2', `document.getElementById('back').click()`), 2500);
     assert.deepEqual([eBack.at(-1).top, eBack.at(-1).h], [false, 874 - 62 - 34], '返回一级页后恢复代垫');
     await settled('e-mpa', { top: false, home: false, h: 874 - 62 - 34 }, '返回后底部也恢复代垫');
     // 再次进入二级页：该路由已被记住，整页载入的第一帧起就铺满。
@@ -206,36 +212,39 @@ try {
     // 压栈出来的层没有 ?b= 参数；画板自己的页面带 ?b=<画板id>。按这点区分同一路径的两个 iframe。
     const inFrame = (pathname, expression, board = null) => evalIn(url => url.pathname === pathname && (board ? url.searchParams.get('b') === board : !url.searchParams.has('b')), expression);
 
-    // G1 非全屏形态：URL 不带全屏参数。画布不画导航栏，网页从状态栏下方开始，顶部 env() 为 0，页面不需要适配。
+    // G1 App 容器默认就是全屏容器：不画导航栏，安全区透明叠在页面上、不占位、注入真实 env() 与 fullscreen.param。
     await ensureLive('g-titlebar');
-    await layerIs('g-titlebar', { count: 1, spacer: true, spacerH: 62, navbar: false, topOverlay: true }, '非全屏形态：不画导航栏，从状态栏下方开始');
-    const titlePage = await evalIn(url => url.pathname === '/g-titlebar' && url.searchParams.get('b') === 'g-titlebar', `({ safeTop: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(), navTop: Math.round(document.getElementById('nav').getBoundingClientRect().top), search: location.search })`);
-    assert.equal(titlePage.safeTop, '0px', '非全屏形态下网页顶部安全区为 0');
+    await layerIs('g-titlebar', { count: 1, spacer: false, navbar: false, topOverlay: true }, 'App 容器默认全屏：不画导航栏，状态栏透明叠在页面上');
+    const titlePage = await evalIn(url => url.pathname === '/g-titlebar' && url.searchParams.get('b') === 'g-titlebar', `({ safeTop: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(), search: location.search })`);
+    assert.equal(titlePage.safeTop, '62px', 'App 容器全屏下网页顶部安全区拿到真实设备高度');
     assert.match(titlePage.search, /client_type=ios/);
-    assert.doesNotMatch(titlePage.search, /navigatorType/, '适配器不替页面决定是否全屏');
+    assert.match(titlePage.search, /navigatorType=2/, 'App 容器默认补全屏参数');
     await selectBoard('g-titlebar');
     assert.equal(await hasTitleBack('g-titlebar'), false, '页面栈在最底层时不显示画板标题旁的返回箭头');
+    const titleRowHWithoutBack = await b.evaluate(() => document.querySelector('[data-board="g-titlebar"] .board-title-row')?.getBoundingClientRect().height);
 
-    // G2 非全屏页 → 全屏页（压栈）→ 页面自己的返回（appShare 29 → webkit.messageHandlers.webViewApp）→ 回到非全屏页。
+    // G2 压栈进入下一页 → 校验标题行高度不变 → 页面自己的返回（appShare 29）→ 回到第一页。
     await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
-    await layerIs('g-titlebar', { count: 2, spacer: false, navbar: false }, '跳到全屏页：不画导航栏，也不留状态栏占位');
+    await layerIs('g-titlebar', { count: 2, spacer: false, navbar: false }, '跳到下一页：不画导航栏，也不留状态栏占位');
     await topReady('g-titlebar');
+    const titleRowHWithBack = await b.evaluate(() => document.querySelector('[data-board="g-titlebar"] .board-title-row')?.getBoundingClientRect().height);
+    assert.equal(titleRowHWithBack, titleRowHWithoutBack, '返回箭头显示与隐藏时，画板标题行高度保持不变');
     const fullPage = await waitFor(async () => {
       const page = await inFrame('/g-fullscreen', `document.getElementById('nav') ? { sbh: document.getElementById('nav').dataset.sbh, search: location.search } : null`).catch(() => null);
       return page?.sbh === '62' && page;
     }, '全屏页加载并通过桥拿到状态栏高度', 8000);
     assert.match(fullPage.search, /navigatorType=2/);
     await waitFor(() => inFrame('/g-fullscreen', `document.getElementById('back29')?.click() ?? false`).then(() => true, () => false), 'back29');
-    await layerIs('g-titlebar', { count: 1, spacer: true, navbar: false }, 'appShare(29) 弹栈回到非全屏页');
+    await layerIs('g-titlebar', { count: 1, spacer: false, navbar: false }, 'appShare(29) 弹栈回到第一页');
 
-    // G3 全屏页 → 关闭 WebView（67）弹栈；非全屏页 → 非全屏页 → 选中画板显示标题旁返回箭头，点它弹栈。
+    // G3 关闭 WebView（67）弹栈；多层压栈后选中画板显示标题旁返回箭头，点它弹栈。
     await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
-    await layerIs('g-titlebar', { count: 2, spacer: false, navbar: false }, '再次进入全屏页');
+    await layerIs('g-titlebar', { count: 2, spacer: false, navbar: false }, '再次进入下一页');
     await topReady('g-titlebar');
     await inFrame('/g-fullscreen', `document.getElementById('close67').click()`);
-    await layerIs('g-titlebar', { count: 1, spacer: true, navbar: false }, 'appShare(67) 关闭当前层');
+    await layerIs('g-titlebar', { count: 1, spacer: false, navbar: false }, 'appShare(67) 关闭当前层');
     await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
-    await layerIs('g-titlebar', { count: 2, spacer: true, navbar: false }, '非全屏页之间跳转');
+    await layerIs('g-titlebar', { count: 2, spacer: false, navbar: false }, '压栈进入第二页');
     await topReady('g-titlebar');
     // 切换选中到别的画板时，返回箭头不显示；选回当前画板时才显示。
     await selectBoard('g-env-app');
@@ -243,7 +252,7 @@ try {
     await selectBoard('g-titlebar');
     assert.equal(await hasTitleBack('g-titlebar'), true, '选中且有栈深时显示标题旁返回箭头');
     await hostBack('g-titlebar');
-    await layerIs('g-titlebar', { count: 1, spacer: true, navbar: false }, '画板标题旁返回箭头弹栈');
+    await layerIs('g-titlebar', { count: 1, spacer: false, navbar: false }, '画板标题旁返回箭头弹栈');
     assert.equal(await hasTitleBack('g-titlebar'), false, '回到最底层后隐藏返回箭头');
 
     // G3b 转场：默认从右侧移入（push）、向右退出；URL 带适配器声明的「弹出」参数时从底部移入（present）、关闭向下退出。
@@ -255,13 +264,13 @@ try {
     await inFrame('/g-titlebar-2', `document.getElementById('back29').click()`);
     await layerIs('g-titlebar', { count: 1 }, '返回');
     await inFrame('/g-titlebar', `document.getElementById('open-present').click()`, 'g-titlebar');
-    await layerIs('g-titlebar', { count: 2, spacer: true, navbar: false }, '弹出页压栈');
+    await layerIs('g-titlebar', { count: 2, spacer: false, navbar: false }, '弹出页压栈');
     assert.equal(await topPresentation('g-titlebar'), 'present', '带弹出参数的页面从底部移入');
     const exitingTransform = await waitFor(() => b.evaluate(selector => getComputedStyle(document.querySelector(selector + ' .device-stack-layer[data-stack-top="true"]')).transform, '[data-board="g-titlebar"]'), '弹出页进入后位移');
     assert.ok(exitingTransform);
     await topReady('g-titlebar');
     await inFrame('/g-titlebar-2', `document.getElementById('close67').click()`);
-    await layerIs('g-titlebar', { count: 1, spacer: true, navbar: false }, '关闭弹出页');
+    await layerIs('g-titlebar', { count: 1, spacer: false, navbar: false }, '关闭弹出页');
 
     // G4 精简检查器 + 未模拟的原生方法只进控制台且每个方法只打一次。
     const warnCount = await inFrame('/g-titlebar', `(() => {
@@ -281,66 +290,20 @@ try {
       decision: document.querySelectorAll('[data-testid="safe-area-decision"]').length,
       adapter: document.querySelectorAll('[data-testid="container-adapter"]').length,
       unmocked: document.querySelectorAll('[data-testid="native-unmocked"]').length,
+      rewriteStatus: document.querySelectorAll('[data-testid="safe-area-rewrite-status"]').length,
+      stackStatus: document.querySelectorAll('[data-testid="stack-status"]').length,
+      safeAreaSeg: document.querySelectorAll('[aria-label="安全区"]').length,
     }));
-    assert.deepEqual(inspectorClutter, { decision: 0, adapter: 0, unmocked: 0 }, '检查器安全区区块只保留切换，不显示冗余提示文字');
+    assert.deepEqual(inspectorClutter, { decision: 0, adapter: 0, unmocked: 0, rewriteStatus: 0, stackStatus: 0, safeAreaSeg: 0 }, 'App 容器检查器删掉整个安全区区块，且不显示冗余提示文字与状态行');
     await b.key('z');
 
-    // G4b 全屏判定规则：默认全屏；页面有适配证据保持全屏，没有就退回非全屏。证据不止 URL 参数：用了 env()、通过桥取状态栏高度、主动声明都算。
+    // G4b App 容器下所有页面均为全屏容器，桥方法始终返回真实状态栏高度（不返回 0）。
     for (const [id, , label] of [['g-env-app', 'env', '用了 env()'], ['g-bridge-app', 'bridge', '通过桥取状态栏高度'], ['g-ack-app', 'ack', '主动声明']]) {
       await ensureLive(id);
-      await layerIs(id, { count: 1, spacer: false, navbar: false, topOverlay: true }, label + '：网址没有全屏参数也保持全屏');
+      await layerIs(id, { count: 1, spacer: false, navbar: false, topOverlay: true }, label + '：App 容器保持全屏');
     }
     const bridgeSbh = await evalIn(url => url.searchParams.get('b') === 'g-bridge-app', `document.getElementById('nav').dataset.sbh`);
-    assert.equal(bridgeSbh, '62', '全屏页通过桥拿到的是设备框的状态栏高度');
-
-    // G4c 手动覆盖：非全屏 ↔ 全屏立即生效，写进画板；清掉后恢复自动。
-    await patch('g-env-app', { safeAreaMode: 'host' });
-    await ensureLive('g-env-app');
-    await layerIs('g-env-app', { count: 1, spacer: true, spacerH: 62, navbar: false }, '覆盖为非全屏：从状态栏下方开始，不画导航栏');
-    await patch('g-titlebar', { safeAreaMode: 'page' });
-    await ensureLive('g-titlebar');
-    await layerIs('g-titlebar', { count: 1, spacer: false, navbar: false }, '覆盖为全屏：不留状态栏占位');
-    await patch('g-titlebar', { safeAreaMode: null });
-    await ensureLive('g-titlebar');
-    await layerIs('g-titlebar', { count: 1, spacer: true, navbar: false }, '清除覆盖后重新自动判定');
-    await patch('g-env-app', { safeAreaMode: null });
-    await ensureLive('g-env-app');
-    await layerIs('g-env-app', { count: 1, spacer: false, navbar: false }, '清除覆盖后重新判定为全屏');
-
-    // G4d 不跳动：同一条路由第二次进入时第一帧沿用上次判定（记忆）。可见内容出现之后，形态不能再变化。
-    const visibleFlips = async action => {
-      const log = []; let last = '';
-      const sample = async () => {
-        const state = await b.evaluate(selector => {
-          const top = document.querySelector(selector + ' .device-stack-layer[data-stack-top="true"]');
-          const frame = top?.querySelector('iframe');
-          return { layers: document.querySelectorAll(selector + ' .device-stack-layer').length, visible: Boolean(frame) && getComputedStyle(frame).visibility !== 'hidden', spacer: Boolean(top?.querySelector('.device-status-spacer')) };
-        }, '[data-board="g-titlebar"]');
-        const key = JSON.stringify([state.layers, state.visible, state.spacer]);
-        if (key !== last) { log.push(state); last = key; }
-      };
-      await action();
-      const end = Date.now() + 5000;
-      while (Date.now() < end) { await sample(); await delay(30); }
-      return log;
-    };
-    const flipsOf = log => log.filter(entry => entry.layers === 2).reduce((acc, entry, index, all) => acc + (index > 0 && entry.visible && all[index - 1].visible && entry.spacer !== all[index - 1].spacer ? 1 : 0), 0);
-    const firstVisit = await visibleFlips(async () => {
-      await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
-    });
-    assert.equal(flipsOf(firstVisit), 0, '首次进入没适配的页面：判定期间留在加载遮罩后面，露出时已是最终形态：' + JSON.stringify(firstVisit));
-    assert.ok(firstVisit.some(entry => entry.layers === 2 && entry.visible), '首次进入确实压栈并露出：' + JSON.stringify(firstVisit));
-    assert.equal(firstVisit.filter(entry => entry.layers === 2 && entry.visible).every(entry => entry.spacer), true, '露出时就是非全屏');
-    await hostBack('g-titlebar');
-    await layerIs('g-titlebar', { count: 1, spacer: true }, '返回');
-    await delay(800);
-    const secondVisit = await visibleFlips(async () => {
-      await inFrame('/g-titlebar', `document.getElementById('to-title').click()`, 'g-titlebar');
-    });
-    const firstVisibleSecond = secondVisit.find(entry => entry.layers === 2 && entry.visible);
-    assert.ok(firstVisibleSecond?.spacer, '第二次进入：第一帧可见时就已是非全屏（路由记忆）：' + JSON.stringify(secondVisit));
-    await hostBack('g-titlebar');
-    await layerIs('g-titlebar', { count: 1, spacer: true }, '返回');
+    assert.equal(bridgeSbh, '62', '通过桥拿到的是设备框的真实状态栏高度');
 
     // G5 全屏形态：第一页本身就带全屏参数（C′ 场景）不留状态栏占位；浏览器模式下的老页面（不配容器）与老画板一致：宿主缩进，不压栈。
     assert.equal((await layers('c-jsbridge')).spacer, false);
@@ -349,7 +312,47 @@ try {
     await settled('g-browser-old', { top: false, home: false, h: 874 - 62 - 34 }, '浏览器模式老页面由画布代垫，与老画板一致');
     assert.equal((await layers('g-browser-old')).count, 0, '浏览器模式不压栈、没有标题栏');
 
-    assert.equal(matrixScenes.length, 19);
+    // S3～S16：App 容器始终保持全屏（不退回非全屏、不加占位块），页面自身未留高度时由页面负责。
+    await ensureLive('s3-unadapted-nav');
+    await layerIs('s3-unadapted-nav', { count: 1, spacer: false, navbar: false, topOverlay: true }, 'S3 App 容器保持全屏、不加占位块');
+
+    await ensureLive('s5-hero-bg');
+    await layerIs('s5-hero-bg', { count: 1, spacer: false, navbar: false, topOverlay: true }, 'S5 顶部头图铺满安全区：保持全屏');
+
+    await ensureLive('s6-centered-empty');
+    await layerIs('s6-centered-empty', { count: 1, spacer: false, navbar: false, topOverlay: true }, 'S6 居中提示页：保持全屏');
+
+    await ensureLive('s7-spa-pushstate');
+    await layerIs('s7-spa-pushstate', { count: 1, spacer: false, topOverlay: true }, 'S7 步1：保持全屏');
+    await evalIn(url => url.searchParams.get('b') === 's7-spa-pushstate', `document.getElementById('s7-next').click()`);
+    await layerIs('s7-spa-pushstate', { count: 1, spacer: false, topOverlay: true }, 'S7 pushState 到步2：仍保持全屏');
+    await evalIn(url => url.searchParams.get('b') === 's7-spa-pushstate', `document.getElementById('s7-back').click()`);
+    await layerIs('s7-spa-pushstate', { count: 1, spacer: false, topOverlay: true }, 'S7 back 回步1：保持全屏');
+
+    await ensureLive('s9-late-load');
+    await layerIs('s9-late-load', { count: 1, spacer: false, topOverlay: true }, 'S9 晚加载内容：保持全屏');
+
+    await ensureLive('s10-scroll-safe');
+    await layerIs('s10-scroll-safe', { count: 1, spacer: false, topOverlay: true }, 'S10 滚动前：保持全屏');
+    await evalIn(url => url.searchParams.get('b') === 's10-scroll-safe', `window.scrollTo(0, 120)`);
+    await delay(400);
+    assert.equal((await layers('s10-scroll-safe')).spacer, false, 'S10 滚动后保持全屏');
+
+    await ensureLive('s11-modal-overlay');
+    await layerIs('s11-modal-overlay', { count: 1, spacer: false, topOverlay: true }, 'S11 打开弹窗前：保持全屏');
+    await evalIn(url => url.searchParams.get('b') === 's11-modal-overlay', `document.getElementById('open-modal').click()`);
+    await delay(400);
+    assert.equal((await layers('s11-modal-overlay')).spacer, false, 'S11 打开弹窗后保持全屏');
+
+    await ensureLive('s14-landscape-app');
+    await layerIs('s14-landscape-app', { count: 1, spacer: false }, 'S14 横屏手机：保持全屏');
+    await ensureLive('s14-tablet-app');
+    await layerIs('s14-tablet-app', { count: 1, spacer: false, topOverlay: true }, 'S14 平板：保持全屏');
+
+    await ensureLive('s16-hidden-top');
+    await layerIs('s16-hidden-top', { count: 1, spacer: false, topOverlay: true }, 'S16 顶部隐藏元素：保持全屏');
+
+    assert.equal(matrixScenes.length, 29);
   });
   console.log('实测 安全区场景矩阵（A～F、底部横条、横屏左右、平板、PC、App 容器 + JSBridge、SPA 与整页跳转的往返）通过');
 } finally {

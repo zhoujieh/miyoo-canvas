@@ -199,7 +199,7 @@ export function useBridgeDocument(bridges, id) {
 }
 
 const defaultConsumed = Object.freeze({ top: false, right: false, bottom: false, left: false });
-const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null, source: 'default', native: Object.freeze([]), form: 'plain', formSource: 'default' });
+const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null, source: 'default', native: Object.freeze([]) });
 const safeAreaSources = ['override', 'declared', 'service', 'adapter', 'detected', 'cover', 'remembered', 'default'];
 
 export function useBridgeShell(bridges, id) {
@@ -242,10 +242,6 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   let shellSnapshot = defaultShellSnapshot;
   let decisionSource = 'default';
   let nativeList = [];
-  let decisionForm = 'plain';
-  let pendingEarlyForm = 'plain';
-  let decisionFormSource = 'default';
-  let pendingEarlyFormSource = 'default';
   let desiredSafeArea = null;
   let appliedSafeAreaSig = '';
   let pendingEarlyAck = null;
@@ -265,7 +261,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     consumed = nextConsumed;
     statusAppearance = nextAppearance;
     decisionSource = nextSource;
-    shellSnapshot = { consumed, statusAppearance, source: decisionSource, native: nativeList, form: decisionForm, formSource: decisionFormSource };
+    shellSnapshot = { consumed, statusAppearance, source: decisionSource, native: nativeList };
     return true;
   }
 
@@ -305,11 +301,6 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       updateShell(defaultConsumed, null, 'default');
     } else {
       updateShell(consumed, null);
-    }
-    if (decisionForm !== 'plain') {
-      decisionForm = 'plain';
-      decisionFormSource = 'default';
-      shellSnapshot = { ...shellSnapshot, form: decisionForm, formSource: decisionFormSource };
     }
     setSpace(false);
     for (const request of pending.values()) {
@@ -383,10 +374,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         clearAckTimer();
         const next = pendingEarlyAck;
         pendingEarlyAck = null;
-        decisionForm = pendingEarlyForm;
-        decisionFormSource = pendingEarlyFormSource;
         updateShell(next, statusAppearance, pendingEarlySource);
-        shellSnapshot = { ...shellSnapshot, form: decisionForm, formSource: decisionFormSource };
         changed();
       }
       return;
@@ -403,23 +391,13 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       const nextConsumed = normalizeConsumed(data.consumed);
       if (!nextConsumed) return;
       const nextSource = safeAreaSources.includes(data.source) ? data.source : 'declared';
-      const nextForm = ['non-fullscreen', 'fullscreen', 'pending'].includes(data.form) ? data.form : 'plain';
-      const nextFormSource = typeof data.formSource === 'string' ? data.formSource.slice(0, 24) : 'default';
       clearAckTimer();
       if (!binding) {
         pendingEarlyAck = nextConsumed;
         pendingEarlySource = nextSource;
-        pendingEarlyForm = nextForm;
-        pendingEarlyFormSource = nextFormSource;
         return;
       }
-      const formChanged = nextForm !== decisionForm || nextFormSource !== decisionFormSource;
-      decisionForm = nextForm;
-      decisionFormSource = nextFormSource;
-      if (updateShell(nextConsumed, statusAppearance, nextSource) || formChanged) {
-        shellSnapshot = { ...shellSnapshot, form: decisionForm, formSource: decisionFormSource };
-        changed();
-      }
+      if (updateShell(nextConsumed, statusAppearance, nextSource)) changed();
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
@@ -430,7 +408,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     } else if (data.type === 'nativeCalls' && Array.isArray(data.calls)) {
       nativeList = data.calls.filter(item => item && typeof item.name === 'string' && typeof item.channel === 'string')
         .slice(0, 24).map(({ channel, name, handled, count }) => ({ channel, name, handled: Boolean(handled), count: Number(count) || 1 }));
-      shellSnapshot = { ...shellSnapshot, native: nativeList, form: decisionForm, formSource: decisionFormSource };
+      shellSnapshot = { ...shellSnapshot, native: nativeList };
       changed();
     } else if (data.type === 'statusBarAppearance' && data.appearance && typeof data.appearance === 'object') {
       const a = data.appearance;

@@ -157,16 +157,17 @@ try {
     assert.deepEqual(metrics.unfolded.iconWidths, [16, 16, 16]);
     assert.equal(metrics.unfolded.homeH, 34);
 
-    // 进入编辑模式并选中 Duo 外屏，检查属性面板横竖屏开关置灰与原因文案
+    // 进入编辑模式并选中 Duo 外屏，检查属性面板横竖屏开关置灰与悬停提示
     await b.key('v');
     await b.wait('#canvas-inspector:not([inert])');
     await b.click('[data-board="duo-outer"] .board-title');
     await waitFor(
-      () => b.evaluate(() => Boolean(document.querySelector('[data-testid="orientation-lock-reason"]'))),
-      'Duo 属性面板横屏锁定提示',
+      () => b.evaluate(() => Boolean(document.querySelector('[aria-label="屏幕方向"]'))),
+      'Duo 属性面板横屏控制渲染',
     );
     const lockInfo = await b.evaluate(() => {
-      const reason = document.querySelector('[data-testid="orientation-lock-reason"]')?.textContent?.trim();
+      const seg = document.querySelector('[aria-label="屏幕方向"]');
+      const reason = seg?.parentElement?.getAttribute('title') ?? null;
       const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
       return {
         reason,

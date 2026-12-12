@@ -116,31 +116,21 @@ test('页面栈压栈上限 8、挂载窗口 3、弹栈与 Tab 切换及卸载�
   assert.equal(switched.activeTabId, 'a');
 });
 
-test('App 容器适配器：服务声明 app 即启用页面栈，WebView 形态按每个页面自己的 URL 判断', async () => {
-  const { appLayerForm, isAdapterApp, isAdapterDriven } = await import('../src/board/app-stack.mjs');
+test('App 容器适配器：服务声明 app 即启用页面栈与全屏容器接管', async () => {
+  const { isAdapterApp, isAdapterDriven } = await import('../src/board/app-stack.mjs');
   const phone = { kind: 'phone', isPc: false };
   const container = { kind: 'app', fullscreenParam: 'navigatorType' };
-  const source = { url: 'http://x/a', container, safeAreaMode: 'auto' };
+  const source = { url: 'http://x/a', container };
   // 适配器声明 app：不需要画板逐个写 context.host，页面栈随之启用；画板显式写 host: browser 可关闭。
   assert.equal(isAdapterApp({ context: {} }, source), true);
   assert.equal(isAdapterApp({ context: { host: 'browser' } }, source), false);
   assert.equal(isStackActive({ device: phone, context: {} }, source), true);
   assert.equal(isStackActive({ device: phone, context: { navigation: 'single' } }, source), false);
   assert.equal(isStackActive({ device: phone, context: {} }, { url: 'http://x/a' }), false, '没有适配器的老画板行为不变');
-  // App 容器由适配器接管；画板 / 服务手动指定 page（全屏）、host（非全屏）由桥按同一套形态处理，不改变是否适配器接管。
+  // App 容器由适配器接管（全屏容器，安全区透明不占位）。
   assert.equal(isAdapterDriven({ device: phone, context: {} }, source), true);
-  assert.equal(isAdapterDriven({ device: phone, context: { safeAreaMode: 'host' } }, source), true);
   assert.equal(isAdapterDriven({ device: { kind: 'pc', isPc: true }, context: {} }, source), false);
   assert.equal(isAdapterDriven({ device: phone, context: {} }, { url: 'http://x/a' }), false);
-  // 形态：桥判定后回传的结果优先；握手之前只有「网址带全屏参数」这个快速提示，没有提示就是待判定；非 App 容器没有形态。
-  assert.equal(appLayerForm('http://x/a?navigatorType=2#/p', container), 'fullscreen');
-  assert.equal(appLayerForm('http://x/a#/p?navigatorType=2', container), 'pending', '只认查询串里的参数，hash 里的不算');
-  assert.equal(appLayerForm('http://x/a', container), 'pending');
-  assert.equal(appLayerForm('http://x/a', container, 'non-fullscreen'), 'non-fullscreen');
-  assert.equal(appLayerForm('http://x/a?navigatorType=2', container, 'non-fullscreen'), 'non-fullscreen', '桥的判定优先于快速提示');
-  assert.equal(appLayerForm('http://x/a', { kind: 'app' }), 'pending');
-  assert.equal(appLayerForm('http://x/a', { kind: 'browser' }), 'plain');
-  assert.equal(appLayerForm('not a url', container), 'pending');
 });
 
 test('压栈保留转场方式：默认从右侧移入，弹出页从底部移入，退出时沿用同一方式', () => {

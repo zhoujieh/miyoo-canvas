@@ -16,8 +16,6 @@
   let isPc = script?.dataset.miyooPc === 'true';
   const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
   const rewriteEnabled = script?.dataset.miyooSafeAreaRewrite !== 'false';
-  var adapterForm = false;
-  var formNow = 'plain';
   let currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   let boardTheme = 'light';
   let pendingConsumed = null;
@@ -176,7 +174,7 @@
       syncVirtualScrollbar();
       return;
     }
-    currentSafeArea = normalizeSafeArea(adapterForm && formNow === 'non-fullscreen' ? { ...area, top: 0 } : area);
+    currentSafeArea = normalizeSafeArea(area);
     for (const edge of ['top', 'right', 'bottom', 'left']) {
       root.style?.setProperty?.('--miyoo-safe-' + edge, currentSafeArea[edge] + 'px');
     }
@@ -201,19 +199,12 @@
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) container = raw;
   } catch { /* 忽略格式异常的容器配置。 */ }
   let containerVars = { ...(container?.vars && typeof container.vars === 'object' ? container.vars : {}) };
-  // 设备框真实的安全区（给 JSBridge 返回值用）；页面里 env() 看到的 currentSafeArea 在「原生标题栏」形态下顶部为 0。
+  // 设备框真实的安全区（供 env() 与 JSBridge 返回使用；App 容器默认全屏，安全区透明不占位）。
   let deviceSafeArea = { ...currentSafeArea };
   const containerValues = () => ({ top: deviceSafeArea.top, right: deviceSafeArea.right, bottom: deviceSafeArea.bottom, left: deviceSafeArea.left, ...containerVars });
-  // App 容器：画板默认全屏（页面铺满设备框，状态栏盖在页面上）。页面有没有适配安全区由桥判定：
-  // 有适配（用了 env()/constant()、调用了 __miyooSafeAreaAck、通过桥取了状态栏高度、画板或服务显式声明、URL 带全屏参数这个快速提示）保持全屏；
-  // 没适配则退回「非全屏」：画布模拟原生状态栏和标题栏（带返回），网页从标题栏下面开始。结果按路由记忆。
   const fullscreenParam = typeof container?.fullscreen?.param === 'string' ? container.fullscreen.param : '';
-  adapterForm = container?.kind === 'app';
-  const formEvidence = { hint: false, ack: false, bridge: false, env: false };
-  try { formEvidence.hint = adapterForm && Boolean(fullscreenParam) && Boolean(new URLSearchParams(location.search).get(fullscreenParam)); } catch { /* 忽略。 */ }
-  formNow = adapterForm ? (formEvidence.hint ? 'fullscreen' : 'pending') : 'plain';
-  let formSource = formEvidence.hint ? 'hint' : 'default';
-  let formQuietStreak = 0;
+  const fullscreenValue = container?.fullscreen?.value != null ? String(container.fullscreen.value) : '1';
+  const isAppContainer = container?.kind === 'app';
   function fillTemplate(value) {
     if (typeof value === 'string') {
       const whole = /^\$\{(\w+)\}$/.exec(value);
@@ -298,6 +289,10 @@
         const value = fillTemplate(template);
         if (value !== '' && !url.searchParams.has(key)) { url.searchParams.set(key, String(value)); changed = true; }
       }
+      if (fullscreenParam && !url.searchParams.has(fullscreenParam)) {
+        url.searchParams.set(fullscreenParam, fullscreenValue);
+        changed = true;
+      }
       if (changed) history.replaceState(history.state, '', url.pathname + url.search + url.hash);
     } catch { /* 无法改写地址时保持原样。 */ }
     seedContainerStorage();
@@ -330,7 +325,6 @@
         let result = null;
         if (spec) {
           if (spec.action) runNativeAction(spec, data);
-          if (spec.adapts && adapterForm) { formEvidence.bridge = true; decideFormNow(); }
           if (spec.response !== undefined) {
             const value = fillTemplate(spec.response);
             result = spec.as === 'string' && typeof value !== 'string' ? JSON.stringify(value) : value;
@@ -1793,9 +1787,7 @@
     explicitAck = true;
     unlater(autoConsumeTimer);
     autoConsumeTimer = 0;
-    if (adapterForm && explicitConsumed.top) formEvidence.ack = true;
     applyDecision();
-    if (adapterForm) decideFormNow();
   };
 
   // 自动接管检测：没有主动调用 __miyooSafeAreaAck 的真实页面（例如业务页自己用
@@ -1902,10 +1894,10 @@
   let decisionSource = 'default';
 
   function effectiveMode() {
+    if (isAppContainer) return { mode: 'page', source: 'adapter' };
     if (sceneMode !== 'auto') return { mode: sceneMode, source: 'override' };
     if (explicitAck) return { mode: 'fixed', source: 'declared', consumed: explicitConsumed };
     if (serviceMode !== 'auto') return { mode: serviceMode, source: 'service' };
-    if (container?.kind === 'app') return { mode: 'page', source: 'adapter' };
     return { mode: 'auto', source: 'default' };
   }
 
@@ -1921,7 +1913,7 @@
 
   function sendAck() {
     if (!binding) return;
-    signal('safeAreaAck', { consumed: pendingConsumed ?? allEdges(true), source: decisionSource, form: adapterForm ? formNow : 'plain', formSource });
+    signal('safeAreaAck', { consumed: pendingConsumed ?? allEdges(true), source: decisionSource });
   }
 
   function applyDecision() {
@@ -1980,82 +1972,15 @@
     scheduleAutoConsumeScan(500);
   }
 
-  // ——— App 容器的全屏 / 非全屏判定 ———
-  const formMemoryKey = 'miyoo-form-memory';
-  function readFormMemory() {
-    try { const value = (JSON.parse(sessionStorage.getItem(formMemoryKey) || '{}') || {})[routeKey()]; return value === 'fullscreen' || value === 'non-fullscreen' ? value : value === 'titlebar' ? 'non-fullscreen' : null; } catch { return null; }
-  }
-  function writeFormMemory(form) {
-    try {
-      const memory = JSON.parse(sessionStorage.getItem(formMemoryKey) || '{}') || {};
-      memory[routeKey()] = form;
-      sessionStorage.setItem(formMemoryKey, JSON.stringify(memory));
-    } catch { /* 沙箱或禁用存储时不记忆。 */ }
-  }
-  const formEvidenceSource = () => (formEvidence.hint ? 'hint' : formEvidence.ack ? 'ack' : formEvidence.bridge ? 'bridge' : formEvidence.env ? 'env' : null);
-  function commitForm(next, source) {
-    if (next === formNow && source === formSource) return;
-    const topChanged = (next === 'non-fullscreen') !== (formNow === 'non-fullscreen');
-    formNow = next;
-    formSource = source;
-    if (topChanged && !isPc) applySafeArea(deviceSafeArea, false);
-    sendAck();
-  }
-  function decideFormNow() {
-    if (!adapterForm || isPc) return;
-    const forced = sceneMode !== 'auto' ? [sceneMode, 'override'] : serviceMode !== 'auto' ? [serviceMode, 'service'] : null;
-    if (forced) { commitForm(forced[0] === 'page' ? 'fullscreen' : 'non-fullscreen', forced[1]); return; }
-    const source = formEvidenceSource();
-    if (source) { commitForm('fullscreen', source); return; }
-    if (formNow === 'pending') {
-      const remembered = readFormMemory();
-      if (remembered) commitForm(remembered, 'remembered');
-    }
-  }
-  function runFormScan() {
-    autoConsumeTimer = 0;
-    if (!adapterForm || isPc) return;
-    if (sceneMode !== 'auto' || serviceMode !== 'auto') { decideFormNow(); return; }
-    try { if (rewriteEnabled && detectConsumedEdges().top) formEvidence.env = true; } catch { /* 忽略不可读样式。 */ }
-    decideFormNow();
-    const source = formEvidenceSource();
-    if (source) {
-      formQuietStreak = 0;
-      if (formNow === 'fullscreen' && source !== 'hint') writeFormMemory('fullscreen');
-      return;
-    }
-    // 没有任何适配证据：页面渲染完、安静 1s、连续两次一致，才退回非全屏（SPA 还没渲染完时不下结论）。
-    const settled = document.readyState === 'complete' && Date.now() - lastMutationAt >= 1000 && Boolean(document.body?.children?.length);
-    if (!settled) { formQuietStreak = 0; scheduleAutoConsumeScan(400); return; }
-    formQuietStreak += 1;
-    if (formQuietStreak >= 2) { commitForm('non-fullscreen', 'fallback'); writeFormMemory('non-fullscreen'); return; }
-    scheduleAutoConsumeScan(450);
-  }
-  // SPA 路由切换：证据按路由重算，第一帧沿用这条路由上次的判定。
-  function onRouteChangeForForm() {
-    if (!adapterForm) return;
-    formEvidence.env = false;
-    formEvidence.bridge = false;
-    formQuietStreak = 0;
-    const remembered = readFormMemory();
-    if (remembered && !formEvidence.hint && !formEvidence.ack) commitForm(remembered, 'remembered');
-    scheduleAutoConsumeScan(150);
-  }
-
   function scheduleAutoConsumeScan(delay = 150) {
-    if (adapterForm && !isPc) {
-      if (!autoConsumeTimer) autoConsumeTimer = later(runFormScan, delay);
-      return;
-    }
     if (autoConsumeTimer || isPc || !rewriteEnabled || effectiveMode().mode !== 'auto') return;
     autoConsumeTimer = later(runAutoConsumeScan, delay);
   }
 
   // 文档一开始就给出判定：非自动模式直接确定；自动模式先套用该路由上次的结果，再由检测校正。
   if (effectiveMode().mode === 'auto') applyRemembered(); else applyDecision();
-  if (adapterForm) { decideFormNow(); scheduleAutoConsumeScan(200); }
   for (const type of ['hashchange', 'popstate']) {
-    window.addEventListener(type, () => { onRouteChangeForForm(); if (!applyRemembered()) scheduleAutoConsumeScan(); }, true);
+    window.addEventListener(type, () => { if (!applyRemembered()) scheduleAutoConsumeScan(); }, true);
   }
 
 
@@ -2645,14 +2570,14 @@
       publishedState = JSON.stringify(state);
       signal('state', { state });
       publishNavigationState();
-      if (pendingConsumed || adapterForm) sendAck();
+      if (pendingConsumed) sendAck();
       flushNativeCalls();
       scheduleStatusSample();
       return;
     }
     if (binding && data.frameId === binding.frameId && data.token === binding.token && data.type === 'safeAreaUpdate') {
       if (data.deviceSafeArea && typeof data.deviceSafeArea === 'object') deviceSafeArea = normalizeSafeArea(data.deviceSafeArea);
-      applySafeArea(adapterForm ? deviceSafeArea : (data.safeArea ?? data), data.isPc ?? isPc);
+      applySafeArea(isAppContainer ? deviceSafeArea : (data.safeArea ?? data), data.isPc ?? isPc);
       if (typeof data.stackEnabled === 'boolean') stackEnabled = data.stackEnabled && !isPc;
       if (typeof data.hasStackParent === 'boolean') hasStackParent = data.hasStackParent;
       if (typeof data.themeParam === 'string') themeParam = data.themeParam;

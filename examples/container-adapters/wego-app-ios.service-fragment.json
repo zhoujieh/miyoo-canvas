@@ -48,7 +48,8 @@
       }
     },
     "fullscreen": {
-      "param": "navigatorType"
+      "param": "navigatorType",
+      "value": "2"
     }
   }
 }
