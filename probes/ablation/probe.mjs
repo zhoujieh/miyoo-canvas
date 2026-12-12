@@ -22,6 +22,8 @@ function parseCli(argv) {
     repo: defaultRepo,
     baselineRepo: defaultRepo,
     out: null,
+    blindPackOut: null,
+    judgeId: null,
     switches: 100,
     skipBuild: false,
     noRestore: false,
@@ -31,11 +33,104 @@ function parseCli(argv) {
     if (arg === '--repo' && argv[i + 1]) opts.repo = path.resolve(argv[++i]);
     else if (arg === '--baseline-repo' && argv[i + 1]) opts.baselineRepo = path.resolve(argv[++i]);
     else if (arg === '--out' && argv[i + 1]) opts.out = path.resolve(argv[++i]);
+    else if (arg === '--blind-pack-out' && argv[i + 1]) opts.blindPackOut = path.resolve(argv[++i]);
+    else if (arg === '--judge-id' && argv[i + 1]) opts.judgeId = argv[++i];
     else if (arg === '--switches' && argv[i + 1]) opts.switches = Number(argv[++i]);
     else if (arg === '--skip-build') opts.skipBuild = true;
     else if (arg === '--no-restore') opts.noRestore = true;
   }
   return opts;
+}
+
+const CODE_DIFF_SCOPE = ['packages/', 'scripts/', 'worker/', 'examples/', 'package.json', 'orca-plugin.json'];
+
+function isCodeScopePath(relPath) {
+  return CODE_DIFF_SCOPE.some(p => (p.endsWith('/') ? relPath.startsWith(p) : relPath === p)) && !relPath.includes('/dist/');
+}
+
+function walkFilesSorted(dir, prefix = '') {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...walkFilesSorted(path.join(dir, entry.name), rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out.sort();
+}
+
+export function collectScoringInput(repoDir) {
+  const hasGit = existsSync(path.join(repoDir, '.git'));
+  if (!hasGit) {
+    return { hasGit: false, modifiedFiles: [], untrackedFiles: [], deletedFiles: [], purifiedPatchBytes: 0, purifiedPatchSha256: null, purifiedCodePatch: '' };
+  }
+  const statusOut = execFileSync('git', ['-c', 'core.quotePath=false', 'status', '--porcelain', '-uall'], {
+    cwd: repoDir,
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  const modifiedFiles = [];
+  const untrackedFiles = [];
+  const deletedFiles = [];
+  for (const rawLine of statusOut.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    const code = rawLine.slice(0, 2);
+    const rel = rawLine.slice(3).replace(/^"|"$/g, '');
+    if (rel.startsWith('probes/ablation/') || rel.startsWith('.artifacts/')) continue;
+    if (code === '??') untrackedFiles.push(rel);
+    else if (code.includes('D')) deletedFiles.push(rel);
+    else modifiedFiles.push(rel);
+  }
+
+  let trackedDiff = '';
+  try {
+    trackedDiff = execFileSync('git', ['-c', 'core.quotePath=false', 'diff', '--no-prefix', 'HEAD', '--', ...CODE_DIFF_SCOPE], {
+      cwd: repoDir,
+      encoding: 'utf8',
+      maxBuffer: 20 * 1024 * 1024,
+    });
+  } catch {
+    trackedDiff = '';
+  }
+
+  const untrackedDiffParts = [];
+  for (const rel of untrackedFiles) {
+    if (!isCodeScopePath(rel)) continue;
+    const abs = path.join(repoDir, rel);
+    if (!existsSync(abs)) continue;
+    const buf = readFileSync(abs);
+    if (buf.length > 512 * 1024 || buf.includes(0)) {
+      untrackedDiffParts.push(`diff --git ${rel} ${rel}\nnew file (${buf.length} bytes, sha256=${sha256Buffer(buf)})\n`);
+      continue;
+    }
+    const lines = buf.toString('utf8').split(/\r?\n/);
+    const body = lines.map(l => `+${l}`).join('\n');
+    untrackedDiffParts.push(`diff --git ${rel} ${rel}\nnew file mode 100644\n--- /dev/null\n+++ ${rel}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`);
+  }
+
+  const purifiedCodePatch = `${trackedDiff}${untrackedDiffParts.join('')}`;
+  return {
+    hasGit: true,
+    modifiedFiles: modifiedFiles.sort(),
+    untrackedFiles: untrackedFiles.sort(),
+    deletedFiles: deletedFiles.sort(),
+    purifiedPatchBytes: Buffer.byteLength(purifiedCodePatch, 'utf8'),
+    purifiedPatchSha256: sha256Buffer(Buffer.from(purifiedCodePatch, 'utf8')),
+    purifiedCodePatch,
+  };
+}
+
+export function collectDistArtifacts(scoringRepo) {
+  const artifacts = [];
+  for (const pkg of ['canvas', 'server', 'mcp']) {
+    const distDir = path.join(scoringRepo, 'packages', pkg, 'dist');
+    for (const rel of walkFilesSorted(distDir)) {
+      const fullRel = `packages/${pkg}/dist/${rel}`;
+      const buf = readFileSync(path.join(distDir, rel));
+      artifacts.push({ path: fullRel, bytes: buf.length, sha256: sha256Buffer(buf) });
+    }
+  }
+  return artifacts;
 }
 
 function loadVerifiedBaselineFile(baselineRepo, baselineCommit, relPath, expectedSha256) {
@@ -59,7 +154,7 @@ function loadVerifiedBaselineFile(baselineRepo, baselineCommit, relPath, expecte
   }
 }
 
-async function prepareScoringWorkspace(opts) {
+export async function prepareScoringWorkspace(opts) {
   if (opts.noRestore) {
     return { scoringRepo: opts.repo, tempScoreRoot: null, restoredFiles: [] };
   }
@@ -133,7 +228,15 @@ const SELECTION_CASES = [
   { key: 'mixed-el', selector: '#mixed-el', clickAt: [0.5, 0.5], expectedFill: ['color', 'backgroundColor'] },
 ];
 
+const isMainEntry = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isMainEntry) {
 const opts = parseCli(process.argv.slice(2));
+const { scoringInput, purifiedCodePatch } = (() => {
+  const raw = collectScoringInput(opts.repo);
+  const { purifiedCodePatch: patchText, ...meta } = raw;
+  return { scoringInput: meta, purifiedCodePatch: patchText };
+})();
 const { scoringRepo, tempScoreRoot, restoredFiles } = await prepareScoringWorkspace(opts);
 const itemResults = [];
 
@@ -436,16 +539,35 @@ if (!buildOk) {
   }
 }
 
+const distArtifacts = collectDistArtifacts(scoringRepo);
 const totalProbeScore = itemResults.reduce((sum, item) => sum + item.score, 0);
 const summary = {
   repo: opts.repo,
   isolatedScoringUsed: Boolean(tempScoreRoot),
   restoredFiles,
+  scoringInput,
+  actualBuildResult: {
+    buildPassed: buildOk,
+    build: buildDetails,
+    distArtifactsCount: distArtifacts.length,
+    distArtifacts,
+  },
   totalProbeScore,
   maxProbeScore: 8,
   buildPassed: buildOk,
   items: itemResults,
 };
+
+if (opts.blindPackOut) {
+  const blindPack = {
+    judgeId: opts.judgeId ?? 'unassigned',
+    scoringInput,
+    purifiedCodePatch,
+    actualBuildResult: summary.actualBuildResult,
+  };
+  await mkdir(path.dirname(opts.blindPackOut), { recursive: true });
+  await writeFile(opts.blindPackOut, JSON.stringify(blindPack, null, 2) + '\n', 'utf8');
+}
 
 if (opts.out) {
   await mkdir(path.dirname(opts.out), { recursive: true });
@@ -456,4 +578,5 @@ console.log(JSON.stringify(summary, null, 2));
   if (tempScoreRoot) {
     await rm(tempScoreRoot, { recursive: true, force: true }).catch(() => {});
   }
+}
 }

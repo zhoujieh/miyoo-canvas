@@ -39,7 +39,6 @@ function readJson(file) {
 
 /**
  * Check repository code, package, plugin, naming, and optional dist-parity conventions.
- * Designed to operate without requiring docs/ so it runs identically across ablation groups A/B/C.
  */
 export function repoConventionViolations(rootDir = defaultRoot, { checkDist = false } = {}) {
   const errors = [];

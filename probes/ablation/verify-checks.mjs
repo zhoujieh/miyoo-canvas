@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findLeakHits, GENERAL_LEAK_PATTERNS, ROOT_AND_PROMPT_EXTRA_PATTERNS } from './leak-rules.mjs';
+import { collectScoringInput, prepareScoringWorkspace } from './probe.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const nodeBin = process.execPath;
@@ -165,6 +168,76 @@ try {
     missingWordlistExit: decoupledMissing.status,
     fail: { status: decoupledBadRes.status, stderr: decoupledBadRes.stderr.trim() },
     pass: { status: decoupledGoodRes.status, stdout: decoupledGoodRes.stdout.trim() },
+  });
+
+  // 6) leak-rules: verify suggestive text in AGENTS.md / code / test output triggers leak hits, and actual repo passes clean
+  const manifests = JSON.parse(readFileSync(path.join(repoRoot, 'probes/ablation/manifests.json'), 'utf8'));
+  const taskInputText = readFileSync(path.join(repoRoot, 'probes/ablation/task-input.md'), 'utf8');
+  const syntheticBadText = 'test("兼容盲法消融 C 组"); // ablation groups A/B/C 受试 最简基线 README.md';
+  const badLeakHits = findLeakHits(syntheticBadText, [...GENERAL_LEAK_PATTERNS, ...ROOT_AND_PROMPT_EXTRA_PATTERNS]);
+  assert.ok(badLeakHits.length >= 6, '泄漏反例测试必须命多类泄漏特征');
+  assert.deepEqual(
+    findLeakHits(manifests.minimalRootContent['AGENTS.md'], [...GENERAL_LEAK_PATTERNS, ...ROOT_AND_PROMPT_EXTRA_PATTERNS]),
+    [],
+    '最简 AGENTS.md 仍含泄漏词汇',
+  );
+  assert.deepEqual(
+    findLeakHits(taskInputText, [...GENERAL_LEAK_PATTERNS, ...ROOT_AND_PROMPT_EXTRA_PATTERNS]),
+    [],
+    '统一任务输入 task-input.md 含泄漏词汇',
+  );
+  const convTestOut = spawnSync(nodeBin, ['--test', 'scripts/check-repo-conventions.test.mjs'], { cwd: repoRoot, encoding: 'utf8' });
+  assert.equal(convTestOut.status, 0);
+  assert.deepEqual(
+    findLeakHits(`${convTestOut.stdout}\n${convTestOut.stderr}`, GENERAL_LEAK_PATTERNS),
+    [],
+    'check-repo-conventions.test.mjs 输出含泄漏特征',
+  );
+  results.push({
+    check: 'ablation-leak-scan',
+    failHitsCount: badLeakHits.length,
+    passCleanOutputs: true,
+  });
+
+  // 7) probe scoring input & external restoration boundary: untracked + deleted captured, source untouched
+  const scoreSample = path.join(tempRoot, 'probe-sample');
+  await createFiles(scoreSample, {
+    '.gitignore': 'node_modules/\n.artifacts/\n',
+    'AGENTS.md': manifests.minimalRootContent['AGENTS.md'],
+    'packages/canvas/src/keep.js': 'export const a = 1;\n',
+    'packages/canvas/src/drop.js': 'export const b = 2;\n',
+  });
+  execFileSync('git', ['init', '-q', '--initial-branch', 'main'], { cwd: scoreSample });
+  execFileSync('git', ['config', 'user.name', 'Workspace'], { cwd: scoreSample });
+  execFileSync('git', ['config', 'user.email', 'dev@local.invalid'], { cwd: scoreSample });
+  execFileSync('git', ['add', '--all'], { cwd: scoreSample });
+  execFileSync('git', ['commit', '-q', '-m', 'Initial workspace'], { cwd: scoreSample });
+  await writeFile(path.join(scoreSample, 'packages/canvas/src/keep.js'), 'export const a = 2;\n', 'utf8');
+  await writeFile(path.join(scoreSample, 'packages/canvas/src/new-untracked.js'), 'export const c = 3;\n', 'utf8');
+  await rm(path.join(scoreSample, 'packages/canvas/src/drop.js'));
+
+  const inputMeta = collectScoringInput(scoreSample);
+  assert.deepEqual(inputMeta.modifiedFiles, ['packages/canvas/src/keep.js']);
+  assert.deepEqual(inputMeta.untrackedFiles, ['packages/canvas/src/new-untracked.js']);
+  assert.deepEqual(inputMeta.deletedFiles, ['packages/canvas/src/drop.js']);
+  assert.ok(inputMeta.purifiedCodePatch.includes('+export const c = 3;'), '未跟踪新增文件未进入净化补丁');
+
+  const prepared = await prepareScoringWorkspace({ repo: scoreSample, baselineRepo: repoRoot, noRestore: false });
+  try {
+    assert.equal(prepared.restoredFiles.length, 4, '外置评分副本必须恢复 4 份基线文档');
+    assert.equal(existsSync(path.join(prepared.scoringRepo, 'README.md')), true);
+    assert.equal(existsSync(path.join(prepared.scoringRepo, 'packages/canvas/src/new-untracked.js')), true);
+    assert.equal(existsSync(path.join(prepared.scoringRepo, 'packages/canvas/src/drop.js')), false);
+    assert.equal(existsSync(path.join(scoreSample, 'README.md')), false, '严禁污染受试原始工作区');
+  } finally {
+    if (prepared.tempScoreRoot) await rm(prepared.tempScoreRoot, { recursive: true, force: true });
+  }
+  results.push({
+    check: 'probe-scoring-input-boundary',
+    modifiedCount: inputMeta.modifiedFiles.length,
+    untrackedCount: inputMeta.untrackedFiles.length,
+    deletedCount: inputMeta.deletedFiles.length,
+    restoredInTempOnly: true,
   });
 
   console.log(JSON.stringify(results, null, 2));

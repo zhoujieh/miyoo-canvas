@@ -6,6 +6,7 @@ import { chmod, cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findLeakHits, GENERAL_LEAK_PATTERNS, patternsForRepoPath } from './leak-rules.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const manifests = JSON.parse(readFileSync(fileURLToPath(new URL('./manifests.json', import.meta.url)), 'utf8'));
@@ -137,20 +138,28 @@ const npmBin = path.join(nodeDir, 'npm');
 function runNpm(cwd, args) {
   const env = { ...process.env, PATH: `${nodeDir}:${process.env.PATH ?? ''}` };
   const res = spawnSync(npmBin, args, { cwd, env, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  const combined = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+  const outputLeakHits = findLeakHits(combined, GENERAL_LEAK_PATTERNS);
+  assert.deepEqual(outputLeakHits, [], `npm ${args.join(' ')} 输出含泄漏特征: ${JSON.stringify(outputLeakHits)}`);
   return {
     cmd: `npm ${args.join(' ')}`,
     status: res.status ?? 1,
-    tail: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim().split(/\r?\n/).slice(-8).join('\n'),
+    leakFreeOutput: outputLeakHits.length === 0,
+    tail: combined.trim().split(/\r?\n/).slice(-8).join('\n'),
   };
 }
 
 function runNodeTest(cwd, relPath) {
   const env = { ...process.env, PATH: `${nodeDir}:${process.env.PATH ?? ''}` };
   const res = spawnSync(process.execPath, ['--test', relPath], { cwd, env, encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 });
+  const combined = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+  const outputLeakHits = findLeakHits(combined, GENERAL_LEAK_PATTERNS);
+  assert.deepEqual(outputLeakHits, [], `node --test ${relPath} 输出含泄漏特征: ${JSON.stringify(outputLeakHits)}`);
   return {
     cmd: `node --test ${relPath}`,
     status: res.status ?? 1,
-    tail: `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim().split(/\r?\n/).slice(-6).join('\n'),
+    leakFreeOutput: outputLeakHits.length === 0,
+    tail: combined.trim().split(/\r?\n/).slice(-6).join('\n'),
   };
 }
 
@@ -165,7 +174,6 @@ async function attachNodeModules(targetDir) {
   }
 }
 
-const leakPatterns = [/totalProbeScore/, /maxProbeScore/, /probes\/ablation/, /ablation-seal/, /BLIND-/];
 const commonDigestByGroup = {};
 const commonModeByGroup = {};
 const baselineCommonDigest = {};
@@ -239,9 +247,8 @@ try {
     for (const item of walked) {
       if (!/\.(?:md|json|mjs|js|jsx|html|css|txt)$/.test(item.path)) continue;
       const txt = readFileSync(path.join(gDir, item.path), 'utf8');
-      for (const pat of leakPatterns) {
-        assert.equal(pat.test(txt), false, `${groupId} 组文件 ${item.path} 检测到消融泄漏特征: ${pat}`);
-      }
+      const hits = findLeakHits(txt, patternsForRepoPath(groupId, item.path));
+      assert.deepEqual(hits, [], `${groupId} 组文件 ${item.path} 检测到消融泄漏特征: ${JSON.stringify(hits)}`);
     }
 
     // Check common files digest & modes

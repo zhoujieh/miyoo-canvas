@@ -26,7 +26,7 @@ test('实测 当前仓库通过 repoConventionViolations 检查（含 --check-di
   assert.deepEqual(repoConventionViolations(repoRoot, { checkDist: true }), []);
 });
 
-test('实测 删除 docs/ 后仍通过检查（兼容盲法消融 C 组）', async () => {
+test('实测 仅保留代码与包清单目录时仍通过检查', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-conv-c-'));
   try {
     for (const item of ['package.json', 'orca-plugin.json', 'packages', 'scripts', 'worker', 'examples']) {

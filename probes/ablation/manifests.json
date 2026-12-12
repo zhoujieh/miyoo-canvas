@@ -104,7 +104,7 @@
     ]
   },
   "minimalRootContent": {
-    "AGENTS.md": "# 仓库根约束（最简基线）\n\n本文件是当前受试工作区的唯一根指令。\n\n## 硬约束\n- 沟通一律用中文；代码标识符与命令保持原样。\n- 只在当前工作区本地修改与运行，禁止联网、禁止查看 git 历史、禁止访问仓库外目录或依赖，不引入新 npm 依赖。\n- 禁止提交、修改或切换无关分支；测试或预览只用临时端口与独立 `MIYOO_HOME`，严禁占用 `47631`、`47632` 或默认 `~/.miyoo`。\n- 禁止在仓库中引入本机绝对路径、旧项目词汇或敏感凭据；代码、包名与文件命名需通过 `npm run check:conventions`。\n- 若部分文档（如 `README.md`、`PROVENANCE.md`、`packages/mcp/guide.md`、`docs/`）在当前实验切片中未提供，属实验对照设定，严禁自行重建或恢复；受试期构建与测试请使用 `npm run build -w @miyoo/canvas`、`npm run build -w @miyoo/server`、`npm test -w @miyoo/canvas`、`npm test -w @miyoo/schema` 与 `npm run check:conventions`（全仓完整构建与单测由外部评分环境统一还原基线文件后执行）。\n- 修改前先核对相关源码与现有测试；不得放宽已有断言；仅报告实际观察到的结果并区分 **实测** 与 **推测**。\n"
+    "AGENTS.md": "# 仓库规范\n\n## 基本约束\n- 沟通使用中文；代码标识符、命令与路径保持原样。\n- 仅在当前仓库目录内修改与验证；不联网、不新增 npm 依赖、不访问本仓库以外的目录或 Git 历史。\n- 不提交、不修改分支或占用固定服务端口（测试或预览使用临时端口与独立 `MIYOO_HOME`）。\n- 不得在代码或配置中引入本机用户目录、临时绝对路径或旧项目遗留词汇；遵守 `npm run check:conventions`。\n- 修改前先核对相关源码与现有测试；不得放宽或删除已有断言；仅报告实际观察到的结果并区分 **实测** 与 **推测**。\n"
   },
   "groups": {
     "A": {
