@@ -10,10 +10,10 @@
 npm ci
 npm run build
 npm test
-npm start
+npm run preview
 ```
 
-在浏览器中打开 [miyoo.localhost:47631](http://miyoo.localhost:47631/)，默认加载 `examples/schema-v0`。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
+在浏览器中打开 [miyoo.localhost:47632](http://miyoo.localhost:47632/)（开发预览，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离；若直接启动安装版默认端口 `47631` 可改用 `npm start`），默认加载 `examples/schema-v0`。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
 
 可用 `npm start -- --project <目录> --profile <本机配置目录>` 加载自己的描述文件。`--project` 指向包含 `canvas/` 的目录，本机覆盖层通过可选的 `--profile` 参数加载。把相对路径图片放在项目的 `canvas/assets/` 中。
 

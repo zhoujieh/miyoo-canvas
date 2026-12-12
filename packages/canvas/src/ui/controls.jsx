@@ -31,9 +31,10 @@ export { CodeBlock } from '@astryxdesign/core/CodeBlock';
 export { Theme } from '@astryxdesign/core/theme';
 export { iconTheme as neutralTheme } from './icons';
 
-function skin(Component, base) {
+function skin(Component, base, control = false) {
   return function Control({ className, ...props }) {
-    return <Component {...props} className={[base, className].filter(Boolean).join(' ')} />;
+    const merged = [base, className].filter(Boolean).join(' ');
+    return <Component {...props} {...(control ? { controlClassName: merged } : { className: merged })} />;
   };
 }
 
@@ -45,10 +46,10 @@ export function IconButton({ tool, className, icon, label, ...props }) {
     aria-label={label} {...props}>{icon}</button>;
   return <StyledIconButton className={className} icon={icon} label={label} {...props} />;
 }
-export const TextInput = skin(AstryxTextInput, 'ui-input');
-export const NumberInput = skin(AstryxNumberInput, 'ui-input');
+export const TextInput = skin(AstryxTextInput, 'ui-input', true);
+export const NumberInput = skin(AstryxNumberInput, 'ui-input', true);
 export const TextArea = skin(AstryxTextArea, 'ui-input');
-export const Selector = skin(AstryxSelector, 'ui-input');
+export const Selector = skin(AstryxSelector, 'ui-input', true);
 export const Dialog = skin(AstryxDialog, 'ui-dialog');
 export const Drawer = skin(AstryxDrawer, 'ui-drawer');
 

@@ -20,10 +20,16 @@ export function resolveBoardSize(board, canvas, profile) {
   };
   const resolved = resolve(board?.device) ?? resolve(canvas?.defaults?.device) ?? DEVICE_PRESETS.phone;
   const isPc = resolved.kind === 'pc' || resolved.category === 'pc';
-  const landscape = !isPc && board?.context?.orientation === 'landscape';
+  const orientationLocked = Boolean(isPc || resolved.orientationLocked);
+  const defaultOrientation = resolved.defaultOrientation === 'landscape' ? 'landscape' : 'portrait';
+  const requestedOrientation = board?.context?.orientation === 'landscape' || board?.context?.orientation === 'portrait'
+    ? board.context.orientation
+    : defaultOrientation;
+  const orientation = orientationLocked ? defaultOrientation : requestedOrientation;
+  const rotated = orientation !== defaultOrientation;
   return {
-    w: landscape ? resolved.h : resolved.w,
-    h: landscape ? resolved.w : resolved.h,
+    w: rotated ? resolved.h : resolved.w,
+    h: rotated ? resolved.w : resolved.h,
   };
 }
 

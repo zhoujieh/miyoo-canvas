@@ -382,19 +382,27 @@ try {
     assert.deepEqual(await style('checkout', 'color'), ['rgb(18, 52, 86)', 'rgb(18, 52, 86)', 'important']);
 
     const fontSize = await labeledInput('字号');
-    const step = await b.evaluate(selector => {
-      const wrapper = document.querySelector(selector).closest('.astryx-number-input');
-      const button = [...wrapper.querySelectorAll('button')][0];
-      button.dataset.testStepper = '';
-      return '[data-test-stepper]';
-    }, fontSize);
-    await b.click(step);
+    assert.equal(await b.evaluate(() => document.querySelectorAll(
+      '[data-testid="element-editor"] button:is([aria-label^="Increment "], [aria-label^="Decrement "]), [data-testid="element-editor"] [class*="stepper" i], [data-testid="element-editor"] input[type="number"]'
+    ).length), 0);
+    await b.focus(fontSize);
+    await b.key('ArrowUp');
     await computed('checkout', 'font-size', '17px');
+    await b.key('ArrowUp', 8);
+    await computed('checkout', 'font-size', '27px');
+    await b.click(button('选择字号预设'));
+    await chooseOption('20');
+    await computed('checkout', 'font-size', '20px');
     await editNumber('字号', '22');
     await computed('checkout', 'font-size', '22px');
     await editNumber('不透明度', '65');
     await computed('checkout', 'opacity', '0.65');
-    await clickNamed('还原不透明度');
+    assert.deepEqual(await b.evaluate(() => ({
+      dots: document.querySelectorAll('.canvas-inspector-field[data-changed]').length,
+      inlineResets: document.querySelectorAll('.canvas-inspector-field button[aria-label^="还原"]').length,
+      panelUndo: document.querySelectorAll('.canvas-style-inspector button[aria-label^="撤销"], .canvas-style-inspector button[aria-label^="重做"]').length,
+    })), { dots: 0, inlineResets: 0, panelUndo: 0 });
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'opacity', '1');
     await editNumber('水平内边距', '20');
     await computed('checkout', 'padding', '10px 20px');
@@ -403,6 +411,13 @@ try {
     await b.click(button('编辑内边距 CSS 值'));
     await b.wait('input[data-style-property="padding"]');
     await rawMode(true);
+    assert.equal(await b.evaluate(() => {
+      const toggle = document.querySelector('button[aria-label="编辑 CSS 值"]');
+      const sibling = [...document.querySelectorAll('.canvas-style-inspector .ui-panel-actions button')]
+        .find(node => node !== toggle);
+      return toggle?.getAttribute('aria-pressed') === 'true' && sibling &&
+        getComputedStyle(toggle).color === getComputedStyle(sibling).color;
+    }), true);
     assert.equal(await b.evaluate(() => document.querySelectorAll('input[data-style-property]').length), 20);
     await edit('color', 'rgb(160, 35, 70)');
     await computed('checkout', 'color', 'rgb(160, 35, 70)');
@@ -485,7 +500,7 @@ try {
       assert.equal((await command('checkout', 'applyStyles', { selector: '#checkout-link', patch: { [prop]: value } })).ok, false);
     }
 
-    await clickNamed('还原字号');
+    await edit('fontSize', '');
     await computed('checkout', 'font-size', '16px');
     assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     await b.focus(plane);
@@ -637,16 +652,18 @@ try {
     await b.focus(plane);
     await b.key('v');
     await visibleText(panelTitle, '确认订单');
-    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-actions');
-    await clickNamed('撤销属性修改', '[popover]:popover-open');
+    assert.deepEqual(await b.evaluate(() => ({
+      historyMenu: document.querySelectorAll('.workspace-inspector [aria-label="属性修改记录"]').length,
+      panelUndo: document.querySelectorAll('.workspace-inspector button[aria-label^="撤销"], .workspace-inspector button[aria-label^="重做"]').length,
+    })), { historyMenu: 0, panelUndo: 0 });
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
     await waitFor(async () => await savedDevice() === 'studio-tablet', '撤销自定义设备');
     await visibleText(device, "studio-tablet");
     await waitFor(() => b.evaluate(selector => {
       const frame = document.querySelector(selector);
       return frame.offsetWidth === 720 && frame.offsetHeight === 960;
     }, iframe("checkout")), "预设画板渲染为 720 × 960");
-    await clickNamed('属性修改记录', '.workspace-inspector .ui-panel-actions');
-    await clickNamed('撤销属性修改', '[popover]:popover-open');
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
     await waitFor(async () => (await savedDevice()) === undefined, '撤销设备预设');
     await visibleText('.workspace-inspector', '390 × 700');
 
@@ -807,12 +824,13 @@ try {
 
     // 验证程序化切换元素时输入焦点不丢失
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-    await b.focus(field('margin'));
-    assert.equal(await b.evaluate(() => document.activeElement?.dataset?.styleProperty), 'margin', '聚焦外边距输入框');
+    const marginInput = await labeledInput('外边距');
+    await b.focus(marginInput);
+    assert.equal(await b.evaluate(() => [...document.activeElement?.labels ?? []].some(label => label.textContent.trim() === '外边距')), true, '聚焦外边距输入框');
     // 通过真实桥接选中另一元素时，保持焦点不丢失
     await command('checkout', 'selectElement', { selector: '#checkout-link' });
     await waitFor(async () => (await b.text('.workspace-inspector .ui-panel-subtitle'))?.includes('#checkout-link'), '切回 #checkout-link');
-    assert.equal(await b.evaluate(() => document.activeElement?.dataset?.styleProperty), 'margin', '切换元素后输入焦点不丢失');
+    assert.equal(await b.evaluate(() => [...document.activeElement?.labels ?? []].some(label => label.textContent.trim() === '外边距')), true, '切换元素后输入焦点不丢失');
     console.log('实测 连续点选 5 个不同元素（0-300ms 随机间隔）面板完整展开、根节点不重建、无展开动画、scrollTop 与输入焦点均保留');
 
     await command('checkout', 'clearSelection');

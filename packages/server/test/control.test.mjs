@@ -487,3 +487,65 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
   assert.equal(pidAlive(validProbe.pid), false);
   await assert.rejects(lstat(legacyProbeLockFilePath()), { code: 'ENOENT' });
 });
+
+test('非默认端口下的服务启停、MIYOO_PORT 自动加锁与旧锁令牌优雅关闭', { timeout: 15000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-nondefault-'));
+  const miyooHome = path.join(tmp, 'home');
+  const project = path.join(tmp, 'project');
+  await cp(fixture, project, { recursive: true });
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  const port = await getFreePort();
+  const origin = `http://miyoo.localhost:${port}`;
+  let child = null;
+
+  t.after(async () => {
+    await stopRunningServer({ origin, port }).catch(() => {});
+    if (child && pidAlive(child.pid)) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 通过 MIYOO_PORT 启动 server.mjs（不显式传 --lock），也应自动写入 server.<port>.lock。
+  child = spawn(process.execPath, [serverScript, '--project', project, '--idle-ms', '60000'], {
+    env: {
+      ...process.env,
+      MIYOO_HOME: miyooHome,
+      MIYOO_PORT: String(port),
+      MIYOO_CANVAS_DIST: canvasDist,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let ready = false;
+  const deadline = performance.now() + 6000;
+  while (performance.now() < deadline) {
+    const st = await fetchServerStatus(origin);
+    if (st?.ok && st.port === port) {
+      ready = true;
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(ready, true, '非默认端口服务应正常启动并响应 /api/status');
+
+  const lock = await readServerLock(port);
+  assert.equal(lock?.pid, child.pid);
+  assert.equal(lock?.port, port);
+  assert.equal(lock?.version, RUNTIME_VERSION);
+
+  // 2) 将令牌转移到旧格式 server.lock（移除 server.<port>.lock），stopRunningServer 在非 47631 端口仍可通过控制令牌优雅退出。
+  await writeFile(legacyLockFilePath(), JSON.stringify({
+    pid: lock.pid,
+    port,
+    token: lock.token,
+  }), { mode: 0o600 });
+  await rm(lockFilePath(port));
+
+  assert.equal(await stopRunningServer({ origin, port }), true);
+  assert.equal(pidAlive(child.pid), false, '非默认端口携带旧锁令牌时应优雅退出');
+});

@@ -1,12 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, DropdownMenu, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
+import { Button, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { categoryForDevice, defaultDeviceForCategory, deviceCategoryLabels, devicePresets, listedPresetsForCategory } from './devices.mjs';
 import { PreviewDialog } from '../workspace/preview-dialog';
 import { Field, Segmented } from '../ui';
-import { InspectorSection } from '../inspector/canvas-inspector-controls';
+import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
 import { useAppStackState } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
@@ -17,7 +17,7 @@ const scenesFields = {
   status: { label: '状态', icon: 'Activity', options: boardStatusLabels },
   theme: { label: '主题', icon: 'Palette', options: { light: '浅色', dark: '深色' } },
 };
-const linkFields = { label: { label: '连线标签', placeholder: '添加连线标签' } };
+const linkFields = { label: { label: '连线标签', placeholder: '添加连线标签', icon: 'Link2' } };
 const customProperty = ':custom-property';
 const boardGroups = ['基本', '设备', '安全区', '连线'];
 
@@ -136,7 +136,7 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
   </VStack>;
 }
 
-function PropertyForm({ target, item, fields, etag, history, children }) {
+function PropertyForm({ target, item, fields, etag, history, className, children }) {
   const [draft, setDraft] = useState(null);
   const [errors, setErrors] = useState({});
   const dirty = Boolean(draft && Object.keys(draft.values).length);
@@ -183,32 +183,45 @@ function PropertyForm({ target, item, fields, etag, history, children }) {
   }
 
   const value = key => draft?.values[key] ?? asText(draft?.base.item[key] ?? item[key]);
-  function field(key) {
+  function field(key, { span } = {}) {
     const errorId = (target.scene ?? target.link) + '-' + key + '-error';
-    return <VStack gap={1}>
+    return <VStack gap={1} className={span === 2 ? 'ui-panel-grid-span-2' : undefined}>
       <BoardField field={fields[key]} value={value(key)} onChange={next => change(key, next)}
         pending={history.pending} error={errors[key]} describedBy={errors[key] ? errorId : undefined} />
       {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
     </VStack>;
   }
+  function stepDimension(event, current, apply) {
+    if (history.pending || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const typed = Number(event.currentTarget.value);
+    const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed) ? typed : Number(current);
+    if (!Number.isFinite(base)) return;
+    apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 }));
+  }
   function device({ board, data, stack, onSelect, onCategory, onOrientation }) {
     const raw = draft?.values.device;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
-    return <VStack gap={1}>
+    return <>
       <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
         orientation={board.device.orientation} disabled={history.pending || dirty}
         onSelect={onSelect} onCategory={onCategory} onOrientation={onOrientation} />
-      <HStack className="ui-board-dimensions" gap={1}>
-        <Field icon={<span aria-hidden="true">W</span>} unit="px" aria-label="画板宽度" inputMode="decimal" value={w}
-          readOnly={history.pending} onChange={event => change('device', event.target.value + ' × ' + h)} />
-        <Field icon={<span aria-hidden="true">H</span>} unit="px" aria-label="画板高度" inputMode="decimal" value={h ?? board.h}
-          readOnly={history.pending} onChange={event => change('device', w + ' × ' + event.target.value)} />
-      </HStack>
-      {stack?.tabNotice && <Text type="caption" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
-      {errors.device && <Text type="caption" role="alert">{errors.device}</Text>}
-    </VStack>;
+      <div className="ui-board-dimensions ui-panel-grid-row">
+        <Field icon={<span aria-hidden="true">W</span>} aria-label="画板宽度" inputMode="decimal" value={w}
+          readOnly={history.pending}
+          onChange={event => change('device', event.target.value + ' × ' + h)}
+          onKeyDown={event => stepDimension(event, w, next => change('device', next + ' × ' + h))} />
+        <Field icon={<span aria-hidden="true">H</span>} aria-label="画板高度" inputMode="decimal" value={h ?? board.h}
+          readOnly={history.pending}
+          onChange={event => change('device', w + ' × ' + event.target.value)}
+          onKeyDown={event => stepDimension(event, h ?? board.h, next => change('device', w + ' × ' + next))} />
+      </div>
+      {stack?.tabNotice && <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
+      {errors.device && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{errors.device}</Text>}
+    </>;
   }
-  return <form data-board-dirty={dirty || undefined} onSubmit={submit} onKeyDown={event => {
+  return <form className={className} data-board-dirty={dirty || undefined} onSubmit={submit} onKeyDown={event => {
     if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
   }}>
     <VStack gap={1}>
@@ -237,16 +250,6 @@ export function HistoryActions({ history, subject = '属性修改' }) {
   </>;
 }
 
-export function BoardHistoryMenu({ history }) {
-  return <DropdownMenu placement="below" alignment="end" presentation="popover"
-    renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost" label="属性修改记录"
-      icon={<Glyph name="Ellipsis" />} />}
-    items={[
-      { label: "撤销属性修改", icon: <Glyph name="Undo2" />, isDisabled: history.pending || !history.canUndo, onClick: () => history.restore() },
-      { label: "重做属性修改", icon: <Glyph name="Redo2" />, isDisabled: history.pending || !history.canRedo, onClick: () => history.restore(true) },
-    ]} />;
-}
-
 export function BoardProperties({ data, id, boards, bridges, history, oversizedServices }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
   const [customPreset, setCustomPreset] = useState(false);
@@ -269,7 +272,8 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
   async function saveOrientation(orientation) {
     if (orientation === board.device.orientation) return;
     const base = { item, etag };
-    const next = orientation === 'portrait' && !item.context?.orientation ? null : orientation;
+    const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
+    const next = orientation === defaultOrientation && !item.context?.orientation ? null : orientation;
     const result = await history.save({ scene: id }, { context: { orientation: next } }, base);
     if (!result.ok) history.report(result);
   }
@@ -291,23 +295,20 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     const result = await history.save({ scene: id }, changes, { item, etag });
     if (!result.ok) history.report(result);
   }
-  const service = board.source?.kind === 'url' ? data.runtime?.services?.find(entry => entry.id === board.source.service) : null;
-  const appContainer = service?.container?.kind === 'app' && board.context?.host !== 'browser';
   return <VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
-        {section('基本', <>{field('title')}<HStack gap={1} className="ui-board-dimensions">{field('status')}{field('theme')}</HStack></>)}
-        {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
+        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status')}{field('theme')}</div></>)}
+        {section('设备', <>{device({ board, data, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device', { span: 2 })}</>)}
       </>}
     </PropertyForm>
-    {!appContainer && section('安全区', <SafeAreaSetting id={id} item={item} board={board} history={history} etag={etag} />)}
-    {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
+    {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} className="ui-panel-grid-span-2" target={{ link: link.id }}
       item={link} fields={linkFields} etag={etag} history={history}>
       {({ field }) => <>
         <Text type="caption" color="tertiary">{(boards.get(link.from)?.title ?? link.from) + ' → ' + (boards.get(link.to)?.title ?? link.to)}</Text>
         {field('label')}
       </>}
-    </PropertyForm>) : <Text type="caption" color="tertiary">暂无连线</Text>)}
+    </PropertyForm>) : <Text type="caption" className="ui-panel-grid-span-2" color="tertiary">暂无连线</Text>)}
     {sizeDialog && <SizeDialog size={board} pending={history.pending} onClose={() => setSizeDialog(null)}
       onApply={next => saveDevice(next, sizeDialog)} />}
   </VStack>;
@@ -327,24 +328,6 @@ const orientationOptions = [
 const presetName = id => Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id;
 const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
-
-const safeAreaModeOptions = [
-  { value: 'auto', label: '自动' },
-  { value: 'page', label: '页面自理' },
-  { value: 'host', label: '画布代垫' },
-];
-
-function SafeAreaSetting({ id, item, board, history, etag }) {
-  const mode = item.context?.safeAreaMode ?? 'auto';
-  const live = board.source?.kind === 'url' && !board.device.isPc;
-  async function save(next) {
-    if (next === mode) return;
-    const result = await history.save({ scene: id }, { context: { safeAreaMode: next === 'auto' ? null : next } }, { item, etag });
-    if (!result.ok) history.report(result);
-  }
-  return <Segmented label="安全区" layout="fill" options={safeAreaModeOptions} value={mode}
-    isDisabled={!live || history.pending} onChange={save} />;
-}
 
 function SizeDialog({ size, pending, onClose, onApply }) {
   const id = useId();
@@ -389,18 +372,18 @@ function DeviceSelector({ board, data, device, orientation, disabled, onSelect, 
   const placeholder = typeof device === 'string'
     ? presetName(device)
     : `${Math.round(device.w)} × ${Math.round(device.h)}`;
-  return <VStack gap={1}>
-    <Segmented label="设备类别" layout="fill" options={deviceCategories} value={category}
+  return <>
+    <Segmented label="设备类别" layout="fill" className="ui-panel-grid-span-2" options={deviceCategories} value={category}
       isDisabled={disabled} onChange={onCategory} />
-    <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
+    <Field icon={<Glyph name="Monitor" />} className="ui-board-select ui-panel-grid-span-2">
       <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
         renderValue={option => presetName(option.value)}
         placeholder={placeholder}
         isDisabled={disabled} onChange={onSelect} />
     </Field>
-    {category !== 'pc' && !board.device.isPc && <div title={board.device.orientationLocked ? 'iPhone Duo 不支持横竖屏切换' : undefined}>
+    {category !== 'pc' && !board.device.isPc && <div className="ui-panel-grid-span-2" title={board.device.orientationLocked ? 'iPhone Duo 不支持横竖屏切换' : undefined}>
       <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
         value={orientation} isDisabled={disabled || Boolean(board.device.orientationLocked)} onChange={onOrientation} />
     </div>}
-  </VStack>;
+  </>;
 }

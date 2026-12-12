@@ -74,9 +74,9 @@ export function ListRow({ text, icon, meta, stacked, actions, selected, compact,
 
 export function Field({ icon, unit, changed, className, children, ...props }) {
   return <span className={classes('ui-field', className)} data-changed={changed || undefined}>
-    {icon}
+    {icon && <span className="ui-field-prefix" aria-hidden="true">{icon}</span>}
     {children ?? <input {...props} />}
-    {unit && <span aria-hidden="true">{unit}</span>}
+    {unit && <span className="ui-field-unit" aria-hidden="true">{unit}</span>}
   </span>;
 }
 
@@ -101,7 +101,7 @@ export function ToolButton({ label, icon, morph, size = 20, selected, className,
     icon={morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />} {...props} />;
 }
 
-export function Segmented({ label, options, value, onChange, isDisabled, layout }) {
+export function Segmented({ label, options, value, onChange, isDisabled, layout, className }) {
   const ref = useRef(null);
   const selected = options.findIndex(option => option.value === value);
   const select = index => {
@@ -123,7 +123,7 @@ export function Segmented({ label, options, value, onChange, isDisabled, layout 
     event.preventDefault();
     select(next);
   }
-  return <div ref={ref} className="ui-segmented" role="radiogroup" aria-label={label} data-layout={layout}
+  return <div ref={ref} className={classes('ui-segmented', className)} role="radiogroup" aria-label={label} data-layout={layout}
     style={{ '--segment-count': options.length, '--segment-selected': selected }} onKeyDown={onKeyDown}>
     <span className="ui-segment-thumb" aria-hidden="true" hidden={selected < 0} />
     {options.map(({ value: option, label, icon }, index) => <button key={option} type="button" role="radio"

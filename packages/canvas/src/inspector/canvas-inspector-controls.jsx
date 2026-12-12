@@ -11,19 +11,24 @@ import { Collapse } from '../ui/motion';
 export function InspectorSection({ title, action, count, expanded = true, onToggle, children }) {
   const id = useId();
   return <section aria-label={title} className="canvas-inspector-section">
-      <HStack gap={1} vAlign="center" className="canvas-inspector-section-title">
-        <SectionHeader title={title} count={count} expanded={expanded} controls={id} onToggle={onToggle} />
+      <div className="canvas-inspector-section-title ui-panel-grid">
+        <SectionHeader title={title} count={count} expanded={expanded} controls={id} onToggle={onToggle} trailingChevron />
         {action}
-      </HStack>
-      <Collapse id={id} open={expanded}><VStack gap={1} className="ui-inspector-fields">{children}</VStack></Collapse>
+      </div>
+      <Collapse id={id} open={expanded}><div className="ui-inspector-fields ui-panel-grid">{children}</div></Collapse>
   </section>;
 }
 
-export function InspectorField({ label, children, changed }) {
-  return <VStack gap={0.5} className="canvas-inspector-field" data-changed={changed || undefined}>
+export function InspectorField({ label, children, span }) {
+  return <VStack gap={0.5} className={['canvas-inspector-field', span === 2 && 'ui-panel-grid-span-2'].filter(Boolean).join(' ')}>
     {label && <Text type="caption" size="sm" color="secondary" maxLines={1}>{label}</Text>}
     <HStack gap={1} vAlign="center">{children}</HStack>
   </VStack>;
+}
+
+export function prefixIcon(icon) {
+  if (!icon) return undefined;
+  return <span className="astryx-icon ui-field-prefix" aria-hidden="true">{typeof icon === 'string' ? <Glyph name={icon} /> : icon}</span>;
 }
 
 export function CssInput({ item, icon, color, onChange }) {
@@ -44,7 +49,7 @@ export function CssInput({ item, icon, color, onChange }) {
     }
   }, [displayValue, item.targetKey]);
   return <StackItem size="fill">
-    <TextInput label={item.label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%" value={draft}
+    <TextInput label={item.label} isLabelHidden startIcon={prefixIcon(icon)} size="sm" width="100%" value={draft}
       title={color && displayValue !== item.value ? item.value : undefined}
       placeholder={item.original} statusVariant="tooltip" isDisabled={item.disabled} data-style-property={item.property}
       status={invalid ? { type: 'error', message: '请输入有效的 CSS 值' } : undefined}
@@ -67,16 +72,35 @@ export function CssInput({ item, icon, color, onChange }) {
   </StackItem>;
 }
 
-export function AxisInput({ icon, label, value, onChange, steppers = false, units = 'px', min, max, step, disabled, placeholder, targetKey }) {
+export function stepNumericValue(base, direction, { step = 1, shift = false, min, max } = {}) {
+  const amount = shift ? (step < 1 ? 1 : 10) : step;
+  let next = Number((base + direction * amount).toFixed(4));
+  if (min != null) next = Math.max(min, next);
+  if (max != null) next = Math.min(max, next);
+  return next;
+}
+
+export function AxisInput({ icon, label, value, onChange, units = null, min, max, step = 1, disabled, placeholder, targetKey }) {
   const interaction = useRef(null);
   useEffect(() => { interaction.current = null; }, [targetKey]);
+  function onKeyDown(event) {
+    if (disabled || !event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const typed = Number(event.currentTarget.value);
+    const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed)
+      ? typed : (Number.isFinite(value) ? value : 0);
+    const next = stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { step, shift: true, min, max });
+    onChange(next, interaction.current);
+  }
   return <StackItem size="fill">
-    <NumberInput label={label} isLabelHidden startIcon={typeof icon === 'string' ? <Glyph name={icon} /> : icon} size="sm" width="100%"
+    <NumberInput label={label} isLabelHidden startIcon={prefixIcon(icon)} size="sm" width="100%"
       value={value} isDisabled={disabled} placeholder={placeholder}
       onChange={next => { if (Number.isFinite(next)) onChange(next, interaction.current); }}
       onFocus={() => { interaction.current = crypto.randomUUID(); }}
       onBlur={() => { interaction.current = null; }}
-      hasNumberSteppers={steppers} isWheelEnabled={false}
+      onKeyDown={onKeyDown}
+      hasNumberSteppers={false} isWheelEnabled={false}
       formatValue={number => String(Number(number.toFixed(1)))}
       units={units} min={min} max={max} step={step} />
   </StackItem>;
@@ -179,13 +203,20 @@ function ColorPicker({ initial, onChange }) {
   </VStack>;
 }
 
+const subscribeNoop = () => () => {};
+const defaultThemeSnapshot = () => ({ mode: 'light' });
+
 export function Swatch({ item, previewValue, onChange, onRestore }) {
   const [open, setOpen] = useState(false);
-  const mode = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot).mode;
+  const mode = useSyncExternalStore(
+    themeStore?.subscribe ?? subscribeNoop,
+    themeStore?.getSnapshot ?? defaultThemeSnapshot,
+    themeStore?.getSnapshot ?? defaultThemeSnapshot,
+  ).mode;
   const value = previewValue ?? (CSS.supports('color', item.value) && !item.value.startsWith('var(')
     ? item.value : item.original);
   const swatch = CSS.supports('color', value) && !value.startsWith('var(') ? value : undefined;
-  const lowContrast = swatch && isLowContrastSwatch(swatch, mode);
+  const lowContrast = swatch && isLowContrastSwatch(swatch, mode, 1.5, { backdrop: 'control' });
   return <Popover label={item.label} placement="start" alignment="start" width={248}
     isOpen={open} onOpenChange={setOpen}
     content={open && <VStack gap={3} onKeyDown={event => {

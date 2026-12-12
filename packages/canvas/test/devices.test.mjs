@@ -91,23 +91,41 @@ test('categoryForDevice 与 deviceGeometry 正确处理横竖屏、安全区、�
   assert.deepEqual([ipadLand.statusPosition, ipadLand.cameraCutout, ipadLand.orientationLocked], ['top', false, false]);
 });
 
-test('iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标记与横屏锁定', () => {
+test('iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标记与横竖屏切换', () => {
   const outer = deviceGeometry({ device: 'iphone-duo-outer' });
   assert.deepEqual(
     [outer.w, outer.h, outer.top, outer.right, outer.bottom, outer.left, outer.statusPosition, outer.cameraCutout, outer.orientationLocked, outer.orientation],
-    [466, 678, 0, 84, 34, 0, 'right', true, true, 'portrait'],
+    [466, 678, 0, 84, 34, 0, 'right', true, false, 'portrait'],
+  );
+
+  const outerPortrait = deviceGeometry({ device: 'iphone-duo-outer', context: { orientation: 'portrait' } });
+  assert.deepEqual(
+    [outerPortrait.w, outerPortrait.h, outerPortrait.orientation],
+    [466, 678, 'portrait'],
+  );
+
+  const outerLandscape = deviceGeometry({ device: 'iphone-duo-outer', context: { orientation: 'landscape' } });
+  assert.deepEqual(
+    [outerLandscape.w, outerLandscape.h, outerLandscape.top, outerLandscape.right, outerLandscape.bottom, outerLandscape.left, outerLandscape.statusPosition, outerLandscape.cameraCutout, outerLandscape.orientationLocked, outerLandscape.orientation],
+    [678, 466, 0, 84, 34, 0, 'right', true, false, 'landscape'],
   );
 
   const unfolded = deviceGeometry({ device: 'iphone-duo-unfolded' });
   assert.deepEqual(
     [unfolded.w, unfolded.h, unfolded.top, unfolded.right, unfolded.bottom, unfolded.left, unfolded.statusPosition, unfolded.cameraCutout, unfolded.orientationLocked, unfolded.orientation],
-    [951, 669, 0, 84, 34, 0, 'right', false, true, 'portrait'],
+    [951, 669, 0, 84, 34, 0, 'right', false, false, 'landscape'],
   );
 
-  const forcedLandscape = deviceGeometry({ device: 'iphone-duo-unfolded', context: { orientation: 'landscape' } });
+  const unfoldedLandscape = deviceGeometry({ device: 'iphone-duo-unfolded', context: { orientation: 'landscape' } });
   assert.deepEqual(
-    [forcedLandscape.w, forcedLandscape.h, forcedLandscape.top, forcedLandscape.right, forcedLandscape.bottom, forcedLandscape.left, forcedLandscape.orientation],
-    [951, 669, 0, 84, 34, 0, 'portrait'],
+    [unfoldedLandscape.w, unfoldedLandscape.h, unfoldedLandscape.orientation],
+    [951, 669, 'landscape'],
+  );
+
+  const unfoldedPortrait = deviceGeometry({ device: 'iphone-duo-unfolded', context: { orientation: 'portrait' } });
+  assert.deepEqual(
+    [unfoldedPortrait.w, unfoldedPortrait.h, unfoldedPortrait.top, unfoldedPortrait.right, unfoldedPortrait.bottom, unfoldedPortrait.left, unfoldedPortrait.statusPosition, unfoldedPortrait.cameraCutout, unfoldedPortrait.orientationLocked, unfoldedPortrait.orientation],
+    [669, 951, 0, 84, 34, 0, 'right', false, false, 'portrait'],
   );
 
   const shortOuter = deviceGeometry({ device: 'iphone-duo-outer' }, { h: 18 });
