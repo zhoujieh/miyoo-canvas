@@ -240,6 +240,25 @@ try {
     restoredInTempOnly: true,
   });
 
+  // 8) probe-race.test.mjs: floating inspector race red/green regression & failure recording
+  const raceRes = spawnSync(nodeBin, ['--test', 'probes/ablation/probe-race.test.mjs'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+  assert.equal(raceRes.status, 0, `probe-race.test.mjs 失败:\n${raceRes.stdout}\n${raceRes.stderr}`);
+  assert.deepEqual(
+    findLeakHits(`${raceRes.stdout}\n${raceRes.stderr}`, GENERAL_LEAK_PATTERNS),
+    [],
+    'probe-race.test.mjs 输出含泄漏特征',
+  );
+  results.push({
+    check: 'probe-race-regression',
+    status: raceRes.status,
+    leakFreeOutput: true,
+    tail: raceRes.stdout.trim().split(/\r?\n/).slice(-6).join('\n'),
+  });
+
   console.log(JSON.stringify(results, null, 2));
 } finally {
   await rm(tempRoot, { recursive: true, force: true });

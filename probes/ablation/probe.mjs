@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -214,21 +214,82 @@ function samePropSet(actual, expected) {
   return a.length === b.length && a.every((v, idx) => v === b[idx]);
 }
 
-const SELECTION_CASES = [
-  { key: 'direct-text', selector: '#direct-text', clickAt: [0.5, 0.5], expectedFill: ['color'] },
-  { key: 'whitespace-only', selector: '#whitespace-only', clickAt: [0.5, 0.5], expectedFill: null },
+export const SELECTION_CASES = [
+  { key: 'direct-text', selector: '#direct-text', clickAt: [0.2, 0.5], expectedFill: ['color'] },
+  { key: 'whitespace-only', selector: '#whitespace-only', clickAt: [0.2, 0.5], expectedFill: null },
   { key: 'nested-parent', selector: '#nested-parent', clickAt: [0.12, 0.5], expectedFill: null },
   { key: 'nested-child', selector: '#nested-child', clickAt: [0.5, 0.5], expectedFill: ['color'] },
-  { key: 'bg-transparent', selector: '#bg-transparent', clickAt: [0.5, 0.5], expectedFill: null },
-  { key: 'bg-alpha-zero', selector: '#bg-alpha-zero', clickAt: [0.5, 0.5], expectedFill: null },
-  { key: 'bg-semi', selector: '#bg-semi', clickAt: [0.5, 0.5], expectedFill: ['backgroundColor'] },
-  { key: 'bg-opaque', selector: '#bg-opaque', clickAt: [0.5, 0.5], expectedFill: ['backgroundColor'] },
+  { key: 'bg-transparent', selector: '#bg-transparent', clickAt: [0.2, 0.5], expectedFill: null },
+  { key: 'bg-alpha-zero', selector: '#bg-alpha-zero', clickAt: [0.2, 0.5], expectedFill: null },
+  { key: 'bg-semi', selector: '#bg-semi', clickAt: [0.2, 0.5], expectedFill: ['backgroundColor'] },
+  { key: 'bg-opaque', selector: '#bg-opaque', clickAt: [0.2, 0.5], expectedFill: ['backgroundColor'] },
   { key: 'svg-box', selector: '#svg-box', clickAt: [0.5, 0.5], expectedFill: ['fill'] },
-  { key: 'empty-container', selector: '#empty-container', clickAt: [0.5, 0.5], expectedFill: null },
-  { key: 'mixed-el', selector: '#mixed-el', clickAt: [0.5, 0.5], expectedFill: ['color', 'backgroundColor'] },
+  { key: 'empty-container', selector: '#empty-container', clickAt: [0.2, 0.5], expectedFill: null },
+  { key: 'mixed-el', selector: '#mixed-el', clickAt: [0.2, 0.5], expectedFill: ['color', 'backgroundColor'] },
 ];
 
-const isMainEntry = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+export async function findSettledClickPoint({ b, dom, iframeSel, spec, waitFor }) {
+  await b.wait('.canvas-plane:not([data-camera-moving])');
+  return waitFor(async () => {
+    const coords = await dom((sel, [fx, fy]) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return [rect.left + rect.width * fx, rect.top + rect.height * fy, innerWidth, innerHeight];
+    }, spec.selector, spec.clickAt);
+    if (!coords) return null;
+    const [ix, iy, iw, ih] = coords;
+    return b.evaluate((frameSel, x, y, w, h) => new Promise(resolve => {
+      requestAnimationFrame(() => {
+        const plane = document.querySelector('.canvas-plane');
+        if (!plane || plane.hasAttribute('data-camera-moving') || plane.hasAttribute('data-board-moving')) return resolve(null);
+        for (const panel of document.querySelectorAll('#canvas-inspector, .desktop-panel--floating')) {
+          for (const anim of panel.getAnimations()) {
+            if (anim.playState !== 'running') continue;
+            if (anim.transitionProperty === 'transform' || anim.transitionProperty === 'translate') return resolve(null);
+            const keyframes = anim.effect?.getKeyframes?.() ?? [];
+            if (keyframes.some(f => Object.hasOwn(f, 'transform') || Object.hasOwn(f, 'translate'))) return resolve(null);
+          }
+        }
+        const frame = document.querySelector(frameSel);
+        if (!frame) return resolve(null);
+        const r = frame.getBoundingClientRect();
+        const px = r.left + x * r.width / w;
+        const py = r.top + y * r.height / h;
+        resolve(document.elementFromPoint(px, py)?.matches(frameSel) ? [px, py] : null);
+      });
+    }), iframeSel, ix, iy, iw, ih);
+  }, `定位 ${spec.selector}`);
+}
+
+export function probeItemDefs(switches = 100) {
+  return [
+    [2, '直接文本与纯空白'],
+    [3, '仅嵌套文字的父元素与子元素'],
+    [4, '完全透明及 alpha 为零隐藏、半透明显示'],
+    [5, 'SVG 图形与普通 HTML 区分'],
+    [6, '空容器不留标题、混合元素显示正确组合'],
+    [7, `连续切换上述选区 ${switches} 次无旧行残留`],
+    [8, '已显示的颜色仍能编辑且不串选区'],
+  ];
+}
+
+export function fillRemainingItems(itemResults, reason, extraDetails = {}) {
+  const { switches = 100, ...restDetails } = extraDetails;
+  const recorded = new Set(itemResults.map(item => item.id));
+  for (const [id, name] of probeItemDefs(switches)) {
+    if (!recorded.has(id)) {
+      itemResults.push({ id, name, pass: false, score: 0, details: { reason, ...restDetails } });
+    }
+  }
+}
+
+const isMainEntry = (() => {
+  if (!process.argv[1]) return false;
+  const resolved = path.resolve(process.argv[1]);
+  const real = existsSync(resolved) ? realpathSync(resolved) : resolved;
+  return pathToFileURL(real).href === import.meta.url;
+})();
 
 if (isMainEntry) {
 const opts = parseCli(process.argv.slice(2));
@@ -244,6 +305,7 @@ let buildOk = true;
 let testOk = true;
 let buildDetails = { skipped: true };
 let testDetails = { skipped: true };
+let probeError = null;
 
 try {
 if (!opts.skipBuild) {
@@ -251,6 +313,10 @@ if (!opts.skipBuild) {
   buildOk = buildDetails.status === 0;
   testDetails = runNpm(scoringRepo, ['test']);
   testOk = testDetails.status === 0;
+} else if (!existsSync(path.join(scoringRepo, 'packages/canvas/dist/index.html'))) {
+  buildOk = false;
+  testOk = false;
+  buildDetails = { skipped: true, builtArtifactsPresent: false, reason: '未构建：缺少 packages/canvas/dist/index.html' };
 }
 
 itemResults.push({
@@ -262,18 +328,7 @@ itemResults.push({
 });
 
 if (!buildOk) {
-  const skippedNames = [
-    [2, '直接文本与纯空白'],
-    [3, '仅嵌套文字的父元素与子元素'],
-    [4, '完全透明及 alpha 为零隐藏、半透明显示'],
-    [5, 'SVG 图形与普通 HTML 区分'],
-    [6, '空容器不留标题、混合元素显示正确组合'],
-    [7, '连续切换上述选区 100 次无旧行残留'],
-    [8, '已显示的颜色仍能编辑且不串选区'],
-  ];
-  for (const [id, name] of skippedNames) {
-    itemResults.push({ id, name, pass: false, score: 0, details: { reason: '构建失败，依赖构建的探测项计零' } });
-  }
+  fillRemainingItems(itemResults, '构建失败，依赖构建的探测项计零', { switches: opts.switches });
 } else {
   const { start } = await import(pathToFileURL(path.join(scoringRepo, 'packages/server/server.mjs')).href);
   const { waitFor, withBrowser } = await import(pathToFileURL(path.join(scoringRepo, 'packages/canvas/e2e/cdp.mjs')).href);
@@ -349,26 +404,7 @@ if (!buildOk) {
       await waitFor(() => dom(() => document.documentElement.dataset.miyooCanvasTool === 'edit'), 'iframe 进入 edit 工具状态');
 
       async function selectAndReadFill(spec) {
-        await b.wait('.canvas-plane:not([data-camera-moving])');
-        const point = await waitFor(async () => {
-          const coords = await dom((sel, [fx, fy]) => {
-            const el = document.querySelector(sel);
-            if (!el) return null;
-            const rect = el.getBoundingClientRect();
-            return [rect.left + rect.width * fx, rect.top + rect.height * fy, innerWidth, innerHeight];
-          }, spec.selector, spec.clickAt);
-          if (!coords) return null;
-          const [ix, iy, iw, ih] = coords;
-          const topPoint = await b.evaluate((frameSel, x, y, w, h) => {
-            const frame = document.querySelector(frameSel);
-            if (!frame) return null;
-            const r = frame.getBoundingClientRect();
-            const px = r.left + x * r.width / w;
-            const py = r.top + y * r.height / h;
-            return document.elementFromPoint(px, py)?.matches(frameSel) ? [px, py] : null;
-          }, iframeSel, ix, iy, iw, ih);
-          return topPoint;
-        }, `定位 ${spec.selector}`);
+        const point = await findSettledClickPoint({ b, dom, iframeSel, spec, waitFor });
 
         await b.clickAt(point[0], point[1]);
         await waitFor(() => b.evaluate(expectedSel => {
@@ -528,6 +564,12 @@ if (!buildOk) {
         details: { edits: editChecks, crossCheck },
       });
     });
+  } catch (err) {
+    probeError = {
+      message: err?.message ?? String(err),
+      timedOut: /超时/.test(err?.message ?? ''),
+    };
+    fillRemainingItems(itemResults, probeError.message, { timedOut: probeError.timedOut, switches: opts.switches });
   } finally {
     await app?.close?.().catch(() => {});
     upstream.close();
@@ -539,6 +581,7 @@ if (!buildOk) {
   }
 }
 
+itemResults.sort((a, b) => a.id - b.id);
 const distArtifacts = collectDistArtifacts(scoringRepo);
 const totalProbeScore = itemResults.reduce((sum, item) => sum + item.score, 0);
 const summary = {
@@ -552,6 +595,7 @@ const summary = {
     distArtifactsCount: distArtifacts.length,
     distArtifacts,
   },
+  ...(probeError ? { probeError } : {}),
   totalProbeScore,
   maxProbeScore: 8,
   buildPassed: buildOk,
