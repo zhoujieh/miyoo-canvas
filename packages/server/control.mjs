@@ -6,6 +6,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import {
+  DEFAULT_SERVER_PORT,
   legacyLockFilePath,
   legacyProbeLockFilePath,
   lockFilePath,
@@ -176,7 +177,7 @@ export function findSystemNode() {
   return { cmd: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' }, how: 'execPath+ELECTRON_RUN_AS_NODE' };
 }
 
-export function portFromOrigin(origin, fallback = 47631) {
+export function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
   if (!origin) return fallback;
   try {
     return Number(new URL(origin).port) || fallback;
@@ -185,7 +186,7 @@ export function portFromOrigin(origin, fallback = 47631) {
   }
 }
 
-export async function lockFileExists(port = 47631) {
+export async function lockFileExists(port = DEFAULT_SERVER_PORT) {
   try {
     await lstat(lockFilePath(port));
     return true;
@@ -194,7 +195,7 @@ export async function lockFileExists(port = 47631) {
   }
 }
 
-export async function readServerLock(port = 47631) {
+export async function readServerLock(port = DEFAULT_SERVER_PORT) {
   try {
     return JSON.parse(await readFile(lockFilePath(port), 'utf8'));
   } catch {
@@ -393,7 +394,6 @@ async function waitForStop({ origin, port, pid, timeoutMs = 2500 }) {
 
 function statusMatchesTargetPort(status, targetPort) {
   if (!status || typeof status !== 'object') return false;
-  if (status.port === undefined) return targetPort === 47631;
   return status.port === targetPort;
 }
 
@@ -417,7 +417,7 @@ export async function stopLegacyProbeIfPresent(origin) {
   const portPid = statusPayload?.pid ?? null;
 
   if (!portPid) {
-    if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === 47631) || !legacyLock || !pidAlive(legacyLock?.pid))) {
+    if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === DEFAULT_SERVER_PORT) || !legacyLock || !pidAlive(legacyLock?.pid))) {
       console.error(`[miyoo-control] 清理失效旧探针锁: port=${port}, lockPid=${legacyLock?.pid ?? 'none'}, 依据=端口状态无响应且不执行 kill`);
       await unlink(legacyLockPath).catch(() => {});
     }
@@ -431,7 +431,7 @@ export async function stopLegacyProbeIfPresent(origin) {
 
   if (!Number.isSafeInteger(legacyLock?.pid) || legacyLock.pid !== portPid) {
     console.error(`[miyoo-control] 旧探针锁 PID(${legacyLock?.pid ?? 'none'}) 与端口 ${port} 状态 PID(${portPid}) 不一致，跳过终止`);
-    if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === 47631) || !legacyLock || !pidAlive(legacyLock?.pid))) {
+    if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === DEFAULT_SERVER_PORT) || !legacyLock || !pidAlive(legacyLock?.pid))) {
       await unlink(legacyLockPath).catch(() => {});
     }
     return false;
@@ -463,7 +463,7 @@ export async function stopLegacyProbeIfPresent(origin) {
 }
 
 export async function stopRunningServer({ origin, lock, port: explicitPort } = {}) {
-  const port = explicitPort ?? (origin ? portFromOrigin(origin) : (Number.isInteger(lock?.port) ? lock.port : 47631));
+  const port = explicitPort ?? (origin ? portFromOrigin(origin) : (Number.isInteger(lock?.port) ? lock.port : DEFAULT_SERVER_PORT));
   const primaryOrigin = origin ?? canvasOriginFor(port);
   let currentLock = lock && (lock.port === undefined || lock.port === port) ? lock : await readServerLock(port);
   let probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
@@ -472,7 +472,7 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
 
   // 兼容旧 server.lock：只读其控制令牌辅助优雅退出，不作为强杀依据。
   let shutdownToken = currentLock?.token;
-  if (!shutdownToken && status?.ok && port === 47631) {
+  if (!shutdownToken && status?.ok) {
     const legacy = await readLegacyServerLock();
     if (legacy?.pid === status.pid && (legacy.port === undefined || legacy.port === port)) {
       shutdownToken = legacy.token;
@@ -526,7 +526,15 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
   return !(await fetchServerStatus(targetOrigin)) && !(await lockFileExists(port));
 }
 
-export async function ensureProjectServer({ projectDir, profileDir, port, serverScript, canvasDist, extraEnv = {} }) {
+export async function ensureProjectServer({
+  projectDir,
+  profileDir,
+  port,
+  serverScript,
+  canvasDist,
+  expectedVersion = RUNTIME_VERSION,
+  extraEnv = {},
+}) {
   const origin = canvasOriginFor(port);
   const [probe, lock, hasLockFile] = await Promise.all([
     probeServerStatusWithLegacyFallback(origin, port),
@@ -534,7 +542,9 @@ export async function ensureProjectServer({ projectDir, profileDir, port, server
     lockFileExists(port),
   ]);
   const status = probe.status;
-  if (status?.ok && !probe.viaLegacyHost && status.version === RUNTIME_VERSION &&
+  if (status?.ok && !probe.viaLegacyHost &&
+      statusMatchesTargetPort(status, port) &&
+      status.version === expectedVersion &&
       await samePath(status.projectDir, projectDir) &&
       await samePath(status.profileDir, profileDir)) {
     return { action: 'running', status, origin };

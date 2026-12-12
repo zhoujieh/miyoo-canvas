@@ -19,24 +19,30 @@
   - **草稿（Open，无流转标签）**：用户随时记的想法或待讨论需求。
   - **`ready`（Open）**：负责人已补全标准任务书（选用、目标、范围、约束、验收标准），随时可派工。
   - **`in-progress`（Open）**：已派 Worker 开发、跑验证或独立评审。
-  - **`in-review`（Open）**：自动验收与独立评审均通过、已合入 `main` 并刷新 `47631` 预览，暂留子项工作区等人工验收。
+  - **`in-review`（Open）**：自动验收与独立评审均通过、已合入 `main` 并刷新 `47632` 开发预览，暂留子项工作区等人工验收。
   - **已完成（Closed，清流转标签）**：用户人工验收通过，由负责人关单并清理子项现场。
   - 辅助标签 `blocked`（非互斥）：卡在人工拍板或外部依赖时挂上，解除即摘。
+- **需要阿杰反馈时立即通知 MiYoo Home**：负责人确认有新问题必须由阿杰回答、拍板或试用时，在原待办记录本轮问题、推荐选项或实测入口。Home 内当场发给阿杰；项目工作区、自动领单和支线聊天则在记录可读后立即运行 `orca automations run 0d1f00df-5ec9-44bb-8109-f2e689f6186e`，由已有的 Home 巡检把新问题发到主聊天。没有 Bot 待办权限的 Worker 立即向负责人提问，由负责人完成通知。纯技术阻塞由负责人跟进。同一问题在 Home 已送达或阿杰已回答时跳过；返修后有新的待验收版本再提醒。
 - **核心流转动作**：
   1. **立项**：讨论对齐后在 Issue 正文写清任务书并打 `ready`。
   2. **派工**：负责人 `gh issue view <n>` 导出临时 spec 到 `/tmp/task-issue-<n>.md`（不入库）传 `--spec-file`；标签切 `in-progress`；每个 Orca 任务工作区的显示名统一为 `issue-<编号>-<中文任务名>`（如 `issue-17-微购相册真实项目接入`）。新建任务工作区前先关联或建立对应 Issue。首次派工、复用或接管工作区时，负责人用精确工作区标识核对实际显示名和绑定的 Issue；有偏差即用 `orca worktree set --worktree <精确标识> --display-name '<规范显示名>' --issue <编号>` 校正，再用 `orca worktree list` 回读确认。并行（上限 4 个）时在各 Issue 写清文件归属与合入顺序。
+     - **派工后核对左侧可见性**。手动派工和自动领单都由派工负责人核验：在 Orca 左侧「工作区 → 进行中」能看到所属项目为 `miyoo-ux-canvas` 的 `issue-<编号>-<中文任务名>`。续做、返修和独立评审核对同一个任务工作区。
+     - 如果左侧缺项，先按派工回执核对项目、父级、名称、Issue 和状态，再检查「工作区选项」的项目筛选及全局「隐藏 bot 工作区」开关。该开关应保持关闭。修正后回到左侧核验；若当时无法读取界面，汇报「已派工，左侧显示待核验」，继续使用原工作区。
   3. **自动验收与独立评审**：每次合入代码或脚本（含人工验收后的返修）前，负责人按下文「评审与验收」取得独立评审结论并写回原 Issue。
-  4. **干完即合 `main`**：同一待审提交的自动验收通过、独立评审通过结论已写入原 Issue 后，合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；更新 `main` 预览，在根目录 `CHANGELOG.md` 的 `[Unreleased]` 下追加一条 `- [ ] **<标题>（#<n>）**：<一句话场景化说明>`（不写技术术语），Issue 评论贴结果与实测证据，标签切 `in-review` 并同步看板 #1 到 `In Review`，暂留子项工作区。
-  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`、看板回 `In Progress`，原工作区先同步最新 `main` 再改；验收通过（用户在会话确认、在 Issue 评论「通过 / LGTM」或在 `CHANGELOG.md` 勾了 `[x]`）则评论记录 → 将 `CHANGELOG.md` 对应条目改为 `- [x]` → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（大里程碑打 `v0.0.<n>` 标签时一并归档 `CHANGELOG.md`）。
+  4. **干完即合 `main`**：同一待审提交的自动验收通过、独立评审通过结论已写入原 Issue 后，合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；刷新 `main` 预览后，在原 Issue 评论实测结果与证据，挂 `in-review` 标签并同步看板 #1 到 `In Review`，暂留子项工作区（不再向 `CHANGELOG.md` 追加待验收条目）。
+  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`、看板回 `In Progress`，原工作区先同步最新 `main` 再改；人工验收结论由 Bot 根据聊天反馈处理，验收通过后在原 Issue 评论记录 → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（不再勾选 `CHANGELOG.md`；发版打 `v0.0.<n>` 标签时再将 `docs/release/未发布变更.md` 并入 `CHANGELOG.md` 对应版本）。
   - **Orca 主工作区**：`main` 对应的主工作区始终保留在「待办」（`todo`）。派工、评审、合入和验收只流转关联对应 Issue 的任务工作区；任务收口时保留主工作区。
   - **Orca 工作区同步**：自动派工先按本仓 Issue 查已有工作区，续做或返修复用原区，首次改代码才从 main 创建顶层工作区。记录派工回执中的工作区标识与来源。每次流转同步 Issue 标签、看板及已绑定该 Issue 的任务工作区，并回读三处核对。用 `orca worktree set --worktree <精确标识> --workspace-status <状态>` 同步：`Backlog`、`Ready` 对应 `todo`（仅已有工作区），`In Progress` 对应 `in-progress`，`In Review` 对应 `in-review`，`Done` 对应 `completed`。`blocked` 是辅助标签，保留当前阶段。人工验收后仅按约定回收自动创建的工作区；手建及来源不明的工作区保留层级和现场，已绑定 Issue 的照常同步状态。
   - **看板同步提醒**：每次 `gh issue edit` 改流转标签后，务必同步执行 `gh project item-edit --project-id PVT_kwHOALfIWM4BvaXL --id <itemId> --field-id PVTSSF_lAHOALfIWM4BvaXLzhtar90 --single-select-option-id <Backlog:32df0001|Ready:53ff3fd2|InProgress:7eebd2fe|InReview:eabba253|Done:c2796c1e>`，防止标签与看板列脱节。
 - **自动循环与熔断红线（定时巡检 / 一句话「领下一条 `ready`」均遵守）**：
-  - **并发上限**：自动循环默认 `in-progress` 上限 **1**（全串行零冲突）；用户当次明确要求并行时可手动并开至多 4 个无文件重叠的 `ready` 单。
+  - **并发上限**：手动派工、自动领单和返修共用 **4 个 Issue 名额**。按本仓 Issue 去重，从认领到开发、自动测试、独立评审和合入各阶段连续占一席。已转 `in-review` 等人工验收即释放。合入前只等人反馈且所有执行者已停手时，在原 Issue 标 `blocked` 并记录暂停点，释放名额；若提问期间仍在开发或测试，继续占用。收到可执行反馈后，按原 Issue 进入可派队列，取得名额再在原工作区续做。
+  - **选单与查重**：按编号扫描所有符合准入条件的 Ready 单，检查前置依赖、与在途任务的改动范围和共同修改的行为。跳过依赖未完成或改动会冲突的单，继续找后面的独立任务，直到满 4 席或无可派单。共用一个目录、构建产物或测试入口时，核对具体改动并安排合入顺序。
+  - **并发认领**：同一主机上的各派工入口，在主仓 `git rev-parse --path-format=absolute --git-common-dir` 返回的目录下用 `mkdir miyoo-dispatch.lock` 原子取得同一把短锁，记录本轮会话或 run ID。在锁内重读 Issue、工作区及 Worker，按 Issue 合并计算实际执行和已认领的名额；查重后才从 Ready 转入 In Progress，逐单派工并记录回执。每次认领后重算余量。另一入口持锁时把派工留给该轮。收尾释放自己的锁；失败或中断先按回执核对，已启动则接管，确认未启动才恢复 Ready。仅核实持锁者结束并完成对账后才清理遗留锁。
   - **积压暂停**：`in-review` 达到 **5 条**时暂停自动领新 `ready`，等用户清一波人工验收再继续。
   - **准入门槛**：只领 `Open + ready + 无 blocked` 且正文齐备「目标 / 范围 / 验收标准」的 Issue；缺要素则评论指明缺项并挂 `blocked`，不盲干；绝不领无标签的 `Backlog` 草稿。
+  - **前置任务完成时接续排队**：负责人在合入或人工验收时，按后续 Issue 写明的前置条件核对依赖。已确认要做、任务书齐备、全部前置条件已满足且无其他阻塞的，将其从 Backlog 转为 `ready`，同步看板并回读。仍在等其他前置任务、待拍板或已并入其他 Issue 的，保留原安排。进入 Ready 后，按原有并发上限和领单顺序派工。
   - **返工熔断**：单条 Issue 自动验收/独立评审失败最多自动返工 **2 轮**；超 2 轮仍不收敛则停止重试、评论卡点并挂 `blocked` 交用户拍板。
-  - **合入保护**：合入 `main` 优先 `ff-only`；遇非平凡冲突尝试同步一次，仍冲突则挂 `blocked`，绝不硬合或强推。
+  - **合入保护**：各分支并行验证，负责人逐单合入 `main`、刷新共用预览并核对版本，再发送该单的验收入口。上一次合入及预览核对完成后才开始下一次；基线变化时按原评审规则核对实际提交。优先 `ff-only`；遇非平凡冲突尝试同步一次，仍冲突则挂 `blocked`，绝不硬合或强推。
   - **自动化任务**：Orca 已配置每 30 分钟巡检的 `MiYoo 自动领单循环`（带 `--precheck` 零消耗前置检查：无空位、无 `ready` 或 `in-review ≥ 5` 时直接跳过，不启动会话）。
 
 ## 派发 Worker（用 Orca 编排技能）
@@ -49,9 +55,9 @@
   - **只读独立评审复用已有工作区**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
   - **干完即合 `main`，人工验收后再清现场**：子项满足上述两项合入条件后，由负责人合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留子项工作区以便返工；用户人工验收通过后关单并当场回收。
 - **稳定预览（`MiYoo Preview`）**：
-  - 人工预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm start" --keep-open`（独占默认端口 `47631`；有则复用，断了在该终端重启）。
+  - 人工开发预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm run preview" --keep-open`（使用开发端口 `47632` 与独立配置目录 `~/.miyoo-dev`，与安装版独占端口 `47631`、`~/.miyoo` 隔离；有则复用，断了在该终端重启）。
   - 子项合入 `main` 后，只改前端在 `main` 跑一次 `npm run build` 刷新浏览器即生效；改了 `packages/server/` 则重启该终端。
-  - Worker 跑 E2E / 截图 / 普查必须用临时端口与独立 `MIYOO_HOME`（跑完即退），**禁止关闭 `MiYoo Preview` 或抢占 `47631`**。
+  - Worker 跑 E2E / 截图 / 普查必须用临时端口与独立 `MIYOO_HOME`（跑完即退），**禁止关闭 `MiYoo Preview` 或抢占安装版 `47631`、开发预览 `47632`**。
 - **异步驱动与异常处理**：起完就结束本轮，由 Orca 唤醒，**不轮询、不挂监视器、不读 worker 终端**。查进度用 `worker-read --dispatch <id>`，追加指令用 `send --to dispatch:<id>`（`--interrupt` 可打断）。`worker_done` 后负责人评审，不通过用 `send` 在原会话改，通过才按「任务 → 结果 → 证据 → 未解决问题」向用户汇报。失败或失联不自行重跑，按 `references/recovery-and-cleanup.md` 处理。
 - 仅单次交接且不需回报时，才用 `orca-cli` 的 `worktree create --agent`。
 

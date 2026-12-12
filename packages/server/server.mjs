@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { CANVAS_HOSTNAME, verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
-import { lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
+import { DEFAULT_SERVER_PORT, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
@@ -19,7 +19,7 @@ import { announceWrite, createPresenceHub, handlePresence, validAgentId } from '
 import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
-const defaultPort = 47631;
+const defaultPort = DEFAULT_SERVER_PORT;
 const escapedCanvasHostname = CANVAS_HOSTNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const defaultProject = fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url));
 function resolveCanvasDist() {
@@ -233,7 +233,7 @@ export async function start({
   project = defaultProject,
   profile,
   port = defaultPort,
-  lock = port === defaultPort,
+  lock = port > 0,
   idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
 } = {}) {
   const dist = resolveCanvasDist();
@@ -478,14 +478,15 @@ async function main() {
       'idle-ms': { type: 'string' },
     },
   });
-  const port = values.port === undefined ? defaultPort : Number(values.port);
+  const rawPort = values.port ?? (process.env.MIYOO_PORT?.trim() ? process.env.MIYOO_PORT.trim() : undefined);
+  const port = rawPort === undefined ? defaultPort : Number(rawPort);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('端口无效');
   const idleMs = values['idle-ms'] === undefined ? (Number(process.env.MIYOO_IDLE_MS) || 0) : Number(values['idle-ms']);
   const app = await start({
     project: values.project,
     profile: values.profile,
     port,
-    lock: values.lock || port === defaultPort,
+    lock: values.lock || port > 0,
     idleMs,
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void app.close());
