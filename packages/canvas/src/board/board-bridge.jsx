@@ -352,15 +352,24 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function receive(event) {
-    if (!source.bridgeOrigin || event.source !== iframe.contentWindow) return;
+    if (!event.source || event.source !== iframe.contentWindow) return;
     const data = event.data;
     if (data?.channel !== channel) return;
-    // 刷新时桥在首个业务脚本之前请求身份，此时尚未 load，也不能复用旧文档的绑定。
+    // 只由实际承载该文档的宿主确认，不向子窗口发身份。禁用桥时立即放行无身份文档。
     if (data.type === 'board-request') {
-      if (event.origin !== source.bridgeOrigin || typeof data.nonce !== 'string' || !data.nonce) return;
-      event.source.postMessage({ channel, type: 'board-response', nonce: data.nonce, boardId }, source.bridgeOrigin);
+      if (event.origin !== (source.bridgeOrigin || source.disabledBridgeOrigin) ||
+          typeof data.nonce !== 'string' || !/^[a-f0-9-]{36}$/.test(data.nonce)) return;
+      void fetch('/api/frame-context', {
+        method: 'POST',
+        headers: {
+          'X-Miyoo-Frame': data.nonce,
+          'X-Miyoo-Origin': event.origin,
+          'X-Miyoo-Board': source.bridgeOrigin ? encodeURIComponent(boardId) : '',
+        },
+      }).catch(() => {}); // 宿主关闭或请求中断时，代理按文档独立超时放行。
       return;
     }
+    if (!source.bridgeOrigin) return;
     if (data.type === 'hello') {
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
@@ -473,7 +482,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   const onError = () => onStatus('failed');
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
-  if (source.bridgeOrigin) window.addEventListener('message', receive);
+  if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
   return {
     get state() { return state; },
     get anchorPoints() { return anchorPoints; },
@@ -535,29 +544,6 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     },
   };
 }
-export function withBoardParam(rawUrl, boardId, bridgeOrigin) {
-  if (!rawUrl || !boardId || !bridgeOrigin) return rawUrl;
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.origin !== bridgeOrigin) return rawUrl;
-    const hashIdx = rawUrl.indexOf('#');
-    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
-    const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
-    const qIdx = withoutHash.indexOf('?');
-    const base = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
-    const kept = qIdx >= 0
-      ? withoutHash.slice(qIdx + 1).split('&').filter(part => {
-        const eq = part.indexOf('=');
-        const key = eq >= 0 ? part.slice(0, eq) : part;
-        try { return decodeURIComponent(key) !== '__miyoo_board'; } catch { return key !== '__miyoo_board'; }
-      })
-      : [];
-    kept.push('__miyoo_board=' + encodeURIComponent(boardId));
-    return base + '?' + kept.join('&') + hash;
-  } catch {
-    return rawUrl;
-  }
-}
 
 export function LiveFrame({
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
@@ -569,7 +555,7 @@ export function LiveFrame({
   const stackEventRef = useRef(onStackEvent);
   const [frameInstance, setFrameInstance] = useState(null);
   stackEventRef.current = onStackEvent;
-  const frameUrl = withBoardParam(url ?? source.url, board.id, source.bridgeOrigin);
+  const frameUrl = url ?? source.url;
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
     const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
@@ -592,7 +578,7 @@ export function LiveFrame({
       controller.current = null;
       setFrameInstance(null);
     };
-  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
 
   useLayoutEffect(() => {
     if (!frameInstance) return undefined;

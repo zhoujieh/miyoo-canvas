@@ -29,6 +29,14 @@ function loadBridgeScript() {
 
 const bridgePath = '/__miyoo/bridge.js';
 const bridgeScript = loadBridgeScript();
+const bindPath = '/__miyoo/frame.js';
+// 两个普通外部脚本均由 HTML 解析器执行，沿用原页面 CSP。预加载不会改变执行顺序。
+const bindScript = `(() => {
+  const { miyooCanvasOrigin, miyooFrame } = document.currentScript.dataset;
+  if (parent !== window && parent === top && window.origin !== 'null' && miyooFrame) {
+    parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
+  }
+})();`;
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
@@ -162,15 +170,6 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
-export function setQueryParamRaw(rawUrl, name, value) {
-  const hashIdx = rawUrl.indexOf('#');
-  const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
-  const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
-  const cleaned = stripQueryParamRaw(withoutHash, name);
-  const sep = cleaned.includes('?') ? '&' : '?';
-  return cleaned + sep + encodeURIComponent(name) + '=' + encodeURIComponent(value) + hash;
-}
-
 function upstreamHeaders(request, source, target, upgrade, disableConditional = false) {
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
@@ -230,7 +229,7 @@ function policies(header) {
 
 const directive = value => value.split(/\s+/, 1)[0].toLowerCase();
 
-function responseHeaders(response, target, path, service, policy, boardId = '') {
+function responseHeaders(response, target, path, service, policy) {
   const headers = cleanHeaders(response.headers);
   const removeFrame = policy?.stripFrameHeaders !== false;
   if (removeFrame) delete headers['x-frame-options'];
@@ -249,8 +248,7 @@ function responseHeaders(response, target, path, service, policy, boardId = '') 
     const location = URL.parse(headers.location, target.origin + path);
     if (location && !location.username && !location.password &&
         [target.origin, ...(service.aliases ?? [])].includes(location.origin)) {
-      const rewritten = service.proxyOrigin + location.pathname + location.search + location.hash;
-      headers.location = boardId ? setQueryParamRaw(rewritten, '__miyoo_board', boardId) : rewritten;
+      headers.location = service.proxyOrigin + location.pathname + location.search + location.hash;
     }
   }
   if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].map(cookie =>
@@ -435,45 +433,42 @@ function containerPayload(service, context, isPc) {
 }
 
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', container = null, boardId = '' } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null } = options;
   const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
-  const safeAreaAttr = !isPc && safeArea
+  const safeAreaAttr = !frame && !isPc && safeArea
     ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(safeArea)) + '"'
     : '';
   const pcAttr = isPc ? ' data-miyoo-pc="true"' : '';
   const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
   const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
-  const containerAttr = container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(container)) + '"' : '';
-  const recoverAttr = options.recoverBoard ? ' data-miyoo-recover-board="true"' : '';
-  const boardAttr = boardId ? ' data-miyoo-board="' + escapeAttribute(boardId) + '"' : '';
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
-  const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + containerAttr + boardAttr + recoverAttr + themeParamAttr + styleNonceAttr +
-    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
+  const common = ' data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"';
+  const nonceAttr = scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '';
+  const prelude = frame ? '<script src="' + bindPath + '"' + common + ' data-miyoo-frame="' + frame + '"' + nonceAttr + '></script>' : '';
+  const src = frame ? bridgePath + '?frame=' + frame : bridgePath;
+  const script = prelude + '<script src="' + src + '"' + common +
+    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + themeParamAttr + styleNonceAttr +
+    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
 
-  let out = html;
-  let injected = false;
-  const tags = /<!--[\s\S]*?-->|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  // 省略 head 时也要让浏览器先解析原来的 doctype 和 html，避免进入怪异模式。
+  let index = 0;
+  const tags = /<!--[\s\S]*?-->|<!doctype\b[^>]*>|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
   for (const tag of html.matchAll(tags)) {
-    if (/^<head(?=[\s/>])/i.test(tag[0])) {
-      const index = tag.index + tag[0].length;
-      out = html.slice(0, index) + script + html.slice(index);
-      injected = true;
-      break;
-    }
-    if (!/^<(?:!--|html(?=[\s/>]))/i.test(tag[0])) break;
+    if (html.slice(index, tag.index).trim() || !/^<(?:!--|!doctype\b|(?:html|head)(?=[\s/>]))/i.test(tag[0])) break;
+    index = tag.index + tag[0].length;
+    if (/^<head(?=[\s/>])/i.test(tag[0])) break;
   }
-  if (!injected) out = script + html;
+  let out = html.slice(0, index) + script + html.slice(index);
   if (!isPc) {
     const vp = viewportWithCover(out);
     out = vp.html;
     const headExtras = [];
     if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-    if (safeArea && styleInlineAllowed) {
+    if (!frame && safeArea && styleInlineAllowed) {
       const vars = `:root{--miyoo-safe-top:${safeArea.top}px;--miyoo-safe-right:${safeArea.right}px;--miyoo-safe-bottom:${safeArea.bottom}px;--miyoo-safe-left:${safeArea.left}px;}`;
       headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
     }
@@ -514,7 +509,7 @@ function requestPath(url) {
   return url?.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url) ? url.split('?')[0] : null;
 }
 
-export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader) {
+export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader, boardId) {
   if (!service) return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
   const scenes = (data?.view ?? data?.canvas)?.scenes ?? [];
   const defaults = (data?.view ?? data?.canvas)?.defaults;
@@ -526,11 +521,6 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   if (!candidates.length) {
     return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
   }
-  const extractBoardId = value => {
-    const parsed = URL.parse(value, 'http://localhost');
-    const id = parsed?.searchParams.get('__miyoo_board');
-    return id ? id : null;
-  };
   const normalizedUrl = value => {
     const parsed = URL.parse(value, 'http://localhost');
     if (!parsed) return null;
@@ -540,10 +530,10 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   };
   const refUrl = refererHeader ? URL.parse(refererHeader) : null;
   const refPath = refUrl ? refUrl.pathname + refUrl.search : null;
-  // 只有本次请求显式携带的 ID 可用作画板身份。路径和 Referer 仅供资源样式改写选几何参数。
-  const reqBoardId = extractBoardId(requestUrl);
-  const recoverBoard = !reqBoardId && candidates.some(scene => scene.embed?.bridge !== false);
-  const exactBoard = reqBoardId ? candidates.filter(scene => scene.id === reqBoardId) : [];
+  // 仅宿主确认的 ID 能选容器，且必须同时属于该服务、该预览并启用桥。路径只供资源样式改写。
+  const enabled = candidates.filter(scene => scene.embed?.bridge !== false);
+  const canBind = enabled.length > 0;
+  const exactBoard = boardId ? enabled.filter(scene => scene.id === boardId) : [];
   const reqTarget = normalizedUrl(requestUrl);
   const refTarget = refPath ? normalizedUrl(refPath) : null;
   const pathMatch = target => (target ? candidates.filter(scene => normalizedUrl(scene.source.path) === target) : []);
@@ -556,7 +546,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   else if (candidates.length === 1) matchedList = candidates;
   if (!matchedList) {
     return {
-      boardId: '', recoverBoard,
+      boardId: '', canBind,
       ambiguous: true,
       isPc: false,
       context: null,
@@ -567,9 +557,9 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const chosen = nonPc ?? matchedList[0];
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
   return {
-    boardId: exactBoard.length ? chosen.id : '', recoverBoard,
+    boardId: exactBoard.length ? chosen.id : '', canBind,
     isPc: geom.isPc,
-    context: chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
+    context: exactBoard.length && chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
     safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
       top: Math.round(geom.top * 100) / 100,
       right: Math.round(geom.right * 100) / 100,
@@ -588,17 +578,44 @@ function decompressBody(buffer, encoding) {
   return null;
 }
 
+async function serveScript(request, response, pathname, service, boardContext) {
+  if (!['GET', 'HEAD'].includes(request.method)) return response.writeHead(405, { Allow: 'GET, HEAD' }).end();
+  const headers = {
+    'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  };
+  if (request.method === 'HEAD') return response.writeHead(200, headers).end();
+  if (pathname === bindPath) return response.writeHead(200, headers).end(bindScript);
+  const nonce = new URL(request.url, service.proxyOrigin).searchParams.get('frame');
+  let setup = '';
+  if (nonce && request.headers['sec-fetch-site'] === 'same-origin' && request.headers['sec-fetch-dest'] === 'script') {
+    headers['cross-origin-resource-policy'] = 'same-origin';
+    const boardId = await boardContext.frames.take(nonce, service.proxyOrigin, response);
+    if (response.destroyed) return;
+    const frame = boardId && boardContext.resolveFrame(boardId);
+    if (boardId && frame?.boardId === boardId) {
+      const payload = {
+        miyooBoard: boardId,
+        miyooSafeArea: JSON.stringify(frame.safeArea),
+        miyooPc: String(frame.isPc),
+        miyooSafeAreaRewrite: String(service.safeAreaRewrite !== false && !frame.isPc),
+        miyooContainer: JSON.stringify(containerPayload(service, frame.context, frame.isPc)),
+      };
+      setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
+    }
+  }
+  response.writeHead(200, headers).end(setup + bridgeScript);
+}
+
 export function proxyRequest(request, response, service, runtime, boardContext = {}) {
   if (response.destroyed) return;
   const target = targetFor(service);
   if (!target) return response.writeHead(421).end('Host 不匹配');
   const pathname = requestPath(request.url);
   if (!pathname) return response.writeHead(400).end('代理路径无效');
-  if (pathname === bridgePath) {
-    if (!['GET', 'HEAD'].includes(request.method)) return response.writeHead(405, { Allow: 'GET, HEAD' }).end();
-    return response.writeHead(200, {
-      'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-    }).end(request.method === 'HEAD' ? undefined : bridgeScript);
+  if (pathname === bridgePath || pathname === bindPath) {
+    return serveScript(request, response, pathname, service, boardContext).catch(() => {
+      if (!response.destroyed) response.writeHead(500).end();
+    });
   }
   const readOnly = safeMethods.includes(request.method);
   const path = readOnly ? pathname : normalizedPath(pathname);
@@ -609,19 +626,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-  const boardId = typeof boardContext.boardId === 'string' ? boardContext.boardId : '';
-  const bridgeOptionsExtra = {
-    recoverBoard: boardContext.recoverBoard && request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe',
-    container: boardId ? containerPayload(service, boardContext.context, isPc) : null,
-    boardId,
-  };
-
   const fail = () => {
     if (response.destroyed) return;
     if (response.headersSent) response.destroy();
     else if (request.headers['sec-fetch-dest'] === 'iframe') {
       response.writeHead(502, { 'Content-Type': 'text/html; charset=utf-8' })
-        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled, ...bridgeOptionsExtra }));
+        .end(injectBridge('<!doctype html><html><head></head><body>上游连接失败</body></html>', null, runtime.canvasOrigin, true, { safeArea, isPc, rewriteEnabled }));
     } else response.writeHead(502).end('上游连接失败');
   };
   const maybeRewritableRequest = readOnly && (
@@ -637,7 +647,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   upstream.on('response', async result => {
     try {
       const status = result.statusCode;
-      const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardId);
+      const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
       const contentType = headers['content-type'] ?? '';
       const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
       const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);
@@ -710,8 +720,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       if (isHtml) {
         const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
         const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
+        const frame = boardContext.canBind && request.headers['sec-fetch-dest'] === 'iframe' &&
+          !(status >= 300 && status < 400 && headers.location) &&
+          boardContext.frames.issue(service.proxyOrigin);
+        if (frame) headers['cache-control'] = 'no-store';
         body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam, ...bridgeOptionsExtra });
+          { safeArea, isPc, rewriteEnabled, themeParam, frame });
         headers['content-type'] = 'text/html; charset=utf-8';
       } else {
         body = rewriteSafeAreaCss(text);
@@ -731,7 +745,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || !pathname || pathname === bridgePath || request.method !== 'GET' ||
+  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
 
   const upstream = upstreamRequest(request, target, service, request.url, true);

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const script = document.currentScript;
-  const bridgeURL = script?.src;
+  const bridgeURL = script?.src?.split('?')[0];
   let canvasOrigin = script?.dataset.miyooCanvasOrigin;
   try {
     if (window.parent.document.documentElement.hasAttribute('data-miyoo-bridge')) canvasOrigin = window.parent.origin;
@@ -31,29 +31,6 @@
     try {
       history.replaceState(history.state, '', location.pathname + cleanSearch + location.hash);
     } catch { /* 沙箱可能禁止改写地址。 */ }
-  } else if (script?.dataset.miyooRecoverBoard === 'true' && !sandboxed && window.parent === window.top &&
-      (!location.ancestorOrigins?.length || location.ancestorOrigins[0] === canvasOrigin)) {
-    // 停止无身份文档的解析，避免任何业务脚本先看到错误的容器和安全区。
-    // 只向宿主询问，回复必须来自同一父窗口、同一来源并对应本次文档。
-    const nonce = crypto.randomUUID();
-    const recover = id => {
-      window.removeEventListener('message', receiveBoard);
-      clearTimeout(timeout);
-      const search = appendRawParam(location.search, boardParam, id);
-      location.replace(location.origin + location.pathname + search + location.hash);
-    };
-    function receiveBoard(event) {
-      const data = event.data;
-      if (event.source !== window.parent || event.origin !== canvasOrigin || data?.channel !== channel ||
-          data.type !== 'board-response' || data.nonce !== nonce || typeof data.boardId !== 'string' || !data.boardId) return;
-      recover(data.boardId);
-    }
-    window.stop();
-    window.addEventListener('message', receiveBoard);
-    // 无桥画板不响应。空标记仅用来放行一次无身份加载，避免空白或循环。
-    const timeout = setTimeout(() => recover(''), 2000);
-    window.parent.postMessage({ channel, type: 'board-request', nonce }, canvasOrigin);
-    return;
   }
   let isPc = script?.dataset.miyooPc === 'true';
   const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
