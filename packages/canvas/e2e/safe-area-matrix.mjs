@@ -328,6 +328,7 @@ try {
     assert.equal(bridgeSbh, '62', '通过桥拿到的是设备框的真实状态栏高度');
 
     // G5 全屏形态：第一页本身就带全屏参数（C′ 场景）不留状态栏占位；浏览器模式下的老页面（不配容器）与老画板一致：宿主缩进，不压栈。
+    await ensureLive('c-jsbridge');
     assert.equal((await layers('c-jsbridge')).spacer, false);
     assert.equal((await layers('c-jsbridge')).navbar, false);
     await ensureLive('g-browser-old');
