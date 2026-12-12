@@ -294,7 +294,7 @@ function classifyRole(task, result, r, binding, entries, committed, cutoff) {
   requireFact((legacy || issues.length) && issues.every(n => Number(n) === binding.issue), label + '与单号冲突或缺少任务标题 #编号');
   const written = committed || result?.filesModified.length > 0 ||
     /(?:^|[。；，\s])已(?:提交|修改|实现|推送|修复)/.test(result?.body ?? '');
-  const readOnly = /只读(?!桥接)|不得(?:改|修改).{0,48}(?:代码|脚本)|禁止写入/.test(spec);
+  const readOnly = /只读(?:独立)?(?:评审|审查|复核|复审|核验|验证|[，。；：、])|不得(?:改|修改).{0,48}(?:代码|脚本)|禁止写入/.test(spec);
   const review = /只读(?:独立)?(?:复核|评审|复审|审查)|独立(?:只读|代码)?(?:评审|复审)(?!用)/.test(title + '\n' + spec.slice(0, 220));
   const verify = /外置探测|核验访问证据|证据复核|只读验证|只读核验/.test(title + '\n' + spec.slice(0, 220));
   const assignment = /实现功能|原实现者接续|仅修|修复并提交|请实做|续做实现|开发实现|修改并提交/.test(title + '\n' + spec.slice(0, 180));

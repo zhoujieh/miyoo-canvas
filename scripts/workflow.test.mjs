@@ -534,3 +534,13 @@ test('停止不等于未执行，确无派发和执行副作用的记录才可�
   assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
   assert.match(f.run('deliver'), /通过/);
 });
+
+test('历史实现任务提到另派独立评审和只读证据，不得绕过真实提交归属', () => {
+  const f = fixture();
+  f.cutoff = '1800000000';
+  f.specs.ctx_a = '另行独立评审，当前不合入。\n使用只读证据复核。';
+  f.commits = sha + ' 1796895000';
+  f.taskOverrides = tasks => { tasks[0].task_title = '#7 接续工作'; };
+  assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
+  assert.match(f.run('deliver'), /通过/);
+});
