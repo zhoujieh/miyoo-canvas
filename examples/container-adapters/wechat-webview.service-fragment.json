@@ -1,5 +1,4 @@
 {
-  "safeAreaMode": "host",
   "container": {
     "kind": "browser",
     "label": "微信 WebView",

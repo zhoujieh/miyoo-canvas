@@ -14,7 +14,7 @@ export async function loadDemoAppContainer() {
       readyEvent: 'WebViewJavascriptBridgeReady',
       legacy: { webkitHandler: 'webViewApp', nativeObject: 'native', nativeMethod: 'appclienShare', calls: { 29: { action: 'back', label: '返回上一页' }, 67: { action: 'close', label: '关闭 WebView' } } },
       handlers: { callFromTDWeb: { methodPath: 'param.id', methods: {
-        get_status_bar_height: { response: { statusBarHeight: '${top}', bottomSafeHeight: '${bottom}' }, as: 'object', adapts: true },
+        get_status_bar_height: { response: { statusBarHeight: '${top}', bottomSafeHeight: '${bottom}' }, as: 'object' },
       } } },
     },
   };
@@ -27,8 +27,8 @@ export const matrixScenes = [
   ['a-plain', 'A 普通网页', 'iphone-16-pro', 'web', '/a-plain'],
   ['b-env', 'B env()', 'iphone-16-pro', 'web', '/b-env'],
   ['b-constant', "B′ constant()", 'iphone-16-pro', 'web', '/b-constant'],
-  ['c-hardcoded', 'C 写死高度（自动）', 'iphone-16-pro', 'web', '/c-hardcoded'],
-  ['c-hardcoded-page', 'C 写死高度（声明页面自理）', 'iphone-16-pro', 'web', '/c-hardcoded', { context: { safeAreaMode: 'page' } }],
+  ['c-hardcoded', 'C 写死高度（浏览器自动）', 'iphone-16-pro', 'web', '/c-hardcoded'],
+  ['c-hardcoded-page', 'C 写死高度（App 默认全屏）', 'iphone-16-pro', 'app', '/c-hardcoded'],
   ['c-jsbridge', "C′ App 容器 + JSBridge（全屏）", 'iphone-16-pro', 'app', '/c-jsbridge?navigatorType=2'],
   ['d-spa', 'D SPA 路由切换', 'iphone-16-pro', 'web', '/d-spa'],
   ['e-mpa', 'E 整页跳转', 'iphone-16-pro', 'web', '/e-mpa-1'],

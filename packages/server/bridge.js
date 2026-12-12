@@ -13,6 +13,71 @@
   const miyooOverlaySelector = '[data-miyoo-overlay],[data-miyoo-vscroll]';
   const sandboxed = window.origin === 'null';
   const loadFailed = script?.dataset.miyooLoadFailed === 'true';
+  const boardId = script?.dataset.miyooBoard || '';
+  if (boardId) {
+    // 把画板标识从地址栏移除，避免业务代码看到内部参数；只在内存里用于同源多画板存储隔离。
+    try {
+      const cleanLoc = new URL(location.href);
+      if (cleanLoc.searchParams.has('__miyoo_board')) {
+        cleanLoc.searchParams.delete('__miyoo_board');
+        history.replaceState(history.state, '', cleanLoc.pathname + cleanLoc.search + cleanLoc.hash);
+      }
+    } catch { /* 无法改写地址时保持原样。 */ }
+    // 同源多画板（如 Phone 与 iPad 共用同一服务）隔离 localStorage，避免状态栏缓存互相覆盖；同一画板的多层共享同一前缀。
+    try {
+      const rawStorage = window.localStorage;
+      if (rawStorage && typeof Proxy === 'function') {
+        const prefix = '__miyoo_b_' + boardId + ':';
+        const ownKeys = () => {
+          const keys = [];
+          for (let i = 0; i < rawStorage.length; i += 1) {
+            const k = rawStorage.key(i);
+            if (typeof k === 'string' && k.startsWith(prefix)) keys.push(k.slice(prefix.length));
+          }
+          return keys;
+        };
+        const api = {
+          getItem: key => rawStorage.getItem(prefix + String(key)),
+          setItem: (key, value) => rawStorage.setItem(prefix + String(key), String(value)),
+          removeItem: key => rawStorage.removeItem(prefix + String(key)),
+          clear: () => { for (const k of ownKeys()) rawStorage.removeItem(prefix + k); },
+          key: index => ownKeys()[index] ?? null,
+        };
+        const scopedStorage = new Proxy(api, {
+          get(target, prop) {
+            if (prop === 'length') return ownKeys().length;
+            if (Object.hasOwn(target, prop)) return target[prop];
+            if (typeof prop === 'symbol') return undefined;
+            const val = rawStorage.getItem(prefix + prop);
+            return val === null ? undefined : val;
+          },
+          set(_target, prop, value) {
+            if (typeof prop === 'symbol') return false;
+            rawStorage.setItem(prefix + prop, String(value));
+            return true;
+          },
+          deleteProperty(_target, prop) {
+            if (typeof prop === 'symbol') return false;
+            rawStorage.removeItem(prefix + prop);
+            return true;
+          },
+          has(target, prop) {
+            if (prop === 'length' || Object.hasOwn(target, prop)) return true;
+            if (typeof prop === 'symbol') return false;
+            return rawStorage.getItem(prefix + prop) !== null;
+          },
+          ownKeys: () => ownKeys(),
+          getOwnPropertyDescriptor(_target, prop) {
+            if (typeof prop === 'symbol') return undefined;
+            const val = rawStorage.getItem(prefix + prop);
+            if (val === null) return undefined;
+            return { value: val, writable: true, enumerable: true, configurable: true };
+          },
+        });
+        Object.defineProperty(window, 'localStorage', { configurable: true, get: () => scopedStorage });
+      }
+    } catch { /* 沙箱或禁用存储时跳过。 */ }
+  }
   let isPc = script?.dataset.miyooPc === 'true';
   const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
   const rewriteEnabled = script?.dataset.miyooSafeAreaRewrite !== 'false';
@@ -233,12 +298,15 @@
   }
   function traceNative(channel, name, handled) {
     const key = channel + ':' + name;
-    const entry = nativeCalls.get(key) ?? { channel, name: String(name).slice(0, 80), handled, count: 0 };
+    const prev = nativeCalls.get(key);
+    const isNew = !prev;
+    const handledChanged = prev ? prev.handled !== handled : false;
+    const entry = prev ?? { channel, name: String(name).slice(0, 80), handled, count: 0 };
     entry.count += 1;
     entry.handled = handled;
     nativeCalls.set(key, entry);
     if (!handled && entry.count === 1) { try { console.warn('[MiYoo] 未模拟的原生方法 ' + channel + ' ' + entry.name); } catch { /* 忽略。 */ } }
-    if (!nativeFlushQueued) {
+    if ((isNew || handledChanged) && !nativeFlushQueued) {
       nativeFlushQueued = true;
       Promise.resolve().then(() => { nativeFlushQueued = false; flushNativeCalls(); });
     }
@@ -254,7 +322,7 @@
   }
   function runNativeAction(spec, data) {
     const action = spec?.action;
-    if (action === 'back') { try { history.back(); } catch { /* 忽略。 */ } return true; }
+    if (action === 'back') { try { performLayerBack(); } catch { /* 忽略。 */ } return true; }
     if (action === 'close') {
       if (hasStackParent) signal('pop-page');
       else traceNative('action', 'close（已是最底层，画板里忽略）', true);
@@ -1755,10 +1823,7 @@
     navigate({ action }) {
       if (!Object.hasOwn(navigation, action)) throw new Error('导航操作无效');
       if (action === 'back' && stackEnabled) {
-        setTimeout(() => {
-          if (canGoBackInLayer()) origHistoryBack ? origHistoryBack.call(history) : navigation.back();
-          else if (hasStackParent) signal('pop-page');
-        }, 0);
+        setTimeout(() => performLayerBack(), 0);
         return;
       }
       setTimeout(navigation[action], 0);
@@ -1884,20 +1949,15 @@
     return found;
   }
 
-  // —— 安全区判定：优先级 画板设置 > 页面显式声明 > 服务配置 / 容器适配器 > 自动检测（含路由记忆）> 默认由画布代垫 ——
+  // —— 安全区判定：App 容器由适配器接管默认全屏；浏览器模式支持页面显式声明与自动检测 ——
   const allEdges = value => ({ top: value, right: value, bottom: value, left: value });
-  const validModes = ['auto', 'page', 'host'];
-  const serviceMode = validModes.includes(script?.dataset.miyooSafeMode) ? script.dataset.miyooSafeMode : 'auto';
-  let sceneMode = validModes.includes(script?.dataset.miyooSceneMode) ? script.dataset.miyooSceneMode : 'auto';
   let explicitConsumed = null;
   let lastMutationAt = 0;
   let decisionSource = 'default';
 
   function effectiveMode() {
     if (isAppContainer) return { mode: 'page', source: 'adapter' };
-    if (sceneMode !== 'auto') return { mode: sceneMode, source: 'override' };
     if (explicitAck) return { mode: 'fixed', source: 'declared', consumed: explicitConsumed };
-    if (serviceMode !== 'auto') return { mode: serviceMode, source: 'service' };
     return { mode: 'auto', source: 'default' };
   }
 
@@ -1925,26 +1985,6 @@
     else scheduleAutoConsumeScan(50);
   }
 
-  // 自动模式下的路由记忆：同一路由上次判定的结果，在新文档 / 路由切换的第一帧就沿用，避免「先缩进、渲染后再铺满」的跳动。
-  const routeKey = () => location.pathname + (location.hash || '').split('?')[0];
-  const memoryKey = 'miyoo-safe-memory';
-  function readMemory() {
-    try { return JSON.parse(sessionStorage.getItem(memoryKey) || '{}') || {}; } catch { return {}; }
-  }
-  function writeMemory(consumed) {
-    try {
-      const memory = readMemory();
-      memory[routeKey()] = consumed;
-      sessionStorage.setItem(memoryKey, JSON.stringify(memory));
-    } catch { /* 沙箱或禁用存储时不记忆。 */ }
-  }
-  function applyRemembered() {
-    if (effectiveMode().mode !== 'auto') return false;
-    const remembered = readMemory()[routeKey()];
-    if (!remembered || typeof remembered !== 'object') return false;
-    commitConsumed({ top: Boolean(remembered.top), right: Boolean(remembered.right), bottom: Boolean(remembered.bottom), left: Boolean(remembered.left) }, 'remembered');
-    return true;
-  }
   const detectedSource = consumed => (consumed.top || consumed.right || consumed.bottom || consumed.left)
     ? (declaredCover && !consumed.top && !consumed.left && !consumed.right ? 'cover' : 'detected') : 'default';
 
@@ -1959,15 +1999,14 @@
     if (JSON.stringify(consumed) === currentSig) {
       autoPendingSig = null;
       if (sig !== autoSentSig) commitConsumed(consumed, source);
-      writeMemory(consumed);
       return;
     }
     // 新增接管的边立即回执；撤销接管（或首个全否结果）要求页面已安静 1s 且连续两次一致，避免渲染中途抖动、
     // 也避免尚未渲染完的页面被误判为「没用安全区」。
     const gained = safeEdges.some(edge => consumed[edge] && !(autoSent && autoSent[edge]));
-    if (gained) { commitConsumed(consumed, source); writeMemory(consumed); return; }
+    if (gained) { commitConsumed(consumed, source); return; }
     const quiet = Date.now() - lastMutationAt >= 1000;
-    if (quiet && autoPendingSig === sig) { commitConsumed(consumed, source); writeMemory(consumed); return; }
+    if (quiet && autoPendingSig === sig) { commitConsumed(consumed, source); return; }
     autoPendingSig = quiet ? sig : null;
     scheduleAutoConsumeScan(500);
   }
@@ -1977,10 +2016,9 @@
     autoConsumeTimer = later(runAutoConsumeScan, delay);
   }
 
-  // 文档一开始就给出判定：非自动模式直接确定；自动模式先套用该路由上次的结果，再由检测校正。
-  if (effectiveMode().mode === 'auto') applyRemembered(); else applyDecision();
+  applyDecision();
   for (const type of ['hashchange', 'popstate']) {
-    window.addEventListener(type, () => { if (!applyRemembered()) scheduleAutoConsumeScan(); }, true);
+    window.addEventListener(type, () => scheduleAutoConsumeScan(), true);
   }
 
 
@@ -2039,6 +2077,14 @@
       return window.navigation.canGoBack;
     }
     return fallbackHistoryDepth > 0;
+  }
+  function performLayerBack(args = []) {
+    if (canGoBackInLayer()) {
+      if (!window.navigation) fallbackHistoryDepth = Math.max(0, fallbackHistoryDepth - 1);
+      return origHistoryBack ? Reflect.apply(origHistoryBack, history, args) : navigation.back();
+    }
+    if (hasStackParent) signal('pop-page');
+    return undefined;
   }
   function publishNavigationState() {
     if (!binding) return;
@@ -2576,14 +2622,18 @@
       return;
     }
     if (binding && data.frameId === binding.frameId && data.token === binding.token && data.type === 'safeAreaUpdate') {
-      if (data.deviceSafeArea && typeof data.deviceSafeArea === 'object') deviceSafeArea = normalizeSafeArea(data.deviceSafeArea);
-      applySafeArea(isAppContainer ? deviceSafeArea : (data.safeArea ?? data), data.isPc ?? isPc);
+      const nextIsPc = data.isPc ?? isPc;
+      if (!nextIsPc && (data.deviceSafeArea || data.safeArea || data.top !== undefined)) {
+        deviceSafeArea = normalizeSafeArea(data.deviceSafeArea ?? data.safeArea ?? data);
+      } else if (nextIsPc) {
+        deviceSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+      }
+      applySafeArea(isAppContainer ? deviceSafeArea : (data.safeArea ?? data), nextIsPc);
       if (typeof data.stackEnabled === 'boolean') stackEnabled = data.stackEnabled && !isPc;
       if (typeof data.hasStackParent === 'boolean') hasStackParent = data.hasStackParent;
       if (typeof data.themeParam === 'string') themeParam = data.themeParam;
-      if (data.safeAreaMode !== undefined) sceneMode = validModes.includes(data.safeAreaMode) ? data.safeAreaMode : 'auto';
       containerVars = { ...containerVars, ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }), ...(typeof data.version === 'string' && data.version && { version: data.version }) };
-      seedContainerStorage();
+      if (isAppContainer) seedContainerStorage();
       if (typeof data.theme === 'string') boardTheme = data.theme === 'dark' ? 'dark' : 'light';
       if (typeof CustomEvent === 'function') {
         window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...currentSafeArea } }));
@@ -2873,14 +2923,7 @@
 
   if (origHistoryBack) {
     history.back = function () {
-      if (stackEnabled) {
-        if (canGoBackInLayer()) {
-          if (!window.navigation) fallbackHistoryDepth = Math.max(0, fallbackHistoryDepth - 1);
-          return Reflect.apply(origHistoryBack, this, arguments);
-        }
-        if (hasStackParent) signal('pop-page');
-        return;
-      }
+      if (stackEnabled) return performLayerBack(arguments);
       return Reflect.apply(origHistoryBack, this, arguments);
     };
   }

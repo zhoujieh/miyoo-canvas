@@ -74,7 +74,6 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **`navigation`**：`stack`（默认，点击页面内同源链接压入二级页面栈，上限 8 层）或 `single`（仅单层，不拦截压栈）。
 - **`statusBarColor`**：`#RGB` 或 `#RRGGBB`，覆盖主层状态栏底色；二级页面不继承宿主 `tabBar` 与 `statusBarColor`。
 - **`safeArea`**：`{ top?, right?, bottom?, left? }`（非负数 px，传 `null` 删除单边或整组）。
-- **`safeAreaMode`**：安全区由谁负责。`auto`（默认）自动判定——页面用了 `env(safe-area-inset-*)` 或声明了 `viewport-fit=cover` 的边由页面自理，其余由画布代垫；`page` 页面自理（状态栏、底部横条叠在页面上，页面写死高度或用 JSBridge 读状态栏高度时用它）；`host` 画布代垫（内容区缩进，页面里的安全区写在跨域样式里时用它）。画板上的设置优先于页面自己的声明和服务配置；检查器的「安全区」区块可看到当前判定与来源并手动切换。
 - **`clientType` / `version`**：配合服务的「容器适配器」（本机 profile 的 `services[].container`）使用，作为 `${clientType}`、`${version}` 的取值，例如 `ios`、`3000`；适配器会把画板模拟成真实 App 容器（URL 参数、本地缓存、JSBridge 桩），写法见 `examples/container-adapters/README.md`。
 - **`tabBar`**：底部 Tab 配置 `{ items: [{ id, label, icon, path? }], active? }`（2–5 项）：
   - `id` 在 `items` 内唯一；`active` 指向默认高亮项 `id`（缺省或无效时回退首项并给出 warning）。

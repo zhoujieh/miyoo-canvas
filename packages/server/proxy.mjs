@@ -76,7 +76,6 @@ export function proxyRuntime(profile, host, previews = []) {
         ...(service.proxy === false && { origin: service.origin }),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
-        safeAreaMode: safeAreaModes.includes(service.safeAreaMode) ? service.safeAreaMode : 'auto',
         container: service.container && typeof service.container === 'object'
           ? {
             kind: service.container.kind === 'app' ? 'app' : 'browser',
@@ -390,13 +389,11 @@ function declaresViewportCover(html) {
   return false;
 }
 
-// 服务的安全区配置：auto（默认，检测）/ page（页面自理）/ host（画布代垫）。
-const safeAreaModes = ['auto', 'page', 'host'];
-
 // 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
 function containerPayload(service, context, isPc) {
   const config = service?.container;
   if (isPc || !config || typeof config !== 'object' || Array.isArray(config)) return null;
+  if (config.kind === 'app' && context?.host === 'browser') return null;
   const vars = { ...(config.defaults && typeof config.defaults === 'object' ? config.defaults : {}) };
   for (const key of ['clientType', 'version']) {
     if (typeof context?.[key] === 'string' && context[key]) vars[key] = context[key];
@@ -414,7 +411,7 @@ function containerPayload(service, context, isPc) {
 }
 
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', container = null, safeMode = 'auto', sceneMode = 'auto' } = options;
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', container = null, boardId = '' } = options;
   const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
@@ -426,12 +423,11 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
   const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
   const containerAttr = container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(container)) + '"' : '';
-  const modeAttr = (safeMode !== 'auto' ? ' data-miyoo-safe-mode="' + safeMode + '"' : '') +
-    (sceneMode !== 'auto' ? ' data-miyoo-scene-mode="' + sceneMode + '"' : '');
+  const boardAttr = boardId ? ' data-miyoo-board="' + escapeAttribute(boardId) + '"' : '';
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + containerAttr + modeAttr + themeParamAttr + styleNonceAttr +
+    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + containerAttr + boardAttr + themeParamAttr + styleNonceAttr +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
 
   let out = html;
@@ -505,23 +501,33 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   if (!candidates.length) {
     return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
   }
+  const extractBoardId = value => {
+    const parsed = URL.parse(value, 'http://localhost');
+    const id = parsed?.searchParams.get('__miyoo_board');
+    return id ? id : null;
+  };
   const normalizedUrl = value => {
     const parsed = URL.parse(value, 'http://localhost');
     if (!parsed) return null;
+    parsed.searchParams.delete('__miyoo_board');
     if (service.themeVia === 'query' && service.themeParam) parsed.searchParams.delete(service.themeParam);
     return parsed.pathname + parsed.search;
   };
-  const reqTarget = normalizedUrl(requestUrl);
   const refUrl = refererHeader ? URL.parse(refererHeader) : null;
-  const refTarget = refUrl ? normalizedUrl(refUrl.pathname + refUrl.search) : null;
+  const refPath = refUrl ? refUrl.pathname + refUrl.search : null;
+  const reqBoardId = extractBoardId(requestUrl) ?? (refPath ? extractBoardId(refPath) : null);
+  const exactBoard = reqBoardId ? candidates.filter(scene => scene.id === reqBoardId) : [];
+  const reqTarget = normalizedUrl(requestUrl);
+  const refTarget = refPath ? normalizedUrl(refPath) : null;
   const pathMatch = target => (target ? candidates.filter(scene => normalizedUrl(scene.source.path) === target) : []);
   const reqMatches = pathMatch(reqTarget);
   const refMatches = pathMatch(refTarget);
-  const matchedList = reqMatches.length ? reqMatches : refMatches.length ? refMatches : candidates;
+  const matchedList = exactBoard.length ? exactBoard : reqMatches.length ? reqMatches : refMatches.length ? refMatches : candidates;
   const nonPc = matchedList.find(scene => !deviceGeometry(scene, data?.layout?.nodes?.[scene.id], defaults, data?.devices).isPc);
   const chosen = nonPc ?? matchedList[0];
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
   return {
+    boardId: chosen.id,
     isPc: geom.isPc,
     context: chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
     safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
@@ -557,14 +563,21 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const readOnly = safeMethods.includes(request.method);
   const path = readOnly ? pathname : normalizedPath(pathname);
   if (!allows(request, service, path)) return response.writeHead(405, { Allow: safeMethods.join(', ') }).end();
-  const upstreamPath = path + request.url.slice(pathname.length);
+  const rawQuery = request.url.slice(pathname.length);
+  let cleanQuery = rawQuery;
+  if (rawQuery.includes('__miyoo_board=')) {
+    const parsedQuery = new URLSearchParams(rawQuery.startsWith('?') ? rawQuery.slice(1) : rawQuery);
+    parsedQuery.delete('__miyoo_board');
+    const serialized = parsedQuery.toString();
+    cleanQuery = serialized ? '?' + serialized : '';
+  }
+  const upstreamPath = path + cleanQuery;
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const bridgeOptionsExtra = {
     container: containerPayload(service, boardContext.context, isPc),
-    safeMode: safeAreaModes.includes(service.safeAreaMode) ? service.safeAreaMode : 'auto',
-    sceneMode: safeAreaModes.includes(boardContext.context?.safeAreaMode) ? boardContext.context.safeAreaMode : 'auto',
+    boardId: typeof boardContext.boardId === 'string' ? boardContext.boardId : '',
   };
 
   const fail = () => {

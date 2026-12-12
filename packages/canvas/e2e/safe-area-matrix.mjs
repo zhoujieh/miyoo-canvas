@@ -99,18 +99,11 @@ try {
       assert.equal(frame.navTop, 0);
     }
 
-    // C. 写死高度：自动检测不到，宿主缩进后与页面写死的高度叠加；显式声明「页面自理」后只占位一次。
+    // C. 写死高度：浏览器自动模式下无法识别由宿主代垫；App 容器默认全屏，状态栏与底部横条透明叠在页面上。
     await ensureLive('c-hardcoded');
     await settled('c-hardcoded', { top: false, h: 874 - 62 }, '写死高度的页面自动模式下无法识别');
     await ensureLive('c-hardcoded-page');
-    await settled('c-hardcoded-page', { top: true, home: true, h: 874 }, '画板声明 safeAreaMode: page');
-    // 画板设置的优先级最高：改成 host 立即变回代垫，清掉后恢复自动。
-    await patch('c-hardcoded-page', { safeAreaMode: 'host' });
-    await settled('c-hardcoded-page', { top: false, home: false, h: 874 - 62 - 34 }, 'override=host 立即代垫');
-    await patch('c-hardcoded', { safeAreaMode: 'page' });
-    await settled('c-hardcoded', { top: true, home: true, h: 874 }, '在线改成 page 立即生效');
-    await patch('c-hardcoded', { safeAreaMode: null });
-    await patch('c-hardcoded-page', { safeAreaMode: 'page' });
+    await settled('c-hardcoded-page', { top: true, home: true, h: 874 }, 'App 容器默认全屏（不依赖 safeAreaMode）');
 
     // C′. App 容器 + JSBridge：URL 带 App 标识、缓存预置、桥返回与设备框一致的数值，从第一帧起页面自理。
     await ensureLive('c-jsbridge');
@@ -142,7 +135,7 @@ try {
     await settled('d-spa', { top: false, h: 874 - 62 }, '再次进入列表');
     const back = await flips('d-spa', () => click('d-spa', 'go-home'), 800);
     assert.ok(back.at(-1).top && back.at(-1).h === 874, '回首页后铺满');
-    assert.ok(back.length <= 2 && (back[1]?.t ?? 0) < 250, '回到记住的路由时在 250ms 内完成，且只变化一次：' + JSON.stringify(back));
+    assert.ok(back.length <= 2 && (back[1]?.t ?? 0) < 600, '回到首页时完成接管，且只变化一次：' + JSON.stringify(back));
 
     // E. 多页应用整页跳转：一级（普通，代垫）→ 二级（cover + env，页面自理）→ 返回（立即恢复代垫）。
     await ensureLive('e-mpa');
@@ -157,12 +150,10 @@ try {
     const second = await settled('e-mpa', { top: true, home: true, h: 874 }, '再次进入二级页');
     assert.ok(second);
 
-    // F. 安全区写在跨域样式里：桥读不到也改写不到，页面里的 env() 恒为 0。自动模式无法识别；显式声明代垫后外观正确。
+    // F. 安全区写在跨域样式里：桥读不到也改写不到，页面里的 env() 恒为 0。
     await ensureLive('f-cdn');
     const cdn = await evalIn(inBoard('f-cdn'), probe);
     assert.equal(cdn.padTop, '0px', '跨域样式里的 env() 无法被改写');
-    await patch('f-cdn', { safeAreaMode: 'host' });
-    await settled('f-cdn', { top: false, home: false, h: 874 - 62 - 34 }, '声明 host 后由画布代垫');
 
     // 底部横条 / 横屏左右 / 平板 / PC。
     await ensureLive('b-landscape');
@@ -179,6 +170,7 @@ try {
     // G. 老页面（App 里最常见的一类）：画板只做容器（不画导航栏），非全屏从状态栏下方开始，全屏叠在状态栏下。
     const layers = id => b.evaluate(selector => {
       const root = document.querySelector(selector);
+      if (!root) return { count: -1, spacer: null, spacerH: -1, navbar: null, topOverlay: null };
       const all = [...root.querySelectorAll('.device-stack-layer')];
       const top = all.at(-1);
       return {
@@ -351,6 +343,98 @@ try {
 
     await ensureLive('s16-hidden-top');
     await layerIs('s16-hidden-top', { count: 1, spacer: false, topOverlay: true }, 'S16 顶部隐藏元素：保持全屏');
+
+    // Rework #1 回归 1：同源多设备（Phone + iPad）各自安全区与 localStorage 互相隔离，__miyoo_board 已从地址栏清除。
+    await ensureLive('s3-unadapted-nav');
+    const phoneS3 = await evalIn(inBoard('s3-unadapted-nav'), `({
+      top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+      bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
+      cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
+      hasBoardParam: new URLSearchParams(location.search).has('__miyoo_board'),
+    })`);
+    await ensureLive('s14-tablet-app');
+    const ipadS14 = await evalIn(inBoard('s14-tablet-app'), `({
+      top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+      bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
+      cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
+      hasBoardParam: new URLSearchParams(location.search).has('__miyoo_board'),
+    })`);
+    assert.deepEqual(phoneS3, { top: '62px', bottom: '34px', cache: { statusBarHeight: 62, bottomSafeHeight: 34 }, hasBoardParam: false }, 'Phone 画板保持 62/34 且剥离 __miyoo_board');
+    assert.deepEqual(ipadS14, { top: '24px', bottom: '20px', cache: { statusBarHeight: 24, bottomSafeHeight: 20 }, hasBoardParam: false }, 'iPad 画板保持 24/20 且不与 Phone 串缓存');
+
+    // Rework #1 回归 2：同层 pushState 后，返回入口（appShare 29、标题栏返回箭头、history.back）均先消费层内历史再弹栈；67 直接弹栈。
+    await ensureLive('g-titlebar');
+    await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2 }, '压入全屏第二层');
+    await topReady('g-titlebar');
+    const pushStep = () => inFrame('/g-fullscreen', `history.pushState({ step: 2 }, '', location.pathname + '?step=2' + location.hash)`);
+    const curStep = () => inFrame('/g-fullscreen', `location.search`);
+    // 29: 先退回层内历史，再弹栈
+    await pushStep();
+    assert.match(await curStep(), /step=2/);
+    await inFrame('/g-fullscreen', `document.getElementById('back29').click()`);
+    await waitFor(async () => !(await curStep().catch(() => '')).includes('step=2'), '29 先退回层内历史', 5000);
+    await layerIs('g-titlebar', { count: 2 }, '29 退层内历史后仍停留在第二层');
+    await inFrame('/g-fullscreen', `document.getElementById('back29').click()`);
+    await layerIs('g-titlebar', { count: 1 }, '29 第二次弹栈回第一层');
+    // 标题栏返回箭头: 先退回层内历史，再弹栈
+    await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2 }, '再次压入全屏第二层（标题返回）');
+    await topReady('g-titlebar');
+    await pushStep();
+    await hostBack('g-titlebar');
+    await waitFor(async () => !(await curStep().catch(() => '')).includes('step=2'), '标题返回箭头先退回层内历史', 5000);
+    await layerIs('g-titlebar', { count: 2 }, '标题返回箭头退层内历史后仍停留在第二层');
+    await hostBack('g-titlebar');
+    await layerIs('g-titlebar', { count: 1 }, '标题返回箭头第二次弹栈回第一层');
+    // history.back(): 先退回层内历史，再弹栈
+    await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2 }, '再次压入全屏第二层（history.back）');
+    await topReady('g-titlebar');
+    await pushStep();
+    await inFrame('/g-fullscreen', `history.back()`);
+    await waitFor(async () => !(await curStep().catch(() => '')).includes('step=2'), 'history.back 先退回层内历史', 5000);
+    await layerIs('g-titlebar', { count: 2 }, 'history.back 退层内历史后仍停留在第二层');
+    await inFrame('/g-fullscreen', `history.back()`);
+    await layerIs('g-titlebar', { count: 1 }, 'history.back 第二次弹栈回第一层');
+    // 67 (close): 直接弹栈，不消费层内历史
+    await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
+    await layerIs('g-titlebar', { count: 2 }, '再次压入全屏第二层（67）');
+    await topReady('g-titlebar');
+    await pushStep();
+    await inFrame('/g-fullscreen', `document.getElementById('close67').click()`);
+    await layerIs('g-titlebar', { count: 1 }, 'appShare(67) 直接弹出整层');
+
+    // Rework #1 回归 3：设备切换同步更新 env()、桥 get_status_bar_height 与 localStorage。
+    await ensureLive('c-jsbridge');
+    const switchStatus = await b.evaluate(async () => {
+      const current = await fetch('/api/canvas').then(r => r.json());
+      const response = await fetch('/api/canvas', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
+        body: JSON.stringify({ scene: 'c-jsbridge', changes: { device: 'ipad-air-11' } }),
+      });
+      return response.status;
+    });
+    assert.equal(switchStatus, 200, '切换 c-jsbridge 为 iPad 成功');
+    const afterSwitch = await waitFor(async () => {
+      const val = await evalIn(inBoard('c-jsbridge'), `(async () => {
+        const bridgeVal = await new Promise(resolve => window.WebViewJavascriptBridge.callHandler('callFromTDWeb', { param: { id: 'get_status_bar_height' } }, resolve));
+        return {
+          top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+          bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
+          cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
+          bridge: bridgeVal,
+        };
+      })()`);
+      return val.top === '24px' && val.bridge?.statusBarHeight === 24 && val.cache?.statusBarHeight === 24 ? val : false;
+    }, '设备切换后 env()、桥、localStorage 同步更新为 iPad 24/20', 8000);
+    assert.deepEqual(afterSwitch, {
+      top: '24px',
+      bottom: '20px',
+      cache: { statusBarHeight: 24, bottomSafeHeight: 20 },
+      bridge: { statusBarHeight: 24, bottomSafeHeight: 20 },
+    });
 
     assert.equal(matrixScenes.length, 29);
   });

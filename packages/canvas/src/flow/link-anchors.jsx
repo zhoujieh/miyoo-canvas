@@ -94,9 +94,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
             viewport = { w: entry.viewport.w, h: entry.viewport.h * (ch / (ch - TAB_BAR_HEIGHT)) };
           }
         }
-        // App 容器的非全屏形态：页面从状态栏下方开始，锚点换算要把顶部状态栏让出来。
-        const nonFullscreen = bridge.shellState?.form === 'non-fullscreen';
-        resolved.set(edge.id, { ...entry, viewport, consumed: nonFullscreen ? { ...consumed, top: false } : consumed });
+        resolved.set(edge.id, { ...entry, viewport, consumed });
       }
     }
     return resolved.size ? resolved : null;

@@ -460,14 +460,6 @@
               }
             }
           }
-        },
-        "safeAreaMode": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "page",
-            "host"
-          ]
         }
       }
     }

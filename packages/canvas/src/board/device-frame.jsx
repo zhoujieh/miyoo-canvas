@@ -207,6 +207,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const [status, liveStatus] = useLiveLoadStatus(live && !appContainer, liveAttempt);
 
   const { w, h, top, bottom, left, right } = board.device;
+  const deviceSafeArea = useMemo(
+    () => ({ top, right, bottom, left }),
+    [top, right, bottom, left],
+  );
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
   const version = JSON.stringify([source.url, board.theme, w, h, top, bottom, left, right]);
@@ -349,7 +353,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   };
   return <>
     {live && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges}
-      hidden={!ready} onStatus={liveStatus} />}
+      hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea} />}
     <LayerCover
       ready={ready}
       snapshot={snapshot}
@@ -390,7 +394,7 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
     : display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
   const consumedTop = Boolean(consumed.top);
   const consumedRight = Boolean(consumed.right);
-  const consumedBottom = activeLayerHasTab ? false : Boolean(consumed.bottom);
+  const consumedBottom = (activeLayerHasTab && !adapterDriven) ? false : Boolean(consumed.bottom);
   const consumedLeft = Boolean(consumed.left);
   const contentTop = consumedTop ? 0 : top;
   const contentRight = consumedRight ? 0 : right;

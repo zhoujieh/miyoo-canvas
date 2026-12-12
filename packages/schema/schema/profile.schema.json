@@ -109,14 +109,6 @@
             "type": "string",
             "minLength": 1
           },
-          "safeAreaMode": {
-            "type": "string",
-            "enum": [
-              "auto",
-              "page",
-              "host"
-            ]
-          },
           "container": {
             "type": "object",
             "properties": {
@@ -205,9 +197,6 @@
                                   "push",
                                   "present"
                                 ]
-                              },
-                              "adapts": {
-                                "type": "boolean"
                               }
                             }
                           }

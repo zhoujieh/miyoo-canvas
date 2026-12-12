@@ -504,7 +504,6 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         hasStackParent: Boolean(next?.hasStackParent),
         themeParam: typeof next?.themeParam === 'string' ? next.themeParam : '',
         ...(next?.deviceSafeArea && { deviceSafeArea: next.deviceSafeArea }),
-        safeAreaMode: ['auto', 'page', 'host'].includes(next?.safeAreaMode) ? next.safeAreaMode : 'auto',
         ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
         ...(typeof next?.version === 'string' && next.version && { version: next.version }),
       };
@@ -530,6 +529,19 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     },
   };
 }
+export function withBoardParam(rawUrl, boardId, bridgeOrigin) {
+  if (!rawUrl || !boardId || !bridgeOrigin) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin !== bridgeOrigin) return rawUrl;
+    if (parsed.searchParams.get('__miyoo_board') === boardId) return parsed.href;
+    parsed.searchParams.set('__miyoo_board', boardId);
+    return parsed.href;
+  } catch {
+    return rawUrl;
+  }
+}
+
 export function LiveFrame({
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
   interactive, mode, bridges, hidden, onStatus, onStackEvent, deviceSafeArea,
@@ -540,7 +552,7 @@ export function LiveFrame({
   const stackEventRef = useRef(onStackEvent);
   const [frameInstance, setFrameInstance] = useState(null);
   stackEventRef.current = onStackEvent;
-  const frameUrl = url ?? source.url;
+  const frameUrl = withBoardParam(url ?? source.url, board.id, source.bridgeOrigin);
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
     const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
@@ -607,11 +619,11 @@ export function LiveFrame({
     controller.current?.applySafeArea({
       top, right, bottom, left, isPc, theme: board.theme,
       stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
-      safeAreaMode: board.context?.safeAreaMode, clientType: board.context?.clientType, version: board.context?.version,
+      clientType: board.context?.clientType, version: board.context?.version,
       deviceSafeArea,
     });
   }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
-    board.context?.safeAreaMode, board.context?.clientType, board.context?.version]);
+    board.context?.clientType, board.context?.version]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
