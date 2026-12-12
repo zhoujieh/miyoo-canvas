@@ -4,7 +4,9 @@
 
 负责人维护文档、派工并逐单合入。代码和脚本交 Orca Worker，只推任务分支，首次有效提交即推送并核对上游，禁止强推。测试用临时端口和独立 `MIYOO_HOME`。
 
-在能查全部派工的本机终端，用 `npm run workflow -- <动作> <单号> [参数]` 检查，以 `&&` 串接对应操作。派工用 `claim/auto/resume/retry/review`，交付、合入、转待验依次用 `deliver/merge/in-review`。按提示在原单补证，亲自核对授权、依赖、冲突和评审结论。流转后用 `audit` 核对。
+Backlog 只放想法和未定草稿。阿杰确认要做就标 `ready`、同步看板 Ready，排队不占名额、不建工作区。负责人补齐启动条件和目标、范围、验收标准三节。领单和前置合入、验收时，按原单区分合入、人工验收与试用完成，核对重复工作和冲突。条件未满足、证据不足或有冲突就保留 Ready，按编号继续选单。正常等待不挂 `blocked`，确需拍板、外部受阻或熔断时加此辅助标签并写明解除条件，保留原阶段。
+
+在能查全部派工的本机终端，用 `npm run workflow -- <动作> <单号> [参数]` 检查，以 `&&` 串接对应操作。派工用 `claim/auto/resume/retry/review`，交付、合入、转待验依次用 `deliver/merge/in-review`。按提示在原单补证，亲自核对授权和评审结论。流转后用 `audit` 核对。
 
 派工前在 Git 公用目录用 mkdir 取得 `miyoo-dispatch.lock`，将本轮 ID 写入 owner 并传给 `--run`。首派从 main 用 `new-top-level` 建工作区。核对回执和左栏后只释放自己的锁，结果不明先对账。评审只读，`--agent` 依次考虑 antigravity、Claude Sonnet，均不可用才用 Codex 并说明原因。局部明确用 medium，跨状态、隔离、性能风险或争议用 high。
 
