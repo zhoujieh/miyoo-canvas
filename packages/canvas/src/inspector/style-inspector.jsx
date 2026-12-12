@@ -3,7 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
-import { AxisInput, CssInput, FourSideRow, InspectorField, InspectorSection, numericValue, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
+import { AxisInput, CssInput, FourSideRow, InspectorField, InspectorSection, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
@@ -223,7 +223,7 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
       const changed = changedFields(changes, props);
       if (onlyChanges && !changed.size) return null;
       const open = css || onlyChanges || expanded.includes(title);
-      function field(property, { leadingField = null } = {}) {
+      function field(property, { leadingField = null, singleColumn = false } = {}) {
         if (!element.styles?.[property] || (onlyChanges && !changed.has(property))) return null;
         const style = element.styles[property];
         const value = getValue(property);
@@ -247,8 +247,8 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         const number = numbers[property];
         const color = colorProperties.has(property);
         const icon = number?.icon ?? fieldIcons[property];
-        const span = span2Properties.has(property) || picker ? 2 : undefined;
-        return <InspectorField key={property} span={span} label={picker || !icon ? label : undefined}>
+        const span = !singleColumn && (span2Properties.has(property) || picker) ? 2 : undefined;
+        return <InspectorField key={property} span={span} label={!singleColumn && (picker || !icon) ? label : undefined}>
           {!css && color && picker && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
           {picker || (css ? <CssInput item={item} icon={icon} color={color} onChange={update} />
             : color ? <Field className="canvas-inspector-color-field">
@@ -267,7 +267,8 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         groups.find(candidate => candidate.property === 'borderRadius')?.tokens
           .find(token => tokenReference(token) === getValue('borderRadius'));
       const pairAppearance = title === '外观' && !css && !borderRadiusToken &&
-        Boolean(element.styles?.borderRadius) && (!onlyChanges || changed.has('borderRadius'));
+        Boolean(element.styles?.borderRadius) && Boolean(parseFourSides(getValue('borderRadius'))) &&
+        (!onlyChanges || changed.has('borderRadius'));
       const pairs = title === '外观' ? (css ? [['opacity', 'borderRadius']] : []) : (columnPairs[title] ?? []);
       const paired = [...pairs.flat(), ...(pairAppearance ? ['opacity'] : [])];
       // 排版首行为字体族预留坑位（fontFamilyRow 默认 null，本期不渲染）。
@@ -281,7 +282,7 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
           return items.length ? <div key={pair[0]} className="canvas-inspector-columns ui-panel-grid-row">{items}</div> : null;
         })}
         {available.filter(name => !paired.includes(name)).map(name =>
-          field(name, name === 'borderRadius' && pairAppearance ? { leadingField: field('opacity') } : undefined)
+          field(name, name === 'borderRadius' && pairAppearance ? { leadingField: field('opacity', { singleColumn: true }) } : undefined)
         )}
       </InspectorSection>;
     })}

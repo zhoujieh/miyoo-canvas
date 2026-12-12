@@ -26,7 +26,7 @@ function html(sandbox) {
   return `<!doctype html><html lang="zh-CN" style="--radius-card: 16px"><meta charset="utf-8">
     <title>${sandbox ? '沙箱结算' : '确认订单'}</title>
     <style>
-      :root{--brand-primary:#b02443;--space-4:16px;--paint-resource:url(/blocked-paint)}
+      :root{--brand-primary:#b02443;--space-4:16px;--opacity-muted:0.5;--paint-resource:url(/blocked-paint)}
       @media (min-width: 200px) { a { --brand-primary:#b02443; --text-subtle:var(--brand-primary) } }
       body{margin:0;color:#152e40;background:#f4f7fa;font:16px system-ui}
       header{padding:28px 24px;background:#e2edf6} h1{font-size:24px;margin:6px 0 0}
@@ -426,6 +426,21 @@ try {
     assert.equal(toggleState.sameCol, true, '内边距与圆角切换按钮须位于同一操作列');
     assert.notEqual(toggleState.padBg, toggleState.radBg, '展开态按钮须显示选中填充');
 
+    const search = 'input[aria-label="搜索 Token"]';
+    async function openTokenPicker(label) {
+      const selector = button(label);
+      await waitFor(() => b.evaluate((selector, search) => {
+        if (document.querySelector(search)) return false;
+        const node = document.querySelector(selector);
+        if (!node || node.matches(':disabled, [aria-disabled="true"]')) return false;
+        node.scrollIntoView({ block: 'center', inline: 'nearest' });
+        node.focus({ preventScroll: true });
+        return document.activeElement === node;
+      }, selector, search), label + ' 入口可聚焦');
+      await b.key('Enter');
+      await b.wait(search);
+    }
+
     // 圆角：首行不透明度 | 统一圆角 | 分别设置圆角；展开不移位；四角映射；混合态再统一；单角修改及撤销
     const appearanceGeometry = () => b.evaluate(() => {
       const box = selector => {
@@ -443,8 +458,15 @@ try {
         const r = field.getBoundingClientRect();
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, value: input.value, placeholder: input.placeholder };
       };
+      const tokenBox = label => {
+        const btn = document.querySelector(`button[aria-label^="为${label}选择 Token"]`);
+        const field = btn?.closest('.ui-panel-field-cell, .canvas-inspector-field');
+        if (!field) return null;
+        const r = field.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, token: btn.textContent.trim() };
+      };
       return {
-        opacity: inputBox('不透明度'),
+        opacity: inputBox('不透明度') ?? tokenBox('不透明度'),
         radius: inputBox('圆角'),
         toggle: box('button[aria-label="分别设置圆角"]'),
         tl: inputBox('左上圆角'),
@@ -455,20 +477,22 @@ try {
       };
     });
 
+    await b.evaluate(() => {
+      document.querySelector('[aria-label="外观"]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const collapsedGeom = await appearanceGeometry();
     assert.ok(collapsedGeom.opacity && collapsedGeom.radius && collapsedGeom.toggle);
     assert.ok(Math.abs(collapsedGeom.opacity.top - collapsedGeom.radius.top) <= 1, '不透明度与统一圆角须在同一首行');
     assert.ok(Math.abs(collapsedGeom.radius.top - collapsedGeom.toggle.top) <= 3, '分别设置按钮须与首行同排');
     assert.ok(collapsedGeom.opacity.right < collapsedGeom.radius.left && collapsedGeom.radius.right < collapsedGeom.toggle.left,
       '首行排列须为 左列不透明度 -> 右列统一圆角 -> 最右操作列分别设置');
-    await b.evaluate(() => {
-      document.querySelector('[aria-label="外观"]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
-    });
     await b.shot(path.join(shots, 'radius-collapsed.png'));
 
     await b.click(button('分别设置圆角'));
     await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角展开');
     await computed('checkout', 'border-radius', '4px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '', '仅展开圆角不得写入内联样式');
 
     const expandedGeom = await appearanceGeometry();
     for (const key of ['opacity', 'radius', 'toggle']) {
@@ -493,14 +517,17 @@ try {
     await computed('checkout', 'border-bottom-left-radius', '18px');
     await computed('checkout', 'border-bottom-right-radius', '4px');
     await computed('checkout', 'border-radius', '4px 4px 4px 18px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '4px 4px 4px 18px');
 
     await editNumber('右下圆角', '22');
     await computed('checkout', 'border-bottom-right-radius', '22px');
     await computed('checkout', 'border-radius', '4px 4px 22px 18px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '4px 4px 22px 18px');
 
     await editNumber('左上圆角', '10');
     await editNumber('右上圆角', '14');
     await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
 
     const mixedGeom = await appearanceGeometry();
     assert.equal(mixedGeom.pressed, 'true', '编辑单角时不自动收起');
@@ -511,14 +538,17 @@ try {
     await b.click(button('分别设置圆角'));
     await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角收起');
     await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
     assert.equal((await appearanceGeometry()).radius.placeholder, '—', '收起后混合态仍保留 — 占位');
     await b.click(button('分别设置圆角'));
     await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角再次展开');
     await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
 
     // 混合态通过统一框再统一，且编辑时不自动收起
     await editNumber('圆角', '12');
     await computed('checkout', 'border-radius', '12px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '12px');
     await waitFor(async () => (await appearanceGeometry()).tl?.value === '12', '混合态再统一已同步四角输入框');
     const reunifiedGeom = await appearanceGeometry();
     assert.equal(reunifiedGeom.pressed, 'true', '混合态统一输入时不自动收起');
@@ -531,15 +561,72 @@ try {
     // 撤销与重做：从统一 12px 撤回 10px 14px 22px 18px，再撤回初始 4px
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
     await clickNamed('重做样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'border-radius', '12px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '12px');
     for (let step = 0; step < 5; step++) {
       await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     }
     await computed('checkout', 'border-radius', '4px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '');
     if (await b.query('button[aria-label="分别设置圆角"][aria-pressed="true"]')) {
       await b.click(button('分别设置圆角'));
       await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角收起恢复');
+    }
+
+    // 不透明度 Token 同排折叠/展开几何：不换行、不挤占圆角列
+    await openTokenPicker('为外观选择 Token');
+    await b.fill(search, 'opacity-muted');
+    await visibleText('.canvas-token-options', '0.5');
+    await b.key('Enter');
+    await computed('checkout', 'opacity', '0.5');
+    assert.equal((await style('checkout', 'opacity'))[1], 'var(--opacity-muted)');
+    await b.evaluate(() => {
+      document.querySelector('[aria-label="外观"]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const tokenCollapsed = await appearanceGeometry();
+    assert.equal(tokenCollapsed.opacity?.token, '--opacity-muted');
+    assert.ok(tokenCollapsed.radius && tokenCollapsed.toggle);
+    assert.ok(Math.abs(tokenCollapsed.opacity.top - tokenCollapsed.radius.top) <= 1, 'Token 折叠态：不透明度与统一圆角须同排');
+    assert.ok(Math.abs(tokenCollapsed.radius.top - tokenCollapsed.toggle.top) <= 3, 'Token 折叠态：分别设置按钮须同排');
+    assert.ok(Math.abs(tokenCollapsed.opacity.height - tokenCollapsed.radius.height) <= 1, 'Token 折叠态：不透明度与统一圆角须等高');
+    assert.ok(tokenCollapsed.opacity.right < tokenCollapsed.radius.left && tokenCollapsed.radius.right < tokenCollapsed.toggle.left,
+      'Token 折叠态：左列不透明度 Token -> 右列统一圆角 -> 操作列');
+    assert.ok(Math.abs(tokenCollapsed.opacity.width - tokenCollapsed.radius.width) <= 2 && tokenCollapsed.radius.width > 40,
+      'Token 折叠态：不透明度 Token 只占左列单列宽，不得挤占圆角列');
+
+    await b.click(button('分别设置圆角'));
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), 'Token 态圆角展开');
+    const tokenExpanded = await appearanceGeometry();
+    for (const key of ['opacity', 'radius', 'toggle']) {
+      for (const edge of ['left', 'top', 'width', 'height']) {
+        assert.ok(Math.abs(tokenExpanded[key][edge] - tokenCollapsed[key][edge]) <= 1,
+          `Token 展开后首行 ${key}.${edge} 发生偏移：${tokenCollapsed[key][edge]} -> ${tokenExpanded[key][edge]}`);
+      }
+    }
+    assert.ok(tokenExpanded.tl && tokenExpanded.tr && tokenExpanded.bl && tokenExpanded.br);
+    assert.ok(Math.abs(tokenExpanded.tl.left - tokenExpanded.opacity.left) <= 1 && Math.abs(tokenExpanded.bl.left - tokenExpanded.opacity.left) <= 1);
+    assert.ok(Math.abs(tokenExpanded.tr.left - tokenExpanded.radius.left) <= 1 && Math.abs(tokenExpanded.br.left - tokenExpanded.radius.left) <= 1);
+    await b.click(button('分别设置圆角'));
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), 'Token 态圆角收起');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'opacity', '1');
+
+    // 小数精度保留：改左下 18 时其余未编辑角保持 4.25px / 8.25px / 12.25px
+    await rawMode(true);
+    await edit('borderRadius', '4.25px 8.25px 12.25px 16.25px');
+    await rawMode(false);
+    await editNumber('左下圆角', '18');
+    await waitFor(async () => (await style('checkout', 'border-radius'))[1] === '4.25px 8.25px 12.25px 18px', '改单角保留其余小数精度');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-radius', '4px');
+    assert.equal((await style('checkout', 'border-radius'))[1], '');
+    if (await b.query('button[aria-label="分别设置圆角"][aria-pressed="true"]')) {
+      await b.click(button('分别设置圆角'));
+      await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '小数验证后收起圆角');
     }
 
     // 内边距：四值不同直接展开，逐边编辑后一次撤销还原
@@ -576,20 +663,6 @@ try {
       '撤销后颜色框显示十六进制');
     await rawMode(false);
 
-    const search = 'input[aria-label="搜索 Token"]';
-    async function openTokenPicker(label) {
-      const selector = button(label);
-      await waitFor(() => b.evaluate((selector, search) => {
-        if (document.querySelector(search)) return false;
-        const node = document.querySelector(selector);
-        if (!node || node.matches(':disabled, [aria-disabled="true"]')) return false;
-        node.scrollIntoView({ block: 'center', inline: 'nearest' });
-        node.focus({ preventScroll: true });
-        return document.activeElement === node;
-      }, selector, search), label + ' 入口可聚焦');
-      await b.key('Enter');
-      await b.wait(search);
-    }
     await openTokenPicker('为布局选择 Token');
     await b.click('[popover]:popover-open button[role="combobox"]');
     await chooseOption('内边距');

@@ -83,8 +83,8 @@ test('stepNumericValue 与 numericValue 按普通/Shift步长与边界计算', a
   assert.equal(stepNumericValue(0.4, 1, { step: 0.1, shift: true }), 1.4);
 });
 
-test('parseFourSides / areFourSidesEqual / formatFourSides 处理简写与四值', async () => {
-  const { parseFourSides, areFourSidesEqual, formatFourSides } = await loadBundledModule('src/inspector/canvas-inspector-controls.jsx');
+test('parseFourSides / areFourSidesEqual / formatFourSides / updateFourSide 处理简写与小数精度保留', async () => {
+  const { parseFourSides, areFourSidesEqual, formatFourSides, updateFourSide } = await loadBundledModule('src/inspector/canvas-inspector-controls.jsx');
   assert.deepEqual(parseFourSides('12px'), [12, 12, 12, 12]);
   assert.deepEqual(parseFourSides('10px 20px'), [10, 20, 10, 20]);
   assert.deepEqual(parseFourSides('10px 20px 30px'), [10, 20, 30, 20]);
@@ -101,6 +101,16 @@ test('parseFourSides / areFourSidesEqual / formatFourSides 处理简写与四值
   assert.equal(formatFourSides([10, 20, 10, 20]), '10px 20px 10px 20px');
   assert.equal(formatFourSides([4, 8, 12, 16]), '4px 8px 12px 16px');
   assert.equal(formatFourSides([12.5, 12.5, 12.5, 12.5]), '12.5px');
+  assert.equal(formatFourSides([4.25, 8.25, 12.25, 18]), '4.25px 8.25px 12.25px 18px');
+
+  const editedBl = updateFourSide('4.25px 8.25px 12.25px 16.25px', 3, 18);
+  assert.equal(formatFourSides(editedBl), '4.25px 8.25px 12.25px 18px');
+  const editedBr = updateFourSide(editedBl, 2, 22);
+  assert.equal(formatFourSides(editedBr), '4.25px 8.25px 22px 18px');
+  const editedHighPrec = updateFourSide('4.125px 8.25px 12.25px 16.25px', 3, 18);
+  assert.equal(formatFourSides(editedHighPrec), '4.125px 8.25px 12.25px 18px');
+  const reunited = updateFourSide('4.25px 4.25px 4.25px 16.25px', 3, 4.25);
+  assert.equal(formatFourSides(reunited), '4.25px');
 });
 
 test('内边距与圆角按统一/四值自动决定折叠或展开，并使用同一切换按钮', async () => {
@@ -208,6 +218,65 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
     assert.ok(!onlyRadiusChanged.includes('不透明度'));
     assert.ok(onlyRadiusChanged.includes('data-four-side="borderRadius"'));
     assert.ok(onlyRadiusChanged.includes('ui-panel-grid-span-2'));
+
+    const makeTokenElement = (opacity, borderRadius) => ({
+      selector: '#box',
+      tag: 'div',
+      tokens: [
+        { name: '--opacity-muted', value: '0.5' },
+        { name: '--radius-card', value: '16px' },
+      ],
+      styles: {
+        opacity: { inline: opacity, computed: '0.5' },
+        borderRadius: { inline: borderRadius, computed: borderRadius === 'var(--radius-card)' ? '16px' : borderRadius },
+      },
+    });
+
+    for (const [label, radiusValue, expectedExtraRows] of [
+      ['折叠态', '4px', 0],
+      ['展开态', '4px 8px 12px 16px', 2],
+    ]) {
+      const markup = renderToStaticMarkup(React.createElement(StyleSections, {
+        css: false,
+        element: makeTokenElement('var(--opacity-muted)', radiusValue),
+        targetKey: `doc:#box-token-${label}`,
+        onlyChanges: false,
+        changes: [],
+        disabled: false,
+        onChange: () => {},
+      }));
+      const appearance = markup.match(/<section aria-label="外观"[\s\S]*?<\/section>/)?.[0] ?? '';
+      const firstRow = appearance.match(/data-four-side="borderRadius"[\s\S]*?(?=<div[^>]*data-four-side-extra="borderRadius"|<\/div><\/div><\/section>)/)?.[0] ?? '';
+      assert.ok(firstRow.includes('--opacity-muted'), `${label}：同排首行须包含不透明度 Token`);
+      assert.ok(!firstRow.includes('ui-panel-grid-span-2'), `${label}：同排不透明度 Token 与统一圆角均不得占两列`);
+      assert.ok(!/>\s*不透明度\s*</.test(firstRow), `${label}：同排不透明度 Token 不得额外渲染换行标题`);
+      assert.equal((appearance.match(/data-four-side-extra="borderRadius"/g) ?? []).length, expectedExtraRows);
+      const tokenPos = firstRow.indexOf('--opacity-muted');
+      const radiusPos = firstRow.indexOf('>圆角<');
+      const togglePos = firstRow.indexOf('aria-label="分别设置圆角"');
+      assert.ok(tokenPos > 0 && tokenPos < radiusPos && radiusPos < togglePos,
+        `${label}：首行须保持 不透明度 Token -> 圆角 -> 分别设置圆角 顺序`);
+    }
+
+    for (const [caseName, elementArg, onlyChangesArg, changesArg] of [
+      ['圆角同为 Token', makeTokenElement('var(--opacity-muted)', 'var(--radius-card)'), false, []],
+      ['圆角为复杂值', makeTokenElement('var(--opacity-muted)', '50%'), false, []],
+      ['仅看已改不透明度', makeTokenElement('var(--opacity-muted)', '4px'), true, [{ prop: 'opacity', value: 'var(--opacity-muted)', before: '1' }]],
+    ]) {
+      const standaloneMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
+        css: false,
+        element: elementArg,
+        targetKey: `doc:#box-standalone-${caseName}`,
+        onlyChanges: onlyChangesArg,
+        changes: changesArg,
+        disabled: false,
+        onChange: () => {},
+      }));
+      const standaloneAppearance = standaloneMarkup.match(/<section aria-label="外观"[\s\S]*?<\/section>/)?.[0] ?? '';
+      assert.ok(standaloneAppearance.includes('--opacity-muted'), `${caseName}：应渲染不透明度 Token`);
+      assert.ok(standaloneAppearance.includes('ui-panel-grid-span-2'), `${caseName}：独立行不透明度 Token 须保持占两列`);
+      assert.ok(/>\s*不透明度\s*</.test(standaloneAppearance), `${caseName}：独立行不透明度 Token 须保留标题`);
+    }
   } finally {
     if (savedWindow === undefined) delete globalThis.window;
     else globalThis.window = savedWindow;
