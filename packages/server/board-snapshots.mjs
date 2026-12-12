@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,58 @@ const browserIdle = 30_000;
 const pageDeadline = 15_000;
 const concurrency = 2;
 const cacheBytes = 32 * 1024 * 1024;
+
+// 在隔离的画布源内只挂一块已登记的 App 入口。沿用正常宿主的来源、窗口、
+// 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
+function mountAppEntry({ origin, id, url, bridgeOrigin, width, height, theme, themeVia, params }) {
+  const entry = new URL(url);
+  if (location.origin !== origin || entry.origin !== bridgeOrigin || !document.getElementById('workspace')) return false;
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'border:0;position:fixed;inset:0;width:100%;height:100%';
+  const channel = 'miyoo-bridge/1';
+  const frameId = crypto.randomUUID(), token = crypto.randomUUID();
+  let confirmation;
+  window.addEventListener('message', async event => {
+    const msg = event.data;
+    if (event.source !== frame.contentWindow || event.origin !== bridgeOrigin || msg?.channel !== channel) return;
+    if (msg.type === 'board-request' || msg.type === 'nested-release') {
+      const nested = msg.type === 'nested-release';
+      const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+      if (typeof msg.nonce !== 'string' || !format.test(msg.nonce)) return;
+      const reply = fetch('/api/frame-context', { method: 'POST', headers: {
+        'X-Miyoo-Frame': msg.nonce, 'X-Miyoo-Origin': bridgeOrigin,
+        'X-Miyoo-Board': nested ? '' : encodeURIComponent(id),
+      } }).then(response => response.status === 204, () => false);
+      if (!nested) {
+        confirmation = reply;
+        window.miyooSnapshotReady = undefined;
+      }
+    } else if (msg.type === 'hello' && msg.sandboxed === false) {
+      frame.contentWindow.postMessage({ channel, frameId, token, type: 'init' }, bridgeOrigin);
+    } else if (msg.frameId === frameId && msg.token === token && msg.type === 'pagehide') {
+      confirmation = null;
+      window.miyooSnapshotReady = false;
+    } else if (msg.frameId === frameId && msg.token === token && msg.type === 'state') {
+      const pending = confirmation;
+      const confirmed = await pending;
+      if (pending !== confirmation) return;
+      const state = msg.state;
+      const actual = new URL(state.url);
+      for (const key of params) if (!entry.searchParams.has(key)) actual.searchParams.delete(key);
+      window.miyooSnapshotReady = confirmed && !state.loadFailed && !state.sandboxed &&
+        actual.origin === entry.origin && actual.pathname === entry.pathname && actual.hash === entry.hash &&
+        actual.searchParams.toString() === entry.searchParams.toString() &&
+        state.viewport?.w === width && state.viewport?.h === height;
+      if (window.miyooSnapshotReady && themeVia === 'bridge') {
+        frame.contentWindow.postMessage({ channel, frameId, token, type: 'request',
+          id: 'theme', cmd: 'setTheme', payload: { theme } }, bridgeOrigin);
+      }
+    }
+  });
+  frame.src = url;
+  document.body.replaceChildren(frame);
+  return true;
+}
 
 async function launchRenderer() {
   const candidates = [process.env.MIYOO_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -78,7 +131,7 @@ async function launchRenderer() {
   return {
     get closed() { return closed; },
     async close() { chrome.kill(); await stopped; },
-    async render({ url, width, height, theme, themeVia }) {
+    async render({ url, width, height, theme, themeVia, app }) {
       const { browserContextId } = await call('Target.createBrowserContext');
       let session;
       const statuses = new Map();
@@ -99,7 +152,9 @@ async function launchRenderer() {
           { name: 'prefers-reduced-motion', value: 'reduce' }] });
         await page('Network.enable');
         const start = Date.now();
-        const navigation = await page('Page.navigate', { url });
+        if (app) await page('Network.setBlockedURLs', { urls: [app.origin + '/ui/*'] });
+        const navigation = await page('Page.navigate', { url: app?.origin ?? url });
+        let mounted = false;
         if (navigation.errorText || navigation.isDownload || !navigation.loaderId) throw new Error('页面无法打开');
         while (Date.now() - start < pageDeadline) {
           const status = statuses.get(navigation.loaderId);
@@ -110,12 +165,28 @@ async function launchRenderer() {
               returnByValue: true,
             });
             if (result?.value === true) {
-              const prepare = themeVia === 'bridge'
+              if (app && !mounted) {
+                const args = JSON.stringify({ ...app, url, width, height, theme, themeVia });
+                const mountedFrame = await page('Runtime.evaluate', {
+                  expression: '(' + mountAppEntry.toString() + ')(' + args + ')', returnByValue: true,
+                });
+                if (!mountedFrame.result?.value) throw new Error('快照宿主未就绪');
+                mounted = true;
+              }
+              if (app) {
+                const ready = await page('Runtime.evaluate', { expression: 'window.miyooSnapshotReady', returnByValue: true });
+                if (ready.result?.value === false) throw new Error('快照与入口不符');
+                if (!ready.result?.value) { await delay(30); continue; }
+              }
+              const prepare = !app && themeVia === 'bridge'
                 ? 'window.dispatchEvent(new CustomEvent("miyoo:theme", { detail: { theme: ' + JSON.stringify(theme) + ' } }));' : '';
               await page('Runtime.evaluate', { awaitPromise: true, expression: prepare +
                 'Promise.race([document.fonts.ready, new Promise(resolve => setTimeout(resolve, 200))])' +
                 '.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))' });
               const { data } = await page('Page.captureScreenshot', { format: 'webp', quality: 84 });
+              if (app && !(await page('Runtime.evaluate', { expression: 'window.miyooSnapshotReady === true' })).result?.value) {
+                throw new Error('截图时页面已切换');
+              }
               return Buffer.from(data, 'base64');
             }
           }
@@ -246,15 +317,21 @@ export async function boardSnapshot(request, url, origin, load, snapshots) {
     };
   }
   const device = deviceGeometry(board, layout?.nodes?.[id], defaults, devices);
-  const width = Math.round(device.w - device.left - device.right);
-  const height = Math.round(device.h - device.top - device.bottom);
+  const app = source.bridgeOrigin && source.container?.kind === 'app' && board.context?.host !== 'browser' &&
+    !device.isPc && ['phone', 'tablet'].includes(device.kind);
+  const width = Math.round(app ? device.w : device.w - device.left - device.right);
+  const height = Math.round(app ? device.h : device.h - device.top - device.bottom);
   if (width > 8192 || height > 8192) return { status: 422 };
   const input = { url: source.url, width, height, theme, themeVia: source.themeVia };
   const preview = board['x-preview']
     ? previews.find(item => item.previewId === board['x-preview'] && item.serviceId === board.source.service)
     : null;
-  const upstream = preview?.origin ?? [...routing.services.values()].find(service => service.id === board.source.service)?.origin;
-  const key = JSON.stringify([id, etags.canvas, upstream, input]);
+  const service = [...routing.services.values()].find(item => item.id === board.source.service);
+  const upstream = preview?.origin ?? service?.origin;
+  if (app) input.app = { origin, id, bridgeOrigin: source.bridgeOrigin,
+    params: [...Object.keys(service?.container?.query ?? {}), source.container.fullscreenParam].filter(Boolean) };
+  const context = app ? createHash('sha256').update(JSON.stringify([device, service?.container])).digest('hex') : null;
+  const key = JSON.stringify([id, etags.canvas, upstream, input, context]);
   try {
     // 方向预读不得创建页面，过期缓存也不触发后台刷新。
     const body = url.searchParams.get('cached') === '1'

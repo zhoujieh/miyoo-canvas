@@ -88,3 +88,30 @@ test('过期快照立即返回旧图，同键后台刷新只渲染一次', async
     await cache.close();
   }
 });
+
+test('App 入口快照使用全屏设备和已登记服务，配置不同不能命中同一个缓存', async () => {
+  const renders = [];
+  const snapshots = createBoardSnapshots({ render: async input => {
+    renders.push(input);
+    return Buffer.from('image');
+  } });
+  const get = (version, query = '') => boardSnapshot(request, endpoint('demo', query), origin, () => ({
+    ...data,
+    canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
+    layout: {},
+    routing: proxyRuntime({ id: 'test', services: [{ id: 'site', origin: 'http://localhost:3000',
+      container: { kind: 'app', defaults: { version }, query: { version: '${version}' } } }] }, host),
+  }), snapshots);
+  try {
+    assert.equal((await get('1', '&url=http://example.com/&route=/elsewhere')).status, 200);
+    assert.deepEqual(renders[0], {
+      url: 'http://site--test.' + host + '/order', width: 390, height: 844, theme: 'dark', themeVia: null,
+      app: { id: 'demo', origin, bridgeOrigin: 'http://site--test.' + host, params: ['version'] },
+    });
+    assert.equal((await get('1', '&cached=1')).status, 200);
+    assert.equal((await get('2', '&cached=1')).status, 204);
+    assert.equal(renders.length, 1);
+  } finally {
+    await snapshots.close();
+  }
+});

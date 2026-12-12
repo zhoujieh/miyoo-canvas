@@ -25,6 +25,8 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   const queue = useRef(Promise.resolve());
   const jobs = useRef(0);
   const resume = useRef(null);
+  const resumed = useRef(new WeakSet());
+  const owners = useRef(new Map());
 
   const boardId = board?.id;
   const frame = bridges.get(boardId);
@@ -139,13 +141,38 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   async function replay(sceneId, targetFrame) {
     const page = saved.current.get(sceneId);
     const documentKey = targetFrame.documentKey;
+    if (page?.route && targetFrame.state?.route !== page.route) return;
+    if (targetFrame.resumedRoute && owners.current.get(sceneId) !== targetFrame.pageOwner) return;
     for (const target of page?.elements ?? []) {
-      const result = await targetFrame.request('applyStyles', { selector: target.selector, patch: draftPatch(target) });
-      if (!result) throw new Error('当前页面找不到元素：' + target.selector);
+      if (targetFrame.documentKey !== documentKey || bridges.get(sceneId) !== targetFrame) return;
+      const result = await targetFrame.request('applyStyles', {
+        selector: target.selector, patch: draftPatch(target),
+        ...(targetFrame.resumedRoute && { expected: { route: page.route, tag: target.tag, text: target.text } }),
+      });
+      if (!result) {
+        if (targetFrame.resumedRoute && targetFrame.documentKey === documentKey) targetFrame.returnToEntry();
+        throw new Error('当前页面找不到元素：' + target.selector);
+      }
       updateSelection(documentKey, result.element, targetFrame);
     }
     applied.current.set(sceneId, documentKey);
   }
+
+  // 保活淘汰可发生在其它板已被选中之后。只向已恢复到原路由的新文档重放一次。
+  const revision = bridges.version();
+  useEffect(() => {
+    if (!active) return;
+    for (const [id, page] of drafts) {
+      const target = bridges.get(id);
+      if (!target?.resumedRoute || target.resumedRoute !== page.route || resumed.current.has(target)) continue;
+      resumed.current.add(target);
+      const documentKey = target.documentKey;
+      void run(async () => {
+        if (target.documentKey !== documentKey || target.resumedRoute !== page.route) return;
+        await replay(id, target);
+      });
+    }
+  }, [active, bridges, revision, drafts]);
 
   function reapply() {
     return run(async () => {
@@ -176,7 +203,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     if (!previous.selector && !saved.current.has(boardId)) return;
     void run(async () => {
       if (frame.documentKey !== key) return;
-      await replay(boardId, frame);
+      if (!resumed.current.has(frame)) await replay(boardId, frame);
       if (!wantsInspect || !previous.selector || location) return;
       const found = await frame.request('selectElement', { selector: previous.selector });
       if (found && frame.documentKey === key) setSelection(current =>
@@ -190,6 +217,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const before = elementDraft(saved.current, sceneId, target.selector);
       const targetFrame = bridges.get(sceneId);
       if (targetFrame?.ready) {
+        if (page.route && targetFrame.state.route !== page.route) throw new Error('页面已切换，请重新选取元素');
         const existingDraft = saved.current.get(sceneId);
         const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
         if (existingDraft && sameRoute && applied.current.get(sceneId) !== targetFrame.documentKey) {
@@ -198,6 +226,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
         const documentKey = targetFrame.documentKey;
         const result = await targetFrame.request('applyStyles', { selector: target.selector, patch, reset });
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
+        owners.current.set(sceneId, targetFrame.pageOwner);
         save(replaceDraft(saved.current, page, result.element, result.changes));
         applied.current.set(sceneId, documentKey);
         updateSelection(documentKey, result.element, targetFrame);
@@ -224,7 +253,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const targetFrame = bridges.get(page.sceneId);
       const current = elementDraft(saved.current, page.sceneId, target.selector);
       let changes = value?.changes ?? [];
-      if (targetFrame?.ready) {
+      if (targetFrame?.ready && (!page.route || targetFrame.state.route === page.route)) {
         const existingDraft = saved.current.get(page.sceneId);
         const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
         if (existingDraft && sameRoute && applied.current.get(page.sceneId) !== targetFrame.documentKey) {
@@ -256,6 +285,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
         if (result.status !== 'fulfilled') continue;
         remainder.delete(result.value);
         applied.current.delete(result.value);
+        owners.current.delete(result.value);
       }
       save(remainder);
       saveHistory(emptyHistory());

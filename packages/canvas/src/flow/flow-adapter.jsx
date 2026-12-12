@@ -1,7 +1,8 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useAppStackState, useBridgeDocument } from '../board/board-bridge';
+import { rememberPage } from '../board/route-recovery.mjs';
+import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/board-bridge';
 import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
@@ -81,7 +82,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
-  const canGoBack = pressed && Boolean(stack?.stackActive && stack.depth > 1);
+  const canGoBack = pressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
@@ -148,32 +149,43 @@ function ScheduledBoard(props) {
     y + data.y * zoom < height && y + (data.y + data.h) * zoom > 0);
   const display = live.get(id);
   const mounted = display === 'live' || display === 'warm';
-  const url = sources.get(id)?.url;
-  const saved = useRef(null);
+  const source = sources.get(id);
+  const scope = useMemo(() => source && JSON.stringify([
+    source.url, source.bridgeOrigin, source.container, data.theme, data.device, data.context,
+  ]), [source, data.theme, data.device, data.context]);
+  const pages = useMemo(() => new Map(), [scope]);
   useLayoutEffect(() => {
     if (!mounted) {
-      if (saved.current?.url !== url) saved.current = null;
       if (bridges.getStack(id)) bridges.markStackUnloaded(id);
       return;
     }
-    // 仅在重新挂载后恢复同层同路由的窗口坐标，显式刷新不进入恢复路径。
-    let restore = saved.current;
+    // 独立保存各层的位置。换栈顶时旧桥可能还在卸载，不能把它当作新层。
+    let restoring = true, lastState;
     const observe = () => {
+      const stack = bridges.getStack(id);
+      const layer = stack?.activeLayerId;
       const frame = bridges.get(id);
-      const state = frame?.state;
-      if (!state) return;
-      const layer = bridges.getStack(id)?.activeLayerId;
-      const prior = restore;
-      restore = null;
-      saved.current = { url, layer, route: state.route, x: state.scrollX, y: state.scrollY };
-      if (prior && prior.url === url && prior.layer === layer && prior.route === state.route && (prior.x || prior.y)) {
+      if (!frame?.state || lastState === frame.state || (layer && bridges.getLayer(id, layer) !== frame)) return;
+      lastState = frame.state;
+      if (stack) {
+        for (const key of pages.keys()) if (!stack.layers.some(item => item.id === key)) pages.delete(key);
+      }
+      const entry = stack?.layers.at(-1)?.url ?? source.url;
+      const prior = pages.get(layer);
+      const page = rememberPage(source, entry, frame.state, prior);
+      pages.set(layer, page);
+      if (!restoring) return;
+      restoring = false;
+      if (prior?.entry === entry && prior.href && prior.href === page.href && (prior.x || prior.y)) {
         void frame.request('scrollTo', { x: prior.x, y: prior.y }).catch(() => {});
       }
     };
     observe();
     return bridges.subscribe(observe);
-  }, [bridges, id, mounted, url]);
-  return visible || display ? <BoardNode {...props} offscreen={!visible} /> : null;
+  }, [bridges, id, mounted, pages, source]);
+  return visible || display ? <PageRecovery.Provider value={pages}>
+    <BoardNode {...props} offscreen={!visible} />
+  </PageRecovery.Provider> : null;
 }
 
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };

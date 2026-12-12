@@ -1810,7 +1810,16 @@
       return selectForEdit(element, selector, true);
     }),
     clearSelection,
-    applyStyles: payload => viaNested('applyStyles', payload, applyStyles),
+    applyStyles: payload => {
+      // 恢复时即使 URL 相同，应用也可能降级到入口，并复用相同的选择器。
+      if (payload.expected) {
+        const { route, tag, text } = payload.expected;
+        if (route !== cleanURL()) return null;
+        const target = find(payload.selector);
+        if (!target || target.localName !== tag || describe(target, payload.selector, false)?.text !== text) return null;
+      }
+      return viaNested('applyStyles', payload, applyStyles);
+    },
     resetAllStyles,
     syncAnchors,
     syncLinkAnchors,

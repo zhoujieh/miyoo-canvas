@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { resumePage } from './route-recovery.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import {
   clearExitingLayer,
@@ -10,6 +11,8 @@ import {
   switchStackTab,
   syncStackConfig,
 } from './app-stack.mjs';
+
+export const PageRecovery = createContext(null);
 
 const channel = 'miyoo-bridge/1';
 const noopSubscribe = () => () => {};
@@ -142,6 +145,8 @@ export function useBoardBridges() {
       back(id) {
         const frame = frames.get(id);
         const stack = stacks.get(id);
+        // 实际回收重建的同层详情没有原浏览历史，先退到该层入口，再按原栈处理。
+        if (frame?.resumedRoute && !frame.canGoBack) { frame.returnToEntry(); return true; }
         if (stack && stack.layers.length > 1 && !frame?.ready) return api.popPage(id);
         if (frame?.ready) { void frame.request('navigate', { action: 'back' }).catch(() => {}); return true; }
         return false;
@@ -225,14 +230,14 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent) {
+function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
   let binding;
   let probingBinding;
   let loaded = false;
-  let loadingNonce;
+  let loadingNonce, hasLoader = false;
   let space = false;
   let canGoBack = false;
   let state;
@@ -331,6 +336,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function onLoad() {
+    // 非 HTML 错误页没有代理加载器，不会再有可验证的状态消息。
+    if (resume && !hasLoader) { fallback(); return; }
     loaded = true;
     if (binding) {
       // Chromium 跨域 OOPIF 在同文档 history.pushState + history.back() 后会补发一次 load；若 ping 仍响应则保留现存绑定。
@@ -362,7 +369,10 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
       if (event.origin !== (source.bridgeOrigin || source.disabledBridgeOrigin) ||
           typeof data.nonce !== 'string' || !format.test(data.nonce)) return;
-      if (!nested) loadingNonce = data.nonce;
+      if (!nested) {
+        loadingNonce = data.nonce;
+        hasLoader = true;
+      }
       void fetch('/api/frame-context', {
         method: 'POST',
         headers: {
@@ -428,6 +438,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
     if (data.type === 'pagehide') {
+      resume = null;
       pendingEarlyAck = null;
       scheduleAckFallback();
       invalidate();
@@ -449,10 +460,12 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       if (updateShell(consumed, next)) changed();
     } else if (data.type === 'state' && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
+        if (resume) { fallback(); return; }
         iframe.dataset.miyooBridge = 'failed';
         onStatus('failed');
         return;
       }
+      if (resume && data.state.url !== resume.href) resume = null;
       state = data.state;
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -499,6 +512,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     get anchorPoints() { return anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
+    get resumedRoute() { return state && resume?.route; },
+    returnToEntry() { if (resume) fallback(); },
     get canGoBack() { return canGoBack; },
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
@@ -567,7 +582,11 @@ export function LiveFrame({
   const stackEventRef = useRef(onStackEvent);
   const [frameInstance, setFrameInstance] = useState(null);
   stackEventRef.current = onStackEvent;
-  const frameUrl = url ?? source.url;
+  const pages = useContext(PageRecovery);
+  const entry = url ?? source.url;
+  // 只在真实挂载时选一次地址。收到 pushState 不应改写存活 iframe 的 src。
+  const [resume, setResume] = useState(() => resumePage(pages?.get(layerId), entry));
+  const frameUrl = resume?.href ?? entry;
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
     const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
@@ -582,7 +601,15 @@ export function LiveFrame({
       onStatus,
       () => notifyLinkAnchors(bridges),
       event => stackEventRef.current?.(event),
+      resume,
+      () => {
+        pages.delete(layerId);
+        onStatus('loading');
+        setResume(null);
+      },
     );
+    // 会话内校验草稿的来源和栈层，不写入修改单。
+    frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);
     controller.current = frame;
     setFrameInstance(frame);
     return () => {

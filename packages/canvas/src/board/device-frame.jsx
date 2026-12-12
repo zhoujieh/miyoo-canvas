@@ -1,12 +1,13 @@
 import { Presence } from '../ui/motion';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, HStack, Text } from '../ui/controls';
 import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { AppTabBar } from './app-tab-bar';
 import { isAdapterDriven, isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
+import { matchesSnapshot } from './route-recovery.mjs';
+import { PageRecovery, LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 
@@ -216,9 +217,11 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
   const stack = useAppStackState(bridges, board.id);
-  const basePage = !stack || stack.layers.at(-1)?.url === source.url;
+  const pages = useContext(PageRecovery);
+  const entry = stack?.layers.at(-1)?.url ?? source.url;
+  const basePage = matchesSnapshot(source, entry, pages?.get(stack?.activeLayerId));
   const snapshot = basePage ? cached : null;
-  const version = JSON.stringify([source.url, board.theme, w, h, top, bottom, left, right]);
+  const version = JSON.stringify([source.url, source.bridgeOrigin, source.container, board.context, board.theme, w, h, top, bottom, left, right]);
   useLayoutEffect(() => {
     setSnapshot(null);
     return () => {
@@ -280,12 +283,14 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     if (appContainer && !live) bridges.markStackUnloaded(board.id);
   }, [appContainer, bridges, board.id, live]);
 
-  const fallback = !live && snapshotStatus === 'failed' && poster;
+  const fallback = basePage && !live && snapshotStatus === 'failed' && poster;
   const retrySnapshot = () => {
     refresh.current = true;
     setAttempt(value => value + 1);
   };
 
+  // 无法验证路由或设备上下文时保留设备底色，不发起错误的入口请求，也不显示旧海报。
+  if (!live && !basePage) return null;
   if (appContainer) {
     const activeStack = stack ?? bridges.peekOrInitStack(board.id, source.url, tabBar, stackActive);
     if (!live) {
@@ -403,7 +408,7 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
   const cachedAppearance = appearanceByLayer.current.get(activeLayerId) ?? null;
   const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
   // 适配器声明为 App 容器时：画板就是全屏容器，状态栏、底部横条透明叠在页面上，不占位、不下移网页。
-  const adapterDriven = display === 'live' && isAdapterDriven(board, source);
+  const adapterDriven = isAdapterDriven(board, source);
   const consumed = adapterDriven
     ? { top: true, right: true, bottom: true, left: true }
     : display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };

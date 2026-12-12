@@ -28,18 +28,40 @@ function rssMiB() {
   return Math.round(rows.reduce((sum, [pid, , rss]) => sum + (pid !== process.pid && ids.has(pid) ? rss : 0), 0) / 1024);
 }
 
-async function fixture(heavy, maxFrames, check, stack = false) {
+const appScript = `<script>
+  const root = document.documentElement;
+  root.dataset.native = typeof window.WebViewJavascriptBridge?.callHandler;
+  root.dataset.safe = getComputedStyle(root).getPropertyValue('--miyoo-safe-top').trim();
+  const title = document.querySelector('a');
+  title.id = 'title';
+  const hydrated = location.hash === '#detail' && !localStorage.getItem('expired');
+  function render(detail) {
+    title.textContent = detail ? '详情确认' : '收款设置';
+    document.body.style.background = root.dataset.native !== 'function' ? '#df7620' : detail ? '#1a984a' : '#2460be';
+  }
+  render(hydrated);
+  window.addEventListener('popstate', () => render(location.hash === '#detail'));
+  title.onclick = event => {
+    event.preventDefault();
+    history.pushState({}, '', '#detail');
+    render(true);
+  };
+</script>`;
+
+async function fixture(heavy, maxFrames, check, stack = false, appMode = false) {
   const requests = [];
   const upstream = createServer((req, res) => {
     if (!req.url.startsWith('/page-')) return res.writeHead(204).end();
     requests.push(req.url);
+    if (appMode && req.url.startsWith('/page-missing')) return res.writeHead(404).end('不存在');
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(`<!doctype html><meta charset="utf-8"><style>body{height:3000px}
       section{position:fixed;inset:30px auto auto 20px}a{display:block;font-size:16px;padding:16px}
       article{padding:8px;border:1px solid gray;box-shadow:0 2px 6px #3333}</style>
       <section><a href="/page-detail">收款设置</a><input><details><summary>展开</summary>内容</details>
       <dialog>弹窗</dialog></section>${heavy ? '<article>商品详情<strong>价格</strong></article>'.repeat(1800) : ''}
-      <script>document.body.dataset.instance = crypto.randomUUID()</script>`);
+      <script>document.body.dataset.instance = crypto.randomUUID()</script>
+      ${appMode ? appScript : ''}`);
   });
   const root = await mkdtemp(path.join(tmpdir(), 'miyoo-live-'));
   const project = path.join(root, 'project'), profile = path.join(root, 'profile');
@@ -55,8 +77,10 @@ async function fixture(heavy, maxFrames, check, stack = false) {
       ...(stack && !i && { context: { host: 'app-ios', navigation: 'stack' } }),
     }));
     const write = (dir, name, data) => writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
+    const container = appMode && await (await import('../../../examples/safe-area-matrix/project.mjs')).loadDemoAppContainer();
     await write(profile, 'profile', { id: 'live-test',
-      services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true }],
+      services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true,
+        ...(appMode && { container }) }],
       policy: { liveBudget: { maxFrames } } });
     const groups = [{ id: 'flow', title: '流程', kind: 'flow' }];
     if (check === move) {
@@ -208,15 +232,7 @@ async function pageValue(b, route, expression) {
   }
 }
 
-async function compare(b, requests) {
-  const top = board(0) + ' [data-stack-layer="1"][data-stack-top="true"] iframe';
-  await b.wait(ready(0) + '[data-interactive="true"]');
-  await pageValue(b, '/page-0', "document.querySelector('a').click()");
-  await b.wait(top + '[data-miyoo-bridge="ready"]');
-  const detail = expression => pageValue(b, '/page-detail', expression);
-  await delay(450);
-  await detail(`scrollTo(0, 340); document.querySelector('input').value = '待提交';
-    document.querySelector('details').open = true; document.querySelector('dialog').show()`);
+async function editTitle(b, top, detail) {
   await b.focus(plane);
   await b.key('v');
   await b.wait(plane + '[data-mode="edit"]');
@@ -239,6 +255,18 @@ async function compare(b, requests) {
   await waitFor(() => detail("getComputedStyle(document.querySelector('a')).fontSize === '22px'"), '样式草稿');
   await b.focus(plane);
   await b.key('z');
+}
+
+async function compare(b, requests) {
+  const top = board(0) + ' [data-stack-layer="1"][data-stack-top="true"] iframe';
+  await b.wait(ready(0) + '[data-interactive="true"]');
+  await pageValue(b, '/page-0', "document.querySelector('a').click()");
+  await b.wait(top + '[data-miyoo-bridge="ready"]');
+  const detail = expression => pageValue(b, '/page-detail', expression);
+  await delay(450);
+  await detail(`scrollTo(0, 340); document.querySelector('input').value = '待提交';
+    document.querySelector('details').open = true; document.querySelector('dialog').show()`);
+  await editTitle(b, top, detail);
   const read = () => detail(`[document.body.dataset.instance, scrollY, document.querySelector('input').value,
     document.querySelector('details').open, document.querySelector('dialog').open,
     getComputedStyle(document.querySelector('a')).fontSize]`);
@@ -336,10 +364,107 @@ async function move(b, requests) {
   console.log('实测 快速平移和反向无途经请求，新方向预读命中快照，切场景取消过期任务');
 }
 
+async function recoverDetail(b, requests) {
+  const detail = expr => pageValue(b, '/page-0', expr);
+  const info = () => detail(`[location.hash, document.documentElement.dataset.native,
+    document.documentElement.dataset.safe, document.querySelector('#title').textContent,
+    getComputedStyle(document.querySelector('#title')).fontSize]`);
+  const entry = ['', 'function', '47px', '收款设置', '16px'];
+  const edited = ['#detail', 'function', '47px', '详情确认', '22px'];
+  const instance = () => detail('document.body.dataset.instance');
+  const root = board(0);
+  await b.wait(ready(0) + '[data-interactive="true"]');
+  const first = await instance();
+  assert.deepEqual(await info(), entry);
+  await detail("document.querySelector('#title').click(); scrollTo(0,340)");
+  await waitFor(async () => (await info())[0] === '#detail', '同层 pushState');
+  await delay(150);
+  const top = ready(0);
+  await editTitle(b, top, detail);
+  await b.wait(plane + '[data-mode="preview"]');
+  assert.deepEqual(await info(), edited);
+  await wheel(b, 0, 0.24);
+  await b.wait(root + ' .device-content[inert]');
+  await wheel(b, 0, 1 / 0.24);
+  await b.wait(ready(0) + '[data-interactive="true"]');
+  assert.equal(await instance(), first);
+  assert.equal(requests.length, 1);
+
+  const evict = async () => {
+    await wheel(b, 1);
+    await b.wait(ready(1));
+    assert.equal(await b.query(root + ' iframe'), false);
+    assert.equal(await pageValue(b, '/page-1', "getComputedStyle(document.querySelector('a')).fontSize"), '16px');
+    await wheel(b, -1);
+    await b.wait(ready(0));
+  };
+  // 低缩放停留到实例被回收。分别在无入口缓存和已预热入口缓存下验证。
+  for (const hot of [false, true]) {
+    const before = await instance();
+    if (hot) assert.equal(await b.evaluate(async () =>
+      (await fetch('/api/board-snapshot?id=page-0', { method: 'POST' })).status), 200);
+    const n = requests.length;
+    await wheel(b, 0, 0.24);
+    await waitFor(async () => !(await b.query(root + ' iframe')), '实际卸载', 4000);
+    await waitFor(() => b.evaluate(ids => ids.every(sel =>
+      document.querySelector(sel + ' img[data-content-state="snapshot"]')?.naturalWidth > 0),
+      [board(1), board(2)]), '相邻 App 入口快照', 8000);
+    const image = await b.evaluate(sel => {
+      const img = document.querySelector(sel);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      return [canvas.width, canvas.height, ...ctx.getImageData(234, 506, 1, 1).data];
+    }, board(1) + ' img[data-content-state="snapshot"]');
+    assert.deepEqual(image.slice(0, 2), [390, 844]);
+    assert.ok(image[2] < 60 && image[4] > 165, '快照需显示 App 入口蓝底 ' + image);
+    assert.deepEqual(await b.evaluate(sel => {
+      const content = document.querySelector(sel + ' .device-content');
+      return [content.offsetWidth, content.offsetHeight, Boolean(content.querySelector('img'))];
+    }, root), [390, 844, false], '不以不匹配的入口缓存覆盖 App 详情');
+    const neighbors = hot ? [] : ['/page-1', '/page-2'];
+    assert.deepEqual(requests.slice(n).sort(), neighbors, '仅冷缓存时相邻两块生成入口图');
+    await wheel(b, 0, 1 / 0.24);
+    await b.wait(ready(0));
+    await waitFor(async () => (await info()).at(-1) === '22px', '恢复详情草稿');
+    assert.notEqual(await instance(), before);
+    assert.deepEqual(await info(), edited);
+    assert.equal(await detail('scrollY'), 340);
+    assert.equal(requests.length, n + neighbors.length + 1);
+  }
+  await evict();
+  await waitFor(async () => (await info()).at(-1) === '22px', '单席淘汰后恢复');
+  assert.deepEqual(await info(), edited);
+  await b.click(root + ' [data-testid="board-title-back"]');
+  await waitFor(async () => (await info().catch(() => null))?.[0] === '', '回到本层入口');
+  await b.wait(ready(0));
+  assert.deepEqual(await info(), entry);
+  await detail("document.querySelector('#title').click(); localStorage.setItem('expired','1')");
+  await delay(180);
+  await evict();
+  await waitFor(async () => (await info().catch(() => null))?.[0] === '', '同名选择器与实际文案不符时安全回退');
+  await b.wait(ready(0));
+  assert.equal((await info())[3], '收款设置');
+  assert.equal((await info())[4], '16px', '同地址落回入口且选择器复用时不重放详情草稿');
+  await detail("history.pushState({},'', '/page-missing')");
+  await delay(180);
+  await evict();
+  assert.deepEqual(await info(), entry, '失效路由回退');
+  await detail("history.pushState({},'', '/page-unsafe?access_token=fixture')");
+  await delay(180);
+  await evict();
+  assert.deepEqual(await info(), entry);
+  assert.ok(requests.every(path => !path.includes('/page-unsafe')), '疑似凭据路由不用于重建');
+  console.log('实测 App 同层详情保活、单席与缩放回收、冷/热缓存隔离、草稿与返回入口通过');
+}
+
 if (!baseline && !process.argv.includes('--perf')) {
   await fixture(false, 8, compare, true);
   await fixture(false, 1, evict);
   await fixture(false, 8, move);
+  await fixture(false, 1, recoverDetail, false, true);
 }
 if (!process.argv.includes('--functional')) {
   for (const heavy of [false, true]) await benchmark(heavy);
