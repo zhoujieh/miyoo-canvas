@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { startFrameLoader } from '../frame-loader.mjs';
 import { CANVAS_HOSTNAME } from '../control.mjs';
 
 const appOrigin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
@@ -183,18 +184,33 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
   return { send, signals, flushRaf, rafQueue, listeners, plain, window };
 }
 
-test('子帧桥只接受同源直属子窗口的放行消息，不转交身份 UUID', async () => {
-  const { send, signals, window } = linkBridge();
+test('加载引导在编辑器握手前只中继同源直属子窗口的放行凭据，不转交身份 UUID', () => {
+  const requests = [], listeners = [];
+  const parent = { postMessage: (data, target) => requests.push({ ...data, target }) };
+  const window = { origin: appOrigin };
+  const canvas = 'https://canvas.example';
+  const document = {
+    documentElement: { setAttribute() {} },
+    currentScript: { dataset: { miyooCanvasOrigin: canvas, miyooFrame: crypto.randomUUID() } },
+    addEventListener() {},
+  };
+  runInNewContext('(' + startFrameLoader.toString() + ')()', {
+    document, window, top: parent, parent, location: { ancestorOrigins: [canvas] },
+    MutationObserver: class { observe() {} },
+    addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].type, 'board-request');
   const child = { parent: window };
-  const release = { type: 'nested-release', nonce: 'a'.repeat(36) };
-  const requests = () => signals.filter(m => m.type === 'board-request');
-  await send(release, child, 'https://outside.example');
-  await send(release, { parent: {} });
-  await send({ ...release, nonce: crypto.randomUUID() }, child);
-  assert.equal(requests().length, 0);
-  await send(release, child);
-  assert.equal(requests().length, 1);
-  assert.equal(requests()[0].nonce, release.nonce);
+  const release = { channel: 'miyoo-bridge/1', type: 'nested-release', nonce: 'a'.repeat(36) };
+  const send = (data, source = child, origin = appOrigin) => listeners.forEach(fn => fn({ data, source, origin }));
+  send(release, child, 'https://outside.example');
+  send(release, { parent: {} });
+  send({ ...release, nonce: crypto.randomUUID() });
+  assert.equal(requests.length, 1);
+  send(release);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], { ...release, target: canvas });
 });
 
 test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {

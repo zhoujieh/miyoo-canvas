@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { deviceGeometry } from '../canvas/src/board/devices.mjs';
+import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 
 const maxRewriteBytes = 5 * 1024 * 1024;
@@ -30,39 +31,14 @@ function loadBridgeScript() {
 const bridgePath = '/__miyoo/bridge.js';
 const bridgeScript = loadBridgeScript();
 const bindPath = '/__miyoo/frame.js';
-// 只有直属画板向宿主确认身份。同源子页通过已经加载的父桥放行，不再占用业务来源的连接。
-const bindScript = `(() => {
-  const script = document.currentScript;
-  const { miyooCanvasOrigin, miyooFrame, miyooRelease } = script.dataset;
-  if (!/^[a-f0-9-]{36}$/.test(miyooFrame)) return;
-  if (parent !== window && parent === top && window.origin !== 'null' &&
-      (!location.ancestorOrigins?.length || location.ancestorOrigins[0] === miyooCanvasOrigin)) {
-    parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
-    return;
-  }
-  if (parent !== top && window.origin !== 'null') {
-    try {
-      if (parent.origin === window.origin && parent.document.documentElement.hasAttribute('data-miyoo-bridge')) {
-        if (miyooRelease) {
-          delete script.dataset.miyooRelease;
-          parent.postMessage({ channel: 'miyoo-bridge/1', type: 'nested-release', nonce: miyooRelease }, window.origin);
-        }
-        return;
-      }
-    } catch { /* 跨源父页不可访问，也不向它发送凭据。 */ }
-  }
-  // 独立嵌入或跨源父页没有可用的同源父桥，沿用无身份加载。
-  if (script.src) {
-    // 仅同源外部脚本可用时，子页导入不含身份的空模块，释放当前文档的等待。
-    import('${bindPath}?plain=' + miyooFrame).catch(() => {});
-    return;
-  }
-  const link = document.createElement('link');
-  link.rel = 'preload';
-  link.as = 'script';
-  link.nonce = script.nonce;
-  link.href = '${bridgePath}?plain=' + miyooFrame;
-  document.head.append(link);
+const bindScript = '(' + startFrameLoader.toString() + ')();';
+// 仅允许同源外部脚本的页面在 HTML 发出后才知道是否为直属画板。
+// 未绑定时阻塞脚本只登记就绪回调，设计桥延后请求，不占用业务首脚本的关键路径。
+const deferredTools = `(() => {
+  const entry = document.currentScript;
+  document.addEventListener('DOMContentLoaded', () => {
+    import('${bridgePath}?tools').then(module => module.default(entry)).catch(() => {});
+  }, { once: true });
 })();`;
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -477,13 +453,15 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const nonceAttr = scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '';
   const prelude = frame ? '<script' + (inlineAllowed ? '' : ' src="' + bindPath + '"') +
     common + ' data-miyoo-frame="' + frame.nonce + '" data-miyoo-release="' + frame.release + '"' +
-    nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
+    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
   function bridgeTag(bound) {
     const pc = bound?.isPc ?? isPc;
     const area = bound?.safeArea ?? (frame ? null : safeArea);
     const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
-    const src = frame && !bound ? bridgePath + (inlineAllowed ? '?plain=' : '?frame=') + frame.nonce : bridgePath;
+    const src = frame && !inlineAllowed ? bridgePath + '?frame=' + frame.nonce : bridgePath;
+    const toolsOnly = frame && inlineAllowed && !bound;
     return '<script src="' + src + '"' + common +
+      (toolsOnly ? ' async fetchpriority="low"' : '') +
       (!pc && area ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(area)) + '"' : '') +
       (pc ? ' data-miyoo-pc="true"' : '') +
       (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
@@ -628,9 +606,11 @@ async function serveScript(request, response, pathname, service, boardContext) {
   if (request.method === 'HEAD') return response.writeHead(200, headers).end();
   const query = new URL(request.url, service.proxyOrigin).searchParams;
   const localScript = request.headers['sec-fetch-site'] === 'same-origin' && request.headers['sec-fetch-dest'] === 'script';
-  const plain = query.get('plain');
-  if (plain && localScript) boardContext.frames.skip(plain, service.proxyOrigin);
-  if (pathname === bindPath) return response.writeHead(200, headers).end(plain ? '' : bindScript);
+  if (pathname === bindPath) return response.writeHead(200, headers).end(bindScript);
+  if (query.has('tools')) {
+    headers['cross-origin-resource-policy'] = 'same-origin';
+    return response.writeHead(200, headers).end('export default function connect(miyooDeferredEntry) {\n' + bridgeScript + '\n}');
+  }
   let setup = '';
   const nonce = query.get('frame');
   if (nonce && localScript) {
@@ -638,16 +618,15 @@ async function serveScript(request, response, pathname, service, boardContext) {
     const id = await boardContext.frames.take(nonce, service.proxyOrigin, response);
     if (response.destroyed) return;
     const bound = confirmedFrame(service, boardContext, id);
-    if (bound) {
-      const payload = {
-        miyooBoard: bound.boardId,
-        miyooSafeArea: JSON.stringify(bound.safeArea),
-        miyooPc: String(bound.isPc),
-        miyooSafeAreaRewrite: String(bound.rewriteEnabled),
-        miyooContainer: JSON.stringify(bound.container),
-      };
-      setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
-    }
+    if (!bound) return response.writeHead(200, headers).end(deferredTools);
+    const payload = {
+      miyooBoard: bound.boardId,
+      miyooSafeArea: JSON.stringify(bound.safeArea),
+      miyooPc: String(bound.isPc),
+      miyooSafeAreaRewrite: String(bound.rewriteEnabled),
+      miyooContainer: JSON.stringify(bound.container),
+    };
+    setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
   }
   response.writeHead(200, headers).end(setup + bridgeScript);
 }

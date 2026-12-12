@@ -208,7 +208,13 @@ test('Trusted Types 禁止内联引导时走静态外部脚本，跨源请求不
   assert.equal(bridge.headers['cache-control'], 'no-store');
   const payload = /^Object\.assign\(document.currentScript.dataset,(.+)\);/.exec(bridge.body.toString())?.[1];
   assert.equal(JSON.parse(payload).miyooBoard, boardId);
-  assert.doesNotMatch((await script('same-origin')).body.toString(), /^Object.assign/);
+  const anonymous = (await script('same-origin')).body.toString();
+  assert.doesNotMatch(anonymous, /^Object.assign|miyooContainer/);
+  assert.match(anonymous, /DOMContentLoaded/);
+  assert.match(anonymous, /bridge\.js\?tools/);
+  const tools = await f.request('/__miyoo/bridge.js?tools');
+  assert.equal(tools.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.doesNotMatch(tools.body.toString(), /^Object.assign/);
 });
 
 test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等上游结束', { timeout: 5000 }, async t => {
@@ -447,10 +453,9 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     assert.equal((await bind({ Host: f.host })).status, 421);
     assert.equal((await bind({ Origin: f.proxyOrigin })).status, 403);
     assert.equal((await bind({ 'X-Miyoo-Origin': f.origin })).status, 404);
-    const plain = await f.request('/__miyoo/bridge.js?plain=' + nonce, {
-      headers: { 'Sec-Fetch-Dest': 'script', 'Sec-Fetch-Site': 'cross-site' },
-    });
-    assert.doesNotMatch(plain.body.toString(), /data-miyoo-board=/);
+    const release = /data-miyoo-release="([^"]+)"/.exec(prefix)?.[1];
+    assert.match(release, /^[a-f0-9]{36}$/);
+    assert.equal((await bind({ 'X-Miyoo-Frame': release, Origin: f.proxyOrigin })).status, 403);
     assert.equal((await bind()).status, 204);
     assert.equal((await bind()).status, 404);
     let rest = '';
@@ -459,6 +464,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     const miyooBoard = /data-miyoo-board="([^"]*)"/.exec(rest)?.[1];
     if (!miyooBoard) {
       assert.doesNotMatch(rest, /data-miyoo-container/);
+      assert.match(rest, / async fetchpriority="low"/);
       return null;
     }
     return {

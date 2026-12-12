@@ -232,6 +232,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   let binding;
   let probingBinding;
   let loaded = false;
+  let loadingNonce;
   let space = false;
   let canGoBack = false;
   let state;
@@ -356,20 +357,30 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     const data = event.data;
     if (data?.channel !== channel) return;
     // 只由实际承载该文档的宿主确认，不向子窗口发身份。禁用桥时立即放行无身份文档。
-    if (data.type === 'board-request') {
+    if (data.type === 'board-request' || data.type === 'nested-release') {
+      const nested = data.type === 'nested-release';
+      const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
       if (event.origin !== (source.bridgeOrigin || source.disabledBridgeOrigin) ||
-          typeof data.nonce !== 'string' || !/^[a-f0-9-]{36}$/.test(data.nonce)) return;
+          typeof data.nonce !== 'string' || !format.test(data.nonce)) return;
+      if (!nested) loadingNonce = data.nonce;
       void fetch('/api/frame-context', {
         method: 'POST',
         headers: {
           'X-Miyoo-Frame': data.nonce,
           'X-Miyoo-Origin': event.origin,
-          'X-Miyoo-Board': source.bridgeOrigin ? encodeURIComponent(boardId) : '',
+          'X-Miyoo-Board': !nested && source.bridgeOrigin ? encodeURIComponent(boardId) : '',
         },
       }).catch(() => {}); // 宿主关闭或请求中断时，代理按文档独立超时放行。
       return;
     }
     if (!source.bridgeOrigin) return;
+    if (data.type === 'content-ready') {
+      if (event.origin === source.bridgeOrigin && loadingNonce && data.nonce === loadingNonce) {
+        loadingNonce = undefined;
+        onStatus('ready');
+      }
+      return;
+    }
     if (data.type === 'hello') {
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
@@ -531,6 +542,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     },
     reload() {
       loaded = false;
+      loadingNonce = undefined;
       pendingEarlyAck = null;
       scheduleAckFallback();
       invalidate();

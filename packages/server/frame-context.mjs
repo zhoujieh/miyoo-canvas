@@ -64,10 +64,6 @@ export function createFrameContexts({ timeout = 1500, lifetime = 10000, limit = 
 
   return {
     issue, bind, take,
-    skip(nonce, origin) {
-      const entry = pending.get(nonce);
-      if (entry && !entry.bound && entry.origin === origin) discard(entry);
-    },
     close() { for (const entry of pending.values()) discard(entry); },
   };
 }

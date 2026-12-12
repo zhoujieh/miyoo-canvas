@@ -678,7 +678,7 @@ try {
           addEventListener('message', event => {
             const frame = [...document.querySelectorAll('.board-live-frame')].find(f => f.contentWindow === event.source);
             const board = frame?.closest('[data-board]')?.dataset.board;
-            if (event.data?.type === 'board-request' && /^[a-f0-9]{36}$/.test(event.data.nonce)) {
+            if (event.data?.type === 'nested-release' && /^[a-f0-9]{36}$/.test(event.data.nonce)) {
               window.releases.push(board);
             }
             if (event.data?.type === 'board-request' && window.holdBoard && board === window.holdBoard) {
@@ -1074,3 +1074,6 @@ try {
   probeServer.close();
   await removeTempDir(tempRoot);
 }
+
+// 与单层回归共用常规 E2E 入口，多层场景在独立宿主和 Chrome 配置下验证。
+await import('./nested-loading.mjs');
