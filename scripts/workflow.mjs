@@ -1,4 +1,4 @@
-import { digest, scope, fileState, verifyFiles, Refusal, requireFact } from './workflow-files.mjs';
+import { digest, scope, fileState, fileSnapshot, verifyFiles, Refusal, requireFact } from './workflow-files.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -448,7 +448,7 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
     return { sha, time: Number(time) * 1000 };
   });
   let state;
-  const current = () => state ??= fileState(git, issue);
+  const current = () => state ??= fileSnapshot(git, issue);
   // 以仓内协议首次出现的提交为界，避免给新派工借用历史例外。
   const intro = git('log', '--reverse', '--format=%ct', '-Smiyoo-role', issue.head, '--', 'scripts/workflow.mjs');
   const cutoff = Number(intro.split('\n')[0]) * 1000;

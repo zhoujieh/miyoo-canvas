@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { workflow } from './workflow.mjs';
+import { commitState, fileState } from './workflow-files.mjs';
+
+// 工作流替身也使用实际存在的目录，避免在采集器内为测试放宽路径检查。
+const fakeRoot = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'miyoo-virtual-worktree-')));
+mkdirSync(path.join(fakeRoot, '.git'));
+test.after(() => rmSync(fakeRoot, { recursive: true, force: true }));
 
 const base = 'a'.repeat(40), sha = 'b'.repeat(40), branch = 'issue-7-样例';
 const pageInfo = { hasNextPage: false };
@@ -17,12 +23,12 @@ function row(number, label = 'in-progress', board = 'In Progress') {
       nodes: [{ project: { id: 'PVT_kwHOALfIWM4BvaXL' }, fieldValueByName: { name: board, optionId } }] } };
 }
 function tree(n) {
-  const checkout = 'work-' + n;
+  const checkout = n === 7 ? fakeRoot : 'work-' + n;
   return { id: 'repo::' + checkout, path: checkout, git: { path: checkout, branch: 'refs/heads/issue-' + n + '-样例', head: sha }, repoId: 'repo', linkedIssue: n, displayName: 'issue-' + n + '-样例',
     hostId: 'local', workspaceStatus: 'in-progress', head: sha, branch: 'refs/heads/issue-' + n + '-样例' };
 }
 function worker(id, n = 7) {
-  return { workspace: 'repo::work-' + n, dispatchId: id, taskId: 'task_' + id.slice(4), state: 'succeeded', liveness: 'exited', terminalState: 'released' };
+  return { workspace: tree(n).id, dispatchId: id, taskId: 'task_' + id.slice(4), state: 'succeeded', liveness: 'exited', terminalState: 'released' };
 }
 function comment(data, id = 1) {
   const time = new Date(Date.parse('2026-12-10T10:00:00Z') + id * 60000).toISOString();
@@ -46,7 +52,7 @@ function fixture() {
     }
     if (bin === 'git') {
       if (cmd === '--no-optional-locks') {
-        if (args[3] === 'rev-parse') return sha;
+        if (args[3] === 'rev-parse') return args[4] === '--show-toplevel' ? fakeRoot : sha;
         if (args[3] === 'reflog') return sha;
         if (args[3] === 'symbolic-ref') return 'refs/heads/' + branch;
         assert.equal(args[3], 'ls-files');
@@ -108,7 +114,7 @@ function fixture() {
       dispatch: { id, processIncarnation: 'structured:session-' + id, status: 'completed', runId: f.runs[id] ?? 'run_test', taskId: 'task_' + id.slice(4), assigneeHandle: 'sender',
       dispatchedAt: f.times?.[id]?.[0] ?? (review ? f.started ?? '2026-12-10 10:01:10' : '2026-12-10 09:00:00'),
       completedAt: f.times?.[id]?.[1] ?? (review ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z') },
-      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::work-7', agentTerminalHandle: 'sender', state: review ? f.state ?? 'succeeded' : 'succeeded',
+      worker: { dispatchId: id, worktreeId: f.other ?? tree(7).id, agentTerminalHandle: 'sender', state: review ? f.state ?? 'succeeded' : 'succeeded',
         startOptions: { resolvedWorktreeId: tree(7).id, agent: f.agents[id], launch: { effective: { agent: f.effective?.[id] } } } } });
   };
   f.run = (action, ...more) => workflow([action, '7', '--run', f.runId ?? 'r', ...more], f.read, f.owner);
@@ -347,7 +353,7 @@ test('用临时命令替身核验真实 CLI 和 &&，拒绝后下游零动作，
       if (args[1] === 'task-list' && kind === '伪装只读') response = value.replace('miyoo-role implement', 'miyoo-role review 只读评审');
       if (args[1] === 'task-list' && kind === '缺角色') response = value.replace('miyoo-role implement', '无角色');
       if (args[1] === 'worker-show' && args.includes('ctx_c')) {
-        if (kind === '错归属') response = value.replaceAll('repo::work-7', 'repo::work-8');
+        if (kind === '错归属') response = value.replaceAll(tree(7).id, 'repo::work-8');
         if (kind === '同类型') response = value.replace('antigravity', 'claude');
       }
       if (kind === '远端' && args[0] === 'ls-remote') response = value.replace(sha, base);
@@ -428,8 +434,8 @@ test('audit、resume、retry 必须先核对 Git 实际检出、Orca 绑定、�
       x => { x.trees[0].path = 'wrong'; },
       x => { x.trees[0].repoId = 'other'; },
       x => { x.checkouts = ''; },
-      x => { x.checkouts = 'worktree work-7\0HEAD ' + sha + '\0branch refs/heads/issue-8-样例\0\0'; },
-      x => { x.checkouts = 'worktree work-7\0HEAD ' + sha + '\0detached\0\0'; },
+      x => { x.checkouts = 'worktree ' + fakeRoot + '\0HEAD ' + sha + '\0branch refs/heads/issue-8-样例\0\0'; },
+      x => { x.checkouts = 'worktree ' + fakeRoot + '\0HEAD ' + sha + '\0detached\0\0'; },
       x => { x.tracking = ''; },
       x => { x.tracking = 'refs/remotes/origin/issue-7-不同名'; },
       x => { x.tracking = 'refs/remotes/backup/' + branch; },
@@ -1032,7 +1038,7 @@ function failedReview({ reported = false, archive = true } = {}) {
     ctx_d: ['2026-12-10 09:15:00', '2026-12-10T09:25:00Z'],
     ctx_c: ['2026-12-10 09:30:00', '2026-12-10T10:00:00Z'] };
   const read = f.read;
-  const runId = 'run_test', dispatchId = 'ctx_d', taskId = 'task_d', worktreeId = 'repo::work-7';
+  const runId = 'run_test', dispatchId = 'ctx_d', taskId = 'task_d', worktreeId = tree(7).id;
   const ids = { runId, dispatchId, taskId };
   const resource = { id: 'wtr_d', worktreeId, ownershipState: 'released', releaseState: 'released',
     terminalHandle: 'sender', endpointId: 'endpoint-d', endpointIncarnation: 'structured:session-d',
@@ -1334,7 +1340,7 @@ function gitFixture(t, { failed = false } = {}) {
       return original(bin, args).replaceAll(sha, head);
     }
     const raw = original(bin, args);
-    return bin === 'orca' ? raw.replaceAll('repo::work-7', 'repo::' + root) : raw;
+    return bin === 'orca' ? raw.replaceAll(tree(7).id, 'repo::' + root) : raw;
   };
   return { f, root, git, write, main, head };
 }
@@ -1446,4 +1452,192 @@ test('只核对单次派工不跳过完整门禁，原始记录未采集不得�
   assert.throws(() => f.run('files-check', '--dispatch', 'ctx_unknown'), /待核实/);
   assert.throws(() => f.run('files-check', '--dispatch', 'ctx_b'), /待核实/);
   assert.throws(() => f.run('merge'), /待核实/);
+});
+
+function measure({ git, root, head }) {
+  return fileState(git, { workspace: { path: root }, branch, head });
+}
+
+function prepareIgnored(sample) {
+  const { root, git, write } = sample;
+  const mkdir = dir => mkdirSync(path.join(root, dir), { recursive: true });
+  mkdir('node_modules/.cache');
+  mkdir('.artifacts/nested');
+  mkdir('nested');
+  write('.gitignore', 'node_modules/\n.artifacts/\n*.log\n');
+  write('nested/.gitignore', 'data/\n');
+  mkdir('nested/data');
+  write('.git/info/exclude', 'ignored-script.mjs\n');
+  write('.git/global-rules', '.hidden/\n');
+  // 该命令仅改变临时 Git 仓中专用的测试配置。
+  git('config', '--file', '.git/empty-config', 'core.excludesFile', path.join(root, '.git/global-rules'));
+  mkdir('.hidden');
+  for (const file of ['ignored-script.mjs', '.hidden/plain', '.artifacts/nested/noext',
+    'node_modules/.cache/tool', 'nested/data/.bytes', 'run.log']) {
+    assert.equal(git('check-ignore', '--', file), file);
+  }
+}
+
+test('全树快照覆盖本地、全局、嵌套和目录忽略规则，已有生成物允许作为基线', t => {
+  const sample = gitFixture(t);
+  const { root, write, git, head } = sample;
+  const clean = measure(sample);
+  assert.match(clean, /^wt2:/);
+  assert.equal(clean.split('.')[0], commitState(git, head));
+  prepareIgnored(sample);
+  const tracked = measure(sample);
+  write('.git/info/exclude', 'ignored-script.mjs\nother\n');
+  assert.equal(measure(sample), tracked);
+  for (const file of ['ignored-script.mjs', '.hidden/plain', '.artifacts/nested/noext',
+    'node_modules/.cache/tool', 'nested/data/.bytes', 'run.log']) {
+    const before = measure(sample);
+    write(file, Buffer.from([0, 1, 255]));
+    const baseline = measure(sample);
+    assert.notEqual(baseline, before);
+    assert.equal(measure(sample), baseline);
+    write(file, Buffer.from([0, 2, 255]));
+    assert.notEqual(measure(sample), baseline);
+  }
+  const original = path.join(root, 'run.log');
+  let baseline = measure(sample);
+  write('other', Buffer.from([0, 2, 255]));
+  renameSync(path.join(root, 'other'), original);
+  assert.notEqual(measure(sample), baseline, '同字节的替换也要可见');
+  baseline = measure(sample);
+  renameSync(original, path.join(root, 'renamed.log'));
+  assert.notEqual(measure(sample), baseline);
+  baseline = measure(sample);
+  rmSync(path.join(root, 'renamed.log'));
+  assert.notEqual(measure(sample), baseline);
+  baseline = measure(sample);
+  mkdirSync(path.join(root, '.artifacts', 'empty'));
+  assert.notEqual(measure(sample), baseline);
+});
+
+test('忽略路径写入阻断普通评审封存、阶段、合入与逐派工复查；旧格式不能改前缀冒充新摘要', t => {
+  const sample = gitFixture(t);
+  const { f, write } = sample;
+  prepareIgnored(sample);
+  write('.artifacts/nested/noext', 'existing');
+  f.plan();
+  f.pool.unshift(worker('ctx_b'));
+  changeReport(f, 'task_b', 'I did not change any files.');
+  write('ignored-script.mjs', 'new');
+  for (const action of ['files-after', 'code-review', 'files-check']) {
+    assert.throws(() => f.run(action, '--dispatch', 'ctx_b'), /已证实文件状态变化/);
+  }
+  const good = gitFixture(t);
+  prepareIgnored(good);
+  good.write('node_modules/.cache/tool', 'preexisting');
+  good.f.approve();
+  assert.match(good.f.run('merge'), /核对通过/);
+  assert.match(good.f.run('files-check', '--dispatch', 'ctx_b'), /仅核对/);
+  const plan = good.f.comments[0];
+  const original = plan.body;
+  plan.body = original.replace('wt2:', '');
+  assert.throws(() => good.f.run('files-check', '--dispatch', 'ctx_b'), /待核实/);
+  plan.body = original.replace(/wt2:[a-f0-9]{64}/, 'wt2:' + 'a'.repeat(64));
+  assert.throws(() => good.f.run('files-check', '--dispatch', 'ctx_b'), /文件状态变化|待核实/);
+  plan.body = original;
+  good.write('node_modules/.cache/tool', 'other');
+  assert.throws(() => good.f.run('merge'), /已证实文件状态变化/);
+  assert.throws(() => good.f.run('files-check', '--dispatch', 'ctx_b'), /已证实文件状态变化/);
+});
+
+test('失败只读忽略路径变动不能封存，也不能借后续派工或 Git 树重建放行', t => {
+  const sample = gitFixture(t, { failed: true });
+  const { f, write } = sample;
+  prepareIgnored(sample);
+  const failed = f.pool.shift();
+  const start = f.run('files-before', '--agent', 'claude', '--role', 'review');
+  f.pool.unshift(failed);
+  f.event(start, '2026-12-10T09:12:00Z', 5);
+  write('ignored-script.mjs', 'new');
+  assert.throws(() => f.seal('2026-12-10T09:25:10Z', 6), /已证实文件状态变化/);
+  f.pool.unshift(worker('ctx_c'));
+  assert.throws(() => f.run('deliver'), /待核实/);
+
+  // 已合法封存的历史即使原来跟 Git 树完全一致，也不得忽略后续新增文件。
+  const clean = gitFixture(t, { failed: true });
+  clean.write('.git/info/exclude', 'ignored-script.mjs\n');
+  clean.f.archive();
+  clean.f.pool.unshift(worker('ctx_c'));
+  clean.f.record('deliver');
+  assert.match(clean.f.run('deliver'), /核对通过/);
+  clean.write('ignored-script.mjs', 'changed later');
+  assert.throws(() => clean.f.run('deliver'), /待核实/);
+});
+
+test('链接仅核对自身，内部硬链接可采集；外部硬链接和不完整覆盖须人工核实且不泄漏路径', t => {
+  const sample = gitFixture(t);
+  const { root, write } = sample;
+  prepareIgnored(sample);
+  const outside = mkdtempSync(path.join(tmpdir(), 'miyoo-outside-'));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  const external = path.join(outside, 'private-value');
+  writeFileSync(external, 'before');
+  const link = path.join(root, '.hidden', 'pointer');
+  symlinkSync(outside, link);
+  symlinkSync('.', path.join(root, 'node_modules', 'cycle'));
+  const state = measure(sample);
+  writeFileSync(external, 'after');
+  assert.equal(measure(sample), state);
+  rmSync(link);
+  symlinkSync(path.join(outside, 'missing'), link);
+  assert.notEqual(measure(sample), state);
+  const linked = path.join(root, '.hidden', 'private-value');
+  write('run.log', 'inside');
+  linkSync(path.join(root, 'run.log'), linked);
+  assert.equal(measure(sample), measure(sample));
+  rmSync(linked);
+  const refused = () => assert.throws(() => measure(sample), e =>
+    /待核实/.test(e.message) && !e.message.includes('private-value') && !e.message.includes(root));
+  linkSync(external, linked);
+  refused();
+  rmSync(linked);
+  execFileSync('mkfifo', [linked]);
+  refused();
+  rmSync(linked);
+  if (process.getuid?.() !== 0) {
+    mkdirSync(linked);
+    chmodSync(linked, 0);
+    try { refused(); } finally { chmodSync(linked, 0o700); }
+    rmSync(linked, { recursive: true });
+    write('.hidden/private-value', 'confidential');
+    chmodSync(linked, 0);
+    try { refused(); } finally { chmodSync(linked, 0o600); }
+    rmSync(linked);
+  }
+  mkdirSync(path.join(linked, '.git'), { recursive: true });
+  refused();
+  rmSync(linked, { recursive: true });
+  sample.git('init', '-q', '--bare', linked);
+  refused();
+  rmSync(linked, { recursive: true });
+  mkdirSync(path.join(linked, ...Array(130).fill('d')), { recursive: true });
+  refused();
+});
+
+test('跨提交复核只重建旧跟踪部分，现存忽略目录必须仍能与历史全量摘要对应', t => {
+  const sample = gitFixture(t, { failed: true });
+  const { f, write, git, head } = sample;
+  write('.git/info/exclude', 'generated/\n');
+  mkdirSync(path.join(sample.root, 'generated'));
+  write('generated/value', 'preexisting');
+  f.archive();
+  f.pool.unshift(worker('ctx_c'));
+  write('tracked', 'new implementation');
+  git('commit', '-qam', '调整样例 Refs #7');
+  const latest = git('rev-parse', 'HEAD');
+  f.trees[0].head = f.trees[0].git.head = latest;
+  const read = f.read;
+  f.read = (bin, args) => {
+    const result = read(bin, args);
+    return bin === 'git' && ['for-each-ref', 'ls-remote'].includes(args[0]) ? result.replaceAll(head, latest) : result;
+  };
+  f.record('deliver');
+  assert.match(f.run('deliver'), /核对通过/);
+  write('generated/value', 'changed');
+  assert.throws(() => f.run('deliver'), /待核实/);
+  assert.throws(() => f.run('files-check', '--dispatch', 'ctx_d'), /待核实/);
 });
