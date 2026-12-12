@@ -1,7 +1,8 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -38,7 +39,7 @@ try {
   await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
   await Promise.all([
     writeFile(path.join(profile, 'profile.json'), JSON.stringify({
-      schema: 'miyoo/0', id: 'review', services: [{ id: 'inspect-web', origin: 'http://127.0.0.1:' + upstream.address().port }],
+      schema: 'miyoo/0', id: projectIdFor(await realpath(project)), services: [{ id: 'inspect-web', origin: 'http://127.0.0.1:' + upstream.address().port }],
     })),
     writeFile(path.join(files, 'canvas.json'), JSON.stringify({
       schema: 'miyoo/0', defaults: { device: { w: 390, h: 650 } },

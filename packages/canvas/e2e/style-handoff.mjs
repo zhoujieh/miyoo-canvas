@@ -1,7 +1,8 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -81,7 +82,7 @@ try {
   await Promise.all([
     writeFile(path.join(profile, 'src', 'checkout.jsx'), '// CDP 样式验收源码定位\nexport const route = "/checkout";\n'),
     writeFile(path.join(profile, 'profile.json'), JSON.stringify({
-      schema: 'miyoo/0', id: 'handoff', devices: { 'studio-tablet': { w: 720, h: 960, kind: 'tablet' } }, services: [{ id: 'store-web', origin }],
+      schema: 'miyoo/0', id: projectIdFor(await realpath(project)), devices: { 'studio-tablet': { w: 720, h: 960, kind: 'tablet' } }, services: [{ id: 'store-web', origin }],
     })),
     writeFile(canvasPath, JSON.stringify({
       schema: 'miyoo/0', title: '页面样式评审', defaults: { device: { w: 390, h: 700 } },

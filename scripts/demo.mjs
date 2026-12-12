@@ -1,4 +1,5 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { projectIdFor } from '../packages/server/project-location.mjs';
+import { cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,9 +39,8 @@ async function startInspectUpstream(denseDir) {
   };
 }
 
-async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
+export async function prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin }) {
   const sourceExample = path.join(repo, 'examples/dense-v0');
-  const upstream = await startInspectUpstream(sourceExample);
 
   await rm(demoRoot, { recursive: true, force: true });
   await mkdir(profileDir, { recursive: true });
@@ -58,12 +58,16 @@ async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
 
   await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
     schema: 'miyoo/0',
-    id: 'design',
-    services: [{ id: 'design', origin: upstream.origin }],
+    id: projectIdFor(await realpath(projectDir)),
+    services: [{ id: 'design', origin: upstreamOrigin }],
   }, null, 2) + '\n');
+}
 
+async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
+  const upstream = await startInspectUpstream(path.join(repo, 'examples/dense-v0'));
   let app;
   try {
+    await prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin: upstream.origin });
     app = await start({ project: projectDir, profile: profileDir, port });
   } catch (error) {
     await upstream.close().catch(() => {});
@@ -190,7 +194,7 @@ async function main() {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void shutdown());
 }
 
-main().catch(error => {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });

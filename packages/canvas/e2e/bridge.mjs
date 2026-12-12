@@ -1,7 +1,8 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -113,11 +114,11 @@ try {
   upstream.listen(0, '127.0.0.1');
   await once(upstream, 'listening');
   const origin = 'http://127.0.0.1:' + upstream.address().port;
+  await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
   const config = {
-    schema: 'miyoo/0', id: 'review', services: [{ id: 'site-web', origin, themeVia: 'query', themeParam: 'mode' }],
+    schema: 'miyoo/0', id: projectIdFor(await realpath(project)), services: [{ id: 'site-web', origin, themeVia: 'query', themeParam: 'mode' }],
     policy: { liveBudget: { areaRatio: 0.9, maxFrames: 2 } },
   };
-  await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
   const scenes = [
     ['long-board', '滚动评审', '/long#start'],
     ['nonce-board', 'CSP 与 nonce', '/nonce'],
@@ -141,7 +142,7 @@ try {
     writeFile(annotationFile, JSON.stringify({ schema: 'miyoo/0', items: [] })),
   ]);
   app = await start({ project, profile, port: 0 });
-  const proxyOrigin = app.origin.replace('miyoo.localhost', 'site-web--review.miyoo.localhost');
+  const proxyOrigin = app.origin.replace('miyoo.localhost', 'site-web--' + config.id + '.miyoo.localhost');
 
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {

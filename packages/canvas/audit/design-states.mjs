@@ -1,6 +1,7 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { build } from "esbuild";
@@ -688,7 +689,7 @@ async function runDesignSession(output, inspect, selected, {
     }
     await Promise.all([
       writeDocument(project, 'canvas', canvas), writeDocument(empty, 'canvas', { title: '空项目', scenes: [] }),
-      writeFile(path.join(profile, 'profile.json'), JSON.stringify({ schema: 'miyoo/0', id: 'design',
+      writeFile(path.join(profile, 'profile.json'), JSON.stringify({ schema: 'miyoo/0', id: projectIdFor(await realpath(project)),
         services: [{ id: 'design', origin: `http://127.0.0.1:${upstream.address().port}` }],
         ...(performanceFixture?.policy && { policy: { liveBudget: performanceFixture.policy } }),
       })),
