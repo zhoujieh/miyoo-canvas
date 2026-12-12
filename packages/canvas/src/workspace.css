@@ -372,6 +372,8 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .desktop-panel--floating:not([data-floating-side]),
 .canvas-scene-slot:has(.canvas-plane[data-board-moving]) .desktop-panel--floating { visibility: hidden; }
 .desktop-panel--floating > .workspace-inspector { inline-size: 100%; }
+.desktop-panel--floating[data-floating-moving],
+.desktop-panel--floating[data-floating-moving] * { pointer-events: none !important; }
 .desktop-panel-surface { position: relative; max-inline-size: 100%; min-inline-size: 0; }
 .desktop-panel--left .desktop-panel-scene-resizable {
   display: flex;

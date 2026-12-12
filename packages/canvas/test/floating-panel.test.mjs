@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { floatingPanelPosition } from '../src/workspace/floating-panel.mjs';
+import { floatingPanelPosition, nextFloatingHidden, visibilityRatio } from '../src/workspace/floating-panel.mjs';
 
 const box = (left, top, right, bottom) => ({ left, top, right, bottom });
 const viewport = box(0, 0, 1000, 720);
@@ -28,13 +28,37 @@ test('工具胶囊占住右边时，先尝试在同侧滑开放置', () => {
     { side: 'right', left: 666, top: 186, ...size });
 });
 
-test('对象移出屏幕时停在最近边缘，保留 16px 并避开工具胶囊', () => {
-  assert.deepEqual(floatingPanelPosition(box(1100, 140, 1300, 380), viewport, [], size),
-    { side: 'right', left: 704, top: 140, ...size });
-  assert.deepEqual(floatingPanelPosition(box(-300, 150, -20, 400), viewport, [], size),
-    { side: 'left', left: 16, top: 150, ...size });
-  assert.deepEqual(floatingPanelPosition(box(200, -160, 440, -30), viewport, [], size),
-    { side: 'top', left: 180, top: 16, ...size });
-  assert.deepEqual(floatingPanelPosition(box(1100, 140, 1300, 380), viewport, [box(950, 80, 980, 620)], size),
-    { side: 'right', left: 654, top: 140, ...size });
+test('可见比例：对象小于视口时按对象面积计算', () => {
+  assert.equal(visibilityRatio(box(100, 100, 300, 300), viewport), 1);
+  assert.equal(visibilityRatio(box(-100, 100, 100, 300), viewport), 0.5);
+  assert.equal(visibilityRatio(box(-161, 100, 39, 300), viewport), 0.195);
+  assert.equal(visibilityRatio(box(1100, 100, 1300, 300), viewport), 0);
+  assert.equal(visibilityRatio(box(100, 100, 100, 300), viewport), 0);
+});
+
+test('可见比例：对象大于视口时按视口面积计算', () => {
+  assert.equal(visibilityRatio(box(-400, -300, 1400, 1020), viewport), 1);
+  assert.equal(visibilityRatio(box(500, -200, 2000, 1000), viewport), 0.5);
+  assert.equal(visibilityRatio(box(850, -200, 2000, 1000), viewport), 0.15);
+  assert.equal(visibilityRatio(box(1000, -200, 2000, 1000), viewport), 0);
+});
+
+test('滞回：<20% 隐藏，≥30% 恢复，中间区间保持上一状态', () => {
+  assert.equal(nextFloatingHidden(0, false), true);
+  assert.equal(nextFloatingHidden(0.199, false), true);
+  assert.equal(nextFloatingHidden(0.199, true), true);
+  assert.equal(nextFloatingHidden(0.2, false), false);
+  assert.equal(nextFloatingHidden(0.2, true), true);
+  assert.equal(nextFloatingHidden(0.25, false), false);
+  assert.equal(nextFloatingHidden(0.25, true), true);
+  assert.equal(nextFloatingHidden(0.299, false), false);
+  assert.equal(nextFloatingHidden(0.299, true), true);
+  assert.equal(nextFloatingHidden(0.3, false), false);
+  assert.equal(nextFloatingHidden(0.3, true), false);
+  assert.equal(nextFloatingHidden(1, true), false);
+});
+
+test('移除出视口停靠逻辑：完全在左侧外时不再反向贴右边缘', () => {
+  const result = floatingPanelPosition(box(-300, 150, -20, 400), viewport, [], size);
+  assert.notEqual(result.side, 'left');
 });
