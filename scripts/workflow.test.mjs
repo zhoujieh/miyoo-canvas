@@ -9,9 +9,11 @@ import { workflow } from './workflow.mjs';
 const base = 'a'.repeat(40), sha = 'b'.repeat(40), branch = 'issue-7-样例';
 const pageInfo = { hasNextPage: false };
 function row(number, label = 'in-progress', board = 'In Progress') {
+  const optionId = { 'In Progress': '7eebd2fe', 'Code Review': '5c2be68c',
+    'Awaiting Acceptance': 'eabba253', Ready: '53ff3fd2', Backlog: '32df0001' }[board];
   return { number, body: '## 目标\n修复\n## 范围与约束\n脚本\n## 验收标准与产出\n测试',
     labels: { nodes: [{ name: label }], pageInfo }, projectItems: { pageInfo,
-      nodes: [{ project: { id: 'PVT_kwHOALfIWM4BvaXL' }, fieldValueByName: { name: board } }] } };
+      nodes: [{ project: { id: 'PVT_kwHOALfIWM4BvaXL' }, fieldValueByName: { name: board, optionId } }] } };
 }
 function tree(n) {
   const checkout = 'work-' + n;
@@ -81,7 +83,7 @@ function fixture() {
           spec: f.specs[id] ?? (readOnly ? '选用：评审\nmiyoo-role review\n只读评审，不修改文件' :
             'miyoo-role implement\n实现功能并提交'), status: 'completed', created_at: '2026-12-10 08:59:00',
           result: JSON.stringify({ provenance: 'worker_report', filesModified: f.files[id] ?? [], outcome: 'succeeded',
-            completedAt: id === 'ctx_b' ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z',
+            completedAt: f.times?.[id]?.[1] ?? (id === 'ctx_b' ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z'),
             reportedBy: 'sender', completedBy: 'sender', messageId: id === 'ctx_b' ? 'msg_review' : 'msg_' + id }) };
       });
       return wrap({ runId, count: tasks.length, tasks, ...f.taskOverrides?.(tasks) });
@@ -90,12 +92,12 @@ function fixture() {
     const id = args[args.indexOf('--dispatch') + 1];
     const review = id === 'ctx_b';
     return wrap({ dispatch: { id, status: 'completed', runId: f.runs[id] ?? 'run_test', taskId: 'task_' + id.slice(4), assigneeHandle: 'sender',
-      dispatchedAt: review ? f.started ?? '2026-12-10 10:01:10' : '2026-12-10 09:00:00',
-      completedAt: review ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z' },
+      dispatchedAt: f.times?.[id]?.[0] ?? (review ? f.started ?? '2026-12-10 10:01:10' : '2026-12-10 09:00:00'),
+      completedAt: f.times?.[id]?.[1] ?? (review ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z') },
       worker: { dispatchId: id, worktreeId: f.other ?? 'repo::work-7', state: review ? f.state ?? 'succeeded' : 'succeeded',
         startOptions: { agent: f.agents[id], launch: { effective: { agent: f.effective?.[id] } } } } });
   };
-  f.run = (action, ...more) => workflow([action, '7', '--run', 'r', ...more], f.read, f.owner);
+  f.run = (action, ...more) => workflow([action, '7', '--run', f.runId ?? 'r', ...more], f.read, f.owner);
   f.record = (action, extra = {}, ...args) => {
     let template;
     assert.throws(() => f.run(action, ...args), e => {
@@ -103,6 +105,7 @@ function fixture() {
       template = JSON.parse(e.message.split('\nmiyoo-workflow ')[1]);
       return true;
     });
+    if (action === 'in-review') template.scene = '样例场景实测通过';
     const entry = comment({ ...template, ...extra }, f.comments.length + 1);
     if (f.extra.length) entry.id += 10;
     f.comments.push(entry);
@@ -115,12 +118,20 @@ function fixture() {
     entry.created_at = entry.updated_at = '2026-12-10T10:00:05Z';
     f.extra.push(entry);
   };
-  f.plan = () => {
-    f.deliver();
-    const args = ['--agent', 'claude'];
+  f.phase = (label, board, note) => {
+    f.rows[0] = row(7, label, board);
+    f.trees[0].workspaceStatus = label === 'in-progress' ? label : 'in-review';
+    f.trees[0].comment = note && note + ' ' + sha;
+  };
+  f.plan = (auxiliary = false) => {
+    if (!f.extra.length) f.deliver();
+    const args = ['--agent', 'claude', ...(auxiliary ? ['--auxiliary'] : [])];
     f.record('review', { passedTests: 25 }, ...args);
-    const subject = f.run('review', ...args).split('\n').at(-1);
-    assert.match(subject, /^MiYoo #7 评审通过 [0-9a-f]{20}$/);
+    const output = f.run('review', ...args).split('\n');
+    const subject = output.at(-1);
+    if (!auxiliary) assert.match(subject, /^MiYoo #7 评审通过 [0-9a-f]{20}$/);
+    else assert.ok(!subject.includes('评审通过'));
+    f.specs.ctx_b = '选用：claude\nmiyoo-role review\n' + output.find(line => line.startsWith('miyoo-review ')) + '\n只读评审，不修改文件';
     f.verdicts = [{ id: 'msg_review', type: 'worker_done', subject, run_id: 'run_test', from_handle: 'sender',
       to_handle: 'run:run_test', created_at: '2026-12-10T10:01:40Z',
       payload: JSON.stringify({ dispatchId: 'ctx_b', taskId: 'task_b', outcome: 'succeeded' }) }];
@@ -128,6 +139,8 @@ function fixture() {
   f.approve = () => {
     f.plan();
     f.pool.unshift(worker('ctx_b'));
+    assert.match(f.run('code-review'), /核对通过/);
+    f.phase('code-review', 'Code Review', '代码评审中');
     f.record('merge');
   };
   return f;
@@ -158,7 +171,8 @@ test('五条待验收只暂停自动领单，手动仍核对正文、席位、�
   const f = fixture();
   f.trees = [];
   f.pool = [];
-  f.rows = [row(7, 'ready', 'Ready'), ...[10, 11, 12, 13, 14].map(n => row(n, 'in-review', 'In Review'))];
+  f.rows = [row(7, 'ready', 'Ready'), ...[10, 11, 12, 13, 14].map(n => row(n, 'in-review', 'Awaiting Acceptance'))];
+  f.trees = [10, 11, 12, 13, 14].map(n => ({ ...tree(n), workspaceStatus: 'in-review', comment: '待阿杰验收 ' + sha }));
   f.record('auto');
   assert.throws(() => f.run('auto'), /积压/);
   f.record('claim');
@@ -543,4 +557,131 @@ test('历史实现任务提到另派独立评审和只读证据，不得绕过�
   f.taskOverrides = tasks => { tasks[0].task_title = '#7 接续工作'; };
   assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
   assert.match(f.run('deliver'), /通过/);
+});
+
+test('只读评审已实际启动才可转阶段，任务的版本、派工与计划必须匹配', () => {
+  const f = fixture();
+  f.plan();
+  assert.throws(() => f.run('code-review'), /送审/);
+  f.pool.unshift({ ...worker('ctx_b'), state: 'ready', liveness: 'live', terminalState: 'active' });
+  const read = f.read;
+  let stage = 'input_accepted';
+  f.read = (bin, args) => {
+    const reply = read(bin, args);
+    if (bin !== 'orca') return reply;
+    const value = JSON.parse(reply);
+    if (args[1] === 'worker-show' && args.includes('ctx_b')) {
+      Object.assign(value.result.worker, { stage, state: 'ready' });
+      Object.assign(value.result.dispatch, { status: 'dispatched', completedAt: null });
+    }
+    if (args[1] === 'task-list') Object.assign(value.result.tasks[0], { status: 'dispatched', result: null });
+    return JSON.stringify(value);
+  };
+  assert.match(f.run('code-review'), /核对通过/);
+  stage = 'waiting';
+  assert.throws(() => f.run('code-review'), /未结束/);
+  stage = 'input_accepted';
+  f.specs.ctx_b = f.specs.ctx_b.replace(sha, base);
+  assert.throws(() => f.run('code-review'), /绑定/);
+  assert.throws(() => f.run('merge'), /执行者/);
+});
+
+test('辅助审查可同型并占席，但不能放行。随后原区另派独立评审可以通过', () => {
+  const f = fixture();
+  f.agents.ctx_a = 'claude';
+  f.plan(true);
+  f.pool.unshift(worker('ctx_b'));
+  assert.match(f.run('code-review'), /核对通过/);
+  f.phase('code-review', 'Code Review', '代码评审中');
+  f.record('merge');
+  assert.throws(() => f.run('merge'), /辅助复核/);
+  f.comments.pop();
+  // 保留辅助任务，独立复审改用另一派工和时序。
+  f.pool[0] = worker('ctx_d');
+  f.specs.ctx_d = f.specs.ctx_b;
+  f.times = { ctx_d: ['2026-12-10 10:01:10', '2026-12-10T10:01:40Z'],
+    ctx_b: ['2026-12-10 10:02:10', '2026-12-10T10:02:40Z'] };
+  f.agents.ctx_b = 'antigravity';
+  f.runId = 'second';
+  f.owner = () => 'second';
+  const args = ['--agent', 'antigravity'];
+  f.record('review', { passedTests: 25 }, ...args);
+  const lines = f.run('review', ...args).split('\n');
+  f.specs.ctx_b = 'miyoo-role review\n' + lines.find(l => l.startsWith('miyoo-review ')) + '\n只读复审';
+  Object.assign(f.verdicts[0], { subject: lines.at(-1), created_at: '2026-12-10T10:02:40Z' });
+  f.pool.unshift(worker('ctx_b'));
+  assert.match(f.run('code-review'), /核对通过/);
+  f.record('merge');
+  assert.match(f.run('merge'), /核对通过/);
+});
+
+test('送审后合法换标签，变更正文、工作区或提交失效，候合与预览前都留评审中', () => {
+  const f = fixture();
+  f.approve();
+  assert.match(f.run('merge'), /通过/);
+  f.phase('in-progress', 'In Progress', '');
+  assert.throws(() => f.run('merge'), /可交付/);
+  f.phase('code-review', 'Code Review', '代码评审中');
+  f.rows[0].body += '新要求';
+  assert.throws(() => f.run('merge'), /送审/);
+  f.phase('code-review', 'Code Review', '代码评审中');
+  f.record('in-review');
+  assert.throws(() => f.run('in-review'), /合入前/);
+  f.comments.pop();
+  f.main = sha;
+  f.record('in-review', { sceneVerified: false });
+  assert.throws(() => f.run('in-review'), /记录/);
+  f.comments.pop();
+  f.record('in-review', { previewPort: 47631 });
+  assert.throws(() => f.run('in-review'), /记录/);
+  f.comments.pop();
+  f.record('in-review');
+  assert.match(f.run('in-review'), /核对通过/);
+  f.phase('in-review', 'Awaiting Acceptance', '待阿杰验收');
+  assert.match(f.run('audit'), /一致/);
+  f.record('rework');
+  assert.match(f.run('rework'), /通过/);
+  f.runId = 'feedback';
+  f.owner = () => 'feedback';
+  f.record('retry', { retries: 0 });
+  assert.throws(() => f.run('retry'), /退回开发/);
+  f.phase('in-progress', 'In Progress', '');
+  assert.throws(() => f.run('retry'), /记录/);
+  f.record('retry', { retries: 0, supersedes: f.comments.at(-1).id });
+  assert.match(f.run('retry'), /核对通过/);
+});
+
+test('评审中退回开发后才能返工，blocked 仅保留阶段，不授权启动', () => {
+  const f = fixture();
+  f.approve();
+  f.record('rework');
+  assert.match(f.run('rework'), /核对通过/);
+  f.phase('in-progress', 'In Progress', '');
+  f.rows[0].labels.nodes.push({ name: 'blocked' });
+  assert.match(f.run('audit'), /一致/);
+  f.runId = 'retry';
+  f.owner = () => 'retry';
+  f.record('retry', { retries: 1 });
+  assert.throws(() => f.run('retry'), /阻塞/);
+  f.rows[0].labels.nodes.pop();
+  assert.throws(() => f.run('retry'), /记录/);
+  f.record('retry', { retries: 1, supersedes: f.comments.at(-1).id });
+  assert.match(f.run('retry'), /核对通过/);
+});
+
+test('完整角色页与真实预览场景缺一不可', () => {
+  const f = fixture();
+  f.approve();
+  f.main = sha;
+  f.record('in-review', { scene: ' ' });
+  assert.throws(() => f.run('in-review'), /实测场景/);
+  const read = f.read;
+  f.read = (bin, args) => {
+    const response = read(bin, args);
+    if (args[1] !== 'worker-list' || args.includes('--cursor')) return response;
+    const page = JSON.parse(response);
+    page.result.warnings = ['Showing 1 of 3 Dispatches, newest first; more are on later pages.'];
+    return JSON.stringify(page);
+  };
+  assert.throws(() => f.run('audit'), /分页不全/);
 });
