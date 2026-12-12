@@ -344,12 +344,14 @@ try {
     await ensureLive('s16-hidden-top');
     await layerIs('s16-hidden-top', { count: 1, spacer: false, topOverlay: true }, 'S16 顶部隐藏元素：保持全屏');
 
-    // Rework #1 回归 1：同源多设备（Phone + iPad）各自安全区与 localStorage 互相隔离，__miyoo_board 已从地址栏清除。
+    // Rework #1 回归 1：同源多设备（Phone + iPad）只隔离适配器 container.storage 声明的键，业务键（如 token）保持共享，__miyoo_board 已从地址栏清除。
     await ensureLive('s3-unadapted-nav');
+    await evalIn(inBoard('s3-unadapted-nav'), `localStorage.setItem('token', 'shared-token-123')`);
     const phoneS3 = await evalIn(inBoard('s3-unadapted-nav'), `({
       top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
       bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
       cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
+      token: localStorage.getItem('token'),
       hasBoardParam: new URLSearchParams(location.search).has('__miyoo_board'),
     })`);
     await ensureLive('s14-tablet-app');
@@ -357,10 +359,15 @@ try {
       top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
       bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
       cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
+      token: localStorage.getItem('token'),
       hasBoardParam: new URLSearchParams(location.search).has('__miyoo_board'),
     })`);
-    assert.deepEqual(phoneS3, { top: '62px', bottom: '34px', cache: { statusBarHeight: 62, bottomSafeHeight: 34 }, hasBoardParam: false }, 'Phone 画板保持 62/34 且剥离 __miyoo_board');
-    assert.deepEqual(ipadS14, { top: '24px', bottom: '20px', cache: { statusBarHeight: 24, bottomSafeHeight: 20 }, hasBoardParam: false }, 'iPad 画板保持 24/20 且不与 Phone 串缓存');
+    assert.deepEqual(phoneS3, { top: '62px', bottom: '34px', cache: { statusBarHeight: 62, bottomSafeHeight: 34 }, token: 'shared-token-123', hasBoardParam: false }, 'Phone 画板保持 62/34、业务键写入成功且剥离 __miyoo_board');
+    assert.deepEqual(ipadS14, { top: '24px', bottom: '20px', cache: { statusBarHeight: 24, bottomSafeHeight: 20 }, token: 'shared-token-123', hasBoardParam: false }, 'iPad 画板读到共享 token，且 statusBarCache 仍为 24/20 不串值');
+    // 在 Phone 画板覆写适配器声明键后，iPad 画板的值不受影响。
+    await evalIn(inBoard('s3-unadapted-nav'), `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: 99, bottomSafeHeight: 99 }))`);
+    const ipadAfterPhoneWrite = await evalIn(inBoard('s14-tablet-app'), `JSON.parse(localStorage.getItem('statusBarCache') || 'null')`);
+    assert.deepEqual(ipadAfterPhoneWrite, { statusBarHeight: 24, bottomSafeHeight: 20 }, 'Phone 覆写 statusBarCache 不影响 iPad 画板');
 
     // Rework #1 回归 2：同层 pushState 后，返回入口（appShare 29、标题栏返回箭头、history.back）均先消费层内历史再弹栈；67 直接弹栈。
     await ensureLive('g-titlebar');

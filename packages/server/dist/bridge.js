@@ -15,7 +15,7 @@
   const loadFailed = script?.dataset.miyooLoadFailed === 'true';
   const boardId = script?.dataset.miyooBoard || '';
   if (boardId) {
-    // 把画板标识从地址栏移除，避免业务代码看到内部参数；只在内存里用于同源多画板存储隔离。
+    // 把画板标识从地址栏移除，避免业务代码看到内部参数；只在内存里用于同源多画板的适配键隔离。
     try {
       const cleanLoc = new URL(location.href);
       if (cleanLoc.searchParams.has('__miyoo_board')) {
@@ -23,60 +23,6 @@
         history.replaceState(history.state, '', cleanLoc.pathname + cleanLoc.search + cleanLoc.hash);
       }
     } catch { /* 无法改写地址时保持原样。 */ }
-    // 同源多画板（如 Phone 与 iPad 共用同一服务）隔离 localStorage，避免状态栏缓存互相覆盖；同一画板的多层共享同一前缀。
-    try {
-      const rawStorage = window.localStorage;
-      if (rawStorage && typeof Proxy === 'function') {
-        const prefix = '__miyoo_b_' + boardId + ':';
-        const ownKeys = () => {
-          const keys = [];
-          for (let i = 0; i < rawStorage.length; i += 1) {
-            const k = rawStorage.key(i);
-            if (typeof k === 'string' && k.startsWith(prefix)) keys.push(k.slice(prefix.length));
-          }
-          return keys;
-        };
-        const api = {
-          getItem: key => rawStorage.getItem(prefix + String(key)),
-          setItem: (key, value) => rawStorage.setItem(prefix + String(key), String(value)),
-          removeItem: key => rawStorage.removeItem(prefix + String(key)),
-          clear: () => { for (const k of ownKeys()) rawStorage.removeItem(prefix + k); },
-          key: index => ownKeys()[index] ?? null,
-        };
-        const scopedStorage = new Proxy(api, {
-          get(target, prop) {
-            if (prop === 'length') return ownKeys().length;
-            if (Object.hasOwn(target, prop)) return target[prop];
-            if (typeof prop === 'symbol') return undefined;
-            const val = rawStorage.getItem(prefix + prop);
-            return val === null ? undefined : val;
-          },
-          set(_target, prop, value) {
-            if (typeof prop === 'symbol') return false;
-            rawStorage.setItem(prefix + prop, String(value));
-            return true;
-          },
-          deleteProperty(_target, prop) {
-            if (typeof prop === 'symbol') return false;
-            rawStorage.removeItem(prefix + prop);
-            return true;
-          },
-          has(target, prop) {
-            if (prop === 'length' || Object.hasOwn(target, prop)) return true;
-            if (typeof prop === 'symbol') return false;
-            return rawStorage.getItem(prefix + prop) !== null;
-          },
-          ownKeys: () => ownKeys(),
-          getOwnPropertyDescriptor(_target, prop) {
-            if (typeof prop === 'symbol') return undefined;
-            const val = rawStorage.getItem(prefix + prop);
-            if (val === null) return undefined;
-            return { value: val, writable: true, enumerable: true, configurable: true };
-          },
-        });
-        Object.defineProperty(window, 'localStorage', { configurable: true, get: () => scopedStorage });
-      }
-    } catch { /* 沙箱或禁用存储时跳过。 */ }
   }
   let isPc = script?.dataset.miyooPc === 'true';
   const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
@@ -270,6 +216,35 @@
   const fullscreenParam = typeof container?.fullscreen?.param === 'string' ? container.fullscreen.param : '';
   const fullscreenValue = container?.fullscreen?.value != null ? String(container.fullscreen.value) : '1';
   const isAppContainer = container?.kind === 'app';
+  const isolatedStorageKeys = new Set(
+    isAppContainer && boardId && container?.storage && typeof container.storage === 'object'
+      ? Object.keys(container.storage)
+      : [],
+  );
+  // 仅对适配器 container.storage 声明的键按画板 ID 做前缀隔离，不使用 Proxy 包装 window.localStorage。
+  // 业务键（如登录 token、用户偏好）保持原生 localStorage，同源所有画板完全共享。
+  if (isolatedStorageKeys.size > 0 && typeof Storage === 'function') {
+    try {
+      const nativeLocal = window.localStorage;
+      const prefix = '__miyoo_b_' + boardId + ':';
+      const origGetItem = Storage.prototype.getItem;
+      const origSetItem = Storage.prototype.setItem;
+      const origRemoveItem = Storage.prototype.removeItem;
+      const scopeKey = (target, key) => {
+        const name = String(key);
+        return target === nativeLocal && isolatedStorageKeys.has(name) ? prefix + name : name;
+      };
+      Storage.prototype.getItem = function getItem(key) {
+        return origGetItem.call(this, scopeKey(this, key));
+      };
+      Storage.prototype.setItem = function setItem(key, value) {
+        return origSetItem.call(this, scopeKey(this, key), value);
+      };
+      Storage.prototype.removeItem = function removeItem(key) {
+        return origRemoveItem.call(this, scopeKey(this, key));
+      };
+    } catch { /* 沙箱或禁用存储时跳过。 */ }
+  }
   function fillTemplate(value) {
     if (typeof value === 'string') {
       const whole = /^\$\{(\w+)\}$/.exec(value);
