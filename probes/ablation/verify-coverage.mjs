@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +7,62 @@ const inventoryPath = fileURLToPath(new URL('./inventory.json', import.meta.url)
 const statementsPath = fileURLToPath(new URL('./statements.json', import.meta.url));
 
 const VALID_CATEGORIES = new Set(['重复代码或类型', '机制可强制', '不可再简化的判断']);
+const MAX_STATEMENT_SPAN = 16;
+const MAX_EMBEDDED_SPAN = 16;
+const CONTRADICTION_RE = /未强制|未检查|不检查|无法自动化|属[^\n。；]*判断|属[^\n。；]*提示|属人为|靠评审/;
+const BUDGET_REF_RE = /24000|320|8000|charCount|bodyLines|篇幅上限/;
+const BUDGET_TEXT_RE = /24000|320|8000|字符|行数|上限|篇幅|预算|wc -m/;
+
+function expandBracePath(token) {
+  const clean = token.replace(/[:：].*$/, '').replace(/[)）\]】。，,;；`'"、]+$/g, '');
+  if (!clean.includes('{')) return [clean];
+  const open = clean.indexOf('{');
+  const close = clean.indexOf('}', open);
+  if (close === -1) return [clean];
+  const prefix = clean.slice(0, open);
+  const inner = clean.slice(open + 1, close);
+  const suffix = clean.slice(close + 1);
+  return inner.split(',').map(part => `${prefix}${part.trim()}${suffix}`);
+}
+
+function validateEnforcedItem(item, errors) {
+  if (!item.checkRef || !item.counterexampleRef) {
+    errors.push(`${item.id} (${item.file}) 标为「机制可强制」但缺少 checkRef 或 counterexampleRef`);
+    return;
+  }
+  if (CONTRADICTION_RE.test(item.basis ?? '')) {
+    errors.push(`${item.id} (${item.file}) 标为「机制可强制」但 basis 含未检查/属判断自相矛盾表述，请拆分为独立命题`);
+  }
+  for (const field of ['checkRef', 'counterexampleRef']) {
+    const val = String(item[field] ?? '');
+    if (/(?:^|[\s+/(（【])(?:e2e|audit|test|src)\/[A-Za-z0-9_.\-\/]+\.(?:mjs|js|jsx|json|css)/.test(val)) {
+      const bare = val.match(/(?:^|[\s+/(（【])((?:e2e|audit|test|src)\/[A-Za-z0-9_.\-\/]+\.(?:mjs|js|jsx|json|css))/);
+      if (bare && !val.includes(`packages/canvas/${bare[1]}`) && !val.includes(`packages/server/${bare[1]}`) &&
+          !val.includes(`packages/schema/${bare[1]}`) && !val.includes(`packages/mcp/${bare[1]}`)) {
+        errors.push(`${item.id} ${field} 含未带仓库前缀的裸相对路径: ${bare[1]}`);
+      }
+    }
+    const rawFileMentions = val.match(/[A-Za-z0-9_.-]+\.(?:mjs|jsx|css|schema\.json)\b/g) ?? [];
+    const tokens = val.match(/(?:packages|scripts|probes)\/[A-Za-z0-9_.\-\/{},]+/g) ?? [];
+    const expandedPaths = tokens.flatMap(expandBracePath);
+    for (const mention of rawFileMentions) {
+      if (!expandedPaths.some(p => p.endsWith(`/${mention}`) || p === mention)) {
+        errors.push(`${item.id} ${field} 提及文件 ${mention} 但未给出完整仓库路径`);
+      }
+    }
+    if (field === 'checkRef' && tokens.length === 0 && !/\b(?:package\.json|orca-plugin\.json|PROVENANCE\.md|\.gitignore)\b/.test(val)) {
+      errors.push(`${item.id} checkRef 未给出具体仓库文件路径: ${val}`);
+    }
+    for (const expanded of expandedPaths) {
+      if (!existsSync(path.join(repoRoot, expanded))) {
+        errors.push(`${item.id} ${field} 引用了不存在的仓库路径: ${expanded}`);
+      }
+    }
+  }
+  if (BUDGET_REF_RE.test(item.checkRef) && !BUDGET_TEXT_RE.test(`${item.clause} ${item.excerpt}`)) {
+    errors.push(`${item.id} (${item.file}) 禁止用文档字/行预算检查充当非预算条款的 checkRef`);
+  }
+}
 
 const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8'));
 const doc = JSON.parse(readFileSync(statementsPath, 'utf8'));
@@ -40,13 +96,15 @@ for (const item of doc.statements) {
     errors.push(`${item.id} 缺少 clause / excerpt / basis / disposition`);
   }
   if (item.category === '机制可强制') {
-    if (!item.checkRef || !item.counterexampleRef) {
-      errors.push(`${item.id} (${item.file}) 标为「机制可强制」但缺少 checkRef 或 counterexampleRef`);
-    }
+    validateEnforcedItem(item, errors);
   }
   if (!Array.isArray(item.lines) || item.lines.length !== 2 || item.lines[0] > item.lines[1]) {
     errors.push(`${item.id} lines 范围非法: ${JSON.stringify(item.lines)}`);
     continue;
+  }
+  const span = item.lines[1] - item.lines[0] + 1;
+  if (span > MAX_STATEMENT_SPAN) {
+    errors.push(`${item.id} (${item.file}:${item.lines[0]}-${item.lines[1]}) 跨度 ${span} 行超过单命题上限 ${MAX_STATEMENT_SPAN} 行`);
   }
   const anchorKey = `${item.file}:${item.lines[0]}-${item.lines[1]}::${item.clause}`;
   if (seenAnchors.has(anchorKey)) {
@@ -129,12 +187,16 @@ if (!Array.isArray(doc.codeEmbeddedStatements) || embeddedStatements.length === 
     if (!item.symbol || !item.clause || !item.excerpt || !item.basis || !item.disposition) {
       errors.push(`${item.id} 缺少 symbol / clause / excerpt / basis / disposition`);
     }
-    if (item.category === '机制可强制' && (!item.checkRef || !item.counterexampleRef)) {
-      errors.push(`${item.id} 标为「机制可强制」但缺少 checkRef 或 counterexampleRef`);
+    if (item.category === '机制可强制') {
+      validateEnforcedItem(item, errors);
     }
     if (!Array.isArray(item.lines) || item.lines.length !== 2 || item.lines[0] > item.lines[1]) {
       errors.push(`${item.id} lines 范围非法`);
       continue;
+    }
+    const embedSpan = item.lines[1] - item.lines[0] + 1;
+    if (embedSpan > MAX_EMBEDDED_SPAN) {
+      errors.push(`${item.id} (${item.file}:${item.lines[0]}-${item.lines[1]}) 跨度 ${embedSpan} 行超过代码内嵌上限 ${MAX_EMBEDDED_SPAN} 行`);
     }
     const rawLines = readFileSync(path.join(repoRoot, item.file), 'utf8').split(/\r?\n/);
     const [start, end] = item.lines;
@@ -158,19 +220,24 @@ for (const group of inventory.embeddedCodePrompts ?? []) {
   }
 }
 
+const maxStatementSpan = doc.statements.reduce((max, s) => Array.isArray(s.lines) ? Math.max(max, s.lines[1] - s.lines[0] + 1) : max, 0);
+const maxEmbeddedSpan = embeddedStatements.reduce((max, s) => Array.isArray(s.lines) ? Math.max(max, s.lines[1] - s.lines[0] + 1) : max, 0);
+
 const report = {
   targetFilesCount: targetFiles.length,
   statementFilesCount: statementFiles.length,
   totalStatements: doc.statements.length,
+  maxStatementSpan,
   sharedSpanStatements,
   totalNonEmptyLines,
   coveredNonEmptyLines,
   uncoveredNonEmptyLines: totalNonEmptyLines - coveredNonEmptyLines,
   categoryCounts,
   codeEmbeddedCount: embeddedStatements.length,
+  maxEmbeddedSpan,
   embeddedCategoryCounts,
   errorsCount: errors.length,
-  errors: errors.slice(0, 40),
+  errors: errors.slice(0, 60),
 };
 
 console.log(JSON.stringify(report, null, 2));
