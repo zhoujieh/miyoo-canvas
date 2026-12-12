@@ -8,11 +8,15 @@
   }
   // 强制 Trusted Types 时，子页只使用代理随 HTML 发出的静态桥，不向空白子页动态写入脚本 URL。
   const bridgeURL = script?.dataset.miyooTrustedTypes === 'true' ? null : script?.src?.split('?')[0];
-  let canvasOrigin = script?.dataset.miyooCanvasOrigin;
-  try {
-    const root = window.parent.document.documentElement;
-    if (root.hasAttribute('data-miyoo-loader') || root.hasAttribute('data-miyoo-bridge')) canvasOrigin = window.parent.origin;
-  } catch { /* 根画板与宿主跨源。 */ }
+  function parentBridgeOrigin() {
+    try {
+      const root = window.parent.document.documentElement;
+      if (window.parent.origin === window.origin && window.origin !== 'null' &&
+          (root.hasAttribute('data-miyoo-loader') || root.hasAttribute('data-miyoo-bridge'))) return window.origin;
+    } catch { /* 跨源父页不能作为同源设计桥。 */ }
+    return null;
+  }
+  let canvasOrigin = parentBridgeOrigin() ?? script?.dataset.miyooCanvasOrigin;
   if (!canvasOrigin || window.parent === window || document.documentElement.hasAttribute('data-miyoo-bridge')) return;
   document.documentElement.setAttribute('data-miyoo-bridge', '');
 
@@ -2620,8 +2624,14 @@
       receiveNestedLinkEvent(event);
       return;
     }
-    if (event.origin !== canvasOrigin || data?.channel !== channel) return;
-    if (!binding && data.type === 'init' && typeof data.frameId === 'string' && typeof data.token === 'string') {
+    if (data?.channel !== channel) return;
+    // 无加载器的中间文档可能晚于子页挂载设计桥。只在真实直属父窗口首次握手时重新核对同源标记。
+    const initial = !binding && data.type === 'init' && typeof data.frameId === 'string' && typeof data.token === 'string';
+    if (event.origin !== canvasOrigin) {
+      if (!initial || window.parent === window.top || event.origin !== parentBridgeOrigin()) return;
+      canvasOrigin = event.origin;
+    }
+    if (initial) {
       binding = { frameId: data.frameId, token: data.token };
       canvas = true;
       mountSurface();

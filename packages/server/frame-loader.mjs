@@ -1,107 +1,122 @@
-// 由代理直接发给浏览器，在每个业务文档开始解析时运行。不要依赖编辑器、load 或父页 init。
+// 代理在原文档最前面运行此函数，不依赖编辑器、load 或父页 init。
 export function startFrameLoader() {
   const script = document.currentScript;
   const { miyooCanvasOrigin: canvas, miyooFrame: nonce } = script.dataset;
   const channel = 'miyoo-bridge/1';
   const origin = window.origin;
-  const direct = parent !== window && parent === top && origin !== 'null' &&
-    (!location.ancestorOrigins?.length || location.ancestorOrigins[0] === canvas);
   if (!nonce || origin === 'null' || parent === window) return;
-  const target = direct ? canvas : origin;
-  const release = key => {
-    if (typeof key === 'string' && /^[a-f0-9]{36}$/.test(key)) {
-      parent.postMessage({ channel, type: 'nested-release', nonce: key }, target);
-    }
-  };
 
-  // 只转发同源直接子窗口的单用途放行凭据。绑定画板的 UUID 不走这条路径。
-  addEventListener('message', event => {
-    if (event.source?.parent !== window || event.origin !== origin ||
-        event.data?.channel !== channel || event.data.type !== 'nested-release') return;
-    release(event.data.nonce);
+  // 逐段验证真实的同源窗口链。中间文档可以没有任何脚本，但不能跨过异源、沙箱或已移除的帧。
+  function boardWindow(source) {
+    try {
+      while (source && source !== top && source.origin === origin) {
+        if (source.parent === top) return source;
+        const frame = source.frameElement;
+        if (!frame?.isConnected || frame.contentWindow !== source || frame.contentDocument !== source.document ||
+            frame.ownerDocument !== source.parent.document) return null;
+        source = source.parent;
+      }
+    } catch { /* 跨源或导航中失去访问权限。 */ }
+    return null;
+  }
+  function releaseOnce(marker, target, targetOrigin) {
+    const key = marker.dataset.miyooRelease;
+    if (typeof key !== 'string' || !/^[a-f0-9]{36}$/.test(key)) return;
+    delete marker.dataset.miyooRelease;
+    target.postMessage({ channel, type: 'nested-release', nonce: key }, targetOrigin);
+  }
+
+  document.documentElement.setAttribute('data-miyoo-loader', '');
+  const direct = parent === top;
+  const board = direct ? window : boardWindow(window);
+  const target = direct ? parent : board;
+  const targetOrigin = direct ? canvas : origin;
+  if (!direct) {
+    // 业务子页只保留原有的零安全区。放行消息直接交给同源画板，永不转交身份 UUID。
+    for (const edge of ['top', 'right', 'bottom', 'left']) {
+      document.documentElement.style.setProperty('--miyoo-safe-' + edge, '0px');
+    }
+    if (!board?.document.documentElement.hasAttribute('data-miyoo-loader')) return;
+    releaseOnce(script, target, targetOrigin);
+  } else if (location.ancestorOrigins?.length && location.ancestorOrigins[0] !== canvas) return;
+
+  if (direct) addEventListener('message', event => {
+    const data = event.data;
+    if (event.origin !== origin || data?.channel !== channel || data.type !== 'nested-release' ||
+        typeof data.nonce !== 'string' || !/^[a-f0-9]{36}$/.test(data.nonce) ||
+        event.source === window || boardWindow(event.source) !== window) return;
+    parent.postMessage({ channel, type: 'nested-release', nonce: data.nonce }, canvas);
   });
 
-  // 每份文档只负责自己的直接子页。外部引导脚本可能排在阻塞脚本请求后面，
-  // 此时父页可以先从已解析的同源标签取走放行凭据，不用再等同源连接。
-  function releaseOnce(marker) {
-    const key = marker.dataset.miyooRelease;
-    if (!key) return;
-    delete marker.dataset.miyooRelease;
-    release(key);
-  }
+  // 外部引导脚本也可能在等连接。画板在子页执行引导前即可读取放行标记。
+  // 只跨过没有加载器的同源文档。已带加载器的文档自行观察，避免跨窗口遍历其业务节点。
+  const observed = new WeakSet();
   const pending = new Map();
   let timer;
+  function inspect(frame) {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || boardWindow(frame.contentWindow) !== board) return false;
+      const marker = doc.querySelector('script[data-miyoo-frame]');
+      if (marker) {
+        if (doc.readyState !== 'loading') return false;
+        releaseOnce(marker, target, targetOrigin);
+        return true;
+      }
+      if (doc.body) observe(doc);
+      return false;
+    } catch { return false; }
+  }
   function check() {
     timer = null;
     for (const [frame, deadline] of pending) {
-      if (!frame.isConnected || Date.now() >= deadline) {
-        pending.delete(frame);
-        continue;
-      }
-      try {
-        const doc = frame.contentDocument;
-        if (doc?.readyState !== 'loading' || frame.contentWindow.origin !== origin) continue;
-        const marker = doc.querySelector('script[data-miyoo-frame]');
-        if (!marker) continue;
-        pending.delete(frame);
-        releaseOnce(marker);
-      } catch { pending.delete(frame); }
+      if (!frame.isConnected || Date.now() >= deadline || inspect(frame)) pending.delete(frame);
     }
     if (pending.size) timer = setTimeout(check, 16);
   }
   function watch(frame) {
-    if (!frame.src || frame.hasAttribute('srcdoc') || !frame.isConnected) return;
-    try { if (new URL(frame.src).origin !== origin) return; } catch { return; }
+    if (!frame.isConnected) return;
     pending.set(frame, Date.now() + 2000);
     if (timer == null) timer = setTimeout(check, 0);
   }
-  const observer = new MutationObserver(records => {
-    for (const record of records) {
-      if (record.type === 'attributes') {
-        if (record.target.localName === 'iframe') watch(record.target);
-      } else {
-        for (const node of record.addedNodes) {
-          if (node.localName === 'iframe') watch(node);
-          else if (node.nodeType === 1) node.querySelectorAll('iframe').forEach(watch);
+  function observe(doc) {
+    if (observed.has(doc)) return;
+    observed.add(doc);
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          if (record.target.localName === 'iframe') watch(record.target);
+        } else {
+          for (const node of record.addedNodes) {
+            if (node.localName === 'iframe') watch(node);
+            else if (node.nodeType === 1) node.querySelectorAll('iframe').forEach(watch);
+          }
         }
       }
+    });
+    observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcdoc'] });
+    doc.querySelectorAll('iframe').forEach(watch);
+    doc.addEventListener('load', event => {
+      if (event.target.localName !== 'iframe') return;
+      inspect(event.target);
+      pending.delete(event.target);
+    }, true);
+    if (doc !== document) {
+      const owner = doc.defaultView.frameElement;
+      doc.defaultView.addEventListener('pagehide', () => { if (owner) watch(owner); });
     }
-  });
-  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
-  document.addEventListener('load', event => pending.delete(event.target), true);
+  }
+  observe(document);
   addEventListener('pagehide', () => {
     pending.clear();
     clearTimeout(timer);
     timer = null;
-    if (!direct) parent.postMessage({ channel, type: 'nested-unload' }, origin);
   });
-  addEventListener('message', event => {
-    if (event.origin !== origin || event.source?.parent !== window ||
-        event.data?.channel !== channel || event.data.type !== 'nested-unload') return;
-    try { if (event.source.frameElement) watch(event.source.frameElement); } catch { /* 已跨源。 */ }
-  });
-
-  document.documentElement.setAttribute('data-miyoo-loader', '');
-  if (direct) {
-    parent.postMessage({ channel, type: 'board-request', nonce }, canvas);
-    // HTML 解析完成即可展示。设计工具握手依旧使用带令牌的 init/state。
-    if (!script.dataset.miyooLoadFailed) {
-      document.addEventListener('DOMContentLoaded', () => {
-        parent.postMessage({ channel, type: 'content-ready', nonce }, canvas);
-      }, { once: true });
-    }
-    return;
-  }
-  // 子页只保留原有的零安全区，不取得设备、App 环境或画板存储。
-  for (const edge of ['top', 'right', 'bottom', 'left']) {
-    document.documentElement.style.setProperty('--miyoo-safe-' + edge, '0px');
-  }
-  if (parent !== top) {
-    try {
-      if (parent.origin === origin && parent.document.documentElement.hasAttribute('data-miyoo-loader')) {
-        releaseOnce(script);
-        return;
-      }
-    } catch { /* 不给跨源父窗口发送凭据。 */ }
+  if (!direct) return;
+  parent.postMessage({ channel, type: 'board-request', nonce }, canvas);
+  if (!script.dataset.miyooLoadFailed) {
+    document.addEventListener('DOMContentLoaded', () => {
+      parent.postMessage({ channel, type: 'content-ready', nonce }, canvas);
+    }, { once: true });
   }
 }

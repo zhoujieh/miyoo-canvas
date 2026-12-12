@@ -184,16 +184,17 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
   return { send, signals, flushRaf, rafQueue, listeners, plain, window };
 }
 
-test('加载引导在编辑器握手前只中继同源直属子窗口的放行凭据，不转交身份 UUID', () => {
+test('加载引导只中继仍挂载且逐层同源的后代放行凭据，不转交身份 UUID', () => {
   const requests = [], listeners = [];
   const parent = { postMessage: (data, target) => requests.push({ ...data, target }) };
-  const window = { origin: appOrigin };
+  const window = { origin: appOrigin, parent };
   const canvas = 'https://canvas.example';
   const document = {
     documentElement: { setAttribute() {} },
     currentScript: { dataset: { miyooCanvasOrigin: canvas, miyooFrame: crypto.randomUUID() } },
-    addEventListener() {},
+    addEventListener() {}, querySelectorAll: () => [],
   };
+  window.document = document;
   runInNewContext('(' + startFrameLoader.toString() + ')()', {
     document, window, top: parent, parent, location: { ancestorOrigins: [canvas] },
     MutationObserver: class { observe() {} },
@@ -201,16 +202,35 @@ test('加载引导在编辑器握手前只中继同源直属子窗口的放行�
   });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].type, 'board-request');
-  const child = { parent: window };
+  const embed = (owner, origin = appOrigin) => {
+    const view = { parent: owner, origin, document: {} };
+    view.frameElement = { contentWindow: view, ownerDocument: owner.document, contentDocument: view.document, isConnected: true };
+    return view;
+  };
+  const child = embed(window);
+  const grandchild = embed(child);
   const release = { channel: 'miyoo-bridge/1', type: 'nested-release', nonce: 'a'.repeat(36) };
   const send = (data, source = child, origin = appOrigin) => listeners.forEach(fn => fn({ data, source, origin }));
   send(release, child, 'https://outside.example');
   send(release, { parent: {} });
   send({ ...release, nonce: crypto.randomUUID() });
+  send(release, embed(embed(window, 'https://outside.example')));
+  send(release, embed(embed(window, 'null')));
+  const detached = embed(window);
+  detached.frameElement.isConnected = false;
+  send(release, embed(detached));
+  const stale = embed(child);
+  stale.frameElement.contentDocument = {};
+  send(release, stale);
+  send(release, { parent, origin: appOrigin });
+  send(release, window);
+
   assert.equal(requests.length, 1);
   send(release);
   assert.equal(requests.length, 2);
   assert.deepEqual(requests[1], { ...release, target: canvas });
+  send(release, grandchild);
+  assert.deepEqual(requests[2], { ...release, target: canvas });
 });
 
 test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {
