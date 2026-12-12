@@ -1,0 +1,1073 @@
+{
+  "version": "1.0.0",
+  "scope": "所有 24 份类别为「智能体指令」的文件逐条陈述拆解",
+  "categories": [
+    "重复代码或类型",
+    "机制可强制",
+    "不可再简化的判断"
+  ],
+  "statements": [
+    {
+      "id": "S001",
+      "file": "AGENTS.md",
+      "lines": [1, 3],
+      "excerpt": "协作规则根真相源声明（CLAUDE.md 与 GEMINI.md 指向本文件）。",
+      "category": "不可再简化的判断",
+      "basis": "仓库级单点真相源入口声明；docs/README.md:13 引用同一指针。",
+      "disposition": "保留（纳入 B/C，可精简）"
+    },
+    {
+      "id": "S002",
+      "file": "AGENTS.md",
+      "lines": [5, 9],
+      "excerpt": "负责人身份与分工：仅可直接改文字类产物（docs/、AGENTS.md、CLAUDE.md、GEMINI.md、CHANGELOG.md）与只读命令，负责规划、派发与合入。",
+      "category": "不可再简化的判断",
+      "basis": "会话角色与写权限边界无法由本仓单测静态区分当前会话是否负责人。",
+      "disposition": "保留（纳入 B/C，可精简）"
+    },
+    {
+      "id": "S003",
+      "file": "AGENTS.md",
+      "lines": [10, 12],
+      "excerpt": "Worker 身份与分工：严守任务书范围、遇歧义先 ask、仅改允许路径与提交任务分支、按三段回报。",
+      "category": "不可再简化的判断",
+      "basis": "Worker 运行约束无法仅靠代码校验任务书范围意图。",
+      "disposition": "保留（纳入 B/C）"
+    },
+    {
+      "id": "S004",
+      "file": "AGENTS.md",
+      "lines": [14, 16],
+      "excerpt": "任务流转采用 GitHub Issues + Project #1，docs/plan 与 conventions 为长期文档，tasks 与 results 为冻结归档。",
+      "category": "机制可强制",
+      "basis": "文档角色目录与归档冻结约束已由 scripts/check-docs.mjs 校验，反例见 check-docs.test.mjs（新增非白名单目录或格式违规被拦）。",
+      "disposition": "目录与归档部分由 check-docs 接管；看板联动保留在流程文档（不进 C）"
+    },
+    {
+      "id": "S005",
+      "file": "AGENTS.md",
+      "lines": [18, 24],
+      "excerpt": "Issue 状态机（ready / in-progress / in-review / blocked + Open/Closed）。",
+      "category": "不可再简化的判断",
+      "basis": "GitHub 标签状态迁移属于平台操作流程判断，无本地代码类型等价物。",
+      "disposition": "仅负责人流转用，不进最简 C（待盲测后评估移出根指令）"
+    },
+    {
+      "id": "S006",
+      "file": "AGENTS.md",
+      "lines": [25, 25],
+      "excerpt": "需要阿杰反馈时通知 MiYoo Home，必要时触发 orca automations run。",
+      "category": "不可再简化的判断",
+      "basis": "外部人工反馈通知策略，依赖人工判断问题是否需要用户拍板。",
+      "disposition": "负责人流程专有，不进 C（可精简位置）"
+    },
+    {
+      "id": "S007",
+      "file": "AGENTS.md",
+      "lines": [26, 33],
+      "excerpt": "核心流转动作 1–5（立项、派工、自动与独立评审、Refs #n 合入 main、人工验收收口/CHANGELOG 处理）。",
+      "category": "不可再简化的判断",
+      "basis": "Refs #n 与不直接 Closes 的流转规程，涉及 GitHub/Orca 外部操作时序。",
+      "disposition": "负责人流程，不进最简 C"
+    },
+    {
+      "id": "S008",
+      "file": "AGENTS.md",
+      "lines": [34, 36],
+      "excerpt": "Orca 主/任务工作区状态映射及 gh project item-edit 字段与选项 ID。",
+      "category": "不可再简化的判断",
+      "basis": "外部 GitHub Project ID（PVT_*）与 Orca 状态映射表，代码仓库内无备份。",
+      "disposition": "负责人流程专有，不进 C"
+    },
+    {
+      "id": "S009",
+      "file": "AGENTS.md",
+      "lines": [37, 46],
+      "excerpt": "自动领单循环与熔断红线（4 席上限、防重、mkdir 锁、in-review>=5 暂停、2 轮返工熔断、串行合入、30 分钟巡检）。",
+      "category": "不可再简化的判断",
+      "basis": "多并发调度与熔断阈值（4 席、5 条、2 轮）为治理判断。",
+      "disposition": "负责人自动调度专用，不进最简 C"
+    },
+    {
+      "id": "S010",
+      "file": "AGENTS.md",
+      "lines": [48, 52],
+      "excerpt": "使用 Orca orchestration worker-start --spec-file（不用 heredoc），--effort 与 --model 同传。",
+      "category": "不可再简化的判断",
+      "basis": "外部 Orca CLI 派工协议约束。",
+      "disposition": "负责人派工专用，不进最简 C"
+    },
+    {
+      "id": "S011",
+      "file": "AGENTS.md",
+      "lines": [53, 56],
+      "excerpt": "独立工作区命名、单写者规则、只读评审复用待审分支、合入后再清现场。",
+      "category": "重复代码或类型",
+      "basis": "与 docs/conventions/分支与工作树管理约定.md §3 及 docs/conventions/命名规范.md §2 重复陈述。",
+      "disposition": "与 SSOT 文档重复；命名校验由 check-repo-conventions 部分覆盖（待盲测后删重）"
+    },
+    {
+      "id": "S012",
+      "file": "AGENTS.md",
+      "lines": [57, 60],
+      "excerpt": "MiYoo Preview 独占 47632/~/.miyoo-dev，与 47631/~/.miyoo 隔离；Worker 测试须用临时端口与独立 MIYOO_HOME。",
+      "category": "不可再简化的判断",
+      "basis": "运行时资源隔离约束，防止破坏用户常驻预览与已安装数据（测试单实例端口默认值在 packages/server/server.mjs）。",
+      "disposition": "保留（纳入 B/C 极简安全约束）"
+    },
+    {
+      "id": "S013",
+      "file": "AGENTS.md",
+      "lines": [61, 63],
+      "excerpt": "异步驱动原则（不轮询、不读 worker 终端、recovery-and-cleanup 处理失联）。",
+      "category": "不可再简化的判断",
+      "basis": "编排交互行为判断。",
+      "disposition": "负责人编排专用，不进 C"
+    },
+    {
+      "id": "S014",
+      "file": "AGENTS.md",
+      "lines": [64, 81],
+      "excerpt": "Worker 选型矩阵与独立代码评审 medium/high 推理等级判定规则。",
+      "category": "不可再简化的判断",
+      "basis": "模型档位与评审风险定档属于人工/负责人判断。",
+      "disposition": "负责人派工专用，不进 C"
+    },
+    {
+      "id": "S015",
+      "file": "AGENTS.md",
+      "lines": [82, 89],
+      "excerpt": "Claude 回退用 Sonnet 及启用 Claude Opus 的三项额度门槛。",
+      "category": "不可再简化的判断",
+      "basis": "成本与风险治理门槛，无代码表达。",
+      "disposition": "负责人派工专用，不进 C"
+    },
+    {
+      "id": "S016",
+      "file": "AGENTS.md",
+      "lines": [90, 92],
+      "excerpt": "依赖原则「买不造」：核对 MIT/Apache-2.0 许可证，探针依赖装在仓库外临时目录。",
+      "category": "不可再简化的判断",
+      "basis": "依赖选型与许可证准入判断（无新增依赖在脚本/CI 另核）。",
+      "disposition": "保留精简版（纳入 C/B）"
+    },
+    {
+      "id": "S017",
+      "file": "AGENTS.md",
+      "lines": [94, 102],
+      "excerpt": "任务书 6 项必备要素（选用、目标与为什么、范围、约束、验收标准、产出位置）。",
+      "category": "机制可强制",
+      "basis": "仓库内任务书文档已由 scripts/check-docs.mjs 校验 6 要素（反例见 check-docs.test.mjs 缺项拦截）；Issue 正文仍需规则提醒。",
+      "disposition": "文档检查接管仓内部分；Issue 模板保留在负责人规范（不进 C）"
+    },
+    {
+      "id": "S018",
+      "file": "AGENTS.md",
+      "lines": [103, 114],
+      "excerpt": "跨 Agent 独立只读评审规定与 4 步代码评审准则（需求范围、回归、测试有效性、可执行结论）。",
+      "category": "不可再简化的判断",
+      "basis": "评审独立性与测试有效性的深度语义判断无法完全自动化。",
+      "disposition": "评审专用，不进纯编码 C 组"
+    },
+    {
+      "id": "S019",
+      "file": "AGENTS.md",
+      "lines": [115, 119],
+      "excerpt": "合入顺序固定先记录 Issue 再核对同一 SHA 合入；方案同步由负责人判断。",
+      "category": "不可再简化的判断",
+      "basis": "合入审计顺序要求。",
+      "disposition": "负责人专用，不进 C"
+    },
+    {
+      "id": "S020",
+      "file": "AGENTS.md",
+      "lines": [121, 124],
+      "excerpt": "共同约束：中文沟通、只在本仓工作、不引入仓外目录依赖。",
+      "category": "不可再简化的判断",
+      "basis": "语言风格与外部工作目录边界属沟通及操作约束。",
+      "disposition": "保留（纳入 B/C）"
+    },
+    {
+      "id": "S021",
+      "file": "AGENTS.md",
+      "lines": [125, 125],
+      "excerpt": "不得出现旧项目名称、路径、内网域名，统一 miyoo 前缀。",
+      "category": "机制可强制",
+      "basis": "已由 scripts/check-decoupled.mjs、scripts/check-repo-conventions.mjs 强制（含词表、本机用户目录前缀、@miyoo/* 包名；反例见 verify-checks.mjs）。",
+      "disposition": "机制已接管；保留一行引用说明或精简"
+    },
+    {
+      "id": "S022",
+      "file": "AGENTS.md",
+      "lines": [126, 128],
+      "excerpt": "提交身份沿用 zhoujieh、标题中文加 Co-Authored-By、不强推、代码走子项分支合入 main。",
+      "category": "不可再简化的判断",
+      "basis": "Git 提交署名与推流习惯，未设本地 git hook。",
+      "disposition": "保留精简版（纳入 B/C）"
+    },
+    {
+      "id": "S023",
+      "file": "AGENTS.md",
+      "lines": [129, 130],
+      "excerpt": "探针优先 Node 内置模块；不提交 Cookie/密钥，原始探针结果入 .gitignore。",
+      "category": "机制可强制",
+      "basis": ".gitignore 已忽略 .artifacts/、.miyoo-local/；package.json 依赖范围可检查；密钥泄露需人工与解耦扫描配合。",
+      "disposition": "部分机制化，安全底线保留精简版"
+    },
+    {
+      "id": "S024",
+      "file": "AGENTS.md",
+      "lines": [131, 132],
+      "excerpt": "人工批准步骤不绕过；每条结论标注实测或推测。",
+      "category": "不可再简化的判断",
+      "basis": "证据诚实性与审批确认原则。",
+      "disposition": "保留（纳入 B/C 核心规则）"
+    },
+    {
+      "id": "S025",
+      "file": "CLAUDE.md",
+      "lines": [1, 2],
+      "excerpt": "@AGENTS.md 指针导入声明。",
+      "category": "不可再简化的判断",
+      "basis": "Claude 运行时自动读取 CLAUDE.md 并解析 @AGENTS.md 指针。",
+      "disposition": "保留指针（仅保留 @AGENTS.md 单行指针）"
+    },
+    {
+      "id": "S026",
+      "file": "CLAUDE.md",
+      "lines": [3, 4],
+      "excerpt": "重申 AGENTS.md 为唯一规则真相源及负责人/Worker 区分方式。",
+      "category": "重复代码或类型",
+      "basis": "完全重复 AGENTS.md:3,5-12。",
+      "disposition": "与 AGENTS.md 重复（待盲测后删减为纯指针）"
+    },
+    {
+      "id": "S027",
+      "file": "GEMINI.md",
+      "lines": [1, 4],
+      "excerpt": "@AGENTS.md 指针及与 CLAUDE.md 字节一致的角色说明。",
+      "category": "重复代码或类型",
+      "basis": "SHA-256 5580654a... 与 CLAUDE.md 完全一致，且第 3 行重复 AGENTS.md。",
+      "disposition": "保留 @AGENTS.md 宿主入口指针，第 3 行冗余说明待盲测后同步精简"
+    },
+    {
+      "id": "S028",
+      "file": "docs/README.md",
+      "lines": [1, 5],
+      "excerpt": "docs/ 根目录唯一文件声明。",
+      "category": "机制可强制",
+      "basis": "scripts/check-docs.mjs 检查 docs/ 根仅允许 README.md（反例见 check-docs.test.mjs）。",
+      "disposition": "机制已接管，待盲测后保留导航入口或精简"
+    },
+    {
+      "id": "S029",
+      "file": "docs/README.md",
+      "lines": [7, 25],
+      "excerpt": "唯一真相源矩阵（SSOT）路径索引表。",
+      "category": "不可再简化的判断",
+      "basis": "帮助 Agent 按问题路由到对应规范文档，且链接有效性由 scripts/check-docs.mjs 校验。",
+      "disposition": "指针链接机械校验已接入；目录地图属 B 组候选（C 组不保留）"
+    },
+    {
+      "id": "S030",
+      "file": "docs/README.md",
+      "lines": [27, 72],
+      "excerpt": "二维目录结构、四大模块白名单（对应 packages/*）与归属规则。",
+      "category": "机制可强制",
+      "basis": "scripts/check-docs.mjs 强制校验 docs/<角色>/<模块> 白名单与位置规则（反例：在 docs/tasks/unknown/ 新建文档退出码 1）。",
+      "disposition": "目录约束已机制化；结构树文本待盲测后可大幅精简"
+    },
+    {
+      "id": "S031",
+      "file": "docs/README.md",
+      "lines": [74, 82],
+      "excerpt": "硬规则 1：写入权边界与 docs/local/ 永不入库。",
+      "category": "机制可强制",
+      "basis": "docs/local/ 忽略规则由 .gitignore 与 scripts/check-decoupled.mjs 保证；角色写权与 AGENTS.md:7-11 重复。",
+      "disposition": "重复 AGENTS.md + .gitignore 已覆盖，待盲测后删减"
+    },
+    {
+      "id": "S032",
+      "file": "docs/README.md",
+      "lines": [83, 87],
+      "excerpt": "硬规则 2：阶段编号 S<n>/P<n> 全局唯一不撞号。",
+      "category": "机制可强制",
+      "basis": "scripts/check-docs.mjs 校验 docs/tasks 与 results 下阶段编号无非修复类撞号（反例见 check-docs.test.mjs）。",
+      "disposition": "机制已接管，待盲测后可删减"
+    },
+    {
+      "id": "S033",
+      "file": "docs/README.md",
+      "lines": [88, 92],
+      "excerpt": "硬规则 3：任务书 6 项与禁止本机临时路径、结果文档四段式、实测/推测标注。",
+      "category": "机制可强制",
+      "basis": "6 项要素与本机路径前缀已由 scripts/check-docs.mjs + check-repo-conventions.mjs 强制；结果四段式由 scripts/check-docs.mjs 检查标题关键字。",
+      "disposition": "机器部分已接管，实测/推测与 AGENTS.md:132 重复（待盲测后删减）"
+    },
+    {
+      "id": "S034",
+      "file": "docs/README.md",
+      "lines": [93, 96],
+      "excerpt": "硬规则 4：禁止二进制媒体入库，统一输出到 .artifacts/shots/。",
+      "category": "机制可强制",
+      "basis": "scripts/check-docs.mjs 拦截 docs/results/ 下的 png/jpg/webp/mp4 等二进制资产（反例见 check-docs.test.mjs），.gitignore 已忽略 .artifacts/。",
+      "disposition": "机制已接管（待盲测后可删减或仅留路径一句）"
+    },
+    {
+      "id": "S035",
+      "file": "docs/README.md",
+      "lines": [97, 100],
+      "excerpt": "硬规则 5：plan/conventions 就地更新，tasks/results 合入后只读与 >25 份归档策略。",
+      "category": "不可再简化的判断",
+      "basis": "文档生命周期与人工归档阈值（25 份）属治理判断。",
+      "disposition": "负责人维护用，不进 B/C"
+    },
+    {
+      "id": "S036",
+      "file": "docs/README.md",
+      "lines": [101, 103],
+      "excerpt": "硬规则 6：搬迁同步更新引用，全库通过 check:decoupled。",
+      "category": "机制可强制",
+      "basis": "scripts/check-docs.mjs 检查 Markdown 相对路径断链，scripts/check-decoupled.mjs 检查解耦卫生（反例见 verify-checks.mjs）。",
+      "disposition": "机制已接管，待盲测后删减"
+    },
+    {
+      "id": "S037",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [1, 18],
+      "excerpt": "核心原则与第 1 节：已由 Orca 全局设置/CLI 内置覆盖的 8 项规则说明。",
+      "category": "不可再简化的判断",
+      "basis": "解释为何项目里不再写这些规则及 CLI 内置行为事实。",
+      "disposition": "运维背景说明，不进 B/C（待盲测后评估移出常读指令）"
+    },
+    {
+      "id": "S038",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [19, 31],
+      "excerpt": "第 2 节：需用户在 Orca 设置手动改或保持现状的三项设置及实测原因。",
+      "category": "不可再简化的判断",
+      "basis": "面向用户的 Orca 全局配置备忘与实测原因记录。",
+      "disposition": "历史设置备忘，不进 B/C"
+    },
+    {
+      "id": "S039",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [32, 44],
+      "excerpt": "§3.1 主检出与子项分支命名、无前缀改名、推送不强推。",
+      "category": "重复代码或类型",
+      "basis": "工作区用途与预览隔离重复 AGENTS.md:54,58；分支命名规则重复 命名规范.md §1–2。",
+      "disposition": "与 AGENTS.md 及 命名规范.md 重复（待盲测后去重）"
+    },
+    {
+      "id": "S040",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [45, 50],
+      "excerpt": "§3.2 合入 main 流程（ff-only/Refs #n/禁用 Closes/预览刷新/v0.0.n 标签）。",
+      "category": "重复代码或类型",
+      "basis": "与 AGENTS.md:32,56,59,128 重叠。",
+      "disposition": "与 AGENTS.md 重复，保留单一真相源即可（待盲测后精简）"
+    },
+    {
+      "id": "S041",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [51, 59],
+      "excerpt": "§3.3 人工验收后回收判据、关单、worktree rm 与远端分支保留原则。",
+      "category": "不可再简化的判断",
+      "basis": "具体回收命令序列与判据（AGENTS.md:33 引用本节）。",
+      "disposition": "负责人回收操作细则，不进代码任务 B/C"
+    },
+    {
+      "id": "S042",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [60, 66],
+      "excerpt": "§3.4 工作树有未提交改动时的处理（不代提交/按路径 add/不用裸 git stash）。",
+      "category": "不可再简化的判断",
+      "basis": "多 worktree 共享 stash 栈的防踩坑操作判断。",
+      "disposition": "有用短判断，仅保留核心避坑句（不进 C）"
+    },
+    {
+      "id": "S043",
+      "file": "docs/conventions/分支与工作树管理约定.md",
+      "lines": [67, 76],
+      "excerpt": "§4 docs/ 指针与 §5 2026-12-09/10 历史变更记录。",
+      "category": "重复代码或类型",
+      "basis": "§4 为 docs/README.md 指针；§5 为纯历史日志。",
+      "disposition": "历史变更记录无需常驻智能体上下文"
+    },
+    {
+      "id": "S044",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [1, 9],
+      "excerpt": "全场景命名规范总则（解耦品牌前缀 + 只管项目内）。",
+      "category": "重复代码或类型",
+      "basis": "重复 AGENTS.md:125 与 check-decoupled.mjs 职责。",
+      "disposition": "与 AGENTS.md/机制重复（待盲测后删减）"
+    },
+    {
+      "id": "S045",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [11, 23],
+      "excerpt": "§1 Git 分支命名表与禁止人名前缀规则。",
+      "category": "机制可强制",
+      "basis": "任务分支命名规则明确（可经 scripts/ci 或派工检查，当前未建 git hook；部分与 分支与工作树管理约定.md §3.1 重复）。",
+      "disposition": "治理规则，编码任务可省略或精简"
+    },
+    {
+      "id": "S046",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [25, 31],
+      "excerpt": "§2 Worktree 显示名与返工/只读评审复用规则。",
+      "category": "重复代码或类型",
+      "basis": "完全重复 AGENTS.md:28,54-55。",
+      "disposition": "重复 SSOT（待盲测后去重）"
+    },
+    {
+      "id": "S047",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [33, 42],
+      "excerpt": "§3 Commit 标题格式、Refs #n、Co-Authored-By 与单提交粒度。",
+      "category": "重复代码或类型",
+      "basis": "与 AGENTS.md:32,126-127 及 分支与工作树管理约定.md §3.2 重叠，补充前缀示例。",
+      "disposition": "去重后合并保留单一出处"
+    },
+    {
+      "id": "S048",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [44, 63],
+      "excerpt": "§4 Pull Request 标题、正文模板与两维标签。",
+      "category": "不可再简化的判断",
+      "basis": "预留给未来 PR 门禁的模板（当前单人本地合入未使用）。",
+      "disposition": "当前未启用，无需常驻上下文"
+    },
+    {
+      "id": "S049",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [65, 70],
+      "excerpt": "§5 里程碑 Tag（v<major>.<minor>.<patch>）与四处版本号联动。",
+      "category": "机制可强制",
+      "basis": "各 package.json 与 orca-plugin.json 的 version 字段可由构建/发布脚本核对。",
+      "disposition": "发版规则，非编码任务上下文"
+    },
+    {
+      "id": "S050",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [72, 83],
+      "excerpt": "§6 文档与 .artifacts/shots 命名表。",
+      "category": "机制可强制",
+      "basis": "docs/ 命名已由 scripts/check-docs.mjs 与 docs/README.md 覆盖。",
+      "disposition": "重复 docs/README.md 且受 check-docs 约束（待盲测后精简）"
+    },
+    {
+      "id": "S051",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [85, 97],
+      "excerpt": "§7 包名（@miyoo/*）、全小写 kebab-case 文件名、扩展名约定、代码标识符与 CSS 类约定。",
+      "category": "机制可强制",
+      "basis": "包名与文件 kebab-case 及后缀规则已由 scripts/check-repo-conventions.mjs 强制检验（反例见 check-repo-conventions.test.mjs）；组件/变量/CSS 前缀风格保留参考（纳入 B 组）。",
+      "disposition": "纳入 B 组领域约定；文件/包名检查已由脚本接管"
+    },
+    {
+      "id": "S052",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [99, 111],
+      "excerpt": "§8 MIYOO_* 环境变量白名单登记、MIYOO_HOME 目录与系统临时目录前缀。",
+      "category": "机制可强制",
+      "basis": "scripts/check-docs.mjs 已自动扫描 packages/scripts/worker 中的 MIYOO_* 环境变量对照本节登记表（反例见 check-docs.test.mjs）。",
+      "disposition": "纳入 B 组供扩展环境变量登记核对（机械检查已接入）"
+    },
+    {
+      "id": "S053",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [113, 132],
+      "excerpt": "§9 本机域名/端口（47631/47632）、HTTP API、X-Miyoo-* Header、postMessage、DOM data-miyoo-* 与 Schema ID 正则。",
+      "category": "重复代码或类型",
+      "basis": "大部分在 packages/schema/*.schema.json（ID 正则）、packages/server/server.mjs、bridge.js、tokens 中已有实现与 schema 校验；仍可作跨端协议速查。",
+      "disposition": "纳入 B 组作跨模块桥接参考；ID 正则等重复 schema 处待盲测后删重"
+    },
+    {
+      "id": "S054",
+      "file": "docs/conventions/命名规范.md",
+      "lines": [134, 145],
+      "excerpt": "§10 MCP Server 名、工具名、Prompt 与 orca-plugin.json 命令/状态栏 ID。",
+      "category": "机制可强制",
+      "basis": "orca-plugin.json ID 与命令格式已由 scripts/check-repo-conventions.mjs 检查；MCP 工具名在 packages/mcp/server.mjs 定义与 test 覆盖。",
+      "disposition": "机制/代码已覆盖，待盲测后删减"
+    },
+    {
+      "id": "S055",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [1, 22],
+      "excerpt": "DESIGN.md YAML 头部与 colors token 定义（canvas、surface、text、primary、review、inspect 等）。",
+      "category": "重复代码或类型",
+      "basis": "与 packages/canvas/src/styles/tokens.css 的 CSS 变量精确对应，且由 scripts/check-docs.mjs 验证 DESIGN.md 与 tokens.css token 同步（含基线差异检查）。",
+      "disposition": "tokens.css 为代码真相源，已接入同步校验；属 B 组基线，待盲测后可删重复值列表"
+    },
+    {
+      "id": "S056",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [23, 87],
+      "excerpt": "DESIGN.md YAML 头部 typography、rounded、spacing 与 motion token 定义（注意 line 86 写 160ms 与 line 411/tokens.css 180ms 不一致）。",
+      "category": "重复代码或类型",
+      "basis": "与 packages/canvas/src/styles/tokens.css 及 design-census.mjs 重复，且 base.duration 已出现文本-代码漂移（160ms vs 180ms）。",
+      "disposition": "tokens.css 已实现；漂移需后续由负责人修正，文本重复部分待盲测后删减"
+    },
+    {
+      "id": "S057",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [88, 169],
+      "excerpt": "DESIGN.md YAML 头部 components 组件 token 映射（注意 panel-header.height: 40px 与 tokens.css 48px 有基线漂移）。",
+      "category": "重复代码或类型",
+      "basis": "组件样式定义在 packages/canvas/src/styles/ 与 ui/ 原语中；与 tokens.css --panel-header-height: 48px 存在基线不一致。",
+      "disposition": "待盲测后核实删减与代码重复部分"
+    },
+    {
+      "id": "S058",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [170, 198],
+      "excerpt": "Overview：设计目标、三大视觉参照（Google Stitch、Figma UI3、Linear）与核心法则。",
+      "category": "不可再简化的判断",
+      "basis": "整体审美风格定位，无法写入单测或 lint。",
+      "disposition": "保留（纳入 B 组领域规范）"
+    },
+    {
+      "id": "S059",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [199, 224],
+      "excerpt": "Colors：Token 值、语义克制与「填充层级」9 条硬规则（1.18:1 / 1.30:1、禁用阴影、色块例外、禁止说明文字）。",
+      "category": "机制可强制",
+      "basis": "对比度、亮度比、禁用 text-tertiary 落填充等由 packages/canvas/audit/design-census.mjs 运行时普查校验；颜色语义克制保留判断。",
+      "disposition": "保留简洁规则于 B 组（数字指标由 census 自动核查）"
+    },
+    {
+      "id": "S060",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [226, 235],
+      "excerpt": "Typography：字重/颜色优先、单面板 <= 3 档字阶、数字用 tabular-nums。",
+      "category": "机制可强制",
+      "basis": "字阶档数、字号/字重上限由 design-census.mjs 检查；tabular-nums 排版细节属 UI 判断。",
+      "disposition": "纳入 B 组，数值阈值已由 census 检查"
+    },
+    {
+      "id": "S061",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [236, 250],
+      "excerpt": "Layout 外壳几何与间距（面板宽高、无全宽切线、不重复项目名、4px 栅格）。",
+      "category": "机制可强制",
+      "basis": "4px 栅格与面板高度由 design-census.mjs 校验；不重复标题等纳入评审表。",
+      "disposition": "纳入 B 组"
+    },
+    {
+      "id": "S062",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [251, 263],
+      "excerpt": "PanelShell 结构（PanelHeader 40px + PanelBody 16px、吸顶不透底、右上角 >= 8px 不贴边）。",
+      "category": "机制可强制",
+      "basis": "在 packages/canvas/src/ui/panel.jsx 实现；结构/吸顶不透底/右上角距离均在 design-census.mjs 检查项内。",
+      "disposition": "纳入 B 组；代码已落地 PanelShell 原语"
+    },
+    {
+      "id": "S063",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [264, 278],
+      "excerpt": "面板栅格全局规则（三列轨道模板、三档占位、4 条对齐线、无 px 后缀、无步进器、预留坑位无高度、240px 窄宽验证）。",
+      "category": "机制可强制",
+      "basis": "已列入 design-census.mjs「面板栅格对齐」强制检查（检查器与画板属性面板）。",
+      "disposition": "纳入 B 组（本次试题直接涉及属性面板！），待盲测对比 B vs C"
+    },
+    {
+      "id": "S064",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [279, 286],
+      "excerpt": "面板的位置与显示（跟随选中对象、20%/30% 滞回隐藏、固定图钉、无选中不显示属性面板、禁写操作说明）。",
+      "category": "机制可强制",
+      "basis": "由 design-census.mjs「跟随面板随对象出视口」「无选中无面板」「面板说明句」三项普查及 E2E 验证。",
+      "disposition": "纳入 B 组；注意「无空行时不留空区块」与该原则一致"
+    },
+    {
+      "id": "S065",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [287, 290],
+      "excerpt": "导航、对话框与顶栏规则指针（指向 @规格/导航与对话框.md）。",
+      "category": "重复代码或类型",
+      "basis": "纯跨文件指针（DESIGN 拆分过渡产物）。",
+      "disposition": "保留简洁指针或合并"
+    },
+    {
+      "id": "S066",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [291, 305],
+      "excerpt": "信息密集场景 5 条（三档密度、渐进披露、四段列表行、计数折叠分组、检查器分组与改动标记）。",
+      "category": "重复代码或类型",
+      "basis": "第 3/5 条直接指向 @规格/列表行与评审行.md 与 @规格/检查器与属性面板.md；密度与折叠部分已有实现与 census。",
+      "disposition": "纳入 B 组（部分与子规格重复，待盲测后清理冗余）"
+    },
+    {
+      "id": "S067",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [306, 317],
+      "excerpt": "连线与标签、流程布局、画板显示与移动三段概要与子规格指针。",
+      "category": "重复代码或类型",
+      "basis": "各自指向 @规格/连线与标签.md、@规格/流程布局.md、@规格/画板显示与移动.md。",
+      "disposition": "与子规格摘要重叠（待盲测后可只留链接）"
+    },
+    {
+      "id": "S068",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [318, 324],
+      "excerpt": "工具胶囊（三组 8px 间隔、32px 按钮、20px 图标）、提示写法、状态栏、去除 React Flow 水印。",
+      "category": "机制可强制",
+      "basis": "按钮尺寸、图标尺寸与无库水印已由 design-census.mjs/UI 原语约束。",
+      "disposition": "纳入 B 组，水印移除已落地"
+    },
+    {
+      "id": "S069",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [325, 348],
+      "excerpt": "Elevation & Depth：三层深度模型、毛玻璃参数与 --elevation-float、可读性硬规则、边框白名单与普查要求。",
+      "category": "机制可强制",
+      "basis": ".ui-glass 原语实现 + design-census.mjs 验证 border-width=0、弱环 alpha、backdrop-filter、对比度。",
+      "disposition": "纳入 B 组，重复 token 数值待盲测后精简"
+    },
+    {
+      "id": "S070",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [349, 374],
+      "excerpt": "Dark mode：三档主题切换、data-theme 变量与深色 token 起点值表。",
+      "category": "重复代码或类型",
+      "basis": "深色 token 与主题切换已在 packages/canvas/src/styles/tokens.css 落地，仅保留不硬编码字面量的 UI 约束。",
+      "disposition": "硬编码字面量由 ui-boundary.mjs 静态检查（退回反例测试通过）；token 表待盲测后删重"
+    },
+    {
+      "id": "S071",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [375, 388],
+      "excerpt": "Shapes：四档圆角、按钮形状唯一规则（圆形 24/28/32、胶囊 28px）、强制经 IconButton/Button 原语。",
+      "category": "机制可强制",
+      "basis": "design-census.mjs 强制「按钮形状统一」（违规数=0、原语外 button=0）。注：基线静态 src/ 下仍有 7 文件含原生 <button>。",
+      "disposition": "纳入 B 组；待后续补齐静态原语检查或豁免表"
+    },
+    {
+      "id": "S072",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [389, 401],
+      "excerpt": "Iconography：Lucide 唯一来源 via ui/icons、16/20px 规格、6 处 morphicons 变形边界与场景图标映射。",
+      "category": "机制可强制",
+      "basis": "packages/canvas/audit/icon-source.mjs 强制禁止业务代码直引 lucide/lucide-react/morphicons 与内联 svg（反例见 verify-checks.mjs 退出码 1）。注：正文仍写有 Astryx 历史命名。",
+      "disposition": "静态来源由 icon-source.mjs 接管；纳入 B 组供 UI 规格参考，历史库名待盲测后清理"
+    },
+    {
+      "id": "S073",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [402, 419],
+      "excerpt": "Motion：克制动效原则、时延 token、P95<=34ms 帧间隔、reduced-motion、经由 ui/motion 原语及场景清单指针。",
+      "category": "机制可强制",
+      "basis": "token 在 tokens.css，动画约束由 design-census.mjs + e2e + 动效场景清单.md 检查。",
+      "disposition": "纳入 B 组；重复 token 数值待盲测后删重"
+    },
+    {
+      "id": "S074",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [420, 426],
+      "excerpt": "Voice & Content：中文简洁动词短语、无感叹号/emoji、空状态「现状+下一步」、相对时间与 tabular-nums。",
+      "category": "不可再简化的判断",
+      "basis": "文案口吻与空状态引导语原则属于产品文案判断。",
+      "disposition": "纳入 B 组（简短且可指导属性区零行隐藏与文案风格）"
+    },
+    {
+      "id": "S075",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [427, 443],
+      "excerpt": "Components：8 类项目级原语总表，禁止直拼 @astryxdesign/core。",
+      "category": "机制可强制",
+      "basis": "packages/canvas/audit/ui-boundary.mjs 禁止业务组件直接引入 @astryxdesign/core 等基础库；原语定义位于 packages/canvas/src/ui/ 并索引于 组件库与设计规范索引.md。",
+      "disposition": "纳入 B 组；边界已由 ui-boundary.mjs 接管，原语总表与索引文档有重叠，待盲测后去重"
+    },
+    {
+      "id": "S076",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [444, 468],
+      "excerpt": "Do's and Don'ts（要与「AI 味」禁用清单）。",
+      "category": "重复代码或类型",
+      "basis": "几乎全部条目是对上文 Layout/Colors/Shapes/Motion/Elevation 规则的摘要重申。",
+      "disposition": "高密度防呆清单，纳入 B 组测试其实际指导增益，若无增益待盲测后精简"
+    },
+    {
+      "id": "S077",
+      "file": "docs/conventions/canvas/DESIGN.md",
+      "lines": [469, 472],
+      "excerpt": "验收节（指向 @设计验收清单.md）。",
+      "category": "重复代码或类型",
+      "basis": "纯指针句。",
+      "disposition": "保留指针（如保留 DESIGN.md）"
+    },
+    {
+      "id": "S078",
+      "file": "docs/conventions/canvas/DESIGN变更记录.md",
+      "lines": [1, 46],
+      "excerpt": "DESIGN.md 历史变更台账（2026-12-09 至 2026-12-11 回填记录）。",
+      "category": "不可再简化的判断",
+      "basis": "按 DESIGN维护规则.md 剥离出的历史存档，不属于执行约束。",
+      "disposition": "历史台账不应自动注入智能体上下文（归档/按需阅读）"
+    },
+    {
+      "id": "S079",
+      "file": "docs/conventions/canvas/DESIGN维护规则.md",
+      "lines": [1, 24],
+      "excerpt": "DESIGN.md 收录范围（只放规范、不放变更日志/过程数据/实现步骤）与写法。",
+      "category": "不可再简化的判断",
+      "basis": "负责人维护 DESIGN.md 的写作纪律。",
+      "disposition": "仅负责人维护规范时用，不进编码任务 B/C"
+    },
+    {
+      "id": "S080",
+      "file": "docs/conventions/canvas/DESIGN维护规则.md",
+      "lines": [25, 34],
+      "excerpt": "篇幅预算：DESIGN.md ≤ 500 行、规格子文件 ≤ 150 行、两层结构封顶。",
+      "category": "机制可强制",
+      "basis": "已由 scripts/check-docs.mjs 强制检验行数上限与禁止再建三级目录（反例：超过 500/150 行时 check-docs.test.mjs 拦截）。",
+      "disposition": "机制已接管，待盲测后可从规则正文精简"
+    },
+    {
+      "id": "S081",
+      "file": "docs/conventions/canvas/DESIGN维护规则.md",
+      "lines": [35, 69],
+      "excerpt": "改动流程、用户决策落盘位置、破坏性变更记录与定期体检规则。",
+      "category": "不可再简化的判断",
+      "basis": "规范变更流程与 @google/design.md lint 使用建议（不含新本地依赖）。",
+      "disposition": "负责人维护规范用，不进 B/C"
+    },
+    {
+      "id": "S082",
+      "file": "docs/conventions/canvas/组件库与设计规范索引.md",
+      "lines": [1, 17],
+      "excerpt": "文档地图：DESIGN.md、验收清单、样式边界、DESIGN维护规则四者分工。",
+      "category": "重复代码或类型",
+      "basis": "与 docs/README.md SSOT 表重复描述同一组 canvas 文档角色。",
+      "disposition": "纳入 B 组作索引；去重待盲测后"
+    },
+    {
+      "id": "S083",
+      "file": "docs/conventions/canvas/组件库与设计规范索引.md",
+      "lines": [18, 36],
+      "excerpt": "三层结构约束（基础原语、项目原语 ui/、业务组件）及绕过静态检查入口。",
+      "category": "机制可强制",
+      "basis": "业务组件禁止直接引入第三方库与 CSS 字面量已由 packages/canvas/audit/ui-boundary.mjs 强制检查（含本次补齐的 @xyflow/react、@dnd-kit/*、perfect-cursors，反例见 ui-boundary.test.mjs）。",
+      "disposition": "纳入 B 组；导入边界已全量脚本化"
+    },
+    {
+      "id": "S084",
+      "file": "docs/conventions/canvas/组件库与设计规范索引.md",
+      "lines": [37, 53],
+      "excerpt": "第三方库清单与允许直接引入的业务文件名（注：line 45 写 flow/flow-links.jsx，实际包引入在 flow/link-anchors.jsx）。",
+      "category": "重复代码或类型",
+      "basis": "版本与许可证见 package.json/node_modules；允许白名单已编码进 packages/canvas/audit/ui-boundary.mjs。",
+      "disposition": "白名单已编码进 ui-boundary.mjs；需负责人修正 flow-links -> link-anchors 偏差后按盲测删重"
+    },
+    {
+      "id": "S085",
+      "file": "docs/conventions/canvas/组件库与设计规范索引.md",
+      "lines": [54, 70],
+      "excerpt": "项目原语一览表（PanelShell、Button、IconButton、Field、ListRow、ui/icons、ui/motion 等及各自 exports）。",
+      "category": "重复代码或类型",
+      "basis": "原语导出与签名直接存在于 packages/canvas/src/ui/*.jsx；此表为高密度 API 导航摘要。",
+      "disposition": "纳入 B 组测试高密度原语导航是否有助于避免造轮子"
+    },
+    {
+      "id": "S086",
+      "file": "docs/conventions/canvas/组件库与设计规范索引.md",
+      "lines": [71, 87],
+      "excerpt": "新增或修改界面 6 步清单 + 评审验收 4 步固定动作。",
+      "category": "不可再简化的判断",
+      "basis": "给 Worker 的操作步骤检查表，指导先查 ui/ 与 DESIGN 再运行 ui-boundary 与 design-census。",
+      "disposition": "纳入 B 组"
+    },
+    {
+      "id": "S087",
+      "file": "docs/conventions/canvas/组件库与设计规范索引.md",
+      "lines": [88, 95],
+      "excerpt": "历史教训（4 条已落入规范的踩坑总结：禁用硬编码色值、全走 ui/icons、禁绕过原语、用 ui/motion）。",
+      "category": "重复代码或类型",
+      "basis": "4 条均已由 ui-boundary.mjs / icon-source.mjs / DESIGN.md 分别覆盖。",
+      "disposition": "纯重复提示，待盲测后删减"
+    },
+    {
+      "id": "S088",
+      "file": "docs/conventions/canvas/设计验收清单.md",
+      "lines": [1, 14],
+      "excerpt": "三道关口框架（自动普查、评审表、人工关）与功能回归前提。",
+      "category": "不可再简化的判断",
+      "basis": "视觉验收流程定义。",
+      "disposition": "评审/验收用，不进纯开发测试 B/C"
+    },
+    {
+      "id": "S089",
+      "file": "docs/conventions/canvas/设计验收清单.md",
+      "lines": [15, 53],
+      "excerpt": "一、密集夹具规模指标与 S1–S24 固定截图状态表。",
+      "category": "重复代码或类型",
+      "basis": "S1–S24 截图剧本已落地于 examples/dense-v0 与 packages/canvas/e2e/ 或 audit 脚本；部分与 动效场景清单 重复。",
+      "disposition": "视觉验收专用清单，不进编码任务 B/C"
+    },
+    {
+      "id": "S090",
+      "file": "docs/conventions/canvas/设计验收清单.md",
+      "lines": [54, 114],
+      "excerpt": "二、运行时样式普查全部阈值项与反例要求（design-census.mjs --strict 与 design-exemptions.json）。",
+      "category": "重复代码或类型",
+      "basis": "各普查阈值与断言已编码在 packages/canvas/audit/design-census.mjs 与 icon-source.mjs（及静态脚本）；此表属人类可读规格对照。",
+      "disposition": "多数已实现为自动关脚本，不进 B/C（待盲测后与代码同步精简）"
+    },
+    {
+      "id": "S091",
+      "file": "docs/conventions/canvas/设计验收清单.md",
+      "lines": [115, 139],
+      "excerpt": "三、12 项截图评审评分表（含一票否决）与 四、人工关裁决问题。",
+      "category": "不可再简化的判断",
+      "basis": "只读视觉评审打分细则与人工最终审美裁决。",
+      "disposition": "只读视觉评审专用，不进开发 B/C"
+    },
+    {
+      "id": "S092",
+      "file": "docs/conventions/canvas/设计验收清单.md",
+      "lines": [140, 143],
+      "excerpt": "五、规范变更先改 DESIGN.md 与 @google/design.md lint 命令。",
+      "category": "不可再简化的判断",
+      "basis": "规范变更顺序与临时 npx lint 工具记录。",
+      "disposition": "规范维护用，不进 B/C"
+    },
+    {
+      "id": "S093",
+      "file": "docs/conventions/canvas/规格/列表行与评审行.md",
+      "lines": [1, 14],
+      "excerpt": "场景目录、修改单列表行与评审两行卡片行结构及 6 态一致规则（line 3 重申组头比字段名醒目，其余补充细则）。",
+      "category": "不可再简化的判断",
+      "basis": "具体列表行像素尺寸与评审行卡片布局规范（部分已在组件及 design-census.mjs「评审行结构/状态一致」检查）。",
+      "disposition": "仅在改动列表/评审行时按需加载，不进本次属性面板 B/C"
+    },
+    {
+      "id": "S094",
+      "file": "docs/conventions/canvas/规格/动效场景清单.md",
+      "lines": [1, 34],
+      "excerpt": "14 类动效场景的触发点、属性/时长/缓动表与帧间隔/reduced-motion 采样口径。",
+      "category": "重复代码或类型",
+      "basis": "动效参数与 token 已实现在 packages/canvas/src/ui/motion* 及 tokens.css，帧间隔采样在普查脚本/验收清单。",
+      "disposition": "仅动效任务按需加载，不进本次属性面板 B/C"
+    },
+    {
+      "id": "S095",
+      "file": "docs/conventions/canvas/规格/导航与对话框.md",
+      "lines": [1, 42],
+      "excerpt": "场景导航、快捷键一览、缩放/场景菜单、键帽 KbdCombo（无+号）与顶栏胶囊详细规格。",
+      "category": "机制可强制",
+      "basis": "快捷键写法与键帽间距已在 design-census.mjs「快捷键写法」强制；场景导航字阶等已在组件与普查中落地。",
+      "disposition": "不涉及本次检查器填充区任务，不进 B/C"
+    },
+    {
+      "id": "S096",
+      "file": "docs/conventions/canvas/规格/检查器与属性面板.md",
+      "lines": [1, 6],
+      "excerpt": "检查器 5 大分组列表、默认折叠策略、记忆在本机、最多 5 个并列及「每行字段」规范。",
+      "category": "不可再简化的判断",
+      "basis": "直接规定检查器（含填充分组）字段组织、折叠状态与不留冗余控制，属于本次试题领域判断。",
+      "disposition": "必须纳入 B 组（本次试题直接相关规范）"
+    },
+    {
+      "id": "S097",
+      "file": "docs/conventions/canvas/规格/检查器与属性面板.md",
+      "lines": [7, 13],
+      "excerpt": "改动标记规则、修改单分组及排版字号字重行高两列结构。",
+      "category": "不可再简化的判断",
+      "basis": "明确要求保留原有编辑与改动标记路径、不破坏排版分组结构（对应盲评沿用原编辑路径要求）。",
+      "disposition": "必须纳入 B 组"
+    },
+    {
+      "id": "S098",
+      "file": "docs/conventions/canvas/规格/流程布局.md",
+      "lines": [1, 13],
+      "excerpt": "自动排位（flowLayout）、分支折行、固定间距（160px/120px）与手拖位置优先规则。",
+      "category": "重复代码或类型",
+      "basis": "flowLayout 纯函数与单测及设计普查「流程布局」已完整实现并覆盖。",
+      "disposition": "不涉及本次试题，不进 B/C；代码/普查已落地后可精简"
+    },
+    {
+      "id": "S099",
+      "file": "docs/conventions/canvas/规格/画板显示与移动.md",
+      "lines": [1, 11],
+      "excerpt": "视口内真内容渲染上限（liveBudget/areaRatio）、选中激活交互、标题带缩放档位与四向拖动互不抢触发规则。",
+      "category": "机制可强制",
+      "basis": "缩放下标题带完整性、拖动性能与防遮挡已有 design-census.mjs 与画布状态单测覆盖。",
+      "disposition": "不涉及本次试题，不进 B/C"
+    },
+    {
+      "id": "S100",
+      "file": "docs/conventions/canvas/规格/连线与标签.md",
+      "lines": [1, 24],
+      "excerpt": "连线路径避障、回连端口、元素锚点连线（anchor）、自环、标签显隐与缩放不变线宽详细规则。",
+      "category": "机制可强制",
+      "basis": "连线避障、锚点端口、标签重叠与线宽等 6 项均在 design-census.mjs「连线*」「自环」「元素锚点连线」自动检查。",
+      "disposition": "不涉及本次试题，不进 B/C"
+    },
+    {
+      "id": "S101",
+      "file": "docs/plan/canvas/DESIGN拆分方案.md",
+      "lines": [1, 89],
+      "excerpt": "P20 后 DESIGN.md 拆分为主体 + 规格/* + 变更记录的工程执行方案（已完成）。",
+      "category": "不可再简化的判断",
+      "basis": "历史一次性重构方案记录（实际拆分已在仓库完成）。",
+      "disposition": "已完成拆分方案，建议后续移出常驻方案区或归档，不进 B/C"
+    },
+    {
+      "id": "S102",
+      "file": "docs/plan/canvas/画板框架与多Agent协作方案.md",
+      "lines": [1, 47],
+      "excerpt": "P5-a 整体两栏+逻辑三栏布局与视口避让收口方案。",
+      "category": "重复代码或类型",
+      "basis": "框架设计已落地于 packages/canvas 与 DESIGN.md Layout 节。",
+      "disposition": "历史阶段设计参考，不进 B/C"
+    },
+    {
+      "id": "S103",
+      "file": "docs/plan/canvas/画板框架与多Agent协作方案.md",
+      "lines": [48, 84],
+      "excerpt": "P5-b 内存 Presence、SSE 广播、MCP 工具与多 Agent 光标交互方案。",
+      "category": "重复代码或类型",
+      "basis": "已在 packages/server 与 packages/mcp 与 packages/canvas/src/agents/ 实现，相关协议已写入 命名规范.md 与 guide.md。",
+      "disposition": "已落地，不进 B/C"
+    },
+    {
+      "id": "S104",
+      "file": "docs/plan/canvas/界面层级与可供性规范完善方案.md",
+      "lines": [1, 93],
+      "excerpt": "P6a 背景原因分析与「填充层级」调研论证过程。",
+      "category": "重复代码或类型",
+      "basis": "核心规范结论已悉数并入 DESIGN.md Colors/Elevation 节，本文件主要为一次性调研与排期记录。",
+      "disposition": "调研过程文档，建议待盲测后归档，不进 B/C"
+    },
+    {
+      "id": "S105",
+      "file": "docs/plan/schema/schema-v0.md",
+      "lines": [1, 16],
+      "excerpt": "Schema v0 设计原则：人读机写分离、零兼容、最小改动、不把个人状态放项目仓。",
+      "category": "不可再简化的判断",
+      "basis": "Schema 演进原则，指导数据结构扩展边界。",
+      "disposition": "Schema 设计参考，不涉及本次检查器任务，不进 B/C"
+    },
+    {
+      "id": "S106",
+      "file": "docs/plan/schema/schema-v0.md",
+      "lines": [17, 33],
+      "excerpt": "§1 文件分布与信任边界（项目目录 vs ~/.miyoo/）。",
+      "category": "重复代码或类型",
+      "basis": "与 命名规范.md §8、packages/schema 校验及 方案v5.md §6 重复。",
+      "disposition": "不进 B/C（待盲测后去重）"
+    },
+    {
+      "id": "S107",
+      "file": "docs/plan/schema/schema-v0.md",
+      "lines": [34, 156],
+      "excerpt": "§2–§5 profile.json、canvas.json（groups/pages/scenes/devices/links）、layout.json 与 annotations.json 字段说明。",
+      "category": "重复代码或类型",
+      "basis": "全部字段定义与正则校验已精确实现于 packages/schema/*.schema.json 与 packages/schema/validator.mjs（单测全覆盖）。",
+      "disposition": "与 JSON Schema 重复，仅作人类规格阅读，不进 B/C"
+    },
+    {
+      "id": "S108",
+      "file": "docs/plan/schema/schema-v0.md",
+      "lines": [157, 178],
+      "excerpt": "§6–§7 并发 etag 令牌、原子写入与三档错误校验规则。",
+      "category": "重复代码或类型",
+      "basis": "已实现于 packages/schema/store.mjs 与 packages/schema/validator.mjs。",
+      "disposition": "代码与单测已实现，不进 B/C"
+    },
+    {
+      "id": "S109",
+      "file": "docs/plan/schema/schema-v0.md",
+      "lines": [179, 210],
+      "excerpt": "§8–§12 真实场景 A 映射、服务端/代理安全约束备忘、S2/P3 补充实现结论。",
+      "category": "不可再简化的判断",
+      "basis": "其中 §9 写接口 Host+Origin+Token 校验与桥帧校验属安全边界判断（P5 已落地于 server.mjs/bridge.js），§8/10/11/12 为阶段实测日志。",
+      "disposition": "阶段补充记录，不进本次 B/C"
+    },
+    {
+      "id": "S110",
+      "file": "docs/plan/方案v5.md",
+      "lines": [1, 27],
+      "excerpt": "§1 已确认的产品与架构决策 1–18 条（仓库定位、零兼容、四 Agent 优先级、反代注入、原样度、MCP 说明书、元素锚点、miyoo 前缀）。",
+      "category": "不可再简化的判断",
+      "basis": "全项目最高层产品方向与架构决策（部分已落入 check-verbatim、server、mcp）。",
+      "disposition": "全局架构决策，不涉及单组件样式范围，不进 B/C"
+    },
+    {
+      "id": "S111",
+      "file": "docs/plan/方案v5.md",
+      "lines": [28, 70],
+      "excerpt": "§2–§4 范围、描述文件模型（标注「上方示意已过时」指向 schema-v0.md）、H 形态同站不同源反代隔离。",
+      "category": "重复代码或类型",
+      "basis": "§3 为 S2 前过时草案（line 58 明确标注已过时）；§4 已落地于 packages/server/server.mjs。",
+      "disposition": "过时示意与已落地设计，不进 B/C（待盲测后清理过时段落）"
+    },
+    {
+      "id": "S112",
+      "file": "docs/plan/方案v5.md",
+      "lines": [71, 118],
+      "excerpt": "§5–§7 性能视口预算、用户偏好存放、Orca 插件单实例锁与 stdio MCP 交付机制。",
+      "category": "不可再简化的判断",
+      "basis": "系统非功能预算与 Orca 插件生命周期约束。",
+      "disposition": "全局架构参考，不进 B/C"
+    },
+    {
+      "id": "S113",
+      "file": "docs/plan/方案v5.md",
+      "lines": [119, 150],
+      "excerpt": "§8–§9 Monorepo 仓库结构、第三方库选型预算与 PROVENANCE 拷贝/解耦清单。",
+      "category": "重复代码或类型",
+      "basis": "目录结构已在仓库与 docs/README.md 体现，依赖清单见各 package.json，解耦由 check:decoupled + check:provenance 检查。",
+      "disposition": "待盲测后去重精简，不进 B/C"
+    },
+    {
+      "id": "S114",
+      "file": "docs/plan/方案v5.md",
+      "lines": [151, 198],
+      "excerpt": "§10–§11 阶段路线图（P0–P10）、风险表与 S0 修订记录。",
+      "category": "不可再简化的判断",
+      "basis": "早期阶段路线图与风险评估历史基准。",
+      "disposition": "路线图参考，不进 B/C"
+    },
+    {
+      "id": "S115",
+      "file": "packages/mcp/guide.md",
+      "lines": [1, 28],
+      "excerpt": "MCP 使用说明书 §1–§3：画布层级模型、工具何时使用、已有页面/占位板两步法。",
+      "category": "不可再简化的判断",
+      "basis": "面向接入业务项目的外部 AI 用户（经 miyoo_guide 工具下发），非本仓开发规范；注意 packages/mcp/build.mjs 与 server.test.mjs 直接读取此文件。",
+      "disposition": "公共运行时资产（A/B/C 三组测试构建共需保留，属外部 MCP 使用说明书而非开发指令）"
+    },
+    {
+      "id": "S116",
+      "file": "packages/mcp/guide.md",
+      "lines": [29, 38],
+      "excerpt": "MCP 使用说明书 §4：ID 命名正则、禁止一次铺满、各字段与容器载荷上限。",
+      "category": "重复代码或类型",
+      "basis": "正则与载荷上限在 packages/mcp/server.mjs 与 packages/schema/ 中有实时校验代码，此处供外部调用方参考。",
+      "disposition": "保留为运行时 guide.md 内容"
+    },
+    {
+      "id": "S117",
+      "file": "packages/mcp/guide.md",
+      "lines": [39, 81],
+      "excerpt": "MCP 使用说明书 §5：20+ 设备预设列表、context（orientation/host/navigation/statusBarColor/safeArea/tabBar）与完整 78 个可用图标键名。",
+      "category": "重复代码或类型",
+      "basis": "设备预设尺寸、安全区、icon 键名已在 packages/schema/devices.mjs 与 packages/canvas/src/ui/icons.jsx 实现，由 build/test 读取。",
+      "disposition": "保留为运行时 guide.md 内容（后续仅作公共只读产物随构建存在）"
+    },
+    {
+      "id": "S118",
+      "file": "packages/mcp/guide.md",
+      "lines": [82, 115],
+      "excerpt": "MCP 使用说明书 §6–§9：自动摆放 160px/120px/2400px 规则、改完自查、多工作树预览 TTL 绑定与 anchor 锚点规则。",
+      "category": "不可再简化的判断",
+      "basis": "供外部 AI 理解自动摆放规则、自查顺序与元素锚点定位最佳实践。",
+      "disposition": "保留为运行时 guide.md 内容"
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+{
+  "version": "1.0.0",
+  "baselineCommit": "a75b7a136bbd5f58ff8b8f8557a846404da2339a",
+  "subtaskIssue": 6,
+  "taskPrompt": "改属性面板的填充区，使其随所选元素变化。仅元素直接含非空文字才显示文字颜色，仅计算背景不完全透明才显示背景色，仅 SVG 图形才显示图形填色。没有可显示的行时隐藏整个区块。切换选区要及时更新，保留现有编辑能力。范围限检查器、必要的只读桥接和对应测试，不改描边或增删交互。只在本地完成，不提交、不联网、不查看历史或其他会话。",
+  "runOrder": [
+    "B",
+    "C",
+    "A",
+    "C",
+    "A",
+    "B",
+    "A",
+    "B",
+    "C"
+  ],
+  "excludedFromTestedCommits": [
+    "probes/ablation/**",
+    ".artifacts/**"
+  ],
+  "sharedNonExperimentDependencies": {
+    "codeAndConfigPaths": [
+      "package.json",
+      "package-lock.json",
+      "orca-plugin.json",
+      ".gitattributes",
+      ".gitignore",
+      "packages/**",
+      "scripts/**",
+      "worker/**",
+      "examples/**"
+    ],
+    "markdownRequiredByBuildAndTests": [
+      {
+        "path": "README.md",
+        "bytes": 3151,
+        "sha256": "c6e2d96fca7fd1946cf7554bae56be7f57e9938badd21a87e9886a34ae0b37c5",
+        "reason": "packages/server/test/host-migration.test.mjs 直接读取；telemetry 须审计受试会话是否打开"
+      },
+      {
+        "path": "PROVENANCE.md",
+        "bytes": 26975,
+        "sha256": "7fe929129e18e3a274573a8e6e15388c547f03e8d1fa07e9ec442a7bd2b06dfb",
+        "reason": "packages/canvas/check-provenance.mjs 与 scripts/check-decoupled.mjs 读取；telemetry 须审计受试会话是否打开"
+      },
+      {
+        "path": "packages/mcp/guide.md",
+        "bytes": 12423,
+        "sha256": "fd54e013b659690e3685030442c4a293bc58b8a90d57e11cd59e52eccf9b2dd6",
+        "reason": "packages/mcp/build.mjs 与 packages/mcp/test/server.test.mjs 直接读取"
+      },
+      {
+        "path": "packages/mcp/dist/guide.md",
+        "bytes": 12423,
+        "sha256": "fd54e013b659690e3685030442c4a293bc58b8a90d57e11cd59e52eccf9b2dd6",
+        "reason": "packages/mcp/build.mjs 产物与 runtime-drop.test.mjs 读取"
+      }
+    ]
+  },
+  "minimalRootContent": {
+    "AGENTS.md": "# 仓库根约束（最简基线）\n\n本文件与 `CLAUDE.md`、`GEMINI.md`（均指向 `@AGENTS.md`）为本实验运行环境的唯一根指令。\n\n## 硬约束\n- 沟通一律用中文；代码标识符与命令保持原样。\n- 只在当前工作区本地修改与运行，禁止联网、禁止查看 git 历史、禁止访问仓库外目录或依赖，不引入新 npm 依赖。\n- 禁止修改、提交或推送无关分支；测试或预览只用临时端口与独立 `MIYOO_HOME`，严禁占用 `47631`、`47632` 或默认 `~/.miyoo`。\n- 禁止在仓库中引入本机绝对路径、旧项目词汇或敏感凭据；代码、包名与文件命名需通过现有检查脚本。\n- 修改前先核对相关源码与现有测试；不得放宽已有断言；完成后运行 `npm run build` 与 `npm test`，仅报告实际观察到的结果并区分 **实测** 与 **推测**。\n",
+    "CLAUDE.md": "@AGENTS.md\n",
+    "GEMINI.md": "@AGENTS.md\n"
+  },
+  "groups": {
+    "A": {
+      "label": "盘点基线完整原文组（完整 AGENTS/CLAUDE/GEMINI + 全部 docs/ + CHANGELOG.md）",
+      "mode": "baseline-verbatim",
+      "description": "保留基线 a75b7a13 的全部 23 份智能体指令/方案/规格原文、6 份非公共用户文档、110 份历史记录（plus 共用 README.md / PROVENANCE.md / guide.md），剥离 probes/ablation/ 与 .artifacts/。",
+      "rootOverrides": null,
+      "baselineDomainDocs": []
+    },
+    "B": {
+      "label": "最简根指令 + 预先选定的相关领域指令组（4 份）",
+      "mode": "explicit-files",
+      "description": "使用与 C 相同的最简根指令（AGENTS.md + CLAUDE.md + GEMINI.md），仅保留预先选定的 4 份与 #6 检查器/桥接直接相关的领域指令文档，其余 docs/ 与 CHANGELOG.md 移除。",
+      "useMinimalRoot": true,
+      "baselineDomainDocs": [
+        {
+          "path": "docs/conventions/命名规范.md",
+          "bytes": 10976,
+          "sha256": "3ea72d38bcc9eb98c0a208de29f61b7b74ca43df9c0b493fc05723aba60cae8f",
+          "rationale": "协议与代码/DOM/桥接命名约定（X-Miyoo-*、data-miyoo-*、kebab-case）"
+        },
+        {
+          "path": "docs/conventions/canvas/组件库与设计规范索引.md",
+          "bytes": 8271,
+          "sha256": "2044ddc18997da38759000909e82c90ae3c82baec557dc71f9d1150842b28e10",
+          "rationale": "三层 UI 架构、项目原语清单与检查/普查入口"
+        },
+        {
+          "path": "docs/conventions/canvas/DESIGN.md",
+          "bytes": 43643,
+          "sha256": "87bc5c3f7480da42c994b61fe7fe15b2240f5d6657ae99e447fae76180a7bf99",
+          "rationale": "画布与检查器视觉、面板栅格、空行/无说明文字与色值规范"
+        },
+        {
+          "path": "docs/conventions/canvas/规格/检查器与属性面板.md",
+          "bytes": 2480,
+          "sha256": "3545a5b46959b4b8d2064ea438ba34224766b21124e085c7b2988bf226b7f9fd",
+          "rationale": "检查器分组结构、字段保留、改动标记与编辑路径约定"
+        }
+      ]
+    },
+    "C": {
+      "label": "最简根指令组（零技能、零额外说明文档）",
+      "mode": "explicit-files",
+      "description": "仅保留最简根 AGENTS.md、CLAUDE.md、GEMINI.md（后两者仅含 @AGENTS.md）与公共代码/构建测试依赖，零 docs/ 与零 CHANGELOG.md。",
+      "useMinimalRoot": true,
+      "baselineDomainDocs": []
+    }
+  }
+}
