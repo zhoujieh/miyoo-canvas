@@ -3,7 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
-import { AxisInput, CssInput, InspectorField, InspectorSection, numericValue, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
+import { AxisInput, CssInput, FourSideRow, InspectorField, InspectorSection, numericValue, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
@@ -42,31 +42,18 @@ function NumberField({ item, onChange, icon, min, max }) {
     onChange={(next, group) => onChange(opacity ? String(next / 100) : next + unit, group)} />;
 }
 
-function PaddingRow({ item, onChange }) {
-  const [perSide, setPerSide] = useState(false);
-  const parts = item.value.split(/\s+/);
-  const [top, right = top, bottom = top, left = right] = parts;
-  const compact = parts.length <= 4 && top === bottom && right === left
-    && [top, right].every(part => numericValue(part) !== null);
-  const valueFor = (vertical, horizontal) => vertical === horizontal ? vertical : vertical + ' ' + horizontal;
-  return <div className="canvas-inspector-field ui-panel-grid-row">
-    {perSide || !compact ? <div className="ui-panel-grid-span-2 ui-panel-field-cell">
-      <CssInput item={item} icon="SquareSquare" onChange={onChange} />
-    </div> : <>
-      <div className="ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon="ArrowLeftRight" label="水平内边距" min={0} value={numericValue(right)} targetKey={item.targetKey}
-          onChange={(value, group) => onChange(valueFor(top, value + 'px'), group)} />
-      </div>
-      <div className="ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon="ArrowDownUp" label="垂直内边距" min={0} value={numericValue(top)} targetKey={item.targetKey}
-          onChange={(value, group) => onChange(valueFor(value + 'px', right), group)} />
-      </div>
-    </>}
-    {compact && <IconButton className="ui-padding-edit ui-panel-grid-action" label="编辑内边距 CSS 值" tooltip="编辑内边距 CSS 值" size="sm"
-      variant="ghost" aria-pressed={perSide} icon={<Glyph name="SquareSquare" />}
-      onClick={() => setPerSide(value => !value)} />}
-  </div>;
-}
+const paddingSides = [
+  { label: '上内边距', icon: fieldMark('上') },
+  { label: '右内边距', icon: fieldMark('右') },
+  { label: '下内边距', icon: fieldMark('下') },
+  { label: '左内边距', icon: fieldMark('左') },
+];
+const radiusSides = [
+  { label: '左上圆角', icon: fieldMark('↖') },
+  { label: '右上圆角', icon: fieldMark('↗') },
+  { label: '右下圆角', icon: fieldMark('↘') },
+  { label: '左下圆角', icon: fieldMark('↙') },
+];
 
 function WeightField({ item, onChange }) {
   const value = { normal: '400', bold: '700' }[item.value] || item.value;
@@ -215,7 +202,6 @@ const fieldIcons = { margin: 'SquareDashed', padding: 'SquareSquare', fontWeight
 const columnPairs = {
   位置: [["left", "top"]],
   布局: [["width", "height"], ["margin", "gap"]],
-  外观: [["opacity", "borderRadius"]],
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
 };
 
@@ -250,7 +236,12 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         const picker = !css && token && !disabled && <TokenPicker title={label} groups={[group]}
           boundName={token.name} getValue={getValue} onSelect={bind} />;
         if (!css && !picker && property === 'padding') {
-          return <PaddingRow key={property} item={item} onChange={update} />;
+          return <FourSideRow key={property} item={item} onChange={update}
+            unifiedIcon="SquareSquare" sides={paddingSides} toggleLabel="分别设置内边距" />;
+        }
+        if (!css && !picker && property === 'borderRadius') {
+          return <FourSideRow key={property} item={item} onChange={update}
+            unifiedIcon="Scan" sides={radiusSides} toggleLabel="分别设置圆角" />;
         }
         const number = numbers[property];
         const color = colorProperties.has(property);
