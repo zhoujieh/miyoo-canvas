@@ -590,3 +590,97 @@ test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话
   const viewB = await httpJson(appB.origin, '/api/changes');
   assert.equal(viewB.json.data.items.find(i => i.id === 'comment:cb-1').status, 'notified');
 });
+
+test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付剩余项，冻结历史与迟到回报隔离', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-resolved-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = path.join(root, 'test-project');
+  const projectId = projectIdFor(project);
+  const home = path.join(root, 'home');
+  const profile = path.join(home, 'projects', projectId);
+  const canvas = path.join(project, 'canvas');
+  const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+  const agentId = 'agent-shop';
+  await mkdir(profile, { recursive: true });
+  await mkdir(canvas, { recursive: true });
+  await writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION, id: projectId, name: '隔离项目',
+    agentBindings: { projectId, defaultAgent: { agentId, sessionId, host: 'orca', environment: 'local' } },
+  }));
+  await writeFile(path.join(canvas, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION, title: '测试', scenes: [{ id: 'cart', title: '购物车', source: { kind: 'placeholder' } }],
+  }));
+  const items = ['tracked', 'pending', 'legacy'].map(id => ({
+    id, scene: 'cart', point: { x: 0.4, y: 0.5 }, text: '原文-' + id, status: id === 'legacy' ? 'resolved' : 'open',
+  }));
+  const save = () => writeFile(path.join(canvas, 'annotations.json'), JSON.stringify({ schema: SCHEMA_VERSION, items }));
+  await save();
+  const calls = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send({ text }) {
+      calls.push(/batchId="([^"]+)"/.exec(text)?.[1]);
+      return { ok: true, accepted: true, requestId: 'req-' + calls.length };
+    },
+  };
+  const app = await start({ project, profile, port: 0, hostAdapter });
+  t.after(() => app.close());
+  const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+    '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+  const view = async () => (await httpJson(app.origin, '/api/changes')).json;
+  const notify = () => httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { projectId } });
+  const selected = await httpJson(app.origin, '/api/changes', {
+    method: 'PATCH', headers: { 'If-Match': '"missing"' }, body: { op: 'select', selectedItemId: 'comment:tracked' },
+  });
+  assert.equal(selected.status, 200);
+  assert.equal(selected.json.summary.deliverableCount, 2);
+  items[0].status = 'resolved';
+  await save();
+  const first = await notify();
+  assert.equal(first.status, 200);
+  const batchId = first.json.batchId;
+  assert.deepEqual(calls, [batchId]);
+  const getBatch = async () => (await mcp.tool('miyoo_get_changes', { batchId })).batch;
+  const frozen = await getBatch();
+  assert.deepEqual(frozen.items.map(i => i.id), ['comment:pending']);
+  assert.equal(first.json.summary.remaining, 1);
+  assert.equal(first.json.summary.legacy, 2);
+  assert.equal(first.json.summary.verified, 0);
+  assert.equal(first.json.data.items.find(i => i.id === 'comment:tracked').text, '原文-tracked');
+
+  items[1].status = 'resolved';
+  await save();
+  await mcp.tool('miyoo_ack_changes', { batchId });
+  const results = [{ id: 'comment:pending', revision: frozen.items[0].revision, summary: '迟到的旧回报' }];
+  const late = await mcp.tool('miyoo_report_changes', { batchId, results });
+  assert.deepEqual(late.applied, []);
+  assert.equal(late.ignored[0].reason, 'stale_revision');
+  const closed = await view();
+  assert.equal(closed.summary.legacy, 3);
+  assert.equal(closed.summary.remaining, 0);
+  assert.equal(closed.summary.deliverableCount, 0);
+  assert.equal(closed.summary.verified, 0);
+  assert.deepEqual((await getBatch()).items, frozen.items);
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  assert.deepEqual(calls, [batchId]);
+
+  const reopen = await httpJson(app.origin, '/api/changes', {
+    method: 'PATCH', headers: { 'If-Match': '"' + closed.etag + '"' }, body: { op: 'reopen', id: 'comment:pending' },
+  });
+  assert.equal(reopen.status, 200);
+  assert.equal(reopen.json.summary.deliverableCount, 1);
+  const second = await notify();
+  assert.equal(second.status, 200);
+  assert.deepEqual(calls, [batchId, second.json.batchId]);
+  const next = (await mcp.tool('miyoo_get_changes', { batchId: second.json.batchId })).batch;
+  assert.deepEqual(next.items.map(i => i.id), ['comment:pending']);
+  assert.ok(next.items[0].revision > results[0].revision);
+  assert.deepEqual((await mcp.tool('miyoo_report_changes', { batchId, results })).applied, []);
+  const current = (await view()).data.items.find(i => i.id === 'comment:pending');
+  assert.equal(current.activeBatchId, second.json.batchId);
+  assert.equal(current.status, 'notified');
+  assert.equal(current.agentSummary, '');
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  assert.equal(calls.length, 2);
+});

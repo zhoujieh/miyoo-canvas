@@ -2,7 +2,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
-import { markAnnotationRemovedInChanges } from './changes.mjs';
+import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
 import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
@@ -369,9 +369,15 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
       const deletedNote = name === 'annotations' && body.op === 'delete'
         ? previous?.items?.find(entry => entry?.id === body.id) ?? null
         : null;
+      const statusEdit = name === 'annotations' && body.op === 'update' && ['open', 'resolved'].includes(body.changes.status);
+      const changesMutated = statusEdit && await syncAnnotationStatusEdit(projectDir, {
+        id: body.id, status: body.changes.status, etag: result.etag,
+        previousStatus: previous.items?.find(item => item.id === body.id)?.status,
+      });
       return {
         status: 200,
         body: { data: result.data, etag: result.etag, diagnostics },
+        changesMutated,
         targets,
         deletedNote,
       };

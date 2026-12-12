@@ -1968,3 +1968,162 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   assert.equal(afterCmd.json.bindingSummary.bound, false);
   assert.equal(afterCmd.json.bindingSummary.reason, 'forbidden_binding_field');
 });
+
+test('#28 已处理专项：预检失败后处理评论，整批重试失效，补评与重启不复活，明确重开只生效一次', async t => {
+  const annotations = ['first', 'second'].map(id => ({
+    id, scene: 'home', point: { x: 0.3, y: 0.4 }, text: '原文-' + id, status: 'open',
+  }));
+  const env = await setupIsolatedProject(t, { annotations });
+  let checks = 0;
+  let sends = 0;
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() {
+      if (++checks === 1) throw new Error('模拟离线');
+      return { ok: true, verified: true };
+    },
+    async send() { return { ok: true, accepted: true, requestId: 'test-' + ++sends }; },
+  };
+  const launch = () => start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter });
+  const holder = trackApp(t, await launch());
+  const request = (suffix = '', options) => httpJson(holder.get().origin, '/api/changes' + suffix, options);
+  const view = async () => (await request()).json;
+  const notify = () => request('/notify', { method: 'POST', body: {} });
+  const update = async body => {
+    const { origin } = holder.get();
+    const { json } = await httpJson(origin, '/api/canvas');
+    const response = await httpJson(origin, '/api/annotations', {
+      method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' }, body,
+    });
+    assert.equal(response.status, 200, response.text);
+  };
+  const status = (id, value) => update({ op: 'update', id, changes: { status: value } });
+  const failed = await notify();
+  assert.equal(failed.status, 502);
+  assert.equal(failed.json.batch.frozenItems.length, 2);
+  const retry = () => request('/retry', { method: 'POST', body: { batchId: failed.json.batchId } });
+  await status('first', 'resolved');
+  const blocked = await retry();
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.json.code, 'BATCH_SUPERSEDED');
+  assert.deepEqual([checks, sends], [1, 0]);
+  assert.equal((await view()).summary.deliverableCount, 1);
+  await status('second', 'resolved');
+  await update({ op: 'reply', id: 'first', reply: {
+    id: 'reply-first', author: '测试', text: '仅补充说明', createdAt: '2026-12-12T00:00:00Z',
+  } });
+  await holder.replace(await launch());
+  const closed = await view();
+  assert.equal(closed.summary.remaining, 0);
+  assert.equal(closed.summary.deliverableCount, 0);
+  assert.equal(closed.summary.legacy, 2);
+  assert.equal(closed.summary.verified, 0);
+  assert.equal(closed.data.items[0].replies[0].text, '仅补充说明');
+  assert.deepEqual(closed.data.batches[0].frozenItems, failed.json.batch.frozenItems);
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  assert.deepEqual([checks, sends], [1, 0]);
+
+  const reopen = async () => request('', {
+    method: 'PATCH', headers: { 'If-Match': '"' + (await view()).etag + '"' },
+    body: { op: 'reopen', id: 'comment:first' },
+  });
+  const opened = await reopen();
+  assert.equal(opened.status, 200);
+  assert.equal(opened.json.summary.deliverableCount, 1);
+  const revision = opened.json.data.items[0].revision;
+  await holder.replace(await launch());
+  assert.equal((await view()).summary.deliverableCount, 1);
+  assert.equal((await reopen()).json.data.items[0].revision, revision);
+  assert.equal((await retry()).json.code, 'BATCH_SUPERSEDED');
+  const delivered = await notify();
+  assert.equal(delivered.status, 200);
+  assert.deepEqual(delivered.json.batch.frozenItems.map(i => i.id), ['comment:first']);
+  assert.equal(delivered.json.batch.frozenItems[0].replies[0].text, '仅补充说明');
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  await status('first', 'resolved');
+  assert.equal((await view()).summary.legacy, 2, '再次显式处理应撤销修改单重开标记');
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  assert.equal(sends, 1);
+});
+
+test('#28 已处理专项：预检中转已处理，旧批不可读，外部回滚不重开，显式标注重开后再次处理', async t => {
+  const note = { id: 'race', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '核对金额', status: 'open' };
+  const env = await setupIsolatedProject(t, { annotations: [note] });
+  const external = status => writeFile(path.join(env.descDir, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION, items: [{ ...note, status }],
+  }));
+  let sends = 0;
+  let resolveDuringCheck = true;
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() {
+      if (resolveDuringCheck) await external('resolved');
+      return { ok: true, verified: true };
+    },
+    async send() { return { ok: true, accepted: true, requestId: 'test-' + ++sends }; },
+  };
+  const { origin } = trackApp(t, await start({
+    project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter,
+  })).get();
+  const view = async () => (await httpJson(origin, '/api/changes')).json;
+  const notify = () => httpJson(origin, '/api/changes/notify', { method: 'POST', body: {} });
+  const edit = async status => {
+    const { json } = await httpJson(origin, '/api/canvas');
+    const updated = await httpJson(origin, '/api/annotations', {
+      method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+      body: { op: 'update', id: note.id, changes: { status } },
+    });
+    assert.equal(updated.status, 200, updated.text);
+  };
+  const preflight = await notify();
+  assert.equal(preflight.json.deliveryState, 'failed_not_sent');
+  assert.equal(preflight.json.summary.deliverableCount, 0);
+  assert.equal(sends, 0);
+  const caller = {
+    projectDir: env.projectDir, profileDir: env.profileDir,
+    trustedCaller: { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' },
+  };
+  await assert.rejects(agentGetChanges({ ...caller, batchId: preflight.json.batchId }), { code: 'BATCH_NOT_DISPATCHED' });
+  resolveDuringCheck = false;
+  await external('open');
+  assert.equal((await view()).summary.legacy, 1);
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  await edit('open');
+  const opened = await view();
+  assert.equal(opened.summary.deliverableCount, 1);
+  await edit('open');
+  assert.equal((await view()).data.items[0].revision, opened.data.items[0].revision);
+  await external('resolved');
+  const retired = await view();
+  assert.equal(retired.summary.remaining, 0);
+  await external('open');
+  assert.equal((await view()).summary.deliverableCount, 0);
+  await edit('open');
+  const beforeTransition = await view();
+  await external('resolved');
+  await edit('open');
+  const afterTransition = await view();
+  assert.ok(afterTransition.data.items[0].revision > beforeTransition.data.items[0].revision,
+    '两次读取间先处理再显式重开也应使原版本失效');
+  await external('resolved');
+  assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+  await external('open');
+  assert.equal((await view()).summary.deliverableCount, 0, '即使通知被拒绝，已处理状态也应持久化');
+  await edit('open');
+  const delivered = await notify();
+  assert.equal(sends, 1);
+  const batchId = delivered.json.batchId;
+  await agentAckChanges({ ...caller, batchId });
+  await agentReportChanges({ ...caller, batchId, results: [{ id: 'comment:race', revision: delivered.json.batch.frozenItems[0].revision }] });
+  const verified = await httpJson(origin, '/api/changes/verify', {
+    method: 'POST', headers: { 'If-Match': '"' + (await view()).etag + '"' }, body: { itemIds: ['comment:race'] },
+  });
+  assert.equal(verified.status, 200);
+  await edit('resolved');
+  const history = await view();
+  assert.equal(history.data.items[0].status, 'verified');
+  assert.equal(history.data.items[0].verifiedAt, verified.json.data.items[0].verifiedAt);
+  assert.equal(history.summary.verified, 1);
+  assert.equal(history.summary.deliverableCount, 0);
+  assert.equal(sends, 1);
+});

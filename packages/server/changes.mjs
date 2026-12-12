@@ -262,7 +262,43 @@ function buildSceneMap(canvas) {
   return map;
 }
 
+// 来源的 resolved 是独立于人工验收的暂停状态。修改单的「转为待改」不会改写
+// 旧标注文件，因此只对本次 resolved 保留显式重开标记，看到新的来源状态即撤销。
+function syncCommentResolutions(doc, annotations, now, event = null) {
+  const notes = new Map((annotations?.items ?? []).filter(Boolean).map(note => [note.id, note]));
+  let changed = false;
+  const items = (doc.items ?? []).map(item => {
+    if (item.kind !== 'comment' || item.removedFromSource) return item;
+    const note = notes.get(item.annotationId);
+    if (!note) return item;
+    const reopened = item['x-miyoo-reopened'] === true;
+    const explicit = event?.id === note.id && event.status === note.status;
+    // 外部处理后立刻从标注入口重开，中间可能还没有任何一次修改单读取。
+    const wasResolved = explicit && event.previousStatus === 'resolved' && !reopened;
+    if (!item.legacyResolved && (wasResolved || (note.status === 'resolved' && (!reopened || explicit)))) {
+      changed = true;
+      return {
+        ...item,
+        legacyStatus: note.status,
+        legacyResolved: true,
+        'x-miyoo-reopened': false,
+        // 旧回报只能结算原批次，不能再修改当前条目。
+        revision: (item.revision ?? 1) + 1,
+        hasUnverifiedFollowUp: false,
+        updatedAt: now,
+      };
+    }
+    if (reopened && note.status !== 'resolved') {
+      changed = true;
+      return { ...item, 'x-miyoo-reopened': false };
+    }
+    return item;
+  });
+  return changed ? { ...doc, items } : doc;
+}
+
 function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now }) {
+  doc = syncCommentResolutions(doc, annotations, now);
   const sceneMap = buildSceneMap(canvas);
   const canvasLoaded = Boolean(canvas && Array.isArray(canvas.scenes));
   const annotationsLoaded = Boolean(annotations && Array.isArray(annotations.items));
@@ -382,11 +418,11 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
     const contentChanged = existing.sourceHash !== currentHash || (existing.syncedReplyCount ?? 0) !== replies.length;
     const hadDelivery = (existing.deliveredRevision ?? 0) > 0 || Boolean(existing.activeBatchId);
     const nextRevision = contentChanged ? (existing.revision ?? 1) + 1 : (existing.revision ?? 1);
-    const nextFollowUp = contentChanged && hadDelivery
+    const nextFollowUp = contentChanged && hadDelivery && !existing.legacyResolved
       ? true
       : Boolean(existing.hasUnverifiedFollowUp);
     let nextStatus = existing.status;
-    if (contentChanged && (nextStatus === CHANGE_STATUS.VERIFIED || nextStatus === CHANGE_STATUS.DONE)) {
+    if (contentChanged && !existing.legacyResolved && (nextStatus === CHANGE_STATUS.VERIFIED || nextStatus === CHANGE_STATUS.DONE)) {
       nextStatus = CHANGE_STATUS.PENDING;
     }
 
@@ -406,7 +442,7 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
       removedFromSource: false,
       textSnapshot: note.text ?? existing.textSnapshot ?? '',
       legacyStatus: note.status ?? 'open',
-      legacyResolved: contentChanged ? false : Boolean(existing.legacyResolved),
+      legacyResolved: Boolean(existing.legacyResolved),
       sourceHash: currentHash,
       syncedReplyCount: replies.length,
       status: nextStatus,
@@ -585,7 +621,7 @@ async function retryAtomicChanges({ changesFile, projectId, mutator }) {
   throw new StoreError('LOCK_TIMEOUT', '并发更新修改单重试耗尽');
 }
 
-async function lockBatchInFlightMutation({ changesFile, projectId, batchId, mutator }) {
+async function lockBatchInFlightMutation({ changesFile, annotationsFile, projectId, batchId, mutator }) {
   let registered = false;
   try {
     return await retryAtomicChanges({
@@ -605,6 +641,13 @@ async function lockBatchInFlightMutation({ changesFile, projectId, batchId, muta
   } catch (error) {
     if (registered) {
       activeInFlightDeliveries.delete(batchId);
+    }
+    // 拒绝整批时主事务已回滚，仍要记住已入单评论的来源变化，避免旧文件回滚后复活。
+    if (annotationsFile && ['EMPTY_DELIVERY', 'BATCH_SUPERSEDED'].includes(error.code)) {
+      const previous = await readOptionalDoc(changesFile);
+      if (previous?.data.items?.some(item => item.kind === 'comment')) {
+        await persistCommentResolutions({ changesFile, annotationsFile, projectId });
+      }
     }
     throw error;
   }
@@ -663,6 +706,37 @@ export async function markAnnotationRemovedInChanges({
     },
   });
   return { changed: updated };
+}
+
+// 只保存已入单条目的状态边界，不把一次读取变成对所有标注、批次的重写。
+// 在修改单锁内重读来源，避免过期的编辑事件覆盖后来的状态。
+async function persistCommentResolutions({ projectId, changesFile, annotationsFile, event }) {
+  return retryAtomicChanges({
+    projectId,
+    changesFile,
+    mutator: async current => {
+      const source = await readOptionalDoc(annotationsFile);
+      const now = new Date().toISOString();
+      const edit = event && event.etag === source?.etag ? event : null;
+      const synced = syncCommentResolutions(current, source?.data, now, edit);
+      if (edit?.status !== 'open') return synced;
+      const target = synced.items?.find(item => item.kind === 'comment' && item.annotationId === edit.id);
+      if (!target?.legacyResolved || target.removedFromSource || target.status === CHANGE_STATUS.VERIFIED) return synced;
+      const batch = synced.batches?.find(entry => entry.batchId === target.activeBatchId);
+      if ([BATCH_STATUS.PREPARING, BATCH_STATUS.SENDING, BATCH_STATUS.UNCONFIRMED].includes(batch?.status)) return synced;
+      // 只有显式的标注更新可解除历史状态，外部文件回滚为 open 仍保留历史。
+      const items = synced.items.map(item => item === target ? { ...item, legacyStatus: 'open' } : item);
+      return applyDraftOperation({ ...synced, items }, { op: 'reopen', id: target.id }, { projectId, now });
+    },
+  });
+}
+
+export async function syncAnnotationStatusEdit(projectDir, event) {
+  const paths = await assertSafeProjectDir(projectDir);
+  const previous = await readOptionalDoc(paths.changesFile);
+  if (!previous?.data.items?.some(item => item.annotationId === event.id)) return false;
+  const saved = await persistCommentResolutions({ ...paths, event });
+  return saved.etag !== previous.etag;
 }
 
 function assertNoForbiddenCanvasFields(body) {
@@ -786,17 +860,23 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
     readOptionalDoc(canvasFile),
     readSafeProfile({ projectReal, profileDir, projectId }),
   ]);
-  const rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
+  let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
+  let annotations = annotationsRes?.data ?? null;
   if (rawDoc.projectId !== projectId) {
     reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
+  }
+  if (syncCommentResolutions(rawDoc, annotations, new Date().toISOString()) !== rawDoc) {
+    changesRes = await persistCommentResolutions({ projectId, changesFile, annotationsFile });
+    rawDoc = changesRes.data;
+    annotations = (await readOptionalDoc(annotationsFile))?.data ?? null;
   }
   const reconciled = syncDocumentWithAnnotations(rawDoc, {
     projectId,
     canvas: canvasRes?.data ?? null,
-    annotations: annotationsRes?.data ?? null,
+    annotations,
     now: new Date().toISOString(),
   });
-  const items = hydrateItemsForView(reconciled, annotationsRes?.data ?? null);
+  const items = hydrateItemsForView(reconciled, annotations);
   const deliverable = selectDeliverableItems(items);
   const binding = deliverable.length
     ? resolveBatchBinding({ profile, projectId, items: deliverable })
@@ -957,6 +1037,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     if (target.removedFromSource) {
       reject(409, 'ITEM_REMOVED', '已明确删除的原始标注不能重新纳入待办');
     }
+    if (target['x-miyoo-reopened'] && !target.legacyResolved && !body.note) return doc;
     const oldBatchId = target.activeBatchId ?? null;
     if (oldBatchId) {
       const oldBatch = (doc.batches ?? []).find(b => b.batchId === oldBatchId);
@@ -971,6 +1052,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     items[idx] = {
       ...target,
       legacyResolved: false,
+      ...(target.kind === 'comment' && target.legacyStatus === 'resolved' && { 'x-miyoo-reopened': true }),
       status: CHANGE_STATUS.PENDING,
       revision: (target.revision ?? 1) + 1,
       activeBatchId: null,
@@ -1091,33 +1173,52 @@ async function executeHostDeliveryAndSettle({
       }
     }
 
+    const sendingNow = new Date().toISOString();
     if (!hostResult) {
-      const sendingNow = new Date().toISOString();
       const nextLease = new Date(Date.now() + leaseMs).toISOString();
-      await retryAtomicChanges({
+      const sending = await retryAtomicChanges({
         changesFile,
         projectId,
-        mutator: current => ({
-          ...current,
-          batches: (current.batches ?? []).map(b => {
-            if (b.batchId !== batchId) return b;
-            if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE, BATCH_STATUS.SUPERSEDED].includes(b.status)) {
-              return b;
-            }
-            return {
-              ...b,
-              status: BATCH_STATUS.SENDING,
-              deliveryState: 'sending',
-              sendingAt: b.sendingAt ?? sendingNow,
-              ownerInstanceId: serverInstanceId ?? b.ownerInstanceId ?? null,
-              ownerPid: process.pid,
-              leaseExpiresAt: nextLease,
-              updatedAt: sendingNow,
-            };
-          }),
-        }),
+        mutator: async current => {
+          if (!replayMode) {
+            // 预检期间来源还可能改变。尚未发送的整批一旦含已处理项就停止，
+            // 绝不删改其中一项后沿用原批次标识或哈希。
+            const source = await readOptionalDoc(annotationsFile);
+            current = syncCommentResolutions(current, source?.data, sendingNow);
+            const batch = current.batches.find(entry => entry.batchId === batchId);
+            const resolvedIds = new Set(current.items.filter(item => item.legacyResolved).map(item => item.id));
+            if (batch.frozenItems.some(item => resolvedIds.has(item.id))) return current;
+          }
+          return {
+            ...current,
+            batches: (current.batches ?? []).map(b => {
+              if (b.batchId !== batchId) return b;
+              if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE, BATCH_STATUS.SUPERSEDED].includes(b.status)) {
+                return b;
+              }
+              return {
+                ...b,
+                status: BATCH_STATUS.SENDING,
+                deliveryState: 'sending',
+                sendingAt: b.sendingAt ?? sendingNow,
+                ownerInstanceId: serverInstanceId ?? b.ownerInstanceId ?? null,
+                ownerPid: process.pid,
+                leaseExpiresAt: nextLease,
+                updatedAt: sendingNow,
+              };
+            }),
+          };
+        },
       });
+      if (sending.data.batches.find(entry => entry.batchId === batchId)?.status === BATCH_STATUS.PREPARING) {
+        hostResult = {
+          ok: false, definiteNotSent: true, reason: 'batch_superseded',
+          message: '预检期间有评论已处理，本批次未发出，请重新发起通知',
+        };
+      }
+    }
 
+    if (!hostResult) {
       await saveDeliveryReceipt({
         projectDir: projectReal,
         profileDir,
@@ -1250,7 +1351,11 @@ async function executeHostDeliveryAndSettle({
     const finalSaved = await retryAtomicChanges({
       changesFile,
       projectId,
-      mutator: current => {
+      mutator: async current => {
+        if (!replayMode) {
+          const source = await readOptionalDoc(annotationsFile);
+          current = syncCommentResolutions(current, source?.data, settleNow);
+        }
         const currentBatch = (current.batches ?? []).find(b => b.batchId === batchId);
         // 若真实 Agent 已抢先接单/回执，或用户已显式废止，迟到的宿主回执绝不倒退状态。
         const lockedProgress = currentBatch
@@ -1380,6 +1485,7 @@ export async function notifyChanges({
 
   await lockBatchInFlightMutation({
     changesFile,
+    annotationsFile,
     projectId,
     batchId,
     mutator: async current => {
@@ -1690,6 +1796,7 @@ export async function retryBatchDelivery({
 
     await lockBatchInFlightMutation({
       changesFile,
+      annotationsFile,
       projectId,
       batchId,
       mutator: async current => {
@@ -1742,6 +1849,9 @@ export async function retryBatchDelivery({
           const expectedRev = frozenRevisionById.get(fi.id) ?? 1;
           if (!item) {
             reject(409, 'BATCH_SUPERSEDED', `原条目 ${fi.id} 已不存在，旧批次已失效`);
+          }
+          if (item.legacyResolved) {
+            reject(409, 'BATCH_SUPERSEDED', `条目 ${item.id} 已处理，旧批次已失效`);
           }
           if (item.removedFromSource || item.anchorState === 'removed' || item.anchorState === 'missing' || item.anchorState === 'orphaned') {
             reject(409, 'BATCH_SUPERSEDED', `条目 ${item.id} 当前处于 ${item.anchorState ?? 'removed'} 状态，旧批次已失效`);
@@ -2005,7 +2115,7 @@ export async function verifyChangeItems({
         const item = byId.get(targetId);
         if (!item) reject(404, 'ITEM_NOT_FOUND', `找不到待验证条目：${targetId}`);
         if (item.status === CHANGE_STATUS.VERIFIED) continue;
-        if (item.status !== CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
+        if (item.legacyResolved || item.status !== CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
           reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 尚未完成改完或存在新补评，不能跳过待验证直接核验通过`);
         }
       }
@@ -2196,7 +2306,7 @@ export async function agentAckChanges({
   if (typeof batchId !== 'string' || !batchId.trim()) {
     reject(422, 'PATCH_INVALID', 'miyoo_ack_changes 必须提供 batchId');
   }
-  const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
+  const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const bound = assertAuthorizedBoundAgent({ profile, projectId, requestedProjectId: reqProjectId, agentId, trustedCaller });
 
@@ -2205,7 +2315,9 @@ export async function agentAckChanges({
   const saved = await retryAtomicChanges({
     changesFile,
     projectId,
-    mutator: current => {
+    mutator: async current => {
+      const source = await readOptionalDoc(annotationsFile);
+      current = syncCommentResolutions(current, source?.data, now);
       ackedCount = 0;
       idempotent = false;
       const batchIndex = (current.batches ?? []).findIndex(entry => entry.batchId === batchId);
@@ -2228,7 +2340,7 @@ export async function agentAckChanges({
       const frozenIds = new Set((batch.frozenItems ?? []).map(fi => fi.id));
       const nextItems = (current.items ?? []).map(item => {
         if (item.activeBatchId !== batchId && !frozenIds.has(item.id)) return item;
-        if (item.activeBatchId !== batchId) return item;
+        if (item.activeBatchId !== batchId || item.legacyResolved) return item;
         if ([CHANGE_STATUS.ACKED, CHANGE_STATUS.DONE, CHANGE_STATUS.VERIFIED].includes(item.status)) return item;
         ackedCount += 1;
         return {
@@ -2378,7 +2490,7 @@ export async function agentReportChanges({
           });
           return item;
         }
-        if (entry.revision < currentRev || (item.activeBatchId && item.activeBatchId !== batchId && entry.revision < currentRev)) {
+        if (item.legacyResolved || entry.revision < currentRev) {
           ignored.push({
             id: item.id,
             reason: 'stale_revision',
