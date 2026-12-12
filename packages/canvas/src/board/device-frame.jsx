@@ -160,7 +160,7 @@ function LiveLayer({
           onStackEvent={handleStackEvent}
         />
         <LayerCover
-          ready={ready}
+          ready={ready && !(display === 'warm' && showSnapshot)}
           snapshot={showSnapshot}
           failure={failure}
           fallback={layerFallback}
@@ -189,18 +189,22 @@ function LiveLayer({
 function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
-  const [snapshot, setSnapshot] = useState(null);
+  const [cached, setSnapshot] = useState(null);
   const [snapshotStatus, setSnapshotStatus] = useState('loading');
   const [posterBroken, setPosterBroken] = useState(false);
   const refresh = useRef(false);
   const image = useRef(null);
-  const live = display === 'live';
+  const warm = display === 'warm';
+  const live = warm || display === 'live';
   const appContainer = Boolean(tabBar || stackActive);
   const [status, liveStatus] = useLiveLoadStatus(live && !appContainer, liveAttempt);
 
   const { w, h, top, bottom, left, right } = board.device;
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
+  const stack = useAppStackState(bridges, board.id);
+  const basePage = !stack || stack.layers.at(-1)?.url === source.url;
+  const snapshot = basePage ? cached : null;
   const version = JSON.stringify([source.url, board.theme, w, h, top, bottom, left, right]);
   useLayoutEffect(() => {
     setSnapshot(null);
@@ -210,7 +214,9 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     };
   }, [version]);
   useEffect(() => {
-    if (display !== 'snapshot') return;
+    const prefetch = display === 'prefetch';
+    if (!basePage || (!prefetch && display !== 'snapshot')) return;
+    if (prefetch && image.current) return;
     const controller = new AbortController();
     setSnapshotStatus('loading');
     const slow = setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
@@ -219,9 +225,11 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       controller.abort();
     }, boardLoadDeadline);
     const params = new URLSearchParams({ id: board.id });
-    if (refresh.current) params.set('refresh', '1');
+    if (prefetch) params.set('cached', '1');
+    else if (refresh.current) params.set('refresh', '1');
     refresh.current = false;
     void fetch('/api/board-snapshot?' + params, { method: 'POST', signal: controller.signal }).then(async response => {
+      if (response.status === 204) return;
       if (!response.ok) throw new Error('画板快照请求失败');
       const blob = await response.blob();
       if (controller.signal.aborted) return;
@@ -239,7 +247,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
         if (image.current !== url) URL.revokeObjectURL(url);
       }
     }).catch(() => {
-      if (!controller.signal.aborted) setSnapshotStatus('failed');
+      if (!controller.signal.aborted && !prefetch) setSnapshotStatus('failed');
     }).finally(() => {
       clearTimeout(slow);
       clearTimeout(deadline);
@@ -249,9 +257,8 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       clearTimeout(deadline);
       controller.abort();
     };
-  }, [display, board.id, version, attempt]);
+  }, [display, board.id, version, attempt, basePage]);
 
-  const stack = useAppStackState(bridges, board.id);
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
     else bridges.clearStack(board.id);
@@ -278,7 +285,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
         poster={poster}
         title={board.title}
         loadStatus={snapshotStatus}
-        showCover={display === 'snapshot'}
+        showCover={display === 'snapshot' || display === 'deferred'}
         retry={retrySnapshot}
         onPosterError={() => setPosterBroken(true)}
       />;
@@ -331,7 +338,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     );
   }
 
-  const ready = live && status === 'ready';
+  const ready = live && status === 'ready' && !(warm && snapshot);
   const loadStatus = live ? status : snapshotStatus;
   const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
   const retry = () => {
@@ -349,14 +356,21 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       poster={poster}
       title={board.title}
       loadStatus={loadStatus}
-      showCover={live || display === 'snapshot'}
+      showCover={live || display === 'snapshot' || display === 'deferred'}
       retry={retry}
       onPosterError={() => setPosterBroken(true)}
     />
   </>;
 }
 
-export function DeviceFrame({ board, source, display, interactive, mode, bridges, children }) {
+export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, children }) {
+  const warm = state === 'warm';
+  // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
+  const display = warm ? 'live' : state;
+  const content = useRef(null);
+  useLayoutEffect(() => {
+    if (warm && content.current.contains(document.activeElement)) document.activeElement.blur();
+  }, [warm]);
   const { w, h, kind, top, bottom, left, right, island, statusPosition, cameraCutout } = board.device;
   const tabBar = useMemo(
     () => (isAppTabBarActive(board, source) ? normalizeTabBar(board.context?.tabBar) : null),
@@ -429,7 +443,15 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
         <img src={cellular} alt="" /><img src={wifi} alt="" /><img src={battery} alt="" />
       </div>
     </div>}
-    <div className="device-content" style={{
+    {renderContent(state, enabled && !warm)}
+    {bottom > 0 && (kind === 'phone'
+      ? <div className="device-home" data-overlay={consumedBottom || undefined} data-tone={bottomTone}
+          style={{ height: bottom }} aria-hidden="true" />
+      : (!consumedBottom && <div className="device-bottom-inset" style={{ height: bottom }} aria-hidden="true" />))}
+  </div>;
+
+  function renderContent(display, interactive) {
+    return <div className="device-content" ref={content} inert={warm} style={{
       width: Math.max(0, w - contentLeft - contentRight),
       marginLeft: contentLeft,
       height: Math.max(0, h - contentTop - contentBottom),
@@ -440,10 +462,6 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
           tabBar={tabBar} stackActive={stackActive} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
-    </div>
-    {bottom > 0 && (kind === 'phone'
-      ? <div className="device-home" data-overlay={consumedBottom || undefined} data-tone={bottomTone}
-          style={{ height: bottom }} aria-hidden="true" />
-      : (!consumedBottom && <div className="device-bottom-inset" style={{ height: bottom }} aria-hidden="true" />))}
-  </div>;
+    </div>;
+  }
 }

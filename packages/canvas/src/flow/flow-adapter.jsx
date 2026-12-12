@@ -70,14 +70,14 @@ function showTruncatedBoardTitle(event) {
   else button.removeAttribute('title');
 }
 
-const BoardNode = memo(function BoardNode({ id, data: board }) {
+const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
-  return <section data-board={id} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
+  return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
@@ -122,7 +122,46 @@ function CaptionNode({ data }) {
   return <h3 className="canvas-group-title" data-caption={data.id} data-kind={data.type}>{data.title}</h3>;
 }
 
+// React Flow 的默认裁剪会直接销毁离屏 iframe。实时场景只保留轻量节点，
+// 设备、图片和页面仍只为视野内、保活和单个预读目标挂载。
+function ScheduledBoard(props) {
+  const { id, data } = props;
+  const { sources, live, bridges } = useContext(Selection);
+  const visible = useViewportStore(({ width, height, transform: [x, y, zoom] }) =>
+    x + data.x * zoom < width && x + (data.x + data.w) * zoom > 0 &&
+    y + data.y * zoom < height && y + (data.y + data.h) * zoom > 0);
+  const display = live.get(id);
+  const mounted = display === 'live' || display === 'warm';
+  const url = sources.get(id)?.url;
+  const saved = useRef(null);
+  useLayoutEffect(() => {
+    if (!mounted) {
+      if (saved.current?.url !== url) saved.current = null;
+      if (bridges.getStack(id)) bridges.markStackUnloaded(id);
+      return;
+    }
+    // 仅在重新挂载后恢复同层同路由的窗口坐标，显式刷新不进入恢复路径。
+    let restore = saved.current;
+    const observe = () => {
+      const frame = bridges.get(id);
+      const state = frame?.state;
+      if (!state) return;
+      const layer = bridges.getStack(id)?.activeLayerId;
+      const prior = restore;
+      restore = null;
+      saved.current = { url, layer, route: state.route, x: state.scrollX, y: state.scrollY };
+      if (prior && prior.url === url && prior.layer === layer && prior.route === state.route && (prior.x || prior.y)) {
+        void frame.request('scrollTo', { x: prior.x, y: prior.y }).catch(() => {});
+      }
+    };
+    observe();
+    return bridges.subscribe(observe);
+  }, [bridges, id, mounted, url]);
+  return visible || display ? <BoardNode {...props} offscreen={!visible} /> : null;
+}
+
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
+const scheduledTypes = { ...nodeTypes, board: ScheduledBoard };
 const selectLinkZoom = ({ transform }) => transform[2];
 const HoverLink = createContext(null);
 const edgeTypes = { link: memo(function CanvasLink(props) {
@@ -207,10 +246,10 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onS
   return <div className="flow-viewport">
     <Selection.Provider value={choice}>
       <HoverLink.Provider value={hover}>
-        <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
+        <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
           proOptions={{ hideAttribution: true }}
           defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
-          onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+          onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
           nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
           panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
           zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>

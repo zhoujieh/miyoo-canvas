@@ -210,6 +210,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
 
   return {
     get,
+    peek: key => cache.get(key)?.image,
     async close() {
       closed = true;
       clearTimeout(idle);
@@ -255,7 +256,11 @@ export async function boardSnapshot(request, url, origin, load, snapshots) {
   const upstream = preview?.origin ?? [...routing.services.values()].find(service => service.id === board.source.service)?.origin;
   const key = JSON.stringify([id, etags.canvas, upstream, input]);
   try {
-    return { status: 200, body: await snapshots.get(key, input, url.searchParams.get('refresh') === '1'),
+    // 方向预读不得创建页面，过期缓存也不触发后台刷新。
+    const body = url.searchParams.get('cached') === '1'
+      ? snapshots.peek(key) : await snapshots.get(key, input, url.searchParams.get('refresh') === '1');
+    if (!body) return { status: 204 };
+    return { status: 200, body,
       headers: { 'Content-Type': 'image/webp' } };
   } catch {
     return { status: 502 };

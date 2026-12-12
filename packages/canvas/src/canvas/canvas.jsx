@@ -8,7 +8,8 @@ import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosit
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, editingEvent } from '../review/review-tools';
-import { capacity, liveFrames, liveSource, liveZoom, observeFrameBudget } from '../board/live-budget.mjs';
+import { createLiveScheduler } from '../board/live-scheduler.mjs';
+import { capacity, liveSource, liveZoom, observeFrameBudget } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer } from '../agents/agent-cursors';
@@ -106,23 +107,37 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   const limit = useRef(ceiling);
   const demand = useRef(0);
   const [live, setLive] = useState(() => new Map());
+  const scheduler = useRef(null);
+  const wake = useRef(null);
+  const updateLiveRef = useRef(null);
+  const drafts = styleHistory?.drafts;
   const updateLive = useCallback(() => {
+    clearTimeout(wake.current);
     if (!active || !sources.size) {
+      scheduler.current = null;
       demand.current = 0;
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
+    scheduler.current ??= createLiveScheduler();
     const { local, full } = measureViewport(area.current);
-    setLive(previous => {
-      const next = liveFrames(scene.boards, sources, full, camera.current, selected,
-        { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) }, previous, local);
-      return previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next;
-    });
-  }, [active, ceiling, policy?.areaRatio, scene, selected, sources]);
-  useLayoutEffect(() => { demand.current = live.size; }, [live]);
-  useLayoutEffect(updateLive, [updateLive]);
-  const updateLiveRef = useRef(updateLive);
-  useLayoutEffect(() => { updateLiveRef.current = updateLive; }, [updateLive]);
+    const now = performance.now();
+    const { displays: next, wake: deadline } = scheduler.current({
+      boards: scene.boards, sources, full, local, view: camera.current, selection: selected, drafts,
+      budget: { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) },
+    }, now);
+    if (Number.isFinite(deadline)) {
+      wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
+    }
+    demand.current = next.size;
+    setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display)
+      ? previous : next);
+  }, [active, ceiling, policy?.areaRatio, scene, selected, sources, drafts]);
+  useLayoutEffect(() => {
+    updateLiveRef.current = updateLive;
+    updateLive();
+    return () => clearTimeout(wake.current);
+  }, [updateLive]);
   useEffect(() => {
     limit.current = ceiling;
     updateLiveRef.current();
@@ -234,7 +249,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     else if (action === 'zoom-in') zoomAroundCenter(previous => previous * zoomStep);
   }, [fitView, zoomAroundCenter]);
 
-  const selectedFrame = bridges.get(selected);
+  const selectedFrame = live.get(selected) === 'live' ? bridges.get(selected) : null;
   const selectedDocument = selectedFrame?.documentKey;
   useEffect(() => {
     if (!active || !selectedDocument) return;

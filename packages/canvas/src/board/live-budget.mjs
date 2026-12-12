@@ -60,7 +60,7 @@ export function observeFrameBudget(ceiling, hasDemand, change) {
   return () => cancelAnimationFrame(animation);
 }
 
-export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport) {
+export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport, plan) {
   const { areaRatio, maxFrames } = budget;
   const displays = new Map();
   const width = priority.right - priority.left;
@@ -68,6 +68,7 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   const centerX = priority.left + width / 2, centerY = priority.top + height / 2;
   const { x, y, zoom } = camera;
   const candidates = [];
+  let ahead;
   for (const board of boards) {
     const source = typeof sources.get === 'function' ? sources.get(board.id) : sources.has(board.id);
     if (!source || source.offline) continue;
@@ -78,29 +79,55 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
     const h = (board.h - device.top - device.bottom) * zoom;
     const visibleW = Math.min(left + w, viewport.right) - Math.max(left, viewport.left);
     const visibleH = Math.min(top + h, viewport.bottom) - Math.max(top, viewport.top);
-    if (visibleW <= 0 || visibleH <= 0) continue;
-    displays.set(board.id, 'snapshot');
-    if (zoom < liveZoom || !maxFrames || areaRatio === 0) continue;
+    const visible = visibleW > 0 && visibleH > 0;
+    const id = board.id;
+    const prior = plan && previous.get(id);
+    if (visible) displays.set(id, plan?.moving ? 'deferred' : 'snapshot');
+    if (!maxFrames || areaRatio === 0) continue;
+    const predictive = plan?.direction && (!plan.moving || plan.prefetched === id);
+    if (!visible && !prior && !predictive) continue;
+    const dx = left + w / 2 - centerX, dy = top + h / 2 - centerY;
+    const distance = Math.hypot(dx, dy);
+    if (!visible && !prior && predictive) {
+      // 只预读前方一块的缓存，禁止为预测路径访问业务页面。
+      const { x, y } = plan.direction;
+      if (visibleW > -width && visibleH > -height && dx * x + dy * y > distance * Math.hypot(x, y) * 0.7 &&
+          (!ahead || distance < ahead.distance)) ahead = { id, distance };
+    }
     const exposed = Math.max(0, Math.min(left + w, priority.right) - Math.max(left, priority.left)) *
       Math.max(0, Math.min(top + h, priority.bottom) - Math.max(top, priority.top));
-    if (!exposed && board.id !== selected) continue;
+    const live = visible && zoom >= liveZoom && (exposed > 0 || id === selected);
+    if (!live && !(plan?.keep && prior?.expires > plan.now)) continue;
+    if (plan?.moving && !prior) continue;
     candidates.push({
-      id: board.id, area: exposed, selected: board.id === selected,
-      retained: previous.get(board.id) === 'live',
-      distance: Math.hypot(left + w / 2 - centerX, top + h / 2 - centerY),
+      id, live, distance, area: live ? exposed : w * h, selected: live && id === selected,
+      retained: previous.get(id) === 'live', dirty: Boolean(prior && plan?.drafts?.has(id)),
+      used: prior?.used ?? 0, expires: prior?.expires ?? 0,
     });
   }
-  candidates.sort((a, b) => Number(b.selected) - Number(a.selected) ||
-    Number(b.retained) - Number(a.retained) || a.distance - b.distance);
+  if (plan) {
+    // 为视野内目标留出入口，再保护已有草稿和最近交互。其余实例按离屏顺序释放。
+    const center = candidates.filter(item => item.live).sort((a, b) => a.distance - b.distance)[0];
+    candidates.sort((a, b) => Number(b.selected) - Number(a.selected) ||
+      Number(b === center) - Number(a === center) || Number(b.dirty) - Number(a.dirty) ||
+      b.used - a.used || Number(b.live) - Number(a.live) ||
+      (a.live ? a.distance - b.distance : b.expires - a.expires));
+  } else {
+    candidates.sort((a, b) => Number(b.selected) - Number(a.selected) ||
+      Number(b.retained) - Number(a.retained) || a.distance - b.distance);
+  }
   let remaining = areaRatio === undefined ? Infinity : width * height * areaRatio;
-  let count = 0;
+  let count = 0, warm = 0;
   for (const board of candidates) {
     if (count === maxFrames) break;
-    // 显式配置的面积上限仍保留一个选中页供交互。
+    if (!board.live && warm >= plan.keepLimit) continue;
+    // 显式配置的面积上限仍保留一个选中页供交互。离屏按完整投影面积计费。
     if (board.area > remaining && !board.selected) continue;
-    displays.set(board.id, 'live');
+    displays.set(board.id, board.live ? 'live' : 'warm');
+    if (!board.live) warm++;
     remaining -= board.area;
     count++;
   }
+  if (ahead && count < maxFrames && remaining > 0) displays.set(ahead.id, 'prefetch');
   return displays;
 }

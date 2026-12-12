@@ -1,0 +1,317 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { start } from '../../server/server.mjs';
+import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
+
+const baseline = process.argv.find(arg => arg.startsWith('--baseline='))?.slice(11);
+if (baseline) assert.match(baseline, /^[a-f0-9]{7,40}$/);
+const spacing = 1550;
+const board = i => '[data-board="page-' + i + '"]';
+const ready = i => board(i) + ' iframe[data-miyoo-bridge="ready"]';
+const plane = '.canvas-plane';
+
+function rssMiB() {
+  const rows = execFileSync('ps', ['-axo', 'pid,ppid,rss'], { encoding: 'utf8' })
+    .trim().split('\n').slice(1).map(line => line.trim().split(/\s+/).map(Number));
+  const ids = new Set([process.pid]);
+  let size;
+  do {
+    size = ids.size;
+    for (const [pid, parent] of rows) if (ids.has(parent)) ids.add(pid);
+  } while (size !== ids.size);
+  return Math.round(rows.reduce((sum, [pid, , rss]) => sum + (pid !== process.pid && ids.has(pid) ? rss : 0), 0) / 1024);
+}
+
+async function fixture(heavy, maxFrames, check, stack = false) {
+  const requests = [];
+  const upstream = createServer((req, res) => {
+    if (!req.url.startsWith('/page-')) return res.writeHead(204).end();
+    requests.push(req.url);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(`<!doctype html><meta charset="utf-8"><style>body{height:3000px}
+      section{position:fixed;inset:30px auto auto 20px}a{display:block;font-size:16px;padding:16px}
+      article{padding:8px;border:1px solid gray;box-shadow:0 2px 6px #3333}</style>
+      <section><a href="/page-detail">收款设置</a><input><details><summary>展开</summary>内容</details>
+      <dialog>弹窗</dialog></section>${heavy ? '<article>商品详情<strong>价格</strong></article>'.repeat(1800) : ''}
+      <script>document.body.dataset.instance = crypto.randomUUID()</script>`);
+  });
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-live-'));
+  const project = path.join(root, 'project'), profile = path.join(root, 'profile');
+  const canvas = path.join(project, 'canvas'), browser = path.join(root, 'browser');
+  let app;
+  try {
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    for (const dir of [canvas, profile, browser]) await mkdir(dir, { recursive: true });
+    const scenes = Array.from({ length: 100 }, (_, i) => ({
+      id: 'page-' + i, title: '页面 ' + i, parent: 'flow', device: 'iphone-14',
+      source: { kind: 'url', service: 'fixture', path: '/page-' + i },
+      ...(stack && !i && { context: { host: 'app-ios', navigation: 'stack' } }),
+    }));
+    const write = (dir, name, data) => writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
+    await write(profile, 'profile', { id: 'live-test',
+      services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true }],
+      policy: { liveBudget: { maxFrames } } });
+    const groups = [{ id: 'flow', title: '流程', kind: 'flow' }];
+    if (check === move) {
+      groups.push({ id: 'other', title: '另一场景', kind: 'flow' });
+      scenes.push({ id: 'empty', title: '未接入', parent: 'other', source: { kind: 'pending', reason: '切换场景' } });
+    }
+    await write(canvas, 'canvas', { title: '保活验证', groups, scenes });
+    await write(canvas, 'layout', { view: { x: -550, y: -70, zoom: 1, focus: 'page-0' },
+      nodes: Object.fromEntries(scenes.map(({ id }, i) => [id, { x: spacing * i, y: 0 }])) });
+    app = await start({ project, profile, port: 0 });
+    await withBrowser(browser, async b => {
+      if (baseline || process.argv.includes('--perf')) {
+        const bundle = baseline
+          ? execFileSync('git', ['show', baseline + ':packages/canvas/dist/workspace.js'], { maxBuffer: 10 * 1024 * 1024 })
+          : await readFile(new URL('../dist/workspace.js', import.meta.url));
+        const body = bundle.toString('base64');
+        b.on('Fetch.requestPaused', ({ requestId }) => b.call('Fetch.fulfillRequest', {
+          requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }], body,
+        }));
+        await b.call('Fetch.enable', { patterns: [{ urlPattern: '*/ui/workspace.js' }] });
+      }
+      await b.call('Network.enable');
+      await b.call('Page.navigate', { url: app.origin });
+      await b.wait(plane);
+      await b.wait(ready(0));
+      await b.focus(plane);
+      await b.key('z');
+      await b.wait(plane + '[data-mode="preview"]');
+      assert.equal(await b.evaluate(async () => (await (await fetch('/api/status')).json()).boardCount), scenes.length);
+      await check(b, requests);
+    });
+  } finally {
+    await app?.close();
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+    await removeTempDir(root);
+  }
+}
+
+function wheel(b, steps, zoom = 1) {
+  return b.evaluate((deltaX, factor) => {
+    document.querySelector('.canvas-plane').dispatchEvent(new WheelEvent('wheel', {
+      bubbles: true, cancelable: true, deltaX, deltaY: -Math.log(factor) / 0.005,
+      clientX: 720, clientY: 480, ctrlKey: factor !== 1,
+    }));
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }, spacing * steps, zoom);
+}
+
+async function benchmark(heavy) {
+  await fixture(heavy, 8, async (b, requests) => {
+    await b.evaluate(() => {
+      window.samples = { peak: 0, frames: [], seen: new Set(), instances: new WeakSet() };
+      let previous;
+      requestAnimationFrame(function tick(now) {
+        const samples = window.samples;
+        if (previous) samples.frames.push(now - previous);
+        previous = now;
+        samples.peak = Math.max(samples.peak, document.querySelectorAll('iframe').length);
+        requestAnimationFrame(tick);
+      });
+    });
+    const memory = [], returns = [];
+    let from = 0, hits = 0;
+    const route = [0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0, 1, 0, 1, 0];
+    for (const i of route) {
+      const startTime = performance.now();
+      if (i !== from) await wheel(b, i - from);
+      await b.evaluate(sel => document.querySelector(sel + ' .board-title').click(), board(i));
+      await b.wait(ready(i) + '[data-interactive="true"]');
+      const hit = await b.evaluate((sel, i) => {
+        const frame = document.querySelector(sel), rect = frame.getBoundingClientRect();
+        if (rect.left < 0 || rect.right > innerWidth || frame.closest('[inert]')) throw Error('目标未进入视野');
+        const { seen, instances } = window.samples;
+        const hit = seen.has(i) ? instances.has(frame) : undefined;
+        seen.add(i);
+        instances.add(frame);
+        return hit;
+      }, ready(i), i);
+      if (hit !== undefined) returns.push(performance.now() - startTime);
+      if (hit) hits++;
+      from = i;
+      await delay(220);
+      memory.push(rssMiB());
+    }
+    const result = await b.evaluate(() => {
+      const { peak, frames, seen } = window.samples;
+      frames.sort((a, b) => a - b);
+      return { peak, visits: seen.size, p95Ms: frames[Math.floor(frames.length * 0.95)], maxMs: frames.at(-1) };
+    });
+    returns.sort((a, b) => a - b);
+    console.log(JSON.stringify({ baseline, heavy, ...result, requests: requests.length, hits,
+      returns: returns.length, medianReturnMs: Math.round(returns[Math.floor(returns.length / 2)]), peakRSSMiB: Math.max(...memory) }));
+    assert.ok(memory.every(mib => mib > 0));
+    assert.equal(result.visits, 7);
+    assert.equal(new Set(requests).size, 7);
+    assert.ok(result.peak <= 8);
+    assert.equal(returns.length, 10);
+    if (!baseline) {
+      assert.equal(hits, 10);
+      assert.equal(requests.length, 7);
+    }
+  });
+}
+
+async function pageValue(b, route, expression) {
+  const { frameTree } = await b.call('Page.getFrameTree');
+  const child = frameTree.childFrames?.find(({ frame }) => new URL(frame.url).pathname === route);
+  let sessionId, contextId;
+  if (child) {
+    ({ executionContextId: contextId } = await b.call('Page.createIsolatedWorld', {
+      frameId: child.frame.id, worldName: 'miyoo-live',
+    }));
+  } else {
+    const { targetInfos } = await b.call('Target.getTargets');
+    const target = targetInfos.find(t => t.type === 'iframe' && new URL(t.url).pathname === route);
+    assert.ok(target, route);
+    ({ sessionId } = await b.call('Target.attachToTarget', { targetId: target.targetId, flatten: true }));
+  }
+  try {
+    const reply = await b.call('Runtime.evaluate', { contextId, expression, returnByValue: true }, sessionId);
+    assert.equal(reply.exceptionDetails, undefined);
+    return reply.result.value;
+  } finally {
+    if (sessionId) await b.call('Target.detachFromTarget', { sessionId });
+  }
+}
+
+async function compare(b, requests) {
+  const top = board(0) + ' [data-stack-layer="1"][data-stack-top="true"] iframe';
+  await b.wait(ready(0) + '[data-interactive="true"]');
+  await pageValue(b, '/page-0', "document.querySelector('a').click()");
+  await b.wait(top + '[data-miyoo-bridge="ready"]');
+  const detail = expression => pageValue(b, '/page-detail', expression);
+  await delay(450);
+  await detail(`scrollTo(0, 340); document.querySelector('input').value = '待提交';
+    document.querySelector('details').open = true; document.querySelector('dialog').show()`);
+  await b.focus(plane);
+  await b.key('v');
+  await b.wait(plane + '[data-mode="edit"]');
+  await waitFor(() => detail("document.documentElement.dataset.miyooCanvasTool === 'edit'"), '编辑工具就绪');
+  const [x, y] = await b.evaluate(sel => {
+    const rect = document.querySelector(sel).getBoundingClientRect();
+    return [rect.x + 55, rect.y + 52];
+  }, top);
+  await b.clickAt(x, y);
+  await b.wait('[data-testid="selected-element"]');
+  const section = '.canvas-inspector-section[aria-label="排版"] .ui-section-header[aria-expanded="false"]';
+  if (await b.query(section)) await b.click(section);
+  const field = await waitFor(() => b.evaluate(() => {
+    const input = [...document.querySelectorAll('input')].find(node =>
+      [...node.labels ?? []].some(label => label.textContent.trim() === '字号'));
+    return input?.id && '#' + CSS.escape(input.id);
+  }), '字号输入框');
+  await b.fill(field, '22');
+  await b.key('Enter');
+  await waitFor(() => detail("getComputedStyle(document.querySelector('a')).fontSize === '22px'"), '样式草稿');
+  await b.focus(plane);
+  await b.key('z');
+  const read = () => detail(`[document.body.dataset.instance, scrollY, document.querySelector('input').value,
+    document.querySelector('details').open, document.querySelector('dialog').open,
+    getComputedStyle(document.querySelector('a')).fontSize]`);
+  const initial = await read();
+  assert.deepEqual(initial.slice(1), [340, '待提交', true, true, '22px']);
+  const listenerCount = async () => {
+    const { result } = await b.call('Runtime.evaluate', { expression: 'window' });
+    const { listeners } = await b.call('DOMDebugger.getEventListeners', { objectId: result.objectId });
+    await b.call('Runtime.releaseObject', { objectId: result.objectId });
+    return listeners.filter(item => item.type === 'message').length;
+  };
+  let second, count;
+  for (let i = 0; i < 3; i++) {
+    await detail("document.querySelector('input').focus()");
+    await wheel(b, 1);
+    await b.wait(ready(1));
+    assert.ok(await b.evaluate(sel => {
+      const frame = document.querySelector(sel);
+      return frame.getBoundingClientRect().right < 0 && frame.closest('[inert]') &&
+        frame.dataset.interactive === 'false' && frame !== document.activeElement;
+    }, top));
+    await b.click(board(1) + ' .board-title');
+    await b.wait(ready(1) + '[data-interactive="true"]');
+    const other = await pageValue(b, '/page-1', "[document.body.dataset.instance,getComputedStyle(document.querySelector('a')).fontSize]");
+    second ??= other;
+    assert.deepEqual(other, second);
+    assert.equal(other[1], '16px');
+    await wheel(b, -1);
+    await b.click(board(0) + ' .board-title');
+    await b.wait(top + '[data-interactive="true"]');
+    assert.deepEqual(await read(), initial);
+    count ??= await listenerCount();
+    assert.equal(await listenerCount(), count, '往返后消息监听数量稳定');
+  }
+  for (let i = 0; i < 3; i++) {
+    await wheel(b, 0, 0.24);
+    await b.wait(board(0) + ' .device-content[inert]');
+    await wheel(b, 0, 1 / 0.24);
+    await b.wait(top + '[data-interactive="true"]');
+  }
+  assert.deepEqual(await read(), initial);
+  assert.deepEqual(requests, ['/page-0', '/page-detail', '/page-1']);
+  await b.click(board(0) + ' .board-title', 'right');
+  await b.wait('[role="menu"]');
+  await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.includes('刷新当前画板')).click());
+  await waitFor(() => requests.length === 4, '显式刷新发出请求');
+  assert.equal(requests.at(-1), '/page-detail');
+  await b.wait(top + '[data-miyoo-bridge="ready"]');
+  console.log('实测 二层页面三次对照、滚动、弹窗、输入、样式草稿、焦点隔离、缩放越界与显式刷新通过');
+}
+
+async function evict(b, requests) {
+  await pageValue(b, '/page-0', "scrollTo(0, 420); document.querySelector('input').value = '临时输入'");
+  await delay(150);
+  await wheel(b, 1);
+  await b.wait(ready(1));
+  assert.equal(await b.query(ready(0)), false);
+  await wheel(b, -1);
+  await b.wait(ready(0));
+  await waitFor(async () => await pageValue(b, '/page-0', 'scrollY') === 420, '回收后同路由滚动恢复');
+  assert.equal(await pageValue(b, '/page-0', "document.querySelector('input').value"), '');
+  assert.deepEqual(requests, ['/page-0', '/page-1', '/page-0']);
+  console.log('实测 单板预算回收后恢复滚动，不保存业务输入');
+}
+
+async function move(b, requests) {
+  // 预先生成唯一缓存，统计途经请求时单独排除这次明示的测试准备。
+  assert.equal(await b.evaluate(async () =>
+    (await fetch('/api/board-snapshot?id=page-11', { method: 'POST' })).status), 200);
+  assert.deepEqual(requests, ['/page-0', '/page-11']);
+  for (let i = 0; i < 16; i++) await wheel(b, 1);
+  for (let i = 0; i < 4; i++) await wheel(b, -1);
+  await b.wait(ready(12));
+  const preloads = () => b.networkRequests.filter(url => url.includes('cached=1')).map(url => new URL(url).searchParams.get('id'));
+  await waitFor(() => preloads().length, '反向预读');
+  assert.deepEqual(preloads(), ['page-11']);
+  assert.deepEqual(requests, ['/page-0', '/page-11', '/page-12']);
+  const preview = board(11) + ' img[data-content-state="snapshot"]';
+  await b.wait(preview);
+  const blob = await b.evaluate(sel => document.querySelector(sel).src, preview);
+  await wheel(b, -1);
+  assert.equal(await b.evaluate(sel => document.querySelector(sel)?.src, preview), blob, '预读快照用于移动过渡');
+  await b.evaluate(() => document.querySelector('[data-scene-order-id="other"] .scene-nav-item').click());
+  await b.wait('.canvas-plane[aria-label="另一场景 · 场景画布"]');
+  await delay(400);
+  assert.equal(await b.query('.canvas-plane iframe'), false);
+  assert.deepEqual(requests, ['/page-0', '/page-11', '/page-12'], '切场景取消过期挂载');
+  console.log('实测 快速平移和反向无途经请求，新方向预读命中快照，切场景取消过期任务');
+}
+
+if (!baseline && !process.argv.includes('--perf')) {
+  await fixture(false, 8, compare, true);
+  await fixture(false, 1, evict);
+  await fixture(false, 8, move);
+}
+if (!process.argv.includes('--functional')) {
+  for (const heavy of [false, true]) await benchmark(heavy);
+}

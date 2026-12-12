@@ -43,10 +43,14 @@ test('快照使用配置的来源、尺寸和主题，合并并发并按版本�
   const get = (query, version = 'v1') => boardSnapshot(request, endpoint('demo', query), origin,
     () => ({ ...data, etags: { canvas: version } }), snapshots);
   try {
+    assert.equal((await get('&cached=1')).status, 204);
+    assert.equal(calls, 0, '方向预读未命中时不渲染');
     const replies = await Promise.all([get('&url=http://example.com/'), get(''), get('')]);
     assert.deepEqual(replies.map(({ status, body }) => [status, body.toString()]), [[200, '1'], [200, '1'], [200, '1']]);
     assert.deepEqual(captured, [{ url: 'http://site--test.' + host + '/order?mode=dark', width: 380,
       height: 640, theme: 'dark', themeVia: 'query' }]);
+    assert.equal((await get('&cached=1')).body.toString(), '1');
+    assert.equal((await get('&cached=1', 'v2')).status, 204);
     assert.equal((await get('')).body.toString(), '1');
     assert.equal((await get('', 'v2')).body.toString(), '2');
     assert.equal((await get('&refresh=1')).body.toString(), '3');
