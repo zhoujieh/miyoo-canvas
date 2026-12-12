@@ -349,7 +349,11 @@ try {
     assert.equal(tokens.get('--radius-card'), '16px');
     assert.equal(tokens.get('--space-local'), '24px');
     await labeledInput('字号');
-    await labeledInput('水平内边距');
+    await labeledInput('上内边距');
+    await labeledInput('右内边距');
+    await labeledInput('下内边距');
+    await labeledInput('左内边距');
+    await labeledInput('圆角');
     await visibleText('[aria-label="排版"]', '400');
     await b.wait(button('左对齐'));
     await b.wait(button('选取文字颜色'));
@@ -404,12 +408,52 @@ try {
     })), { dots: 0, inlineResets: 0, panelUndo: 0 });
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'opacity', '1');
-    await editNumber('水平内边距', '20');
-    await computed('checkout', 'padding', '10px 20px');
-    await editNumber('垂直内边距', '14');
+    const toggleState = await b.evaluate(() => {
+      const pad = document.querySelector('button[aria-label="分别设置内边距"]');
+      const rad = document.querySelector('button[aria-label="分别设置圆角"]');
+      const pRect = pad?.getBoundingClientRect();
+      const rRect = rad?.getBoundingClientRect();
+      return {
+        padPressed: pad?.getAttribute('aria-pressed'),
+        radPressed: rad?.getAttribute('aria-pressed'),
+        sameCol: Boolean(pRect && rRect && Math.abs(pRect.left - rRect.left) <= 1 && Math.abs(pRect.right - rRect.right) <= 1),
+        padBg: pad && getComputedStyle(pad).backgroundColor,
+        radBg: rad && getComputedStyle(rad).backgroundColor,
+      };
+    });
+    assert.equal(toggleState.padPressed, 'true', '四值不同的内边距应默认展开');
+    assert.equal(toggleState.radPressed, 'false', '四值相同的圆角应默认折叠');
+    assert.equal(toggleState.sameCol, true, '内边距与圆角切换按钮须位于同一操作列');
+    assert.notEqual(toggleState.padBg, toggleState.radBg, '展开态按钮须显示选中填充');
+
+    // 圆角：统一值下改 → 四角同步；展开后改单角 → 只改这一角；撤销一次还原
+    await editNumber('圆角', '12');
+    await computed('checkout', 'border-radius', '12px');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-radius', '4px');
+    await b.click(button('分别设置圆角'));
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角展开');
+    await editNumber('左上圆角', '10');
+    await computed('checkout', 'border-radius', '10px 4px 4px');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-radius', '4px');
+    await b.click(button('分别设置圆角'));
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角折叠');
+
+    // 内边距：四值不同直接展开，逐边编辑后一次撤销还原
+    await editNumber('上内边距', '14');
+    await computed('checkout', 'padding', '14px 16px 10px');
+    await editNumber('右内边距', '20');
+    await computed('checkout', 'padding', '14px 20px 10px 16px');
+    await editNumber('下内边距', '14');
+    await computed('checkout', 'padding', '14px 20px 14px 16px');
+    await editNumber('左内边距', '20');
     await computed('checkout', 'padding', '14px 20px');
-    await b.click(button('编辑内边距 CSS 值'));
-    await b.wait('input[data-style-property="padding"]');
+    await b.focus(plane);
+    await editNumber('左内边距', '24');
+    await computed('checkout', 'padding', '14px 20px 14px 24px');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'padding', '14px 20px');
     await rawMode(true);
     assert.equal(await b.evaluate(() => {
       const toggle = document.querySelector('button[aria-label="编辑 CSS 值"]');
