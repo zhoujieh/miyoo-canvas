@@ -1,7 +1,40 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { TextArea } from '../ui/controls';
 
-export function AnnotationInput({ value, ...props }) {
+export function isImeComposingKeyEvent(event) {
+  return Boolean(event?.nativeEvent?.isComposing || event?.isComposing || event?.keyCode === 229);
+}
+
+/**
+ * 评论输入框统一按键处理：
+ * - 中文输入法选词（isComposing / keyCode 229）期间绝不误触发提交；
+ * - Enter 提交（仅非空白内容），Shift+Enter 保留换行；
+ * - Escape 触发就地收起。
+ */
+export function handleCommentTextareaKeyDown(event, { onSubmit, onDismiss, canSubmit = true } = {}) {
+  if (!event || isImeComposingKeyEvent(event)) return false;
+  if (event.target?.tagName && event.target.tagName !== 'TEXTAREA') return false;
+
+  if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (!onDismiss) return false;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    onDismiss(event);
+    return true;
+  }
+
+  if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault?.();
+    if (canSubmit && onSubmit) {
+      onSubmit(event);
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+export function AnnotationInput({ value, className, containerClassName, ...props }) {
   const input = useRef(null);
   useLayoutEffect(() => {
     const node = input.current;
@@ -22,6 +55,7 @@ export function AnnotationInput({ value, ...props }) {
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, [value]);
+  const containerClasses = ['canvas-comment-input', containerClassName].filter(Boolean).join(' ');
   return <TextArea ref={input} {...props} value={value} rows={1} width="100%" isLabelHidden maxLength={2000}
-    containerClassName="canvas-comment-input" />;
+    className={className} containerClassName={containerClasses} />;
 }

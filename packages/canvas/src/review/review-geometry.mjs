@@ -1,0 +1,205 @@
+export const PIN_SIZE = 28;
+export const COMPOSER_WIDTH = 320;
+export const COMPOSER_MIN_HEIGHT = 44;
+export const CARD_WIDTH = 320;
+
+export const clamp = (value, low, high) => {
+  if (high < low) return low;
+  return Math.max(low, Math.min(value, high));
+};
+
+function rectOverlapArea(a, b) {
+  if (!a || !b) return 0;
+  const xOverlap = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left));
+  const yOverlap = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top));
+  return xOverlap * yOverlap;
+}
+
+/**
+ * 为落点旁的输入条或评论卡片计算最小平移/翻转位置，避免遮挡目标元素与视口边界。
+ */
+export function computeInlineSurfacePosition({
+  point,
+  bounds,
+  surfaceWidth = COMPOSER_WIDTH,
+  surfaceHeight = COMPOSER_MIN_HEIGHT,
+  targetRect = null,
+  pinSize = PIN_SIZE,
+  gap = 10,
+  padding = 8,
+}) {
+  const safeBounds = {
+    left: bounds?.left ?? 0,
+    top: bounds?.top ?? 0,
+    right: bounds?.right ?? 1280,
+    bottom: bounds?.bottom ?? 720,
+  };
+  const availableWidth = Math.max(0, safeBounds.right - safeBounds.left - padding * 2);
+  const availableHeight = Math.max(0, safeBounds.bottom - safeBounds.top - padding * 2);
+  const width = Math.min(surfaceWidth, availableWidth);
+  const minLeft = safeBounds.left + padding;
+  const maxLeft = Math.max(minLeft, safeBounds.right - width - padding);
+  const minTop = safeBounds.top + padding;
+  const maxTop = Math.max(minTop, safeBounds.bottom - Math.min(surfaceHeight, availableHeight) - padding);
+
+  const halfPin = pinSize / 2;
+  const pinRect = {
+    left: point.x - halfPin,
+    top: point.y - halfPin,
+    width: pinSize,
+    height: pinSize,
+  };
+
+  const candidates = [
+    {
+      placement: 'right',
+      left: point.x + halfPin + gap,
+      top: point.y - Math.min(surfaceHeight, availableHeight) / 2,
+    },
+    {
+      placement: 'left',
+      left: point.x - halfPin - gap - width,
+      top: point.y - Math.min(surfaceHeight, availableHeight) / 2,
+    },
+    {
+      placement: 'bottom',
+      left: point.x - width / 2,
+      top: point.y + halfPin + gap,
+    },
+    {
+      placement: 'top',
+      left: point.x - width / 2,
+      top: point.y - halfPin - gap - surfaceHeight,
+    },
+  ];
+
+  let best = null;
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index];
+    const clampedLeft = clamp(candidate.left, minLeft, maxLeft);
+    const clampedTop = clamp(candidate.top, minTop, maxTop);
+    const box = { left: clampedLeft, top: clampedTop, width, height: surfaceHeight };
+    const shift = Math.hypot(clampedLeft - candidate.left, clampedTop - candidate.top);
+    const pinOverlap = rectOverlapArea(box, pinRect);
+    const targetOverlap = targetRect ? rectOverlapArea(box, targetRect) : 0;
+    // 优先保证不遮挡落点头像和目标元素，其次选平移距离和默认方向（right -> left -> bottom -> top）最小的候选。
+    const score = pinOverlap * 1000 + targetOverlap * 100 + shift * 2 + index * 0.5;
+    if (!best || score < best.score) {
+      best = {
+        left: clampedLeft,
+        top: clampedTop,
+        width,
+        maxHeight: availableHeight,
+        placement: candidate.placement,
+        flipped: candidate.placement === 'left',
+        shifted: shift > 0.5,
+        score,
+      };
+    }
+  }
+
+  return {
+    left: best.left,
+    top: best.top,
+    width: best.width,
+    maxHeight: best.maxHeight,
+    placement: best.placement,
+    flipped: best.flipped,
+    shifted: best.shifted,
+  };
+}
+
+/**
+ * 密集气泡避让与低缩放聚簇：
+ * - 低缩放（zoom < clusterZoomThreshold）时将邻近非激活标记聚簇，保持可读性；
+ * - 常规缩放下对距离过近的头像标记计算确定性径向避让偏移，避免完全重叠遮盖。
+ */
+export function resolveDensePinLayouts(pins, {
+  pinSize = PIN_SIZE,
+  minSpacing = 32,
+  zoom = 1,
+  activeId = null,
+  clusterZoomThreshold = 0.65,
+} = {}) {
+  if (!Array.isArray(pins) || !pins.length) return [];
+
+  if (zoom < clusterZoomThreshold) {
+    const groups = [];
+    const remaining = [...pins];
+    while (remaining.length) {
+      const group = [remaining.shift()];
+      const first = group[0];
+      if (first.id !== activeId) {
+        for (const member of group) {
+          for (let i = remaining.length - 1; i >= 0; i -= 1) {
+            const candidate = remaining[i];
+            if (candidate.id !== activeId && candidate.scene === member.scene
+              && Math.hypot(candidate.x - member.x, candidate.y - member.y) < pinSize) {
+              group.push(remaining.splice(i, 1)[0]);
+            }
+          }
+        }
+      }
+      const x = group.reduce((sum, item) => sum + item.x, 0) / group.length;
+      const y = group.reduce((sum, item) => sum + item.y, 0) / group.length;
+      groups.push({
+        type: group.length > 1 ? 'cluster' : 'pin',
+        key: group.map(item => item.id).sort().join(','),
+        items: group,
+        lead: group[0],
+        x,
+        y,
+        displayX: x,
+        displayY: y,
+        avoided: false,
+      });
+    }
+    return groups;
+  }
+
+  const placed = [];
+  const sorted = [...pins].sort((a, b) => {
+    if (a.id === activeId) return -1;
+    if (b.id === activeId) return 1;
+    return (a.y - b.y) || (a.x - b.x) || String(a.id).localeCompare(String(b.id));
+  });
+
+  for (const pin of sorted) {
+    let displayX = pin.x;
+    let displayY = pin.y;
+    let avoided = false;
+
+    if (pin.id !== activeId) {
+      const collides = (cx, cy) => placed.some(other => Math.hypot(other.displayX - cx, other.displayY - cy) < minSpacing);
+      if (collides(displayX, displayY)) {
+        const goldenAngle = 2.399963229728653;
+        for (let step = 1; step <= 24; step += 1) {
+          const radius = minSpacing * (0.9 + Math.floor((step - 1) / 6) * 0.65);
+          const angle = step * goldenAngle;
+          const nextX = pin.x + Math.cos(angle) * radius;
+          const nextY = pin.y + Math.sin(angle) * radius;
+          if (!collides(nextX, nextY)) {
+            displayX = nextX;
+            displayY = nextY;
+            avoided = true;
+            break;
+          }
+        }
+      }
+    }
+
+    placed.push({
+      type: 'pin',
+      key: pin.id,
+      items: [pin],
+      lead: pin,
+      x: pin.x,
+      y: pin.y,
+      displayX,
+      displayY,
+      avoided,
+    });
+  }
+
+  return placed;
+}

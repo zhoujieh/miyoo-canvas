@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  CHANGE_STATUS,
+  DELIVERY_PHASE,
+  addSheetFollowUpReply,
+  applyAgentAck,
+  applyAgentReport,
+  beginAgentDelivery,
+  buildAgentDeliveryPayload,
+  buildRefreshAcceptanceSnapshot,
+  completeAgentDeliveryAttempt,
+  createChangeSheetState,
+  deriveSheetSummary,
+  groupChangeItems,
+  markItemVerified,
+  reopenLegacyItem,
+  selectDeliverableItems,
+  syncAnnotationsIntoSheet,
+  upsertChangeItem,
+  upsertStyleChanges,
+} from '../src/inspector/change-sheet-model.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const canvasRoot = path.resolve(here, '..');
+
+const nodeBundlePlugin = {
+  name: 'node-test-resolver',
+  setup(plugin) {
+    plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
+    plugin.onResolve({ filter: /^(react|react-dom|lucide|lucide-react|morphicons)(\/|$)/ }, args => ({
+      path: import.meta.resolve(args.path),
+      external: true,
+    }));
+  },
+};
+
+async function loadBundledModule(entry) {
+  const result = await build({
+    absWorkingDir: canvasRoot,
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    plugins: [nodeBundlePlugin],
+    loader: { '.jsx': 'jsx', '.css': 'empty' },
+  });
+  const code = result.outputFiles[0].text;
+  return import('data:text/javascript;base64,' + Buffer.from(code, 'utf8').toString('base64'));
+}
+
+const cartPage = {
+  sceneId: 'cart',
+  sceneTitle: '购物车',
+  route: '/cart',
+  device: { w: 390, h: 844 },
+  serviceId: 'shop-web',
+};
+
+const checkoutButton = {
+  selector: 'button.buy',
+  tag: 'button',
+  text: '去结算按钮',
+};
+
+const validBindings = {
+  projectId: 'proj-mall',
+  services: {
+    'shop-web': { agentId: 'agent-mall', label: '商城 Agent', channel: 'orca', online: true },
+  },
+};
+
+test('同单混排：连续属性调整合并为一项且撤销回原值自动移除，一条评论线程只计一项', () => {
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+
+  // 连续调整圆角 4 -> 8 -> 12：仅计 1 项，保留最初原值 4 与最新目标 12
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '8px' }],
+  });
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '8px', after: '12px' }],
+  });
+  assert.equal(state.items.length, 1);
+  assert.equal(state.items[0].before, '4px');
+  assert.equal(state.items[0].after, '12px');
+
+  // 撤销回原值 4px：自动移除未发草稿
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '12px', after: '4px' }],
+  });
+  assert.equal(state.items.length, 0);
+
+  // 再次添加属性修改 + 一条评论线程 + 连续回复 + 扩展未来类型
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+  });
+  state = syncAnnotationsIntoSheet(state, [
+    {
+      id: 'a-buy-count',
+      scene: 'cart',
+      text: '在按钮文字后显示商品件数',
+      author: '阿杰',
+      point: { x: 0.5, y: 0.8 },
+      'x-anchor': { selector: 'button.buy', text: '去结算按钮' },
+      'x-replies': [
+        { id: 'r1', author: '阿杰', text: '按总件数显示，如 去结算 (2)', createdAt: '2026-12-11T10:01:00.000Z' },
+      ],
+    },
+  ]);
+  state = upsertChangeItem(state, {
+    id: 'layout:cart:cta',
+    kind: 'layout',
+    sceneId: 'cart',
+    sceneTitle: '购物车',
+    route: '/cart',
+    selector: 'button.buy',
+    elementText: '去结算按钮',
+    title: '固定底部安全间距',
+    before: '16px',
+    after: '24px',
+  });
+
+  const summary = deriveSheetSummary(state);
+  assert.equal(summary.remaining, 3);
+  const grouped = groupChangeItems(state.items);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].elements.length, 1);
+  assert.equal(grouped[0].elements[0].items.length, 3);
+});
+
+test('旧 resolved 标注不擅自等同人工验收、不丢记录、也不自动误发', () => {
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+  state = syncAnnotationsIntoSheet(state, [
+    {
+      id: 'a-legacy',
+      scene: 'cart',
+      text: '历史备注：字体略小',
+      author: '阿杰',
+      status: 'resolved',
+      point: { x: 0.2, y: 0.3 },
+    },
+    {
+      id: 'a-open',
+      scene: 'cart',
+      text: '新需求：按钮增加件数',
+      author: '阿杰',
+      status: 'open',
+      point: { x: 0.5, y: 0.8 },
+    },
+  ]);
+
+  const legacy = state.items.find(item => item.annotationId === 'a-legacy');
+  assert.equal(legacy.legacyResolved, true);
+  assert.notEqual(legacy.status, CHANGE_STATUS.VERIFIED);
+
+  const summary = deriveSheetSummary(state);
+  assert.equal(summary.legacy, 1);
+  assert.equal(summary.remaining, 1);
+
+  // 仅发活跃未解决条目，绝不误发旧已处理记录
+  const payload = buildAgentDeliveryPayload(state, { batchId: 'b-1' });
+  assert.equal(payload.items.length, 1);
+  assert.equal(payload.items[0].id, 'comment:a-open');
+
+  // 人工可手动将其重新转为待改
+  state = reopenLegacyItem(state, legacy.id);
+  assert.equal(deriveSheetSummary(state).remaining, 2);
+});
+
+test('交付路由保护：防连点、跨项目拒绝、缺绑定/离线保单不冒充接单、断线回滚重试', () => {
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+  });
+
+  // 1. 跨项目拒绝
+  const crossProject = beginAgentDelivery(state, {
+    projectId: 'proj-other',
+    bindings: validBindings,
+    batchId: 'b-cross',
+  });
+  assert.equal(crossProject.ok, false);
+  assert.equal(crossProject.reason, 'project_mismatch');
+
+  // 2. 缺绑定或离线时保留原 pending 状态，不冒充已接单
+  const offline = beginAgentDelivery(state, {
+    projectId: 'proj-mall',
+    bindings: {
+      projectId: 'proj-mall',
+      services: { 'shop-web': { agentId: 'agent-mall', label: '商城 Agent', online: false } },
+    },
+    batchId: 'b-offline',
+  });
+  assert.equal(offline.ok, false);
+  assert.equal(offline.reason, 'offline');
+  assert.equal(offline.state.items[0].status, CHANGE_STATUS.PENDING);
+  assert.equal(offline.state.delivery.phase, DELIVERY_PHASE.ERROR);
+
+  // 3. 开始派单 -> 防连点 -> 通道断线失败回滚为 pending 可重试
+  const started = beginAgentDelivery(state, {
+    projectId: 'proj-mall',
+    bindings: validBindings,
+    batchId: 'b-retry',
+  });
+  assert.equal(started.ok, true);
+  assert.equal(started.state.delivery.inFlight, true);
+
+  const doubleClick = beginAgentDelivery(started.state, {
+    projectId: 'proj-mall',
+    bindings: validBindings,
+    batchId: 'b-dup',
+  });
+  assert.equal(doubleClick.ok, false);
+  assert.equal(doubleClick.reason, 'in_flight');
+
+  const failedAttempt = completeAgentDeliveryAttempt(started.state, {
+    batchId: 'b-retry',
+    ok: false,
+    reason: 'channel_timeout',
+    message: '本地唤醒超时',
+  });
+  assert.equal(failedAttempt.items[0].status, CHANGE_STATUS.PENDING);
+  assert.equal(failedAttempt.delivery.inFlight, false);
+  assert.equal(failedAttempt.delivery.phase, DELIVERY_PHASE.ERROR);
+});
+
+test('完整闭环：主动通知→MCP ack→report(仅到待验证)→刷新隔离→逐项验收→补评返修→迟到回报保护', () => {
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+  });
+  state = syncAnnotationsIntoSheet(state, [
+    {
+      id: 'a-count',
+      scene: 'cart',
+      text: '在按钮文字后显示商品件数',
+      author: '阿杰',
+      point: { x: 0.5, y: 0.8 },
+      'x-anchor': { selector: 'button.buy', text: '去结算按钮' },
+    },
+  ]);
+
+  // 1. 主动通知发送
+  const sent = beginAgentDelivery(state, {
+    projectId: 'proj-mall',
+    bindings: validBindings,
+    batchId: 'batch-1',
+  });
+  assert.equal(sent.ok, true);
+  assert.equal(sent.payload.items.length, 2);
+  state = completeAgentDeliveryAttempt(sent.state, { batchId: 'batch-1', ok: true });
+  assert.equal(state.items.every(i => i.status === CHANGE_STATUS.NOTIFIED), true);
+
+  // 2. MCP ack 后记为处理中
+  const acked = applyAgentAck(state, {
+    projectId: 'proj-mall',
+    batchId: 'batch-1',
+    agentId: 'agent-mall',
+  });
+  assert.equal(acked.ok, true);
+  state = acked.state;
+  assert.equal(state.items.every(i => i.status === CHANGE_STATUS.ACKED), true);
+
+  // 3. Agent 回报完成：只到待验证 done，不可擅自 verified
+  const reported = applyAgentReport(state, {
+    projectId: 'proj-mall',
+    batchId: 'batch-1',
+    agentId: 'agent-mall',
+    results: [
+      { id: 'style:cart::button.buy::borderRadius', revision: 1, summary: '已更新圆角为 12px' },
+      { id: 'comment:a-count', revision: 1, summary: '已调整按钮文案' },
+    ],
+  });
+  assert.equal(reported.ok, true);
+  state = reported.state;
+  assert.equal(state.items.every(i => i.status === CHANGE_STATUS.DONE), true);
+
+  // 4. 用户刷新当前页并分离未发新草稿
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'padding', label: '内边距', before: '10px', after: '14px' }],
+  });
+  const refreshSnap = buildRefreshAcceptanceSnapshot(state, {
+    sceneId: 'cart',
+    viewport: { zoom: 1, x: 0, y: 0 },
+    scroll: { x: 0, y: 120 },
+  });
+  assert.equal(refreshSnap.suppressDraftOverlayForDelivered, true);
+  assert.deepEqual(refreshSnap.unsentDraftIds, ['style:cart::button.buy::padding']);
+
+  // 5. 第一项「圆角」人工确认已验证：剩余数减 1，且记录仍保留，自动推进到下一项
+  const verified1 = markItemVerified(state, 'style:cart::button.buy::borderRadius');
+  state = verified1.state;
+  assert.equal(deriveSheetSummary(state).verified, 1);
+  assert.equal(deriveSheetSummary(state).remaining, 2);
+  assert.ok(verified1.nextItemId);
+
+  // 6. 第二项「备注」仍缺件数：原地补评（不自动派工），然后只发新增 + 有补评的未验证返修项
+  state = addSheetFollowUpReply(state, 'comment:a-count', {
+    id: 'r-rework',
+    author: '阿杰',
+    text: '仍缺少件数，应显示去结算 (2)',
+  });
+  assert.equal(state.items.find(i => i.id === 'comment:a-count').revision, 2);
+
+  // 迟到旧版本回报不得覆盖更新后的返修意见
+  const staleReport = applyAgentReport(state, {
+    projectId: 'proj-mall',
+    batchId: 'batch-1',
+    agentId: 'agent-mall',
+    results: [{ id: 'comment:a-count', revision: 1, summary: '旧回报' }],
+  });
+  assert.equal(staleReport.ignored[0].reason, 'stale_revision');
+  assert.equal(staleReport.state.items.find(i => i.id === 'comment:a-count').hasUnverifiedFollowUp, true);
+
+  // 7. 返修交付只含新增内边距 + 有补评的备注，已验证的圆角不再发送
+  const reworkDeliverables = selectDeliverableItems(state);
+  assert.deepEqual(
+    reworkDeliverables.map(i => i.id).sort(),
+    ['comment:a-count', 'style:cart::button.buy::padding'],
+  );
+
+  // 8. 全部人工验证完成后，入口计数清零并隐藏
+  state = markItemVerified(state, 'comment:a-count').state;
+  state = markItemVerified(state, 'style:cart::button.buy::padding').state;
+  const doneSummary = deriveSheetSummary(state);
+  assert.equal(doneSummary.remaining, 0);
+  assert.equal(doneSummary.shouldShowEntryPill, false);
+  assert.equal(doneSummary.primaryAction, 'all_verified');
+});
+
+test('非模态修改单浮层与左下角胶囊按状态机渲染各阶段界面', async () => {
+  const { ChangeSheetTriggerPill, UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+
+  assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0 })), '');
+  const pillHtml = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, open: true }));
+  assert.match(pillHtml, /2 项修改/);
+
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+  });
+  state = syncAnnotationsIntoSheet(state, [
+    { id: 'a-count', scene: 'cart', text: '在按钮文字后显示商品件数', author: '阿杰', point: { x: 0.5, y: 0.8 } },
+  ]);
+
+  const draftHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
+  assert.match(draftHtml, /通知 Agent 修改/);
+  assert.match(draftHtml, /4px/);
+  assert.match(draftHtml, /12px/);
+  assert.match(draftHtml, /在按钮文字后显示商品件数/);
+
+  // 模拟 Agent 改完待验收态
+  const sent = beginAgentDelivery(state, { projectId: 'proj-mall', bindings: validBindings, batchId: 'b-ui' });
+  state = applyAgentReport(sent.state, {
+    projectId: 'proj-mall',
+    batchId: 'b-ui',
+    agentId: 'agent-mall',
+    results: [
+      { id: 'style:cart::button.buy::borderRadius', revision: 1 },
+      { id: 'comment:a-count', revision: 1 },
+    ],
+  }).state;
+  const verifyHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
+  assert.match(verifyHtml, /刷新当前页并验收/);
+  assert.match(verifyHtml, /标记已验证/);
+
+  // 补评后进入返修按钮
+  state = addSheetFollowUpReply(state, 'comment:a-count', { id: 'r-2', text: '仍然没显示件数' });
+  const reworkHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
+  assert.match(reworkHtml, /发送评论并通知 Agent 返修/);
+});

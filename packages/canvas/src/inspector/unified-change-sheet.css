@@ -1,0 +1,123 @@
+/* 统一修改单非模态浮层与左下角状态入口样式（严格遵守 tokens 与 ui-boundary 静态边界） */
+
+.change-sheet-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-trigger-count {
+  color: var(--colors-inspect);
+  font-variant-numeric: tabular-nums;
+}
+
+.change-sheet-popover {
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(440px, calc(100dvh - 96px));
+  display: flex;
+  flex-direction: column;
+  background: var(--glass-surface);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--edge-weak);
+  overflow: hidden;
+}
+
+.change-sheet-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.change-sheet-element-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding-top: var(--spacing-xs);
+  border-top: 1px solid var(--edge-weak);
+}
+
+.change-sheet-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+}
+
+.change-sheet-row[data-selected="true"] {
+  background: var(--fill-selected);
+}
+
+.change-sheet-row[data-verified="true"] {
+  opacity: 0.72;
+}
+
+.change-sheet-row-button {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.change-sheet-kind-badge {
+  flex: none;
+  padding: 2px var(--spacing-xs);
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+}
+
+.change-sheet-kind-badge[data-kind="style"] {
+  color: var(--colors-inspect);
+}
+
+.change-sheet-kind-badge[data-kind="comment"] {
+  color: var(--colors-success);
+}
+
+.change-sheet-row-body {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.change-sheet-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding-inline-start: var(--spacing-xl);
+}
+
+.change-sheet-reply-box {
+  display: flex;
+  gap: var(--spacing-xs);
+  align-items: center;
+  padding-inline-start: var(--spacing-xl);
+}
+
+.change-sheet-footer {
+  padding-top: var(--spacing-sm);
+  border-top: 1px solid var(--edge-weak);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-status-error {
+  color: var(--colors-danger);
+}
+
+.change-sheet-status-success {
+  color: var(--colors-success);
+}
