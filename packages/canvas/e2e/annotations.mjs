@@ -325,6 +325,8 @@ try {
       return style.backgroundColor === color("#18181B") &&
         style.color === color("white");
     }, commentTool));
+    await b.click(action('收起讨论'));
+    await waitGone(overlay);
     await hover(pin("near-two"));
     await waitFor(() => b.evaluate(selector => {
       const button = document.querySelector(selector);
@@ -333,6 +335,10 @@ try {
         summary?.textContent.includes('这里补一条状态提示') && getComputedStyle(summary).opacity === '1';
     }, pin("near-two")), "圆头像旁显示白底摘要");
     await b.shot(path.join(visualShots, "03-comment-pin-and-detail.png"));
+    assert.equal(await b.query(replyField), false, '悬停显示正文，不显示回复输入框');
+    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.wait(replyField);
+    await b.wait(preview('annotation.mp4'));
     await b.focus(replyField);
     await b.evaluate(selector => document.querySelector(selector).select(), replyField);
     await b.key('Backspace');

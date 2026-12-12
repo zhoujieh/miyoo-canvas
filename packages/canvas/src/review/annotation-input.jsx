@@ -37,6 +37,9 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDismiss, canSu
 export function AnnotationInput({ value, className, containerClassName, ...props }) {
   const input = useRef(null);
   useLayoutEffect(() => {
+    if (props.hasAutoFocus) input.current?.focus({ preventScroll: true });
+  }, [props.hasAutoFocus]);
+  useLayoutEffect(() => {
     const node = input.current;
     if (!node) return;
     function resize() {

@@ -11,6 +11,7 @@ import {
   COMPOSER_WIDTH,
   PIN_SIZE,
   computeInlineSurfacePosition,
+  markerCameraShift,
   resolveDensePinLayouts,
 } from '../src/review/review-geometry.mjs';
 
@@ -236,7 +237,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
     visible: true,
     pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
     itemsById: new Map([['a-1', note]]),
-    activeNote: note,
+    activeNote: note, replying: true,
     activePoint: { x: 300, y: 260 },
     bounds,
     authorProfile,
@@ -248,6 +249,12 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.match(bubbleMarkup, /选了两件，仍然没显示件数。/);
   assert.match(bubbleMarkup, /阿杰/);
   assert.match(bubbleMarkup, /标记已验证/);
+  const reading = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true, pins: [], itemsById: new Map([[note.id, note]]), activeNote: note,
+    activePoint: { x: 300, y: 260 }, bounds, authorProfile,
+  }));
+  assert.match(reading, /选了两件，仍然没显示件数/);
+  assert.doesNotMatch(reading, /inline-reply-form|textarea/);
   assert.match(bubbleMarkup, /继续回复/);
   assert.match(bubbleMarkup, /更多操作/);
 
@@ -268,4 +275,17 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.match(hiddenPassiveMarkup, /data-testid="comment-pointer-avatar"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-screen-pin"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
+});
+
+test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {
+  const bounds = { left: 200, top: 50, right: 1200, bottom: 850 };
+  const shift = (x, y) => markerCameraShift({ x, y }, bounds);
+  assert.deepEqual(shift(700, 450), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(400, 330), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(399, 329), { dx: 301, dy: 121 });
+  assert.deepEqual(shift(848, 570), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(849, 571), { dx: -149, dy: -121 });
+  assert.deepEqual(shift(1190, 450), { dx: -490, dy: 0 });
+  const narrow = { ...bounds, left: 0, right: 310 };
+  assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 22 - 180);
 });

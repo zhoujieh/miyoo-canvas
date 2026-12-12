@@ -8,6 +8,18 @@ export const clamp = (value, low, high) => {
   return Math.max(low, Math.min(value, high));
 };
 
+// 所有量均为屏幕 CSS 像素。返回一次性平移量，绝不修改画板坐标或缩放。
+export function markerCameraShift(point, bounds) {
+  const { left, right, top, bottom } = bounds;
+  const w = right - left, h = bottom - top;
+  const last = right - 8 - (PIN_SIZE / 2 + 10) - COMPOSER_WIDTH;
+  const center = left + w / 2;
+  const goal = Math.min(center, Math.max(left + PIN_SIZE / 2 + 8, last));
+  const inX = Math.abs(point.x - center) <= w * .3 && point.x <= last;
+  const dy = top + h / 2 - point.y;
+  return { dx: inX ? 0 : goal - point.x, dy: Math.abs(dy) <= h * .15 ? 0 : dy };
+}
+
 function rectOverlapArea(a, b) {
   if (!a || !b) return 0;
   const xOverlap = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left));

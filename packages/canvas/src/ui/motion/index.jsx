@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { animate } from 'motion/mini';
 import './motion.css';
 
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -8,20 +9,111 @@ const milliseconds = (element, name) => {
   return parseFloat(time) * (time.endsWith('ms') ? 1 : 1000);
 };
 
+// Mini 只管理显式交给它的属性。stop 将中间值写回，反向时无需还原起点。
+const Showing = React.createContext(true);
+function play(node, target, pace = 'base') {
+  const duration = milliseconds(node, pace) / 1000;
+  const ease = token(node, 'ease-out').match(/-?[.\d]+/g).map(Number);
+  return animate(node, target, { duration, ease });
+}
+
 export function Presence({ show, as: Element = 'div', motion = 'fade', initial = true, children, ...props }) {
   const node = useRef(null);
   const lastChildren = useRef(children);
+  const mini = ['anchor', 'fade', 'fast', 'notice'].includes(motion);
   useLayoutEffect(() => { if (show) lastChildren.current = children; }, [show, children]);
   const [present, setPresent] = useState(show);
   if (show && !present) setPresent(true);
   useLayoutEffect(() => {
-    if (show || !present) return;
-    const timer = setTimeout(() => setPresent(false), milliseconds(node.current, motion === 'content' && !reducedMotion() ? 'base' : 'exit'));
-    return () => clearTimeout(timer);
-  }, [show, present, motion]);
+    const el = node.current;
+    if (!present || !el) return;
+    if (!mini) {
+      if (show) return;
+      const timer = setTimeout(() => setPresent(false), milliseconds(el, motion === 'content' && !reducedMotion() ? 'base' : 'exit'));
+      return () => clearTimeout(timer);
+    }
+    const first = !el.style.opacity;
+    if (first && show && el.dataset.motionInitial === 'false') {
+      el.style.opacity = '1';
+      return;
+    }
+    const fast = reducedMotion() || motion === 'fast' || !show;
+    if (first) el.style.opacity = '0';
+    const target = { opacity: show ? 1 : 0 };
+    if (motion === 'notice' && !reducedMotion()) {
+      if (first) el.style.transform = 'translateY(-8px)';
+      target.transform = show ? 'translateY(0px)' : 'translateY(-8px)';
+    }
+    const animation = play(el, target, fast ? 'fast' : 'base');
+    let current = true;
+    if (!show) animation.then(() => { if (current) setPresent(false); });
+    return () => { current = false; animation.stop(); };
+  }, [show, present, motion, mini]);
   if (!present) return null;
-  return <Element ref={node} data-motion-presence={motion} data-motion-initial={initial ? undefined : false} data-motion-exit={!show || undefined}
-    inert={!show || undefined} {...props}>{show ? children : lastChildren.current}</Element>;
+  const content = show ? children : lastChildren.current;
+  return <Element ref={node} data-motion-presence={motion} data-motion-mini={mini || undefined}
+    data-motion-initial={initial ? undefined : false} data-motion-exit={!show || undefined}
+    inert={!show || undefined} {...props}>
+    {motion === 'anchor' ? <Showing.Provider value={show}>{content}</Showing.Provider> : content}
+  </Element>;
+}
+
+// 固定内层排版宽度，只改变同一个磨砂外框的裁剪边界。输入与焦点不等动画结束。
+export function ExpandingSurface({ width, capsule, preview, children, ...props }) {
+  const outer = useRef(null);
+  const inner = useRef(null);
+  const showing = React.useContext(Showing);
+  useLayoutEffect(() => {
+    const node = outer.current;
+    const body = inner.current;
+    let animation, previous;
+    const resize = () => {
+      const height = body.offsetHeight;
+      if (height === previous) return;
+      previous = height;
+      animation?.stop();
+      const radius = token(node, capsule ? 'rounded-full' : 'rounded-lg');
+      const target = {
+        width: (showing ? width : 0) + 'px',
+        height: (showing ? height : 28) + 'px',
+        borderRadius: radius,
+      };
+      if (reducedMotion()) Object.assign(node.style, target);
+      else {
+        // 胶囊令牌远大于实际高度，按可见半径插值，结束后恢复令牌。
+        const from = Math.min(parseFloat(getComputedStyle(node).borderTopLeftRadius), node.offsetHeight / 2);
+        const to = Math.min(parseFloat(radius), parseFloat(target.height) / 2);
+        const current = play(node, { ...target, borderRadius: [from + 'px', to + 'px'] },
+          !showing || preview ? 'fast' : 'base');
+        animation = current;
+        current.then(() => { if (current === animation) node.style.borderRadius = radius; });
+      }
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(body);
+    return () => { observer.disconnect(); animation?.stop(); animation = null; };
+  }, [showing, width, capsule, preview]);
+  return <div ref={outer} data-motion-surface="" {...props}>
+    <div ref={inner} style={{ width, maxHeight: 'inherit' }}>{children}</div>
+  </div>;
+}
+
+export function usePinLanding(ref, id) {
+  useLayoutEffect(() => {
+    if (!id || !ref.current || reducedMotion()) return;
+    const animation = play(ref.current, { borderBottomLeftRadius: ['1px', '50%'] }, 'fast');
+    return () => animation.stop();
+  }, [ref, id]);
+}
+
+export function useArrival(ref, key, from, pace = 'fast', lastChild = false) {
+  useLayoutEffect(() => {
+    const node = lastChild ? ref.current?.lastElementChild : ref.current;
+    if (!node || !key || reducedMotion()) return;
+    const animation = play(node, { opacity: [0.55, 1], transform: [from, 'none'] }, pace);
+    return () => animation.stop();
+  }, [ref, key, from, pace, lastChild]);
 }
 
 export function Collapse({ open, children, ...props }) {

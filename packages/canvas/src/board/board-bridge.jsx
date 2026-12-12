@@ -417,6 +417,18 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
     } else if (data.type === 'anchor-points' && data.points && typeof data.points === 'object') {
       anchorPoints = data.points;
+    } else if (data.type === 'comment-pointer' && state && iframe.isConnected &&
+        iframe.dataset.interactive === 'true' && plane?.dataset.mode === 'comment') {
+      let point = null;
+      if (data.point !== null) {
+        const { x, y } = data.point ?? {};
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 ||
+            x >= iframe.clientWidth || y >= iframe.clientHeight) return;
+        const rect = iframe.getBoundingClientRect();
+        point = { x: rect.left + x * rect.width / iframe.clientWidth, y: rect.top + y * rect.height / iframe.clientHeight };
+        if (document.elementFromPoint(point.x, point.y) !== iframe) return;
+      }
+      for (const listener of inspectionListeners) listener({ type: data.type, point });
     } else if (['inspect-select', 'shortcut', 'annotation-add'].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {

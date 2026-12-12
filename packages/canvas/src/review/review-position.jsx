@@ -11,6 +11,8 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
   const [projection, setProjection] = useState(null);
   const latest = useRef(null);
   latest.current = { scene, review, bridges };
+  // 同一标记由草稿转正文时保留投影和锚点订阅。
+  const targetId = review.draft?.type === 'add' ? review.draft.id : review.active;
   useLayoutEffect(() => {
     if (!visible) {
       setProjection(null);
@@ -23,6 +25,8 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       if (!viewport) return;
       const { scene, review, bridges } = latest.current;
       const { bounds } = measureViewport(viewport);
+      const sheet = viewport.closest('.workspace')?.querySelector('.change-sheet-popover:not([data-viewport-edge])');
+      if (sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
       const boards = new Map(scene.boards.map(board => [board.id, board]));
       const geometry = new Map();
       const anchors = new Map();
@@ -93,7 +97,8 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       }
       const adding = review.draft?.type === 'add';
       const anchor = point(adding ? review.draft.anchor : review.note, true, adding ? review.draft.id : review.note?.id);
-      const next = { bounds, pins, parked, anchor, draft: adding ? point(review.draft.anchor, false, review.draft.id) : null,
+      const next = {
+        bounds, pins, parked, anchor, adding, anchorId: targetId, moving: viewport.hasAttribute('data-camera-moving'),
         zoom: Number(viewport.style.getPropertyValue('--miyoo-camera-zoom')) || 1 };
       const signature = JSON.stringify(next);
       if (signature !== prior) {
@@ -102,8 +107,8 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
       }
       frame = requestAnimationFrame(measure);
     }
-    frame = requestAnimationFrame(measure);
+    measure();
     return () => cancelAnimationFrame(frame);
-  }, [area, visible]);
+  }, [area, visible, targetId]);
   return projection;
 }

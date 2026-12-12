@@ -1,18 +1,16 @@
 /* CSS transitions preserve the current value when a surface reverses direction. */
-[data-motion-presence], .desktop-panel {
+[data-motion-presence]:where(:not([data-motion-mini])), .desktop-panel {
   --motion-from: translate(0);
   opacity: 1;
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 .desktop-panel--left { --motion-from: translateX(-8px); }
 .desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: none; }
-[data-motion-presence="anchor"] { --motion-from: scale(.96); }
+[data-motion-surface] { width: 0; height: 28px; max-height: inherit; overflow: clip; border-radius: var(--rounded-full); }
+.ui-glass[data-motion-surface], .canvas-inline-stage .canvas-inline-composer { border-radius: var(--rounded-full); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
-[data-motion-presence="notice"] { --motion-from: translateY(-8px); }
-[data-motion-presence="fast"] {
-  transition-duration: var(--motion-fast);
-}
-[data-motion-presence][data-motion-exit], .desktop-panel[inert] {
+
+[data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel[inert] {
   opacity: 0;
   transform: var(--motion-from);
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
@@ -20,7 +18,7 @@
 }
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
-  [data-motion-presence]:not([data-motion-initial="false"]), .desktop-panel:not([inert]) {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"]), .desktop-panel:not([inert]) {
     opacity: 0;
     transform: var(--motion-from);
   }
@@ -106,7 +104,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-motion-presence], [data-motion-presence][data-motion-exit], .desktop-panel, .desktop-panel[inert],
+  [data-motion-presence]:where(:not([data-motion-mini])), [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel, .desktop-panel[inert],
   :is([popover], dialog.ui-dialog, dialog.ui-drawer),
   :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]),
   [data-motion-collapse], [data-motion-collapsed] {

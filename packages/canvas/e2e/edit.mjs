@@ -244,6 +244,9 @@ try {
     await waitFor(async () => !(await b.query(composer)), '编辑评论收起输入框');
     const editedRaw = await rawRead(annotations);
     assert.equal(editedRaw, addedRaw.replace('"P3 首行\\n第二行"', '"P3 已编辑"'));
+    assert.equal(await b.query(replyComposer), false);
+    await b.click('.canvas-inline-card .canvas-annotation-message');
+    await b.wait(replyComposer);
     await b.fill(replyComposer, 'P3 回复');
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.find(needle)['x-replies']?.length, '回复写盘');

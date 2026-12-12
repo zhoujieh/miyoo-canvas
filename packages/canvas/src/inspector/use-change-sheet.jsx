@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, styleReplyKey } from './change-sheet-model.mjs';
+import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
@@ -354,10 +354,18 @@ export function useChangeSheet({
   const verifyItems = useCallback(async itemIds => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
+    const reviewed = ids.map(id => state.items.find(item => item.id === id));
     return enqueue(async () => {
       setError('');
       try {
-        const current = payloadRef.current ?? await fetchChanges();
+        // MCP 的分项回报可能早于 SSE。只在用户刚核对的版本仍有效时使用最新整单 ETag。
+        const current = await fetchChanges();
+        for (const item of reviewed) {
+          const latest = current.data.items.find(entry => entry.id === item?.id);
+          if (!sameReviewVersion(item, latest)) {
+            throw new Error('待验条目已变化，请重新核对后再验证');
+          }
+        }
         const etag = etagRef.current ?? 'missing';
         const response = await fetch('/api/changes/verify', {
           method: 'POST',
@@ -399,7 +407,7 @@ export function useChangeSheet({
         return false;
       }
     });
-  }, [enqueue, fetchChanges, applyServerPayload]);
+  }, [enqueue, fetchChanges, applyServerPayload, state.items]);
 
   const reopenLegacyItem = useCallback(async itemId => {
     if (!itemId) return null;

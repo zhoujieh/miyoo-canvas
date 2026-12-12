@@ -49,6 +49,13 @@ export function canVerifyItem(item) {
     && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
 }
 
+export function sameReviewVersion(item, latest) {
+  return canVerifyItem(item) && canVerifyItem(latest) && item.id === latest.id
+    && item.projectId === latest.projectId && item.createdAt === latest.createdAt
+    && item.revision === latest.revision && item.deliveredRevision === latest.deliveredRevision
+    && item.updatedAt === latest.updatedAt;
+}
+
 export const styleReplyKey = item => JSON.stringify([item.id, item.createdAt]);
 
 export function canReplyToItem(item) {

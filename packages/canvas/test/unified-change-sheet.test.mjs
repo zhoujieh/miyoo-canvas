@@ -15,6 +15,7 @@ import {
   buildAgentDeliveryPayload,
   buildRefreshAcceptanceSnapshot,
   canVerifyItem,
+  sameReviewVersion,
   completeAgentDeliveryAttempt,
   createChangeSheetState,
   deriveSheetSummary,
@@ -568,5 +569,17 @@ test('#28 另一端已验证或删除属性时保留未保存的输入，不向�
     assert.match(html, /未发送的意见/);
     assert.match(html, /原属性已失效/);
     assert.doesNotMatch(html, /保存评论/);
+  }
+});
+
+test('#28 验证只接受刚核对过的条目版本，其他条目回报可改变整单版本', () => {
+  const seen = { projectId: 'cart', id: 'style:cart::#buy::color', createdAt: 't1', updatedAt: 't2',
+    status: 'done', revision: 2, deliveredRevision: 2 };
+  assert.ok(sameReviewVersion(seen, { ...seen }));
+  assert.equal(sameReviewVersion(seen, undefined), false);
+  for (const delta of [{ id: 'other' }, { projectId: 'other' }, { status: 'verified' }, { status: 'acked' },
+    { revision: 3, deliveredRevision: 3 }, { updatedAt: 't3' }, { createdAt: 't3' },
+    { hasUnverifiedFollowUp: true }, { removedFromSource: true }]) {
+    assert.equal(sameReviewVersion(seen, { ...seen, ...delta }), false, JSON.stringify(delta));
   }
 });

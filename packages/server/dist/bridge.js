@@ -363,6 +363,7 @@
     (document.body || document.documentElement).append(host);
     const selectionStyle = document.createElement('style');
     selectionStyle.textContent = `
+    :root[data-miyoo-comment-pointer], :root[data-miyoo-comment-pointer] * { cursor: none !important; }
     :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-tool="comment"]) [data-miyoo-canvas-hover] { outline: 1px dashed #9533ec !important; outline-offset: -1px !important; }
   `;
     (document.head || document.documentElement).append(selectionStyle);
@@ -550,6 +551,43 @@
     canvasHover = element;
     canvasHover?.setAttribute('data-miyoo-canvas-hover', '');
   }
+  // 仅向已绑定的父画布发送当前文档的像素坐标。与元素级 inspect-hover 独立。
+  let pointerFrame = 0, pointerOwner, pointerPoint;
+  function clearCommentPointer() {
+    if (!pointerPoint) return;
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+    pointerPoint = pointerOwner = null;
+    document.documentElement.removeAttribute('data-miyoo-comment-pointer');
+    signal('comment-pointer', { point: null });
+  }
+  function pointerEnabled() {
+    return canvas && binding && canvasInteractive && canvasTool === 'comment' && !space && !restoring &&
+      !document.hidden && canvasMetrics.clip;
+  }
+  function commentPointer(x, y, owner = null) {
+    if (!pointerEnabled() || !Number.isFinite(x) || !Number.isFinite(y) ||
+        x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) return clearCommentPointer();
+    pointerPoint = { x, y };
+    pointerOwner = owner;
+    if (pointerFrame) return;
+    pointerFrame = requestAnimationFrame(() => {
+      pointerFrame = 0;
+      if (!pointerEnabled() || (pointerOwner && document.elementFromPoint(pointerPoint.x, pointerPoint.y) !== pointerOwner.frame)) return clearCommentPointer();
+      if (!pointerOwner) document.documentElement.toggleAttribute('data-miyoo-comment-pointer', true);
+      signal('comment-pointer', { point: pointerPoint });
+    });
+  }
+  window.addEventListener('pointermove', event => {
+    if (!pointerEnabled() || event.pointerType === 'touch' || event.buttons || !canvasHit(event)) return clearCommentPointer();
+    commentPointer(event.clientX, event.clientY);
+  }, true);
+  window.addEventListener('pointerout', event => {
+    if (!event.relatedTarget && !pointerOwner) clearCommentPointer();
+  }, true);
+  for (const type of ['pointercancel', 'blur', 'pagehide']) window.addEventListener(type, clearCommentPointer);
+  document.addEventListener('visibilitychange', clearCommentPointer);
+
   function setCanvasTool(tool) {
     if (canvasTool === tool) return;
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
@@ -557,6 +595,7 @@
     editHit = null;
     renderMeasurement();
     setCanvasHover(null);
+    clearCommentPointer();
     canvasTool = tool;
     for (const record of nestedFrames.values()) nestedPost(record,'setCanvasTool',{tool});
     mode = tool === 'comment';
@@ -1253,6 +1292,7 @@
   }
 
   function disconnectNested(record) {
+    if (pointerOwner === record) clearCommentPointer();
     record.connected = false;
     record.synced = false;
     record.points = {};
@@ -1373,6 +1413,15 @@
       for (const other of nestedFrames.values()) if (other !== record) nestedPost(other,'clearSelection');
       const element = data.element && { ...data.element, selector: nestedSelector(record, data.element.selector) };
       signal('inspect-select', { element });
+    } else if (data.type === 'comment-pointer' && pointerEnabled() && record.synced) {
+      const point = data.point;
+      if (point === null) {
+        if (pointerOwner === record) clearCommentPointer();
+      } else if (Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
+          point.x >= 0 && point.x < record.frame.clientWidth && point.y >= 0 && point.y < record.frame.clientHeight) {
+        const mapped = nestedPoint(record, point);
+        commentPointer(mapped.x, mapped.y, record);
+      }
     } else if (data.type === 'annotation-add' && canvasTool === 'comment') {
       const { anchor, point } = data;
       signal('annotation-add', { point: nestedPoint(record, point), anchor: {
@@ -1456,6 +1505,7 @@
       canvasInteractive = active === true;
       canvasMetrics = metrics;
       if (!canvasInteractive) setCanvasHover(null);
+      if (!pointerEnabled()) clearCommentPointer();
       for (const record of nestedFrames.values()) {
         nestedPost(record,'canvas-metrics',{active:canvasInteractive,metrics:nestedMetrics(record)});
       }
@@ -2058,6 +2108,7 @@
     if (!binding || !canvasInteractive || event.code !== 'Space' || event.altKey || event.ctrlKey || event.metaKey ||
         event.isComposing || event.defaultPrevented || event.target.closest?.('input,textarea,select,button,a,[contenteditable],[role="button"]')) return;
     event.preventDefault();
+    clearCommentPointer();
     space = true;
     signal('space', { active: true });
   }, true);

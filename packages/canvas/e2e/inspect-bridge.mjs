@@ -235,7 +235,23 @@ try {
     }
     console.log('实测 模态叠层提升及归位、样式重放、错误帧口令、危险 CSS 拒绝通过');
 
+    const cursor = '[data-testid="comment-pointer-avatar"]';
+    async function checkPointer(selector, child = false) {
+      for (const fraction of [.35, .65]) {
+        const [x, y] = await screen(selector, child, [fraction, .5]);
+        await b.mouse('mouseMoved', x, y, 'none');
+        await waitFor(() => b.evaluate((cursor, x, y) => {
+          const rect = document.querySelector(cursor)?.getBoundingClientRect();
+          return rect && Math.hypot(rect.left - x, rect.bottom - y) < 2;
+        }, cursor, x, y), '头像尖角跟随同一元素内移动 ' + selector);
+        assert.equal(await dom((selector, child) => {
+          const doc = child ? document.querySelector('#component').contentDocument : document;
+          return getComputedStyle(doc.querySelector(selector)).cursor;
+        }, selector, child), 'none');
+      }
+    }
     async function note(selector, content, child) {
+      await checkPointer(selector, child);
       await clickFrame(selector, child);
       const composer = '.canvas-inline-composer textarea';
       await b.wait(composer);
@@ -280,6 +296,8 @@ try {
     await b.focus(plane);
     await b.key('z');
     await mode('preview');
+    await waitFor(async () => !await b.query(cursor), '退出评论移除指针');
+    assert.notEqual(await dom(() => getComputedStyle(document.querySelector('#open')).cursor), 'none');
     await clickFrame('#open');
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal')), '可信点击打开弹窗');
     await waitFor(async () => !await b.query(pin(scrolled.id)), '遮挡后隐藏钉子');

@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Theme, neutralTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, useReviewProjection } from './review-position';
 import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
+import { markerCameraShift } from './review-geometry.mjs';
 import { InlineReviewOverlay } from './inline-review';
 import {
   loadAuthorProfile,
@@ -70,6 +71,7 @@ export function useCanvasReview({
   const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage));
   const [pinHighlight, setPinHighlight] = useState(null);
   const [rowHighlight, setRowHighlight] = useState(null);
+  const [replying, setReplying] = useState(false);
   const [active, setActive] = useState(null);
   const [savedId, setSavedId] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -86,12 +88,13 @@ export function useCanvasReview({
   const noteMissing = Boolean(active && (!note || !boards.has(note.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !repliesOf(note).some(reply => reply.id === draft.replyId));
 
-  useEffect(() => {
-    if (savedId && stored.some(item => item.id === savedId)) {
-      setActive(savedId);
-      setSavedId(null);
-    }
-  }, [savedId, stored]);
+  // 等回执和本地数据都到齐，再一次提交正文，避免先卸载输入条造成空帧。
+  if (savedId && stored.some(item => item.id === savedId)) {
+    setDraft(null);
+    setReplying(false);
+    setActive(savedId);
+    setSavedId(null);
+  }
 
   useEffect(() => {
     if (noteMissing) {
@@ -170,7 +173,7 @@ export function useCanvasReview({
     setInspectorMessage('');
   }
 
-  async function open(item, scroll = false, focusBoard = selectBoard) {
+  async function open(item, scroll = false, focusBoard = selectBoard, reply = true) {
     if (!item || busy.current) return { ok: false, located: false };
     closeDraft();
     setSavedId(null);
@@ -214,6 +217,7 @@ export function useCanvasReview({
         busy.current = false;
       }
     }
+    setReplying(reply);
     setActive(item.id);
     return { ok: true, located };
   }
@@ -251,14 +255,35 @@ export function useCanvasReview({
   addFromFrame.current = add;
   useEffect(() => {
     if (!documentKey || mode !== 'comment') return;
-    return frame.subscribeInspection(message => {
+    // 跨源画板上方的浮层正在退场时，浏览器可能把一次点击直接交给父文档的
+    // iframe 元素。子文档事件不会冒泡到这里；仍按实际命中落点并走 captureAnchor。
+    function onFrameClick(event) {
+      const target = event.target;
+      if (!event.isTrusted || event.button !== 0 || !event.detail || event.defaultPrevented ||
+          !target.matches?.('iframe.board-live-frame[data-interactive="true"]') ||
+          !target.closest('.canvas-plane[data-mode="comment"]') ||
+          target.closest('[inert], [data-space-pan]') || target.closest('[data-board]')?.dataset.board !== selected ||
+          bridges.get(selected) !== frame || frame.documentKey !== documentKey ||
+          document.elementFromPoint(event.clientX, event.clientY) !== target) return;
+      const box = target.getBoundingClientRect();
+      const x = (event.clientX - box.left) / box.width;
+      const y = (event.clientY - box.top) / box.height;
+      const board = boards.get(selected);
+      if (board && x >= 0 && x < 1 && y >= 0 && y < 1) addFromFrame.current(board, { x, y });
+    }
+    document.addEventListener('click', onFrameClick, true);
+    const unsubscribe = frame.subscribeInspection(message => {
       const { point, anchor } = message;
       const targetBoard = boards.get(selected);
       if (message.type === 'annotation-add' && targetBoard && point?.width > 0 && point?.height > 0) {
         addFromFrame.current(targetBoard, { x: point.x / point.width, y: point.y / point.height }, anchor);
       }
     });
-  }, [frame, documentKey, mode, selected, boards]);
+    return () => {
+      document.removeEventListener('click', onFrameClick, true);
+      unsubscribe();
+    };
+  }, [frame, documentKey, mode, selected, boards, bridges]);
 
   function resume(parkedDraft) {
     if (!parkedDraft || busy.current) return;
@@ -355,8 +380,8 @@ export function useCanvasReview({
     void update(body, adding ? data.etags.annotations : draft.etag, {
       replay,
       saved() {
-        setDraft(null);
         if (adding) setSavedId(id);
+        else setDraft(null);
       },
     });
   }
@@ -402,6 +427,7 @@ export function useCanvasReview({
     onOpenHistory,
     pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
     active,
+    replying,
     note,
     draft,
     parked,
@@ -426,7 +452,7 @@ export function useCanvasReview({
     sendReply,
     edit,
     cancelEdit: () => setDraft(null),
-    setContent: text => setDraft(previous => previous && { ...previous, text }),
+    setContent: text => setDraft(previous => previous && previous.id === draft?.id ? { ...previous, text } : previous),
     requestDelete: (item, reply) => { setMessage(''); setRemove({ id: item.id, replyId: reply?.id }); },
     cancelDelete: () => setRemove(null),
     confirmDelete: () => {
@@ -458,6 +484,7 @@ export function CanvasAnnotations({
   changeItemsByAnnotationId = null,
   onMarkVerified,
   onZoomCluster,
+  onPositionMarker,
 }) {
   const projection = useReviewProjection({ scene, review, bridges, area, visible });
   const itemsById = useMemo(
@@ -465,15 +492,30 @@ export function CanvasAnnotations({
     [review.stored],
   );
   const isAdding = review.draft?.type === 'add';
+  const positioned = useRef(null);
+  useLayoutEffect(() => {
+    if (!isAdding) { positioned.current = null; return; }
+    const id = review.draft.id;
+    if (positioned.current === id || projection?.anchorId !== id || !projection.anchor) return;
+    positioned.current = id;
+    const { dx, dy } = markerCameraShift(projection.anchor, projection.bounds);
+    onPositionMarker(dx, dy);
+  }, [isAdding, review.draft?.id, projection, onPositionMarker]);
   const activeNote = isAdding ? null : review.note;
-  const activeBoard = activeNote ? scene.boards.find(entry => entry.id === activeNote.scene) : null;
+  const displayed = activeNote ?? itemsById.get(review.pinHighlight);
+  const activeBoard = displayed ? scene.boards.find(entry => entry.id === displayed.scene) : null;
   const activeState = activeBoard ? bridges.get(activeBoard.id)?.state : null;
-  const drifted = Boolean(activeNote && activeBoard && activeState && (
-    (activeNote.route !== undefined && activeState.route !== activeNote.route)
-    || (activeNote.device && (activeState.viewport.w !== activeNote.device.w || activeState.viewport.h !== activeNote.device.h))
-    || (activeNote.sceneTitle !== undefined && activeBoard.title !== activeNote.sceneTitle)
+  const drifted = Boolean(displayed && activeBoard && activeState && (
+    (displayed.route !== undefined && activeState.route !== displayed.route)
+    || (displayed.device && (activeState.viewport.w !== displayed.device.w || activeState.viewport.h !== displayed.device.h))
+    || (displayed.sceneTitle !== undefined && activeBoard.title !== displayed.sceneTitle)
   ));
-  const activeChangeItem = activeNote ? changeItemsByAnnotationId?.get(activeNote.id) : null;
+  // 保存后的首帧可能还没有新钉子的列表投影，沿用同一标记的落点。
+  const pins = projection?.pins ?? emptyItems;
+  const anchoredPins = activeNote && projection?.adding && projection.anchorId === activeNote.id && projection.anchor &&
+    review.items.some(item => item.id === activeNote.id) && !pins.some(pin => pin.id === activeNote.id)
+    ? [...pins, { ...projection.anchor, id: activeNote.id }] : pins;
+  const activeChangeItem = displayed ? changeItemsByAnnotationId?.get(displayed.id) : null;
   const canVerify = Boolean(activeChangeItem && canVerifyItem(activeChangeItem));
   const replyDraft = activeNote ? review.replies.get(activeNote.id) : undefined;
 
@@ -488,19 +530,19 @@ export function CanvasAnnotations({
     <InlineReviewOverlay
       visible={Boolean(visible)}
       onOpenHistory={review.onOpenHistory}
-      hoveredId={review.pinHighlight} onHoverChange={review.setPinHighlight}
+      onHoverChange={review.setPinHighlight}
       rowHighlight={review.rowHighlight}
       onResolve={activeChangeItem?.status === 'pending' && !activeChangeItem.legacyResolved &&
         !activeChangeItem.activeBatchId && !activeChangeItem.deliveredRevision ? review.resolveComment : undefined}
       showPassivePins={overlays}
       commentMode={mode === 'comment'}
       pointer={pointer}
-      pins={projection?.pins ?? []}
+      pins={anchoredPins}
       itemsById={itemsById}
-      activeNote={activeNote}
+      activeNote={activeNote} replying={review.replying}
       activePoint={!isAdding && activeNote ? projection?.anchor : null}
       draft={review.draft}
-      draftPoint={isAdding ? projection?.anchor : null}
+      draftPoint={isAdding ? projection?.anchor : null} moving={projection?.moving}
       parked={projection?.parked ?? []}
       bounds={projection?.bounds}
       zoom={projection?.zoom ?? 1}
@@ -511,14 +553,14 @@ export function CanvasAnnotations({
       drifted={drifted}
       canVerify={canVerify}
       removeTarget={review.remove}
-      onOpen={item => void review.open(item)}
+      onOpen={(item, reply = true) => void review.open(item, false, undefined, reply)}
       onResumeDraft={entry => {
         const parkedDraft = review.parked.find(item => item.id === entry?.id);
         if (parkedDraft) review.resume(parkedDraft);
       }}
       onZoomCluster={onZoomCluster}
       onChangeDraftText={review.setContent}
-      onSubmitDraft={text => review.submit(text)}
+      onSubmitDraft={review.submit}
       onStartEdit={review.edit}
       onSaveEdit={text => review.submit(text)}
       onCancelEdit={review.cancelEdit}

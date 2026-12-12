@@ -263,6 +263,22 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     }
   }, [boardFocus, follow, scene]);
 
+  const markerDraft = review.draft?.type === 'add' ? review.draft.id : null;
+  const previousMarker = useRef(null);
+  useLayoutEffect(() => {
+    if (previousMarker.current && !markerDraft && previousMarker.current !== review.active) stopCamera();
+    previousMarker.current = markerDraft;
+    setPointer(null);
+  }, [markerDraft, review.active, stopCamera]);
+
+  const positionMarker = useCallback((dx, dy) => {
+    stopCamera();
+    behavior.current = 'free';
+    if (!dx && !dy) return;
+    const { x, y, s } = adapter.getCamera();
+    animateCamera(adapter, { x: x - dx / s, y: y - dy / s, s }, clusterZoom, area.current);
+  }, [adapter, stopCamera]);
+
   const pan = useCallback((dx, dy) => {
     stopCamera();
     behavior.current = 'free';
@@ -270,9 +286,22 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     adapter.setCamera({ ...previous, x: previous.x - dx / previous.s, y: previous.y - dy / previous.s });
   }, [adapter]);
 
-  useEffect(() => {
-    if (mode !== 'comment') setPointer(null);
-  }, [mode]);
+  useLayoutEffect(() => {
+    setPointer(null);
+    if (!active || mode !== 'comment') return;
+    const clear = () => setPointer(null);
+    window.addEventListener('blur', clear);
+    const unsubscribe = selectedDocument && selectedFrame.subscribeInspection(message => {
+      if (message.type !== 'comment-pointer' || bridges.get(selected) !== selectedFrame ||
+          selectedFrame.documentKey !== selectedDocument || area.current?.hasAttribute('data-space-pan')) return;
+      if (message.point) setPointer({ ...message.point, frame: selectedDocument });
+      else setPointer(previous => previous?.frame === selectedDocument ? null : previous);
+    });
+    return () => {
+      window.removeEventListener('blur', clear);
+      unsubscribe?.();
+    };
+  }, [active, mode, selectedFrame, selectedDocument, selected, bridges]);
 
   useEffect(() => {
     if (!cameraControlRef) return;
@@ -464,6 +493,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
         (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
     if (space) event.preventDefault();
+    if (review.draft?.type === 'add') stopCamera();
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, blank: !space };
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
@@ -505,8 +535,10 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
         guides.move(event);
         movePan(event);
         if (mode === 'comment') {
-          if (event.target.closest?.('[data-canvas-controls]')) setPointer(null);
-          else setPointer({ x: event.clientX, y: event.clientY });
+          if (event.target.closest?.('.board-hit-target') && !event.buttons &&
+              event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
+            setPointer({ x: event.clientX, y: event.clientY });
+          } else setPointer(null);
         }
       }}
       onPointerLeave={() => { if (mode === 'comment') setPointer(null); }}
@@ -549,7 +581,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
       overlays={overlays} mode={mode} pointer={pointer}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}
-      onZoomCluster={expandCluster} />
+      onPositionMarker={positionMarker} onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;

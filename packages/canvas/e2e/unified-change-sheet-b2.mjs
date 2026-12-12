@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -15,7 +15,8 @@ import { waitFor, withBrowser } from './cdp.mjs';
 const packaged = process.argv.includes('--packaged');
 const { start } = packaged ? await import('../../server/dist/server.mjs') : await import('../../server/server.mjs');
 const mcpEntry = fileURLToPath(new URL(packaged ? '../../mcp/dist/mcp-stdio.mjs' : '../../mcp/server.mjs', import.meta.url));
-const core = process.argv.includes('--core');
+const markers = process.argv.includes('--markers');
+const core = process.argv.includes('--core') || markers;
 const narrow = process.argv.includes('--narrow');
 const theme = process.argv.includes('--dark') ? 'dark' : 'light';
 const shotDir = process.env.MIYOO_E2E_SHOT_DIR || '';
@@ -427,6 +428,13 @@ try {
     await b.click('#canvas-inspector button[aria-label="关闭检查器"]');
     await b.wait('#canvas-inspector[inert]');
 
+    if (markers) {
+      const { exerciseMarkers } = await import('./marker-motion.mjs');
+      await exerciseMarkers({ b, narrow, theme, stable, maybeShot, frameDom, shotDir, serverState });
+      assert.equal(sendCalls.length, 0);
+      return;
+    }
+
     if (core) {
       await runCheckout();
       return;
@@ -474,6 +482,7 @@ try {
     await b.wait(inlineBubble);
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '胶囊应更新为 1 项修改');
     await b.key('Escape');
+    await stable();
 
     // 3. V 编辑元素模式修改 #buy-btn 圆角 4px -> 8px -> 12px（同属性不重复计项，总数 2 项）
     await b.key('v');
@@ -562,7 +571,10 @@ try {
       await delay(80);
     }
     assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), 'dark');
-    await b.mouse('mouseMoved', ptHomeHover[0], ptHomeHover[1], 'none');
+    await b.click('button[aria-label="显示全部"]');
+    await stable();
+    const hoverHome = await getBoardPoint('home');
+    await b.mouse('mouseMoved', ...hoverHome, 'none');
     await b.wait(commentPointerAvatar);
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill, commentAuthorChip, commentPointerAvatar] });
     await maybeShot('02-dark-desktop-overlays-hidden.png');
@@ -670,12 +682,53 @@ try {
     assert.equal(sendCalls.length, 1);
     await maybeShot('partial-refresh.png');
 
+    // 记录第二次回报到验证的真实顺序。只读采样，不代理应用请求或替它刷新。
+    await b.call('Network.enable');
+    const verification = [];
+    const trace = [];
+    const requests = new Map();
+    const offSse = b.on('Network.eventSourceMessageReceived', ({ eventName, data }) => {
+      if (eventName === 'changes') trace.push(['SSE', Date.now(), JSON.parse(data).etag]);
+    });
+    const offRequest = b.on('Network.requestWillBeSent', ({ requestId, request }) => {
+      if (!request.url.startsWith(app.origin + '/api/changes')) return;
+      const match = Object.entries(request.headers).find(([key]) => key.toLowerCase() === 'if-match')?.[1];
+      requests.set(requestId, [request.method, new URL(request.url).pathname, match]);
+      trace.push(['request', Date.now(), ...requests.get(requestId)]);
+    });
+    const offResponse = b.on('Network.responseReceived', ({ requestId, response }) => {
+      const original = requests.get(requestId);
+      if (!original) return;
+      trace.push(['response', Date.now(), ...original, response.status]);
+      if (original[1] === '/api/changes/verify') verification.push(response.status);
+    });
+    const offFinished = b.on('Network.loadingFinished', ({ requestId }) => {
+      const original = requests.get(requestId);
+      if (!original) return;
+      void b.call('Network.getResponseBody', { requestId }).then(({ body }) => {
+        const payload = JSON.parse(body);
+        trace.push(['version', Date.now(), ...original, payload.etag, payload.summary?.remaining, payload.code]);
+      }).catch(() => trace.push(['body unavailable', ...original]));
+    });
+    await b.evaluate(() => {
+      window.verifyClicks = [];
+      document.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (!button?.closest('[data-change-item-id]')) return;
+        window.verifyClicks.push([Date.now(), event.clientX, event.clientY,
+          button.closest('[data-change-item-id]').dataset.changeItemId, button.textContent.trim(),
+          document.activeElement === button, document.querySelector('[data-testid="change-sheet-trigger"]')?.textContent]);
+      }, true);
+    });
     // 补齐件数并报告 batch1 完成，已完成的圆角不应被重复结算。
     serverState.buttonText = '去结算 (2)';
-    await mcpBound.tool('miyoo_report_changes', {
+    const completion = await mcpBound.tool('miyoo_report_changes', {
       batchId: batch1,
       results: got1.batch.items.map(item => ({ id: item.id, revision: item.revision, summary: '已按要求修改完成' })),
     });
+    trace.push(['MCP', Date.now(), completion.applied, completion.ignored]);
+    assert.deepEqual(completion.applied, got1.batch.items.filter(item => item.kind === 'comment').map(item => item.id));
+    assert.deepEqual(completion.ignored, [{ id: radius.id, reason: 'stale_batch' }]);
     await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'report 后同时提供刷新当前页并验收');
 
     // 单页刷新验收：只重载 cart；已交付 12px 圆角草稿不得覆盖上游 16px，未送出 #cart-title 24px 字号新草稿必须保留！
@@ -699,7 +752,24 @@ try {
 
     // 验收第 1 项（#buy-btn 圆角）：3 -> 2
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
-    await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');
+    try {
+      await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');
+    } finally {
+      const disk = JSON.parse(await readFile(path.join(canvasDir, 'changes.json'), 'utf8'));
+      const clicks = await b.evaluate(() => window.verifyClicks);
+      console.log('验证时序', JSON.stringify({ trace, clicks, verification, ui: await b.text(triggerPill),
+        disk: disk.items.map(item => [item.id, item.status, item.revision]) }));
+      offSse();
+      offRequest();
+      offResponse();
+      offFinished();
+      await maybeShot('count-result.png');
+    }
+    assert.deepEqual(verification, [200], '一次主动验证只发送一次');
+    const checked = await readSheet();
+    assert.equal(checked.data.items.find(item => item.id === radius.id).status, 'verified');
+    assert.equal(checked.data.items.find(item => item.selector === '#cart-title').after, '24px');
+    assert.equal(checked.summary.remaining, 2);
 
     // 6. 评论项补评返修 + 迟到旧批回执拦截 + 发送返修与未送出新草稿 batch2 -> 深色/窄屏截图 -> 逐项验证 2 -> 1 -> 0
     await clickButtonByText('评论', '[data-change-item-id^="comment:"]');
@@ -768,9 +838,10 @@ try {
       if (response.url.endsWith('/api/changes') && response.status === 409) conflicts.push(response.status);
     });
     let paused;
+    const continued = [];
     const offFetch = b.on('Fetch.requestPaused', ({ request, requestId }) => {
       if (!paused && request.method === 'PATCH') paused = requestId;
-      else void b.call('Fetch.continueRequest', { requestId });
+      else continued.push(b.call('Fetch.continueRequest', { requestId }));
     });
     await b.call('Fetch.enable', { patterns: [{ urlPattern: app.origin + '/api/changes' }] });
     await clickButtonByText('保存评论', titleRow);
@@ -794,8 +865,9 @@ try {
     assert.equal(second, 200);
     await b.call('Fetch.continueRequest', { requestId: paused });
     await waitFor(async () => !(await b.query(input)), '冲突重试保存成功');
-    await b.call('Fetch.disable');
     offFetch();
+    await Promise.all(continued);
+    await b.call('Fetch.disable');
     offNetwork();
     assert.deepEqual(conflicts, [409]);
     await clickButtonByText('评论', titleRow);
@@ -850,7 +922,12 @@ try {
     // 7. 派单失败（definiteNotSent）与发送超时（unconfirmed）+ 校验回执 + 确认风险废止重发
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
+    // 上一步定位了购物车，先用画布命令让首页回到可点击区域。
+    await b.click('button[aria-label="显示全部"]');
+    await stable();
     const ptHome = await getBoardPoint('home', 0.5, 0.45);
+    assert.equal(await b.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[data-board]')?.dataset.board,
+      ptHome), 'home');
     await b.clickAt(...ptHome);
     await b.wait(inlineComposer);
     await b.insert('首页标题再加粗一点');
@@ -1033,7 +1110,11 @@ try {
       await count(2);
       assert.match(await b.text(inlineBubble), /测试作者.*显示已选件数/);
       assert.equal(await b.query(sheetPopover), false);
-      await b.fill(inlineBubble + ' textarea', '仅在有选中商品时显示');
+      assert.equal(await b.query(inlineBubble + ' textarea'), false);
+      await b.click(inlineBubble + ' .canvas-annotation-message');
+      await b.wait(inlineBubble + ' textarea');
+      assert.ok(await b.evaluate(sel => document.activeElement.matches(sel), inlineBubble + ' textarea'));
+      await b.insert('仅在有选中商品时显示');
       await b.key('Enter');
       await waitFor(async () => (await b.text(inlineBubble)).includes('仅在有选中商品时显示'), '原地补评');
       await count(2);
