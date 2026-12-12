@@ -304,7 +304,7 @@ if (p19) {
         await sampleOriginalGlassEdges(browser, '.canvas-controls .ui-tool-capsule',
           path.join(directory, `tool-capsule-${theme}.png`));
       } else if (info.state === 'S5a') {
-        await browser.evaluate(() => { document.querySelector('.style-handoff .ui-panel-body').scrollTop = 32; });
+        await browser.evaluate(() => { document.querySelector('.change-sheet-scroll').scrollTop = 32; });
         await browser.shot(path.join(directory, 'handoff-footer-light.png'));
       } else await capture(browser, info);
     }, theme === 'light' ? ['S2', 'S5a', 'S13'] : ['S2', 'S13'], { theme, sizes: [[1440, 900]] });

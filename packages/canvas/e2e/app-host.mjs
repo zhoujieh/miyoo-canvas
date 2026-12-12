@@ -1,6 +1,7 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -48,7 +49,7 @@ try {
 
   await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
     schema: 'miyoo/0',
-    id: 'p24b-e2e',
+    id: projectIdFor(await realpath(project)),
     services: [{ id: 'app', origin: `http://127.0.0.1:${upstreamPort}`, proxy: true }],
     policy: { liveBudget: { maxFrames: 10, areaRatio: 1 } },
   }, null, 2));
@@ -127,9 +128,6 @@ try {
       await b.focus(plane);
       await b.key('v');
       await b.wait(plane + '[data-mode="edit"]');
-      if (!await b.query(inspector)) {
-        await b.click('button[aria-label="属性 / 修改单"], button[aria-label="打开检查器"]');
-      }
       await b.wait(inspector);
       await b.wait('.ui-board-properties [data-testid="stack-status"]');
       await b.focus(plane);
@@ -211,9 +209,7 @@ try {
       await b.focus(plane);
       await b.key('v');
       await b.wait(plane + '[data-mode="edit"]');
-      if (!await b.query(inspector)) {
-        await b.click('button[aria-label="属性 / 修改单"], button[aria-label="打开检查器"]');
-      }
+      await b.wait(inspector);
       await b.wait('.ui-board-properties [data-testid="stack-status"]');
       const info = await b.evaluate(() => ({
         stack: document.querySelector('[data-testid="stack-status"]')?.textContent ?? null,

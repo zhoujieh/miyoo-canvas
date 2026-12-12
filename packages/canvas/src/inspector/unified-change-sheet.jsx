@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Glyph } from '../ui/icons';
+import { Glyph, MorphGlyph } from '../ui/icons';
 import { Button, Code, HStack, IconButton, Text, TextInput, VStack } from '../ui/controls';
-import { PanelAlertDialog, PanelHeader, PanelShell, Pill } from '../ui';
+import { PanelAlertDialog, PanelHeader, PanelShell, Pill, Segmented } from '../ui';
+import { MotionList, Crossfade } from '../ui/motion';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from '../review/review-author-popover';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
@@ -36,7 +37,7 @@ export function ChangeSheetTriggerPill({ count, open = false, onToggle }) {
     aria-controls="unified-change-sheet-popover"
     onClick={onToggle}>
     <span className="change-sheet-trigger-count">{count} 项修改</span>
-    <Glyph name={open ? 'ChevronDown' : 'ChevronRight'} size={14} />
+    <MorphGlyph kind="sheet" name={open ? 'ChevronDown' : 'ChevronRight'} size={16} />
   </Pill>;
 }
 
@@ -47,13 +48,13 @@ function StyleSummary({ item }) {
       <Code>{item.before || '—'}</Code>
       <Text type="caption" color="secondary">→</Text>
       <Code>{item.after || '—'}</Code>
-      {item.token?.reference && <Text type="caption" color="secondary">· {item.token.reference}</Text>}
+      {item.token && <Text type="caption" color="secondary">· {item.token.reference ?? item.token}</Text>}
     </HStack>
     {item.note && <Text type="caption" color="secondary">{item.note}</Text>}
   </VStack>;
 }
 
-function CommentSummary({ item, authorProfile }) {
+function CommentSummary({ item, authorProfile, status, showStatus }) {
   const identity = resolveAuthorIdentity({
     author: item.author,
     'x-author-avatar': item.authorAvatar,
@@ -63,26 +64,26 @@ function CommentSummary({ item, authorProfile }) {
     + (item.replies ?? []).reduce((sum, reply) => sum + (reply['x-attachments']?.length ?? 0), 0);
   const latestReply = replyCount > 0 ? item.replies[replyCount - 1] : null;
 
-  return <VStack gap={0.5}>
-    <HStack gap={0.5} align="center">
-      <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={18} />
-      <Text size="sm" weight="semibold">{identity.name}</Text>
-      {item.createdAt && (
-        <Text type="caption" color="secondary">{relativeAnnotationTime(item.createdAt)}</Text>
-      )}
-      {attachmentCount > 0 && (
-        <Text type="caption" color="secondary">
-          <Glyph name="Paperclip" size={12} /> {attachmentCount}
-        </Text>
-      )}
-    </HStack>
-    <Text size="sm" maxLines={2}>{item.text}</Text>
-    {latestReply && (
-      <Text type="caption" color="secondary" maxLines={1}>
-        回复（{replyCount}）：{latestReply.text}
-      </Text>
-    )}
-  </VStack>;
+  return <>
+    <span className="review-avatar" aria-hidden="true">
+      <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
+      {showStatus && item.legacyResolved && <span className="review-avatar-status"><Glyph name="Check" size={12} /></span>}
+    </span>
+    <span className="review-row-content">
+      <span className="review-row-heading">
+        <span className="review-row-author">{identity.name}</span>
+        <span className="review-row-time">{relativeAnnotationTime(item.createdAt)}</span>
+        <span className="review-row-meta">
+          {attachmentCount > 0 && <span className="ui-review-attachments" aria-label={attachmentCount + ' 个附件'}>
+            <Glyph name="Paperclip" size={16} />{attachmentCount}
+          </span>}
+          {status}
+        </span>
+      </span>
+      <span className="ui-list-text review-row-text">{item.text}</span>
+      {latestReply && <span className="ui-list-text review-row-text">回复（{replyCount}）：{latestReply.text}</span>}
+    </span>
+  </>;
 }
 
 function GenericSummary({ item }) {
@@ -109,9 +110,11 @@ function ChangeItemRow({
   onVerify,
   onAddReply,
   onRestoreLegacy,
+  showStatus, review,
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
+  const [saving, setSaving] = useState(false);
   const descriptor = describeChangeKind(item.kind, item.kindLabel);
   const verified = item.status === CHANGE_STATUS.VERIFIED;
   const legacyResolved = Boolean(item.legacyResolved) && !verified;
@@ -121,36 +124,55 @@ function ChangeItemRow({
   const statusLabel = item.removedFromSource
     ? '源评论已删除'
     : legacyResolved
-      ? '旧已处理（待确认）'
+      ? '已处理'
       : item.hasUnverifiedFollowUp
         ? '待返修'
         : (STATUS_LABELS[item.status] ?? '待发送');
 
-  function submitReply(event) {
-    event?.preventDefault?.();
+  async function submitReply(event) {
+    event.preventDefault();
     const trimmed = replyText.trim();
-    if (!trimmed) return;
-    onAddReply?.(item.id, trimmed);
-    setReplyText('');
-    setReplyOpen(false);
+    if (!trimmed || saving) return;
+    setSaving(true);
+    try {
+      if (await onAddReply(item.id, trimmed)) {
+        setReplyText('');
+        setReplyOpen(false);
+      }
+    } finally {
+      setSaving(false);
+    }
   }
 
-  return <div className="change-sheet-row" data-change-item-id={item.id}
+  const comment = item.kind === 'comment';
+  const canResolve = review && comment && !legacyResolved && item.status === CHANGE_STATUS.PENDING && !item.deliveredRevision && !item.activeBatchId;
+  return <div className={comment ? "change-sheet-row review-row" : "change-sheet-row"} data-change-item-id={item.id}
+    data-annotation-id={item.annotationId} data-resolved={legacyResolved || undefined}
+    data-review-highlighted={comment && review?.pinHighlight === item.annotationId || undefined}
+    onPointerEnter={() => review?.setRowHighlight(item.annotationId)}
+    onPointerLeave={() => review?.setRowHighlight(null)}
     data-selected={selected || undefined}
     data-verified={verified || undefined}>
-    <button type="button" className="change-sheet-row-button"
+    <button type="button" className={'ui-list-row change-sheet-row-button' + (comment ? ' review-row-main' : '')}
       onClick={() => onLocate?.(item)}
       aria-current={selected || undefined}>
-      <span className="ui-pill change-sheet-kind-badge" data-kind={item.kind}>
-        {descriptor.badgeLabel}
-      </span>
-      <div className="change-sheet-row-body">
-        {item.kind === 'style' ? <StyleSummary item={item} />
-          : item.kind === 'comment' ? <CommentSummary item={item} authorProfile={authorProfile} />
-            : <GenericSummary item={item} />}
-      </div>
-      <Text type="caption" color="secondary">{statusLabel}</Text>
+      {comment ? <CommentSummary item={item} authorProfile={authorProfile} showStatus={showStatus} status={statusLabel} /> : <>
+        <span className="ui-pill change-sheet-kind-badge" data-kind={item.kind}>{descriptor.badgeLabel}</span>
+        <div className="change-sheet-row-body">
+          {item.kind === 'style' ? <StyleSummary item={item} /> : <GenericSummary item={item} />}
+        </div>
+        <Text type="caption" color="secondary">{statusLabel}</Text>
+      </>}
     </button>
+
+    {comment && <div className="review-row-actions">
+      {legacyResolved ? <IconButton size="sm" variant="ghost" label="转为待改" tooltip="转为待改"
+        icon={<Glyph name="RotateCcw" />} onClick={() => onRestoreLegacy?.(item.id)} /> : canResolve ? <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
+        data-annotation-status-action="标记已处理" icon={<Glyph name="Check" />}
+        onClick={() => review.resolveComment(item.annotationId)} /> :
+        <IconButton size="sm" variant="ghost" label="查看讨论" tooltip="查看讨论"
+          icon={<Glyph name="MessageSquare" />} onClick={() => onLocate?.(item)} />}
+    </div>}
 
     {(missingTarget || item.anchorState === 'missing') && (
       <Text type="caption" role="status" className="change-sheet-status-error">
@@ -179,19 +201,12 @@ function ChangeItemRow({
       </div>
     )}
 
-    {legacyResolved && (
-      <div className="change-sheet-row-actions">
-        <Button size="sm" variant="secondary" label="转为待改"
-          onClick={() => onRestoreLegacy?.(item.id)} />
-      </div>
-    )}
-
     {replyOpen && !verified && (
       <form className="change-sheet-reply-box" onSubmit={submitReply}>
         <TextInput size="sm" label="补充修改意见" isLabelHidden width="100%"
-          placeholder="补充具体返修要求…" value={replyText} onChange={setReplyText} />
+          placeholder="补充具体返修要求…" isDisabled={saving} value={replyText} onChange={setReplyText} />
         <IconButton size="sm" variant="primary" type="submit" label="保存评论"
-          icon={<Glyph name="ArrowUp" />} isDisabled={!replyText.trim()} />
+          icon={<Glyph name="ArrowUp" />} isDisabled={saving || !replyText.trim()} />
       </form>
     )}
   </div>;
@@ -202,7 +217,7 @@ function ChangeItemRow({
  */
 export function UnifiedChangeSheet({
   state,
-  open = false,
+  styles, review, narrow,
   authorProfile,
   missingTargetIds = null,
   onClose,
@@ -221,18 +236,19 @@ export function UnifiedChangeSheet({
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
-  const pages = useMemo(() => {
-    const activeItems = (state?.items ?? []).filter(item =>
-      !item.removedFromSource && (!item.legacyResolved || item.status === CHANGE_STATUS.VERIFIED));
-    return groupChangeItems(activeItems);
-  }, [state?.items]);
-  const legacyItems = useMemo(
-    () => (state?.items ?? []).filter(item =>
-      item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED),
-    [state?.items],
-  );
-
-  if (!open || !state) return null;
+  const [filter, setFilter] = useState('open');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const currentFilter = summary.remaining ? filter : 'resolved';
+  const pages = useMemo(() => groupChangeItems((state?.items ?? []).filter(item => {
+    if (item.removedFromSource) return false;
+    const history = Boolean(item.legacyResolved) || item.status === CHANGE_STATUS.VERIFIED;
+    return currentFilter === 'all' || history === (currentFilter === 'resolved');
+  })), [state?.items, currentFilter]);
+  const orphans = (review?.stored ?? []).filter(note => note.status === 'orphaned' &&
+    !state.items.some(item => item.annotationId === note.id));
+  const localStyles = state.items.filter(item => item.kind === 'style' && styles?.drafts.has(item.sceneId));
+  const canClear = localStyles.length > 0 && localStyles.every(item =>
+    item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
 
   const { delivery, bindingSummary } = state;
   const hasError = delivery?.phase === DELIVERY_PHASE.ERROR && delivery?.message;
@@ -288,10 +304,6 @@ export function UnifiedChangeSheet({
               onClick={() => onRefreshCurrentPage()} />
           )}
         </div>;
-      case 'all_verified':
-        return <Button size="sm" variant="secondary" width="100%"
-          label="全部已验证，收起" icon={<Glyph name="Check" />}
-          onClick={() => onClose?.()} />;
       default:
         return null;
     }
@@ -299,15 +311,28 @@ export function UnifiedChangeSheet({
 
   return <>
     <PanelShell id="unified-change-sheet-popover" className="change-sheet-popover"
+      data-viewport-edge={narrow ? undefined : "left"}
       role="region" aria-label="修改单" data-testid="unified-change-sheet"
       header={<PanelHeader title="修改单"
-        subtitle={summary.remaining > 0 ? `${summary.remaining} 项待办` : '已全部验证'}
-        actions={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
-          onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
-          onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
-          placement="above" alignment="end" triggerLabel="设置评论作者与头像" /> : null}
+        subtitle={summary.remaining > 0 ? `${summary.remaining} 项待办` : '修改历史'}
         onClose={onClose} />}>
-      <div className="change-sheet-scroll">
+      {summary.remaining > 0 && (summary.legacy + summary.verified > 0 || filter !== 'open') &&
+        <Segmented label="修改状态" value={filter} onChange={setFilter}
+          options={[{ value: 'open', label: '待办' }, { value: 'resolved', label: '历史' }, { value: 'all', label: '全部' }]} />}
+      {review?.inspectorMessage && <Text role="status" type="caption">{review.inspectorMessage}</Text>}
+      <div className="change-sheet-scroll review-scroll" onScroll={event => {
+        const list = event.currentTarget;
+        list.toggleAttribute('data-list-scrolled', list.scrollTop > 0);
+      }}>
+        {onChangeAuthorName && (
+          <div className="change-sheet-author-bar">
+            <Text type="caption" color="secondary">评论身份 · {authorProfile?.name}</Text>
+            <ReviewAuthorPopover profile={authorProfile}
+              onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
+              onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
+              placement="below" alignment="end" triggerLabel="设置评论作者与头像" />
+          </div>
+        )}
         {bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
           <div className="change-sheet-banner" role="status">
             <Text type="caption" className="change-sheet-status-warning">
@@ -316,51 +341,48 @@ export function UnifiedChangeSheet({
           </div>
         )}
 
-        {!pages.length && !legacyItems.length && (
+        {orphans.length > 0 && <VStack gap={0.5}>
+          <Text size="sm" weight="semibold">孤立标注（{orphans.length}）</Text>
+          {orphans.map(note => <Text key={note.id} size="sm">{note.sceneTitle || note.scene} · {note.text}</Text>)}
+        </VStack>}
+        {!pages.length && !orphans.length && (
           <Text size="sm" color="secondary">当前项目暂无待改项。</Text>
         )}
 
-        {pages.map(page => (
-          <VStack key={page.sceneId} gap={1}>
-            <HStack gap={0.5} align="center" justify="between">
-              <Text size="sm" weight="semibold">{page.sceneTitle}</Text>
-              <Code color="secondary">{page.route}</Code>
-            </HStack>
-            {page.elements.map(element => (
-              <div key={element.elementKey} className="change-sheet-element-group">
-                <Text type="caption" color="secondary">
-                  {element.elementText || '页面元素'} {element.selector ? `· ${element.selector}` : ''}
-                </Text>
-                {element.items.map(item => (
-                  <ChangeItemRow key={item.id} item={item}
-                    selected={state.selectedItemId === item.id}
+        <Crossfade key={currentFilter} className="change-sheet-list review-sidebar-list">
+          {pages.map(page => {
+            const draft = styles?.drafts.get(page.sceneId);
+            return <VStack key={page.sceneId} gap={1}>
+              <HStack gap={0.5} align="center" justify="between">
+                <Text size="sm" weight="semibold">{page.sceneTitle}</Text>
+                <Code color="secondary">{page.route}</Code>
+              </HStack>
+              {draft && <Text type="caption" color="secondary">
+                {draft.device?.w} × {draft.device?.h} {draft.code?.map(ref => ref.path + (ref.line ? ':' + ref.line : '')).join('、')}
+              </Text>}
+              <MotionList items={page.elements} itemKey={element => element.elementKey} renderItem={element => {
+                const target = draft?.elements.find(entry => entry.selector === element.selector);
+                const editable = target && element.items.some(item => item.kind === 'style') &&
+                  element.items.every(item => item.kind !== 'style' || item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
+                return <div className="change-sheet-element-group">
+                  {element.selector && <div className="ui-draft-heading" data-draft-heading={element.selector}>
+                    <span className="ui-text" data-draft-name="" data-type="title">{element.elementText || '页面元素'}</span>
+                    <span className="ui-text" data-draft-identifier="" data-type="mono">{element.tag || '元素'} · {element.selector}</span>
+                    <span className="ui-badge" data-draft-count="">{element.items.length}</span>
+                  </div>}
+                  {element.items.map(item => <ChangeItemRow key={item.id} item={item}
+                    showStatus={currentFilter === 'all'} review={review} selected={state.selectedItemId === item.id}
                     authorProfile={authorProfile}
                     missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
-                    onLocate={onLocateItem}
-                    onVerify={onVerifyItem}
-                    onAddReply={onAddFollowUpReply}
-                    onRestoreLegacy={onRestoreLegacyItem} />
-                ))}
-              </div>
-            ))}
-          </VStack>
-        ))}
-
-        {legacyItems.length > 0 && (
-          <VStack gap={0.5} className="change-sheet-element-group">
-            <Text type="caption" color="secondary">历史已处理记录（{legacyItems.length} · 需人工确认）</Text>
-            {legacyItems.map(item => (
-              <ChangeItemRow key={item.id} item={item}
-                selected={state.selectedItemId === item.id}
-                authorProfile={authorProfile}
-                missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
-                onLocate={onLocateItem}
-                onVerify={onVerifyItem}
-                onAddReply={onAddFollowUpReply}
-                onRestoreLegacy={onRestoreLegacyItem} />
-            ))}
-          </VStack>
-        )}
+                    onLocate={onLocateItem} onVerify={onVerifyItem}
+                    onAddReply={onAddFollowUpReply} onRestoreLegacy={onRestoreLegacyItem} />)}
+                  {editable && <TextInput size="sm" label="修改意图" value={target.note ?? ''}
+                    onChange={value => styles.note(draft, target, value)} />}
+                </div>;
+              }} />
+            </VStack>;
+          })}
+        </Crossfade>
       </div>
 
       <footer className="change-sheet-footer">
@@ -375,9 +397,15 @@ export function UnifiedChangeSheet({
         {!hasError && !isUnconfirmed && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
           <Text type="caption" role="status" color="secondary">{delivery.message}</Text>
         )}
-        {renderFooterAction()}
+        {canClear && currentFilter !== 'resolved' && <Button size="sm" label="清空未发送样式" variant="ghost"
+          onClick={() => setConfirmClear(true)} />}
+        {summary.remaining > 0 && currentFilter !== 'resolved' && renderFooterAction()}
       </footer>
     </PanelShell>
+
+    {confirmClear && <PanelAlertDialog isOpen onOpenChange={setConfirmClear}
+      title="清空未发送样式？" description="还原当前样式草稿，已交付记录和评论将保留。"
+      actionLabel="确认清空" onAction={() => { setConfirmClear(false); void styles.clear(); }} />}
 
     {confirmSupersede && (
       <PanelAlertDialog isOpen

@@ -257,15 +257,15 @@ async function inspect(browser, { tools, project, width }, reduced) {
   await pause();
   await sample('选中框', '.ui-board-selection', () => activate(board + ' .board-title'), { duration: 120 });
   await keyboard('c');
-  await click(action('查看评审'));
+  await click('[data-testid="change-sheet-trigger"]');
   await click('[data-board="board-1"] .board-title');
   await pause();
   const row = '.review-row[data-annotation-id]';
-  const filter = '.review-inspector .ui-segmented';
+  const filter = '.change-sheet-popover .ui-segmented';
   await browser.wait(row);
   await sample('标注气泡打开', '.ui-annotation-presence', () => click(row + ' .review-row-main'));
-  await sample('标注气泡关闭', '.ui-annotation-presence', () => click(action('关闭标注')), { duration: 120 });
-  await sample('行内操作', '.review-row-actions', () => hover(row + ' .review-row-main'), { duration: 120 });
+  await sample('标注气泡关闭', '.ui-annotation-presence', () => click(action('收起讨论')), { duration: 120 });
+  await sample('行内操作', '.review-row-actions', () => hover('[data-annotation-id="note-2"] .review-row-main'), { duration: 120 });
   await sample('分段滑块', filter + ' .ui-segment-thumb', () => activate(filter + ' button[data-value="all"]'));
   await sample('筛选内容替换', list, () => activate(filter + ' button[data-value="open"]'), { duration: 180 });
 
@@ -283,6 +283,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
   const pin = '[data-motion-presence="pin"]:has([data-annotation-pin-id="note-motion-census"]), [data-annotation-pin-id="note-motion-census"]';
   await sample('标注钉新增', pin, () => writeNotes([...data.items, note]));
   await sample('标注钉删除', pin, () => writeNotes(data.items), { duration: 120 });
+  await click('[data-testid="change-sheet-trigger"]');
   if (!await browser.query(desktop + ':not([inert])')) await activate(cupboard);
   await pause();
   const group = '.scene-nav-group button.ui-section-header';

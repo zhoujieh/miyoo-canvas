@@ -156,6 +156,102 @@
           }
         }
       }
+    },
+    "agentBindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "defaultAgent": {
+          "$ref": "#/$defs/agentBindingTarget"
+        },
+        "services": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/agentBindingTarget"
+          }
+        },
+        "scenes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/agentBindingTarget"
+          }
+        }
+      }
+    }
+  },
+  "not": {
+    "required": [
+      "agentBindings",
+      "x-agent-bindings"
+    ]
+  },
+  "$defs": {
+    "agentBindingTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agentId"
+      ],
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "host": {
+          "enum": [
+            "orca",
+            "custom-adapter",
+            "none"
+          ]
+        },
+        "channel": {
+          "enum": [
+            "orca",
+            "custom-adapter",
+            "none"
+          ]
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^orca_session_id:[0-9a-fA-F-]{8,64}$"
+        },
+        "environment": {
+          "const": "local"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "canWake": {
+          "type": "boolean"
+        },
+        "now": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sessionType": {
+          "type": "string"
+        },
+        "isTerminal": {
+          "type": "boolean"
+        },
+        "ambiguous": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

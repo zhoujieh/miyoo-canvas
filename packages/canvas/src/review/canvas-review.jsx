@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Theme, neutralTheme } from '../ui/controls';
+import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
 import { contentSize, useReviewProjection } from './review-position';
 import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
@@ -22,10 +23,10 @@ const repliesOf = note => Array.isArray(note?.['x-replies'])
   ? note['x-replies'].filter(reply => typeof reply?.id === 'string' && typeof reply.text === 'string')
   : emptyItems;
 
-export function waitForFrame(bridges, scene, route) {
+export function waitForFrame(bridges, scene, route, previousKey) {
   function ready() {
     const frame = bridges.get(scene);
-    return frame?.ready && (!route || frame.state.route === route) ? frame : null;
+    return frame?.ready && (!previousKey || previousKey !== frame.documentKey) && (!route || frame.state.route === route) ? frame : null;
   }
   const frame = ready();
   if (frame) return Promise.resolve(frame);
@@ -53,6 +54,7 @@ export function useCanvasReview({
   mode,
   selected,
   changeItemsByAnnotationId = null,
+  onOpenHistory,
 }) {
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(() => stored.filter(item => {
@@ -66,6 +68,8 @@ export function useCanvasReview({
   }), [stored, changeItemsByAnnotationId]);
   const replies = useReplyDrafts(stored);
   const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage));
+  const [pinHighlight, setPinHighlight] = useState(null);
+  const [rowHighlight, setRowHighlight] = useState(null);
   const [active, setActive] = useState(null);
   const [savedId, setSavedId] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -166,11 +170,11 @@ export function useCanvasReview({
     setInspectorMessage('');
   }
 
-  async function open(item, scroll = false) {
+  async function open(item, scroll = false, focusBoard = selectBoard) {
     if (!item || busy.current) return { ok: false, located: false };
     closeDraft();
     setSavedId(null);
-    selectBoard(item.scene);
+    focusBoard(item.scene);
     setMessage('');
     setInspectorMessage('');
     const targetFrame = bridges.get(item.scene);
@@ -202,7 +206,7 @@ export function useCanvasReview({
         }
         if (!located && target?.ready && item.scrollY !== undefined) {
           await target.request('scrollTo', { x: target.state.scrollX, y: item.scrollY });
-          if (!item['x-anchor']?.selector) located = true;
+          if (!item['x-anchor']) located = true;
         }
       } catch {
         setInspectorMessage('无法滚动到标注位置。');
@@ -270,7 +274,7 @@ export function useCanvasReview({
   function dismissExpanded() {
     if (!remove && !draft && !active && !savedId) return false;
     if (busy.current) return true;
-    if (!remove && (!draft || draft.type === 'add') && document.activeElement?.closest('.canvas-annotation-overlay, .canvas-inline-stage')) {
+    if (!remove && (!draft || draft.type === 'add') && document.activeElement?.closest('.canvas-inline-stage')) {
       document.querySelector('#workspace-panel-canvas .canvas-plane')?.focus({ preventScroll: true });
     }
     if (remove) setRemove(null);
@@ -381,9 +385,22 @@ export function useCanvasReview({
     });
   }
 
+  function resolveComment(id) {
+    const item = changeItemsByAnnotationId?.get(id);
+    if (!item || item.status !== 'pending' || item.activeBatchId || item.deliveredRevision) return;
+    return update({ op: 'update', id, changes: { status: 'resolved' } }, data.etags.annotations, {
+      saved() {
+        if (active === id) { setDraft(null); setActive(null); }
+      },
+      messageTo: active === id ? setMessage : setInspectorMessage,
+    });
+  }
+
   return {
     items,
     stored,
+    onOpenHistory,
+    pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
     active,
     note,
     draft,
@@ -460,9 +477,21 @@ export function CanvasAnnotations({
   const canVerify = Boolean(activeChangeItem && canVerifyItem(activeChangeItem));
   const replyDraft = activeNote ? review.replies.get(activeNote.id) : undefined;
 
-  return createPortal(<Theme theme={neutralTheme} mode="light">
+  const themeSnapshot = useSyncExternalStore(
+    themeStore ? themeStore.subscribe : () => () => {},
+    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
+    () => ({ mode: 'light' }),
+  );
+  const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
+
+  return createPortal(<Theme theme={neutralTheme} mode={themeMode}>
     <InlineReviewOverlay
       visible={Boolean(visible)}
+      onOpenHistory={review.onOpenHistory}
+      hoveredId={review.pinHighlight} onHoverChange={review.setPinHighlight}
+      rowHighlight={review.rowHighlight}
+      onResolve={activeChangeItem?.status === 'pending' && !activeChangeItem.legacyResolved &&
+        !activeChangeItem.activeBatchId && !activeChangeItem.deliveredRevision ? review.resolveComment : undefined}
       showPassivePins={overlays}
       commentMode={mode === 'comment'}
       pointer={pointer}
@@ -496,9 +525,9 @@ export function CanvasAnnotations({
       onRequestDelete={review.requestDelete}
       onConfirmDelete={review.confirmDelete}
       onCancelDelete={review.cancelDelete}
-      onChangeReplyText={next => activeNote && review.replies.text(activeNote.id, next)}
-      onEnqueueReplyFiles={files => activeNote && review.replies.enqueue(activeNote.id, files)}
-      onRemoveReplyAttachment={attId => activeNote && review.replies.remove(activeNote.id, attId)}
+      onChangeReplyText={review.replies.text}
+      onEnqueueReplyFiles={review.replies.enqueue}
+      onRemoveReplyAttachment={review.replies.remove}
       onSendReply={() => review.sendReply()}
       onMarkVerified={note => onMarkVerified?.(note)}
       onDismiss={review.dismissExpanded}

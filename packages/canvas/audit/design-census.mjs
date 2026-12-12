@@ -348,7 +348,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     ['Top', 'Right', 'Bottom', 'Left'].map(side => property + side));
   const gaps = ['rowGap', 'columnGap'];
   const nonConforming = [];
-  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *, .canvas-annotation-overlay, .canvas-annotation-overlay *')]
+  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *, .canvas-inline-stage, .canvas-inline-stage *')]
     .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
   const icons = nodes.filter(node => node.matches('svg:is([data-glyph], .astryx-icon), :is([data-glyph], .astryx-icon) > svg'));
   for (const icon of icons) {
@@ -450,7 +450,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const different = glassProperties.filter(property => style[property] !== glassExpected[property]);
     if (different.length) issue('glassMaterial', node, Object.fromEntries(different.map(property => [property, style[property]])));
   }
-  for (const input of nodes.filter(node => node.matches('.canvas-annotation-card .ui-input'))) {
+  for (const input of nodes.filter(node => node.matches('.canvas-inline-card .ui-input'))) {
     if (!samePaint(parseColor(css(input).backgroundColor), tokenColor('colors-surface-sunken'))) {
       issue('glassMaterial', input, css(input).backgroundColor);
     }
@@ -495,7 +495,9 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       if (panel && !node.closest(headers)) {
         if (!panelText.has(panel)) panelText.set(panel, new Map());
         const reviewRole = [
-          ['.review-inspector > .ui-segmented', '筛选'],
+          ['.change-sheet-popover :is(.ui-segmented, .change-sheet-footer button)', '操作'],
+          ['.change-sheet-popover :is(.change-sheet-author-bar, .change-sheet-banner, code, [data-type="caption"], .ui-badge)', '元数据'],
+          ['.change-sheet-popover :is([data-draft-name], [data-draft-identifier], .change-sheet-row-body, .change-sheet-kind-badge, .ui-text)', '正文'],
           ['.review-row-avatar, .review-avatar, .review-row-author, .review-row-text', '正文'],
           ['.review-row-time, .review-row-meta', '元数据'],
         ].find(([selector]) => node.closest(selector));
@@ -543,11 +545,11 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     S4a: '.ui-section-title, .canvas-inspector-columns, .ui-inspector-fields > .canvas-inspector-field',
     S4c: '.ui-section-title, .ui-field:first-child:not(.ui-board-dimensions > :not(:first-child) .ui-field)',
     S21: '.ui-section-title, .ui-field:first-child:not(.ui-board-dimensions > :not(:first-child) .ui-field)',
-    S5a: '.handoff-page-title .ui-text, .ui-draft-heading, .ui-diff-row',
+    S5a: '.change-sheet-author-bar, .ui-draft-heading, .change-sheet-element-group',
     S6: '.review-sidebar-list .review-avatar',
   };
   if (panelRows[state] && !activeDialog) {
-    const panel = document.querySelector('#canvas-inspector:not([inert]) .ui-inspector, .workspace-review-drawer[open] .ui-inspector');
+    const panel = document.querySelector('#unified-change-sheet-popover, #canvas-inspector:not([inert]) .ui-inspector, .workspace-review-drawer[open] .ui-inspector');
     const title = panel?.querySelector('.ui-panel-title');
     const aligned = panel ? [...panel.querySelectorAll(panelRows[state])].filter(visible) : [];
     if (!title || !aligned.length) issue('panelPadding', panel ?? plane, '缺少面板标题或内容');
@@ -601,15 +603,15 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
         }))];
       });
     }
-    const sidebar = headings('[data-testid="change-sheet-sidebar"]');
-    const dialog = headings('[data-testid="change-sheet-structured"]');
+    const sidebar = headings('#unified-change-sheet-popover');
     for (const [selector, name, id, count] of sidebar) {
       if (!name?.text || name.role !== 'name' || name.type !== 'title' ||
           !id?.text.endsWith(' · ' + selector) || id.role !== 'identifier' || id.type !== 'mono' ||
           count?.role !== 'count' || !/^\d+$/.test(count.text)) issue('draftHeading', plane, { selector, name, id, count });
     }
-    if (!sidebar.length || (state === 'S5b' && JSON.stringify(sidebar) !== JSON.stringify(dialog))) {
-      issue('draftHeading', plane, { sidebar, dialog });
+    if (sidebar.length !== 6 || sidebar.reduce((total, row) => total + Number(row[3]?.text), 0) !== 25 ||
+        document.querySelectorAll('#unified-change-sheet-popover').length !== 1) {
+      issue('draftHeading', plane, { sidebar });
     }
   }
   for (const { node, value } of nonConforming) issue('spacing', node, value);
@@ -707,7 +709,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
         buttonSizes.some(pair => pair.some(size => Math.abs(size - 24) > 1)) ||
         iconSizes.some(pair => pair.some(size => Math.abs(size - 16) > 0.1)) ||
         (firstGap !== null && Math.abs(firstGap - 8) > 1) || Math.abs(leftDifference) > 1 ||
-        (!empty && !(total < 200 && (panel.closest('dialog.ui-dialog') || panel.matches('.canvas-annotation-card'))) && height / total > 0.20) ||
+        (!empty && !(total < 200 && (panel.closest('dialog.ui-dialog') || panel.matches('.canvas-inline-card'))) && height / total > 0.20) ||
         [style.paddingLeft, style.paddingRight, css(body).paddingLeft, css(body).paddingRight, css(body).paddingBottom]
           .some(padding => Math.abs(parseFloat(padding) - 16) > 1) ||
         header.querySelector('.ui-segmented, [role="radiogroup"], [aria-keyshortcuts*="Meta+Z"], [aria-keyshortcuts*="Meta+Shift+Z"]')) {
@@ -1106,7 +1108,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     const outer = bounds(surface);
     const box = bounds(button);
     if (box.top - outer.top < 7.99 || outer.right - box.right < 7.99 ||
-        (surface.matches('.canvas-annotation-card') && !near(bounds(surface.firstElementChild).height, 40))) {
+        (surface.matches('.canvas-inline-card') && !near(bounds(surface.firstElementChild).height, 40))) {
       issue('cornerActions', button, { top: box.top - outer.top, right: outer.right - box.right });
     }
   }
@@ -1394,7 +1396,7 @@ async function checkStickyCoverage(browser, state, variant) {
     const entries = [];
     const add = (node, scroll, scope) => { if (node && scroll) entries.push({ node, scroll, scope }); };
     if (state === 'S16' && variant === 'scrolled') {
-      const review = document.querySelector('.review-inspector');
+      const review = document.querySelector('.change-sheet-popover');
       add(review.querySelector('.ui-segmented'), review.querySelector('.review-scroll'), 'review');
     }
     if (state === 'S4a' || state === 'S5a' || state === 'S17' && variant === 'scenes') {
@@ -1545,10 +1547,10 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
         window.restoreP19Sticky = () => { badge.remove(); delete window.restoreP19Sticky; };
       }
     }
-    if (mutation === 'button') document.querySelector('.canvas-annotation-card button[aria-label="关闭标注"]').style.borderRadius = '8px';
+    if (mutation === 'button') document.querySelector('.canvas-inline-card button[aria-label="收起讨论"]').style.borderRadius = '8px';
     if (mutation === 'shortcut') document.querySelector('[popover]:popover-open [role="menu"] .ui-shortcut-keys').replaceWith(document.createTextNode('⌘++'));
     if (mutation === 'sticky') {
-      const track = document.querySelector('.review-inspector > .ui-segmented');
+      const track = document.querySelector('.change-sheet-popover .ui-segmented');
       const scroll = document.querySelector('.review-scroll');
       const review = track.parentElement;
       const inlineStyle = track.getAttribute("style");
@@ -1573,6 +1575,7 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     await Promise.allSettled(transitions.map(animation => animation.finished));
   });
   const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId, buttonCategories, reviewRow, borderWhitelist, { ...motionTokens, ...edgeTokens[theme] });
+  if (result.failed.length) console.log('异常详情', state, variant, JSON.stringify(result.details));
   const sticky = await checkStickyCoverage(browser, state, variant);
   if (sticky.info.length) result.stickyCoverageSamples = sticky.info;
   if (sticky.failures.length) {
@@ -1633,14 +1636,14 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
   }
   if (state === 'S5a' && !variant && !drawer) {
     const footer = await browser.evaluate(async () => {
-      const node = document.querySelector('.style-handoff-footer');
-      const body = node.closest('.ui-panel-body');
+      const node = document.querySelector('.change-sheet-footer');
+      const body = node.closest('.ui-panel-body').querySelector('.change-sheet-scroll');
       body.scrollTop = 32;
       await new Promise(requestAnimationFrame);
-      const y = body.getBoundingClientRect().bottom - 1;
+      const y = node.getBoundingClientRect().bottom - 1;
       const x = node.getBoundingClientRect().left + node.offsetWidth / 2;
       const covers = node.contains(document.elementFromPoint(x, y));
-      const bottom = node.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
+      const bottom = node.getBoundingClientRect().top - body.getBoundingClientRect().bottom;
       const background = getComputedStyle(node).backgroundColor;
       body.scrollTop = 0;
       return { covers, bottom, background };
@@ -1776,10 +1779,21 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     for (const kind of kinds) checkedMorphs.add(kind);
   }
   const expectedTitle = ({
-    'custom-size': '自定义画板尺寸', 'clear-confirm': '清空样式修改单？',
+    'custom-size': '自定义画板尺寸', 'clear-confirm': '清空未发送样式？',
     attachment: '对照截图.png', 'new-annotation': '新建标注',
-  })[variant] ?? { S2: '场景', S4c: '购物车', S21: '购物车', S5a: '修改单', S6: '评审标注', S13: '快捷键一览', S14: '标注详情' }[state];
-  if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
+  })[variant] ?? { S2: '场景', S4c: '购物车', S21: '购物车', S5a: '修改单', S6: '修改单', S13: '快捷键一览', S14: '标注详情' }[state];
+  if (state === 'S14' && variant !== 'attachment') {
+    assert.ok(await browser.evaluate(adding => {
+      const surface = document.querySelector(adding ? '.canvas-inline-composer' : '.canvas-inline-card');
+      const box = surface?.getBoundingClientRect();
+      const input = surface?.querySelector('textarea');
+      const avatar = surface?.querySelector('.review-avatar');
+      return box?.width === 320 && box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight &&
+        avatar?.offsetWidth === avatar?.offsetHeight && input?.checkVisibility() &&
+        (adding ? document.activeElement === input && !surface.querySelector('header') :
+          surface.querySelector('header button[aria-label="收起讨论"]') && surface.querySelector('.canvas-annotation-message')?.textContent.length > 0);
+    }, variant === 'new-annotation'), '就地输入和讨论卡片须完整可见，头像等径并有实际内容');
+  } else if (expectedTitle) assert.ok(result.headerGeometry.some(header => header.title === expectedTitle),
     `${state}${variant ? ' ' + variant : ''} ${width}×${height} 缺少「${expectedTitle}」头部测量`);
   report.push({ theme, state, width, height, drawer, variant, boardDraggable, rebound, ...result });
   if (rebound) console.log('回弹', rebound, JSON.stringify({ clearance: result.flow.clearance, fallback: result.flow.degraded }));

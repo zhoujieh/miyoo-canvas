@@ -10,6 +10,7 @@ import { BoardProperties, usePropertyHistory } from './board/board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { createCameraSession } from './canvas/camera-session.mjs';
 import { inspectorPinKey, useFloatingPanel } from './workspace/floating-panel';
+import { measureViewport } from './workspace/viewport-insets.mjs';
 import { InspectorPanel } from './inspector/inspector-panel';
 import { createSceneModel, overviewId } from './workspace/scene-model.mjs';
 import { Scenes, useSceneOrder } from './workspace/scene-nav';
@@ -166,6 +167,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     mode,
     selected,
     changeItemsByAnnotationId,
+    onOpenHistory: !changeSheet.summary.remaining && (changeSheet.state.items.some(item => !item.removedFromSource) ||
+      data.annotations?.items?.some(item => item.status === 'orphaned')) ? () => changeSheet.setOpen(true) : null,
   });
   const history = usePropertyHistory(data, patchDocument);
   const boardMoves = useBoardMoves(data, model, patchDocument);
@@ -184,7 +187,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const hasInspector = (mode === 'edit' || mode === 'preview') && Boolean(board);
   const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, board,
-    mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden);
+    mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open);
 
   function toggleInspectorPin() {
     inspectorMotion.snapshot(inspectorRef.current);
@@ -232,14 +235,17 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   function closeInspector() {
     setInspectorOpen(false);
     setShowingBoard(false);
-    document.querySelector('.canvas-controls button[aria-controls="canvas-inspector"]')?.focus({ preventScroll: true });
+    document.querySelector('.canvas-plane')?.focus({ preventScroll: true });
   }
 
   function escapeInspector() {
+    if (changeSheet.open) {
+      changeSheet.setOpen(false);
+      return true;
+    }
     if (mode === 'preview') {
-      if (!inspectorOpen && !changeSheet.open) return false;
-      if (inspectorOpen) closeInspector();
-      else changeSheet.setOpen(false);
+      if (!inspectorOpen) return false;
+      closeInspector();
     } else {
       if (mode === 'edit') selectBoard(null);
       changeMode('preview');
@@ -325,98 +331,73 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (next) chooseScene(next);
   }
 
-  async function nudgeAwayFromChangeSheet(targetRect) {
-    if (!targetRect || !cameraControlRef.current) return;
-    await new Promise(resolve => requestAnimationFrame(resolve));
-    const sheetEl = document.getElementById('unified-change-sheet-popover');
-    if (!sheetEl) return;
-    const sheetRect = sheetEl.getBoundingClientRect();
-    const overlaps = !(
-      targetRect.right < sheetRect.left ||
-      targetRect.left > sheetRect.right ||
-      targetRect.bottom < sheetRect.top ||
-      targetRect.top > sheetRect.bottom
-    );
-    if (overlaps) {
-      const dx = Math.max(0, sheetRect.right - targetRect.left + 24);
-      const dy = targetRect.bottom > sheetRect.top ? -(targetRect.bottom - sheetRect.top + 24) : 0;
-      cameraControlRef.current.pan(Math.min(dx, 360), Math.max(dy, -220));
-    }
-  }
+  const locating = useRef(0);
 
   async function handleLocateChangeItem(item) {
-    if (!item) return;
-    await changeSheet.selectItem(item.id);
+    const request = ++locating.current;
+    changeSheet.selectItem(item.id);
     changeSheet.markMissingTarget(item.id, false);
+    const missing = () => {
+      if (request === locating.current) changeSheet.markMissingTarget(item.id, true);
+    };
+    if (!item.sceneId || !model.boards.has(item.sceneId)) return missing();
+    if (item.kind === 'comment' && mode === 'edit') changeMode('comment');
+    if (item.kind === 'style' && mode === 'comment') changeMode('preview');
+    if (drawerLayout && item.kind === 'comment') changeSheet.setOpen(false);
     if (item.kind === 'comment') {
-      const note = (data.annotations?.items ?? []).find(entry => entry.id === item.annotationId);
-      const targetScene = note?.scene || item.sceneId;
-      if (!note || !targetScene || !locateBoard(targetScene, true)) {
-        changeSheet.markMissingTarget(item.id, true);
-        return;
-      }
-      const result = await review.open(note, true);
-      if (!result?.ok || (note['x-anchor']?.selector && !result.located)) {
-        changeSheet.markMissingTarget(item.id, true);
-        return;
-      }
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      const targetEl = document.querySelector('[data-testid="inline-comment-bubble"], [data-testid="inline-screen-pin"][aria-pressed="true"]');
-      if (targetEl) await nudgeAwayFromChangeSheet(targetEl.getBoundingClientRect());
+      const note = review.stored.find(entry => entry.id === item.annotationId);
+      if (!note) return missing();
+      const result = await review.open(note, true, locateBoard);
+      if (!result?.ok || !result.located) missing();
       return;
     }
-
-    if (item.kind === 'style') {
-      if (!item.sceneId || !locateBoard(item.sceneId, true)) {
-        changeSheet.markMissingTarget(item.id, true);
-        return;
-      }
-      const targetFrame = await waitForFrame(bridges, item.sceneId);
-      if (!targetFrame?.ready) {
-        changeSheet.markMissingTarget(item.id, true);
-        return;
-      }
-      if (mode === 'edit') {
-        styles.locate({ sceneId: item.sceneId }, { selector: item.selector });
-      }
-      const found = await targetFrame.request('selectElement', { selector: item.selector }).catch(() => null);
-      if (!found) {
-        changeSheet.markMissingTarget(item.id, true);
-        return;
-      }
-      await new Promise(resolve => requestAnimationFrame(resolve));
-      const boardEl = document.querySelector(`[data-board="${CSS.escape(item.sceneId)}"]`);
-      if (boardEl) {
-        const boardRect = boardEl.getBoundingClientRect();
-        const viewportW = targetFrame.state?.viewport?.w;
-        const viewportH = targetFrame.state?.viewport?.h;
-        const targetRect = found.rect && viewportW > 0 && viewportH > 0
-          ? {
-              left: boardRect.left + (found.rect.left / viewportW) * boardRect.width,
-              top: boardRect.top + (found.rect.top / viewportH) * boardRect.height,
-              right: boardRect.left + (found.rect.right / viewportW) * boardRect.width,
-              bottom: boardRect.top + (found.rect.bottom / viewportH) * boardRect.height,
-            }
-          : boardRect;
-        await nudgeAwayFromChangeSheet(targetRect);
-      }
-      return;
+    review.leave();
+    locateBoard(item.sceneId);
+    if (item.kind !== 'style') return;
+    const targetFrame = await waitForFrame(bridges, item.sceneId);
+    if (request !== locating.current) return;
+    if (!targetFrame?.ready) return missing();
+    const found = await targetFrame.request('selectElement', { selector: item.selector }).catch(() => null);
+    if (!found) return missing();
+    if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId }, item);
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (request !== locating.current) return;
+    const content = document.querySelector(`[data-board="${CSS.escape(item.sceneId)}"] .device-content`);
+    const rect = content?.getBoundingClientRect();
+    const viewport = targetFrame.state?.viewport;
+    if (!rect || !found.rect || !viewport) return;
+    const { bounds } = measureViewport(content.closest('.canvas-plane'));
+    // 窄屏仅为验收目标腾出空间，避免整板适配缩到实时加载阈值以下。
+    const sheet = document.getElementById('unified-change-sheet-popover');
+    if (drawerLayout && sheet) bounds.bottom = Math.min(bounds.bottom, sheet.getBoundingClientRect().top);
+    const { x, y, w, h } = found.rect;
+    const left = rect.left + x * rect.width / viewport.w;
+    const top = rect.top + y * rect.height / viewport.h;
+    function offset(start, size, min, max) {
+      if (size > max - min - 24) return (min + max - size) / 2 - start;
+      return Math.max(min + 12 - start, Math.min(0, max - 12 - start - size));
     }
-
-    if (!item.sceneId || !locateBoard(item.sceneId, true)) {
-      changeSheet.markMissingTarget(item.id, true);
-    }
+    const dx = offset(left, w * rect.width / viewport.w, bounds.left, bounds.right);
+    const dy = offset(top, h * rect.height / viewport.h, bounds.top, bounds.bottom);
+    if (dx || dy) cameraControlRef.current?.pan(dx, dy);
   }
 
-  function handleRefreshCurrentPage() {
+  async function handleRefreshCurrentPage() {
     const targetSceneId = board?.id
       ?? scene.boards.find(entry => changeSheet.state.items.some(item => item.sceneId === entry.id && item.status === 'done'))?.id
-      ?? scene.boards[0]?.id
-      ?? null;
-    if (!targetSceneId) return;
+      ?? scene.boards[0]?.id;
+    const frame = bridges.get(targetSceneId);
+    if (!frame?.ready) return;
+    const { scrollX: x, scrollY: y } = frame.state;
     const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
     styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDraftIds);
-    bridges.get(targetSceneId)?.reload();
+    const previousKey = frame.documentKey;
+    const selector = styles.element?.selector;
+    await frame.request('navigate', { action: 'reload' }).catch(() => {});
+    const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
+    if (!next) return;
+    if (selector) await next.request('selectElement', { selector }).catch(() => {});
+    await next.request('scrollTo', { x, y }).catch(() => {});
   }
 
   async function handleVerifyItem(id) {
@@ -517,9 +498,9 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
       changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} onToggle={changeSheet.toggleOpen} /> : null}
       agents={<AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />} />
-    {canvasActive && <UnifiedChangeSheet
+    {canvasActive && changeSheet.open && <UnifiedChangeSheet
+      styles={styles} review={review} narrow={drawerLayout}
       state={changeSheet.state}
-      open={changeSheet.open}
       authorProfile={review.authorProfile}
       missingTargetIds={changeSheet.missingTargetIds}
       onClose={() => changeSheet.setOpen(false)}

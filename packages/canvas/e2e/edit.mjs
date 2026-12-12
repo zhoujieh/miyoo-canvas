@@ -18,8 +18,10 @@ const hit = scene + ' .board-hit-target';
 const plane = '.canvas-plane';
 const menu = '[role="menu"][aria-label="画板操作"]';
 const liveMenu = '[popover]:popover-open ' + menu + ', ' + menu + '[popover]:popover-open';
-const composer = '.canvas-annotation-overlay :is(form:not(.canvas-reply-composer), .annotation-edit-form) textarea';
-const replyComposer = '.canvas-reply-composer:not(.annotation-edit-form) textarea';
+const composer = '.ui-annotation-presence:not([inert]) :is(.canvas-inline-composer, .annotation-edit-form) textarea';
+const replyComposer = '.ui-annotation-presence:not([inert]) .canvas-inline-reply-bar textarea';
+const sheet = '#unified-change-sheet-popover';
+const trigger = '[data-testid="change-sheet-trigger"]';
 const titleInput = '.inspector-fields input[aria-label="标题"]';
 const needle = item => item.scene === 'review-order' && item.id !== 'check-total';
 const rawRead = file => readFile(file, 'utf8');
@@ -69,7 +71,7 @@ try {
       await b.clickAt(...point);
     };
     const noteAction = async label => {
-      await clickProjected(action('标注操作'));
+      await clickProjected('.canvas-inline-card > header ' + action('更多操作'));
       await selectMenuItem(label);
     };
     const selectMenuItem = async label => {
@@ -134,7 +136,7 @@ try {
     await b.wait(inspectorPanel + '[inert]');
     assert.deepEqual(await planeRect(), originalRect);
     await b.key('z');
-    await b.click(action('属性 / 修改单'));
+    await b.click(titleButton);
     await b.wait(inspectorPanel + ':not([inert])');
     await b.key('Escape');
     await b.wait(inspectorPanel + '[inert]');
@@ -190,12 +192,13 @@ try {
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
-    await b.click(action('查看评审'));
-    await visibleText('.workspace-inspector', '孤立标注（1）');
-    assert.equal(await b.query('.workspace-inspector input[placeholder="我"]'), false);
-    await b.click(action("设置评论作者"));
+    await b.click(trigger);
+    await visibleText(sheet, '孤立标注（1）');
+    assert.equal(await b.query(sheet + ' input[placeholder="我"]'), false);
+    await b.click(sheet + " .review-author-trigger");
     await b.fill('input[placeholder="我"]', "本机作者");
     await b.key("Escape");
+    await b.click(trigger);
     await b.click(hit);
     await b.wait(composer);
     await b.key('v');
@@ -225,14 +228,14 @@ try {
     const pinOffset = () => b.evaluate((pin, board) => {
       const tip = document.querySelector(pin).getBoundingClientRect();
       const box = document.querySelector(board).getBoundingClientRect();
-      return Math.hypot(tip.left + 6 - (box.left + box.width / 2), tip.bottom - 6 - (box.top + box.height / 2));
+      return Math.hypot(tip.left + tip.width / 2 - (box.left + box.width / 2), tip.top + tip.height / 2 - (box.top + box.height / 2));
     }, addedPin, scene + ' .device-content');
     assert.ok(await pinOffset() < 2);
     const beforeZoom = await camera();
     await b.focus(plane);
     await b.key('=', meta);
     await waitFor(async () => (await camera()) !== beforeZoom && (await camera())?.includes('scale('), '相机缩放');
-    await waitFor(async () => await pinOffset() < 2, '缩放后水滴钉尖角保持对齐');
+    await waitFor(async () => await pinOffset() < 2, '缩放后圆头像中心保持对齐');
     assert.ok(await pinOffset() < 2);
     await noteAction('编辑');
     await b.fill(composer, 'P3 已编辑');
@@ -245,16 +248,16 @@ try {
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.find(needle)['x-replies']?.length, '回复写盘');
     await waitFor(() => b.evaluate(selector => document.querySelector(selector)?.value === '', replyComposer), '回复发送后清空');
-    await visibleText('.canvas-annotation-overlay', 'P3 回复');
+    await visibleText('.canvas-inline-card', 'P3 回复');
     const replied = (await parse(annotations)).items.find(needle);
     assert.deepEqual([replied['x-replies'][0].text, replied['x-replies'][0].author], ['P3 回复', '本机作者']);
 
     await b.call('Page.reload');
     await b.wait(titleButton);
     await focusBoard();
-    await b.wait(action('打开标注 3'));
-    await clickProjected(action('打开标注 3'));
-    await visibleText('.canvas-annotation-overlay', 'P3 回复');
+    await b.wait(addedPin);
+    await clickProjected(addedPin);
+    await visibleText('.canvas-inline-card', 'P3 回复');
     await noteAction('删除');
     await b.wait('dialog[open]');
     await b.key('Escape');
@@ -295,14 +298,14 @@ try {
 
     await b.key('c');
     await mode('comment');
-    await b.click(action('查看评审'));
+    await b.click(trigger);
     await b.click(hit);
     await b.wait(composer);
     await b.fill(composer, '并发追加时的本机草稿');
     const remoteNote = { id: 'external-note', scene: 'review-order', point: { x: 0.3, y: 0.3 },
       text: '外部追加评论', status: 'open' };
     await externalNotes(items => items.push(remoteNote));
-    await visibleText('.workspace-inspector', remoteNote.text);
+    await visibleText(sheet, remoteNote.text);
     assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '并发追加时的本机草稿');
     await b.key('Enter');
     const localNote = await waitFor(async () => (await parse(annotations)).items.find(
@@ -321,10 +324,10 @@ try {
     await noteAction('编辑');
     await b.fill(composer, '与外部编辑冲突的草稿');
     await externalNotes(items => { items.find(item => item.id === localNote.id).text = '外部修改了原文'; });
-    await visibleText('.workspace-inspector', '外部修改了原文');
+    await visibleText(sheet, '外部修改了原文');
     await b.focus(composer);
     await b.key('Enter');
-    await visibleText('.canvas-annotation-overlay', '草稿已保留');
+    await visibleText('.canvas-inline-card', '草稿已保留');
     assert.equal(await b.evaluate(sel => document.querySelector(sel).value, composer), '与外部编辑冲突的草稿');
     assert.equal((await parse(annotations)).items.find(item => item.id === localNote.id).text, '外部修改了原文');
     await b.fill(composer, '核对外部内容后的编辑');
@@ -337,8 +340,8 @@ try {
     await noteAction('编辑');
     await b.wait(composer);
     const statusButton = (where, label) => where + ' button[data-annotation-status-action="' + label + '"]';
-    const overlay = '.canvas-annotation-overlay';
-    const inspector = '.workspace-inspector';
+    const overlay = '.canvas-inline-card';
+    const inspector = sheet;
     const statusInEditor = label => statusButton(overlay, label);
     const commentRow = id => inspector + ' [data-annotation-id="' + id + '"]';
     const statusForLocalNote = label => statusButton(commentRow(localNote.id), label);
@@ -360,15 +363,20 @@ try {
     }, inspector);
     await fixShot('inspector-comments', inspectorClip);
     await replaceFile(annotations, openBytes);
+    await b.click(sheet + ' [data-value="resolved"]');
+    await b.wait(commentRow(localNote.id) + '[data-resolved]');
+    await b.mouse('mouseMoved', ...await b.point(commentRow(localNote.id)), 'none');
+    await b.click(commentRow(localNote.id) + ' button[aria-label="转为待改"]');
+    await b.click(sheet + ' [data-value="open"]');
     await b.wait(statusForLocalNote('标记已处理'));
     assert.equal(await rawRead(annotations), openBytes);
-    console.log('⑤ 编辑区标记已处理后消失，落盘的字节差异仅是该条状态，外部恢复后重新出现');
+    console.log('⑤ 编辑区标记已处理后消失，落盘的字节差异仅是该条状态，外部恢复后须明确转为待改才重新出现');
 
     await b.click(commentRow(remoteNote.id) + ' button');
     await b.wait(replyComposer);
     await b.fill(replyComposer, '目标将被外部删除的回复');
     await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
-    await visibleText('.workspace-inspector', '目标标注已删除，草稿已关闭。');
+    await visibleText(sheet, '目标标注已删除，草稿已关闭。');
     await waitFor(async () => !await b.query(composer), '输入退场完成');
     await b.clickAt(...(await b.point(hit)).map((value, index) => value - (index === 0 ? 35 : 20)));
     await b.wait(composer);
@@ -376,7 +384,9 @@ try {
     console.log('② 回复目标外部删除后检查器有提示，直接点板即可新建空草稿');
     await b.key('Escape');
     await replaceFile(annotations, testNotes);
-    await waitFor(async () => !(await b.query(commentRow(localNote.id))), '恢复原评论夹具与画板命中位置');
+    await visibleText(commentRow(localNote.id), '当前页面未找到目标元素');
+    await b.click(trigger);
+    await waitFor(async () => !(await b.query(commentRow(localNote.id))), '恢复原评论夹具，缺失的历史记录可收起');
     await b.focus(plane);
     await b.key('v');
     await mode('edit');

@@ -119,7 +119,7 @@ export function resolveDensePinLayouts(pins, {
   minSpacing = 32,
   zoom = 1,
   activeId = null,
-  clusterZoomThreshold = 0.65,
+  clusterZoomThreshold = 1,
 } = {}) {
   if (!Array.isArray(pins) || !pins.length) return [];
 
@@ -154,6 +154,16 @@ export function resolveDensePinLayouts(pins, {
         avoided: false,
       });
     }
+    // 激活项保留精确落点；同点其余评论组成的簇也要避开它。
+    if (activeId && groups.some(group => group.lead.id === activeId)) {
+      const positions = resolveDensePinLayouts(groups.map(group => ({
+        id: group.key, x: group.x, y: group.y,
+      })), { minSpacing, pinSize, activeId, zoom: 1 });
+      const byKey = new Map(groups.map(group => [group.key, group]));
+      return positions.map(({ key, displayX, displayY, avoided }) => ({
+        ...byKey.get(key), displayX, displayY, avoided,
+      }));
+    }
     return groups;
   }
 
@@ -173,8 +183,8 @@ export function resolveDensePinLayouts(pins, {
       const collides = (cx, cy) => placed.some(other => Math.hypot(other.displayX - cx, other.displayY - cy) < minSpacing);
       if (collides(displayX, displayY)) {
         const goldenAngle = 2.399963229728653;
-        for (let step = 1; step <= 24; step += 1) {
-          const radius = minSpacing * (0.9 + Math.floor((step - 1) / 6) * 0.65);
+        for (let step = 1; step <= 12 * placed.length + 24; step += 1) {
+          const radius = minSpacing * Math.sqrt(step * 0.5 + 0.75);
           const angle = step * goldenAngle;
           const nextX = pin.x + Math.cos(angle) * radius;
           const nextY = pin.y + Math.sin(angle) * radius;

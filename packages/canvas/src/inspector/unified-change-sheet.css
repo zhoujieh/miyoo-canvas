@@ -1,14 +1,10 @@
 /* 统一修改单非模态浮层与左下角状态入口样式（严格遵守 tokens 与 ui-boundary 静态边界） */
 
-.change-sheet-anchor {
-  position: relative;
+.change-sheet-trigger-count {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
-}
-
-.change-sheet-trigger-count {
-  color: var(--colors-inspect);
+  color: var(--colors-text);
   font-variant-numeric: tabular-nums;
 }
 
@@ -23,10 +19,17 @@
   max-height: min(460px, calc(100dvh - 112px));
   display: flex;
   flex-direction: column;
-  background: var(--glass-surface);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--edge-weak);
   overflow: hidden;
+}
+
+@media (max-width: 600px) {
+  .change-sheet-popover {
+    left: var(--workspace-gutter, 16px);
+    right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
+    width: auto;
+    bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
+    max-height: min(50dvh, calc(100dvh - 156px - env(safe-area-inset-bottom)));
+  }
 }
 
 .change-sheet-scroll {
@@ -38,10 +41,16 @@
   gap: var(--spacing-sm);
 }
 
+.change-sheet-author-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
 .change-sheet-banner {
   padding: var(--spacing-xs) var(--spacing-sm);
   background: var(--fill-hover);
-  border: 1px solid var(--edge-weak);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
@@ -51,8 +60,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
-  padding-top: var(--spacing-xs);
-  border-top: 1px solid var(--edge-weak);
+  padding-top: var(--spacing-sm);
 }
 
 .change-sheet-row {
@@ -62,7 +70,7 @@
   padding: var(--spacing-xs);
 }
 
-.change-sheet-row[data-selected="true"] {
+.change-sheet-row:not(.review-row)[data-selected="true"] {
   background: var(--fill-selected);
 }
 
@@ -71,31 +79,22 @@
 }
 
 .change-sheet-row-button {
-  display: flex;
   align-items: flex-start;
   gap: var(--spacing-xs);
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: start;
-  cursor: pointer;
+  height: auto;
+  min-block-size: var(--list-row-height);
+  padding: var(--spacing-xs);
 }
 
 .change-sheet-kind-badge {
   flex: none;
-  padding: 2px var(--spacing-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
   background: var(--fill-control);
-  color: var(--colors-text-secondary);
-  font: var(--typography-caption);
-}
-
-.change-sheet-kind-badge[data-kind="style"] {
-  color: var(--colors-inspect);
-}
-
-.change-sheet-kind-badge[data-kind="comment"] {
-  color: var(--colors-success);
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
 }
 
 .change-sheet-row-body {
@@ -103,7 +102,7 @@
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--spacing-xs);
 }
 
 .change-sheet-row-actions {
@@ -122,8 +121,8 @@
 }
 
 .change-sheet-footer {
+  flex: none;
   padding-top: var(--spacing-sm);
-  border-top: 1px solid var(--edge-weak);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
@@ -135,14 +134,26 @@
   gap: var(--spacing-xs);
 }
 
-.change-sheet-status-error {
-  color: var(--colors-danger);
-}
-
-.change-sheet-status-warning {
-  color: var(--colors-warning);
-}
-
+.change-sheet-status-error,
+.change-sheet-status-warning,
 .change-sheet-status-success {
-  color: var(--colors-success);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text);
 }
+
+.change-sheet-popover .ui-segmented { flex: none; }
+.change-sheet-scroll > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
+.change-sheet-row { position: relative; overflow-wrap: anywhere; }
+.change-sheet-row-button { white-space: normal; text-align: start; }
+.change-sheet-row-button:not(.review-row-main) > :last-child { flex: none; }
+.change-sheet-row-body code { white-space: normal; overflow-wrap: anywhere; }
+.change-sheet-row.review-row { padding: 0; }
+.change-sheet-row.review-row[data-selected] .review-row-time { color: var(--colors-text); }
+.change-sheet-row.review-row .review-row-main { width: 100%; }
+.ui-draft-heading { display: flex; align-items: center; gap: var(--spacing-xs); }
+.ui-draft-heading > :not(:last-child) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-draft-heading > [data-draft-identifier] { color: var(--colors-text-secondary); }
+.change-sheet-popover .change-sheet-footer { background: var(--colors-surface); }
+.change-sheet-row .review-row-actions { display: flex; }

@@ -8,7 +8,7 @@ import { waitFor } from './cdp.mjs';
 import { runDesignStates } from '../audit/design-states.mjs';
 
 export const iconStates = ['S1', 'S2', 'S4a', 'S5a'];
-export const morphKinds = ['disclosure', 'theme', 'pin', 'drawer', 'visibility', 'copy'];
+export const morphKinds = ['disclosure', 'theme', 'pin', 'drawer', 'visibility', 'sheet'];
 const action = label => `button[aria-label="${label}"]`;
 const mark = (selector, kind) => `${selector} [data-morph="${kind}"]`;
 const fontPattern = /\/scene-nav-icons(?:-[A-Z\d]+)?\.woff2(?:$|\?)/i;
@@ -176,13 +176,14 @@ export async function verifyIconState(browser, { state, drawer }, { directory, p
       trigger: () => browser.click(pin), beforeCrop: pin, afterCrop: unpin,
     });
   } else if (state === 'S5a' && !drawer) {
-    const button = '.style-handoff-actions button:has([data-morph="copy"])';
-    const copy = mark(button, 'copy');
-    await pair('copy', {
-      before: copy, from: 'Copy', to: 'Check', trigger: () => browser.click(button),
+    const button = '[data-testid="change-sheet-trigger"]';
+    const sheet = mark(button, 'sheet');
+    await pair('sheet', {
+      before: sheet, from: 'ChevronDown', to: 'ChevronRight', trigger: () => browser.click(button),
       beforeCrop: button,
     });
-    await stable(browser, copy, 'Copy', policy);
+    await browser.click(button);
+    await stable(browser, sheet, 'ChevronDown', policy);
   }
   return checked;
 }

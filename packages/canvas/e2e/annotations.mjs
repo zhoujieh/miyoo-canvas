@@ -17,16 +17,19 @@ const plane = '.canvas-plane';
 const board = '[data-board="' + scene + '"]';
 const content = board + ' .device-content';
 const hit = board + ' .board-hit-target';
-const overlay = '.canvas-annotation-overlay';
-const replyField = overlay + ' .canvas-reply-composer:not(.annotation-edit-form) textarea';
-const addField = '[aria-label="新建标注"] textarea';
+const overlay = '.canvas-inline-card';
+const sheet = '#unified-change-sheet-popover';
+const trigger = '[data-testid="change-sheet-trigger"]';
+const tooltip = '[data-testid="inline-pin-hover-preview"]';
+const replyField = overlay + ' .canvas-inline-reply-bar textarea';
+const addField = '.canvas-inline-composer textarea';
 const dialog = 'dialog[open]';
 const cluster = '.canvas-screen-pin[data-cluster="true"]';
-const parked = 'button[aria-label="恢复未提交标注"]';
+const parked = 'button[aria-label="恢复未发送评论"]';
 const action = label => 'button[aria-label="' + label + '"]';
 const pin = id => '[data-annotation-pin-id="' + id + '"]';
 const row = id => '[data-annotation-id="' + id + '"]';
-const more = id => '[data-reply-id="' + id + '"] ' + action('回复操作');
+const more = id => '[data-reply-id="' + id + '"] ' + action('更多操作');
 const when = '2026-11-25T12:00:00Z';
 const reply = (id, text) => ({ id, text, author: '产品同事', createdAt: when });
 const first = reply('change-this', '原回复内容');
@@ -101,8 +104,8 @@ try {
     await b.focus(plane);
     await b.key('c');
     await b.wait(plane + '[data-mode="comment"]');
-    await b.wait('#canvas-inspector[inert]');
-    assert.equal(await b.query('#canvas-inspector:not([inert])'), false, '进入标注模式不得自动打开评审列表');
+    await waitGone('#canvas-inspector:not([inert])');
+    assert.equal(await b.query(sheet + ', #canvas-inspector:not([inert])'), false, '进入标注模式不得自动打开评审列表');
     const [nx, ny] = await b.point(hit);
     await b.clickAt(nx - 60, ny + 40);
     await b.wait(addField);
@@ -110,18 +113,22 @@ try {
     await b.key('Enter');
     await waitFor(async () => (await getNotes()).find(item => item.text === '主动触发前新建标注'), '主动触发前新建标注写盘');
     await waitGone(addField);
-    assert.equal(await b.query('#canvas-inspector:not([inert])'), false, '提交标注不得自动打开评审列表');
+    assert.equal(await b.query(sheet + ', #canvas-inspector:not([inert])'), false, '提交标注不得自动打开评审列表');
+    await b.wait(overlay);
+    await b.click(action('收起讨论'));
+    await waitGone(overlay);
     await b.click(pin('main-note'));
     await b.wait(overlay);
-    assert.equal(await b.query('#canvas-inspector:not([inert])'), false, '点击已有图钉不得自动打开评审列表');
+    assert.equal(await b.query(sheet + ', #canvas-inspector:not([inert])'), false, '点击已有图钉不得自动打开评审列表');
     await b.key('Escape');
     await waitGone(overlay);
-    await b.click(action('查看评审'));
-    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
-    await b.click(action('查看评审'));
-    await b.wait('#canvas-inspector[inert]');
-    await b.click(action('查看评审'));
-    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
+    if (!await b.query(sheet)) await b.click(trigger);
+    await b.wait(sheet);
+    await b.click(trigger);
+    await waitGone(sheet);
+    await waitGone('#canvas-inspector:not([inert])');
+    if (!await b.query(sheet)) await b.click(trigger);
+    await b.wait(sheet);
     await b.click(action('画布缩放'));
     await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === '50%').click());
     await waitFor(async () => await zoom() === 0.5, '画布缩放到 50%');
@@ -136,10 +143,11 @@ try {
     await hover(row("main-note"));
     await b.wait(pin('main-note') + '[data-nudge="true"]');
     await hover(pin('main-note'));
-    await b.wait(pin('main-note') + '[data-expanded="true"]');
+    await b.wait(tooltip);
     await b.wait(row('main-note') + '[data-review-highlighted="true"]');
-    await waitFor(async () => await pinWidth() > 100, '水滴钉本体宽度展开');
-    assert.match(await b.text(mainPin + ' .canvas-screen-pin-summary'), /#3.*支付方式默认选中/);
+    assert.equal(await pinWidth(), 28);
+    assert.ok(await b.evaluate(sel => document.querySelector(sel).offsetWidth > 100, tooltip));
+    assert.match(await b.text(tooltip), /评审同事.*支付方式默认选中/);
     await shot('pin-hover-and-cluster');
     await b.click(cluster);
     await waitFor(async () => await zoom() >= 1, '聚合点放大到至少 100%');
@@ -147,7 +155,7 @@ try {
     await b.wait(pin('near-one'));
     await b.wait(pin('near-two'));
     await b.focus(pin('main-note'));
-    await b.wait(pin('main-note') + '[data-expanded="true"]');
+    await b.wait(tooltip);
     await b.wait(row('main-note') + '[data-review-highlighted="true"]');
     console.log('实测 50% 聚合两钉、放大后拆分，悬停和焦点摘要及列表双向联动通过');
 
@@ -160,13 +168,14 @@ try {
       const appearance = () => b.evaluate((overlay, submit) => {
         const card = document.querySelector(overlay);
         const button = card.querySelector(submit);
-        const actions = button.closest(".canvas-comment-actions");
-        return [card.offsetWidth, getComputedStyle(actions).position, getComputedStyle(button).backgroundColor];
-      }, overlay, action(submit));
+        const box = card.getBoundingClientRect();
+        const send = button.getBoundingClientRect();
+        return [card.offsetWidth, send.left >= box.left && send.right <= box.right, getComputedStyle(button).backgroundColor];
+      }, submit === '发送评论' ? '.canvas-inline-composer' : overlay, action(submit));
       await waitFor(async () => (await appearance())[2] === "rgb(149, 51, 236)", "发送按钮显示紫色");
-      assert.deepEqual(await appearance(), [320, "absolute", "rgb(149, 51, 236)"]);
+      assert.deepEqual(await appearance(), [320, true, "rgb(149, 51, 236)"]);
     };
-    await assertComposerAppearance("保存标注");
+    await assertComposerAppearance("发送评论");
     await b.key('Escape');
     await waitGone(addField);
     await b.wait(parked);
@@ -235,7 +244,7 @@ try {
 
     const closeAnnotation = async () => {
       await waitFor(async () => {
-        const selector = action('关闭标注');
+        const selector = action('收起讨论');
         const point = await b.point(selector);
         if (!point) return false;
         await b.mouse('mouseMoved', ...point, 'none');
@@ -252,6 +261,7 @@ try {
     await b.focus(plane);
     await b.key('v');
     await waitGone('.canvas-pin-layer');
+    if (await b.query(sheet)) await b.click(trigger);
     const clip = await b.evaluate(selector => {
       const rect = document.querySelector(selector).getBoundingClientRect();
       return { x: Math.ceil(rect.x), y: Math.ceil(rect.y), width: Math.floor(rect.width) - 1,
@@ -260,9 +270,9 @@ try {
     await b.shot(screenshot, clip);
     await b.key('c');
     await b.wait(plane + '[data-mode="comment"]');
-    await b.wait('#canvas-inspector[inert]');
-    await b.click(action('查看评审'));
-    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
+    await waitGone('#canvas-inspector:not([inert])');
+    if (!await b.query(sheet)) await b.click(trigger);
+    await b.wait(sheet);
     await b.click(row('main-note') + ' button:not([aria-label])');
     await b.wait(replyField);
     await b.evaluate((selector, encoded) => {
@@ -297,8 +307,8 @@ try {
     await b.wait(preview("annotation.mp4"));
     assert.equal(await b.evaluate(selector => document.querySelector(selector).value, replyField), "换一条标注后仍保留");
     await assertComposerAppearance("发送回复");
-    assert.equal(await b.text(".workspace-inspector .inspector-title-label"), "评审标注");
-    assert.equal(await b.query(".workspace-inspector input"), false);
+    assert.equal(await b.text(sheet + " .ui-panel-title"), "修改单");
+    assert.equal(await b.query(sheet + " input"), false);
     const commentTool = action("添加标注") + '[aria-pressed="true"]';
     await b.wait(commentTool);
     assert.ok(await b.evaluate(selector => {
@@ -318,10 +328,10 @@ try {
     await hover(pin("near-two"));
     await waitFor(() => b.evaluate(selector => {
       const button = document.querySelector(selector);
-      return button.dataset.expanded === "true" && getComputedStyle(button).backgroundColor === "rgb(255, 255, 255)" &&
-        getComputedStyle(button.querySelector(".canvas-screen-pin-number")).opacity === "0" &&
-        getComputedStyle(button.querySelector(".canvas-screen-pin-summary")).opacity === "1";
-    }, pin("near-two")), "原地展开为白底摘要");
+      const summary = document.querySelector('[data-testid="inline-pin-hover-preview"]');
+      return button.offsetWidth === 28 && getComputedStyle(button).backgroundColor === 'rgb(255, 255, 255)' &&
+        summary?.textContent.includes('这里补一条状态提示') && getComputedStyle(summary).opacity === '1';
+    }, pin("near-two")), "圆头像旁显示白底摘要");
     await b.shot(path.join(visualShots, "03-comment-pin-and-detail.png"));
     await b.focus(replyField);
     await b.evaluate(selector => document.querySelector(selector).select(), replyField);
@@ -338,7 +348,7 @@ try {
     assert.equal((await readdir(desc)).some(entry => entry.endsWith('.mp4')), false);
 
     await b.wait('[aria-label="回复附件"] .annotation-attachment');
-    await openMenu(action('标注操作'));
+    await openMenu(overlay + ' > header ' + action('更多操作'));
     await shot('detail-with-attachments');
     await b.key('Escape');
     await b.click(preview('评审截图.png'));
@@ -431,11 +441,12 @@ try {
     await b.wait(board + '[data-board-selected]');
     await b.click(action('添加标注'));
     await b.wait(plane + '[data-mode="comment"]');
-    await b.wait('#canvas-inspector[inert]');
-    await b.click(action('查看评审'));
-    await b.wait('#canvas-inspector:not([inert]) .review-inspector');
+    await waitGone('#canvas-inspector:not([inert])');
+    if (!await b.query(sheet)) await b.click(trigger);
+    await b.wait(sheet);
     await b.wait(row('main-note'));
     await b.wait(pin('main-note'));
+    await hover(row('main-note'));
     await b.click(row('main-note') + ' [data-annotation-status-action="标记已处理"]');
     await waitGone(row('main-note'));
     await waitGone(pin('main-note'));

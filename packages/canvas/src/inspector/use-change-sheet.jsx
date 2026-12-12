@@ -11,7 +11,7 @@ function buildStyleDiffChanges(beforeDraft, afterDraft) {
     label: change.label ?? change.prop,
     before: change.before ?? null,
     after: change.after ?? null,
-    token: change.token ?? null,
+    token: change.token?.reference ?? change.token ?? null,
   }));
 
   for (const prev of beforeChanges) {
@@ -186,7 +186,7 @@ export function useChangeSheet({
         label: change.label ?? change.prop,
         before: change.before ?? null,
         after: change.after ?? null,
-        token: change.token ?? null,
+        token: change.token?.reference ?? change.token ?? null,
       })),
       note: note ?? '',
     }));
@@ -419,7 +419,7 @@ export function useChangeSheet({
       const nextNote = item.note && !item.note.includes(trimmed)
         ? `${item.note}\n${trimmed}`
         : trimmed;
-      await mutateDraftWithRetry(() => ({
+      const saved = await mutateDraftWithRetry(() => ({
         op: 'upsertStyle',
         sceneId: item.sceneId,
         sceneTitle: item.sceneTitle,
@@ -437,8 +437,8 @@ export function useChangeSheet({
           token: item.token ?? null,
         }],
         note: nextNote,
-      }));
-      return true;
+      })).catch(() => null);
+      return Boolean(saved);
     }
     return false;
   }, [annotationsEtag, enqueue, fetchChanges, mutateDraftWithRetry, patchDocument]);

@@ -1,7 +1,7 @@
 import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { build } from "esbuild";
@@ -20,6 +20,8 @@ const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
 const frame = first + ' iframe';
 const action = label => `button[aria-label="${label}"]`;
+const sheetTrigger = '[data-testid="change-sheet-trigger"]';
+const sheet = '#unified-change-sheet-popover';
 const inspector = '#canvas-inspector:not([inert]), .workspace-review-drawer[open]';
 const draftFields = [
   ['borderRadius', '10px'], ['color', '#344858'], ['backgroundColor', '#E2EEE8'],
@@ -31,20 +33,23 @@ async function writeDocument(project, name, data) {
 }
 
 async function openInspector(b) {
-  if (!await b.query(inspector)) await b.click(action('属性 / 修改单') + ', ' + action('打开检查器'));
+  if (!await b.query(inspector)) {
+    await b.focus(plane);
+    await b.key('z');
+    await b.wait(plane + '[data-mode="preview"]');
+    await b.click(first + ' .board-title');
+  }
   await b.wait(inspector);
 }
 
 async function waitReviewPanelReady(b, { drawer = false, expectedRows } = {}) {
   await waitFor(() => b.evaluate(({ drawer, expectedRows }) => {
-    const container = document.querySelector(drawer
-      ? 'dialog.workspace-review-drawer[open]'
-      : '#canvas-inspector:not([inert])');
+    const container = document.querySelector('#unified-change-sheet-popover');
     if (!container) return false;
-    const panel = container.querySelector('.ui-inspector');
+    const panel = container;
     const title = panel?.querySelector('.ui-panel-title');
     if (!title || !title.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return false;
-    const rows = [...container.querySelectorAll('.review-inspector [data-annotation-id]')];
+    const rows = [...container.querySelectorAll('[data-annotation-id]')];
     if (expectedRows !== undefined && rows.length !== expectedRows) return false;
     const list = container.querySelector('.review-sidebar-list');
     if (!list) return false;
@@ -223,7 +228,7 @@ async function setCssMode(b, enabled) {
   await b.wait(pressed);
 }
 
-async function editDrafts(b, exportOpen) {
+async function editDrafts(b, reopen) {
   await b.wait(frame + '[data-miyoo-bridge="ready"]');
   await b.focus(plane);
   await b.key('v');
@@ -244,27 +249,30 @@ async function editDrafts(b, exportOpen) {
   await b.focus(plane);
   await b.key('z');
   await b.wait(plane + '[data-mode="preview"]');
-  await openInspector(b);
-  const summary = '[data-testid="change-sheet-sidebar"]';
-  await waitFor(async () => /25\s*属性/.test(await b.text(summary)) && /6\s*元素/.test(await b.text(summary)), '25 项草稿和 6 个元素');
-  await waitFor(() => b.evaluate(() => {
-    const buttons = [...document.querySelectorAll('.style-handoff-actions button')];
-    const top = buttons[0]?.getBoundingClientRect().top;
-    return buttons.map(button => button.textContent).join('、') === '查看与导出、复制修改单、清空' && buttons.every(button => {
-      const label = button.querySelector('span');
-      return Math.abs(button.getBoundingClientRect().top - top) < 0.5 && label?.clientWidth > 0 && label.scrollWidth <= label.clientWidth;
-    });
-  }), '三项修改单操作同一行且名称完整');
-  if (!exportOpen) return;
-  const exportButton = await waitFor(() => b.evaluate(() => {
-    const node = [...document.querySelectorAll('.inspector-footer button')].find(button => button.textContent.trim() === '查看与导出');
-    if (node) {
-      const bounds = node.getBoundingClientRect();
-      return [bounds.left + bounds.width / 2, bounds.top + bounds.height / 2];
-    }
-  }), '查看与导出');
-  await b.clickAt(...exportButton);
-  await b.wait('dialog[open][aria-label="样式修改单"]');
+  await b.click(sheetTrigger);
+  const headings = () => b.evaluate(() => [...document.querySelectorAll('[data-draft-heading]')].map(row =>
+    [row.dataset.draftHeading, row.textContent, row.closest('.change-sheet-element-group').querySelectorAll('[data-change-item-id^="style:"]').length]));
+  await waitFor(async () => {
+    const entries = await headings();
+    return entries.length === 6 && entries.reduce((n, row) => n + row[2], 0) === 25;
+  }, '25 项属性与 6 个元素');
+  const before = await headings();
+  assert.deepEqual(before.map(row => row[2]).sort(), [4, 4, 4, 4, 4, 5]);
+  assert.ok(await b.evaluate(() => {
+    const buttons = [...document.querySelectorAll('.change-sheet-footer button')];
+    return buttons.map(button => button.textContent.trim()).join('、') === '清空未发送样式、通知 Agent 修改' &&
+      buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return button.scrollWidth <= button.clientWidth && button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
+  }), '清空草稿和唯一交付操作文字完整、可点击');
+  if (reopen) {
+    await b.click(sheetTrigger);
+    assert.equal(await b.query(sheet), false);
+    await b.click(sheetTrigger);
+    await b.wait(sheet);
+    assert.deepEqual(await headings(), before, '重新展开后仍是原有六个元素的同一份修改单');
+  }
 }
 
 async function verifySlice(b, state, width, height) {
@@ -319,15 +327,13 @@ async function verifySlice(b, state, width, height) {
     assert.ok(visuals.labels > 0 && visuals.subtitles > 0, '工作档显示标签和副标题');
   }
   if (state === 'S7') {
-    assert.equal(Math.round(visuals.inspector.width), 280, '检查器默认宽度 280px');
-    assert.ok(visuals.inspector.height <= 136, `右栏空状态紧凑（实测 ${visuals.inspector.height}px，上限 136px）`);
-    assert.equal(Math.round(visuals.tools.left - visuals.inspector.right), 8, '检查器与工具胶囊间距 8px');
-    assert.deepEqual(await b.evaluate(() => [...document.querySelectorAll('.ui-empty-footer-action')].map(button => {
-      const style = getComputedStyle(button);
-      const expected = style.getPropertyValue('--colors-text-disabled').trim();
-      const channels = expected.slice(1).match(/../g).map(hex => parseInt(hex, 16));
-      return [button.disabled, style.cursor, style.color === 'rgb(' + channels.join(', ') + ')'];
-    })), Array.from({ length: 2 }, () => [true, 'not-allowed', true]));
+    assert.equal(visuals.inspector, undefined, '无画板不占用检查器空间');
+    assert.equal(await b.query(sheet + ', ' + sheetTrigger + ', .ui-empty-footer-action'), false);
+    assert.ok(await b.evaluate(() => {
+      const button = document.querySelector('[data-testid="comment-author-chip"] button');
+      const r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }), '零修改仍可设置作者');
   }
 }
 
@@ -842,6 +848,8 @@ async function runDesignSession(output, inspect, selected, {
                 }
               }`,
             });
+            // 每个审计样本从同一份临时示例开始，避免前一机位的持久化草稿混入。
+            await rm(path.join(project, 'canvas', 'changes.json'), { force: true });
             b.networkRequests.length = 0;
             await b.call('Page.navigate', { url: origin });
             await b.wait('.workspace-zoom');
@@ -924,8 +932,8 @@ async function runDesignSession(output, inspect, selected, {
               const point = await canvasBackground(b);
               await b.clickAt(...point);
               assert.equal(await b.query('#canvas-inspector'), false, '跟随模式无选中时卸载面板');
-              await b.click(action('属性 / 修改单'));
-              await b.click(action('属性 / 修改单'));
+              await b.click(sheetTrigger);
+              await b.click(sheetTrigger);
               await b.click(first + ' .board-title');
               await b.wait('#canvas-inspector[data-floating-side]:not([inert])');
               await waitFor(() => b.evaluate(() => {
@@ -944,9 +952,9 @@ async function runDesignSession(output, inspect, selected, {
             } else if (state === 'S16') {
               await b.focus(plane);
               await b.key('c');
-              await b.click(action('查看评审'));
+              await b.click(sheetTrigger);
               await waitReviewPanelReady(b, { drawer });
-              await b.click('.review-inspector button[data-value="all"]');
+              await b.click('.change-sheet-popover button[data-value="all"]');
               await waitReviewPanelReady(b, { drawer });
               await b.mouse('mouseMoved', width / 2, height - 70, 'none');
               await b.focus(plane);
@@ -966,18 +974,18 @@ async function runDesignSession(output, inspect, selected, {
               await sample('focus', firstRow);
               await b.key('Enter');
               await waitFor(() => b.evaluate(() => {
-                const card = document.querySelector(".canvas-annotation-card");
+                const card = document.querySelector(".canvas-inline-card");
                 return card?.querySelector("textarea") && card.checkVisibility({ opacityProperty: true }) &&
                   card.getAnimations().every(animation => animation.playState !== "running");
               }), "选中的标注气泡完成入场");
               await sample("selected", firstRow);
-              await b.click('.canvas-annotation-card ' + action('关闭标注'));
+              await b.click('.canvas-inline-card ' + action('收起讨论'));
               await b.focus(plane);
-              const filter = '.review-inspector > .ui-segmented';
-              const author = action('设置评论作者');
+              const filter = '.change-sheet-popover .ui-segmented';
+              const author = '.change-sheet-author-bar .review-author-trigger';
               await b.mouse('mouseMoved', ...await b.point(author), 'none');
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"]')]
-                .some(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && node.textContent === '设置评论作者')),
+                .some(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && node.textContent === '设置评论作者与头像')),
               '评论作者悬停提示');
               await sample('author-tooltip');
               await b.mouse('mouseMoved', width / 2, height - 70, 'none');
@@ -1023,10 +1031,11 @@ async function runDesignSession(output, inspect, selected, {
             } else if (state === 'S14') {
               await b.focus(plane);
               await b.key('c');
-              await b.click(action('查看评审'));
+              await b.click(sheetTrigger);
               await waitReviewPanelReady(b, { drawer });
               const row = '.review-sidebar-list [data-annotation-id="note-1"] .review-row-main';
               await b.wait(frame + '[data-miyoo-bridge="ready"]');
+              await b.point(row);
               await waitFor(() => b.evaluate(selector => {
                 const button = document.querySelector(selector);
                 if (!button) return false;
@@ -1034,7 +1043,7 @@ async function runDesignSession(output, inspect, selected, {
                 return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
               }, row), '首条标注可点击');
               await b.click(row);
-              await b.wait('.canvas-annotation-card textarea');
+              await b.wait('.canvas-inline-card textarea');
             } else if (state === 'S11') {
               await verifyFollow(b, origin, inspect, { state, width, height, output, drawer, theme }, evidence);
               continue;
@@ -1102,24 +1111,23 @@ async function runDesignSession(output, inspect, selected, {
               await editDrafts(b, state === 'S5b');
               if (drawer) {
                 await b.evaluate(() => window.miyooOpenDesignDrawer());
-                await b.wait('.workspace-review-drawer[open] [data-draft-heading]');
+                await b.wait(sheet + ' [data-draft-heading]');
               }
             }
             else if (['S6', 'S6b', 'S9'].includes(state)) {
               await b.focus(plane);
               await b.key('c');
-              if (drawer) await openInspector(b);
-              else await b.click(action('查看评审'));
+              await b.click(sheetTrigger);
               await waitReviewPanelReady(b, { drawer, expectedRows: 30 });
-              const count = () => b.evaluate(() => document.querySelectorAll('.review-inspector [data-annotation-id]').length);
+              const count = () => b.evaluate(() => document.querySelectorAll('[data-annotation-id]').length);
               assert.equal(await count(), 30);
               if (drawer) await waitFor(() => b.evaluate(() => {
-                const control = document.querySelector('.review-inspector button[data-value="all"]');
+                const control = document.querySelector('.change-sheet-popover button[data-value="all"]');
                 const box = control.getBoundingClientRect();
                 return control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
               }), '评审抽屉筛选按钮可点击');
               for (const [filter, expected] of [['all', 36], ['resolved', 6], ['open', 30]]) {
-                const selector = `.review-inspector button[data-value="${filter}"]`;
+                const selector = `.change-sheet-popover button[data-value="${filter}"]`;
                 if (state === 'S9' && !drawer) {
                   const hit = await b.evaluate(selector => {
                     const button = document.querySelector(selector);
@@ -1134,7 +1142,7 @@ async function runDesignSession(output, inspect, selected, {
                 await waitFor(async () => await count() === expected, '筛选结果 ' + filter);
               }
               if (state === 'S6b') {
-                await b.click('.review-inspector button[data-value="all"]');
+                await b.click('.change-sheet-popover button[data-value="all"]');
                 await waitFor(async () => await count() === 36, '全部评审');
                 assert.deepEqual(await b.evaluate(() => {
                   const scroll = document.querySelector('.review-scroll');
@@ -1147,9 +1155,13 @@ async function runDesignSession(output, inspect, selected, {
                   }).map(mark => mark.querySelector('.review-avatar-status') ? '已处理' : '未处理'))];
                 }), ['未处理', '已处理'], '同屏显示两种评审状态和筛选');
               }
-              assert.equal(await b.evaluate(() => document.querySelectorAll('.review-inspector .review-avatar-status').length), state === 'S6b' ? 6 : 0);
+              assert.equal(await b.evaluate(() => document.querySelectorAll('.change-sheet-popover .review-avatar-status').length), state === 'S6b' ? 6 : 0);
               await waitReviewPanelReady(b, { drawer, expectedRows: state === 'S6b' ? 36 : 30 });
-            } else if (state === 'S7') await openInspector(b);
+            } else if (state === 'S7') {
+              await b.focus(plane);
+              await b.key('c');
+              await b.wait('[data-testid="comment-author-chip"] button');
+            }
             else if (state === 'S8') {
               for (const [index, name] of ['设计', '开发', '评审'].entries()) await tools('miyoo_set_presence', {
                 agentId: 'design-demo-' + index, name, color: ['#C83722', '#147E72', '#435AA8'][index],
@@ -1181,7 +1193,7 @@ async function runDesignSession(output, inspect, selected, {
                 .some(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))), '检查器提示已收起');
             }
             if (drawer) await waitFor(() => b.evaluate(() => {
-              const dialog = document.querySelector('dialog.workspace-drawer:modal');
+              const dialog = document.querySelector('dialog.workspace-drawer:modal, #unified-change-sheet-popover');
               const header = dialog?.querySelector('[data-design-panel-header]');
               if (!header || dialog.getAnimations().some(animation => animation.playState === 'running')) return false;
               const { x, y, width, height } = header.getBoundingClientRect();
@@ -1215,11 +1227,13 @@ async function runDesignSession(output, inspect, selected, {
             await inspect(b, { state, width, height, output, drawer, theme, boardContent });
             if (panelVariants && width === 1440 && !drawer) {
               const inspectVariant = async variant => {
+                await b.evaluate(() => Promise.allSettled(document.getAnimations().filter(animation =>
+                  animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)));
                 await waitFor(() => b.evaluate(() => {
                   const dialog = [...document.querySelectorAll('dialog:modal')].at(-1);
-                  const surface = dialog ?? document.querySelector('.canvas-annotation-card');
+                  const surface = dialog ?? document.querySelector('.canvas-inline-composer, .canvas-inline-card');
                   if (!surface) return false;
-                  const header = surface.querySelector('[data-design-panel-header]');
+                  const header = surface.querySelector('[data-design-panel-header], textarea');
                   return header?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
                     surface.getAnimations().every(animation => animation.playState !== 'running');
                 }), variant + ' 完成入场');
@@ -1239,22 +1253,23 @@ async function runDesignSession(output, inspect, selected, {
                 await b.wait('dialog[open][aria-label="自定义画板尺寸"]');
                 await inspectVariant('custom-size');
               } else if (state === 'S5a') {
-                await b.click('.style-handoff-actions > button:last-child');
+                await b.click('.change-sheet-footer > button:first-child');
                 await b.wait('dialog[open][role="alertdialog"]');
                 await inspectVariant('clear-confirm');
               } else if (state === 'S14') {
-                await b.click('.canvas-annotation-card .annotation-attachment');
+                await b.click('.canvas-inline-card .annotation-attachment');
                 await b.wait('dialog[open].ui-dialog');
                 await inspectVariant('attachment');
                 await b.key('Escape');
-                await b.wait('.canvas-annotation-card ' + action('关闭标注'));
-                await b.click('.canvas-annotation-card ' + action('关闭标注'));
+                await b.wait('.canvas-inline-card ' + action('收起讨论'));
+                await b.click('.canvas-inline-card ' + action('收起讨论'));
+                await waitFor(async () => !await b.query('.canvas-inline-card'), '讨论卡收起');
                 const point = await b.evaluate(selector => {
                   const { x, y } = document.querySelector(selector).getBoundingClientRect();
                   return [x + 60, y + 96];
                 }, frame);
                 await b.clickAt(...point);
-                await b.wait('[aria-label="新建标注"] textarea');
+                await b.wait('.canvas-inline-composer textarea');
                 await inspectVariant('new-annotation');
               }
             }

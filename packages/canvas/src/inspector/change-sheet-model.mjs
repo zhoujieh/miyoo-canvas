@@ -730,11 +730,12 @@ export function groupChangeItems(items = []) {
       });
     }
     const page = pageMap.get(item.sceneId);
-    const elKey = item.elementKey || item.selector || item.id;
+    const selector = item.selector || item.anchor?.target?.css || '';
+    const elKey = selector || item.elementKey || item.id;
     if (!page.elementsMap.has(elKey)) {
       page.elementsMap.set(elKey, {
         elementKey: elKey,
-        selector: item.selector || '',
+        selector,
         tag: item.tag || '',
         elementText: item.elementText || '页面标注',
         items: [],

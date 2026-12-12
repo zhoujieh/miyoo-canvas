@@ -10,18 +10,12 @@
   z-index: 24;
 }
 
-.canvas-inline-dismiss {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  pointer-events: auto;
-  background: transparent;
-}
-
 .canvas-inline-author-chip {
   position: fixed;
-  top: calc(var(--workspace-gutter, 16px) + 44px);
+  top: calc(var(--workspace-gutter, 16px) + 48px);
   right: var(--workspace-gutter, 16px);
+  max-width: calc(100vw - 32px);
+  white-space: nowrap;
   z-index: 26;
   pointer-events: auto;
 }
@@ -72,9 +66,6 @@
   z-index: 28;
   max-width: min(260px, calc(100vw - 16px));
   padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--glass-surface);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--edge-weak);
   pointer-events: none;
   display: flex;
   align-items: flex-start;
@@ -94,9 +85,6 @@
   gap: var(--spacing-xs);
   min-block-size: 44px;
   padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-md);
-  background: var(--glass-surface);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--edge-weak);
 }
 
 .canvas-inline-composer-field {
@@ -117,9 +105,6 @@
   flex-direction: column;
   gap: var(--spacing-sm);
   padding: var(--spacing-md);
-  background: var(--glass-surface);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--edge-weak);
   overflow: auto;
 }
 
@@ -150,7 +135,6 @@
   flex-direction: column;
   gap: var(--spacing-sm);
   padding-top: var(--spacing-xs);
-  border-top: 1px solid var(--edge-weak);
 }
 
 .canvas-inline-reply-bar {
@@ -168,19 +152,24 @@
 }
 
 .review-portrait-option {
-  padding: 2px;
-  border: 2px solid transparent;
+  padding: 0;
+  border: 0;
   background: transparent;
   cursor: pointer;
   display: grid;
   place-items: center;
 }
 
-.review-portrait-option[data-selected="true"] {
-  border-color: var(--colors-inspect);
-  background: var(--fill-selected);
+.review-author-error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text);
 }
 
-.review-author-error {
-  color: var(--colors-danger);
-}
+.canvas-inline-stage { z-index: 1; }
+.canvas-inline-author-chip { display: flex; align-items: center; }
+.canvas-inline-card, .canvas-inline-composer { max-height: inherit; overflow-wrap: anywhere; }
+.canvas-inline-card > * { flex: none; }
+.canvas-inline-card-meta { flex-wrap: wrap; }
+.canvas-inline-surface .canvas-inline-reply-bar { flex: none; }

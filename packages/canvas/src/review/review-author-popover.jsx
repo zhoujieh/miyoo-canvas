@@ -83,7 +83,7 @@ export function ReviewAuthorPopover({
         <div className="review-portrait-grid" role="group" aria-label="预设头像">
           {PRESET_PORTRAITS.map(preset => {
             const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
-            return <button key={preset.id} type="button" className="review-portrait-option"
+            return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
               data-portrait-id={preset.id} data-selected={selected || undefined}
               aria-label={preset.label} aria-pressed={selected}
               disabled={disabled || uploading}
@@ -110,10 +110,10 @@ export function ReviewAuthorPopover({
       <HStack gap={0.5} align="center">
         <ReviewAvatar name={name} avatar={avatar} size={20} />
         <Text size="sm">{name}</Text>
-        <Glyph name="Pencil" size={12} />
+        <Glyph name="Pencil" size={16} />
       </HStack>
     </Button> : <IconButton size="sm" variant="ghost" className="review-author-trigger"
       label={triggerLabel} tooltip={triggerLabel}
-      icon={<ReviewAvatar name={name} avatar={avatar} size={22} />} />}
+      icon={<ReviewAvatar name={name} avatar={avatar} size={16} />} />}
   </Popover>;
 }

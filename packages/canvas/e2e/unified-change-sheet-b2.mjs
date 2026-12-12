@@ -9,11 +9,15 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { start } from '../../server/server.mjs';
 import { projectIdFor } from '../../server/project-location.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-const mcpEntry = fileURLToPath(new URL('../../mcp/server.mjs', import.meta.url));
+const packaged = process.argv.includes('--packaged');
+const { start } = packaged ? await import('../../server/dist/server.mjs') : await import('../../server/server.mjs');
+const mcpEntry = fileURLToPath(new URL(packaged ? '../../mcp/dist/mcp-stdio.mjs' : '../../mcp/server.mjs', import.meta.url));
+const core = process.argv.includes('--core');
+const narrow = process.argv.includes('--narrow');
+const theme = process.argv.includes('--dark') ? 'dark' : 'light';
 const shotDir = process.env.MIYOO_E2E_SHOT_DIR || '';
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
@@ -124,6 +128,7 @@ const upstreamCart = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>购物车</title>
       <style>body{margin:0;padding:24px;font:16px system-ui;background:#ffffff;color:#0f172a}
+      ${core ? 'main{min-height:1400px}' : ''}
       #cart-title{font-size:${serverState.titleFontSize};margin:0 0 16px}
       #buy-btn{display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border:0;background:#111827;color:#ffffff;font-size:${serverState.buttonCountStyle};border-radius:${serverState.buttonRadius};cursor:pointer}</style>
       <main data-loads="${serverState.cartLoads}">
@@ -279,11 +284,23 @@ try {
     await b.call('Emulation.setDeviceMetricsOverride', {
       width: 1280, height: 860, deviceScaleFactor: 1, mobile: false,
     });
+    if (core) await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
     await b.call('Page.navigate', { url: app.origin });
     await b.wait(`${iframe('home')}[data-miyoo-bridge="ready"]`);
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
 
+    const stable = async () => {
+      await b.wait(plane + ':not([data-camera-moving])');
+      await b.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await Promise.allSettled(document.getAnimations().filter(animation =>
+          animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished));
+        await new Promise(requestAnimationFrame);
+      });
+    };
     const maybeShot = async filename => {
+      await stable();
       if (!shotDir) return;
       const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
       await writeFile(path.join(shotDir, filename), Buffer.from(data, 'base64'));
@@ -299,6 +316,7 @@ try {
         if (!btn) return null;
         btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const rect = btn.getBoundingClientRect();
+        if (!btn.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return null;
         return [rect.x + rect.width / 2, rect.y + rect.height / 2];
       }, label, scope), `点击按钮「${label}」`);
       await b.clickAt(...coords);
@@ -350,7 +368,7 @@ try {
         await b.click(sectionHeader);
       }
       const inputSel = await waitFor(() => b.evaluate(lbl => {
-        const input = [...document.querySelectorAll('#canvas-inspector input')].find(el =>
+        const input = [...document.querySelectorAll('#canvas-inspector input, dialog.workspace-review-drawer[open] input')].find(el =>
           el.getClientRects().length
           && !el.closest('[inert]')
           && [...(el.labels ?? [])].some(l => l.textContent.trim() === lbl));
@@ -361,8 +379,7 @@ try {
       await b.key('Enter');
     };
 
-    const clickChildInFrame = async (boardId, selector) => {
-      const coords = await waitFor(async () => {
+    const childPoint = (boardId, selector) => waitFor(async () => {
         const [x, y, w, h] = await frameDom(boardId, sel => {
           const el = document.querySelector(sel);
           if (!el) return [0, 0, 0, 0];
@@ -375,6 +392,8 @@ try {
           return fr ? [fr.left + (px * fr.width) / pw, fr.top + (py * fr.height) / ph] : null;
         }, iframe(boardId), x, y, w, h);
       }, `获取 ${boardId} ${selector} 坐标`);
+    const clickChildInFrame = async (boardId, selector) => {
+      const coords = await childPoint(boardId, selector);
       await b.mouse('mouseMoved', coords[0], coords[1], 'none');
       await delay(80);
       await b.clickAt(...coords);
@@ -407,6 +426,11 @@ try {
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
     await b.click('#canvas-inspector button[aria-label="关闭检查器"]');
     await b.wait('#canvas-inspector[inert]');
+
+    if (core) {
+      await runCheckout();
+      return;
+    }
 
     // 2. 评论作者设置 + C 模式添加评论（0 -> 1）
     await b.key('c');
@@ -632,12 +656,12 @@ try {
     assert.equal(await b.query(sheetPopover), true, '刷新当前页后修改单保持展开');
 
     await waitFor(async () => {
-      const dom = await frameDom('cart', () => ({
+      const dom = await frameDom('cart', () => document.querySelector('#buy-btn') && document.querySelector('#cart-title') && ({
         text: document.querySelector('#buy-btn')?.textContent?.trim(),
         radius: getComputedStyle(document.querySelector('#buy-btn')).borderRadius,
         titleFontSize: getComputedStyle(document.querySelector('#cart-title')).fontSize,
       }));
-      return dom.text === '去结算 (2)' && dom.radius === '16px' && dom.titleFontSize === '24px' ? dom : null;
+      return dom?.text === '去结算 (2)' && dom.radius === '16px' && dom.titleFontSize === '24px' ? dom : null;
     }, '刷新后已交付圆角显示服务器 16px（未重放旧草稿 12px），未送出标题字号 24px 新草稿保留生效');
     assert.ok((await b.text(sheetPopover))?.includes('24px'), '修改单仍保留未送出新草稿 24px');
 
@@ -747,6 +771,285 @@ try {
     assert.equal(got3.batch.items.length, 1, '废止重发新批次可通过真实 stdio MCP 读取');
 
     console.log('实测 统一修改单与就地评论 Stage B3 真 stdio MCP + Chromium CDP E2E 全链路通过');
+
+    async function runCheckout() {
+      const name = theme + (narrow ? '-390' : '-1280');
+      const shot = step => maybeShot(name + '-' + step + '.png');
+      const style = '[data-change-item-id="style:cart::#buy-btn::borderRadius"]';
+      const comment = '[data-change-item-id^="comment:"]';
+      const count = async expected => {
+        await waitFor(async () => expected ? (await b.text(triggerPill)) === expected + ' 项修改' : !await b.query(triggerPill), '待办数 ' + expected);
+        await stable();
+        const info = await b.evaluate(() => {
+          const result = [];
+          for (const node of document.querySelectorAll('.workspace-connection span,.change-sheet-trigger-count')) {
+            const range = new Range();
+            range.selectNodeContents(node);
+            const r = range.getBoundingClientRect();
+            const outer = node.parentElement.getBoundingClientRect();
+            const lines = new Set([...range.getClientRects()].map(line => Math.round(line.top)));
+            result.push([node.textContent, node.checkVisibility({ opacityProperty: true }) && lines.size === 1 &&
+              r.left >= outer.left && r.right <= outer.right && r.left >= 0 && r.right <= innerWidth &&
+              r.top >= 0 && r.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1 || [node.clientWidth, node.scrollWidth, lines.size, r.toJSON(), outer.toJSON()]]);
+          }
+          return result;
+        });
+        assert.deepEqual(info, [['服务已连接', true], ...(expected ? [[expected + ' 项修改', true]] : [])]);
+        console.log(name, JSON.stringify(info));
+      };
+      const assertTarget = async () => {
+        await stable();
+        const point = await childPoint('cart', '#buy-btn');
+        const result = await b.evaluate((sel, x, y) => {
+          const hit = document.elementFromPoint(x, y);
+          const sheet = document.querySelector('#unified-change-sheet-popover')?.getBoundingClientRect();
+          const tools = document.querySelector('.canvas-controls').getBoundingClientRect();
+          return { hit: hit?.matches(sel), top: hit?.tagName, x, y,
+            clear: !sheet || sheet.right + 7 <= tools.left || sheet.bottom <= tools.top || sheet.top >= tools.bottom };
+        }, iframe('cart'), ...point);
+        assert.ok(result.hit && result.clear, JSON.stringify(result));
+        assert.equal(await frameDom('cart', () => {
+          const target = document.querySelector('#buy-btn');
+          const rect = target.getBoundingClientRect();
+          return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === target;
+        }), true);
+      };
+      const hidden = () => b.wait('.canvas-controls button[aria-label^="显示"][aria-pressed="true"]');
+      if (narrow) await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await b.click('button[aria-label^="隐藏"][aria-keyshortcuts]');
+      await hidden();
+      await b.click('button[aria-label="聚焦当前页面"]');
+      await stable();
+      assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), theme);
+      await count(0);
+      await b.key('c');
+      await b.click(commentAuthorChip + ' button');
+      const author = '[data-testid="review-author-popover"]';
+      await b.wait(author + ' input');
+      await b.fill(author + ' input', '测试作者');
+      await waitFor(() => b.evaluate(() => {
+        const images = [...document.querySelectorAll('.review-portrait-option img')];
+        return images.length === 6 && new Set(images.map(img => img.src)).size === 6 &&
+          images.every(img => img.naturalWidth === img.naturalHeight && img.naturalWidth === 96 && img.width === img.height);
+      }), '打包六款插画完整解码');
+      if (!narrow && theme === 'light') {
+        const upload = async file => {
+          const { root } = await b.call('DOM.getDocument');
+          const { nodeId } = await b.call('DOM.querySelector', { nodeId: root.nodeId, selector: author + ' input[type=file]' });
+          await b.call('DOM.setFileInputFiles', { nodeId, files: [file] });
+        };
+        for (const [filename, contents, error] of [
+          ['invalid.txt', '无效类型', '仅支持'],
+          ['invalid.png', '无效图片', '损坏'],
+          ['oversized.png', Buffer.alloc(2 * 1024 * 1024 + 1), '2 MiB'],
+        ]) {
+          const file = path.join(tempRoot, filename);
+          await writeFile(file, contents);
+          await upload(file);
+          await waitFor(async () => (await b.text(author))?.includes(error), filename + ' 被拒');
+        }
+        const uploaded = new Set();
+        for (const index of [1, 2]) {
+          await upload(fileURLToPath(new URL('../assets/portraits/miyoo-' + index + '.png', import.meta.url)));
+          await waitFor(() => b.evaluate(sel => {
+            const image = document.querySelector(sel + ' img');
+            return image?.naturalWidth === 128 && image.offsetWidth === image.offsetHeight &&
+              document.querySelector(sel).textContent.includes('更换头像');
+          }, author), '上传圆头像');
+          await stable();
+          uploaded.add(await b.evaluate(sel => document.querySelector(sel + ' img').src, author));
+        }
+        assert.equal(uploaded.size, 2, '两次上传须实际替换头像');
+        await shot('01-upload');
+      }
+      await b.click('[data-portrait-id="miyoo-3"]');
+      await shot('01-avatar');
+      await b.key('Escape');
+      await b.focus(plane);
+      await b.key('v');
+      await b.wait(iframe('cart') + '[data-interactive="true"]');
+      await stable();
+      await assertTarget();
+      await clickChildInFrame('cart', '#buy-btn');
+      await b.wait('[data-testid="selected-element"]');
+      assert.equal(await b.query('[aria-label="字段筛选"]'), false);
+      await editStyleNumericInput('外观', '圆角', '12');
+      await count(1);
+      await hidden();
+      if (!narrow) {
+        await assertTarget();
+        for (let i = 0; i < 2; i++) {
+          await b.key('.', 4);
+          await stable();
+          assert.equal(await b.query('#desktop-scenes[inert]'), i === 1);
+          await b.wait('[data-testid="selected-element"]');
+          await assertTarget();
+          await shot(i ? '02-edit-rehidden' : '02-edit-restored');
+        }
+      }
+      await shot('02-edit-hidden');
+      if (narrow) {
+        await b.click('button[aria-label="关闭检查器"]');
+        await waitFor(async () => !await b.query('dialog[open]'), '窄屏属性抽屉关闭');
+        await stable();
+      }
+      await b.focus(plane);
+      await b.key('c');
+      await b.wait(commentAuthorChip);
+      await stable();
+      await clickChildInFrame('cart', '#buy-btn');
+      await b.wait(inlineComposer + ' textarea');
+      assert.ok(await b.evaluate(sel => document.activeElement.matches(sel), inlineComposer + ' textarea'));
+      await b.insert('显示已选件数');
+      for (let i = 0; i < 2; i++) {
+        await b.click('.canvas-controls button[aria-keyshortcuts="Meta+. Tab"]');
+        await stable();
+        assert.equal(await b.evaluate(sel => document.activeElement === document.querySelector(sel)
+          && document.activeElement.value === '显示已选件数', inlineComposer + ' textarea'), true);
+      }
+      await hidden();
+      await shot('03-inline-hidden');
+      await b.key('Enter');
+      await b.wait(inlineBubble);
+      await count(2);
+      assert.match(await b.text(inlineBubble), /测试作者.*显示已选件数/);
+      assert.equal(await b.query(sheetPopover), false);
+      await b.fill(inlineBubble + ' textarea', '仅在有选中商品时显示');
+      await b.key('Enter');
+      await waitFor(async () => (await b.text(inlineBubble)).includes('仅在有选中商品时显示'), '原地补评');
+      await count(2);
+      assert.equal(sendCalls.length, 0);
+      await shot('04-discussion');
+      assert.ok(await b.evaluate(() => {
+        const avatars = [...document.querySelectorAll('.canvas-inline-card img.review-avatar, .canvas-screen-pin[aria-pressed="true"] img')];
+        return avatars.length >= 4 && avatars.every(img => img.complete && img.naturalWidth &&
+          img.width === img.height && img.src === avatars[0].src);
+      }), '落点、作者和回复为同一圆头像');
+      await b.click('button[aria-label="收起讨论"]');
+      await b.focus(plane);
+      await b.key('z');
+      await hidden();
+      await b.click(triggerPill);
+      await b.wait(style);
+      await b.wait(comment);
+      await b.click(style + ' .change-sheet-row-button');
+      await b.wait(style + '[data-selected]');
+      await stable();
+      await assertTarget();
+      assert.equal(await b.evaluate(() => document.querySelectorAll('.change-sheet-element-group').length), 1,
+        '同一页面同一元素的属性和备注归入同组');
+      await shot('05-sheet-before');
+      const [x, y] = await childPoint('cart', '#buy-btn');
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 28 });
+      const scroll = await waitFor(() => frameDom('cart', () => scrollY || null), '验收前滚动当前页');
+      await stable();
+      const client = spawnMcpClient({ project: projectDir, server: app.origin, profile: profileDir,
+        agentId: 'agent-shop', sessionId: boundSessionId });
+      mcpClients.push(client);
+      const listed = await client.rpc('tools/list', {});
+      const available = listed.result.tools.map(tool => tool.name);
+      for (const tool of ['miyoo_get_changes', 'miyoo_ack_changes', 'miyoo_report_changes']) assert.ok(available.includes(tool));
+      console.log(packaged ? '实测 dist 服务和 MCP 三工具' : '实测源码服务和 MCP 三工具');
+      async function deliver(label, expected) {
+        const previous = sendCalls.length;
+        await clickButtonByText(label, sheetPopover);
+        await waitFor(() => sendCalls.length === previous + 1, '宿主一次通知');
+        const batchId = sendCalls.at(-1).wokenBatchId;
+        const { batch } = await client.tool('miyoo_get_changes', { batchId });
+        assert.deepEqual(batch.items.map(item => item.kind).sort(), expected);
+        const note = batch.items.find(item => item.kind === 'comment');
+        assert.equal(note.text, '显示已选件数');
+        assert.equal(note.replies[0].text, '仅在有选中商品时显示');
+        if (previous) assert.equal(note.replies.at(-1).text, '应显示去结算 (2)');
+        else {
+          const radius = batch.items.find(item => item.kind === 'style');
+          assert.deepEqual([radius.before, radius.after], ['4px', '12px']);
+        }
+        await client.tool('miyoo_ack_changes', { batchId });
+        await client.tool('miyoo_report_changes', {
+          batchId, results: batch.items.map(({ id, revision }) => ({ id, revision, summary: '请核对' })),
+        });
+        assert.equal(sendCalls.length, previous + 1);
+      }
+      async function refresh(text) {
+        const previous = serverState.cartLoads;
+        const other = serverState.homeLoads;
+        const camera = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
+        const view = await camera();
+        await clickButtonByText('刷新当前页并验收', sheetPopover);
+        await waitFor(() => serverState.cartLoads === previous + 1, '刷新当前页');
+        await waitFor(async () => await frameDom('cart', (text, loads) => {
+          const button = document.querySelector('#buy-btn');
+          return button?.textContent === text && button.closest('main').dataset.loads === String(loads) &&
+            getComputedStyle(button).borderRadius === '12px' && !button.style.borderRadius;
+        }, text, previous + 1), '服务端真实实现，无本地圆角覆盖');
+        await stable();
+        await waitFor(async () => (await frameDom('cart', () => scrollY)) === scroll, '刷新后恢复滚动位置');
+        assert.equal(await camera(), view);
+        assert.equal(serverState.homeLoads, other);
+        await assertTarget();
+      }
+      await deliver('通知 Agent 修改', ['comment', 'style']);
+      serverState.buttonRadius = '12px';
+      await refresh('去结算');
+      await count(2);
+      await shot('06-refresh-missing');
+      await clickButtonByText('标记已验证', style);
+      await count(1);
+      await b.wait(comment + '[data-selected]');
+      await clickButtonByText('评论', comment);
+      await b.fill(comment + ' input', '应显示去结算 (2)');
+      await clickButtonByText('保存评论', comment);
+      await waitFor(async () => (await b.text(comment)).includes('待返修'), '原评论待返修');
+      assert.equal(sendCalls.length, 1);
+      await shot('07-rework');
+      await deliver('发送评论并通知 Agent 返修', ['comment']);
+      serverState.buttonText = '去结算 (2)';
+      await refresh('去结算 (2)');
+      await shot('08-refresh-fixed');
+      await clickButtonByText('标记已验证', comment);
+      await count(0);
+      assert.equal(await b.query(sheetPopover), false);
+      assert.equal(sendCalls.length, 2);
+      await shot('09-zero');
+      await b.key('c');
+      await clickButtonByText('查看历史', commentAuthorChip);
+      await b.wait(comment + '[data-verified]');
+      await b.wait(style + '[data-verified]');
+      await shot('10-history');
+      await b.call('Page.reload');
+      await b.wait(plane);
+      await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
+      await b.key('c');
+      await waitFor(async () => (await b.text(commentAuthorChip))?.includes('测试作者'), '刷新保留作者');
+      await clickButtonByText('查看历史', commentAuthorChip);
+      await b.wait(comment + '[data-verified]');
+      await b.wait(style + '[data-verified]');
+      assert.equal(await b.query(triggerPill), false);
+      assert.equal(sendCalls.length, 2);
+      await b.click(style + ' .change-sheet-row-button');
+      await b.wait(style + '[data-selected]');
+      await b.click(sheetPopover + ' button[aria-label="关闭"]');
+      await b.focus(plane);
+      await b.key('c');
+      await b.wait(commentAuthorChip);
+      await stable();
+      const edge = await getBoardPoint('cart', 0.05, 0.94);
+      await b.clickAt(...edge);
+      await b.wait(inlineComposer + ' textarea');
+      await stable();
+      assert.ok(await b.evaluate(sel => {
+        const box = document.querySelector(sel).getBoundingClientRect();
+        const pin = document.querySelector('[data-testid="inline-draft-pin"]').getBoundingClientRect();
+        const tools = document.querySelector('.canvas-controls').getBoundingClientRect();
+        return box.left >= 0 && box.top >= 0 && box.bottom <= innerHeight && box.right <= tools.left &&
+          (box.right <= pin.left || box.left >= pin.right || box.bottom <= pin.top || box.top >= pin.bottom);
+      }, inlineComposer), '边缘输入完整可见，避开头像和工具条');
+      await shot('11-edge');
+      await b.key('Escape');
+      await count(0);
+      console.log('实测', name, '隐藏辅助购物车闭环、真实隔离 stdio MCP 两次取单、返修只交付原评论、人工验证归零与历史可查');
+    }
   });
 } finally {
   await Promise.allSettled(mcpClients.map(client => client.close()));

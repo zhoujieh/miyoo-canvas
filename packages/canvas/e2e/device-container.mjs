@@ -1,6 +1,7 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -168,7 +169,7 @@ try {
 
   const profile = {
     schema: 'miyoo/0',
-    id: 'p24a-test',
+    id: projectIdFor(await realpath(project)),
     policy: { liveBudget: { maxFrames: 16 } },
     services: [
       { id: 'app-web', origin },
@@ -370,9 +371,6 @@ try {
     await b.focus(plane);
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
-    if (!await b.query(inspector)) {
-      await b.click('button[aria-label="属性 / 修改单"], button[aria-label="打开检查器"]');
-    }
     await b.wait(inspector);
     await b.wait('.ui-board-properties [data-testid="safe-area-rewrite-status"]');
     assert.equal(await b.text('.ui-board-properties [data-testid="safe-area-rewrite-status"]'), '安全区改写：已启用');
@@ -643,7 +641,7 @@ try {
     await Promise.all([mkdir(perfCanvasDir, { recursive: true }), mkdir(perfProfileDir, { recursive: true }), mkdir(perfChromeDir, { recursive: true })]);
     await writeFile(path.join(perfProfileDir, 'profile.json'), JSON.stringify({
       schema: 'miyoo/0',
-      id: 'p24a-perf',
+      id: projectIdFor(await realpath(path.dirname(perfCanvasDir))),
       policy: { liveBudget: { maxFrames: 14, areaRatio: 1 } },
       services: [{ id: 'app-web', origin }],
     }, null, 2));

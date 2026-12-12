@@ -100,6 +100,17 @@ test('密集气泡在正常缩放下自动避让不重叠，低缩放下聚合�
   assert.equal(clustered.length, 1);
   assert.equal(clustered[0].type, 'cluster');
   assert.equal(clustered[0].items.length, 3);
+  const dense = Array.from({ length: 30 }, (_, i) => ({ id: 'note-' + i, scene: 'cart', x: 220, y: 140 + i % 3 * 48 }));
+  assert.equal(resolveDensePinLayouts(dense, { zoom: 0.8 }).length, 3);
+  for (const zoom of [0.8, 1]) {
+    const positions = resolveDensePinLayouts(dense, { zoom, activeId: 'note-1' });
+    assert.equal(positions.length, zoom < 1 ? 4 : 30);
+    assert.equal(positions[0].lead.id, 'note-1');
+    assert.deepEqual([positions[0].displayX, positions[0].displayY], [220, 188]);
+    for (const [i, a] of positions.entries()) for (const b of positions.slice(i + 1)) {
+      assert.ok(Math.hypot(a.displayX - b.displayX, a.displayY - b.displayY) >= 32, '密集头像及簇不可重叠');
+    }
+  }
 });
 
 test('评论输入框遵守 Enter 提交、Shift+Enter 换行、空白禁发及中文选词防误发', async () => {

@@ -52,7 +52,10 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, ov
       <ToolButton label="聚焦当前页面" icon="Focus" disabled={!onFocus} onClick={onFocus} />
       <ShortcutTooltip label={overlaysLabel} shortcut={['⌘', '.']} keepFocus>
         <ToolButton label={overlaysLabel} aria-keyshortcuts="Meta+. Tab"
-          icon={overlays ? 'Eye' : 'EyeOff'} selected={!overlays} onClick={onToggleOverlays} />
+          icon={overlays ? 'Eye' : 'EyeOff'} selected={!overlays}
+          onMouseDown={event => {
+            if (document.activeElement?.matches('textarea, input, [contenteditable="true"]')) event.preventDefault();
+          }} onClick={onToggleOverlays} />
       </ShortcutTooltip>
     </> }]} />
   </section>;

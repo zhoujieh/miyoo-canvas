@@ -18,9 +18,9 @@ const plane = '.canvas-plane';
 const board = id => '[data-board="' + id + '"]';
 const iframe = id => board(id) + ' iframe';
 const button = label => 'button[aria-label="' + label + '"]';
-const dialog = 'dialog[open][aria-label="样式修改单"]';
+const trigger = '[data-testid="change-sheet-trigger"]';
 const selected = '[data-testid="selected-element"]';
-const summary = '[data-testid="change-sheet-sidebar"]';
+const summary = '#unified-change-sheet-popover';
 const focus = button('聚焦当前页面');
 
 function html(sandbox) {
@@ -117,11 +117,9 @@ try {
     const ready = (id, state = 'ready') => b.wait(iframe(id) + '[data-miyoo-bridge="' + state + '"]');
     const latest = (id, type) => b.evaluate((id, type) =>
       window.miyooTestReplies.findLast(reply => reply.id === id && reply.data.type === type), id, type);
-    const segment = value => 'button[role="radio"][data-value="' + value + '"]';
     const panelTitle = ".workspace-inspector .inspector-title-label";
     async function openInspector() {
-      const trigger = button('属性 / 修改单');
-      if (!await b.query(trigger + '[aria-expanded="true"]')) await b.click(trigger);
+      if (!await b.query(plane + '[data-mode="edit"]')) await b.click(button('编辑元素'));
       await b.wait('#canvas-inspector:not([inert])');
     }
     async function openWebTab() {
@@ -141,8 +139,8 @@ try {
       await b.focus(plane);
       await b.key("z");
       await b.wait(plane + '[data-mode="preview"]');
-      await openInspector();
-      await visibleText(panelTitle, "修改单");
+      if (!await b.query(summary)) await b.click(trigger);
+      await visibleText(summary, '修改单');
     };
     const assertPressed = label => b.evaluate(selector => {
       const button = document.querySelector(selector);
@@ -290,10 +288,10 @@ try {
     await ready('checkout');
     await b.click(focus);
     await b.wait(plane + ':not([data-camera-moving])');
-    await openInspector();
-    await visibleText(panelTitle, "修改单");
+    assert.equal(await b.query(trigger), false, '零项时隐藏修改单入口');
+    assert.equal(await b.query(button('属性 / 修改单') + ', ' + button('查看评审')), false);
     assert.equal(await b.query(".inspector-title [role=combobox]"), false);
-    await visibleText(".inspector-footer", "查看与导出");
+    assert.equal(await b.query('[data-testid="change-sheet-sidebar"]'), false);
     assert.deepEqual(await b.evaluate(() => {
       const capsule = document.querySelector('.canvas-controls .ui-tool-capsule');
       const groups = [...capsule.querySelectorAll(':scope > [role="group"]')];
@@ -301,7 +299,7 @@ try {
         gaps: groups.slice(1).map((group, index) => group.getBoundingClientRect().top - groups[index].getBoundingClientRect().bottom),
         dividers: capsule.querySelectorAll('hr, [role="separator"]').length,
       };
-    }), { gaps: [8, 8], dividers: 0 });
+    }), { gaps: [8], dividers: 0 });
     await b.shot(path.join(visualShots, "01-preview-handoff.png"));
     await b.focus(plane);
     await b.key('v');
@@ -328,6 +326,7 @@ try {
     await b.clickAt(...point);
     await b.wait(selected);
     await visibleText(panelTitle, '查看配送方式');
+    assert.equal(await b.query('[aria-label="字段筛选"]'), false);
     await visibleText('.workspace-inspector .ui-panel-subtitle', 'a · #checkout-link');
     const picked = await latest('checkout', 'inspect-select');
     assert.equal(picked.data.element.selector, '#checkout-link');
@@ -775,57 +774,38 @@ try {
     console.log('实测 网页标签地址校验与已登记来源内嵌、切离画布暂停实时帧、切回恢复相机与元素选中及样式草稿通过');
 
     await preview();
-    await visibleText(summary, '3 属性');
+    await visibleText(trigger, '3 项修改');
     await waitFor(async () => !(await highlight('checkout', 'selected')), '回到预览后清除元素高亮');
     const note = '提高可读性 | 保留配送链接';
     await b.fill(await labeledInput('修改意图'), note);
-    await clickNamed('定位元素');
+    const rows = summary + ' [data-change-item-id^="style:"]';
+    await b.click(rows + ' .change-sheet-row-button');
     await waitFor(() => highlight('checkout', 'selected'), '修改单定位高亮');
+    assert.equal(await b.evaluate(sel => document.querySelectorAll(sel).length, rows), 3);
+    for (const expected of ['确认订单', '/checkout', '390 × 700', 'src/checkout.jsx:2', '#checkout-link', note,
+      '16px', '22px', 'var(--brand-primary)', '通知 Agent 修改']) await visibleText(summary, expected);
+    const persisted = await waitFor(async () => {
+      const { items } = JSON.parse(await readFile(path.join(project, 'canvas', 'changes.json'), 'utf8'));
+      return items.length === 3 && items.every(item => item.note === note) && items;
+    }, '三项修改与修改意图均已持久化');
+    assert.deepEqual([...new Set(persisted.map(item => item.sceneId))], ['checkout']);
+    assert.deepEqual([...new Set(persisted.map(item => item.selector))], ['#checkout-link']);
+    assert.ok(persisted.every(item => item.route === '/checkout' && item.status === 'pending'));
+    const colorChange = persisted.find(item => item.prop === 'color');
+    assert.equal(colorChange.token, 'var(--brand-primary)');
+    assert.equal(colorChange.after, 'rgb(176, 36, 67)');
+    assert.equal(await dom('checkout', () => getComputedStyle(document.querySelector('#checkout-link'))
+      .getPropertyValue('--brand-primary').trim()), '#b02443');
+    assert.ok(persisted.some(item => item.prop === 'fontSize' && item.before === '16px' && item.after === '22px'));
+    await b.shot(path.join(visualShots, '04-unified-handoff.png'));
+    await b.key('Escape');
+    await waitFor(async () => !(await b.query(summary)), 'Esc 收起修改单');
+    await b.click(trigger);
     await visibleText(summary, 'var(--brand-primary)');
-    await clickNamed('查看与导出');
-    await b.wait(dialog);
-    for (const expected of ['确认订单', '/checkout', '390 × 700', 'src/checkout.jsx:2', '#checkout-link', note, '16px', '22px']) {
-      await visibleText(dialog, expected);
-    }
-    await visibleText(dialog, 'var(--brand-primary)');
-    await b.shot(path.join(visualShots, '04-handoff-dialog.png'));
-    await b.click(dialog + ' ' + segment('markdown'));
-    const markdown = dialog + ' pre';
-    for (const expected of ['/checkout', 'src/checkout\\.jsx:2', '\\#checkout-link', '提高可读性 \\| 保留配送链接', '| 字号 (fontSize) | 16px | 22px |']) {
-      await visibleText(markdown, expected);
-    }
-    await visibleText(markdown, 'var(--brand-primary)');
-    await b.click(dialog + ' ' + segment('json'));
-    await visibleText(dialog + ' pre', 'miyoo-style-handoff/1');
-    const json = JSON.parse(await b.text(dialog + ' pre code'));
-    assert.deepEqual(json.summary, { pages: 1, elements: 1, properties: 3 });
-    assert.deepEqual(json.pages[0].code, [{ path: 'src/checkout.jsx', line: 2 }]);
-    assert.equal(json.pages[0].route, '/checkout');
-    assert.equal(json.pages[0].elements[0].selector, '#checkout-link');
-    assert.equal(json.pages[0].elements[0].note, note);
-    assert.deepEqual(json.pages[0].elements[0].changes.find(change => change.prop === 'color').token,
-      { reference: 'var(--brand-primary)', value: '#b02443' });
-    assert.ok(json.pages[0].elements[0].changes.some(({ before, after }) => before === '16px' && after === '22px'));
-    await b.key('Escape');
-    await waitFor(async () => !(await b.query(dialog)), '返回检查器');
-    await b.focus(plane);
-    await b.key('z');
-    await b.wait(plane + '[data-mode="preview"]');
-    await openInspector();
-    await clickNamed('查看与导出');
-    await b.wait(dialog);
-    await b.click(dialog + ' ' + segment('json'));
-    await visibleText(dialog + ' pre', 'var(--brand-primary)');
-    const downloads = path.join(temporary, 'downloads');
-    await mkdir(downloads);
-    await b.call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
-    await clickNamed('下载文件', dialog);
-    const downloaded = await waitFor(() => readFile(path.join(downloads, 'miyoo-style-handoff.json'), 'utf8').catch(() => null), '下载 JSON');
-    assert.deepEqual(JSON.parse(downloaded), json);
-    await clickNamed('复制当前格式', dialog);
-    await visibleText(dialog + ' [data-testid="handoff-copy-status"]', '已复制到剪贴板');
-    await b.key('Escape');
-    await waitFor(async () => !(await b.query(dialog)), 'Esc 关闭修改单弹窗');
+    assert.doesNotMatch(await b.text(summary), /复制修改单|查看与导出|下载文件|复制当前格式/);
+    assert.equal(await b.query('dialog[open][aria-label="样式修改单"]'), false);
+    await b.click(trigger);
+    await waitFor(async () => !(await b.query(summary)), '再次点击收起');
     await b.wait(plane + '[data-mode="preview"]');
     assert.equal(await b.query('.workspace-inspector .inspector-title button[role="combobox"]'), false);
     await b.focus(plane);
@@ -888,13 +868,14 @@ try {
     await visibleText('.workspace-inspector', '390 × 700');
 
     await preview();
-    await clickNamed("编辑元素", summary);
+    await b.click(button("编辑元素"));
+    await b.click(summary + ' .change-sheet-row-button');
     await b.wait(plane + '[data-mode="edit"]');
     await b.wait(selected);
     assert.ok(await highlight("checkout", "selected"));
     await preview();
-    await clickNamed("复制修改单", ".inspector-footer");
-    await visibleText(".inspector-footer", "已复制到剪贴板");
+    assert.doesNotMatch(await b.text(summary), /复制修改单|查看与导出/);
+    await b.click(trigger);
 
     const edge = button('打开场景菜单');
     await b.focus(plane);
@@ -917,8 +898,8 @@ try {
     await b.wait('#desktop-scenes:not([inert])');
     await b.key('v');
     await b.wait(plane + '[data-mode="edit"]');
-    console.log('实测 预览态导出、设备预设与自定义尺寸写盘和撤销、左缘鼠标与键盘交互通过');
-    console.log('实测 修改单定位、备注、三种视图、下载、剪贴板与 Esc 弹窗关闭通过');
+    console.log('实测 预览态修改单、设备预设与自定义尺寸写盘和撤销、左缘鼠标与键盘交互通过');
+    console.log('实测 修改单定位、备注、按页与元素归组、持久化、唯一交付与 Esc 收起通过');
 
     const originalToken = (await latest('checkout', 'state')).data.token;
     assert.equal((await command('checkout', 'navigate', { action: 'reload' })).ok, true);
@@ -930,11 +911,11 @@ try {
     await computed('checkout', 'padding', '14px 20px');
     await computed('checkout', 'color', 'rgb(176, 36, 67)');
     await preview();
-    await clickNamed('清空');
+    await clickNamed('清空未发送样式', summary);
     const alert = 'dialog[open]';
-    await visibleText(alert, '清空样式修改单？');
+    await visibleText(alert, '清空未发送样式？');
     await clickNamed('确认清空', alert);
-    await visibleText('.workspace-inspector', '暂无样式修改');
+    await waitFor(async () => !await b.query(trigger) && !await b.query(summary), '未发送样式清空后入口消失');
     assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     assert.deepEqual(await style('checkout', 'color'), ['rgb(18, 52, 86)', 'rgb(18, 52, 86)', 'important']);
     assert.deepEqual(await style('checkout', 'padding'), ['10px 16px', '', '']);
@@ -1069,7 +1050,7 @@ try {
     await b.click(focus);
     await b.wait(plane + ':not([data-camera-moving])');
     await openInspector();
-    await clickNamed('去选择元素');
+    assert.equal(await b.query(button('去选择元素')), false);
     await b.wait(plane + '[data-mode="edit"]');
     const sandboxPoint = await hoverAt('isolation', '#checkout-link');
     await b.clickAt(...sandboxPoint);
@@ -1101,20 +1082,14 @@ try {
     await shot('p5a-narrow-scenes');
     await b.click(drawerScene);
     await waitFor(async () => !await b.query(sceneDrawer), '窄屏场景抽屉选择后关闭');
-    await b.click(button("打开检查器"));
-    await waitFor(() => b.evaluate(() => {
-      const element = document.querySelector(".workspace-review-drawer .inspector-footer button");
-      const rect = element?.getBoundingClientRect();
-      return rect && rect.right < innerWidth &&
-        document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest("button") === element;
-    }), "检查器抽屉就位");
-    await clickNamed('查看与导出');
-    await b.wait(dialog);
-    await visibleText(dialog, '沙箱结算');
+    await b.click(trigger);
+    await b.wait(summary);
+    assert.equal(await b.query('dialog[open]'), false);
+    await visibleText(summary, '沙箱结算');
     assert.ok(await b.evaluate(selector => {
       const rect = document.querySelector(selector).getBoundingClientRect();
       return rect.width < innerWidth && rect.left > 0 && rect.right < innerWidth && rect.height < innerHeight;
-    }, dialog));
+    }, summary));
     console.log('实测 460px 窄屏修改单弹窗位于视口内');
     const expectedConflict = entry => entry.source === 'network' && entry.url === app.origin + '/api/canvas' &&
       entry.text.includes('409 (Conflict)');
@@ -1122,7 +1097,7 @@ try {
     assert.deepEqual(b.consoleIssues.filter(entry => !expectedConflict(entry)), [], '浏览器控制台无其他警告及错误');
     console.log('实测 除并发用例预期的 HTTP 409，既有样式回归控制台警告与错误 0 条，4 张视觉截图：' + shots);
     await b.key('Escape');
-    await waitFor(async () => !await b.query(dialog), '关闭窄屏修改单');
+    await waitFor(async () => !await b.query(summary), '关闭窄屏修改单');
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
     await openWebTab();
     const unlistedOriginUrl = new URL('/checkout?workspace-tab=fallback', origin).href;
