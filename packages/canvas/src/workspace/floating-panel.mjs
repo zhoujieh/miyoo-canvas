@@ -1,6 +1,24 @@
 const gap = 16;
+export const floatingHideRatio = 0.2;
+export const floatingShowRatio = 0.3;
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+export function visibilityRatio(target, viewport) {
+  const targetArea = Math.max(0, target.right - target.left) * Math.max(0, target.bottom - target.top);
+  const viewportArea = Math.max(0, viewport.right - viewport.left) * Math.max(0, viewport.bottom - viewport.top);
+  const base = Math.min(targetArea, viewportArea);
+  if (base <= 0) return 0;
+  const width = Math.max(0, Math.min(target.right, viewport.right) - Math.max(target.left, viewport.left));
+  const height = Math.max(0, Math.min(target.bottom, viewport.bottom) - Math.max(target.top, viewport.top));
+  return (width * height) / base;
+}
+
+export function nextFloatingHidden(ratio, wasHidden) {
+  if (ratio < floatingHideRatio) return true;
+  if (ratio >= floatingShowRatio) return false;
+  return Boolean(wasHidden);
+}
 
 export function floatingPanelPosition(target, viewport, obstacles, size) {
   const bounds = { left: viewport.left + gap, right: viewport.right - gap,
@@ -36,18 +54,6 @@ export function floatingPanelPosition(target, viewport, obstacles, size) {
       { ...region, right: box.left }, { ...region, left: box.right },
       { ...region, bottom: box.top }, { ...region, top: box.bottom },
     ].filter(rect => rect.right > rect.left && rect.bottom > rect.top) : [region]), [space]);
-  }
-
-  if (!overlaps(target, viewport)) {
-    const edges = [
-      ['left', viewport.left - target.right], ['right', target.left - viewport.right],
-      ['top', viewport.top - target.bottom], ['bottom', target.top - viewport.bottom],
-    ].filter(([, distance]) => distance >= 0).sort((a, b) => a[1] - b[1]);
-    for (const [side] of edges) {
-      const dock = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[side];
-      const position = clearSpaces(bounds).map(space => place(dock, space)).find(Boolean);
-      if (position) return { ...position, side };
-    }
   }
 
   const sides = ['right', 'left', 'bottom', 'top'];
