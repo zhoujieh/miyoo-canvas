@@ -83,6 +83,95 @@ test('stepNumericValue 与 numericValue 按普通/Shift步长与边界计算', a
   assert.equal(stepNumericValue(0.4, 1, { step: 0.1, shift: true }), 1.4);
 });
 
+test('parseFourSides / areFourSidesEqual / formatFourSides 处理简写与四值', async () => {
+  const { parseFourSides, areFourSidesEqual, formatFourSides } = await loadBundledModule('src/inspector/canvas-inspector-controls.jsx');
+  assert.deepEqual(parseFourSides('12px'), [12, 12, 12, 12]);
+  assert.deepEqual(parseFourSides('10px 20px'), [10, 20, 10, 20]);
+  assert.deepEqual(parseFourSides('10px 20px 30px'), [10, 20, 30, 20]);
+  assert.deepEqual(parseFourSides('1px 2px 3px 4px'), [1, 2, 3, 4]);
+  assert.deepEqual(parseFourSides('0'), [0, 0, 0, 0]);
+  assert.equal(parseFourSides('10px / 20px'), null);
+  assert.equal(parseFourSides('var(--space-4)'), null);
+  assert.equal(parseFourSides('50%'), null);
+
+  assert.equal(areFourSidesEqual([12, 12, 12, 12]), true);
+  assert.equal(areFourSidesEqual([10, 20, 10, 20]), false);
+
+  assert.equal(formatFourSides([12, 12, 12, 12]), '12px');
+  assert.equal(formatFourSides([10, 20, 10, 20]), '10px 20px 10px 20px');
+  assert.equal(formatFourSides([4, 8, 12, 16]), '4px 8px 12px 16px');
+  assert.equal(formatFourSides([12.5, 12.5, 12.5, 12.5]), '12.5px');
+});
+
+test('内边距与圆角按统一/四值自动决定折叠或展开，并使用同一切换按钮', async () => {
+  const savedWindow = globalThis.window;
+  const savedCss = globalThis.CSS;
+  const savedRaf = globalThis.requestAnimationFrame;
+  const savedCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.window = {
+    document: { documentElement: { dataset: {} } },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  globalThis.CSS = { supports: () => true };
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    const { StyleSections } = await loadBundledModule('src/inspector/style-inspector.jsx');
+    const makeElement = (padding, borderRadius) => ({
+      selector: '#box',
+      tag: 'div',
+      tokens: [],
+      styles: {
+        opacity: { inline: '', computed: '1' },
+        padding: { inline: '', computed: padding },
+        borderRadius: { inline: '', computed: borderRadius },
+      },
+    });
+
+    const uniformMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
+      css: false,
+      element: makeElement('12px', '8px'),
+      targetKey: 'doc:#box-uniform',
+      onlyChanges: false,
+      changes: [],
+      disabled: false,
+      onChange: () => {},
+    }));
+    assert.ok(uniformMarkup.includes('data-four-side="padding"'));
+    assert.ok(uniformMarkup.includes('data-four-side="borderRadius"'));
+    assert.ok(!uniformMarkup.includes('data-four-side-extra='));
+    assert.equal((uniformMarkup.match(/ui-four-side-toggle ui-panel-grid-action/g) ?? []).length, 2);
+    assert.ok(uniformMarkup.includes('aria-label="分别设置内边距"'));
+    assert.ok(uniformMarkup.includes('aria-label="分别设置圆角"'));
+    assert.equal((uniformMarkup.match(/aria-pressed="false"/g) ?? []).length, 2);
+
+    const splitMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
+      css: false,
+      element: makeElement('10px 16px', '4px 8px 12px 16px'),
+      targetKey: 'doc:#box-split',
+      onlyChanges: false,
+      changes: [],
+      disabled: false,
+      onChange: () => {},
+    }));
+    assert.ok(splitMarkup.includes('data-four-side-extra="padding"'));
+    assert.ok(splitMarkup.includes('data-four-side-extra="borderRadius"'));
+    assert.equal((splitMarkup.match(/aria-pressed="true"/g) ?? []).length, 2);
+    for (const label of ['上内边距', '右内边距', '下内边距', '左内边距', '左上圆角', '右上圆角', '右下圆角', '左下圆角']) {
+      assert.ok(splitMarkup.includes(label), `展开态缺少输入框标签：${label}`);
+    }
+  } finally {
+    if (savedWindow === undefined) delete globalThis.window;
+    else globalThis.window = savedWindow;
+    if (savedCss === undefined) delete globalThis.CSS;
+    else globalThis.CSS = savedCss;
+    if (savedRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = savedRaf;
+    if (savedCancelRaf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = savedCancelRaf;
+  }
+});
+
 test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且字体族插槽默认空、注入时不打乱结构', async () => {
   const savedWindow = globalThis.window;
   const savedCss = globalThis.CSS;
