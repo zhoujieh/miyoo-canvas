@@ -189,9 +189,16 @@ async function verifyFollow(b, origin, inspect, context, evidence) {
   const [panX, panY] = await canvasBackground(b);
   const panBy = deltaX => b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: panX, y: panY, deltaX, deltaY: 0 });
   await panBy(1500);
-  await b.wait('#canvas-inspector[data-floating-side="left"]:not([inert])');
+  await b.wait('#canvas-inspector[inert][data-floating-hidden="true"]');
+  await waitFor(() => b.evaluate(() => {
+    const panel = document.querySelector('#canvas-inspector');
+    if (!panel) return false;
+    const style = getComputedStyle(panel);
+    return style.opacity === '0' && style.pointerEvents === 'none';
+  }), '出视口后跟随面板淡出且不接收指针');
   await evidence?.(b, { ...context, variant: 'offscreen' });
   await panBy(-1500);
+  await b.wait('#canvas-inspector:not([inert]):not([data-floating-hidden])');
   await waitFor(adjacent, '移回视口后面板重新贴在已选元素右侧');
 
   await b.call('Emulation.setDeviceMetricsOverride', { width: 460, height: context.height, deviceScaleFactor: 1, mobile: false });
