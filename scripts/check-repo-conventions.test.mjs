@@ -38,13 +38,18 @@ test('实测 删除 docs/ 后仍通过检查（兼容盲法消融 C 组）', asy
   }
 });
 
-test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏与过期 dist 拷贝，修正后通过', async () => {
+test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、版本/路由/MCP/临时目录/忽略配置违规与过期 dist 拷贝，修正后通过', async () => {
   const homeLeak = '/' + 'Users' + '/alice/secret';
   const bad = await withTempRepo({
-    'package.json': { name: 'miyoo-ux-canvas', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
-    'packages/canvas/package.json': { name: 'wrong-name', type: 'module' },
+    '.gitignore': 'node_modules/\n',
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
+    'packages/canvas/package.json': { name: 'wrong-name', version: '0.2.0', type: 'module' },
+    'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.9.9';\n",
+    'packages/server/bad-api.mjs': `const r = '/api/badRoute';\n` + ['const d = mkdtemp', `(path.join(tmpdir(), 'other-'));\n`].join(''),
+    'packages/mcp/server.mjs': "const tools = [tool('bad_tool', 'x')];\nconst prompts = [{ name: 'miyoo_init' }];\n",
     'orca-plugin.json': {
       id: 'miyoo-ux-canvas',
+      version: '0.1.0',
       execution: 'trusted-worker',
       contributes: {
         commands: [{ id: 'miyoo.probe.status' }],
@@ -57,7 +62,14 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏与�
     'packages/mcp/dist/guide.md': '# old guide\n',
   }, dir => repoConventionViolations(dir, { checkDist: true }));
 
+  assert.ok(bad.some(e => e.includes('.gitignore 缺少隔离/隐私目录规则')));
   assert.ok(bad.some(e => e.includes('包名必须为 @miyoo/canvas')));
+  assert.ok(bad.some(e => e.includes('packages/canvas/package.json version')));
+  assert.ok(bad.some(e => e.includes('RUNTIME_VERSION') || e.includes('version.mjs')));
+  assert.ok(bad.some(e => e.includes('HTTP API 路径不符合小写 kebab-case 规范')));
+  assert.ok(bad.some(e => e.includes('系统临时目录前缀必须为 miyoo-')));
+  assert.ok(bad.some(e => e.includes('MCP 工具名不符合')));
+  assert.ok(bad.some(e => e.includes('MCP Prompt 名不能带 miyoo_ 前缀')));
   assert.ok(bad.some(e => e.includes('MyWidget.jsx')));
   assert.ok(bad.some(e => e.includes('本机用户目录前缀')));
   assert.ok(bad.some(e => e.includes('命令 ID 不符合规范：miyoo.probe.status')));
@@ -66,10 +78,15 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏与�
   assert.ok(bad.some(e => e.includes('dist/guide.md')));
 
   const fixed = await withTempRepo({
-    'package.json': { name: 'miyoo-ux-canvas', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
-    'packages/canvas/package.json': { name: '@miyoo/canvas', type: 'module' },
+    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\n',
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
+    'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.0.0', type: 'module' },
+    'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
+    'packages/server/good-api.mjs': "const r = '/api/board-snapshot';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-tmp-'));\n",
+    'packages/mcp/server.mjs': "const tools = [tool('miyoo_status', 'x')];\nconst prompts = [{ name: 'init' }];\n",
     'orca-plugin.json': {
       id: 'miyoo-ux-canvas',
+      version: '0.1.0',
       execution: 'trusted-worker',
       contributes: {
         commands: [{ id: 'miyoo.canvas.status' }],

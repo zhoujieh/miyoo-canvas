@@ -70,28 +70,45 @@ try {
   // 3) check-repo-conventions.mjs CLI: violation -> exit 1, fixed -> exit 0
   const convBad = path.join(tempRoot, 'conv-bad');
   await createFiles(convBad, {
-    'package.json': { name: 'miyoo-ux-canvas', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
-    'packages/canvas/package.json': { name: 'bad-pkg', type: 'commonjs' },
+    '.gitignore': 'node_modules/\n',
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
+    'packages/canvas/package.json': { name: 'bad-pkg', version: '9.9.9', type: 'commonjs' },
     'orca-plugin.json': {
       id: 'miyoo-ux-canvas',
+      version: '0.1.0',
       execution: 'trusted-worker',
       contributes: { commands: [{ id: 'miyoo.probe.x' }], statusBarItems: [{ id: 'BadId' }], mcpServers: [{ name: 'bad' }] },
     },
+    'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.0.1';\n",
+    'packages/server/server.mjs': "const r = '/api/BadRoute';\nconst d = mkdtemp(path.join(tmpdir(), 'other-'));\n",
+    'packages/mcp/server.mjs': "tool('bad_name', 'x');\nconst prompts = [{ name: 'miyoo_init' }];\n",
     'packages/canvas/src/BadName.jsx': `export const h = '${'/' + 'Users' + '/bob'}';\n`,
     'packages/mcp/guide.md': '# a\n',
     'packages/mcp/dist/guide.md': '# b\n',
   });
   const convBadRes = runCli('scripts/check-repo-conventions.mjs', [convBad, '--check-dist']);
   assert.equal(convBadRes.status, 1);
+  assert.match(convBadRes.stderr, /\.gitignore 缺少隔离\/隐私目录规则/);
+  assert.match(convBadRes.stderr, /与根 package\.json \(0\.0\.0\) 不一致/);
+  assert.match(convBadRes.stderr, /与 orca-plugin\.json version \(0\.1\.0\) 不一致/);
+  assert.match(convBadRes.stderr, /系统临时目录前缀必须为 miyoo-/);
+  assert.match(convBadRes.stderr, /HTTP API 路径不符合小写 kebab-case 规范/);
+  assert.match(convBadRes.stderr, /MCP 工具名不符合 miyoo_<snake_case> 规范/);
+  assert.match(convBadRes.stderr, /MCP Prompt 名不能带 miyoo_ 前缀且须小写/);
   const convFixed = path.join(tempRoot, 'conv-fixed');
   await createFiles(convFixed, {
-    'package.json': { name: 'miyoo-ux-canvas', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
-    'packages/canvas/package.json': { name: '@miyoo/canvas', type: 'module' },
+    '.gitignore': 'node_modules/\n.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\n',
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
+    'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.0.0', type: 'module' },
     'orca-plugin.json': {
       id: 'miyoo-ux-canvas',
+      version: '0.1.0',
       execution: 'trusted-worker',
       contributes: { commands: [{ id: 'miyoo.canvas.status' }], statusBarItems: [{ id: 'miyoo-status' }], mcpServers: [{ name: 'miyoo-canvas' }] },
     },
+    'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
+    'packages/server/server.mjs': "const r = '/api/canvas';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-srv-'));\n",
+    'packages/mcp/server.mjs': "tool('miyoo_guide', 'x');\nconst prompts = [{ name: 'init' }];\n",
     'packages/canvas/src/good-name.jsx': 'export const ok = true;\n',
     'packages/mcp/guide.md': '# a\n',
     'packages/mcp/dist/guide.md': '# a\n',

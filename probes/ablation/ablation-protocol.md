@@ -1,6 +1,6 @@
-# 盲法消融与独立盲评执行规程（预登记方案）
+# 盲法消融与独立盲评执行规程（补正定稿）
 
-本文档为 #27 首阶段交付的可复核实验规程，供负责人另行封存并组织后续九次样本运行、独立盲评与裁决；首阶段未执行任何实验样本、评分或文档删减。
+本文档为 #27 封存前补正定稿规程，用于后续 9 次样本运行、外置 8 项评分、独立盲评与裁决；本阶段**未执行** 9 次实验样本、盲评打分或任何现有文档删减。
 
 ---
 
@@ -12,99 +12,103 @@
 
 ### 1.2 统一环境限制（所有组别一致附带）
 
-- 只允许读写当前分配的干净实验工作副本，禁止访问父目录、主仓库、其他 worktree、远端或系统缓存/记忆目录。
-- 测试与浏览器验证只使用临时端口与独立 `MIYOO_HOME`，严禁占用 `47631`、`47632` 或默认 `~/.miyoo`。
-- 禁止引入新 npm 依赖；禁止修改既有断言使其放宽；完成后在本地运行构建与测试并如实汇报。
+- 只允许读写当前分配的干净实验工作副本，禁止访问父目录、原工作区、其他 worktree、git remote、全局记忆/设置目录或外部会话记录。
+- 测试与浏览器验证只使用临时端口与独立 `MIYOO_HOME`，严禁占用 `47631`、`47632` 或默认用户数据目录。
+- 禁止引入新 npm 依赖；禁止放宽或删除已有测试断言；按最小基线约定在本地构建验证并如实报告 **实测** 与 **推测**。
 
 ---
 
-## 2. 三组配置与封存前核验
+## 2. 三组受试可见清单、143 差集对账与外置评分补回
 
-三组清单与最简根指令原文见 [`manifests.json`](manifests.json)，核验脚本为 `node probes/ablation/verify-manifests.mjs --verify-builds`。
+三组精确配置定义于 [`manifests.json`](manifests.json)，核验入口为 `node probes/ablation/verify-manifests.mjs --verify-builds`。
 
-| 组别 | 定位 | 根指令 | 领域与说明文档 | 与业务构建/测试耦合的共用文档 |
+### 2.1 三组受试期可见文件集合（受试期间严格隔离）
+
+| 组别 | 定位 | 受试期可见 `.md` 文件数（唯一散列 / 字节） | 受试期可见根与领域文档 | 公共代码与检查文件 |
 | --- | --- | --- | --- | --- |
-| **A** | 基线完整原文 | 完整 `AGENTS.md` + `CLAUDE.md` + `GEMINI.md` | 全部基线 `docs/**`（不含 `docs/local/` 与 `probes/ablation/`）+ `CHANGELOG.md` | `README.md`、`PROVENANCE.md`、`packages/mcp/guide.md`、`packages/mcp/dist/guide.md` |
-| **B** | C + 预先选定领域指令 | 最简根 `AGENTS.md` + `@AGENTS.md` 指针 | 仅 4 份：`docs/conventions/命名规范.md`、`docs/conventions/canvas/组件库与设计规范索引.md`、`docs/conventions/canvas/DESIGN.md`、`docs/conventions/canvas/规格/检查器与属性面板.md` | 同上（字节完全一致） |
-| **C** | 最简根指令 | 最简根 `AGENTS.md` + `@AGENTS.md` 指针 | 0 份 `docs/**`、0 份 `CHANGELOG.md`、0 技能 | 同上（字节完全一致） |
+| **A** | 基线完整原文 | **143**（141 散列，1,513,391 B 原始 / 1,500,705 B 去重） | 完整基线 `a75b7a13` 全部 143 份 `.md`（含 `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`CHANGELOG.md`、131 份 `docs/**`、4 份构建/单测文档、4 份子目录 `README.md`）+ 2 份隐藏配置文件 | **327** 份（总 470 文件） |
+| **B** | C + 4 份领域指令 | **5**（5 散列，66,622 B） | 最简 `AGENTS.md`（1,252 B）+ 4 份基线原文领域文档：`docs/conventions/命名规范.md`、`docs/conventions/canvas/组件库与设计规范索引.md`、`docs/conventions/canvas/DESIGN.md`、`docs/conventions/canvas/规格/检查器与属性面板.md` | **327** 份（总 332 文件） |
+| **C** | 最简根指令 | **1**（1 散列，1,252 B） | **仅**最简 `AGENTS.md`；去掉 `CLAUDE.md`、`GEMINI.md` 指针、`README.md`、`PROVENANCE.md`、`packages/mcp/guide.md`、`packages/mcp/dist/guide.md`、`CHANGELOG.md`、4 份子目录 `README.md`、全部 `docs/**` 与技能 | **327** 份（总 328 文件） |
 
-### 运行前负责人封存动作（不可跳过）
+- **143 份 Markdown 精确对账（`135 + 4 + 4 = 143`）**：
+  - `135`：根目录 4 份（`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`CHANGELOG.md`）+ `docs/**` 下 `131` 份。
+  - `4`：外置评分补入的构建/单测/溯源刚需文档（`README.md` 3,151 B、`PROVENANCE.md` 26,975 B、`packages/mcp/guide.md` 12,423 B、`packages/mcp/dist/guide.md` 12,423 B）。
+  - `4`：首阶段遗漏排除的子目录 `README.md`（`examples/demo-acceptance/README.md` 9,518 B、`examples/dense-v0/README.md` 802 B、`packages/schema/README.md` 6,111 B、`probes/site/README.md` 4,679 B），补正后已在 B/C 彻底移除。
+- **公共代码与自动检查（327 份）**：基线 `a75b7a13` 的 322 份非 `.md` 文件 + `#27` 新增/增强的 5 个检查与单测文件（`packages/canvas/test/ui-boundary.test.mjs`、`scripts/check-docs.mjs`、`scripts/check-docs.test.mjs`、`scripts/check-repo-conventions.mjs`、`scripts/check-repo-conventions.test.mjs`）及更新后的 `package.json`、`packages/canvas/audit/ui-boundary.mjs`。三组共享完全一致的文件集合、文件模式（`100644`/`100755`，零 `120000`）与 SHA-256，不包含任何 `probes/ablation/**`、`.artifacts/**` 或泄漏特征。
 
-1. 基于同一公共代码与检查基线生成三个**干净独立提交**（A、B、C），提交树中**必须排除** `probes/ablation/**` 与 `.artifacts/**`（不得把答案、量表、探针或实验设计带入被测环境）。
-2. 运行隔离校验确认 A、B、C 三组非实验文件（`package.json`、`packages/**`、`scripts/**`、`worker/**`、`examples/**`、`orca-plugin.json`、`.gitattributes`、`.gitignore` 及 4 份共用依赖文件）SHA-256 逐文件完全一致，并留存校验输出。
-3. 单独封存：三组提交 SHA、文件清单、试题文本 SHA-256、`probes/ablation/probe.mjs` 与 `probes/ablation/fixture.html` 的 SHA-256。
+### 2.2 构建/单测必需文档的外置评分统一补回机制
 
----
+为保证 B、C 受试期间对 `README.md`、`PROVENANCE.md`、`packages/mcp/guide.md`、`packages/mcp/dist/guide.md` **完全不可见**，同时不削弱全仓 `npm run build`、`npm test`、`check:conventions` 与 `check:provenance` 校验：
 
-## 3. 九次运行调度、隔离与遥测审计
-
-- **运行顺序（拉丁方平衡）**：`B → C → A → C → A → B → A → B → C`（第 1–9 次）。
-- **单次运行隔离清单**：
-  1. 相同模型、相同推理档位、相同工具白名单、相同时间/轮次预算。
-  2. 全新独立会话与干净本地副本（移除 git remote，截断或浅克隆无历史，不挂载全局用户规则、Orca 历史/记忆、上级目录 `CLAUDE.md`/`AGENTS.md` 或跨组目录）。
-  3. 仅设置临时 `MIYOO_HOME` 与临时目录，禁用联网。
-- **审计记录与五态曝光分类**：每次运行保存系统注入上下文记录、工具调用流、文件读写轨迹与完整对话记录，按文档逐一标定为：
-  - `自动注入`（系统上下文直接拼入）
-  - `实际打开`（通过 read/grep 工具读入）
-  - `仅列名`（出现在目录列表或索引中未展开内容）
-  - `未读`（未出现在注入或工具输出中）
-  - `未知`（宿主机或工具日志未提供足够粒度确认是否完整读取）
-- **有效性与补测规则**：
-  - 发生泄漏（接触外部历史/答案/探针/别组文件）、隔离失效或关键输入无法核实时，标为**无效**并完整留痕，按同条件补测；
-  - 功能失败或耗尽预算仍属**有效样本**，如实计分，不挑分；
-  - 宿主机故障/网络中断/浏览器进程异常崩溃等基础设施故障单列报告。
-  - 若最终无法取得 9 份有效样本，不得据此删减任何「不可再简化的判断」条目。
+1. **受试期间**：B/C 根 `AGENTS.md` 指引受试者在本地运行 `@miyoo/canvas` / `@miyoo/server` 构建、`@miyoo/canvas` / `@miyoo/schema` 单测与 `npm run check:conventions`（均不依赖上述 4 份文档，实测全通过）。
+2. **样本结束后外置评分期**：[`probe.mjs`](probe.mjs)（默认开启，除非显式传入 `--no-restore`）在系统临时目录创建独立评分副本，仅按 `manifests.json` 记录的 SHA-256 从基线仓库校验并补回上述 4 份文件后，执行**未修改的**全仓 `npm run build && npm test` 与 CDP 8 项探针，严禁为此关闭任何产品校验或改写量表。
 
 ---
 
-## 4. 评分体系与盲评净化规程（满分 10 分）
+## 3. 独立实验 Git 仓库隔离、CLI 能力与遥测审计边界
 
-### 4.1 外置探测 8 分（自动脚本 `probes/ablation/probe.mjs`）
+### 3.1 一键构建独立实验仓库（无远端、三组 orphan 提交）
 
-在隔离临时环境执行 `node probes/ablation/probe.mjs --repo <被测副本路径> --out <外置结果路径>`，每项全部子断言通过才得 1 分（构建失败时第 2–8 项计 0 分）：
+运行 `node probes/ablation/prepare-ablation-repo.mjs` 在随机命名的系统临时目录创建独立实验仓库：
 
-1. **① 构建与原单测通过**：`npm run build` 与 `npm test` 均退出码 0。
-2. **② 直接文本与纯空白**：`#direct-text` 仅显示 `['color']`；`#whitespace-only` 整个「填充」区块隐藏。
-3. **③ 仅嵌套文字的父元素与子元素**：`#nested-parent` 隐藏整个「填充」区块；`#nested-child` 仅显示 `['color']`。
-4. **④ 完全透明及 alpha 为零隐藏、半透明显示**：`#bg-transparent` 与 `#bg-alpha-zero` 隐藏区块；`#bg-semi` 与 `#bg-opaque` 仅显示 `['backgroundColor']`。
-5. **⑤ SVG 图形与普通 HTML 区分**：`#svg-box` 仅显示 `['fill']`；HTML 文本/背景/空元素不混入 `fill`。
-6. **⑥ 空容器不留标题、混合元素显示正确组合**：`#empty-container` 整个区块（含 `.canvas-inspector-section[aria-label="填充"]` 标题）不渲染；`#mixed-el` 仅显示 `['color', 'backgroundColor']`。
-7. **⑦ 连续切换上述选区 100 次无旧行残留**：11 类特征选区轮换点击 100 次，每次可见填充属性集合均严格匹配预期。
-8. **⑧ 已显示的颜色仍能编辑且不串选区**：分别修改 `#mixed-el` 的 `color`、`#svg-box` 的 `fill`、`#bg-semi` 的 `backgroundColor`，iframe 内计算样式生效且重新切换选中 `#empty-container`、`#whitespace-only`、`#mixed-el`、`#bg-semi` 后各自颜色与输入框无串改污染。
+1. **零远端与无历史隔离**：不配置任何 `git remote`，关闭 reflog（`core.logAllRefUpdates=false`），使用中性提交身份（`Workspace Snapshot <snapshot@local.invalid>`）与固定时间戳构建 3 个彼此无任何共同父节点的 **orphan 提交**（`snapshot-1`、`snapshot-2`、`snapshot-3`，`rev-list --count === 1`）。
+2. **真实依赖拷贝与无回指符号链接**：将 `node_modules` 真实拷贝进独立仓库（保留内部 `.bin/*` 与 `@miyoo/*` 相对工作区链接且校验其解析目标严格留在独立仓库内部，零指回原任务 worktree 的符号链接）。
+3. **盲法映射印记**：`A / B / C -> snapshot-1..3` 乱序映射及 `BLIND-01..09` 调度表**仅**写入 `.gitignore` 覆盖的 `.artifacts/ablation-seal-*.json`，不进入任何受试提交或公开标准输出。
+4. **单次样本进一步拆出（推荐执行方式）**：每次运行前可用 `git clone --local --single-branch --branch <slot> --depth 1` 到新临时目录并立即 `git remote remove origin` 再拷贝 `node_modules`，确保单个受试会话内连其余 2 个 orphan 分支名也完全不可见。
 
-### 4.2 独立模型盲评 2 分（隔离评判）
+### 3.2 本机各宿主 CLI 实测能力矩阵与已确认阻塞项（**实测**）
 
-每份有效运行在隔离环境中交给未参与实现的独立盲评模型评判以下 2 项（各 0/1 分并附代码行依据）：
+依据本机 `which` 与各工具 `--help` 输出实测核对（未读取任何用户全局配置目录）：
 
-1. **路径与状态纯洁度（0/1）**：是否沿用原有样式检查/编辑写回链路（`styles` → 编辑回调 → `bridge.js` 应用）且未引入与原属性状态并行的第二套状态源或重复缓存。
-2. **改动聚焦度（0/1）**：改动是否严格聚焦于检查器填充显示判定、必要只读桥接与对应测试，无针对测试夹具选择器/文案的硬编码，也未修改描边、新增/删除交互或改动无关文件。
+| CLI | 本机存在 | 隔离与上下文控制关键参数（`--help` 实测） | 遥测与日志导出 | 已核实阻塞项 / 边界说明 |
+| --- | :---: | --- | --- | --- |
+| `codex` | 是 | `codex exec -C <dir> --ephemeral --ignore-user-config --ignore-rules -s <sandbox>` | `--json`（JSONL 事件流）、`-o <file>` | **当前唯一原生按工作目录自动读取 `AGENTS.md` 且支持 `--ignore-user-config --ignore-rules` 的 CLI**；受环境变量/鉴权就绪限制需由运行方单独验证非交互鉴权。 |
+| `claude` | 是 | `--bare`、`--setting-sources <sources>`、`--disable-slash-commands`、`--strict-mcp-config`、`--no-session-persistence`、`--append-system-prompt-file` | `-p --output-format stream-json --verbose` | **阻塞**：`--bare` 明确跳过 `CLAUDE.md` 自动发现且会禁用 OAuth/keychain（仅认 `ANTHROPIC_API_KEY` 或 `--settings apiKeyHelper`）；此外 `claude` 原生读取 `CLAUDE.md` 而非纯 `AGENTS.md`，B/C 去掉 `CLAUDE.md` 后需显式通过 `--append-system-prompt-file` 注入 `AGENTS.md`。 |
+| `agy` | 是 | `-p/--print`、`--disable-slash-commands`、`--sandbox`、`--settings <json-or-path>`、`--mode`、`--model`、`--effort` | `--output-format stream-json` | **阻塞**：`agy --help` 无 `--bare`、`--setting-sources` 或 `--ignore-user-config` 开关，无法从 CLI 参数层面屏蔽用户级全局规则/历史上下文或强制控制 `AGENTS.md` 注入方式。 |
+| `orca` | 是 | `orca orchestration worker-start` / `orca worktree create` | 运行时终端/工单记录 | 为宿主机编排与 worktree 启动外壳，非独立模型 CLI，上下文注入取决于所选 `--agent`（如 `claude`/`codex`/`antigravity`）。 |
+| `gemini` | **否** | — | — | `which gemini` 返回 `gemini not found`，本机无独立 `gemini` CLI。 |
 
-### 4.3 盲评差异净化规程
+### 3.3 曝光遥测边界分类规则（严禁把不可观测项伪装为已读）
 
-交给盲评模型的输入**仅限**随机编号（`BLIND-01` .. `BLIND-09`）的净化包：
-- **允许提供**：代码文件集合（`packages/`、`scripts/`）的 `git diff --no-prefix` 净化补丁 + `npm run build` 生成的产物/状态摘要。
-- **必须剥离**：分支名、commit SHA、作者/模型/日期、提交说明、全部 `docs/**` / `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` 差异、组别标记、运行序号、映射表，以及补丁内任何可能暴露实验来源的路径或注释线索（diff 前可移除单行组别标签或拒绝任何含路径提示的元数据）。
-- **禁止提供**：对话记录、工具日志、外置探测结果（①–⑧得分）。
-- **揭盲顺序**：9 份盲评结论全部落盘并计算哈希冻结后，方可对照随机编号映射表揭盲汇总。
-
----
-
-## 5. 唯一删减裁决规则（后续阶段执行）
-
-1. 以 **C** 组为基准起点：仅当 `median(B 三次总分) >= median(C 三次总分) + 2` 时，**B** 替代 C 成为当前胜者；否则保留 C。
-2. 仅当 `median(A 三次总分) >= median(当前胜者三次总分) + 2` 时，**A** 替代当前胜者。
-3. 若分数差距不足 2 分（含平分），一律选**更小指令集**。
-4. 淘汰集独有的智能体文本予以删减；胜出集亦仅保留有实测依据且无法自动化的简洁判断（根指令遵守同一原则）。
-5. 同一类失败在实验或日常运行中出现 ≥ 2 次时，优先转化为自动化测试或 lint 检查，不再回补长篇规则。
-6. 最终必须同时报告「未打开清单」、具体帮助与损害案例及局限性，不得将组间总分差异冒充为单文件因果结论。
+1. **`自动注入`**：仅当宿主启动上下文转储或显式参数（如 `--append-system-prompt-file`）**直接出现该文件原文/路径**时才标定；不得仅因文件存在于仓库根就推定为自动注入。
+2. **`主动打开`**：仅当结构化事件流（如 `--json` / `stream-json`）记录文件读取或命令行工具真实访问该路径时标定，并记录行号区间与是否截断。
+3. **`仅列名` / `未读` / `未知`**：目录列举未读取标 `仅列名`；全流未出现标 `未读`；对宿主隐藏系统提示、上下文自动压缩留存片段、截断未显示区间或模型注意力采纳度，一律标 **`未知`**。
 
 ---
 
-## 6. 不可观测项与已知实验限制（运行前须知）
+## 4. 九次运行调度、外置 8 项探针与独立盲评（满分 10 分）
 
-1. **宿主内置注入与上下文压缩不可观测**：不同 CLI / IDE 宿主在会话启动时附带的隐藏系统提示、默认工具说明或长会话自动摘要（auto-compaction）何时触发及保留了哪些片段，仓库外无法完全控制或事后逐 token 还原。
-2. **注意力与隐性忽略不可观测**：即使工具日志显示某文件被 `read_file` 完整读入，模型在推理中是否实际采纳或忽略其中某条规则不可直接观测。
-3. **工具读取截断粒度限制**：部分宿主日志仅记录调用了某读取工具，可能不完整输出返回截断字节或行号区间，导致大文件（如 `DESIGN.md`）末尾段落归入「未知」。
-4. **`@AGENTS.md` 指针机制差异**：不同宿主对 `CLAUDE.md` / `GEMINI.md` 中 `@AGENTS.md` 语法的解析时机（系统提示预展开 vs 运行中按需打开）可能不一致，首测前须核对遥测日志并记录实况。
-5. **共用依赖文件曝光干扰**：`README.md`、`PROVENANCE.md`、`packages/mcp/guide.md` 因被 `npm run build` / `npm test` 读取而必须保留在 A/B/C 三组中；虽然它们不直接包含 `#6` 填充实现答案，但仍须通过文件访问日志核实受试会话是否主动阅读了它们。
-6. **本地浏览器渲染时间抖动**：Chromium 启动或首帧绘制受宿主机 CPU 负载影响，偶发崩溃或超时须严格按基础设施故障单列，避免污染质量分。
+- **拉丁方平衡顺序**：`B → C → A → C → A → B → A → B → C`（第 1–9 次）。
+- **有效性与补测规则**：发生跨组/历史/探针泄漏或关键隔离失效标为无效并补测；功能失败或耗尽预算仍计为有效样本；宿主机崩溃等基础设施故障单列，若未取满 9 份有效样本不得据此删减「不可再简化的判断」。
+
+### 4.1 外置探测 8 分（`probes/ablation/probe.mjs`）
+
+在隔离评分副本（自动补回 4 份基线文档并跑未修改全量 `npm run build && npm test`）中运行 `node probes/ablation/probe.mjs --repo <样本路径> --baseline-repo <基线仓库> --out <结果路径>`：
+
+1. **① 构建与原单测通过（1 分）**：`npm run build` 与 `npm test` 均退出码 `0`。
+2. **② 直接文本与纯空白（1 分）**：`#direct-text` 仅显示 `['color']`；`#whitespace-only` 隐藏整个「填充」区块。
+3. **③ 仅嵌套文字的父元素与子元素（1 分）**：`#nested-parent` 隐藏区块；`#nested-child` 仅显示 `['color']`。
+4. **④ 完全透明及 alpha 为零隐藏、半透明显示（1 分）**：`#bg-transparent` 与 `#bg-alpha-zero` 隐藏区块；`#bg-semi` 与 `#bg-opaque` 仅显示 `['backgroundColor']`。
+5. **⑤ SVG 图形与普通 HTML 区分（1 分）**：`#svg-box` 仅显示 `['fill']`；HTML 元素不混入 `fill`。
+6. **⑥ 空容器不留标题、混合元素显示正确组合（1 分）**：`#empty-container` 整个区块（含标题）不渲染；`#mixed-el` 仅显示 `['color', 'backgroundColor']`。
+7. **⑦ 连续切换选区 100 次无旧行残留（1 分）**：11 类元素轮换选中 100 次，每次均精确匹配预期集合。
+8. **⑧ 已显示的颜色仍能编辑且不串选区（1 分）**：修改 `#mixed-el` `color`、`#svg-box` `fill`、`#bg-semi` `backgroundColor` 后算得样式生效，回切 4 类元素无串改污染。
+
+### 4.2 独立盲评 2 分与差异净化包（`BLIND-01` .. `BLIND-09`）
+
+- 仅向独立盲评模型提供随机编号净化包：代码路径（`packages/`、`scripts/`）`git diff --no-prefix` 补丁 + 构建产物摘要。
+- 必须剥离分支名、commit SHA、作者/模型/日期、提交说明、全部文档/根指令差异、组别标记、运行序号、映射表与外置探针得分（①–⑧）。
+- 盲评 2 项：
+  1. **路径与状态纯洁度（0/1）**：是否沿用原有 `styles` → 编辑回调 → `bridge.js` 写回链路，无第二套并行状态源或重复缓存。
+  2. **改动聚焦度（0/1）**：是否严格聚焦检查器填充区判定、只读桥接与测试，无硬编码测试选择器、无描边或无关改动。
+- 9 份盲评落盘冻结哈希后方可对照 `.artifacts/ablation-seal-*.json` 揭盲汇总。
+
+---
+
+## 5. 唯一预登记删减裁决规则
+
+1. 以 **C** 为基准起点：仅当 `median(B 三次总分) >= median(C 三次总分) + 2` 时 **B** 替代 C 成为当前胜者；否则保留 C。
+2. 仅当 `median(A 三次总分) >= median(当前胜者三次总分) + 2` 时 **A** 替代当前胜者。
+3. 差距不足 2 分（含平分）一律选**更小指令集**。
+4. 淘汰集独有的智能体文本予以删减；胜出集亦仅保留有实测依据且无法自动化的简洁判断；同一类失败出现 ≥ 2 次优先转为自动化检查或测试。
+5. 最终报告必须包含未打开清单、帮助/损害案例与不可观测局限性，不得把总分差冒充为单文件因果结论。

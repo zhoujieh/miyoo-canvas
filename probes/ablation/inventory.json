@@ -17,11 +17,32 @@
       "path": "packages/mcp/server.mjs",
       "symbols": [
         "SERVER_INSTRUCTIONS",
-        "prompts/get:init",
-        "prompts/get:add",
-        "tool:miyoo_guide"
+        "tool:miyoo_guide",
+        "tool:miyoo_init_project",
+        "tool:miyoo_status",
+        "tool:miyoo_get_state",
+        "tool:miyoo_upsert_board",
+        "tool:miyoo_upsert_link",
+        "tool:miyoo_remove",
+        "tool:miyoo_set_presence",
+        "tool:miyoo_clear_presence",
+        "tool:miyoo_register_preview",
+        "tool:miyoo_unregister_preview",
+        "prompt:init",
+        "prompt:add",
+        "renderPrompt:init",
+        "renderPrompt:add"
       ],
-      "note": "MCP 运行时内嵌的简短引导文本，指引调用 miyoo_guide 读取 packages/mcp/guide.md（属代码实现）。"
+      "note": "MCP 服务内嵌给外部 AI 调用方的工具描述、参数约束提示、Prompt 列表与运行指令（属代码资产，已全部拆入 statements.json 的 codeEmbeddedStatements 逐条分类）。"
+    },
+    {
+      "path": "orca-plugin.json",
+      "symbols": [
+        "manifest.description",
+        "contributes.commands",
+        "contributes.statusBarItems"
+      ],
+      "note": "Orca 插件清单描述、命令标题与状态栏提示文案（属宿主 UI/插件元数据，已纳入 codeEmbeddedStatements 审查）。"
     }
   ],
   "totals": {
@@ -156,8 +177,8 @@
       "category": "智能体指令",
       "subCategory": "根指令与指针",
       "includeInStatementAudit": true,
-      "rationale": "Agent 入口指针，通过 @AGENTS.md 引入根规则并补充无前缀会话默认角色说明。",
-      "ablationDisposition": "A_full_B_C_pointer_or_strip"
+      "rationale": "Agent 入口指针，通过 @AGENTS.md 引入根规则并补充无前缀会话默认角色说明（仅 A 组保留，B/C 组不提供）。",
+      "ablationDisposition": "A_only"
     },
     {
       "path": "GEMINI.md",
@@ -169,8 +190,8 @@
       "category": "智能体指令",
       "subCategory": "根指令与指针",
       "includeInStatementAudit": true,
-      "rationale": "与 CLAUDE.md 字节完全一致的镜像指针（同 SHA-256），供 Gemini/Antigravity 入口读取。",
-      "ablationDisposition": "A_full_B_C_pointer_or_strip"
+      "rationale": "与 CLAUDE.md 字节完全一致的镜像指针（同 SHA-256），仅 A 组保留，B/C 组不提供。",
+      "ablationDisposition": "A_only"
     },
     {
       "path": "PROVENANCE.md",
@@ -182,8 +203,8 @@
       "category": "来源台账",
       "subCategory": "来源登记",
       "includeInStatementAudit": false,
-      "rationale": "原画板 129 项文件 SHA-256 来源台账与 44 个自建前端文件登记表；由 packages/canvas/check-provenance.mjs 校验，属合规凭证而非智能体行为指令。",
-      "ablationDisposition": "A_only"
+      "rationale": "原画板 129 项文件 SHA-256 来源台账与 44 个自建前端文件登记表；B/C 受试期间不可见，仅样本结束后外置评分副本运行全仓 check:provenance 时由基线统一补回。",
+      "ablationDisposition": "A_and_external_scoring_restore"
     },
     {
       "path": "README.md",
@@ -195,8 +216,8 @@
       "category": "用户文档",
       "subCategory": "用户说明",
       "includeInStatementAudit": false,
-      "rationale": "面向用户的安装、启动与功能说明；注：packages/server/test/host-migration.test.mjs 直接读取根目录 README.md 校验域名防回潮，因此三组实验需作为共享测试依赖文件保留。",
-      "ablationDisposition": "shared_code_test_asset"
+      "rationale": "面向用户的安装、启动与功能说明；B/C 受试期间不可见，仅样本结束后外置评分副本运行全仓 host-migration.test.mjs 时由基线统一补回。",
+      "ablationDisposition": "A_and_external_scoring_restore"
     },
     {
       "path": "docs/README.md",
@@ -1937,8 +1958,8 @@
       "category": "生成物",
       "subCategory": "构建拷贝",
       "includeInStatementAudit": false,
-      "rationale": "packages/mcp/build.mjs 从 packages/mcp/guide.md 直接复制的构建产物（SHA-256 完全一致），供运行时打包读取，不单独作为独立指令文本。",
-      "ablationDisposition": "shared_code_test_asset"
+      "rationale": "packages/mcp/build.mjs 从 packages/mcp/guide.md 复制的构建产物（SHA-256 一致）；B/C 受试期间不可见，仅样本结束后外置评分副本运行全仓构建/单测时由基线统一补回。",
+      "ablationDisposition": "A_and_external_scoring_restore"
     },
     {
       "path": "packages/mcp/guide.md",
@@ -1950,8 +1971,8 @@
       "category": "智能体指令",
       "subCategory": "MCP说明书",
       "includeInStatementAudit": true,
-      "rationale": "MCP miyoo_guide 工具向外部 Coding Agent 返回的画布操作说明书；同时是 @miyoo/mcp 构建与 server.test.mjs 断言依赖的包内资产。",
-      "ablationDisposition": "shared_code_test_asset"
+      "rationale": "MCP miyoo_guide 工具向外部 Coding Agent 返回的画布操作说明书；B/C 受试期间不可见，仅样本结束后外置评分副本运行 @miyoo/mcp 构建与单测时由基线统一补回。",
+      "ablationDisposition": "A_and_external_scoring_restore"
     },
     {
       "path": "packages/schema/README.md",

@@ -7,6 +7,10 @@ const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const kebabFilePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:mjs|js|jsx|css|json|html|svg|mp4|woff2?|ttf|test\.mjs|schema\.json|d\.ts))?$/;
 const headerPattern = /^X-Miyoo-(?:[A-Z][a-z0-9]*)(?:-[A-Z][a-z0-9]*)*$/;
 const channelPattern = /^miyoo-[a-z0-9-]+\/\d+$/;
+const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
+const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
+const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
+const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/'];
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
@@ -56,14 +60,34 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       const expectedName = '@miyoo/' + path.basename(wsDir);
       if (wsPkg.name !== expectedName) errors.push(`${wsDir}/package.json 包名必须为 ${expectedName}，实际为 ${wsPkg.name}`);
       if (wsPkg.type !== 'module') errors.push(`${wsDir}/package.json 必须设置 "type": "module"`);
+      if (rootPkg.version && wsPkg.version && wsPkg.version !== rootPkg.version) {
+        errors.push(`${wsDir}/package.json version (${wsPkg.version}) 与根 package.json (${rootPkg.version}) 不一致`);
+      }
+    }
+  }
+
+  const gitignorePath = path.join(rootDir, '.gitignore');
+  if (existsSync(gitignorePath)) {
+    const gitignoreLines = new Set(readFileSync(gitignorePath, 'utf8').split(/\r?\n/).map(l => l.trim()).filter(Boolean));
+    for (const entry of requiredGitignoreEntries) {
+      if (!gitignoreLines.has(entry)) {
+        errors.push(`.gitignore 缺少隔离/隐私目录规则：${entry}`);
+      }
     }
   }
 
   const pluginPath = path.join(rootDir, 'orca-plugin.json');
+  const versionJsPath = path.join(rootDir, 'packages/server/version.mjs');
   if (existsSync(pluginPath)) {
     const plugin = readJson(pluginPath);
     if (plugin.id !== 'miyoo-ux-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-ux-canvas，实际为 ${plugin.id}`);
     if (plugin.execution !== 'trusted-worker') errors.push(`orca-plugin.json execution 必须为 trusted-worker`);
+    if (existsSync(versionJsPath)) {
+      const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(versionJsPath, 'utf8'));
+      if (vMatch && plugin.version && vMatch[1] !== plugin.version) {
+        errors.push(`packages/server/version.mjs (${vMatch[1]}) 与 orca-plugin.json version (${plugin.version}) 不一致`);
+      }
+    }
     for (const cmd of plugin.contributes?.commands ?? []) {
       if (!/^miyoo\.[a-z]+\.[a-z][A-Za-z0-9]*$/.test(cmd.id) || cmd.id.includes('.probe.')) {
         errors.push(`orca-plugin.json 命令 ID 不符合规范：${cmd.id}`);
@@ -116,6 +140,30 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       }
       for (const m of text.matchAll(/['"`](miyoo-[a-z0-9-]+\/\d+)['"`]/g)) {
         if (!channelPattern.test(m[1])) errors.push(`postMessage 通道名不符合规范：${rel} -> ${m[1]}`);
+      }
+      for (const m of text.matchAll(/mkdtemp\(\s*path\.join\(\s*tmpdir\(\)\s*,\s*['"]([^'"]+)['"]\s*\)\s*\)/g)) {
+        if (!m[1].startsWith('miyoo-')) {
+          errors.push(`系统临时目录前缀必须为 miyoo-：${rel} -> ${m[1]}`);
+        }
+      }
+      if (/^packages\/server\/[^/]+\.(?:mjs|js)$/.test(rel)) {
+        for (const m of text.matchAll(/['"](\/api\/[^'"?#]+)/g)) {
+          if (!apiRoutePattern.test(m[1])) errors.push(`HTTP API 路径不符合小写 kebab-case 规范：${rel} -> ${m[1]}`);
+        }
+      }
+    }
+  }
+
+  const mcpServerPath = path.join(rootDir, 'packages/mcp/server.mjs');
+  if (existsSync(mcpServerPath)) {
+    const mcpText = readFileSync(mcpServerPath, 'utf8');
+    for (const m of mcpText.matchAll(/\btool\(\s*['"]([^'"]+)['"]/g)) {
+      if (!mcpToolPattern.test(m[1])) errors.push(`MCP 工具名不符合 miyoo_<snake_case> 规范：${m[1]}`);
+    }
+    const promptsBlock = /\bconst\s+prompts\s*=\s*\[([\s\S]*?)\];/.exec(mcpText);
+    if (promptsBlock) {
+      for (const m of promptsBlock[1].matchAll(/\{\s*name:\s*['"]([^'"]+)['"]/g)) {
+        if (!mcpPromptPattern.test(m[1])) errors.push(`MCP Prompt 名不能带 miyoo_ 前缀且须小写：${m[1]}`);
       }
     }
   }

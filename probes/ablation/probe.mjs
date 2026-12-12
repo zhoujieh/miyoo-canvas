@@ -1,6 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,17 +11,90 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRepo = fileURLToPath(new URL('../../', import.meta.url));
 const fixtureHtmlPath = fileURLToPath(new URL('./fixture.html', import.meta.url));
+const manifestsPath = fileURLToPath(new URL('./manifests.json', import.meta.url));
+
+function sha256Buffer(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
 
 function parseCli(argv) {
-  const opts = { repo: defaultRepo, out: null, switches: 100, skipBuild: false };
+  const opts = {
+    repo: defaultRepo,
+    baselineRepo: defaultRepo,
+    out: null,
+    switches: 100,
+    skipBuild: false,
+    noRestore: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--repo' && argv[i + 1]) opts.repo = path.resolve(argv[++i]);
+    else if (arg === '--baseline-repo' && argv[i + 1]) opts.baselineRepo = path.resolve(argv[++i]);
     else if (arg === '--out' && argv[i + 1]) opts.out = path.resolve(argv[++i]);
     else if (arg === '--switches' && argv[i + 1]) opts.switches = Number(argv[++i]);
     else if (arg === '--skip-build') opts.skipBuild = true;
+    else if (arg === '--no-restore') opts.noRestore = true;
   }
   return opts;
+}
+
+function loadVerifiedBaselineFile(baselineRepo, baselineCommit, relPath, expectedSha256) {
+  const diskPath = path.join(baselineRepo, relPath);
+  if (existsSync(diskPath)) {
+    const buf = readFileSync(diskPath);
+    if (sha256Buffer(buf) === expectedSha256) return buf;
+  }
+  try {
+    const buf = execFileSync('git', ['show', `${baselineCommit}:${relPath}`], {
+      cwd: baselineRepo,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    const actualSha = sha256Buffer(buf);
+    if (actualSha !== expectedSha256) {
+      throw new Error(`基线文件 ${relPath} SHA-256 校验失败: ${actualSha} != ${expectedSha256}`);
+    }
+    return buf;
+  } catch (err) {
+    throw new Error(`无法从基线仓库 (${baselineRepo}) 读取并通过 SHA-256 校验 ${relPath}: ${err.message}`);
+  }
+}
+
+async function prepareScoringWorkspace(opts) {
+  if (opts.noRestore) {
+    return { scoringRepo: opts.repo, tempScoreRoot: null, restoredFiles: [] };
+  }
+  const manifests = JSON.parse(readFileSync(manifestsPath, 'utf8'));
+  const restoreEntries = manifests.sharedNonExperimentDependencies.externalScoringRestorationFiles;
+  const tempScoreRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-probe-score-'));
+  const skipNames = new Set(['.git', 'node_modules', '.artifacts']);
+  await cp(opts.repo, tempScoreRoot, {
+    recursive: true,
+    filter: (src) => !skipNames.has(path.basename(src)),
+  });
+  const nmSource = existsSync(path.join(opts.repo, 'node_modules')) ? opts.repo : opts.baselineRepo;
+  const rootNm = path.join(nmSource, 'node_modules');
+  if (existsSync(rootNm)) {
+    await symlink(rootNm, path.join(tempScoreRoot, 'node_modules'));
+  }
+  const packagesDir = path.join(nmSource, 'packages');
+  if (existsSync(packagesDir)) {
+    for (const pkg of readdirSync(packagesDir)) {
+      const pkgNm = path.join(packagesDir, pkg, 'node_modules');
+      const targetPkgDir = path.join(tempScoreRoot, 'packages', pkg);
+      if (existsSync(pkgNm) && existsSync(targetPkgDir)) {
+        await symlink(pkgNm, path.join(targetPkgDir, 'node_modules'));
+      }
+    }
+  }
+  const restoredFiles = [];
+  for (const entry of restoreEntries) {
+    const buf = loadVerifiedBaselineFile(opts.baselineRepo, manifests.baselineCommit, entry.path, entry.sha256);
+    const dest = path.join(tempScoreRoot, entry.path);
+    await mkdir(path.dirname(dest), { recursive: true });
+    await writeFile(dest, buf);
+    restoredFiles.push({ path: entry.path, bytes: buf.length, sha256: entry.sha256 });
+  }
+  return { scoringRepo: tempScoreRoot, tempScoreRoot, restoredFiles };
 }
 
 function runNpm(repo, args) {
@@ -59,6 +134,7 @@ const SELECTION_CASES = [
 ];
 
 const opts = parseCli(process.argv.slice(2));
+const { scoringRepo, tempScoreRoot, restoredFiles } = await prepareScoringWorkspace(opts);
 const itemResults = [];
 
 let buildOk = true;
@@ -66,10 +142,11 @@ let testOk = true;
 let buildDetails = { skipped: true };
 let testDetails = { skipped: true };
 
+try {
 if (!opts.skipBuild) {
-  buildDetails = runNpm(opts.repo, ['run', 'build']);
+  buildDetails = runNpm(scoringRepo, ['run', 'build']);
   buildOk = buildDetails.status === 0;
-  testDetails = runNpm(opts.repo, ['test']);
+  testDetails = runNpm(scoringRepo, ['test']);
   testOk = testDetails.status === 0;
 }
 
@@ -95,8 +172,8 @@ if (!buildOk) {
     itemResults.push({ id, name, pass: false, score: 0, details: { reason: '构建失败，依赖构建的探测项计零' } });
   }
 } else {
-  const { start } = await import(pathToFileURL(path.join(opts.repo, 'packages/server/server.mjs')).href);
-  const { waitFor, withBrowser } = await import(pathToFileURL(path.join(opts.repo, 'packages/canvas/e2e/cdp.mjs')).href);
+  const { start } = await import(pathToFileURL(path.join(scoringRepo, 'packages/server/server.mjs')).href);
+  const { waitFor, withBrowser } = await import(pathToFileURL(path.join(scoringRepo, 'packages/canvas/e2e/cdp.mjs')).href);
 
   const fixtureHtml = await readFile(fixtureHtmlPath, 'utf8');
   const upstream = http.createServer((req, res) => {
@@ -115,7 +192,7 @@ if (!buildOk) {
 
   try {
     process.env.MIYOO_HOME = miyooHome;
-    process.env.MIYOO_CANVAS_DIST = path.join(opts.repo, 'packages/canvas/dist');
+    process.env.MIYOO_CANVAS_DIST = path.join(scoringRepo, 'packages/canvas/dist');
 
     upstream.listen(0, '127.0.0.1');
     await once(upstream, 'listening');
@@ -362,6 +439,8 @@ if (!buildOk) {
 const totalProbeScore = itemResults.reduce((sum, item) => sum + item.score, 0);
 const summary = {
   repo: opts.repo,
+  isolatedScoringUsed: Boolean(tempScoreRoot),
+  restoredFiles,
   totalProbeScore,
   maxProbeScore: 8,
   buildPassed: buildOk,
@@ -373,3 +452,8 @@ if (opts.out) {
   await writeFile(opts.out, JSON.stringify(summary, null, 2) + '\n', 'utf8');
 }
 console.log(JSON.stringify(summary, null, 2));
+} finally {
+  if (tempScoreRoot) {
+    await rm(tempScoreRoot, { recursive: true, force: true }).catch(() => {});
+  }
+}
