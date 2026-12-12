@@ -625,3 +625,123 @@ test('无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪
   await navigateBack();
   assert.equal(signals.filter(m => m.type === 'pop-page').length, 2);
 });
+
+test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已有参数', () => {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage() {} };
+  let currentHref = `${origin}/page?name=a%20b&flag&v=~&__miyoo_board=b1#sec`;
+  const location = {
+    get href() { return currentHref; },
+    get pathname() { return new URL(currentHref).pathname; },
+    get search() { return new URL(currentHref).search; },
+    get hash() { return new URL(currentHref).hash; },
+    origin,
+  };
+  const history = {
+    state: null,
+    back() {}, forward() {}, go() {}, pushState() {},
+    replaceState(_state, _title, url) {
+      currentHref = new URL(String(url), currentHref).href;
+    },
+  };
+  const container = {
+    kind: 'app',
+    query: { client_type: '${clientType}', name: 'should-not-overwrite' },
+    fullscreen: { param: 'navigatorType', value: '2' },
+    vars: { clientType: 'ios' },
+  };
+  const windowObj = {
+    parent, origin, name: '', innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (n, fn) => listeners.set(n, fn),
+    removeEventListener() {},
+  };
+  const documentObj = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App', readyState: 'loading',
+    currentScript: {
+      dataset: {
+        miyooCanvasOrigin: canvasOrigin,
+        miyooBoard: 'b1',
+        miyooContainer: JSON.stringify(container),
+      },
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (n, fn) => docListeners.set(n, fn),
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  runInNewContext(source, {
+    window: windowObj, document: documentObj, URL, location, history,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  });
+  assert.equal(location.search, '?name=a%20b&flag&v=~&client_type=ios&navigatorType=2');
+  assert.equal(windowObj.name, '__miyoo_board__:b1');
+});
+
+test('刷新丢失 boardId 时仅按 window.name 恢复并先 stop 再 replace，无身份时不猜测', () => {
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage() {} };
+  const runCase = ({ windowName, sessionBoard }) => {
+    const events = [];
+    const location = {
+      href: `${origin}/page?name=a%20b&flag&v=~`,
+      pathname: '/page',
+      search: '?name=a%20b&flag&v=~',
+      hash: '',
+      origin,
+      replace(url) { events.push(['replace', url]); },
+    };
+    const windowObj = {
+      parent, origin, name: windowName, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+      stop() { events.push(['stop']); },
+      sessionStorage: {
+        getItem: () => sessionBoard,
+        setItem() { throw new Error('不应写 sessionStorage'); },
+      },
+      addEventListener() {}, removeEventListener() {},
+    };
+    const documentObj = {
+      documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+      body: { style: style(), append() {} },
+      title: 'App', readyState: 'loading',
+      currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin } },
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener() {},
+      createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+      styleSheets: [],
+    };
+    runInNewContext(source, {
+      window: windowObj, document: documentObj, URL, location,
+      history: { state: null, back() {}, forward() {}, go() {}, pushState() {}, replaceState() {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      requestAnimationFrame: fn => { fn(); return 1; },
+      cancelAnimationFrame() {},
+      devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+      getComputedStyle: () => style(),
+    });
+    return events;
+  };
+
+  // 即使同源 sessionStorage 有别的画板 ID，也绝不读取；仅按 window.name 恢复并先 stop 后 replace。
+  const recovered = runCase({ windowName: '__miyoo_board__:r3-tablet', sessionBoard: 'r3-phone' });
+  assert.deepEqual(recovered, [
+    ['stop'],
+    ['replace', `${origin}/page?name=a%20b&flag&v=~&__miyoo_board=r3-tablet`],
+  ]);
+
+  // window.name 无身份时不猜测、不跳转。
+  const unknown = runCase({ windowName: '', sessionBoard: 'r3-phone' });
+  assert.deepEqual(unknown, []);
+});

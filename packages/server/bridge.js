@@ -35,22 +35,37 @@
     const sep = cleaned.includes('?') ? (cleaned.endsWith('?') || cleaned.endsWith('&') ? '' : '&') : '?';
     return cleaned + sep + encodeURIComponent(name) + '=' + encodeURIComponent(value) + hash;
   };
-  const boardSessionKey = '__miyoo_board_id';
+  const boardWindowNamePrefix = '__miyoo_board__:';
+  const readWindowNameBoardId = () => {
+    try {
+      const raw = typeof window.name === 'string' ? window.name : '';
+      return raw.startsWith(boardWindowNamePrefix) ? raw.slice(boardWindowNamePrefix.length) : '';
+    } catch { return ''; }
+  };
+  const writeWindowNameBoardId = id => {
+    try {
+      const raw = typeof window.name === 'string' ? window.name : '';
+      if (!raw || raw.startsWith(boardWindowNamePrefix)) {
+        window.name = boardWindowNamePrefix + id;
+      }
+    } catch { /* 忽略。 */ }
+  };
   if (!boardId) {
     // 刷新（location.reload）或同源跳转丢失 __miyoo_board 时，服务端不会猜测画板身份；
-    // 从当前 iframe 独享的 sessionStorage 恢复画板 ID，在 body 解析前立即带回同一代理源重取首帧。
+    // 从按浏览上下文（具体 iframe）隔离的 window.name 恢复画板 ID，先中止当前文档继续解析业务脚本，再带回同一代理源重取首帧。
     try {
-      const storedBoardId = window.sessionStorage?.getItem(boardSessionKey);
+      const storedBoardId = readWindowNameBoardId();
       if (storedBoardId && !location.search.includes('__miyoo_board=')) {
+        try { window.stop?.(); } catch { /* 忽略。 */ }
         location.replace(setQueryParamRaw(location.href, '__miyoo_board', storedBoardId));
         return;
       }
-    } catch { /* 沙箱或禁用存储时跳过。 */ }
+    } catch { /* 沙箱或禁用访问时跳过。 */ }
   }
   if (boardId) {
-    // 记录到当前 iframe 独享的 sessionStorage（不随 URL 泄露到外部，也不影响业务 localStorage），
-    // 同时以字符串方式从地址栏移除 __miyoo_board，避免重新编码业务查询串。
-    try { window.sessionStorage?.setItem(boardSessionKey, boardId); } catch { /* 忽略。 */ }
+    // 记录到当前 iframe 独享的 window.name（按浏览上下文隔离，不与同源其他 iframe 共享），
+    // 同时以字符串方式从地址栏移除 __miyoo_board，避免泄露到外部或重新编码业务查询串。
+    writeWindowNameBoardId(boardId);
     try {
       if (location.search && location.search.includes('__miyoo_board')) {
         const cleanSearch = stripQueryParamRaw(location.search, '__miyoo_board');
@@ -360,17 +375,36 @@
     }
     if (container.kind !== 'app') return;
     try {
-      const url = new URL(location.href);
+      const hasRawParam = (rawSearch, name) => {
+        if (!rawSearch) return false;
+        const body = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
+        if (!body) return false;
+        return body.split('&').filter(Boolean).some(part => {
+          const eq = part.indexOf('=');
+          const key = eq >= 0 ? part.slice(0, eq) : part;
+          try { return decodeURIComponent(key) === name; } catch { return key === name; }
+        });
+      };
+      const appendRawParam = (rawSearch, name, value) => {
+        const pair = encodeURIComponent(name) + '=' + encodeURIComponent(String(value));
+        if (!rawSearch || rawSearch === '?') return '?' + pair;
+        const sep = rawSearch.endsWith('?') || rawSearch.endsWith('&') ? '' : '&';
+        return rawSearch + sep + pair;
+      };
+      let nextSearch = location.search || '';
       let changed = false;
       for (const [key, template] of Object.entries(container.query && typeof container.query === 'object' ? container.query : {})) {
         const value = fillTemplate(template);
-        if (value !== '' && !url.searchParams.has(key)) { url.searchParams.set(key, String(value)); changed = true; }
+        if (value !== '' && !hasRawParam(nextSearch, key)) {
+          nextSearch = appendRawParam(nextSearch, key, value);
+          changed = true;
+        }
       }
-      if (fullscreenParam && !url.searchParams.has(fullscreenParam)) {
-        url.searchParams.set(fullscreenParam, fullscreenValue);
+      if (fullscreenParam && !hasRawParam(nextSearch, fullscreenParam)) {
+        nextSearch = appendRawParam(nextSearch, fullscreenParam, fullscreenValue);
         changed = true;
       }
-      if (changed) history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+      if (changed) history.replaceState(history.state, '', location.pathname + nextSearch + location.hash);
     } catch { /* 无法改写地址时保持原样。 */ }
     seedContainerStorage();
     const config = container.bridge;
