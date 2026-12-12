@@ -1080,6 +1080,7 @@ test('失败历史仍活跃、未释放、错派工、写入或无法核实后�
     f => { f.failChange = x => { x.worker.agentTerminalHandle = 'other'; }; },
     f => { f.failChange = x => { x.terminalResource.worktreeId = 'other'; }; },
     f => { f.failChange = x => { x.projection.liveness.verdict = 'live'; }; },
+    f => { f.failChange = x => { x.projection.stage.activity = 'working'; }; },
     f => { f.failChange = x => { x.terminalResource.releaseState = 'pending'; }; },
     f => { f.failChange = x => { x.worker.residualResources = ['server']; }; },
     f => { f.failChange = x => { x.dispatch.taskId = 'task_other'; }; },
@@ -1184,6 +1185,8 @@ test('本人明确写入即使回报空清单也不能排除，语序、延后�
     '我已经修改了脚本，供下一位执行者统一提交。',
     '我已经修改了脚本，工作区改动由后续实施者提交。',
     '脚本是我改的，尚未推送。',
+    '修改脚本的是我。',
+    '调整代码的人是本人。',
     '调整由本人完成，其他人负责提交。',
     '本人核对后修改了代码。',
     '我已对候选脚本做了调整。',
@@ -1248,4 +1251,15 @@ test('失败评审完整列表分页按派工查找，错 Run、缺页和重复�
     f.listChange = change;
     assert.throws(() => f.run('deliver'), /Run|分页|重复|冲突/);
   }
+});
+
+
+test('测试说明中引用的写入例句不赋予写权限，例句以外的写指令仍冲突', () => {
+  const f = fixture();
+  f.plan();
+  f.pool.unshift(worker('ctx_b'));
+  f.specs.ctx_b += '\n复测例句“我已经修改了脚本”，核对结果。';
+  assert.match(f.run('code-review'), /核对通过/);
+  f.specs.ctx_b += '\n随后请执行“调整脚本并验证输出”。';
+  assert.throws(() => f.run('code-review'), /角色证据冲突/);
 });

@@ -384,7 +384,8 @@ function failedRelease(orca, issue, details, agent) {
   for (const p of [details.projection, full.projection]) {
     requireFact(same(p, { ...ids, id: d.id, outcome: 'failed' }) &&
       p.host?.id === 'local' && p.workspace?.id === workspace && p.provider?.id === agent &&
-      p.liveness?.verdict === 'exited' && same(p.stage, { worker: 'failed', dispatch: 'failed', detail: 'settled' }) &&
+      p.liveness?.verdict === 'exited' && !['working', 'waiting', 'blocked'].includes(p.stage?.activity) &&
+      same(p.stage, { worker: 'failed', dispatch: 'failed', detail: 'settled' }) &&
       same(p.resource, { id: r.id, ownerDispatchId: d.id, state: 'released',
         releaseState: 'released', terminalState: 'released' }), reason);
   }
@@ -500,13 +501,17 @@ function assignsChanges(text) {
   });
 }
 
+const attributed = /(?:引用|转述|原话|写道|原文|引文|反例|例句|输入样例|(?:实现者|开发者|作者|对方|他|她|报告)(?:称|说|表示|回报|回复|告诉))(?:是|为|了)?[：:]?\s*$/;
+function withoutQuotations(text) {
+  return text.replace(/[“「『"][^”」』"\n]*[”」』"]/g,
+    (quote, index) => attributed.test(text.slice(0, index)) ? '〈引文〉' : quote);
+}
+
 // 回报的自然语言仅能提出写入冲突，不能代替独立的只读、文件和提交证据。
 function reportsOwnChange(text) {
   const actions = /修改|调整|提交|写入|修复|改动|改写|重写|更改|编辑|改了|改过|改的|改完|改好|改成|改脚本|补写|新增|推送/g;
   const speaker = /本人|我(?:们)?/;
-  const attributed = /(?:引用|转述|原话|写道|原文|(?:实现者|开发者|作者|对方|他|她|报告)(?:称|说|表示|回报|回复|告诉))(?:是|为|了)?[：:]?\s*$/;
-  const direct = text.replace(/[“「『"][^”」』"\n]*[”」』"]/g,
-    (quote, index) => attributed.test(text.slice(0, index)) ? '引文' : quote);
+  const direct = withoutQuotations(text);
   for (const sentence of direct.split(/[。；;\n]/)) {
     let self = false;
     for (const part of actionParts(sentence)) {
@@ -514,8 +519,10 @@ function reportsOwnChange(text) {
       if (who) {
         const lead = part.slice(0, who.index);
         self = !attributed.test(lead) && !/(?:不是|非|未由|并非)(?:由)?$/.test(lead);
-        if (self && /(?:修改|调整|提交|写入|修复|改动)(?:是|由|归)?(?:我|本人)(?:做|完成|负责|提交|写入|的)/.test(part) &&
-            !/(?:不是|并非|非|未由)(?:由)?(?:我|本人)/.test(part)) return true;
+        const reversed = /(?:修改|调整|提交|写入|修复|改动).{0,24}(?:的|的人|的执行者)是$/.test(lead);
+        if (self && (reversed || /(?:修改|调整|提交|写入|修复|改动)(?:是|由|归)?(?:我|本人)(?:做|完成|负责|提交|写入|的)/.test(part))) {
+          return true;
+        }
       }
       if (!self) continue;
       for (const m of part.matchAll(actions)) {
@@ -548,7 +555,7 @@ function classifyRole(task, result, r, binding, entries, committed, cutoff) {
   requireFact((legacy || issues.length) && issues.every(n => Number(n) === binding.issue), label + '与单号冲突或缺少任务标题 #编号');
   // 已修复等结论可能描述被审提交。写入证据取自提交与文件回执；职责取自派工指令。
   const written = committed || result?.filesModified.length > 0;
-  const duties = title + '\n' + spec;
+  const duties = withoutQuotations(title + '\n' + spec);
   const purpose = duties.slice(0, title.length + 221);
   const readOnly = actionParts(duties).some(part => {
     const role = readDuty.exec(part);
