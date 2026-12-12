@@ -56,9 +56,11 @@
   - **只读独立评审复用已有工作区**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
   - **干完即合 `main`，人工验收后再清现场**：子项满足上述两项合入条件后，由负责人合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留任务分支和工作区以便返工。收口按上文第 5 步执行。
 - **稳定预览（`MiYoo Preview`）**：
-  - 人工开发预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm run preview" --keep-open`（使用开发端口 `47632` 与独立配置目录 `~/.miyoo-dev`，与安装版独占端口 `47631`、`~/.miyoo` 隔离；有则复用，断了在该终端重启）。
-  - 子项合入 `main` 后，只改前端在 `main` 跑一次 `npm run build` 刷新浏览器即生效；改了 `packages/server/` 则重启该终端。
+  - 负责人在主检出 main 用独立的 `--keep-open` 终端常驻开发预览 47632。禁止把预览挂在领单、Worker 或清理终端的后台。按监听 PID、进程树和 TTY 核实归属，不能只看标题。复用原专用终端，缺失且端口空闲时才新建。保留安装版 47631 和专项预览。
+  - 前端合入后在 main 构建并刷新。服务端确需重启时只在专用终端重启服务，保留终端及原项目、配置和端口。当前验收场景用 `npm run preview -- --project .demo/project --profile .demo/profile`，不以默认示例替代。
+  - 每次回收终端或工作区前，记录预览健康状态、项目、画板数和可打开的代表场景。核对精确 pane key、监听端口、TTY、父进程链和全部子进程。承载预览、仍有后台任务或无法排除关联时保留。每回收一项立即复核端口、`/api/status`、项目、画板数和原场景。异常即停，按清理前配置恢复并复验，禁止抢占端口。
   - Worker 跑 E2E / 截图 / 普查必须用临时端口与独立 `MIYOO_HOME`（跑完即退），**禁止关闭 `MiYoo Preview` 或抢占安装版 `47631`、开发预览 `47632`**。
+  - 任务完成或终端空闲不能证明后台服务已退出，自动领单、巡检和人工收口均遵守上述规则。
 - **异步驱动与异常处理**：起完就结束本轮，由 Orca 唤醒，**不轮询、不挂监视器、不读 worker 终端**。查进度用 `worker-read --dispatch <id>`，追加指令用 `send --to dispatch:<id>`（`--interrupt` 可打断）。`worker_done` 后负责人评审，不通过用 `send` 在原会话改，通过才按「任务 → 结果 → 证据 → 未解决问题」向用户汇报。失败或失联不自行重跑，按 `references/recovery-and-cleanup.md` 处理。
 - 仅单次交接且不需回报时，才用 `orca-cli` 的 `worktree create --agent`。
 
