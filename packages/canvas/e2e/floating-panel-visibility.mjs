@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { start } from '../../server/server.mjs';
+import { projectIdFor } from '../../server/project-location.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
 const source = new URL('../../../examples/dense-v0/', import.meta.url);
@@ -14,7 +15,7 @@ const frame = first + ' iframe';
 const inspector = '#canvas-inspector';
 const action = label => `button[aria-label="${label}"]`;
 
-const root = await mkdtemp(path.join(tmpdir(), 'miyoo-floating-vis-'));
+const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-floating-vis-')));
 const homeDir = path.join(root, 'home');
 const project = path.join(root, 'project');
 const profileDir = path.join(root, 'profile');
@@ -95,7 +96,7 @@ try {
     writeFile(path.join(project, 'canvas', 'canvas.json'), JSON.stringify(canvas, null, 2)),
     writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
       schema: 'miyoo/0',
-      id: 'floating-vis-test',
+      id: projectIdFor(project),
       services: [{ id: 'design', origin: `http://127.0.0.1:${upstream.address().port}` }],
     }, null, 2)),
   ]);
@@ -128,12 +129,34 @@ try {
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
     assert.equal(await b.query(plane + '[data-mode="preview"]'), true, '打开画板属性面板不应强制切到 V 模式');
 
-    // 3. 工具栏「属性 / 修改单」仍打开修改单；再点画板切回 BoardProperties（最后一次显式操作生效）。
-    await b.click(action('属性 / 修改单'));
-    await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
-    assert.equal(await b.text('#canvas-inspector .inspector-title-label'), '修改单');
-    await b.click(action('属性 / 修改单'));
-    await b.wait('#canvas-inspector[inert]');
+    // 3. 验证旧「属性 / 修改单」已移除；真实创建待改项后通过左下角「修改单」胶囊开关底部浮层，再点画板打开跟随 BoardProperties。
+    assert.equal(await b.query(action('属性 / 修改单')), false, '旧属性 / 修改单按钮应已移除');
+    if (await b.query('#canvas-inspector:not([inert])')) {
+      await b.click('#canvas-inspector button[aria-label="关闭检查器"]');
+      await b.wait('#canvas-inspector[inert]');
+    }
+    await b.key('c');
+    await b.wait(plane + '[data-mode="comment"]');
+    const pinPoint = await b.evaluate(sel => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return [r.left + r.width * 0.15, r.top + r.height * 0.15];
+    }, frame);
+    await b.clickAt(...pinPoint);
+    await b.wait('[data-testid="inline-comment-composer"]');
+    await b.insert('调整细节间距');
+    await b.key('Enter');
+    await b.wait('[data-testid="inline-comment-bubble"]');
+    await b.key('Escape');
+    await b.key('z');
+    await b.wait(plane + '[data-mode="preview"]');
+
+    await b.wait('[data-testid="change-sheet-trigger"]');
+    await b.click('[data-testid="change-sheet-trigger"]');
+    await b.wait('#unified-change-sheet-popover[data-testid="unified-change-sheet"]');
+    await b.click('[data-testid="change-sheet-trigger"]');
+    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '再次点击左下角胶囊收起修改单');
+    assert.equal(await b.query('#canvas-inspector[inert]'), true, '收起修改单后右侧检查器仍保持关闭');
+
     await b.click(first + ' .board-title');
     await b.wait('#canvas-inspector.desktop-panel--floating:not([inert])');
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');

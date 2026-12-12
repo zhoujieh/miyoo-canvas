@@ -11,6 +11,25 @@ const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
 const unsafeUrlCharacters = /[\s\p{Cc}\\]/u;
+const forbiddenBindingKeys = new Set([
+  'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
+  'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
+]);
+
+function checkBindingSecurity(value, at, error) {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => checkBindingSecurity(item, at + '/' + index, error));
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value)) {
+    const childAt = at + '/' + pointerPart(key);
+    if (forbiddenBindingKeys.has(key)) {
+      error(childAt, 'FORBIDDEN_BINDING_FIELD', 'Agent 绑定禁止包含命令、外部地址或凭证字段');
+    }
+    checkBindingSecurity(child, childAt, error);
+  }
+}
 
 const enums = {
   'group.kind': [['flow', 'state', 'free'], 'free'],
@@ -250,6 +269,23 @@ export async function validate(project, {
       enumValue('writes.mode', service.writes?.mode, at + '/writes/mode');
       (service.writes?.allow ?? []).forEach((rule, number) => enumValue('writes.match', rule.match, at + '/writes/allow/' + number + '/match'));
     }
+    if (Object.hasOwn(profile, 'agentBindings') && Object.hasOwn(profile, 'x-agent-bindings')) {
+      error('/profile.json/agentBindings', 'AGENT_BINDINGS_CONFLICT', '本机 profile.json 禁止同时配置 agentBindings 与 x-agent-bindings');
+    }
+    if (profile.agentBindings?.projectId && profile.id && profile.agentBindings.projectId !== profile.id) {
+      error('/profile.json/agentBindings/projectId', 'PROJECT_ID_MISMATCH', 'Agent 绑定所属项目与 profile.id 不一致');
+    }
+    if (profile.agentBindings) {
+      for (const serviceId of Object.keys(profile.agentBindings.services ?? {})) {
+        if (!services.has(serviceId)) {
+          warning('/profile.json/agentBindings/services/' + pointerPart(serviceId), 'AGENT_BINDING_SERVICE_MISSING', 'Agent 绑定引用的服务未在 profile.services 中登记');
+        }
+      }
+      checkBindingSecurity(profile.agentBindings, '/profile.json/agentBindings', error);
+    }
+    if (profile['x-agent-bindings']) {
+      checkBindingSecurity(profile['x-agent-bindings'], '/profile.json/x-agent-bindings', error);
+    }
   }
   if (canvas && !trustedProfileSupplied && project.profile === undefined) {
     report('info', '/profile.json', 'LOCAL_PROFILE_MISSING', '未指定可信本机配置，跳过服务登记检查');
@@ -288,6 +324,11 @@ export async function validate(project, {
         if (ids.has(id)) error('/canvas.json/' + type + '/' + index + '/id', 'ID_DUPLICATE', '内容 ID 重复');
         else ids.set(id, type);
       });
+    }
+    for (const sceneId of Object.keys(profile?.agentBindings?.scenes ?? {})) {
+      if (ids.get(sceneId) !== 'scenes') {
+        warning('/profile.json/agentBindings/scenes/' + pointerPart(sceneId), 'AGENT_BINDING_SCENE_MISSING', 'Agent 绑定引用的画板不存在');
+      }
     }
   }
 

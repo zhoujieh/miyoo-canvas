@@ -2472,7 +2472,21 @@ export function parseChangesIfMatch(headerValue) {
   return match[1] === 'missing' ? null : match[1];
 }
 
-function assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader = false } = {}) {
+function isValidSameOriginReferer(referer, origin) {
+  if (referer === undefined) return true;
+  if (typeof referer !== 'string') return false;
+  try {
+    return new URL(referer).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+function assertBrowserWriteAuthorized(request, origin, {
+  forbidAgentHeader = false,
+  verifyPageToken,
+  requirePageToken = false,
+} = {}) {
   if (request.headers.origin !== origin) {
     reject(403, 'ORIGIN_FORBIDDEN', 'Origin 不匹配');
   }
@@ -2480,14 +2494,36 @@ function assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader = fal
   if (fetchSite !== undefined && fetchSite !== 'same-origin') {
     reject(403, 'CROSS_SITE_FORBIDDEN', '禁止跨站调用修改单写入接口');
   }
-  if (forbidAgentHeader && request.headers['x-miyoo-agent'] !== undefined) {
+  if (!isValidSameOriginReferer(request.headers.referer, origin)) {
+    reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
+  }
+  if (forbidAgentHeader && (
+    request.headers['x-miyoo-agent'] !== undefined
+    || request.headers['x-miyoo-mcp'] !== undefined
+  )) {
     reject(403, 'AGENT_HEADER_FORBIDDEN', 'Agent 身份头无权触发人工通知或核验操作');
+  }
+  const hasBrowserSignals = fetchSite !== undefined
+    || request.headers['sec-fetch-mode'] !== undefined
+    || request.headers.referer !== undefined;
+  const pageToken = request.headers['x-miyoo-page-token'];
+  if (typeof verifyPageToken === 'function' && (requirePageToken || hasBrowserSignals || pageToken !== undefined)) {
+    if (typeof pageToken !== 'string' || !pageToken) {
+      reject(403, 'PAGE_TOKEN_REQUIRED', '缺少可信画布页面令牌，请刷新主画布后重试');
+    }
+    if (!verifyPageToken(pageToken)) {
+      reject(403, 'PAGE_TOKEN_INVALID', '可信画布页面令牌无效或已过期，请刷新主画布后重试');
+    }
   }
 }
 
 /**
- * HTTP 修改单路由处理器（本机同用户信任假设：服务端校验 Origin、Sec-Fetch-Site、If-Match 与宿主安全边界，
- * 但同一操作系统用户下的任意本地进程仍可读取本地文件或伪造同源头；B2 可进一步配合页面 CSRF 令牌）。
+ * HTTP 修改单路由处理器。
+ *
+ * 本机信任边界声明：
+ * - 浏览器端修改单写入、通知、重试、废止与验收操作绑定主画布 HTML 注入的一次性页面令牌（X-Miyoo-Page-Token），
+ *   并校验 Origin / Referer / Sec-Fetch-Site，禁止代理子域与 Agent 请求头（x-miyoo-agent / x-miyoo-mcp）越权操作；
+ * - 仍遵循本机同操作系统用户信任假设：同一 OS 用户下的本地进程可直接读写本机文件或模拟非浏览器 HTTP 头（不设远端鉴权）。
  */
 export async function handleChangesRequest(request, {
   pathname,
@@ -2496,6 +2532,8 @@ export async function handleChangesRequest(request, {
   profileDir,
   hostAdapter,
   serverInstanceId = null,
+  verifyPageToken,
+  requirePageToken = false,
   onMutated,
 }) {
   try {
@@ -2504,12 +2542,15 @@ export async function handleChangesRequest(request, {
       if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
         reject(403, 'CROSS_SITE_FORBIDDEN', '禁止跨站读取修改单');
       }
+      if (!isValidSameOriginReferer(request.headers.referer, origin)) {
+        reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
+      }
       const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId });
       return { status: 200, body: data };
     }
 
     if (pathname === '/api/changes' && request.method === 'PATCH') {
-      assertBrowserWriteAuthorized(request, origin);
+      assertBrowserWriteAuthorized(request, origin, { verifyPageToken, requirePageToken });
       const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
       const body = await readChangesJsonBody(request);
       const result = await mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body });
@@ -2518,7 +2559,7 @@ export async function handleChangesRequest(request, {
     }
 
     if (pathname === '/api/changes/notify' && request.method === 'POST') {
-      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true });
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
       const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId });
       onMutated?.();
@@ -2526,7 +2567,7 @@ export async function handleChangesRequest(request, {
     }
 
     if (pathname === '/api/changes/retry' && request.method === 'POST') {
-      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true });
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
       const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId });
       onMutated?.();
@@ -2534,7 +2575,7 @@ export async function handleChangesRequest(request, {
     }
 
     if (pathname === '/api/changes/supersede' && request.method === 'POST') {
-      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true });
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
       const body = await readChangesJsonBody(request);
       const result = await supersedeUnconfirmedBatch({
@@ -2550,7 +2591,7 @@ export async function handleChangesRequest(request, {
     }
 
     if (pathname === '/api/changes/verify' && request.method === 'POST') {
-      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true });
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
       const body = await readChangesJsonBody(request);
       const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body });

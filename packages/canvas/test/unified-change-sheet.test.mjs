@@ -456,3 +456,38 @@ test('canVerifyItem 与服务端水合严格校验可验证态并支持超时未
   assert.match(html, /确认重复风险并废止重发/);
   assert.doesNotMatch(html, /标记已验证/);
 });
+
+test('存在待验证 done 项的同时新建未发送草稿，仍保留刷新当前页并验收按钮', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: checkoutButton,
+    changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+  });
+  state = beginAgentDelivery(state, { batchId: 'b-done', agentId: 'agent-mall', label: '商城 Agent' }).state;
+  state = applyAgentAck(state, { projectId: 'proj-mall', batchId: 'b-done', agentId: 'agent-mall' }).state;
+  state = applyAgentReport(state, {
+    projectId: 'proj-mall',
+    batchId: 'b-done',
+    agentId: 'agent-mall',
+    results: [{ id: 'style:cart::button.buy::borderRadius', revision: 1 }],
+  }).state;
+
+  // 在 done 项尚未 verify 时，同页新增一条未发送新草稿
+  state = upsertStyleChanges(state, {
+    page: cartPage,
+    element: { selector: '#cart-title', tag: 'h1', text: '购物车标题' },
+    changes: [{ prop: 'letterSpacing', label: '字距', before: '0px', after: '2px' }],
+  });
+
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    onNotifyAgent: () => {},
+    onRefreshCurrentPage: () => {},
+  }));
+  assert.match(html, /发送评论并通知 Agent 返修/);
+  assert.match(html, /刷新当前页并验收/);
+});

@@ -11,9 +11,30 @@ const execFileAsync = promisify(execFile);
 export const ORCA_SESSION_ID_RE = /^orca_session_id:[0-9a-f-]{8,64}$/i;
 const VALID_AGENT_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const VALID_ENV_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+const FORBIDDEN_BINDING_KEYS = new Set([
+  'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
+  'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
+]);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function findForbiddenBindingKey(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findForbiddenBindingKey(item);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (!isObject(value)) return null;
+  for (const [key, child] of Object.entries(value)) {
+    if (FORBIDDEN_BINDING_KEYS.has(key)) return key;
+    const hit = findForbiddenBindingKey(child);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function hashDeliveryPayload(payload) {
@@ -49,6 +70,14 @@ function getRawBindings(profile) {
   const bindings = profile.agentBindings ?? profile['x-agent-bindings'];
   if (!isObject(bindings)) {
     return { ok: false, reason: 'unbound', message: '本机 profile.json 未配置 Agent 绑定' };
+  }
+  const forbiddenKey = findForbiddenBindingKey(bindings);
+  if (forbiddenKey) {
+    return {
+      ok: false,
+      reason: 'forbidden_binding_field',
+      message: `本机 Agent 绑定禁止配置 ${forbiddenKey} 等命令、外部地址或凭证字段`,
+    };
   }
   return { ok: true, bindings };
 }

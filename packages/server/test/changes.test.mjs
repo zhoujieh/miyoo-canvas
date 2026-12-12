@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createOrcaHostAdapter } from '../host-wakeup.mjs';
+import { CANVAS_HOSTNAME } from '../control.mjs';
 import { projectIdFor } from '../project-location.mjs';
 import { start } from '../server.mjs';
 import {
@@ -1812,4 +1813,158 @@ test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemId
   assert.equal(reNotify.status, 422);
   assert.equal(reNotify.json.code, 'EMPTY_DELIVERY');
   assert.equal(sendCount, 2);
+});
+
+test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面令牌与代理子域拦截', async t => {
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c-auth', scene: 'home', point: { x: 0.4, y: 0.4 }, text: '校验安全边界', status: 'open' },
+    ],
+    profileOverrides: {
+      agentBindings: {
+        projectId: undefined,
+        defaultAgent: {
+          agentId: 'agent-canonical',
+          label: '正式绑定 Agent',
+          host: 'orca',
+          sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555',
+          environment: 'local',
+        },
+      },
+    },
+  });
+  // 移除继承自 setupIsolatedProject 的旧 x-agent-bindings 并设置正式 agentBindings.projectId
+  const profilePath = path.join(env.profileDir, 'profile.json');
+  const prof = JSON.parse(await readFile(profilePath, 'utf8'));
+  delete prof['x-agent-bindings'];
+  prof.agentBindings.projectId = env.projectId;
+  await writeFile(profilePath, JSON.stringify(prof, null, 2));
+
+  let sendCount = 0;
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send() { sendCount += 1; return { ok: true, accepted: true, requestId: `req-b3-${sendCount}` }; },
+  };
+  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
+  const app = holder.get();
+
+  // 1) 主画布 HTML 注入 miyoo-page-token；代理子域与 /api/status /api/changes 均不泄露
+  const htmlRes = await fetch(app.origin + '/');
+  assert.equal(htmlRes.status, 200);
+  const htmlText = await htmlRes.text();
+  const tokenMatch = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlText);
+  assert.ok(tokenMatch, '主画布 HTML 必须注入 64 hex 页面令牌');
+  const pageToken = tokenMatch[1];
+
+  const statusRes = await httpJson(app.origin, '/api/status');
+  assert.equal(JSON.stringify(statusRes.json).includes(pageToken), false);
+  const initChanges = await httpJson(app.origin, '/api/changes');
+  assert.equal(JSON.stringify(initChanges.json).includes(pageToken), false);
+
+  // 2) 代理子域禁止访问 /api/changes/* 与读取页面 HTML
+  const proxyHost = `shop-web--${env.projectId}.${CANVAS_HOSTNAME}:${app.port}`;
+  const proxyGet = await httpJson(app.origin, '/api/changes', { hostHeader: proxyHost });
+  assert.equal(proxyGet.status, 421);
+  const proxyNotify = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    hostHeader: proxyHost,
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(proxyNotify.status, 421);
+
+  // 3) 浏览器来源请求若缺少或伪造 X-Miyoo-Page-Token，以及携带 x-miyoo-agent / x-miyoo-mcp，一律被拒绝
+  const browserMissingToken = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', Referer: `${app.origin}/` },
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(browserMissingToken.status, 403);
+  assert.equal(browserMissingToken.json.code, 'PAGE_TOKEN_REQUIRED');
+
+  const browserBadToken = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    headers: {
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': '0'.repeat(64),
+    },
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(browserBadToken.status, 403);
+  assert.equal(browserBadToken.json.code, 'PAGE_TOKEN_INVALID');
+
+  const mcpHeaderForbidden = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    headers: {
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': pageToken,
+      'X-Miyoo-Mcp': 'agent-canonical',
+    },
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(mcpHeaderForbidden.status, 403);
+  assert.equal(mcpHeaderForbidden.json.code, 'AGENT_HEADER_FORBIDDEN');
+  assert.equal(sendCount, 0);
+
+  // 4) 携带主画布有效 X-Miyoo-Page-Token 可正常派发、完成并核验
+  const okNotify = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    headers: {
+      'Sec-Fetch-Site': 'same-origin',
+      'Sec-Fetch-Mode': 'cors',
+      Referer: `${app.origin}/`,
+      'X-Miyoo-Page-Token': pageToken,
+    },
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(okNotify.status, 200);
+  assert.equal(okNotify.json.batch.agentId, 'agent-canonical');
+  assert.equal(sendCount, 1);
+
+  const caller = { agentId: 'agent-canonical', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: okNotify.json.batchId });
+  await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: okNotify.json.batchId,
+    results: [{ id: 'comment:c-auth', revision: 1, summary: '完成校验' }],
+  });
+
+  const viewDone = await httpJson(app.origin, '/api/changes');
+  const verifyMissingToken = await httpJson(app.origin, '/api/changes/verify', {
+    method: 'POST',
+    headers: { 'If-Match': `"${viewDone.json.etag}"`, 'Sec-Fetch-Site': 'same-origin' },
+    body: { itemIds: ['comment:c-auth'] },
+  });
+  assert.equal(verifyMissingToken.status, 403);
+
+  const verifyOk = await httpJson(app.origin, '/api/changes/verify', {
+    method: 'POST',
+    headers: {
+      'If-Match': `"${viewDone.json.etag}"`,
+      'Sec-Fetch-Site': 'same-origin',
+      Referer: `${app.origin}/`,
+      'X-Miyoo-Page-Token': pageToken,
+    },
+    body: { itemIds: ['comment:c-auth'] },
+  });
+  assert.equal(verifyOk.status, 200);
+  assert.equal(verifyOk.json.data.items.find(i => i.id === 'comment:c-auth').status, 'verified');
+
+  // 5) profile 同时配置 agentBindings 与 x-agent-bindings 时拒绝派单与接单
+  const dualProf = structuredClone(prof);
+  dualProf['x-agent-bindings'] = { defaultAgent: { agentId: 'agent-other', host: 'custom-adapter' } };
+  await writeFile(profilePath, JSON.stringify(dualProf, null, 2));
+  const afterDual = await httpJson(app.origin, '/api/changes');
+  assert.equal(afterDual.json.bindingSummary.bound, false);
+  assert.equal(afterDual.json.bindingSummary.reason, 'ambiguous');
+
+  // 6) 含 command/url 字段的绑定被拒绝
+  const cmdProf = structuredClone(prof);
+  cmdProf.agentBindings.defaultAgent.command = 'echo pwn';
+  await writeFile(profilePath, JSON.stringify(cmdProf, null, 2));
+  const afterCmd = await httpJson(app.origin, '/api/changes');
+  assert.equal(afterCmd.json.bindingSummary.bound, false);
+  assert.equal(afterCmd.json.bindingSummary.reason, 'forbidden_binding_field');
 });

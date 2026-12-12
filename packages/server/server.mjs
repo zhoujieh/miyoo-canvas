@@ -271,6 +271,22 @@ export async function start({
   const descDir = path.join(projectDir, 'canvas');
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
+  const validPageTokens = new Set();
+  const issuePageToken = () => {
+    const token = randomBytes(32).toString('hex');
+    validPageTokens.add(token);
+    if (validPageTokens.size > 128) {
+      validPageTokens.delete(validPageTokens.values().next().value);
+    }
+    return token;
+  };
+  const verifyPageToken = provided => {
+    if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
+    for (const candidate of validPageTokens) {
+      if (validControlToken(provided, candidate)) return true;
+    }
+    return false;
+  };
   let release;
   let host;
   let proxyHost;
@@ -394,6 +410,7 @@ export async function start({
           profileDir: resolveEffectiveProfileDir(),
           hostAdapter,
           serverInstanceId,
+          verifyPageToken,
           onMutated: events.notifyChangesUpdated,
         });
         return json(response, status, body, headers);
@@ -420,9 +437,16 @@ export async function start({
       if (pathname.startsWith('/assets/')) return await serveAsset(response, descDir, pathname.slice(8).split('/'));
       if (pathname === '/' || /^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
         const file = path.join(dist, pathname === '/' ? 'index.html' : pathname.slice(4));
-        const body = await readFile(file);
+        let body = await readFile(file);
         const { routing, ...data } = pathname === '/' ? await load() : {};
         const sources = routing ? frameSources(data, routing) : "'none'";
+        if (pathname === '/') {
+          const pageToken = issuePageToken();
+          body = Buffer.from(
+            body.toString('utf8').replace(/<head>/i, `<head>\n  <meta name="miyoo-page-token" content="${pageToken}">`),
+            'utf8',
+          );
+        }
         return send(response, 200, body, {
           'Content-Type': types[path.extname(file)],
           'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +

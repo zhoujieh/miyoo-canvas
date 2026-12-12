@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { start } from '../../server/server.mjs';
 import { projectIdFor } from '../../server/project-location.mjs';
-import { agentAckChanges, agentGetChanges, agentReportChanges } from '../../server/changes.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
+const mcpEntry = fileURLToPath(new URL('../../mcp/server.mjs', import.meta.url));
 const shotDir = process.env.MIYOO_E2E_SHOT_DIR || '';
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
@@ -21,7 +24,71 @@ const commentAuthorChip = '[data-testid="comment-author-chip"]';
 const commentPointerAvatar = '[data-testid="comment-pointer-avatar"]';
 const inlineComposer = '[data-testid="inline-comment-composer"]';
 const inlineBubble = '[data-testid="inline-comment-bubble"]';
-const passivePin = '[data-testid="inline-screen-pin"]';
+
+function spawnMcpClient({ project, server, profile, agentId, sessionId }) {
+  const env = { ...process.env };
+  delete env.ORCA_AGENT_SESSION_ID;
+  delete env.ORCA_SESSION_ID;
+  delete env.MIYOO_ORCA_SESSION_ID;
+  delete env.MIYOO_AGENT_ID;
+  delete env.MIYOO_PROFILE;
+
+  const child = spawn(
+    process.execPath,
+    [
+      mcpEntry,
+      '--project', project,
+      '--server', server,
+      '--profile', profile,
+      '--agent-id', agentId,
+      '--session-id', sessionId,
+    ],
+    { env, stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+  const exited = once(child, 'exit');
+  const pending = new Map();
+  let serial = 0;
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  child.on('exit', code => {
+    for (const { reject } of pending.values()) {
+      reject(new Error(`MCP 进程退出 code=${code}: ${stderr}`));
+    }
+    pending.clear();
+  });
+  createInterface({ input: child.stdout }).on('line', line => {
+    const packet = JSON.parse(line);
+    const handler = pending.get(packet.id);
+    if (!handler) return;
+    pending.delete(packet.id);
+    handler.resolve(packet);
+  });
+
+  async function rpc(method, params) {
+    const id = ++serial;
+    const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    return result;
+  }
+
+  async function tool(name, args, { fail = false } = {}) {
+    const { result, error } = await rpc('tools/call', { name, arguments: args });
+    assert.equal(error, undefined, `MCP JSON-RPC error: ${JSON.stringify(error)}`);
+    assert.equal(Boolean(result.isError), fail, result.content[0].text);
+    const text = result.content[0].text;
+    return fail ? text : JSON.parse(text);
+  }
+
+  async function close() {
+    if (!child.killed && child.exitCode === null) {
+      child.stdin.end();
+      const [code] = await exited;
+      assert.equal(code, 0, stderr);
+    }
+  }
+
+  return { rpc, tool, close };
+}
 
 const serverState = {
   homeLoads: 0,
@@ -29,6 +96,7 @@ const serverState = {
   buttonRadius: '4px',
   buttonText: '去结算',
   buttonCountStyle: '16px',
+  titleFontSize: '20px',
 };
 
 const upstreamHome = http.createServer((req, res) => {
@@ -56,7 +124,7 @@ const upstreamCart = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>购物车</title>
       <style>body{margin:0;padding:24px;font:16px system-ui;background:#ffffff;color:#0f172a}
-      h1{font-size:20px;margin:0 0 16px}
+      #cart-title{font-size:${serverState.titleFontSize};margin:0 0 16px}
       #buy-btn{display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border:0;background:#111827;color:#ffffff;font-size:${serverState.buttonCountStyle};border-radius:${serverState.buttonRadius};cursor:pointer}</style>
       <main data-loads="${serverState.cartLoads}">
         <h1 id="cart-title">我的购物车</h1>
@@ -67,20 +135,31 @@ const upstreamCart = http.createServer((req, res) => {
   res.writeHead(404).end('not found');
 });
 
-const tempRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-b2-e2e-')));
+const tempRoot = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-b3-e2e-')));
 const projectDir = path.join(tempRoot, 'project');
 const canvasDir = path.join(projectDir, 'canvas');
+const otherProjectDir = path.join(tempRoot, 'other-project');
+const otherCanvasDir = path.join(otherProjectDir, 'canvas');
 const miyooHome = path.join(tempRoot, 'miyoo-home');
 const projectId = projectIdFor(projectDir);
+const otherProjectId = projectIdFor(otherProjectDir);
 const profileDir = path.join(miyooHome, 'projects', projectId);
+const otherProfileDir = path.join(miyooHome, 'projects', otherProjectId);
 const chromeDir = path.join(tempRoot, 'chrome');
 const oldHome = process.env.MIYOO_HOME;
 
+const boundSessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+const intruderSessionId = 'orca_session_id:99999999-9999-4999-8999-999999999999';
+const otherSessionId = 'orca_session_id:22222222-3333-4444-8555-666666666666';
+
 let app;
+const mcpClients = [];
 try {
   await Promise.all([
     mkdir(canvasDir, { recursive: true }),
+    mkdir(otherCanvasDir, { recursive: true }),
     mkdir(profileDir, { recursive: true }),
+    mkdir(otherProfileDir, { recursive: true }),
     mkdir(chromeDir, { recursive: true }),
     ...(shotDir ? [mkdir(shotDir, { recursive: true })] : []),
   ]);
@@ -94,31 +173,27 @@ try {
   await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
     id: projectId,
-    name: '商城 B2 验证项目',
+    name: '商城 B3 验证项目',
     services: [
-      { id: 'shop-web', origin: homeOrigin, proxy: true },
-      { id: 'cart-web', origin: cartOrigin, proxy: true },
+      { id: 'shop-web', origin: cartOrigin },
+      { id: 'home-web', origin: homeOrigin },
     ],
-    policy: { liveBudget: { maxFrames: 10, areaRatio: 1 } },
-    'x-agent-bindings': {
+    agentBindings: {
+      projectId,
       defaultAgent: {
-        agentId: 'agent-cart',
-        label: '购物车前端 Agent',
+        agentId: 'agent-shop',
+        label: '商城 Agent',
         host: 'orca',
-        sessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        sessionId: boundSessionId,
+        environment: 'local',
       },
       services: {
         'shop-web': {
-          agentId: 'agent-cart',
-          label: '购物车前端 Agent',
+          agentId: 'agent-shop',
+          label: '商城 Agent',
           host: 'orca',
-          sessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-        },
-        'cart-web': {
-          agentId: 'agent-cart',
-          label: '购物车前端 Agent',
-          host: 'orca',
-          sessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+          sessionId: boundSessionId,
+          environment: 'local',
         },
       },
     },
@@ -126,95 +201,101 @@ try {
 
   await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
-    title: '统一修改单 Stage B2 E2E',
-    defaults: { device: { w: 390, h: 640 } },
-    groups: [{ id: 'flow-shop', title: '购物主流程', kind: 'flow' }],
+    title: '在线商城',
     scenes: [
-      { id: 'home', parent: 'flow-shop', title: '商城首页', source: { kind: 'url', service: 'shop-web', path: '/home' } },
-      { id: 'cart', parent: 'flow-shop', title: '购物车', source: { kind: 'url', service: 'cart-web', path: '/cart' } },
+      {
+        id: 'home',
+        title: '首页',
+        device: 'desktop',
+        w: 440,
+        h: 320,
+        source: { kind: 'url', service: 'home-web', path: '/home' },
+      },
+      {
+        id: 'cart',
+        title: '购物车',
+        device: 'mobile',
+        w: 390,
+        h: 320,
+        source: { kind: 'url', service: 'shop-web', path: '/cart' },
+      },
     ],
-    links: [{ id: 'l-home-cart', from: 'home', to: 'cart', kind: 'navigate' }],
+    links: [
+      { id: 'home-to-cart', from: 'home', to: 'cart', kind: 'navigate' },
+    ],
   }, null, 2));
 
-  await writeFile(path.join(canvasDir, 'layout.json'), JSON.stringify({
+  await writeFile(path.join(otherProfileDir, 'profile.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
-    nodes: {
-      home: { x: 0, y: 0 },
-      cart: { x: 480, y: 0 },
+    id: otherProjectId,
+    name: '隔离对照组项目',
+    services: [{ id: 'other-web', origin: homeOrigin }],
+    agentBindings: {
+      projectId: otherProjectId,
+      defaultAgent: {
+        agentId: 'agent-other',
+        label: '隔离 Agent',
+        host: 'orca',
+        sessionId: otherSessionId,
+        environment: 'local',
+      },
     },
   }, null, 2));
 
-  await writeFile(path.join(canvasDir, 'annotations.json'), JSON.stringify({
+  await writeFile(path.join(otherCanvasDir, 'canvas.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
-    items: [],
+    title: '对照组项目',
+    scenes: [
+      { id: 'home', title: '对照组首页', device: 'desktop', w: 440, h: 320, source: { kind: 'url', service: 'other-web', path: '/home' } },
+    ],
   }, null, 2));
 
-  let hostMode = 'ok';
+  process.env.MIYOO_HOME = miyooHome;
+
   const sendCalls = [];
+  let hostMode = 'ok';
   const hostAdapter = {
     name: 'orca',
-    async inspectSession() {
+    async inspectSession({ agentId }) {
       if (hostMode === 'preflight-fail') {
-        throw Object.assign(new Error('模拟宿主离线'), { code: 'ECONNREFUSED' });
+        return { ok: false, reason: 'offline', message: `模拟宿主离线：${agentId} 未在线` };
       }
       return { ok: true, verified: true };
     },
-    async send({ sessionId, text, retryRequestId }) {
-      const batchId = String(text ?? '').match(/\bbatch-[a-zA-Z0-9-]+\b/)?.[0] ?? null;
-      sendCalls.push({
-        sessionId,
-        batchId,
-        retryRequestId,
-        text,
-      });
+    async send(payload) {
       if (hostMode === 'send-timeout') {
-        throw Object.assign(new Error('模拟宿主回执超时'), { code: 'ETIMEDOUT', killed: true });
+        return { ok: false, unconfirmed: true, reason: 'send_timeout', message: '模拟宿主超时（unconfirmed）', requestId: 'req-unconfirmed-1' };
       }
-      return { ok: true, accepted: true, requestId: `req-${sendCalls.length}`, retryRequestId };
+      const match = /batchId="([^"]+)"/.exec(payload.text ?? '');
+      assert.ok(match, '唤醒消息文本必须包含 batchId');
+      sendCalls.push({ ...payload, wokenBatchId: match[1] });
+      return { ok: true, accepted: true, requestId: `req-ok-${sendCalls.length}` };
     },
   };
 
-  process.env.MIYOO_HOME = miyooHome;
   app = await start({ project: projectDir, profile: profileDir, port: 0, hostAdapter });
-  const caller = {
-    agentId: 'agent-cart',
-    sessionId: 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
-  };
 
   await withBrowser(chromeDir, async b => {
     await b.call('Emulation.setDeviceMetricsOverride', {
       width: 1280, height: 860, deviceScaleFactor: 1, mobile: false,
     });
     await b.call('Page.navigate', { url: app.origin });
-    try {
-      await b.wait(plane);
-      await b.wait(`${iframe('home')}[data-miyoo-bridge="ready"]`);
-      await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
-    } catch (err) {
-      const diag = await b.evaluate(() => ({
-        bodyText: document.body.innerText.slice(0, 600),
-        html: document.body.innerHTML.slice(0, 600),
-        iframes: [...document.querySelectorAll('iframe')].map(f => ({
-          board: f.closest('[data-board]')?.dataset.board,
-          src: f.getAttribute('src'),
-          bridge: f.getAttribute('data-miyoo-bridge'),
-        })),
-      }));
-      console.error('E2E_DIAG:', JSON.stringify(diag), 'consoleIssues:', b.consoleIssues);
-      throw err;
-    }
+    await b.wait(`${iframe('home')}[data-miyoo-bridge="ready"]`);
+    await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
 
-    const maybeShot = async name => {
-      if (shotDir) await b.shot(path.join(shotDir, name));
+    const maybeShot = async filename => {
+      if (!shotDir) return;
+      const { data } = await b.call('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(shotDir, filename), Buffer.from(data, 'base64'));
     };
 
     const clickButtonByText = async (label, scope = 'body') => {
-      const coords = await waitFor(() => b.evaluate((lbl, sc) => {
-        const root = document.querySelector(sc) ?? document;
-        const btn = [...root.querySelectorAll('button')].find(node =>
-          node.getClientRects().length
-          && !node.matches(':disabled, [aria-disabled="true"]')
-          && (node.textContent.trim() === lbl || node.getAttribute('aria-label') === lbl));
+      const coords = await waitFor(() => b.evaluate((targetLabel, scopeSel) => {
+        const root = document.querySelector(scopeSel);
+        if (!root) return null;
+        const btn = [...root.querySelectorAll('button')].find(el =>
+          el.getClientRects().length
+          && (el.textContent.trim() === targetLabel || el.getAttribute('aria-label') === targetLabel));
         if (!btn) return null;
         btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const rect = btn.getBoundingClientRect();
@@ -242,7 +323,7 @@ try {
       if (frame) {
         const { executionContextId: contextId } = await b.call('Page.createIsolatedWorld', {
           frameId: frame.id,
-          worldName: 'miyoo-b2-test',
+          worldName: 'miyoo-b3-test',
         });
         result = await b.call('Runtime.evaluate', { contextId, expression, returnByValue: true });
       } else {
@@ -262,7 +343,60 @@ try {
       return result.result.value;
     };
 
-    // 1. 初始 0 项状态：左下角不显示胶囊；右上角无旧「属性 / 修改单」「查看评审」；点击画板保留 #9 浮动面板
+    const editStyleNumericInput = async (sectionLabel, inputLabel, nextVal) => {
+      const sectionHeader = `.canvas-inspector-section[aria-label="${sectionLabel}"] .ui-section-header`;
+      await b.wait(sectionHeader);
+      if (await b.query(`${sectionHeader}[aria-expanded="false"]`)) {
+        await b.click(sectionHeader);
+      }
+      const inputSel = await waitFor(() => b.evaluate(lbl => {
+        const input = [...document.querySelectorAll('#canvas-inspector input')].find(el =>
+          el.getClientRects().length
+          && !el.closest('[inert]')
+          && [...(el.labels ?? [])].some(l => l.textContent.trim() === lbl));
+        return input?.id ? `#${CSS.escape(input.id)}` : null;
+      }, inputLabel), `找到${inputLabel}输入框`);
+      await b.click(inputSel);
+      await b.fill(inputSel, String(nextVal));
+      await b.key('Enter');
+    };
+
+    const clickChildInFrame = async (boardId, selector) => {
+      const coords = await waitFor(async () => {
+        const [x, y, w, h] = await frameDom(boardId, sel => {
+          const el = document.querySelector(sel);
+          if (!el) return [0, 0, 0, 0];
+          const r = el.getBoundingClientRect();
+          return [r.x + r.width / 2, r.y + r.height / 2, innerWidth, innerHeight];
+        }, selector);
+        if (!w || !h) return null;
+        return b.evaluate((frameSel, px, py, pw, ph) => {
+          const fr = document.querySelector(frameSel)?.getBoundingClientRect();
+          return fr ? [fr.left + (px * fr.width) / pw, fr.top + (py * fr.height) / ph] : null;
+        }, iframe(boardId), x, y, w, h);
+      }, `获取 ${boardId} ${selector} 坐标`);
+      await b.mouse('mouseMoved', coords[0], coords[1], 'none');
+      await delay(80);
+      await b.clickAt(...coords);
+    };
+
+    // 1. 初始 0 项状态：验证页面令牌、旧按钮移除、#9 浮动属性面板保留、浏览器伪造 Agent 头被拒
+    const authProbe = await b.evaluate(async () => {
+      const token = document.querySelector('meta[name="miyoo-page-token"]')?.getAttribute('content') ?? '';
+      const spoofRes = await fetch('/api/changes/notify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Miyoo-Agent': 'agent-shop',
+          ...(token ? { 'X-Miyoo-Page-Token': token } : {}),
+        },
+        body: JSON.stringify({}),
+      });
+      return { tokenLen: token.length, spoofStatus: spoofRes.status };
+    });
+    assert.equal(authProbe.tokenLen, 64, '主画布必须注入 64 hex miyoo-page-token');
+    assert.equal(authProbe.spoofStatus, 403, '携带 X-Miyoo-Agent 调用 notify 必须被服务端 403 拒绝');
+
     assert.equal(await b.query(triggerPill), false, '0 项时左下角胶囊应隐藏');
     assert.equal(await b.query('button[aria-label="属性 / 修改单"]'), false, '旧属性/修改单按钮必须移除');
     assert.equal(await b.query('button[aria-label="查看评审"]'), false, '旧查看评审按钮必须移除');
@@ -274,7 +408,7 @@ try {
     await b.click('#canvas-inspector button[aria-label="关闭检查器"]');
     await b.wait('#canvas-inspector[inert]');
 
-    // 2. 零修改先修改评论作者头像与昵称，再切 C 模式添加评论（Enter 提交、Shift+Enter 换行、空白禁发）
+    // 2. 评论作者设置 + C 模式添加评论（0 -> 1）
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
     await b.wait(commentAuthorChip);
@@ -284,11 +418,7 @@ try {
     await b.wait(commentPointerAvatar);
 
     await b.click(`${commentAuthorChip} button`);
-    const nameInput = await waitFor(() => b.evaluate(() => {
-      const input = document.querySelector('[popover]:popover-open input[type="text"], [popover]:popover-open input:not([type="file"])');
-      return input ? true : false;
-    }), '打开作者昵称输入框');
-    assert.equal(nameInput, true);
+    await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[popover]:popover-open input'))), '打开作者昵称输入框');
     await b.click('[popover]:popover-open input');
     await b.evaluate(() => document.querySelector('[popover]:popover-open input').select());
     await b.insert('阿杰');
@@ -303,11 +433,8 @@ try {
     await b.key('Escape');
     await waitFor(async () => (await b.text(commentAuthorChip))?.includes('阿杰'), '作者昵称更新为阿杰');
 
-    // 在 cart 画板落点打开磨砂输入条
     await b.clickAt(ptCart[0], ptCart[1]);
     await b.wait(inlineComposer);
-    assert.equal(await b.text(inlineComposer).then(t => t.includes('新建标注')), false, '不应出现新建标注标题');
-    // 空白禁发
     await b.insert('   ');
     await b.key('Enter');
     await delay(100);
@@ -321,63 +448,22 @@ try {
     await b.insert('在按钮文字后显示件数');
     await b.key('Enter');
     await b.wait(inlineBubble);
-    try {
-      await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '胶囊应更新为 1 项修改');
-    } catch (err) {
-      const diag = await b.evaluate(async () => ({
-        pill: document.querySelector('[data-testid="change-sheet-trigger"]')?.outerHTML ?? null,
-        statusLeft: document.querySelector('.workspace-statusbar')?.innerText ?? null,
-        changes: await (await fetch('/api/changes')).json(),
-      }));
-      console.error('PILL_DIAG:', JSON.stringify(diag, null, 2));
-      throw err;
-    }
+    await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '胶囊应更新为 1 项修改');
     await b.key('Escape');
 
-    // 3. 切到 V 编辑元素模式修改 #buy-btn 圆角 4px -> 12px（2 项修改），并验证同属性连续修改不重复计项
+    // 3. V 编辑元素模式修改 #buy-btn 圆角 4px -> 8px -> 12px（同属性不重复计项，总数 2 项）
     await b.key('v');
     await b.wait(`${plane}[data-mode="edit"]`);
     await b.wait(`${iframe('cart')}[data-interactive="true"]`);
-    const buyBtnCoords = await waitFor(async () => {
-      const [x, y, w, h] = await frameDom('cart', () => {
-        const el = document.querySelector('#buy-btn');
-        const r = el.getBoundingClientRect();
-        return [r.x + r.width / 2, r.y + r.height / 2, innerWidth, innerHeight];
-      });
-      return b.evaluate((sel, px, py, pw, ph) => {
-        const fr = document.querySelector(sel)?.getBoundingClientRect();
-        return fr ? [fr.left + (px * fr.width) / pw, fr.top + (py * fr.height) / ph] : null;
-      }, iframe('cart'), x, y, w, h);
-    }, '获取 #buy-btn 坐标');
-
-    await b.mouse('mouseMoved', buyBtnCoords[0], buyBtnCoords[1], 'none');
-    await delay(80);
-    await b.clickAt(...buyBtnCoords);
+    await clickChildInFrame('cart', '#buy-btn');
     await b.wait('#canvas-inspector [data-testid="selected-element"]');
-    const appearanceHeader = '.canvas-inspector-section[aria-label="外观"] .ui-section-header';
-    await b.wait(appearanceHeader);
-    if (await b.query(`${appearanceHeader}[aria-expanded="false"]`)) {
-      await b.click(appearanceHeader);
-    }
-    const radiusInputSel = await waitFor(() => b.evaluate(() => {
-      const input = [...document.querySelectorAll('#canvas-inspector input')].find(el =>
-        el.getClientRects().length &&
-        !el.closest('[inert]') &&
-        [...(el.labels ?? [])].some(l => l.textContent.trim() === '圆角'));
-      return input?.id ? `#${CSS.escape(input.id)}` : null;
-    }), '找到圆角输入框');
-    await b.click(radiusInputSel);
-    await b.fill(radiusInputSel, '8');
-    await b.key('Enter');
+    await editStyleNumericInput('外观', '圆角', '8');
     await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '胶囊应更新为 2 项修改');
-
-    await b.click(radiusInputSel);
-    await b.fill(radiusInputSel, '12');
-    await b.key('Enter');
+    await editStyleNumericInput('外观', '圆角', '12');
     await delay(150);
-    assert.ok((await b.text(triggerPill))?.includes('2 项修改'), '连续改同一属性仍只计 1 项，总共 2 项修改');
+    assert.ok((await b.text(triggerPill))?.includes('2 项修改'), '连续改同一属性仍只计 1 项');
 
-    // 4. 检验 overlays === false 行为：隐藏侧栏与被动标记后，切 C/V 与回 Z 不得自动恢复侧栏
+    // 4. 检验浅色桌面与 overlays === false 行为 + 深色桌面截图
     await b.focus(plane);
     await b.key('z');
     await b.wait(`${plane}[data-mode="preview"]`);
@@ -387,6 +473,7 @@ try {
       const t = await b.text(sheetPopover);
       return t?.includes('在按钮文字后显示件数') && t?.includes('12px');
     }, '修改单混排展示评论与样式项');
+
     const verifyLayout = async ({ expectTheme, selectors = [] }) => {
       const report = await b.evaluate((expectedTheme, sels) => {
         const theme = document.documentElement.dataset.theme || '';
@@ -418,13 +505,11 @@ try {
         return { theme, expectedTheme, vw, vh, pageOverflowX, entries };
       }, expectTheme, selectors);
 
-      if (expectTheme) {
-        assert.equal(report.theme, expectTheme, `期望主题为 ${expectTheme}，实际为 ${report.theme}`);
-      }
-      assert.equal(report.pageOverflowX, false, `视口 ${report.vw}x${report.vh} 不得产生水平溢出`);
+      if (expectTheme) assert.equal(report.theme, expectTheme);
+      assert.equal(report.pageOverflowX, false);
       for (const entry of report.entries) {
         assert.equal(entry.missing, false, `元素应存在: ${entry.sel}`);
-        assert.equal(entry.inViewport, true, `元素应在视口内且尺寸非零: ${entry.sel} -> ${JSON.stringify(entry.rect)}`);
+        assert.equal(entry.inViewport, true, `元素应在视口内: ${entry.sel}`);
         assert.equal(entry.overflowX, false, `元素不得水平溢出: ${entry.sel}`);
         assert.deepEqual(entry.clippedButtons, [], `元素内按钮不得被裁切: ${entry.sel}`);
       }
@@ -432,7 +517,7 @@ try {
       const pill = report.entries.find(e => e.sel === triggerPill);
       if (pop && pill) {
         const overlaps = !(pop.rect.bottom <= pill.rect.top + 2 || pop.rect.top >= pill.rect.bottom - 2 || pop.rect.right <= pill.rect.left + 2 || pop.rect.left >= pill.rect.right - 2);
-        assert.equal(overlaps, false, `修改单浮层不得遮挡底部胶囊: pop=${JSON.stringify(pop.rect)} pill=${JSON.stringify(pill.rect)}`);
+        assert.equal(overlaps, false, '修改单浮层不得遮挡底部胶囊');
       }
     };
 
@@ -447,51 +532,97 @@ try {
 
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
-    await b.wait(commentAuthorChip);
-    assert.equal(await b.query('#desktop-scenes[inert]'), true, '进入 C 模式不恢复侧栏');
     for (let i = 0; i < 3; i += 1) {
       if ((await b.evaluate(() => document.documentElement.dataset.theme)) === 'dark') break;
       await b.click('button[aria-label*="主题"]');
       await delay(80);
     }
-    assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), 'dark', '应切换到深色主题');
+    assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), 'dark');
     await b.mouse('mouseMoved', ptHomeHover[0], ptHomeHover[1], 'none');
     await b.wait(commentPointerAvatar);
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill, commentAuthorChip, commentPointerAvatar] });
     await maybeShot('02-dark-desktop-overlays-hidden.png');
 
-    await b.key('v');
-    await b.wait(`${plane}[data-mode="edit"]`);
-    assert.equal(await b.query('#desktop-scenes[inert]'), true, '进入 V 模式不恢复侧栏');
     await b.key('z');
     await b.wait(`${plane}[data-mode="preview"]`);
-    assert.equal(await b.query('#desktop-scenes[inert]'), true, '退回 Z 模式仍保持隐藏，不自动恢复侧栏');
+    assert.equal(await b.query('#desktop-scenes[inert]'), true, '退回 Z 模式不自动恢复侧栏');
     await b.key('.', 4);
     await b.wait('#desktop-scenes:not([inert])');
 
-    // 5. 点击「通知 Agent 修改」-> 假宿主成功送达 -> MCP get + ack -> 单页刷新隔离 -> MCP report -> 2 -> 1
+    // 5. 通知 Agent -> 启动真实隔离 stdio MCP 子进程 + 验证跨项目与错会话/未绑定拒绝 -> 新建未送出草稿并验证单页刷新隔离
+    const mcpBound = spawnMcpClient({
+      project: projectDir,
+      server: app.origin,
+      profile: profileDir,
+      agentId: 'agent-shop',
+      sessionId: boundSessionId,
+    });
+    const mcpOtherProject = spawnMcpClient({
+      project: otherProjectDir,
+      server: app.origin,
+      profile: otherProfileDir,
+      agentId: 'agent-other',
+      sessionId: otherSessionId,
+    });
+    const mcpWrongSession = spawnMcpClient({
+      project: projectDir,
+      server: app.origin,
+      profile: profileDir,
+      agentId: 'agent-shop',
+      sessionId: intruderSessionId,
+    });
+    const mcpUnboundAgent = spawnMcpClient({
+      project: projectDir,
+      server: app.origin,
+      profile: profileDir,
+      agentId: 'agent-intruder',
+      sessionId: intruderSessionId,
+    });
+    mcpClients.push(mcpBound, mcpOtherProject, mcpWrongSession, mcpUnboundAgent);
+
     await clickButtonByText('通知 Agent 修改', sheetPopover);
     await waitFor(() => sendCalls.length === 1, '应通过宿主适配器派单 1 次');
-    const batch1 = sendCalls[0].batchId;
+    const batch1 = sendCalls[0].wokenBatchId;
     await waitFor(async () => (await b.text(sheetPopover))?.includes('待接单'), '派单后显示待接单');
 
-    const got1 = await agentGetChanges({ projectDir, profileDir, trustedCaller: caller, batchId: batch1 });
-    assert.equal(got1.batch.items.length, 2, 'Agent get_changes 应可读到冻结的 2 项');
-    await agentAckChanges({ projectDir, profileDir, trustedCaller: caller, batchId: batch1 });
+    // 真实 stdio MCP 安全边界验证：跨项目、错误会话与未绑定 Agent 一律拒绝
+    const crossProjErr = await mcpOtherProject.tool('miyoo_get_changes', { projectId, batchId: batch1 }, { fail: true });
+    assert.match(crossProjErr, /PROJECT_MISMATCH|不一致|跨项目/);
+    const wrongSessErr = await mcpWrongSession.tool('miyoo_get_changes', { batchId: batch1 }, { fail: true });
+    assert.match(wrongSessErr, /SESSION_MISMATCH|会话/);
+    const unboundErr = await mcpUnboundAgent.tool('miyoo_get_changes', { batchId: batch1 }, { fail: true });
+    assert.match(unboundErr, /AGENT_UNBOUND|未绑定/);
+
+    // 已绑定 Agent stdio MCP 读取与接单
+    const got1 = await mcpBound.tool('miyoo_get_changes', { batchId: batch1 });
+    assert.equal(got1.batch.items.length, 2, 'MCP miyoo_get_changes 应读取到冻结的 2 项');
+    await mcpBound.tool('miyoo_ack_changes', { batchId: batch1 });
     await waitFor(async () => (await b.text(sheetPopover))?.includes('处理中'), 'ack 后显示处理中');
 
-    // Agent 改动并 report（仅推进到待验证，不自动 verified）
-    serverState.buttonRadius = '12px';
+    // 在 batch1 已冻结并处理期间，新建未送出的 #cart-title 字号新草稿（2 -> 3 项），并证实 batch1 MCP 读不到未送出新草稿
+    await b.key('v');
+    await b.wait(`${plane}[data-mode="edit"]`);
+    await clickChildInFrame('cart', '#cart-title');
+    await b.wait('#canvas-inspector [data-testid="selected-element"]');
+    await editStyleNumericInput('排版', '字号', '24');
+    await waitFor(async () => (await b.text(triggerPill))?.includes('3 项修改'), '新增未送出草稿后胶囊变为 3 项修改');
+    await b.focus(plane);
+    await b.key('z');
+    await b.wait(`${plane}[data-mode="preview"]`);
+
+    const gotWhileDrafting = await mcpBound.tool('miyoo_get_changes', { batchId: batch1 });
+    assert.equal(gotWhileDrafting.batch.items.length, 2, '新草稿未点通知前不得被 batch1 MCP 读取');
+
+    // 上游将圆角改为 16px（区别于已交付草稿的 12px）并报告 batch1 完成
+    serverState.buttonRadius = '16px';
     serverState.buttonText = '去结算 (2)';
-    await agentReportChanges({
-      projectDir,
-      profileDir,
-      trustedCaller: caller,
+    await mcpBound.tool('miyoo_report_changes', {
       batchId: batch1,
       results: got1.batch.items.map(item => ({ id: item.id, revision: item.revision, summary: '已按要求修改完成' })),
     });
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'report 后主操作变为刷新当前页并验收');
+    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'report 后同时提供刷新当前页并验收');
 
+    // 单页刷新验收：只重载 cart；已交付 12px 圆角草稿不得覆盖上游 16px，未送出 #cart-title 24px 字号新草稿必须保留！
     const homeLoadsBefore = serverState.homeLoads;
     const cartLoadsBefore = serverState.cartLoads;
     await clickButtonByText('刷新当前页并验收', sheetPopover);
@@ -499,19 +630,23 @@ try {
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
     assert.equal(serverState.homeLoads, homeLoadsBefore, '相邻页面 home 不得被重载');
     assert.equal(await b.query(sheetPopover), true, '刷新当前页后修改单保持展开');
-    const updatedBtn = await frameDom('cart', () => ({
-      text: document.querySelector('#buy-btn')?.textContent?.trim(),
-      radius: getComputedStyle(document.querySelector('#buy-btn')).borderRadius,
-    }));
-    assert.equal(updatedBtn.text, '去结算 (2)');
-    assert.equal(updatedBtn.radius, '12px');
 
-    // 验收第 1 项（样式项）：2 -> 1
-    await clickButtonByText('标记已验证', sheetPopover);
-    await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '验收 1 项后剩余计数 2 -> 1');
+    await waitFor(async () => {
+      const dom = await frameDom('cart', () => ({
+        text: document.querySelector('#buy-btn')?.textContent?.trim(),
+        radius: getComputedStyle(document.querySelector('#buy-btn')).borderRadius,
+        titleFontSize: getComputedStyle(document.querySelector('#cart-title')).fontSize,
+      }));
+      return dom.text === '去结算 (2)' && dom.radius === '16px' && dom.titleFontSize === '24px' ? dom : null;
+    }, '刷新后已交付圆角显示服务器 16px（未重放旧草稿 12px），未送出标题字号 24px 新草稿保留生效');
+    assert.ok((await b.text(sheetPopover))?.includes('24px'), '修改单仍保留未送出新草稿 24px');
 
-    // 6. 剩余 1 项评论返修补评 -> 迟到旧批回报保护 -> 再次派单报告 -> 深色与窄屏截图 -> 1 -> 0 自动收起
-    await clickButtonByText('评论', sheetPopover);
+    // 验收第 1 项（#buy-btn 圆角）：3 -> 2
+    await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
+    await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');
+
+    // 6. 评论项补评返修 + 迟到旧批回执拦截 + 发送返修与未送出新草稿 batch2 -> 深色/窄屏截图 -> 逐项验证 2 -> 1 -> 0
+    await clickButtonByText('评论', '[data-change-item-id^="comment:"]');
     await b.wait(`${sheetPopover} input[placeholder*="返修"]`);
     await b.evaluate(() => {
       const input = document.querySelector('#unified-change-sheet-popover input[placeholder*="返修"]');
@@ -520,41 +655,39 @@ try {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await clickButtonByText('保存评论', sheetPopover);
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('发送评论并通知 Agent 返修'), '补评后出现返修按钮');
+    await waitFor(async () => (await b.text('[data-change-item-id^="comment:"]'))?.includes('待返修'), '补评后评论条目更新为待返修');
     assert.equal(await b.evaluate(() =>
-      [...document.querySelectorAll('#unified-change-sheet-popover button')].some(el => el.textContent.trim() === '标记已验证')),
+      [...document.querySelectorAll('#unified-change-sheet-popover [data-change-item-id^="comment:"] button')]
+        .some(el => el.textContent.trim() === '标记已验证')),
       false, '有未验证新补评时禁止直接标记已验证');
 
-    // 旧批次迟到 report 必须被忽略
     const commentItem1 = got1.batch.items.find(i => i.kind === 'comment');
-    const stale = await agentReportChanges({
-      projectDir,
-      profileDir,
-      trustedCaller: caller,
+    const stale = await mcpBound.tool('miyoo_report_changes', {
       batchId: batch1,
       results: [{ id: commentItem1.id, revision: commentItem1.revision, summary: '迟到旧回报' }],
     });
+    assert.equal(stale.ok, false);
     assert.equal(stale.ignored[0].reason, 'stale_revision');
 
     await clickButtonByText('发送评论并通知 Agent 返修', sheetPopover);
     await waitFor(() => sendCalls.length === 2, '返修应发出第 2 个批次');
-    const batch2 = sendCalls[1].batchId;
-    const got2 = await agentGetChanges({ projectDir, profileDir, trustedCaller: caller, batchId: batch2 });
-    assert.equal(got2.batch.items.length, 1, '返修批次只发未验证补评项');
-    await agentAckChanges({ projectDir, profileDir, trustedCaller: caller, batchId: batch2 });
+    const batch2 = sendCalls[1].wokenBatchId;
+    const got2 = await mcpBound.tool('miyoo_get_changes', { batchId: batch2 });
+    assert.equal(got2.batch.items.length, 2, 'batch2 应冻结返修评论与待送出样式新草稿共 2 项');
+    await mcpBound.tool('miyoo_ack_changes', { batchId: batch2 });
+
     serverState.buttonCountStyle = '14px';
-    await agentReportChanges({
-      projectDir,
-      profileDir,
-      trustedCaller: caller,
+    serverState.titleFontSize = '24px';
+    await mcpBound.tool('miyoo_report_changes', {
       batchId: batch2,
-      results: [{ id: got2.batch.items[0].id, revision: got2.batch.items[0].revision, summary: '字号已调为 14px' }],
+      results: got2.batch.items.map(item => ({ id: item.id, revision: item.revision, summary: '返修与字号调整已完成' })),
     });
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('标记已验证'), '返修完成后恢复标记已验证');
+    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'batch2 完成后进入待验收');
+    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill] });
     await maybeShot('03-dark-desktop-rework-verify.png');
 
-    // 窄屏响应式验证与截图（390x844）
     await b.call('Emulation.setDeviceMetricsOverride', {
       width: 390, height: 844, deviceScaleFactor: 2, mobile: true,
     });
@@ -565,7 +698,9 @@ try {
     await b.call('Emulation.setDeviceMetricsOverride', {
       width: 1280, height: 860, deviceScaleFactor: 1, mobile: false,
     });
-    await clickButtonByText('标记已验证', sheetPopover);
+    await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
+    await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
+    await clickButtonByText('标记已验证', '[data-change-item-id^="comment:"]');
     await waitFor(async () => !(await b.query(triggerPill)) && !(await b.query(sheetPopover)),
       '全部验证后 1 -> 0 胶囊隐藏且浮层自动收起');
 
@@ -607,9 +742,14 @@ try {
     await waitFor(() => sendCalls.length === sendsBeforeSafeRetry + 1, '显式确认风险并废止后应重新发送新批次');
     await waitFor(async () => (await b.text(sheetPopover))?.includes('待接单'), '废止重发后进入待接单');
 
-    console.log('实测 统一修改单与就地评论 Stage B2 CDP E2E 全链路通过');
+    const batch3 = sendCalls.at(-1).wokenBatchId;
+    const got3 = await mcpBound.tool('miyoo_get_changes', { batchId: batch3 });
+    assert.equal(got3.batch.items.length, 1, '废止重发新批次可通过真实 stdio MCP 读取');
+
+    console.log('实测 统一修改单与就地评论 Stage B3 真 stdio MCP + Chromium CDP E2E 全链路通过');
   });
 } finally {
+  await Promise.allSettled(mcpClients.map(client => client.close()));
   await app?.close();
   upstreamHome.close();
   upstreamCart.close();

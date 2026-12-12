@@ -242,10 +242,17 @@ export function UnifiedChangeSheet({
   function renderFooterAction() {
     switch (summary.primaryAction) {
       case 'notify_agent':
-        return <Button size="sm" variant="primary" width="100%"
-          label={hasError ? '重试通知 Agent 修改' : '通知 Agent 修改'}
-          isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
-          onClick={() => onNotifyAgent?.('initial')} />;
+        return <div className="change-sheet-footer-actions">
+          <Button size="sm" variant="primary" width="100%"
+            label={hasError ? '重试通知 Agent 修改' : '通知 Agent 修改'}
+            isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
+            onClick={() => onNotifyAgent?.('initial')} />
+          {summary.done > 0 && onRefreshCurrentPage && (
+            <Button size="sm" variant="secondary" width="100%"
+              label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
+              onClick={() => onRefreshCurrentPage()} />
+          )}
+        </div>;
       case 'unconfirmed_batch':
         return <div className="change-sheet-footer-actions">
           {unconfirmedBatch && onRetryBatch && (
@@ -270,10 +277,17 @@ export function UnifiedChangeSheet({
           label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
           onClick={() => onRefreshCurrentPage?.()} />;
       case 'notify_rework':
-        return <Button size="sm" variant="primary" width="100%"
-          label="发送评论并通知 Agent 返修"
-          isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
-          onClick={() => onNotifyAgent?.('rework')} />;
+        return <div className="change-sheet-footer-actions">
+          <Button size="sm" variant="primary" width="100%"
+            label="发送评论并通知 Agent 返修"
+            isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
+            onClick={() => onNotifyAgent?.('rework')} />
+          {summary.done > 0 && onRefreshCurrentPage && (
+            <Button size="sm" variant="secondary" width="100%"
+              label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
+              onClick={() => onRefreshCurrentPage()} />
+          )}
+        </div>;
       case 'all_verified':
         return <Button size="sm" variant="secondary" width="100%"
           label="全部已验证，收起" icon={<Glyph name="Check" />}

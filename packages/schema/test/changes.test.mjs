@@ -217,3 +217,65 @@ test('changes schema 校验 anchorState、removedFromSource、sending/superseded
   missingAnchorDoc.items[0].anchorState = 'missing';
   assert.deepEqual(validateDocument('changes', missingAnchorDoc), []);
 });
+
+test('profile schema 校验正式 agentBindings 字段、禁止并存冲突及命令/地址/凭证字段', async () => {
+  const validProfile = {
+    schema: 'miyoo/0',
+    id: 'shop-1234abcd',
+    services: [{ id: 'web', origin: 'http://127.0.0.1:4173' }],
+    agentBindings: {
+      projectId: 'shop-1234abcd',
+      defaultAgent: {
+        agentId: 'agent-web',
+        label: '前端 Agent',
+        host: 'orca',
+        sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555',
+        environment: 'local',
+      },
+      services: {
+        web: {
+          agentId: 'agent-web',
+          host: 'orca',
+          sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555',
+        },
+      },
+      scenes: {
+        home: {
+          agentId: 'agent-home',
+          host: 'custom-adapter',
+        },
+      },
+    },
+  };
+  assert.deepEqual(validateDocument('profile', validProfile), []);
+
+  const validIssues = await validate({
+    profile: validProfile,
+    canvas: { schema: 'miyoo/0', scenes: [{ id: 'home', source: { kind: 'url', service: 'web', path: '/' } }] },
+  }, { origin: 'local' });
+  assert.deepEqual(validIssues.filter(item => item.level === 'error'), []);
+
+  // 禁止 agentBindings 与 x-agent-bindings 同时存在
+  const dualConflict = structuredClone(validProfile);
+  dualConflict['x-agent-bindings'] = { defaultAgent: { agentId: 'agent-old' } };
+  assert.ok(validateDocument('profile', dualConflict).some(item => item.level === 'error'));
+
+  // 禁止在 agentBindings 中指定执行命令、外部 URL 或凭证
+  for (const [badKey, badVal] of [['command', 'rm -rf /'], ['url', 'https://evil.example/hook'], ['token', 'secret-1']]) {
+    const withBadField = structuredClone(validProfile);
+    withBadField.agentBindings.defaultAgent[badKey] = badVal;
+    assert.ok(validateDocument('profile', withBadField).some(item => item.level === 'error'));
+  }
+
+  // projectId 不一致时报错；引用未知服务或画板时给出警告
+  const mismatchAndMissing = structuredClone(validProfile);
+  mismatchAndMissing.agentBindings.projectId = 'other-proj';
+  mismatchAndMissing.agentBindings.services.ghost = { agentId: 'agent-ghost', host: 'custom-adapter' };
+  const warnIssues = await validate({
+    profile: mismatchAndMissing,
+    canvas: { schema: 'miyoo/0', scenes: [{ id: 'other', source: { kind: 'url', service: 'web', path: '/' } }] },
+  }, { origin: 'local' });
+  assert.ok(warnIssues.some(item => item.code === 'PROJECT_ID_MISMATCH' && item.level === 'error'));
+  assert.ok(warnIssues.some(item => item.code === 'AGENT_BINDING_SERVICE_MISSING' && item.level === 'warning'));
+  assert.ok(warnIssues.some(item => item.code === 'AGENT_BINDING_SCENE_MISSING' && item.level === 'warning'));
+});

@@ -36,6 +36,7 @@ export function useStyleDrafts({
   const queue = useRef(Promise.resolve());
   const jobs = useRef(0);
   const resume = useRef(null);
+  const pendingPrunedReplay = useRef(new Map());
 
   const boardId = board?.id;
   const frame = bridges.get(boardId);
@@ -175,6 +176,28 @@ export function useStyleDrafts({
   }, [active, boardId, key, frame, element, selection]);
 
   useEffect(() => {
+    if (!boardId || !key || !frame?.ready) return;
+    if (!pendingPrunedReplay.current.has(boardId)) return;
+    const prevKey = pendingPrunedReplay.current.get(boardId);
+    if (prevKey && key === prevKey) return;
+    if (applied.current.get(boardId) === key) {
+      pendingPrunedReplay.current.delete(boardId);
+      return;
+    }
+    const pageDraft = saved.current.get(boardId);
+    if (!pageDraft?.elements?.length) {
+      pendingPrunedReplay.current.delete(boardId);
+      return;
+    }
+    if (pageDraft.route && frame.state?.route && pageDraft.route !== frame.state.route) return;
+    pendingPrunedReplay.current.delete(boardId);
+    void run(async () => {
+      if (frame.documentKey !== key) return;
+      await replay(boardId, frame);
+    });
+  }, [boardId, key, frame, frame?.ready]);
+
+  useEffect(() => {
     const previous = resume.current;
     if (!active || !previous) return;
     if (previous.boardId !== boardId) {
@@ -305,6 +328,7 @@ export function useStyleDrafts({
     const current = saved.current.get(sceneId);
     if (!current) {
       applied.current.delete(sceneId);
+      pendingPrunedReplay.current.delete(sceneId);
       return;
     }
     const nextElements = [];
@@ -316,8 +340,13 @@ export function useStyleDrafts({
       }
     }
     const next = new Map(saved.current);
-    if (nextElements.length) next.set(sceneId, { ...current, elements: nextElements });
-    else next.delete(sceneId);
+    if (nextElements.length) {
+      next.set(sceneId, { ...current, elements: nextElements });
+      pendingPrunedReplay.current.set(sceneId, bridges.get(sceneId)?.documentKey ?? null);
+    } else {
+      next.delete(sceneId);
+      pendingPrunedReplay.current.delete(sceneId);
+    }
     applied.current.delete(sceneId);
     save(next);
     saveHistory({
