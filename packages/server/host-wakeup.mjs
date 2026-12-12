@@ -20,8 +20,18 @@ export function hashDeliveryPayload(payload) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
+export function hashDeliveryText(text) {
+  return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex');
+}
+
+function sanitizeTrustedProjectLabel(projectName) {
+  if (typeof projectName !== 'string') return '';
+  return projectName.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
 export function formatWakeupBatchMessage({ projectId, projectName, batchId, agentId, itemCount }) {
-  const title = projectName ? `${projectName} (${projectId})` : projectId;
+  const safeName = sanitizeTrustedProjectLabel(projectName);
+  const title = safeName ? `${safeName} (${projectId})` : projectId;
   return `[MiYoo 修改单] 项目 ${title} 已冻结修改批次 ${batchId}（共 ${itemCount} 项）。请调用 MCP 工具 miyoo_get_changes 获取详情，并用 miyoo_ack_changes / miyoo_report_changes 回传接单与逐项完成状态（agentId="${agentId}", batchId="${batchId}"）。`;
 }
 
@@ -100,13 +110,15 @@ function validateBindingCandidate(candidate, fallbackAgentId = null) {
     };
   }
   const environment = candidate.environment;
-  if (environment !== undefined && environment !== null && (typeof environment !== 'string' || !VALID_ENV_RE.test(environment))) {
-    return {
-      ok: false,
-      agentId,
-      reason: 'channel_unavailable',
-      message: 'Orca environment 选择器格式无效',
-    };
+  if (environment !== undefined && environment !== null) {
+    if (typeof environment !== 'string' || !VALID_ENV_RE.test(environment) || environment !== 'local') {
+      return {
+        ok: false,
+        agentId,
+        reason: 'channel_unavailable',
+        message: '本地唤醒通道仅支持本机（local），禁止指定远程宿主环境',
+      };
+    }
   }
   return {
     ok: true,
@@ -114,7 +126,7 @@ function validateBindingCandidate(candidate, fallbackAgentId = null) {
     agentLabel: candidate.label || agentId,
     host,
     sessionId,
-    environment: environment ?? null,
+    environment: environment === 'local' ? 'local' : null,
     now: Boolean(candidate.now),
   };
 }
@@ -218,13 +230,25 @@ export function collectBoundAgents({ profile, projectId } = {}) {
       agents.set(id, { ok: false, agentId: id, reason: 'ambiguous', message: '该 Agent 存在歧义绑定' });
       continue;
     }
-    if (!agents.has(id)) {
+    const sessionId = entry.sessionId ?? null;
+    const environment = entry.environment;
+    if (environment !== undefined && environment !== null && environment !== 'local') {
+      agents.set(id, { ok: false, agentId: id, reason: 'channel_unavailable', message: '禁止非本机宿主环境绑定' });
+      continue;
+    }
+    const existing = agents.get(id);
+    if (existing && existing.ok && existing.sessionId && sessionId && existing.sessionId !== sessionId) {
+      agents.set(id, { ok: false, agentId: id, reason: 'ambiguous', message: '同一 agentId 绑定了多个不同会话，已拒绝自动猜测' });
+      continue;
+    }
+    if (!existing) {
       agents.set(id, {
         ok: true,
         agentId: id,
         agentLabel: entry.label || id,
-        host: entry.host ?? entry.channel ?? (entry.sessionId ? 'orca' : 'none'),
-        sessionId: entry.sessionId ?? null,
+        host: entry.host ?? entry.channel ?? (sessionId ? 'orca' : 'none'),
+        sessionId,
+        environment: environment === 'local' ? 'local' : null,
       });
     }
   }
@@ -246,7 +270,7 @@ function tryParseJson(text) {
   }
 }
 
-function classifyOrcaError(error, { isReplay = false } = {}) {
+function classifyOrcaError(error, { phase = 'send', isReplay = false } = {}) {
   const combined = `${error?.message ?? ''}\n${error?.stderr ?? ''}\n${error?.stdout ?? ''}`;
   if (error?.code === 'ENOENT') {
     return {
@@ -257,13 +281,49 @@ function classifyOrcaError(error, { isReplay = false } = {}) {
       message: '未检测到 Orca CLI，本机唤醒通道不可用',
     };
   }
+  if (phase === 'preflight') {
+    if (error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT') {
+      return {
+        ok: false,
+        definiteNotSent: true,
+        unconfirmed: false,
+        reason: 'preflight_timeout',
+        message: '宿主会话预检超时，消息尚未发出，可安全重试',
+      };
+    }
+    if (/terminal/i.test(combined)) {
+      return {
+        ok: false,
+        definiteNotSent: true,
+        unconfirmed: false,
+        reason: 'terminal_unsupported',
+        message: '目标 Orca 会话为终端会话，不支持聊天唤醒',
+      };
+    }
+    if (/not found|closed|offline|no session|unavailable/i.test(combined)) {
+      return {
+        ok: false,
+        definiteNotSent: true,
+        unconfirmed: false,
+        reason: 'offline',
+        message: '绑定的 Orca 会话未打开或不可达，消息尚未发出',
+      };
+    }
+    return {
+      ok: false,
+      definiteNotSent: true,
+      unconfirmed: false,
+      reason: 'preflight_failed',
+      message: combined.trim().split('\n')[0] || '宿主会话预检失败，消息尚未发出',
+    };
+  }
   if (error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT') {
     return {
       ok: false,
       definiteNotSent: false,
       unconfirmed: true,
       reason: 'timeout',
-      message: '宿主唤醒超时，无法确认消息是否已受理，请先核对状态再重放',
+      message: '宿主唤醒超时，无法确认消息是否已受理，请先核对状态再重放或确认废止',
     };
   }
   if (isReplay && /receipt|expired|unknown request|not found/i.test(combined)) {
@@ -294,12 +354,21 @@ function classifyOrcaError(error, { isReplay = false } = {}) {
       message: '绑定的 Orca 会话未打开或不可达，已保留原修改单',
     };
   }
+  if (/usage:|unknown option|missing required|invalid.*(argument|option|id)|refused before any turn/i.test(combined)) {
+    return {
+      ok: false,
+      definiteNotSent: true,
+      unconfirmed: false,
+      reason: 'delivery_rejected',
+      message: combined.trim().split('\n')[0] || 'Orca 宿主参数校验拒绝了唤醒请求',
+    };
+  }
   return {
     ok: false,
-    definiteNotSent: true,
-    unconfirmed: false,
-    reason: 'delivery_rejected',
-    message: combined.trim().split('\n')[0] || 'Orca 宿主拒绝了唤醒请求',
+    definiteNotSent: false,
+    unconfirmed: true,
+    reason: 'delivery_unconfirmed',
+    message: combined.trim().split('\n')[0] || '宿主投递返回异常状态，无法确认是否已送达，已进入未确认保护状态',
   };
 }
 
@@ -319,26 +388,44 @@ export function createOrcaHostAdapter({
         if (!data) {
           return { ok: true, verified: false };
         }
-        const kind = data.kind ?? data.type ?? data.agent?.kind ?? data.agent?.type;
-        if (kind === 'terminal' || data.isTerminal === true) {
+        if (data.ok === false) {
+          return classifyOrcaError(new Error(data.error?.message ?? data.message ?? 'Orca show returned ok=false'), { phase: 'preflight' });
+        }
+        const payload = isObject(data.result) ? data.result : data;
+        const kind = payload.kind ?? payload.type ?? payload.agent?.kind ?? payload.agent?.type;
+        if (kind === 'terminal' || payload.isTerminal === true) {
           return {
             ok: false,
             definiteNotSent: true,
+            unconfirmed: false,
             reason: 'terminal_unsupported',
             message: '目标 Orca 会话为终端会话，不支持聊天唤醒',
           };
         }
-        if (data.open === false || data.online === false || (Array.isArray(data.panes) && data.panes.length === 0)) {
+        const places = Array.isArray(payload.places)
+          ? payload.places
+          : (Array.isArray(payload.panes) ? payload.panes : null);
+        if (payload.open === false || payload.online === false || (places && places.length === 0)) {
           return {
             ok: false,
             definiteNotSent: true,
+            unconfirmed: false,
             reason: 'offline',
             message: '目标 Orca 会话当前未打开或已离线',
           };
         }
-        return { ok: true, verified: true, data };
+        if (places && places.length > 0 && places.every(place => place?.kind === 'terminal' || place?.isTerminal === true)) {
+          return {
+            ok: false,
+            definiteNotSent: true,
+            unconfirmed: false,
+            reason: 'terminal_unsupported',
+            message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒',
+          };
+        }
+        return { ok: true, verified: true, data: payload };
       } catch (error) {
-        return classifyOrcaError(error);
+        return classifyOrcaError(error, { phase: 'preflight' });
       }
     },
 
@@ -352,7 +439,17 @@ export function createOrcaHostAdapter({
       try {
         const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
         const parsed = tryParseJson(stdout);
-        const requestId = parsed?.requestId ?? parsed?.request_id ?? parsed?.id ?? null;
+        if (parsed && parsed.ok === false) {
+          return classifyOrcaError(
+            new Error(parsed.error?.message ?? parsed.message ?? 'Orca send returned ok=false'),
+            { phase: 'send', isReplay: Boolean(retryRequestId) },
+          );
+        }
+        const sendResult = parsed && isObject(parsed.result) ? parsed.result : parsed;
+        const requestId = sendResult?.requestId
+          ?? sendResult?.request_id
+          ?? (parsed && !isObject(parsed.result) ? parsed.id : sendResult?.id)
+          ?? null;
         if (!parsed || typeof requestId !== 'string' || !requestId.trim()) {
           return {
             ok: false,
@@ -365,25 +462,38 @@ export function createOrcaHostAdapter({
         }
         return {
           ok: true,
-          accepted: parsed.accepted !== false,
+          accepted: sendResult?.accepted !== false,
           requestId: requestId.trim(),
           raw: parsed,
         };
       } catch (error) {
-        return classifyOrcaError(error, { isReplay: Boolean(retryRequestId) });
+        return classifyOrcaError(error, { phase: 'send', isReplay: Boolean(retryRequestId) });
       }
     },
   };
 }
 
-export function canReplayHostDelivery(receipt, { caller, host, sessionId, payloadHash } = {}) {
-  if (!receipt || typeof receipt.requestId !== 'string' || !receipt.requestId) return false;
-  if (receipt.state === 'receipt_expired') return false;
+export function canReplayHostDelivery(receipt, {
+  caller,
+  host,
+  sessionId,
+  environment = null,
+  now = false,
+  payloadHash,
+  textHash,
+} = {}) {
+  if (!receipt || typeof receipt.requestId !== 'string' || !receipt.requestId.trim()) return false;
+  if (receipt.state === 'receipt_expired' || receipt.state === 'superseded') return false;
+  if (typeof receipt.messageText !== 'string' || !receipt.textHash) return false;
+  if (hashDeliveryText(receipt.messageText) !== receipt.textHash) return false;
   return (
     receipt.caller === caller
     && receipt.host === host
     && receipt.sessionId === sessionId
+    && (receipt.environment ?? null) === (environment ?? null)
+    && Boolean(receipt.now) === Boolean(now)
     && receipt.payloadHash === payloadHash
+    && receipt.textHash === textHash
   );
 }
 

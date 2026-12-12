@@ -14,6 +14,16 @@ import { start } from '../../server/server.mjs';
 
 const mcpEntry = fileURLToPath(new URL('../server.mjs', import.meta.url));
 
+function cleanMcpEnv(overrides = {}) {
+  const env = { ...process.env };
+  delete env.ORCA_AGENT_SESSION_ID;
+  delete env.ORCA_SESSION_ID;
+  delete env.MIYOO_ORCA_SESSION_ID;
+  delete env.MIYOO_AGENT_ID;
+  delete env.MIYOO_PROFILE;
+  return { ...env, ...overrides };
+}
+
 function launchMcp(t, cli, env) {
   const child = spawn(process.execPath, [mcpEntry, ...cli], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const exited = once(child, 'exit');
@@ -186,8 +196,17 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   };
   t.after(closeA);
 
-  const childEnv = { ...process.env, MIYOO_HOME: miyooHome };
-  const mcpA = launchMcp(t, ['--project', projectA, '--server', appA.origin], childEnv);
+  const childEnv = cleanMcpEnv({ MIYOO_HOME: miyooHome });
+  const mcpA = launchMcp(
+    t,
+    [
+      '--project', projectA,
+      '--server', appA.origin,
+      '--agent-id', 'agent-a',
+      '--session-id', 'orca_session_id:12345678-1234-4123-8123-123456789012',
+    ],
+    childEnv,
+  );
   await mcpA.rpc('initialize', { protocolVersion: '2025-11-25' });
 
   // 1) 在画布添加未送出的样式草稿：未点击「通知 Agent 修改」前不可读取
@@ -206,18 +225,22 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   const unreadGet = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-a' });
   assert.deepEqual(unreadGet.batches, [], '未通知前绝不可读到任何待改草稿');
 
-  // 2) 错误项目、未绑定 Agent、终端 Agent、跨项目 Agent 均被拒绝
+  // 2) 错误项目、伪造他人的 agentId 均被拒绝；另起未绑定/终端会话进程的 MCP 同样被拒绝
   const errWrongProj = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-a', projectId: projectIdB }, { fail: true });
   assert.match(errWrongProj, /不一致|匹配/);
 
-  const errUnbound = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-stranger' }, { fail: true });
+  const errCrossAgent = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-b' }, { fail: true });
+  assert.match(errCrossAgent, /一致|身份|未绑定/);
+
+  const mcpStranger = launchMcp(t, ['--project', projectA, '--server', appA.origin, '--agent-id', 'agent-stranger'], childEnv);
+  await mcpStranger.rpc('initialize', { protocolVersion: '2025-11-25' });
+  const errUnbound = await mcpStranger.tool('miyoo_get_changes', {}, { fail: true });
   assert.match(errUnbound, /未绑定/);
 
-  const errTerminal = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-term' }, { fail: true });
+  const mcpTerminal = launchMcp(t, ['--project', projectA, '--server', appA.origin, '--agent-id', 'agent-term'], childEnv);
+  await mcpTerminal.rpc('initialize', { protocolVersion: '2025-11-25' });
+  const errTerminal = await mcpTerminal.tool('miyoo_get_changes', {}, { fail: true });
   assert.match(errTerminal, /终端/);
-
-  const errCrossAgent = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-b' }, { fail: true });
-  assert.match(errCrossAgent, /未绑定/);
 
   // 3) 触发「通知 Agent 修改」并验证：宿主唤醒仅传 batchId 引用；未 ack 前仍为 notified；ack 后变 acked
   const notify1 = await httpJson(appA.origin, '/api/changes/notify', {
@@ -355,4 +378,215 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   const persistedDeliveries = JSON.parse(await readFile(path.join(profileDirA, 'change-deliveries.json'), 'utf8'));
   assert.equal(persistedDeliveries.deliveries[batch1Id].requestId, 'req-1');
   assert.equal(persistedDeliveries.deliveries[batch2Id].requestId, 'req-2');
+});
+
+test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话校验、Low-2 --profile 支持、unconfirmed->supersede->renotify 与重启恢复', { timeout: 25000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-dual-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const miyooHome = path.join(root, 'miyoo-home');
+  const projectA = path.join(root, 'proj-a');
+  const projectB = path.join(root, 'proj-b');
+  const descA = path.join(projectA, 'canvas');
+  const descB = path.join(projectB, 'canvas');
+  const projectIdA = projectIdFor(projectA);
+  const projectIdB = projectIdFor(projectB);
+  // Low-2: 为 projectA 使用 --profile 自定义目录（不在 default MIYOO_HOME/projects/<id> 下）
+  const customProfileA = path.join(root, 'custom-profiles', 'alpha-profile');
+  const profileDirB = path.join(miyooHome, 'projects', projectIdB);
+
+  const uuidA = '1111aaaa-2222-4333-8444-555566667777';
+  const uuidB = '9999bbbb-8888-4777-8666-555544443333';
+  const sessionA = `orca_session_id:${uuidA}`;
+  const sessionB = `orca_session_id:${uuidB}`;
+
+  await Promise.all([
+    mkdir(descA, { recursive: true }),
+    mkdir(descB, { recursive: true }),
+    mkdir(customProfileA, { recursive: true }),
+    mkdir(profileDirB, { recursive: true }),
+  ]);
+
+  await writeFile(path.join(descA, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '双项目隔离 A',
+    scenes: [{ id: 'home', title: '首页 A', source: { kind: 'url', service: 'web-a', path: '/' } }],
+  }));
+  await writeFile(path.join(descA, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [{ id: 'ca-1', scene: 'home', point: { x: 0.2, y: 0.3 }, text: 'A 项标题加粗', status: 'open' }],
+  }));
+  await writeFile(path.join(customProfileA, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectIdA,
+    name: '项目 Alpha',
+    services: [{ id: 'web-a', origin: 'http://127.0.0.1:4181' }],
+    'x-agent-bindings': {
+      defaultAgent: { agentId: 'agent-alpha', host: 'orca', sessionId: sessionA },
+    },
+  }));
+
+  await writeFile(path.join(descB, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '双项目隔离 B',
+    scenes: [{ id: 'home', title: '首页 B', source: { kind: 'url', service: 'web-b', path: '/' } }],
+  }));
+  await writeFile(path.join(descB, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [{ id: 'cb-1', scene: 'home', point: { x: 0.6, y: 0.6 }, text: 'B 项改浅灰背景', status: 'open' }],
+  }));
+  await writeFile(path.join(profileDirB, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectIdB,
+    name: '项目 Beta',
+    services: [{ id: 'web-b', origin: 'http://127.0.0.1:4182' }],
+    'x-agent-bindings': {
+      defaultAgent: { agentId: 'agent-beta', host: 'orca', sessionId: sessionB },
+    },
+  }));
+
+  let modeA = 'unconfirmed';
+  const fakeHostA = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send() {
+      if (modeA === 'unconfirmed') {
+        throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT', killed: true });
+      }
+      return { ok: true, accepted: true, requestId: 'req-a-confirmed' };
+    },
+  };
+  const fakeHostB = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send() { return { ok: true, accepted: true, requestId: 'req-b-confirmed' }; },
+  };
+
+  let appA = await start({ project: projectA, profile: customProfileA, port: 0, hostAdapter: fakeHostA });
+  let appB = await start({ project: projectB, profile: profileDirB, port: 0, hostAdapter: fakeHostB });
+  const closeAll = async () => {
+    for (const app of [appA, appB]) {
+      if (app) {
+        app.server.closeAllConnections();
+        await app.close();
+      }
+    }
+    appA = null;
+    appB = null;
+  };
+  t.after(closeAll);
+
+  // 启动 4 个真实 stdio MCP 子进程测试安全与隔离：
+  // 1) 无任何可信身份上下文的 MCP -> 被拒绝（CALLER_IDENTITY_REQUIRED）
+  // 2) sessionId 不匹配的 MCP -> 被拒绝（SESSION_MISMATCH）
+  // 3) mcpA：使用 --profile customProfileA + ORCA_AGENT_SESSION_ID=<uuidA>（不传 --agent-id，工具参数也不传 agentId）
+  // 4) mcpB：使用 --project projectB + --agent-id agent-beta + --session-id sessionB
+  const mcpAnon = launchMcp(t, ['--project', projectA, '--server', appA.origin, '--profile', customProfileA], cleanMcpEnv({ MIYOO_HOME: miyooHome }));
+  await mcpAnon.rpc('initialize', { protocolVersion: '2025-11-25' });
+  const anonErr = await mcpAnon.tool('miyoo_get_changes', { agentId: 'agent-alpha' }, { fail: true });
+  assert.match(anonErr, /启动身份上下文|可信/);
+
+  const mcpBadSess = launchMcp(
+    t,
+    ['--project', projectA, '--server', appA.origin, '--profile', customProfileA, '--agent-id', 'agent-alpha', '--session-id', sessionB],
+    cleanMcpEnv({ MIYOO_HOME: miyooHome }),
+  );
+  await mcpBadSess.rpc('initialize', { protocolVersion: '2025-11-25' });
+  const badSessErr = await mcpBadSess.tool('miyoo_get_changes', {}, { fail: true });
+  assert.match(badSessErr, /会话不一致/);
+
+  const mcpA = launchMcp(
+    t,
+    ['--project', projectA, '--server', appA.origin, '--profile', customProfileA],
+    cleanMcpEnv({ MIYOO_HOME: miyooHome, ORCA_AGENT_SESSION_ID: uuidA }),
+  );
+  await mcpA.rpc('initialize', { protocolVersion: '2025-11-25' });
+
+  const mcpB = launchMcp(
+    t,
+    ['--project', projectB, '--server', appB.origin, '--agent-id', 'agent-beta', '--session-id', sessionB],
+    cleanMcpEnv({ MIYOO_HOME: miyooHome }),
+  );
+  await mcpB.rpc('initialize', { protocolVersion: '2025-11-25' });
+
+  // Low-2: 验证 mcpA 的 miyoo_status 正确读取自定义 --profile（无 PROFILE_MISSING 等报错且 profileExists=true）
+  const statusA = await mcpA.tool('miyoo_status', {});
+  assert.equal(statusA.files.profileExists, true);
+  assert.equal(statusA.project.id, projectIdA);
+
+  // M1: mcpA（持有 uuidA）禁止伪装 agentId: 'agent-beta'
+  const spoofErr = await mcpA.tool('miyoo_get_changes', { agentId: 'agent-beta' }, { fail: true });
+  assert.match(spoofErr, /不一致/);
+
+  // A 发起通知进入 unconfirmed -> supersede 并 renotify -> 旧批次失效、新批次成功走完 ack/report，同时 B 独立工作互不干扰
+  const notifyA1 = await httpJson(appA.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'web-a' },
+  });
+  assert.equal(notifyA1.status, 202);
+  const oldBatchA = notifyA1.json.batchId;
+
+  const notifyB1 = await httpJson(appB.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'web-b' },
+  });
+  assert.equal(notifyB1.status, 200);
+  const batchB = notifyB1.json.batchId;
+
+  // B 仅见 B，A 不跨项目
+  const getB = await mcpB.tool('miyoo_get_changes', {});
+  assert.equal(getB.batches.length, 1);
+  assert.equal(getB.batches[0].batchId, batchB);
+  assert.equal(getB.batches[0].items[0].text, 'B 项改浅灰背景');
+  const crossGetA = await mcpA.tool('miyoo_get_changes', { batchId: batchB }, { fail: true });
+  assert.match(crossGetA, /找不到.*批次/);
+
+  // 对 A 的 unconfirmed 批次执行 supersede + renotify
+  const viewAUnconf = await httpJson(appA.origin, '/api/changes');
+  modeA = 'ok';
+  const supA = await httpJson(appA.origin, '/api/changes/supersede', {
+    method: 'POST',
+    headers: { 'If-Match': `"${viewAUnconf.json.etag}"` },
+    body: { batchId: oldBatchA, confirmDuplicateRisk: true, renotify: true, serviceId: 'web-a' },
+  });
+  assert.equal(supA.status, 200);
+  const newBatchA = supA.json.batchId;
+
+  // 旧批次在 MCP stdio 工具侧被彻底拒绝（BATCH_SUPERSEDED）
+  const oldGetErr = await mcpA.tool('miyoo_get_changes', { batchId: oldBatchA }, { fail: true });
+  assert.match(oldGetErr, /废止/);
+  const oldAckErr = await mcpA.tool('miyoo_ack_changes', { batchId: oldBatchA }, { fail: true });
+  assert.match(oldAckErr, /废止/);
+
+  // 新批次通过 ORCA_AGENT_SESSION_ID 自动身份（不传 agentId）完成 get / ack / report
+  const gotANew = await mcpA.tool('miyoo_get_changes', { batchId: newBatchA });
+  assert.equal(gotANew.batch.items[0].id, 'comment:ca-1');
+  const ackANew = await mcpA.tool('miyoo_ack_changes', { batchId: newBatchA, note: '已按新批接单' });
+  assert.equal(ackANew.ackedCount, 1);
+  const repANew = await mcpA.tool('miyoo_report_changes', {
+    batchId: newBatchA,
+    results: [{ id: 'comment:ca-1', revision: 1, summary: 'A 已改完' }],
+  });
+  assert.deepEqual(repANew.applied, ['comment:ca-1']);
+
+  // 重启 A 服务后，确认 superseded 批与已完成状态均保留，B 服务仍不受影响
+  appA.server.closeAllConnections();
+  await appA.close();
+  appA = await start({ project: projectA, profile: customProfileA, port: 0, hostAdapter: fakeHostA });
+
+  const viewARestart = await httpJson(appA.origin, '/api/changes');
+  assert.equal(viewARestart.json.data.items.find(i => i.id === 'comment:ca-1').status, 'done');
+  assert.equal(viewARestart.json.data.batches.find(b => b.batchId === oldBatchA).status, 'superseded');
+  assert.equal(viewARestart.json.data.batches.find(b => b.batchId === newBatchA).status, 'done');
+
+  const verifyA = await httpJson(appA.origin, '/api/changes/verify', {
+    method: 'POST',
+    headers: { 'If-Match': `"${viewARestart.json.etag}"` },
+    body: { itemIds: ['comment:ca-1'], verifiedBy: 'qa' },
+  });
+  assert.equal(verifyA.status, 200);
+  assert.equal(verifyA.json.summary.verified, 1);
+
+  const viewB = await httpJson(appB.origin, '/api/changes');
+  assert.equal(viewB.json.data.items.find(i => i.id === 'comment:cb-1').status, 'notified');
 });

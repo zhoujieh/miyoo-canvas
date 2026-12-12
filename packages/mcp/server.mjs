@@ -284,18 +284,18 @@ const tools = [
     ttlMs: { type: 'integer', minimum: 5000, maximum: 300000 },
   }, ['serviceId', 'origin']),
   tool('miyoo_unregister_preview', '从本机画布服务主动注销指定预览。', { previewId }, ['previewId']),
-  tool('miyoo_get_changes', '读取当前项目已冻结并主动通知给已绑定 Agent 的修改单批次（绝不读取未送出草稿或通知后的新增编辑）。', {
+  tool('miyoo_get_changes', '读取当前项目已冻结并开始通知给本会话对应绑定 Agent 的修改单批次（绝不读取未送出草稿、preparing 中间态或已废止批次）。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
-  }, ['agentId']),
-  tool('miyoo_ack_changes', '由已绑定的 Agent 显式确认已接单开始处理指定修改单批次。', {
+  }, []),
+  tool('miyoo_ack_changes', '由与当前受信任启动上下文一致的绑定 Agent 显式确认已接单开始处理指定修改单批次。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
     note: { type: 'string', maxLength: 500 },
-  }, ['agentId', 'batchId']),
-  tool('miyoo_report_changes', '由已绑定的 Agent 按批次与条目修订号逐项回执改完状态（最高仅到待验证 done，不可标记 verified）。', {
+  }, ['batchId']),
+  tool('miyoo_report_changes', '由与当前受信任启动上下文一致的绑定 Agent 按批次与条目修订号逐项回执改完状态（最高仅到待验证 done，不可标记 verified）。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
@@ -316,7 +316,7 @@ const tools = [
         },
       },
     },
-  }, ['agentId', 'batchId', 'results']),
+  }, ['batchId', 'results']),
 ];
 
 const prompts = [
@@ -518,9 +518,8 @@ async function readLayout(file) {
   }
 }
 
-async function readOptionalProfile(projectRoot) {
-  const projectId = projectIdFor(projectRoot);
-  const profileDir = profileDirFor(projectId);
+async function readOptionalProfile(projectRoot, profile) {
+  const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
   try {
     return { profileDir, profile: (await read(path.join(profileDir, 'profile.json'))).data };
   } catch {
@@ -582,10 +581,10 @@ async function getState(file) {
   };
 }
 
-async function getStatus({ project, origin }) {
+async function getStatus({ project, origin, profile }) {
   const location = await resolveProjectLocation(project);
   const projectId = projectIdFor(location.root);
-  const profileDir = profileDirFor(projectId);
+  const profileDir = resolveEffectiveProfileDir(location.root, profile);
   const descDir = path.join(location.root, 'canvas');
 
   const readOpt = async file => {
@@ -670,12 +669,12 @@ async function getStatus({ project, origin }) {
   };
 }
 
-async function upsertBoard(file, args) {
+async function upsertBoard(file, args, profileOpt) {
   const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
-  const { profile } = await readOptionalProfile(file.projectRoot);
+  const { profile } = await readOptionalProfile(file.projectRoot, profileOpt);
   let shouldAutoPlace = false;
 
   const result = await retryConflict(async () => {
@@ -957,13 +956,54 @@ function renderPrompt(promptName, args = {}) {
   throw err;
 }
 
+function normalizeOrcaSessionId(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+    return `orca_session_id:${trimmed}`;
+  }
+  if (/^orca_session_id:[0-9a-f-]{8,64}$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+function resolveTrustedCaller({ agentId, sessionId } = {}) {
+  const resolvedAgentId = typeof (agentId ?? process.env.MIYOO_AGENT_ID) === 'string'
+    ? (agentId ?? process.env.MIYOO_AGENT_ID).trim() || null
+    : null;
+  const rawSession = sessionId
+    ?? process.env.MIYOO_ORCA_SESSION_ID
+    ?? process.env.ORCA_AGENT_SESSION_ID
+    ?? process.env.ORCA_SESSION_ID
+    ?? null;
+  const resolvedSessionId = normalizeOrcaSessionId(rawSession);
+  if (!resolvedAgentId && !resolvedSessionId) return null;
+  return {
+    ...(resolvedAgentId ? { agentId: resolvedAgentId } : {}),
+    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+  };
+}
+
+function resolveEffectiveProfileDir(projectRoot, profile) {
+  const configured = typeof profile === 'string' && profile.trim()
+    ? profile.trim()
+    : (process.env.MIYOO_PROFILE?.trim() || null);
+  return configured ? path.resolve(configured) : profileDirFor(projectIdFor(projectRoot));
+}
+
 export function createCanvasTools({
   project,
   server,
+  profile,
+  agentId: trustedAgentId,
+  sessionId: trustedSessionId,
   serverScript = defaultServerScript(),
   canvasDist = defaultCanvasDist(),
 }) {
   let pendingWrite = Promise.resolve();
+  const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const origin = new URL(server);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
       !['localhost', CANVAS_HOSTNAME, '127.0.0.1', '[::1]'].includes(origin.hostname)) {
@@ -1017,7 +1057,7 @@ export function createCanvasTools({
     }
     if (toolName === 'miyoo_status') {
       await pendingWrite;
-      return getStatus({ project, origin });
+      return getStatus({ project, origin, profile });
     }
     if (toolName === 'miyoo_init_project') {
       const writing = pendingWrite.then(() => initProject({
@@ -1038,11 +1078,12 @@ export function createCanvasTools({
       await pendingWrite;
       const location = await resolveProjectLocation(project);
       const projectRoot = await realpath(location.root);
-      const profileDir = profileDirFor(projectIdFor(projectRoot));
+      const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
       return agentGetChanges({
         projectDir: projectRoot,
         profileDir,
         agentId: args.agentId,
+        trustedCaller,
         projectId: args.projectId,
         batchId: args.batchId,
       });
@@ -1051,12 +1092,13 @@ export function createCanvasTools({
       const writing = pendingWrite.then(async () => {
         const location = await resolveProjectLocation(project);
         const projectRoot = await realpath(location.root);
-        const profileDir = profileDirFor(projectIdFor(projectRoot));
+        const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
         if (toolName === 'miyoo_ack_changes') {
           return agentAckChanges({
             projectDir: projectRoot,
             profileDir,
             agentId: args.agentId,
+            trustedCaller,
             projectId: args.projectId,
             batchId: args.batchId,
             note: args.note,
@@ -1066,6 +1108,7 @@ export function createCanvasTools({
           projectDir: projectRoot,
           profileDir,
           agentId: args.agentId,
+          trustedCaller,
           projectId: args.projectId,
           batchId: args.batchId,
           results: args.results,
@@ -1076,7 +1119,7 @@ export function createCanvasTools({
     }
     const writing = pendingWrite.then(async () => {
       const file = await projectFiles(project);
-      if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args);
+      if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args, profile);
       if (toolName === 'miyoo_upsert_link') return upsertLink(file, args);
       if (toolName === 'miyoo_remove') return removeTarget(file, args);
       throw new Error('未知工具：' + toolName);
@@ -1098,8 +1141,27 @@ export function createCanvasTools({
 
 const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
-export function serve({ input, output, project, server, serverScript, canvasDist, maxLineBytes = MAX_STDIN_LINE_BYTES }) {
-  const call = createCanvasTools({ project, server, serverScript, canvasDist });
+export function serve({
+  input,
+  output,
+  project,
+  server,
+  profile,
+  agentId: trustedAgentId,
+  sessionId: trustedSessionId,
+  serverScript,
+  canvasDist,
+  maxLineBytes = MAX_STDIN_LINE_BYTES,
+}) {
+  const call = createCanvasTools({
+    project,
+    server,
+    profile,
+    agentId: trustedAgentId,
+    sessionId: trustedSessionId,
+    serverScript,
+    canvasDist,
+  });
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const error = (id, code, message) => send({ id, error: { code, message } });
 
@@ -1233,13 +1295,24 @@ function isMainEntry() {
 
 if (isMainEntry()) {
   try {
-    const { values } = parseArgs({ options: { project: { type: 'string' }, server: { type: 'string' } } });
+    const { values } = parseArgs({
+      options: {
+        project: { type: 'string' },
+        server: { type: 'string' },
+        profile: { type: 'string' },
+        'agent-id': { type: 'string' },
+        'session-id': { type: 'string' },
+      },
+    });
     const port = Number(process.env.MIYOO_PORT) || 47631;
     serve({
       input: process.stdin,
       output: process.stdout,
       project: values.project ?? process.env.MIYOO_PROJECT ?? process.cwd(),
       server: values.server ?? process.env.MIYOO_SERVER ?? canvasOriginFor(port),
+      profile: values.profile ?? process.env.MIYOO_PROFILE,
+      agentId: values['agent-id'],
+      sessionId: values['session-id'],
     });
   } catch (error) {
     console.error(error.message);

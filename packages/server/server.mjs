@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, open, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,7 +11,7 @@ import { CANVAS_HOSTNAME, verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
 import { DEFAULT_SERVER_PORT, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
-import { handleChangesRequest } from './changes.mjs';
+import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
@@ -270,6 +270,7 @@ export async function start({
   }
   const descDir = path.join(projectDir, 'canvas');
   const controlToken = randomBytes(32).toString('hex');
+  const serverInstanceId = randomUUID();
   let release;
   let host;
   let proxyHost;
@@ -392,6 +393,7 @@ export async function start({
           projectDir,
           profileDir: resolveEffectiveProfileDir(),
           hostAdapter,
+          serverInstanceId,
           onMutated: events.notifyChangesUpdated,
         });
         return json(response, status, body, headers);
@@ -463,6 +465,7 @@ export async function start({
   };
 
   try {
+    await reconcileInterruptedBatches({ projectDir, serverInstanceId }).catch(() => {});
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolve);

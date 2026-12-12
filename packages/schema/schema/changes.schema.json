@@ -146,6 +146,16 @@
           "legacyResolved": {
             "type": "boolean"
           },
+          "anchorState": {
+            "type": "string",
+            "enum": ["located", "orphaned", "removed", "scene_missing"]
+          },
+          "removedFromSource": {
+            "type": "boolean"
+          },
+          "textSnapshot": {
+            "type": "string"
+          },
           "sourceHash": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
@@ -261,6 +271,7 @@
             "type": "string",
             "enum": [
               "preparing",
+              "sending",
               "notified",
               "acked",
               "done",
@@ -273,15 +284,42 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
           },
+          "textHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "dispatchOptions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "host": { "type": "string", "maxLength": 64 },
+              "environment": { "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }] },
+              "now": { "type": "boolean" }
+            }
+          },
           "deliveryState": {
             "type": "string",
             "enum": [
               "preparing",
+              "sending",
               "notified",
               "acked",
               "done",
               "failed_not_sent",
-              "notified_unconfirmed"
+              "notified_unconfirmed",
+              "superseded"
+            ]
+          },
+          "ownerInstanceId": {
+            "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }]
+          },
+          "ownerPid": {
+            "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+          },
+          "leaseExpiresAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
             ]
           },
           "errorReason": {
@@ -296,6 +334,18 @@
           "frozenAt": {
             "type": "string",
             "format": "miyoo-date-time"
+          },
+          "sendingAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "supersededAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
           },
           "updatedAt": {
             "type": "string",
