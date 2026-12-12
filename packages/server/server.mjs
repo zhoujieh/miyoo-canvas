@@ -492,7 +492,6 @@ export async function start({
   };
 
   try {
-    await reconcileInterruptedBatches({ projectDir, serverInstanceId }).catch(() => {});
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', resolve);
@@ -512,6 +511,8 @@ export async function start({
           token: controlToken,
         })
       : async () => {};
+    // 监听或实例锁失败的进程不得参与项目批次恢复。
+    await reconcileInterruptedBatches({ projectDir, serverInstanceId }).catch(() => {});
     if (Number.isFinite(idleMs) && idleMs > 0) {
       const interval = Math.min(5000, Math.max(200, Math.floor(idleMs / 4)));
       idleTimer = setInterval(() => {

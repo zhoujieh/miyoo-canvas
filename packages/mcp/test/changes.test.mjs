@@ -877,3 +877,302 @@ for (const retry of [false, true]) {
     assert.equal(calls.length, 1);
   });
 }
+
+// 独立进程走真实 start / listen / 实例锁和恢复路径，宿主只在隔离进程内计数。
+async function peerMain() {
+  const { start } = await import('./server.mjs');
+  const [project, profile, port, stopAt] = process.argv.slice(1);
+  async function pause(phase) {
+    process.send({ phase, sends: calls.length });
+    await new Promise(() => {});
+  }
+  const calls = [];
+  try {
+    const app = await start({ project, profile, port: Number(port), lock: true, hostAdapter: {
+      name: 'orca',
+      async inspectSession() {
+        if (stopAt === 'preparing') await pause('preparing');
+        return { ok: true, verified: true };
+      },
+      async send({ text }) {
+        calls.push(/batchId="([^"]+)"/.exec(text)[1]);
+        if (stopAt === 'sending') await pause('sending');
+        return { ok: true, accepted: true, requestId: 'peer-' + calls.length };
+      },
+    } });
+    process.once('message', async () => {
+      await app.close();
+      process.send({ calls });
+      process.disconnect();
+    });
+    process.send({ origin: app.origin });
+  } catch (error) {
+    process.send({ error: error.code ?? error.message });
+    process.disconnect();
+  }
+}
+
+async function startPeer(t, { project, profile, home }, port, stopAt = '') {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', 'await (' + peerMain.toString() + ')()', project, profile, String(port), stopAt], {
+    cwd: new URL('../../server/', import.meta.url), env: cleanMcpEnv({ MIYOO_HOME: home }),
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    if (child.exitCode === null && !child.signalCode) child.kill();
+    await exited;
+  });
+  const [info] = await once(child, 'message');
+  if (info.error) {
+    assert.equal((await exited)[0], 0);
+    return { ...info, pid: child.pid };
+  }
+  return {
+    ...info, pid: child.pid,
+    async interrupt() {
+      const paused = once(child, 'message');
+      const pending = httpJson(info.origin, '/api/changes/notify', { method: 'POST', body: {} });
+      const [state] = await Promise.race([paused, pending.then(() => assert.fail('未到达中断点'))]);
+      assert.equal(state.phase, stopAt);
+      assert.equal(state.sends, stopAt === 'sending' ? 1 : 0);
+      const disconnected = assert.rejects(pending, { code: 'ECONNRESET' });
+      child.kill('SIGKILL');
+      assert.equal((await exited)[1], 'SIGKILL');
+      await disconnected;
+    },
+    async close() {
+      const result = once(child, 'message');
+      child.send('close');
+      const [{ calls }] = await result;
+      assert.equal((await exited)[0], 0);
+      return calls;
+    },
+  };
+}
+
+async function ownerFixture(t) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-batch-owner-')));
+  const project = path.join(root, 'test-project');
+  const projectId = projectIdFor(project);
+  const home = path.join(root, 'home');
+  const oldHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = home;
+  t.after(async () => {
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(root, { recursive: true, force: true });
+  });
+  const profile = path.join(home, 'projects', projectId);
+  const canvas = path.join(project, 'canvas');
+  const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+  const agentId = 'agent-shop';
+  await mkdir(profile, { recursive: true });
+  await mkdir(canvas, { recursive: true });
+  await writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION, id: projectId, name: '隔离项目',
+    agentBindings: { projectId, defaultAgent: { agentId, sessionId, host: 'orca', environment: 'local' } },
+  }));
+  await writeFile(path.join(canvas, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION, title: '测试', scenes: [{ id: 'cart', title: '购物车', source: { kind: 'placeholder' } }],
+  }));
+  const source = path.join(canvas, 'annotations.json');
+  const items = [{ id: 'tracked', scene: 'cart', point: { x: 0.4, y: 0.5 }, text: '测试评论', status: 'open' }];
+  await writeFile(source, JSON.stringify({ schema: SCHEMA_VERSION, items }));
+  const readDoc = async () => JSON.parse(await readFile(path.join(canvas, 'changes.json'), 'utf8'));
+  return { project, projectId, profile, home, source, sessionId, agentId, readDoc };
+}
+
+for (const scenario of ['同端口失败后处理评论', '异端口启动后再次通知', '发送中第二进程尝试废止', '发送中提前接单后显式重开']) {
+  test('#28 双进程归属：' + scenario, { timeout: 20000 }, async t => {
+    const fixture = await ownerFixture(t);
+    const { project, projectId, profile, home, source, sessionId, agentId, readDoc } = fixture;
+    const calls = [];
+
+    const samePort = scenario.startsWith('同端口');
+    const sending = scenario.startsWith('发送中');
+    const reopen = scenario.endsWith('显式重开');
+    const waiting = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const log = [];
+    const hostAdapter = {
+      name: 'orca',
+      async inspectSession() { return { ok: true, verified: true }; },
+      async send({ text }) {
+        calls.push(/batchId="([^"]+)"/.exec(text)[1]);
+        log.push('A.send 开始');
+        if (sending) {
+          waiting.resolve();
+          await resume.promise;
+        }
+        return { ok: true, accepted: true, requestId: 'owner-' + calls.length };
+      },
+    };
+    const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
+    t.after(() => app.close());
+    const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+      '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+    const notify = origin => httpJson(origin, '/api/changes/notify', { method: 'POST', body: { projectId } });
+    // 同步点只暂停 A 的账本写入，B 独立运行，不改磁盘状态。
+    if (!sending) {
+      const { link } = fs;
+      t.mock.method(fs, 'link', async (from, to) => {
+        if (to === path.join(profile, 'change-deliveries.json.lock')) {
+          waiting.resolve();
+          await resume.promise;
+        }
+        return link(from, to);
+      });
+      syncBuiltinESMExports();
+    }
+    const request = notify(app.origin);
+    let before, after, competitor, newBatch, peerCalls = [];
+    try {
+      await Promise.race([waiting.promise, request.then(() => assert.fail('A 未到同步点'))]);
+      before = await readDoc();
+      const batch = before.batches[0];
+      assert.equal(batch.ownerPid, process.pid);
+      assert.equal(before.items[0].activeBatchId, batch.batchId);
+      log.push('A 活跃 pid=' + process.pid + ' ' + batch.status);
+      const peer = await startPeer(t, fixture, samePort ? app.port : 0);
+      assert.notEqual(peer.pid, process.pid);
+      log.push('B pid=' + peer.pid + ' ' + (peer.error ?? '监听成功'));
+      if (samePort) assert.equal(peer.error, 'EADDRINUSE');
+      else assert.ok(peer.origin, peer.error);
+      after = await readDoc();
+      log.push('B 启动后原批=' + after.batches[0].status + ' 条目归属=' + (after.items[0].activeBatchId === batch.batchId ? 'A' : '已释放'));
+      if (samePort) {
+        const { json } = await httpJson(app.origin, '/api/canvas');
+        const patch = await httpJson(app.origin, '/api/annotations', {
+          method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+          body: { op: 'update', id: 'tracked', changes: { status: 'resolved' } },
+        });
+        assert.equal(patch.status, 200);
+        assert.equal(JSON.parse(await readFile(source, 'utf8')).items[0].status, 'resolved');
+        log.push('来源 resolved 且 PATCH 200');
+      } else {
+        // 已实际开始发送，先由 MCP 接单，再由用户重开，切换到合法的新批。
+        if (reopen) await mcp.tool('miyoo_ack_changes', { batchId: batch.batchId });
+        const view = (await httpJson(peer.origin, '/api/changes')).json;
+        if (reopen) {
+          const opened = await httpJson(peer.origin, '/api/changes', {
+            method: 'PATCH', headers: { 'If-Match': '"' + view.etag + '"' },
+            body: { op: 'reopen', id: 'comment:tracked' },
+          });
+          assert.equal(opened.status, 200);
+          assert.equal(opened.json.data.batches[0].status, 'superseded');
+          log.push('MCP 已接单，显式重开废止原批');
+        }
+        competitor = sending && !reopen
+          ? await httpJson(peer.origin, '/api/changes/supersede', {
+              method: 'POST', headers: { 'If-Match': '"' + view.etag + '"' },
+              body: { batchId: batch.batchId, confirmDuplicateRisk: true, renotify: true },
+            })
+          : await notify(peer.origin);
+        log.push('B 竞争请求=' + competitor.status + ' ' + (competitor.json.code ?? competitor.json.deliveryState));
+        if (competitor.status === 200) {
+          newBatch = competitor.json.batchId;
+          assert.notEqual(newBatch, batch.batchId);
+          const got = await mcp.tool('miyoo_get_changes', { batchId: newBatch });
+          await mcp.tool('miyoo_ack_changes', { batchId: newBatch });
+          assert.equal((await readDoc()).items[0].activeBatchId, newBatch);
+          log.push('新批已接单=' + got.batch.items.map(item => item.id).join(','));
+        }
+        peerCalls = await peer.close();
+      }
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      resume.resolve();
+    }
+    const result = await request;
+    const batchId = before.batches[0].batchId;
+    log.push('A 迟到结算=' + result.status + ' ' + (result.json.code ?? result.json.deliveryState) + ' 实际调用 A/B=' + calls.length + '/' + peerCalls.length);
+    const state = await readDoc();
+    const status = state.batches[0].status;
+    if (['notified', 'acked', 'done'].includes(status)) {
+      const got = await mcp.tool('miyoo_get_changes', { batchId });
+      log.push('MCP 原批可取=' + got.batch.items.map(item => item.id).join(','));
+      await mcp.tool('miyoo_ack_changes', { batchId });
+      const report = await mcp.tool('miyoo_report_changes', {
+        batchId, results: got.batch.items.map(({ id, revision }) => ({ id, revision, summary: '旧批结果' })),
+      });
+      log.push('原批回报应用=' + report.applied.length);
+    } else {
+      const denied = await mcp.tool('miyoo_get_changes', { batchId }, { fail: true });
+      assert.match(denied, /BATCH_NOT_DISPATCHED|未开始投递|BATCH_SUPERSEDED|废止/);
+      log.push('MCP 原批拒读');
+    }
+    const final = await readDoc();
+    const item = final.items[0];
+    log.push('最终条目=' + item.status + (newBatch ? ' 新批仍持有=' + (item.activeBatchId === newBatch) : ''));
+    t.diagnostic(log.join(' → '));
+    assert.equal(after.batches[0].status, before.batches[0].status, 'B 不得回收存活 A 的批次');
+    assert.deepEqual(after, before);
+    if (reopen) {
+      assert.equal(result.status, 409);
+      assert.equal(result.json.code, 'BATCH_SUPERSEDED');
+      assert.deepEqual(calls, [batchId]);
+      assert.deepEqual(peerCalls, [newBatch]);
+      assert.equal(status, 'superseded');
+      assert.equal(item.activeBatchId, newBatch);
+      assert.equal(item.status, 'acked');
+      const ledger = JSON.parse(await readFile(path.join(profile, 'change-deliveries.json'), 'utf8'));
+      assert.equal(ledger.deliveries[batchId].state, 'acked', '迟到的宿主结果不能重写原批接单回执');
+      const stale = await mcp.tool('miyoo_report_changes', {
+        batchId, results: [{ id: item.id, revision: before.items[0].revision, summary: '过期结果' }],
+      }, { fail: true });
+      assert.match(stale, /BATCH_SUPERSEDED|废止/);
+      assert.deepEqual(await readDoc(), final);
+      const accepted = await mcp.tool('miyoo_report_changes', {
+        batchId: newBatch, results: [{ id: item.id, revision: item.revision, summary: '新批完成' }],
+      });
+      assert.deepEqual(accepted.applied, [item.id]);
+      assert.equal((await readDoc()).items[0].agentSummary, '新批完成');
+      return;
+    }
+    assert.deepEqual(peerCalls, []);
+    if (samePort) {
+      assert.deepEqual(calls, []);
+      assert.equal(result.json.deliveryState, 'failed_not_sent');
+      assert.equal(item.legacyResolved, true);
+      assert.equal(result.json.summary.deliverableCount, 0);
+    } else {
+      assert.equal(competitor.status, 409);
+      assert.equal(competitor.json.code, 'IN_FLIGHT');
+      assert.deepEqual(calls, [batchId]);
+      assert.equal(item.status, 'done');
+    }
+  });
+}
+
+for (const phase of ['preparing', 'sending']) {
+  test('#28 双进程归属：真实中断 ' + phase + ' 后由成功启动的实例恢复', { timeout: 20000 }, async t => {
+    const fixture = await ownerFixture(t);
+    const owner = await startPeer(t, fixture, 0, phase);
+    await owner.interrupt();
+    const before = await fixture.readDoc();
+    assert.equal(before.batches[0].ownerPid, owner.pid);
+    assert.equal(before.batches[0].status, phase);
+
+    // 即使原持有者已经退出，监听失败的进程也不能修改项目。
+    const occupied = http.createServer();
+    occupied.listen(0, '127.0.0.1');
+    await once(occupied, 'listening');
+    try {
+      const failed = await startPeer(t, fixture, occupied.address().port);
+      assert.equal(failed.error, 'EADDRINUSE');
+      assert.deepEqual(await fixture.readDoc(), before);
+    } finally {
+      await new Promise(resolve => occupied.close(resolve));
+    }
+
+    const recovery = await startPeer(t, fixture, 0);
+    const after = await fixture.readDoc();
+    const [batch] = after.batches;
+    assert.deepEqual(batch.frozenItems, before.batches[0].frozenItems);
+    assert.equal(batch.deliveryState, phase === 'preparing' ? 'failed_not_sent' : 'notified_unconfirmed');
+    assert.equal(after.items[0].activeBatchId, phase === 'preparing' ? null : batch.batchId);
+    assert.deepEqual(await recovery.close(), [], '崩溃恢复不能自动重发');
+    t.diagnostic('原持有进程退出 → 同端口启动失败未写入 → 新实例恢复为 ' + batch.deliveryState + '，无重发');
+  });
+}

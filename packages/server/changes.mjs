@@ -51,7 +51,7 @@ function isPidAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error?.code === 'EPERM';
+    return error?.code !== 'ESRCH';
   }
 }
 
@@ -62,17 +62,16 @@ function isStaleInFlightBatch(batch, { serverInstanceId = null, nowMs = Date.now
   if (activeInFlightDeliveries.has(batch.batchId)) {
     return false;
   }
-  if (serverInstanceId && batch.ownerInstanceId && batch.ownerInstanceId !== serverInstanceId) {
-    return true;
-  }
-  if (batch.ownerPid === process.pid) {
-    return true;
-  }
-  if (Number.isInteger(batch.ownerPid) && !isPidAlive(batch.ownerPid)) {
-    return true;
+  // 不同端口的实例可以共用一个项目。对方仍存活时，实例 ID 不同或租约
+  // 超时均不足以证明其已放弃派发。当前进程的活跃投递已在上面排除。
+  if (Number.isInteger(batch.ownerPid) && batch.ownerPid > 0) {
+    return batch.ownerPid === process.pid || !isPidAlive(batch.ownerPid);
   }
   const leaseMs = Date.parse(batch.leaseExpiresAt ?? '');
   if (Number.isFinite(leaseMs) && nowMs > leaseMs) {
+    return true;
+  }
+  if (!Number.isFinite(leaseMs) && serverInstanceId && batch.ownerInstanceId !== serverInstanceId) {
     return true;
   }
   if (!batch.ownerPid && !batch.ownerInstanceId && !batch.leaseExpiresAt) {
@@ -1234,18 +1233,31 @@ async function executeHostDeliveryAndSettle({
       return result;
     }
 
+    function requireOwner(batch, phase) {
+      if (!batch || batch.status !== phase || batch.ownerPid !== process.pid ||
+          batch.ownerInstanceId !== serverInstanceId || !activeInFlightDeliveries.has(batchId)) {
+        reject(409, 'BATCH_SUPERSEDED', '批次已失去派发权，不能继续发送或写回旧回执');
+      }
+    }
+
     async function markSending(annotations) {
       const nextLease = new Date(Date.now() + leaseMs).toISOString();
       const sending = await retryAtomicChanges({
         changesFile,
         projectId,
         mutator: async current => {
+          const batch = current.batches.find(entry => entry.batchId === batchId);
+          requireOwner(batch, replayMode ? BATCH_STATUS.SENDING : BATCH_STATUS.PREPARING);
+          const owned = new Map(current.items.filter(item => item.activeBatchId === batchId)
+            .map(item => [item.id, item.pendingDeliveredRevision]));
+          if (batch.frozenItems.some(item => owned.get(item.id) !== item.revision)) {
+            reject(409, 'BATCH_SUPERSEDED', '冻结条目已不属于当前批次，禁止重复派发');
+          }
           if (!replayMode) {
             // 预检期间来源还可能改变。尚未发送的整批一旦含已处理项就停止，
             // 绝不删改其中一项后沿用原批次标识或哈希。
             const source = annotations ?? (await readOptionalDoc(annotationsFile))?.data;
             current = syncCommentResolutions(current, source, sendingNow);
-            const batch = current.batches.find(entry => entry.batchId === batchId);
             const resolvedIds = new Set(current.items.filter(item => item.legacyResolved).map(item => item.id));
             if (batch.frozenItems.some(item => resolvedIds.has(item.id))) return current;
           }
@@ -1253,16 +1265,11 @@ async function executeHostDeliveryAndSettle({
             ...current,
             batches: (current.batches ?? []).map(b => {
               if (b.batchId !== batchId) return b;
-              if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE, BATCH_STATUS.SUPERSEDED].includes(b.status)) {
-                return b;
-              }
               return {
                 ...b,
                 status: BATCH_STATUS.SENDING,
                 deliveryState: 'sending',
                 sendingAt: b.sendingAt ?? sendingNow,
-                ownerInstanceId: serverInstanceId ?? b.ownerInstanceId ?? null,
-                ownerPid: process.pid,
                 leaseExpiresAt: nextLease,
                 updatedAt: sendingNow,
               };
@@ -1270,17 +1277,19 @@ async function executeHostDeliveryAndSettle({
           };
         },
       });
-      if (sending.data.batches.find(entry => entry.batchId === batchId)?.status === BATCH_STATUS.PREPARING) {
+      const committed = sending.data.batches.find(entry => entry.batchId === batchId);
+      if (committed?.status === BATCH_STATUS.PREPARING) {
         hostResult = {
           ok: false, definiteNotSent: true, reason: 'batch_superseded',
           message: '发送前有评论已处理，本批次未发出，请重新发起通知',
         };
+        return;
       }
+      requireOwner(committed, BATCH_STATUS.SENDING);
     }
 
-    // 仅含评论的首次发送和确定未发重试需要推迟提交。保持纯样式和未确认回执重放的原顺序。
+    // 在账本等待之后提交发送权，提交成功至调用宿主之间不再等待其它 I/O。
     const guardComments = hasComments && !replayMode;
-    if (!hostResult && !guardComments) await markSending();
     if (!hostResult) {
       await saveDeliveryReceipt({
         projectDir: projectReal,
@@ -1312,7 +1321,8 @@ async function executeHostDeliveryAndSettle({
             // 在锁内同步调用 send，不能在锁内等待宿主回执。
             if (!hostResult) delivery = sendToHost();
           });
-        } catch {
+        } catch (error) {
+          if (error instanceof ChangesError) throw error;
           // 调用开始后的锁清理或外部文件冲突不能把已发批次当成未发重试。
           if (!delivery) {
             hostResult = {
@@ -1322,85 +1332,47 @@ async function executeHostDeliveryAndSettle({
           }
         }
       } else {
-        delivery = sendToHost();
+        await markSending();
+        if (!hostResult) delivery = sendToHost();
       }
       if (delivery) hostResult = await delivery;
     }
 
     const settleNow = new Date().toISOString();
-    if (hostResult.ok) {
-      await saveDeliveryReceipt({
-        projectDir: projectReal,
-        profileDir,
-        projectId,
-        receipt: {
-          ...(existingReceipt ?? {}),
-          batchId,
-          caller,
-          host: routing.host,
-          sessionId: routing.sessionId,
-          agentId: routing.agentId,
-          environment: routing.environment ?? null,
-          now: Boolean(routing.now),
-          payloadHash,
-          textHash,
-          messageText,
-          requestId: hostResult.requestId,
-          state: 'notified',
-          createdAt: existingReceipt?.createdAt ?? settleNow,
-          updatedAt: settleNow,
-        },
-      });
-    } else if (hostResult.unconfirmed || hostResult.receiptExpired) {
-      await saveDeliveryReceipt({
-        projectDir: projectReal,
-        profileDir,
-        projectId,
-        receipt: {
-          ...(existingReceipt ?? {}),
-          batchId,
-          caller,
-          host: routing.host,
-          sessionId: routing.sessionId,
-          agentId: routing.agentId,
-          environment: routing.environment ?? null,
-          now: Boolean(routing.now),
-          payloadHash,
-          textHash,
-          messageText,
-          requestId: hostResult.receiptExpired
-            ? (existingReceipt?.requestId ?? null)
-            : (hostResult.requestId ?? existingReceipt?.requestId ?? null),
-          state: hostResult.receiptExpired ? 'receipt_expired' : 'unconfirmed',
-          errorReason: hostResult.reason ?? 'unconfirmed',
-          createdAt: existingReceipt?.createdAt ?? settleNow,
-          updatedAt: settleNow,
-        },
-      });
-    } else if (hostResult.definiteNotSent) {
-      await saveDeliveryReceipt({
-        projectDir: projectReal,
-        profileDir,
-        projectId,
-        receipt: {
-          ...(existingReceipt ?? {}),
-          batchId,
-          caller,
-          host: routing.host,
-          sessionId: routing.sessionId,
-          agentId: routing.agentId,
-          environment: routing.environment ?? null,
-          now: Boolean(routing.now),
-          payloadHash,
-          textHash,
-          messageText,
-          requestId: existingReceipt?.requestId ?? null,
-          state: 'failed_not_sent',
-          errorReason: hostResult.reason ?? 'delivery_failed',
-          createdAt: existingReceipt?.createdAt ?? settleNow,
-          updatedAt: settleNow,
-        },
-      }).catch(() => {});
+    async function saveHostResult() {
+      const receipt = {
+        ...(existingReceipt ?? {}),
+        batchId,
+        caller,
+        host: routing.host,
+        sessionId: routing.sessionId,
+        agentId: routing.agentId,
+        environment: routing.environment ?? null,
+        now: Boolean(routing.now),
+        payloadHash,
+        textHash,
+        messageText,
+        createdAt: existingReceipt?.createdAt ?? settleNow,
+        updatedAt: settleNow,
+      };
+      if (hostResult.ok) {
+        receipt.requestId = hostResult.requestId;
+        receipt.state = 'notified';
+      } else if (hostResult.unconfirmed || hostResult.receiptExpired) {
+        receipt.requestId = hostResult.receiptExpired
+          ? (existingReceipt?.requestId ?? null)
+          : (hostResult.requestId ?? existingReceipt?.requestId ?? null);
+        receipt.state = hostResult.receiptExpired ? 'receipt_expired' : 'unconfirmed';
+        receipt.errorReason = hostResult.reason ?? 'unconfirmed';
+      } else if (hostResult.definiteNotSent) {
+        receipt.requestId = existingReceipt?.requestId ?? null;
+        receipt.state = 'failed_not_sent';
+        receipt.errorReason = hostResult.reason ?? 'delivery_failed';
+      } else {
+        return;
+      }
+      const saved = saveDeliveryReceipt({ projectDir: projectReal, profileDir, projectId, receipt });
+      await (hostResult.ok ? saved : saved.catch(() => {}));
     }
 
     const finalSaved = await retryAtomicChanges({
@@ -1412,18 +1384,14 @@ async function executeHostDeliveryAndSettle({
           current = syncCommentResolutions(current, source?.data, settleNow);
         }
         const currentBatch = (current.batches ?? []).find(b => b.batchId === batchId);
-        // 若真实 Agent 已抢先接单/回执，或用户已显式废止，迟到的宿主回执绝不倒退状态。
-        const lockedProgress = currentBatch
-          && [BATCH_STATUS.ACKED, BATCH_STATUS.DONE, BATCH_STATUS.SUPERSEDED].includes(currentBatch.status);
+        // 在同一修改单事务内先确认归属，再写本机回执，避免迟到结果覆盖已接单、
+        // 已完成或已废止的记录。宿主调用与等待均在本事务之外。
+        if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(currentBatch?.status)) return current;
+        requireOwner(currentBatch, delivery ? BATCH_STATUS.SENDING : BATCH_STATUS.PREPARING);
+        await saveHostResult();
 
         const batches = (current.batches ?? []).map(batch => {
           if (batch.batchId !== batchId) return batch;
-          if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE, BATCH_STATUS.SUPERSEDED].includes(batch.status)) {
-            return {
-              ...batch,
-              hasHostReceipt: hostResult.ok ? true : batch.hasHostReceipt,
-            };
-          }
           if (hostResult.ok) {
             return {
               ...batch,
@@ -1457,7 +1425,7 @@ async function executeHostDeliveryAndSettle({
           };
         });
 
-        const items = (!lockedProgress && hostResult.definiteNotSent)
+        const items = hostResult.definiteNotSent
           ? (current.items ?? []).map(item => (
               item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, settleNow) : item
             ))
@@ -1829,7 +1797,7 @@ export async function retryBatchDelivery({
                 ...b,
                 status: BATCH_STATUS.SENDING,
                 deliveryState: 'sending',
-                ownerInstanceId: serverInstanceId ?? b.ownerInstanceId ?? null,
+                ownerInstanceId: serverInstanceId,
                 ownerPid: process.pid,
                 leaseExpiresAt: new Date(Date.now() + leaseMs).toISOString(),
                 updatedAt: now,
@@ -2557,6 +2525,11 @@ export async function agentReportChanges({
           return item;
         }
 
+        // 同一修订号也可能已由新批次认领，旧批或重复回报不能覆盖其结果。
+        if (item.activeBatchId !== batchId) {
+          ignored.push({ id: item.id, reason: 'stale_batch' });
+          return item;
+        }
         applied.push(item.id);
         return {
           ...item,
