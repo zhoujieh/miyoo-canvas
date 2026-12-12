@@ -248,7 +248,7 @@ async function selectTitle(b, top, detail) {
   await b.wait('[data-testid="selected-element"]');
 }
 
-async function editTitle(b, top, detail, size = 22) {
+async function editTitle(b, top, detail, size = 22, blue = false) {
   await selectTitle(b, top, detail);
   const section = '.canvas-inspector-section[aria-label="排版"] .ui-section-header[aria-expanded="false"]';
   if (await b.query(section)) await b.click(section);
@@ -260,6 +260,14 @@ async function editTitle(b, top, detail, size = 22) {
   await b.fill(field, String(size));
   await b.key('Enter');
   await waitFor(async () => await detail("getComputedStyle(document.querySelector('a')).fontSize") === size + 'px', '样式草稿');
+  if (blue) {
+    await b.click('button[aria-label="编辑 CSS 值"]');
+    const color = 'input[data-style-property="color"]';
+    await b.wait(color);
+    await b.fill(color, 'blue');
+    await b.key('Enter');
+    await waitFor(() => detail("document.querySelector('a').style.color === 'blue'"), '入口蓝色草稿');
+  }
   await b.focus(plane);
   await b.key('z');
 }
@@ -584,6 +592,88 @@ async function draftHistory(b, detailFirst) {
   await checkExport();
 }
 
+async function restoreEntryDraft(b) {
+  const read = index => expr => pageValue(b, index ? '/page-detail' : '/page-0', expr);
+  const top = index => board(0) + ' [data-stack-layer="' + index + '"][data-stack-top] iframe[data-miyoo-bridge="ready"]';
+  const style = index => read(index)(`(() => {
+    const el = document.querySelector('#target'), css = getComputedStyle(el);
+    return [css.fontSize, el.style.fontSize, el.style.getPropertyPriority('font-size'),
+      css.color, el.style.color, el.style.getPropertyPriority('color')];
+  })()`);
+  const setup = async index => {
+    await b.wait(top(index));
+    await read(index)("const el = document.querySelector('a'); el.id = 'target'; el.style.setProperty('color','red','important')");
+    await editTitle(b, top(index), read(index), index ? 24 : 22, !index);
+    await b.wait(plane + '[data-mode="preview"]');
+  };
+  const sheet = async () => {
+    const trigger = 'button[aria-label="属性 / 修改单"]';
+    if (!await b.query(trigger + '[aria-expanded="true"]')) await b.click(trigger);
+    await b.wait('#canvas-inspector:not([inert]) [data-testid="change-sheet-sidebar"]');
+  };
+  const exported = async () => {
+    await sheet();
+    const dialog = 'dialog[open][aria-label="样式修改单"]';
+    await b.evaluate(() => [...document.querySelectorAll('button')]
+      .find(button => button.textContent.includes('查看与导出') && !button.disabled).click());
+    await b.wait(dialog);
+    await b.click(dialog + ' button[role="radio"][data-value="json"]');
+    await b.wait(dialog + ' pre code');
+    const { pages } = JSON.parse(await b.text(dialog + ' pre code'));
+    await b.key('Escape');
+    await waitFor(() => b.evaluate(() => !document.querySelector('dialog[open]') &&
+      !document.getAnimations().some(a => a.effect?.target?.matches?.('dialog.ui-dialog'))), '导出窗口关闭');
+    return Object.fromEntries(pages.map(page => [page.route,
+      Object.fromEntries(page.elements[0].changes.map(change => [change.prop, change.after]))]));
+  };
+  await setup(0);
+  const original = await read(0)('document.body.dataset.instance');
+  await read(0)("document.querySelector('#target').click()");
+  await b.wait(top(1));
+  await delay(400);
+  await setup(1);
+  const upper = await style(1);
+  assert.deepEqual(upper, ['24px', '24px', 'important', 'rgb(255, 0, 0)', 'red', 'important']);
+  const blue = ['rgb(0, 0, 255)', 'blue', 'important'];
+  const edited = ['22px', '22px', 'important', ...blue];
+  const plain = ['16px', '', '', 'rgb(255, 0, 0)', 'red', 'important'];
+  assert.deepEqual(await style(0), edited);
+  for (const property of [true, false]) {
+    await sheet();
+    const label = property ? '还原字号' : '还原元素';
+    await b.evaluate(label => {
+      const trigger = [...document.querySelectorAll('.handoff-selector')].find(node => node.title === '/page-0');
+      let panel = trigger;
+      while (panel && !panel.querySelector('.ui-draft-group')) panel = panel.parentElement;
+      panel.querySelector('button[aria-label="' + label + '"]').click();
+    }, label);
+    const expected = property ? ['16px', '', '', ...blue] : plain;
+    const check = async values => {
+      await waitFor(async () => JSON.stringify(await style(0)) === JSON.stringify(values), label + '入口样式');
+      assert.deepEqual(await style(1), upper);
+    };
+    await check(expected);
+    const pages = await exported();
+    assert.deepEqual(pages, {
+      ...(property && { '/page-0': { color: blue[0] } }), '/page-detail': { fontSize: '24px' },
+    });
+    console.log('实测', label, JSON.stringify({ pages, entry: await style(0), detail: upper }));
+    await selectTitle(b, top(1), read(1));
+    for (const redo of property ? [false, true, false] : [false, true]) {
+      await b.focus(plane);
+      await b.key('z', redo ? 12 : 4);
+      await check(redo ? expected : edited);
+    }
+    await b.focus(plane);
+    await b.key('z');
+    await b.wait(plane + '[data-mode="preview"]');
+  }
+  await b.click(board(0) + ' [data-testid="board-title-back"]');
+  await b.wait(top(0));
+  assert.equal(await read(0)('document.body.dataset.instance'), original);
+  assert.deepEqual(await style(0), plain);
+}
+
 async function stackScroll(b, requests) {
   const root = board(0);
   const top = index => root + ' [data-stack-top="true"][data-stack-layer="' + index + '"] iframe[data-miyoo-bridge="ready"]';
@@ -652,6 +742,7 @@ if (!baseline && !process.argv.includes('--perf')) {
     await fixture(false, 1, b => draftHistory(b, detailFirst), true, true);
   }
   await fixture(false, 1, stackScroll, true);
+  await fixture(false, 2, restoreEntryDraft, true);
 }
 if (!process.argv.includes('--functional')) {
   for (const heavy of [false, true]) await benchmark(heavy);

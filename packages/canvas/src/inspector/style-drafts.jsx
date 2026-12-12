@@ -224,7 +224,11 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const sceneId = page.sceneId;
       const pageKey = stylePageKey(page);
       const before = elementDraft(saved.current, sceneId, target.selector, page.route);
-      const targetFrame = bridges.get(sceneId);
+      // 修改单可在详情页还原入口的样式。只允许还原操作触达仍保留原预览的下层。
+      const reverting = before && (reset || Object.values(patch).every(value => value === null));
+      const targetFrame = reverting
+        ? historyFrame(bridges, page, owners.current.get(pageKey), applied.current.get(pageKey))
+        : bridges.get(sceneId);
       if (targetFrame?.ready && targetFrame.state.route === page.route) {
         const existingDraft = activeDraftPage(saved.current, sceneId, targetFrame);
         if (existingDraft && applied.current.get(pageKey) !== targetFrame.documentKey) {
@@ -237,7 +241,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
         save(replaceDraft(saved.current, page, result.element, result.changes));
         applied.current.set(pageKey, documentKey);
         updateSelection(documentKey, result.element, targetFrame);
-      } else if (before && (reset || Object.values(patch).every(value => value === null))) {
+      } else if (reverting) {
         const changes = reset ? [] : before.changes.filter(change => !Object.hasOwn(patch, change.prop));
         save(replaceDraft(saved.current, page, target, changes));
       } else {
