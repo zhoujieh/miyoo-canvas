@@ -137,13 +137,19 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
       disabled: false,
       onChange: () => {},
     }));
+    const uniformAppearance = uniformMarkup.match(/<section aria-label="外观"[\s\S]*?<\/section>/)?.[0] ?? '';
     assert.ok(uniformMarkup.includes('data-four-side="padding"'));
-    assert.ok(uniformMarkup.includes('data-four-side="borderRadius"'));
+    assert.ok(uniformAppearance.includes('data-four-side="borderRadius"'));
     assert.ok(!uniformMarkup.includes('data-four-side-extra='));
     assert.equal((uniformMarkup.match(/ui-four-side-toggle ui-panel-grid-action/g) ?? []).length, 2);
     assert.ok(uniformMarkup.includes('aria-label="分别设置内边距"'));
-    assert.ok(uniformMarkup.includes('aria-label="分别设置圆角"'));
+    assert.ok(uniformAppearance.includes('aria-label="分别设置圆角"'));
     assert.equal((uniformMarkup.match(/aria-pressed="false"/g) ?? []).length, 2);
+    const uOpacityPos = uniformAppearance.indexOf('不透明度');
+    const uRadiusPos = uniformAppearance.indexOf('圆角');
+    const uTogglePos = uniformAppearance.indexOf('分别设置圆角');
+    assert.ok(uOpacityPos > 0 && uOpacityPos < uRadiusPos && uRadiusPos < uTogglePos,
+      '外观首行须按 不透明度 | 统一圆角 | 分别设置圆角 排列');
 
     const splitMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
       css: false,
@@ -154,12 +160,54 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
       disabled: false,
       onChange: () => {},
     }));
+    const splitAppearance = splitMarkup.match(/<section aria-label="外观"[\s\S]*?<\/section>/)?.[0] ?? '';
     assert.ok(splitMarkup.includes('data-four-side-extra="padding"'));
-    assert.ok(splitMarkup.includes('data-four-side-extra="borderRadius"'));
+    assert.ok(splitAppearance.includes('data-four-side="borderRadius"'));
+    assert.equal((splitAppearance.match(/data-four-side-extra="borderRadius"/g) ?? []).length, 2);
     assert.equal((splitMarkup.match(/aria-pressed="true"/g) ?? []).length, 2);
-    for (const label of ['上内边距', '右内边距', '下内边距', '左内边距', '左上圆角', '右上圆角', '右下圆角', '左下圆角']) {
+    assert.ok(splitAppearance.includes('placeholder="—"'), '圆角展开态须保留统一输入框并显示混合占位符');
+    for (const label of ['上内边距', '右内边距', '下内边距', '左内边距', '左上圆角', '右上圆角', '左下圆角', '右下圆角']) {
       assert.ok(splitMarkup.includes(label), `展开态缺少输入框标签：${label}`);
     }
+    const order = ['不透明度', '圆角', '分别设置圆角', '左上圆角', '右上圆角', '左下圆角', '右下圆角'].map(lbl => splitAppearance.indexOf(lbl));
+    assert.ok(order.every((pos, i) => pos > 0 && (i === 0 || order[i - 1] < pos)),
+      '圆角展开态须保持首行原位，并在下方按 左上/右上、左下/右下 两排排列');
+    const cornerValue = label => {
+      const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const match = splitAppearance.match(new RegExp(`${escaped}[\\s\\S]*?<input[^>]*value="([^"]*)"`));
+      return match?.[1];
+    };
+    assert.equal(cornerValue('左上圆角'), '4');
+    assert.equal(cornerValue('右上圆角'), '8');
+    assert.equal(cornerValue('左下圆角'), '16');
+    assert.equal(cornerValue('右下圆角'), '12');
+
+    const complexMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
+      css: false,
+      element: makeElement('12px', '50%'),
+      targetKey: 'doc:#box-complex',
+      onlyChanges: false,
+      changes: [],
+      disabled: false,
+      onChange: () => {},
+    }));
+    const complexAppearance = complexMarkup.match(/<section aria-label="外观"[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.ok(complexAppearance.includes('不透明度'));
+    assert.ok(complexAppearance.includes('data-style-property="borderRadius"'));
+    assert.ok(!complexAppearance.includes('ui-four-side-toggle'));
+
+    const onlyRadiusChanged = renderToStaticMarkup(React.createElement(StyleSections, {
+      css: false,
+      element: makeElement('12px', '8px'),
+      targetKey: 'doc:#box-only-radius',
+      onlyChanges: true,
+      changes: [{ prop: 'borderRadius', value: '12px', before: '8px' }],
+      disabled: false,
+      onChange: () => {},
+    }));
+    assert.ok(!onlyRadiusChanged.includes('不透明度'));
+    assert.ok(onlyRadiusChanged.includes('data-four-side="borderRadius"'));
+    assert.ok(onlyRadiusChanged.includes('ui-panel-grid-span-2'));
   } finally {
     if (savedWindow === undefined) delete globalThis.window;
     else globalThis.window = savedWindow;

@@ -426,19 +426,121 @@ try {
     assert.equal(toggleState.sameCol, true, '内边距与圆角切换按钮须位于同一操作列');
     assert.notEqual(toggleState.padBg, toggleState.radBg, '展开态按钮须显示选中填充');
 
-    // 圆角：统一值下改 → 四角同步；展开后改单角 → 只改这一角；撤销一次还原
-    await editNumber('圆角', '12');
-    await computed('checkout', 'border-radius', '12px');
-    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
-    await computed('checkout', 'border-radius', '4px');
+    // 圆角：首行不透明度 | 统一圆角 | 分别设置圆角；展开不移位；四角映射；混合态再统一；单角修改及撤销
+    const appearanceGeometry = () => b.evaluate(() => {
+      const box = selector => {
+        const el = document.querySelector(selector);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+      };
+      const inputBox = label => {
+        const input = [...document.querySelectorAll('input')].find(node =>
+          node.getClientRects().length &&
+          [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === label));
+        const field = input?.closest('.ui-panel-field-cell, .canvas-inspector-field');
+        if (!field) return null;
+        const r = field.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, value: input.value, placeholder: input.placeholder };
+      };
+      return {
+        opacity: inputBox('不透明度'),
+        radius: inputBox('圆角'),
+        toggle: box('button[aria-label="分别设置圆角"]'),
+        tl: inputBox('左上圆角'),
+        tr: inputBox('右上圆角'),
+        bl: inputBox('左下圆角'),
+        br: inputBox('右下圆角'),
+        pressed: document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed'),
+      };
+    });
+
+    const collapsedGeom = await appearanceGeometry();
+    assert.ok(collapsedGeom.opacity && collapsedGeom.radius && collapsedGeom.toggle);
+    assert.ok(Math.abs(collapsedGeom.opacity.top - collapsedGeom.radius.top) <= 1, '不透明度与统一圆角须在同一首行');
+    assert.ok(Math.abs(collapsedGeom.radius.top - collapsedGeom.toggle.top) <= 3, '分别设置按钮须与首行同排');
+    assert.ok(collapsedGeom.opacity.right < collapsedGeom.radius.left && collapsedGeom.radius.right < collapsedGeom.toggle.left,
+      '首行排列须为 左列不透明度 -> 右列统一圆角 -> 最右操作列分别设置');
+    await b.evaluate(() => {
+      document.querySelector('[aria-label="外观"]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    await b.shot(path.join(shots, 'radius-collapsed.png'));
+
     await b.click(button('分别设置圆角'));
     await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角展开');
-    await editNumber('左上圆角', '10');
-    await computed('checkout', 'border-radius', '10px 4px 4px');
-    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'border-radius', '4px');
+
+    const expandedGeom = await appearanceGeometry();
+    for (const key of ['opacity', 'radius', 'toggle']) {
+      for (const edge of ['left', 'top', 'width', 'height']) {
+        assert.ok(Math.abs(expandedGeom[key][edge] - collapsedGeom[key][edge]) <= 1,
+          `展开后首行 ${key}.${edge} 发生偏移：${collapsedGeom[key][edge]} -> ${expandedGeom[key][edge]}`);
+      }
+    }
+    assert.ok(expandedGeom.tl && expandedGeom.tr && expandedGeom.bl && expandedGeom.br, '展开后须显示四角输入框');
+    assert.ok(Math.abs(expandedGeom.tl.top - expandedGeom.tr.top) <= 1 && expandedGeom.tl.top > expandedGeom.radius.bottom,
+      '左上与右上须位于首行下方第一排');
+    assert.ok(Math.abs(expandedGeom.bl.top - expandedGeom.br.top) <= 1 && expandedGeom.bl.top > expandedGeom.tl.bottom,
+      '左下与右下须位于第二排');
+    assert.ok(Math.abs(expandedGeom.tl.left - expandedGeom.opacity.left) <= 1 && Math.abs(expandedGeom.bl.left - expandedGeom.opacity.left) <= 1,
+      '左上与左下须对齐左列');
+    assert.ok(Math.abs(expandedGeom.tr.left - expandedGeom.radius.left) <= 1 && Math.abs(expandedGeom.br.left - expandedGeom.radius.left) <= 1,
+      '右上与右下须对齐右列');
+    await b.shot(path.join(shots, 'radius-expanded.png'));
+
+    // 四角映射（尤其左下与右下，CSS 顺序为 TL TR BR BL）
+    await editNumber('左下圆角', '18');
+    await computed('checkout', 'border-bottom-left-radius', '18px');
+    await computed('checkout', 'border-bottom-right-radius', '4px');
+    await computed('checkout', 'border-radius', '4px 4px 4px 18px');
+
+    await editNumber('右下圆角', '22');
+    await computed('checkout', 'border-bottom-right-radius', '22px');
+    await computed('checkout', 'border-radius', '4px 4px 22px 18px');
+
+    await editNumber('左上圆角', '10');
+    await editNumber('右上圆角', '14');
+    await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+
+    const mixedGeom = await appearanceGeometry();
+    assert.equal(mixedGeom.pressed, 'true', '编辑单角时不自动收起');
+    assert.equal(mixedGeom.radius.value, '', '混合态统一圆角框不应填入单值');
+    assert.equal(mixedGeom.radius.placeholder, '—', '混合态统一圆角框须显示 — 占位');
+
+    // 收起与再展开不写入样式，保持混合态
     await b.click(button('分别设置圆角'));
-    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角折叠');
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角收起');
+    await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+    assert.equal((await appearanceGeometry()).radius.placeholder, '—', '收起后混合态仍保留 — 占位');
+    await b.click(button('分别设置圆角'));
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角再次展开');
+    await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+
+    // 混合态通过统一框再统一，且编辑时不自动收起
+    await editNumber('圆角', '12');
+    await computed('checkout', 'border-radius', '12px');
+    await waitFor(async () => (await appearanceGeometry()).tl?.value === '12', '混合态再统一已同步四角输入框');
+    const reunifiedGeom = await appearanceGeometry();
+    assert.equal(reunifiedGeom.pressed, 'true', '混合态统一输入时不自动收起');
+    assert.equal(reunifiedGeom.radius.value, '12');
+    assert.equal(reunifiedGeom.tl.value, '12');
+    assert.equal(reunifiedGeom.tr.value, '12');
+    assert.equal(reunifiedGeom.bl.value, '12');
+    assert.equal(reunifiedGeom.br.value, '12');
+
+    // 撤销与重做：从统一 12px 撤回 10px 14px 22px 18px，再撤回初始 4px
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-radius', '10px 14px 22px 18px');
+    await clickNamed('重做样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-radius', '12px');
+    for (let step = 0; step < 5; step++) {
+      await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    }
+    await computed('checkout', 'border-radius', '4px');
+    if (await b.query('button[aria-label="分别设置圆角"][aria-pressed="true"]')) {
+      await b.click(button('分别设置圆角'));
+      await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角收起恢复');
+    }
 
     // 内边距：四值不同直接展开，逐边编辑后一次撤销还原
     await editNumber('上内边距', '14');
