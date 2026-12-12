@@ -181,7 +181,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     'packages/mcp/guide.md',
     ...walkFiles(path.join(docsDir, 'conventions')).filter(f => f.endsWith('.md')).map(f => `docs/conventions/${f}`),
     ...walkFiles(path.join(docsDir, 'plan')).filter(f => f.endsWith('.md')).map(f => `docs/plan/${f}`),
-  ].filter(rel => lstatSync(path.join(rootDir, rel), { throwIfNoEntry: false })?.isFile());
+  ].filter(rel => rel === 'AGENTS.md' ? lstatSync(root, { throwIfNoEntry: false })?.isFile() : existsSync(path.join(rootDir, rel)));
 
   for (const rel of activeDocs) {
     const raw = readFileSync(path.join(rootDir, rel), 'utf8');

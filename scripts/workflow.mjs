@@ -91,11 +91,11 @@ function records(gh, number) {
     try {
       if (lines.length === 1 && lines[0].startsWith(marker)) data = JSON.parse(lines[0].slice(marker.length));
     } catch { /* 无效记录保留位置，禁止回退 */ }
-    entries.push({ data, id: c.id, time: Date.parse(c.updated_at), created: Date.parse(c.created_at) });
+    entries.push({ data, digest: hash(c.body), id: c.id, time: Date.parse(c.updated_at), created: Date.parse(c.created_at) });
   }
   const last = entries.at(-1);
   if (last && (last.created !== last.time || last.id !== owner.at(-1).id || entries.some(e => e.time > last.time))) last.data = undefined;
-  return { entries, owner };
+  return { entries };
 }
 
 function source(read) {
@@ -180,15 +180,29 @@ function snapshot({ git, gh, orca }, number) {
     .filter(b => b.startsWith('issue-' + number + '-')))];
   target.earlier = issues.filter(i => i.id < number && i.labels.includes('ready') &&
     !i.labels.includes('blocked')).map(i => i.id).sort((a, b) => a - b);
+  // 用 Git 的实际检出关系反查目标，不依赖调用终端所在目录。
+  const checkouts = git('worktree', 'list', '--porcelain', '-z').split('\0\0').filter(Boolean)
+    .map(record => Object.fromEntries(record.split('\0').map(line => {
+      const space = line.indexOf(' ');
+      return space < 0 ? [line, true] : [line.slice(0, space), line.slice(space + 1)];
+    })));
   if (target.workspace) {
+    const tree = trees.find(t => t.id === target.workspace.id);
+    const actual = checkouts.filter(w => w.worktree === tree.path);
+    requireFact(tree.repoId === main[0].repoId && tree.id === tree.repoId + '::' + tree.path &&
+      tree.git?.path === tree.path && tree.git.branch === tree.branch && tree.git.head === tree.head &&
+      actual.length === 1 && !actual[0].prunable && actual[0].branch === tree.branch && actual[0].HEAD === tree.head &&
+      checkouts.filter(w => w.branch === tree.branch).length === 1, 'Git 工作树与 Orca 绑定、实际分支或提交不一致');
     const ref = 'refs/heads/' + target.branch;
     const localBranch = local.find(([name]) => name === ref);
     requireFact(localBranch && localBranch[1] === target.head, '工作区与本地分支不一致');
     target.upstream = localBranch[2]?.replace(/^refs\/remotes\//, '');
     target.remote = remote.find(([name]) => name === ref)?.[1];
+    requireFact(localBranch[2] === 'refs/remotes/origin/' + target.branch, '上游缺失或跟踪分支错误');
     target.message = git('log', '-1', '--format=%B', ref);
     target.delivery = { branch: target.branch, sha: target.head, workspaceId: target.workspace.id };
-  } else requireFact(!target.activeBranches.length, '同编号分支未绑定工作区');
+  } else requireFact(!target.activeBranches.length && !checkouts.some(w =>
+    w.branch?.startsWith('refs/heads/issue-' + number + '-')), '同编号分支未绑定工作区');
   return { issues, target };
 }
 
@@ -201,7 +215,10 @@ function receipt(orca, issue, dispatch) {
   requireFact(d.id === dispatch && worker.dispatchId === dispatch && worker.worktreeId === issue.workspace.id &&
     typeof agent === 'string' && /^[a-z0-9-]+$/.test(agent) && (requested == null || requested === agent),
     '无法核实回执或 Agent');
-  return { dispatch, agent, completed: Date.parse(d.completedAt),
+  // Orca 的旧派工时间为 UTC SQLite 文本，结束时间为 ISO 8601。
+  const start = d.dispatchedAt?.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z');
+  return { dispatch, agent, started: Date.parse(start), completed: Date.parse(d.completedAt),
+    run: d.runId, task: d.taskId, sender: d.assigneeHandle,
     succeeded: worker.state === 'succeeded' && d.status === 'completed' };
 }
 
@@ -209,22 +226,26 @@ function same(data, fields) {
   return data && Object.entries(fields).every(([key, value]) => data[key] === value);
 }
 
+function reviewContext(issue) {
+  return hash([issue.bodyHash, issue.workspace?.id, [...issue.labels].sort()]);
+}
+
 function evidence(source, issue, action, runId, reviewer) {
-  const { entries, owner } = records(source.gh, issue.id);
+  const { entries } = records(source.gh, issue.id);
   const last = entries.at(-1);
   const data = last?.data;
-  const { id, after, head, main, workspace, bodyHash } = issue;
+  const { id, after, head, main } = issue;
   const launching = dispatchActions.includes(action);
   const required = { action, base: main, sha: head ?? null, after };
   if (launching) {
     required.round = hash([id, runId]);
-    required.context = hash([bodyHash, workspace?.id, [...issue.labels].sort()]);
+    required.context = reviewContext(issue);
     required.dependenciesMet = true;
     required.conflictFree = true;
   }
   if (action === 'auto' && issue.earlier.length) required.earlierChecked = issue.earlier.join(',');
   if (action === 'resume') required.notRetry = true;
-  if (action === 'review') required.reviewer = reviewer;
+  if (action === 'review') Object.assign(required, { issue: id, reviewer, testsPassed: true });
   if (['review', 'merge', 'deliver'].includes(action)) required.publishable = true;
   if (action === 'merge') Object.assign(required, {
     testsPassed: true, reviewPassed: true, readOnly: true, previousPreviewVerified: true,
@@ -238,7 +259,16 @@ function evidence(source, issue, action, runId, reviewer) {
   }
   if (required.earlierChecked) example.skipped = Object.fromEntries(issue.earlier.map(i => [i, '依赖或冲突']));
   if (action === 'retry') example.retries = '核对后填已用自动返工次数（整数）';
-  if (action === 'review' || action === 'merge') example.implementations = ['本轮全部实现派工ID'];
+  if (action === 'review') Object.assign(example, {
+    implementations: ['本轮全部实现派工ID'], passedTests: '本提交实测通过项数（正整数）',
+  });
+  if (action === 'merge') {
+    const plan = entries.findLast(e => e.data?.action === 'review');
+    if (plan && /^[0-9a-f]{20}$/.test(plan.data.round) && Array.isArray(plan.data.implementations) &&
+        plan.data.implementations.every(id => /^ctx_[a-z0-9]+$/.test(id))) {
+      Object.assign(example, { plan: plan.id, round: plan.data.round, implementations: plan.data.implementations });
+    }
+  }
   const hint = '\n原单仓主另起一行，核实后填写（不得照抄未核实结论）\n' + marker + JSON.stringify(example);
   requireFact(same(data, required), '缺少本轮有效的原单记录或最新记录与动作不一致' + hint);
   if (required.earlierChecked) requireFact(issue.earlier.every(i => ['依赖', '冲突'].includes(data.skipped?.[i])),
@@ -260,12 +290,17 @@ function evidence(source, issue, action, runId, reviewer) {
       previous.every(d => d.retries < data.retries), '返工轮次缺失或回退' + hint);
     fields.retries = data.retries;
     if (data.retries >= limits.retries) {
-      const origin = owner.find(c => c.html_url === data.approval && c.id !== last.id);
+      const grant = { action: 'approve-retry', issue: id, base: main, sha: head, after,
+        context: required.context, round: required.round, approvedRound: data.retries + 1, approvedByAjie: true };
+      const approval = prior.at(-1);
       const reference = 'https://github.com/' + repo + '/issues/' + id + '#issuecomment-';
-      requireFact(origin && data.approval === reference + origin.id && data.approvedByAjie === true &&
-        origin.id < last.id && Date.parse(origin.updated_at) <= last.created && data.approvedRound === data.retries + 1 &&
-        !entries.slice(0, -1).some(e => e.data?.approval === data.approval && e.data.round !== data.round),
-        '超过自动上限，须由负责人确认阿杰本轮特批，追加 approvedRound 为本次轮号、approval 为原单单独仓主授权评论的完整 URL' + hint);
+      requireFact(approval && same(approval.data, grant) && approval.created === approval.time &&
+        approval.created < last.created && approval.id < last.id &&
+        data.approval === reference + approval.id && data.approvedByAjie === true &&
+        data.approvedRound === grant.approvedRound &&
+        !prior.some(e => e.data?.approval === data.approval),
+        '超限须先在原单另发本轮专项授权，复核阿杰原始授权后再填，不可引用普通评论或重复使用\n' +
+        marker + JSON.stringify(grant) + hint);
       fields.approvedRound = data.approvedRound;
       fields.approval = data.approval;
       fields.approvedByAjie = data.approvedByAjie;
@@ -286,26 +321,66 @@ function evidence(source, issue, action, runId, reviewer) {
   return fields;
 }
 
+// 评审员仅在核对送审内容、验收结果并通过后使用该标题。
+// worker_done 的 succeeded 仅代表完成；结论另由同派工的精确标题证明。
+function passSubject(issue, plan) {
+  return 'MiYoo #' + issue.id + ' 评审通过 ' +
+    hash([issue.id, issue.workspace.id, plan.id, plan.created, plan.digest]);
+}
+
+function verifyVerdict(orca, review, subject) {
+  requireFact(/^run_[a-z0-9]+$/.test(review.run) && /^task_[a-z0-9]+$/.test(review.task) &&
+    typeof review.sender === 'string' && review.sender, '评审派工缺少来源');
+  const mailbox = 'run:' + review.run;
+  const { messages } = orca('orchestration', 'inbox', '--terminal', mailbox, '--limit', '100', '--full');
+  const verdicts = [];
+  for (const msg of messages) {
+    if (msg.type !== 'worker_done' || msg.run_id !== review.run || msg.to_handle !== mailbox ||
+        msg.from_handle !== review.sender) continue;
+    const payload = JSON.parse(msg.payload);
+    if (payload.dispatchId === review.dispatch) verdicts.push({ msg, payload });
+  }
+  const verdict = verdicts[0];
+  requireFact(verdicts.length === 1 && verdict.payload.taskId === review.task &&
+    verdict.payload.outcome === 'succeeded' && verdict.msg.subject === subject &&
+    Math.floor(review.completed / 1000) === Math.floor(Date.parse(verdict.msg.created_at) / 1000),
+    '未查到本次派工唯一匹配的独立评审通过回执');
+  return verdict.msg.id;
+}
+
 function validateReview(source, issue, data, last, prior, hint) {
-  const { after, id, workspace } = issue;
-  const fields = { dependenciesMet: data.dependenciesMet, conflictFree: data.conflictFree, localOnly: !data.publishable };
+  const { after, id, workspace, history } = issue;
+  const merging = data.action === 'merge';
+  const record = merging ? prior.at(-1) : last;
+  const plan = record?.data;
   const ids = data.implementations;
   requireFact(Array.isArray(ids) && ids.length && new Set(ids).size === ids.length, '缺少唯一实现派工清单' + hint);
-  fields.implementers = ids.map(dispatch => receipt(source.orca, issue, dispatch));
-  if (data.action === 'merge') {
-    const review = receipt(source.orca, issue, after);
-    const plan = prior.findLast(e => e.data?.action === 'review' && e.data.sha === data.sha)?.data;
-    if (plan) requireFact(plan.base === data.base && plan.reviewer === review.agent &&
-      Array.isArray(plan.implementations) && plan.implementations.every(dispatch => ids.includes(dispatch)),
-      '实际评审与送审记录冲突');
-    requireFact(review.succeeded && review.completed <= last.created && last.time === last.created &&
-      fields.implementers.every(i => i.completed <= review.completed), '最新派工未成功结束或记录早于评审完成');
-    fields.tests = { passed: data.testsPassed, sha: data.sha };
-    fields.review = { ...review, passed: data.reviewPassed, issue: id, record: String(last.id),
-      workspaceId: workspace.id, readOnly: data.readOnly, sha: data.sha, base: data.base };
-    fields.previousPreviewVerified = data.previousPreviewVerified;
-  }
-  return fields;
+  requireFact(record && Number.isSafeInteger(record.id) && record.time === record.created &&
+    same(plan, { action: 'review', issue: id, base: data.base, sha: issue.head, context: reviewContext(issue),
+      publishable: true, dependenciesMet: true, conflictFree: true, testsPassed: true }) &&
+    /^[0-9a-f]{20}$/.test(plan.round) && Number.isSafeInteger(plan.passedTests) && plan.passedTests > 0 &&
+    plan.after === history[merging ? 1 : 0]?.dispatchId && plan.after &&
+    JSON.stringify(plan.implementations) === JSON.stringify(ids),
+    '缺少本轮同版本、同工作区及相同实现清单的有效送审和验收记录' + hint);
+  const implementers = ids.map(dispatch => receipt(source.orca, issue, dispatch));
+  requireFact(implementers.every(i => i.succeeded && i.completed <= record.created),
+    '实施派工未成功结束或晚于送审');
+  const subject = passSubject(issue, record);
+  if (!merging) return { dependenciesMet: plan.dependenciesMet, conflictFree: plan.conflictFree,
+    localOnly: false, implementers, subject };
+  requireFact(data.plan === record.id && data.round === plan.round && record.id < last.id &&
+    last.created === last.time && !prior.slice(0, -1).some(e => e.data?.action === 'merge' && e.data.after === after),
+    '合入记录未绑定本轮送审或回执已用' + hint);
+  const review = receipt(source.orca, issue, after);
+  requireFact(history[0]?.state === 'succeeded' && review.succeeded && review.agent === plan.reviewer && after !== plan.after &&
+    record.created < review.started && review.started <= review.completed && review.completed <= last.created,
+    '评审类型或时序错误，评审停止或记录早于评审完成');
+  const verdictId = verifyVerdict(source.orca, review, subject);
+  return { implementers, localOnly: false, previousPreviewVerified: data.previousPreviewVerified,
+    tests: { passed: plan.testsPassed, sha: plan.sha },
+    reviewPlan: { ...plan, workspaceId: workspace.id, created: record.created },
+    review: { ...review, verdictId, round: data.round, recorded: last.created, passed: true, issue: id, record: String(last.id),
+      workspaceId: workspace.id, readOnly: data.readOnly, sha: plan.sha, base: plan.base } };
 }
 
 export function workflow(argv, read = run, owner = lockOwner) {
@@ -328,7 +403,7 @@ export function workflow(argv, read = run, owner = lockOwner) {
   };
   checkLock();
   const { issues, target } = snapshot(src, number);
-  const audit = checkWorkflow({ issues, action: 'audit' });
+  const audit = checkWorkflow({ issues, action: 'audit', number });
   requireFact(!audit.length, audit.join('，'));
   if (action === 'audit') {
     let result = '#' + number + ' 三处状态一致，开放 ' + issues.length +
@@ -363,7 +438,9 @@ export function workflow(argv, read = run, owner = lockOwner) {
     manual: action === 'claim', reviewer, runId, lockOwner: runId });
   requireFact(!errors.length, errors.join('，'));
   checkLock();
-  return '#' + number + ' ' + action + ' 核对通过，主线 ' + actualMain + (target.head ? '，任务提交 ' + target.head : '');
+  const instruction = target.subject ? '\n评审员仅在核对本轮验收依据且独立通过时，worker_done 使用精确标题\n' + target.subject : '';
+  return '#' + number + ' ' + action + ' 核对通过，主线 ' + actualMain +
+    (target.head ? '，任务提交 ' + target.head : '') + instruction;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

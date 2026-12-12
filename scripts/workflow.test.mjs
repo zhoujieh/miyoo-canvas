@@ -14,15 +14,17 @@ function row(number, label = 'in-progress', board = 'In Progress') {
       nodes: [{ project: { id: 'PVT_kwHOALfIWM4BvaXL' }, fieldValueByName: { name: board } }] } };
 }
 function tree(n) {
-  return { id: 'repo::' + n, repoId: 'repo', linkedIssue: n, displayName: 'issue-' + n + '-样例',
+  const checkout = 'work-' + n;
+  return { id: 'repo::' + checkout, path: checkout, git: { path: checkout, branch: 'refs/heads/issue-' + n + '-样例', head: sha }, repoId: 'repo', linkedIssue: n, displayName: 'issue-' + n + '-样例',
     hostId: 'local', workspaceStatus: 'in-progress', head: sha, branch: 'refs/heads/issue-' + n + '-样例' };
 }
 function worker(id, n = 7) {
-  return { workspace: 'repo::' + n, dispatchId: id, state: 'succeeded', liveness: 'exited', terminalState: 'released' };
+  return { workspace: 'repo::work-' + n, dispatchId: id, state: 'succeeded', liveness: 'exited', terminalState: 'released' };
 }
 function comment(data, id = 1) {
+  const time = new Date(Date.parse('2026-12-10T10:00:00Z') + id * 60000).toISOString();
   return { user: { login: 'zhoujieh' }, author_association: 'OWNER', id,
-    created_at: '2026-12-10T11:00:00Z', updated_at: '2026-12-10T11:00:00Z',
+    created_at: time, updated_at: time,
     html_url: 'https://github.com/zhoujieh/miyoo-ux-canvas/issues/7#issuecomment-' + id,
     body: typeof data === 'string' ? data : 'miyoo-workflow ' + JSON.stringify(data) };
 }
@@ -40,16 +42,18 @@ function fixture() {
     }
     if (bin === 'git') {
       if (cmd === 'rev-parse') return '模拟公用目录';
+      if (cmd === 'worktree') return f.checkouts ?? f.trees.map(t =>
+        'worktree ' + t.path + '\0HEAD ' + t.head + '\0branch ' + t.branch + '\0\0').join('');
       if (cmd === 'log') return f.message;
       if (cmd === 'merge-base') {
         if (f.diverged) throw Error('主线不包含');
         return '';
       }
-      const ref = 'refs/heads/' + branch;
+      const ref = 'refs/heads/' + (f.branch ?? branch);
       if (cmd === 'ls-remote') return f.main + '\trefs/heads/main' + (f.trees.some(t => t.linkedIssue === 7) ? '\n' + f.remote + '\t' + ref : '');
       assert.equal(cmd, 'for-each-ref');
       return 'refs/heads/main ' + f.main + ' refs/remotes/origin/main' +
-        (f.trees.some(t => t.linkedIssue === 7) ? '\n' + ref + ' ' + sha + ' refs/remotes/origin/' + branch : '');
+        (f.trees.some(t => t.linkedIssue === 7) ? '\n' + ref + ' ' + sha + ' ' + (f.tracking ?? 'refs/remotes/origin/' + (f.branch ?? branch)) : '');
     }
     assert.equal(bin, 'orca');
     const wrap = result => JSON.stringify({ ok: true, result });
@@ -61,10 +65,17 @@ function fixture() {
       return wrap({ workers: second ? f.pool.slice(1) : f.pool.slice(0, 1),
         nextCursor: second ? null : 'page', scope: { source: f.scope } });
     }
+    if (sub === 'inbox') {
+      assert.equal(args[args.indexOf('--terminal') + 1], 'run:run_test');
+      return wrap({ messages: f.verdicts });
+    }
     assert.equal(sub, 'worker-show');
     const id = args[args.indexOf('--dispatch') + 1];
-    return wrap({ dispatch: { id, status: 'completed', completedAt: f.completed ?? '2026-12-10T10:00:00Z' },
-      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::7', state: 'succeeded',
+    const review = id === 'ctx_b';
+    return wrap({ dispatch: { id, status: 'completed', runId: 'run_test', taskId: 'task_test', assigneeHandle: 'sender',
+      dispatchedAt: review ? f.started ?? '2026-12-10 10:01:10' : '2026-12-10 09:00:00',
+      completedAt: review ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z' },
+      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::work-7', state: review ? f.state ?? 'succeeded' : 'succeeded',
         startOptions: { agent: f.agents[id], launch: { effective: { agent: f.effective?.[id] } } } } });
   };
   f.run = (action, ...more) => workflow([action, '7', '--run', 'r', ...more], f.read, f.owner);
@@ -77,6 +88,21 @@ function fixture() {
     });
     f.comments.push(comment({ ...template, ...extra }, f.comments.length + 1));
     return template;
+  };
+  f.plan = () => {
+    f.pool = [worker('ctx_a')];
+    const args = ['--agent', 'claude'];
+    f.record('review', { implementations: ['ctx_a'], passedTests: 25 }, ...args);
+    const subject = f.run('review', ...args).split('\n').at(-1);
+    assert.match(subject, /^MiYoo #7 评审通过 [0-9a-f]{20}$/);
+    f.verdicts = [{ id: 'msg_review', type: 'worker_done', subject, run_id: 'run_test', from_handle: 'sender',
+      to_handle: 'run:run_test', created_at: '2026-12-10T10:01:40Z',
+      payload: JSON.stringify({ dispatchId: 'ctx_b', taskId: 'task_test', outcome: 'succeeded' }) }];
+  };
+  f.approve = () => {
+    f.plan();
+    f.pool.unshift(worker('ctx_b'));
+    f.record('merge', { implementations: ['ctx_a'] });
   };
   return f;
 }
@@ -132,7 +158,7 @@ test('四席中原区评审与返工不重复占位，换轮或换派工不沿�
   const f = fixture();
   f.rows.push(row(1), row(2), row(3));
   const review = ['--agent', 'claude'];
-  f.record('review', { implementations: ['ctx_a'] }, ...review);
+  f.record('review', { implementations: ['ctx_a'], passedTests: 25 }, ...review);
   assert.match(f.run('review', ...review), /通过/);
   f.agents.ctx_a = 'claude';
   assert.throws(() => f.run('review', ...review), /不独立/);
@@ -146,25 +172,38 @@ test('四席中原区评审与返工不重复占位，换轮或换派工不沿�
 
 test('超过两轮须有本轮特批和本单依据，禁止默认零轮', () => {
   const f = fixture();
-  f.comments = [comment('本轮授权依据')];
+  f.comments = [comment('普通仓主评论')];
   const template = f.record('retry', { retries: 2 });
   assert.throws(() => f.run('retry'), /特批/);
-  f.comments[1] = comment({ ...template, retries: 2, approvedRound: 3, approvedByAjie: true, approval: f.comments[0].html_url }, 2);
+  const retry = { ...template, retries: 2, approvedRound: 3, approvedByAjie: true, approval: f.comments[0].html_url };
+  f.comments[1] = comment(retry, 2);
+  assert.throws(() => f.run('retry'), /专项授权/);
+  const { context, round, after } = template;
+  const grant = { action: 'approve-retry', issue: 7, base, sha, context, round, after, approvedRound: 3, approvedByAjie: true };
+  f.comments[0] = comment(grant);
   assert.match(f.run('retry'), /通过/);
-  f.comments[1] = comment({ ...template, retries: 2, approvedRound: 4, approvedByAjie: true, approval: f.comments[0].html_url }, 2);
+  for (const change of [{ issue: 8 }, { round: 'old' }, { sha: base }, { approvedRound: 4 }, { action: 'resume' }]) {
+    f.comments[0] = comment({ ...grant, ...change });
+    assert.throws(() => f.run('retry'), /专项授权/);
+  }
+  f.comments[0] = comment(grant);
+  f.comments[1] = comment({ ...retry, approvedRound: 4 }, 2);
   assert.throws(() => f.run('retry'), /特批/);
   f.comments[1] = comment(template, 2);
   assert.throws(() => f.run('retry'), /轮次/);
+  f.comments[1] = comment(retry, 2);
+  f.comments.push(comment(retry, 3));
+  assert.throws(() => f.run('retry'), /专项授权/);
 });
 
 test('合入核对真实派工、评论、SHA 与来源，不回退旧通过记录', () => {
   const f = fixture();
-  f.record('merge', { implementations: ['ctx_a'] });
+  f.approve();
   assert.match(f.run('merge'), /通过/);
   for (const change of [{ sha: base }, { testsPassed: false }, { reviewPassed: false }, { readOnly: false },
     { base: sha }, { after: 'ctx_a' }, { implementations: ['ctx_b'] }]) {
-    const bad = { ...JSON.parse(f.comments[0].body.slice(15)), ...change };
-    f.comments.push(comment(bad, 2));
+    const bad = { ...JSON.parse(f.comments[1].body.slice(15)), ...change };
+    f.comments.push(comment(bad, 3));
     assert.throws(() => f.run('merge'));
     f.comments.pop();
   }
@@ -175,7 +214,7 @@ test('合入核对真实派工、评论、SHA 与来源，不回退旧通过记�
   assert.throws(() => f.run('merge'), /记录/);
   f.comments[0].user.login = 'zhoujieh';
   f.agents.ctx_b = 'codex';
-  assert.throws(() => f.run('merge'), /不独立/);
+  assert.throws(() => f.run('merge'), /不独立|评审类型/);
   f.agents.ctx_b = 'claude';
   f.other = 'other';
   assert.throws(() => f.run('merge'), /回执/);
@@ -189,14 +228,14 @@ test('合入核对真实派工、评论、SHA 与来源，不回退旧通过记�
 
 test('进入人工验收须已有通过记录、真实祖先关系及新主线预览核对', () => {
   const f = fixture();
-  f.record('merge', { implementations: ['ctx_a'] });
+  f.approve();
   f.main = sha;
   f.record('in-review');
   assert.match(f.run('in-review'), /通过/);
   f.diverged = true;
   assert.throws(() => f.run('in-review'), /主线不包含/);
   f.diverged = false;
-  f.comments.shift();
+  f.comments.splice(1, 1);
   assert.throws(() => f.run('in-review'), /合入前通过记录/);
 });
 
@@ -204,13 +243,24 @@ test('用临时命令替身核验真实 CLI 和 &&，拒绝后下游零动作，
   const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-workflow-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const f = fixture();
-  f.record('merge', { implementations: ['ctx_a'] });
-  for (const pass of [false, true]) {
+  f.approve();
+  for (const [kind, expected] of [
+    ['缺送审', /送审/], ['无新派工', /记录/], ['需返工', /通过回执/], ['远端', /远端/], ['正例', null],
+  ]) {
+    const pass = !expected;
     const replies = {};
     workflow(['merge', '7'], (bin, args) => {
       const value = f.read(bin, args);
-      replies[JSON.stringify([bin, ...args])] = !pass && args[0] === 'ls-remote'
-        ? value.replace(sha, base) : value;
+      let response = value;
+      if (kind === '远端' && args[0] === 'ls-remote') response = value.replace(sha, base);
+      if (kind === '缺送审' && args[1].includes('/comments')) response = JSON.stringify([f.comments.slice(1)]);
+      if (kind === '无新派工' && args[1] === 'worker-list') {
+        const page = JSON.parse(value);
+        page.result.workers = args.includes('--cursor') ? [] : [worker('ctx_a')];
+        response = JSON.stringify(page);
+      }
+      if (kind === '需返工' && args[1] === 'inbox') response = value.replace('评审通过', '需返工');
+      replies[JSON.stringify([bin, ...args])] = response;
       return value;
     });
     for (const bin of ['orca', 'gh', 'git']) {
@@ -222,7 +272,7 @@ test('用临时命令替身核验真实 CLI 和 &&，拒绝后下游零动作，
     const result = spawnSync('/bin/sh', ['-c', '"$1" scripts/workflow.mjs merge 7 && echo downstream', 'test', process.execPath],
       { cwd: new URL('../', import.meta.url), encoding: 'utf8', env: { PATH: dir } });
     assert.equal(result.status, pass ? 0 : 1, result.stderr);
-    if (!pass) assert.match(result.stderr, /远端/);
+    if (!pass) assert.match(result.stderr, expected);
     assert.equal(result.stdout.split('\n').filter(line => line === 'downstream').length, pass ? 1 : 0);
   }
 });
@@ -257,7 +307,7 @@ test('自动领单不得跳过编号更小的可领单，依赖和改动冲突�
 
 test('旧派工沿用实际启动类型，缺失、冲突及同类型评审一律拒绝', () => {
   const f = fixture();
-  f.record('merge', { implementations: ['ctx_a'] });
+  f.approve();
   f.agents.ctx_a = null;
   assert.throws(() => f.run('merge'), /回执或 Agent/);
   f.effective = { ctx_a: 'antigravity' };
@@ -266,4 +316,73 @@ test('旧派工沿用实际启动类型，缺失、冲突及同类型评审一�
   assert.throws(() => f.run('merge'), /不独立/);
   f.agents.ctx_a = 'codex';
   assert.throws(() => f.run('merge'), /回执或 Agent/);
+});
+
+test('audit、resume、retry 必须先核对 Git 实际检出、Orca 绑定、任务编号和同名上游', () => {
+  for (const action of ['audit', 'resume', 'retry']) {
+    const f = fixture();
+    if (action !== 'audit') f.record(action, { retries: 0 });
+    assert.match(f.run(action), /通过|一致/);
+    for (const mutate of [
+      x => { x.trees[0].linkedIssue = 8; },
+      x => { x.trees[0].git.path = 'wrong'; },
+      x => { x.trees[0].git.head = base; },
+      x => { x.trees[0].path = 'wrong'; },
+      x => { x.trees[0].repoId = 'other'; },
+      x => { x.checkouts = ''; },
+      x => { x.checkouts = 'worktree work-7\0HEAD ' + sha + '\0branch refs/heads/issue-8-样例\0\0'; },
+      x => { x.checkouts = 'worktree work-7\0HEAD ' + sha + '\0detached\0\0'; },
+      x => { x.tracking = ''; },
+      x => { x.tracking = 'refs/remotes/origin/issue-7-不同名'; },
+      x => { x.tracking = 'refs/remotes/backup/' + branch; },
+      x => { x.remote = base; },
+      x => { x.remote = ''; },
+      x => {
+        x.branch = 'issue-8-样例';
+        x.trees[0].branch = x.trees[0].git.branch = 'refs/heads/' + x.branch;
+      },
+    ]) {
+      const x = fixture();
+      x.comments = f.comments;
+      mutate(x);
+      assert.throws(() => x.run(action), /工作树|分支|上游|远端|绑定|工作区/, String(mutate));
+    }
+  }
+});
+
+test('合入拒绝无送审、旧派工、错提交、证据改写、未实测和非本轮独立通过回执', () => {
+  const update = (entry, fields) => {
+    entry.body = 'miyoo-workflow ' + JSON.stringify({ ...JSON.parse(entry.body.slice(15)), ...fields });
+  };
+  for (const mutate of [
+    f => { f.comments.shift(); },
+    f => { f.pool.shift(); update(f.comments[1], { after: 'ctx_a' }); },
+    f => { f.started = '2026-12-10 10:00:59'; },
+    f => { f.state = 'stopped'; },
+    f => { f.pool[0].state = 'stopped'; },
+    f => { f.pool[0].workspace = 'repo::work-9'; },
+    f => { f.pool.splice(1, 0, worker('ctx_intervening')); },
+    f => { f.comments[0].updated_at = '2026-12-10T10:01:01Z'; },
+    f => { f.comments[0].body += '\n事后改写'; },
+    f => { f.verdicts = []; },
+    f => { f.verdicts.push(f.verdicts[0]); },
+    f => { f.verdicts[0].subject = '完成评审，需返工'; },
+    f => { f.verdicts[0].from_handle = 'other'; },
+    f => { f.verdicts[0].run_id = 'run_other'; },
+    f => { f.verdicts[0].payload = f.verdicts[0].payload.replace('ctx_b', 'ctx_old'); },
+    f => { f.verdicts[0].payload = f.verdicts[0].payload.replace('task_test', 'task_other'); },
+    f => { f.verdicts[0].payload = f.verdicts[0].payload.replace('succeeded', 'failed'); },
+    f => { f.verdicts[0].created_at = '2026-12-10T10:00:59Z'; },
+    f => { f.rows[0].body += '新增验收项'; },
+    ...[{ issue: 8 }, { sha: base }, { base: sha }, { reviewer: 'codex' }, { after: 'ctx_b' },
+      { passedTests: 0 }, { passedTests: 26 }, { testsPassed: false }, { implementations: [] },
+      { context: '错工作区' }].map(change => f => update(f.comments[0], change)),
+    ...[{ plan: 0 }, { round: '其它轮次' }, { after: 'ctx_a' }, { implementations: ['ctx_b'] },
+      { testsPassed: false }].map(change => f => update(f.comments[1], change)),
+  ]) {
+    const f = fixture();
+    f.approve();
+    mutate(f);
+    assert.throws(() => f.run('merge'), undefined, String(mutate));
+  }
 });

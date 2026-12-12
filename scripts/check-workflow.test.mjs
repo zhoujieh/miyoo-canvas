@@ -10,7 +10,9 @@ const merge = { ...ready, labels: ['in-progress'], board: 'In Progress',
   delivery: { sha: head, branch, workspaceId: 'w' }, activeBranches: [branch], upstream: 'origin/' + branch,
   previousPreviewVerified: true, main, branch, head, remote: head, localOnly: false, message: '合入 Refs #7',
   tests: { sha: head, passed: true }, implementers: [{ agent: 'a', dispatch: 'one' }, { agent: 'b', dispatch: 'two' }],
-  review: { readOnly: true, workspaceId: 'w', sha: head, base: main, agent: 'c', dispatch: 'three', passed: true, issue: 7, record: '评论' } };
+  reviewPlan: { issue: 7, workspaceId: 'w', round: 'round', sha: head, base: main, reviewer: 'c',
+    after: 'two', created: 10, passedTests: 25 },
+  review: { round: 'round', verdictId: 'receipt', started: 11, completed: 12, recorded: 13, readOnly: true, workspaceId: 'w', sha: head, base: main, agent: 'c', dispatch: 'three', passed: true, issue: 7, record: '评论' } };
 const done = { ...merge, labels: [], closed: true, board: 'Done', accepted: head, acceptanceRecord: '通过',
   workspace: { ...merge.workspace, status: 'completed' }, localMainContains: true, remoteMainContains: true,
   saved: true, pushed: true, clean: true, noTerminal: true, noOpenPR: true, noDependents: true, refsRechecked: true };
@@ -40,7 +42,8 @@ test('认领核对三处状态、锁、前置和去重后的席位，停工待�
 
 test('交付、验收和独立评审必须指向同一提交及当前基线', () => {
   assert.deepEqual(run('merge', merge), []);
-  reject('merge', merge, [{ previousPreviewVerified: false }, { tests: { passed: true, sha: main } }, { remote: main }, { localOnly: true },
+  reject('merge', merge, [{ reviewPlan: undefined }, { reviewPlan: { ...merge.reviewPlan, after: 'three' } },
+    { reviewPlan: { ...merge.reviewPlan, sha: main } }, { previousPreviewVerified: false }, { tests: { passed: true, sha: main } }, { remote: main }, { localOnly: true },
     { message: 'Refs #7 Closes #7' }, { upstream: 'origin/main' }, { activeBranches: [branch, 'other'] },
     ...[{ readOnly: false }, { workspaceId: 'other' }, { agent: 'a' }, { agent: 'b' }, { dispatch: 'two' }, { passed: false }, { issue: 8 },
       { base: head }, { sha: main }, { record: '' }].map(change => ({ review: { ...merge.review, ...change } }))]);

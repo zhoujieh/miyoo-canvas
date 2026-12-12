@@ -34,10 +34,19 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
       !(labels.includes('blocked') && issue.waitingForUser === true && running === false && claimed === false))) seats.add(id);
   }
   check(seats.size <= limits.seats, '执行超出四席');
-  if (action === 'audit') return errors;
+  if (action === 'audit' && number == null) return errors;
   const issue = issues.find(i => i.id === number);
   if (!issue) return [...errors, '目标 Issue 缺失'];
   const { labels, workspace, delivery, review, head, branch } = issue;
+  const fresh = !workspace && !labels.some(label => ['in-progress', 'in-review'].includes(label));
+  if (!fresh) {
+    check(named(workspace?.id) && workspace.id === delivery?.workspaceId, '交付工作区不符');
+    check(new RegExp('^issue-' + number + '-[一-龥a-zA-Z0-9-]*[一-龥][一-龥a-zA-Z0-9-]*$').test(branch) &&
+      branch === delivery?.branch && issue.upstream === 'origin/' + branch &&
+      Array.isArray(issue.activeBranches) && issue.activeBranches.length === 1 && issue.activeBranches[0] === branch, '任务分支不符');
+    check(sha(head) && head === delivery?.sha && head === issue.remote, '交付提交或远端不符');
+  }
+  if (action === 'audit') return errors;
   const starting = ['claim', 'resume', 'retry', 'review'].includes(action);
   if (starting) {
     check(named(runId) && lockOwner === runId, '未持有本轮认领锁');
@@ -60,11 +69,7 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
     if (action === 'resume') return errors;
   }
   check(['deliver', 'review', 'merge', 'remove-local', 'remove-remote'].includes(action), '动作无效');
-  check(named(workspace?.id) && workspace.id === delivery?.workspaceId, '交付工作区不符');
-  check(new RegExp('^issue-' + number + '-[一-龥a-zA-Z0-9-]*[一-龥][一-龥a-zA-Z0-9-]*$').test(branch) &&
-    branch === delivery?.branch && issue.upstream === 'origin/' + branch &&
-    Array.isArray(issue.activeBranches) && issue.activeBranches.length === 1 && issue.activeBranches[0] === branch, '任务分支不符');
-  check(sha(head) && head === delivery?.sha && head === issue.remote && issue.localOnly === false, '交付提交或远端不符');
+  check(!fresh && issue.localOnly === false, '缺少可交付的工作区');
   if (['deliver', 'review', 'merge'].includes(action)) {
     check(!issue.closed && labels.includes('in-progress') && !labels.includes('blocked'), '不在可交付阶段');
     check(new RegExp('\\bRefs #' + number + '\\b').test(issue.message) &&
@@ -82,6 +87,13 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
     check(review?.passed === true && review.sha === head && review.issue === number && review.readOnly === true &&
       named(workspace?.id) && review.workspaceId === workspace.id &&
       named(review.record) && sha(issue.main) && review.base === issue.main, '评审记录或基线不符');
+    const plan = issue.reviewPlan;
+    check(named(plan?.round) && plan.round === review?.round && plan.sha === head && plan.base === issue.main &&
+      plan.issue === number && plan.workspaceId === workspace?.id && plan.reviewer === review?.agent &&
+      named(plan.after) && plan.after !== review?.dispatch && named(review?.verdictId) &&
+      Number.isSafeInteger(plan.passedTests) && plan.passedTests > 0 &&
+      plan.created < review.started && review.started <= review.completed && review.completed <= review.recorded,
+    '送审计划、验收或评审时序不符');
     check(named(review?.dispatch) && Array.isArray(issue.implementers) &&
       issue.implementers.every(i => i.dispatch?.trim() !== review.dispatch.trim()), '评审派工冲突');
   } else {
