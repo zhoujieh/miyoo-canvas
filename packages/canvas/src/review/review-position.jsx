@@ -44,6 +44,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
         anchors.get(item.scene).push({ id, anchor: item['x-anchor'] });
       }
       for (const item of review.items) include(item);
+      if (review.note && !review.items.some(item => item.id === review.note.id)) include(review.note);
       for (const draft of review.parked) include(draft.anchor, draft.id);
       if (review.draft?.type === 'add') include(review.draft.anchor, review.draft.id);
       for (const id of boards.keys()) {

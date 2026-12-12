@@ -12,6 +12,7 @@ export const DELIVERY_PHASE = Object.freeze({
   NOTIFIED: 'notified',
   ACKED: 'acked',
   DONE: 'done',
+  UNCONFIRMED: 'unconfirmed',
   ERROR: 'error',
 });
 
@@ -36,8 +37,16 @@ export const styleItemKey = (sceneId, selector, prop) => `style:${sceneId}::${se
 export const commentItemKey = annotationId => `comment:${annotationId}`;
 
 export function isOpenChangeItem(item) {
-  if (!item || item.legacyResolved) return false;
+  if (!item || item.legacyResolved || item.removedFromSource) return false;
+  if (item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING) return false;
   return item.status !== CHANGE_STATUS.VERIFIED;
+}
+
+export function canVerifyItem(item) {
+  if (!item || item.legacyResolved || item.removedFromSource) return false;
+  return item.status === CHANGE_STATUS.DONE
+    && !item.hasUnverifiedFollowUp
+    && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
 }
 
 export function createChangeSheetState({
@@ -368,15 +377,28 @@ export function resolveTargetBinding(bindings, { projectId, serviceId = null, sc
  * - 返修时仅发新增待改项或 revision > deliveredRevision 的未验证返修项。
  */
 export function selectDeliverableItems(state) {
-  const openItems = state.items.filter(isOpenChangeItem);
+  const openItems = (state?.items ?? []).filter(item =>
+    isOpenChangeItem(item)
+    && item.anchorState !== 'orphaned'
+    && item.anchorState !== 'missing');
   const hasPriorDelivery = openItems.some(item => (item.deliveredRevision ?? 0) > 0);
   if (!hasPriorDelivery) {
-    return openItems.filter(item => item.status === CHANGE_STATUS.PENDING);
+    return openItems.filter(item => {
+      const rev = item.revision ?? 1;
+      const pendingRev = item.pendingDeliveredRevision ?? 0;
+      if (item.activeBatchId && pendingRev >= rev && !item.hasUnverifiedFollowUp) return false;
+      return item.status === CHANGE_STATUS.PENDING;
+    });
   }
-  return openItems.filter(item =>
-    item.status === CHANGE_STATUS.PENDING
-    || item.hasUnverifiedFollowUp
-    || (item.revision ?? 1) > (item.deliveredRevision ?? 0));
+  return openItems.filter(item => {
+    const rev = item.revision ?? 1;
+    const pendingRev = item.pendingDeliveredRevision ?? 0;
+    const deliveredRev = item.deliveredRevision ?? 0;
+    if (item.activeBatchId && pendingRev >= rev && !item.hasUnverifiedFollowUp) return false;
+    return item.status === CHANGE_STATUS.PENDING
+      || item.hasUnverifiedFollowUp
+      || (rev > deliveredRev && rev > pendingRev);
+  });
 }
 
 export function buildAgentDeliveryPayload(state, { batchId, generatedAt = new Date().toISOString() } = {}) {
@@ -774,8 +796,13 @@ export function markItemVerified(state, itemId, { now = new Date().toISOString()
 }
 
 export function deriveSheetSummary(state) {
-  const activeItems = state.items.filter(item => !item.legacyResolved);
-  const legacyItems = state.items.filter(item => item.legacyResolved && item.status !== CHANGE_STATUS.VERIFIED);
+  const items = state?.items ?? [];
+  const activeItems = items.filter(item =>
+    !item.legacyResolved
+    && !item.removedFromSource
+    && !(item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING));
+  const legacyItems = items.filter(item =>
+    item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED);
   const openItems = activeItems.filter(item => item.status !== CHANGE_STATUS.VERIFIED);
   const verifiedItems = activeItems.filter(item => item.status === CHANGE_STATUS.VERIFIED);
 
@@ -788,6 +815,9 @@ export function deriveSheetSummary(state) {
     done: 0,
     verified: verifiedItems.length,
     legacy: legacyItems.length,
+    orphaned: items.filter(item => item.anchorState === 'orphaned' && !item.removedFromSource).length,
+    missing: items.filter(item => item.anchorState === 'missing' && !item.removedFromSource).length,
+    removed: items.filter(item => item.removedFromSource === true).length,
   };
 
   for (const item of openItems) {
@@ -800,15 +830,21 @@ export function deriveSheetSummary(state) {
   const deliverable = selectDeliverableItems(state);
   const hasDeliveredUnverified = openItems.some(item => (item.deliveredRevision ?? 0) > 0);
   const hasReworkDelta = hasDeliveredUnverified && deliverable.length > 0;
+  const latestBatch = state?.latestBatch ?? state?.serverSummary?.latestBatch ?? state?.batches?.at?.(-1) ?? null;
+  const unconfirmedBatch = latestBatch?.status === 'unconfirmed' ? latestBatch : null;
+  const failedBatch = latestBatch?.status === 'delivery_failed' ? latestBatch : null;
+  const delivery = state?.delivery ?? {};
 
   let primaryAction = 'none';
   if (activeItems.length > 0 && counts.remaining === 0) {
     primaryAction = 'all_verified';
+  } else if (unconfirmedBatch) {
+    primaryAction = 'unconfirmed_batch';
   } else if (hasReworkDelta) {
     primaryAction = 'notify_rework';
   } else if (counts.done > 0 && counts.pending === 0 && counts.notified === 0 && counts.acked === 0) {
     primaryAction = 'refresh_verify';
-  } else if (state.delivery.inFlight || counts.notified > 0 || counts.acked > 0) {
+  } else if (delivery.inFlight || counts.notified > 0 || counts.acked > 0) {
     primaryAction = 'waiting_agent';
   } else if (deliverable.length > 0) {
     primaryAction = 'notify_agent';
@@ -819,8 +855,67 @@ export function deriveSheetSummary(state) {
     deliverableCount: deliverable.length,
     hasReworkDelta,
     shouldShowEntryPill: counts.remaining > 0,
-    canVerifyItems: counts.done > 0 || hasDeliveredUnverified,
+    canVerifyItems: openItems.some(canVerifyItem),
+    latestBatch,
+    unconfirmedBatch,
+    failedBatch,
     primaryAction,
+  };
+}
+
+export function hydrateServerChangeSheet(payload, local = {}) {
+  const data = payload?.data ?? {};
+  const batches = Array.isArray(data.batches) ? data.batches : [];
+  const latestBatch = payload?.summary?.latestBatch ?? batches.at(-1) ?? null;
+  const inFlight = Boolean(local.inFlight) || latestBatch?.status === 'preparing' || latestBatch?.status === 'sending';
+  const localError = typeof local.error === 'string' && local.error.trim() ? local.error.trim() : '';
+
+  let phase = DELIVERY_PHASE.IDLE;
+  let message = '';
+  if (inFlight) {
+    phase = DELIVERY_PHASE.NOTIFYING;
+    message = '正在通过宿主通知 Agent 修改…';
+  } else if (localError) {
+    phase = DELIVERY_PHASE.ERROR;
+    message = localError;
+  } else if (latestBatch?.status === 'delivery_failed') {
+    phase = DELIVERY_PHASE.ERROR;
+    message = latestBatch.errorMessage || '通知未能发出，原修改单已保留';
+  } else if (latestBatch?.status === 'unconfirmed') {
+    phase = DELIVERY_PHASE.UNCONFIRMED;
+    message = latestBatch.errorMessage || '通知已发往宿主，但暂未收到确认回执';
+  } else if (latestBatch?.status === 'notified') {
+    phase = DELIVERY_PHASE.NOTIFIED;
+    message = `已派发给 ${latestBatch.agentLabel || latestBatch.agentId || 'Agent'}，等待接单…`;
+  } else if (latestBatch?.status === 'acked') {
+    phase = DELIVERY_PHASE.ACKED;
+    message = `${latestBatch.agentLabel || latestBatch.agentId || 'Agent'} 已接单修改中…`;
+  } else if (latestBatch?.status === 'done') {
+    phase = DELIVERY_PHASE.DONE;
+    message = '';
+  }
+
+  return {
+    schema: data.schema || 'miyoo-unified-change-sheet/1',
+    projectId: payload?.projectId ?? data.projectId ?? local.projectId ?? 'default',
+    etag: payload?.etag ?? null,
+    selectedItemId: local.selectedItemId ?? data.selectedItemId ?? null,
+    items: Array.isArray(data.items) ? data.items : [],
+    batches,
+    latestBatch,
+    serverSummary: payload?.summary ?? null,
+    bindingSummary: payload?.bindingSummary ?? null,
+    delivery: {
+      phase,
+      inFlight,
+      batchId: latestBatch?.batchId ?? null,
+      requestId: null,
+      agentId: latestBatch?.agentId ?? null,
+      agentLabel: latestBatch?.agentLabel ?? null,
+      reason: latestBatch?.errorReason ?? null,
+      message,
+      updatedAt: latestBatch?.updatedAt ?? null,
+    },
   };
 }
 

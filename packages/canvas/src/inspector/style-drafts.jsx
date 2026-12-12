@@ -8,10 +8,21 @@ function pageInfo(board, frame) {
   return {
     sceneId: board.id, sceneTitle: board.title, route: frame.state.route,
     device: { w: board.w, h: board.h }, code: board.code,
+    serviceId: board.source?.service ?? null,
   };
 }
 
-export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, active }) {
+export function useStyleDrafts({
+  bridges,
+  board,
+  locateBoard,
+  onPick,
+  mode,
+  active,
+  onSyncDraftChange,
+  onSyncNoteChange,
+  onSyncClearDrafts,
+}) {
   useBridgeUpdates(bridges);
   const [selection, setSelection] = useState(null);
   const [location, setLocation] = useState(null);
@@ -211,6 +222,12 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       if (!sameStylePatch(before, after)) {
         saveHistory(recordHistory(steps.current, { page, target, before, after, group }));
       }
+      await onSyncDraftChange?.({
+        page,
+        element: target,
+        beforeDraft: before,
+        afterDraft: after,
+      });
     });
   }
 
@@ -224,6 +241,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const targetFrame = bridges.get(page.sceneId);
       const current = elementDraft(saved.current, page.sceneId, target.selector);
       let changes = value?.changes ?? [];
+      let nextTarget = target;
       if (targetFrame?.ready) {
         const existingDraft = saved.current.get(page.sceneId);
         const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
@@ -234,11 +252,19 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
         const result = await targetFrame.request('applyStyles', { selector: target.selector, patch: historyPatch(current, value) });
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
         changes = result.changes;
+        nextTarget = result.element;
         applied.current.set(page.sceneId, documentKey);
         updateSelection(documentKey, result.element, targetFrame);
       }
-      save(replaceDraft(saved.current, page, target, changes, current?.note ?? value?.note));
+      save(replaceDraft(saved.current, page, nextTarget, changes, current?.note ?? value?.note));
       saveHistory(next.history);
+      const syncedAfter = elementDraft(saved.current, page.sceneId, target.selector);
+      await onSyncDraftChange?.({
+        page,
+        element: nextTarget,
+        beforeDraft: current,
+        afterDraft: syncedAfter,
+      });
     });
     return true;
   }
@@ -259,6 +285,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       }
       save(remainder);
       saveHistory(emptyHistory());
+      await onSyncClearDrafts?.();
       if (remainder.size) throw new Error('部分页面未能还原，请重试');
       dismissSelection();
     });
@@ -266,13 +293,45 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
 
   function note(page, target, value) {
     const current = elementDraft(saved.current, page.sceneId, target.selector);
-    if (current) save(replaceDraft(saved.current, page, current, current.changes, value));
+    if (current) {
+      save(replaceDraft(saved.current, page, current, current.changes, value));
+      void onSyncNoteChange?.({ page, element: current, draft: current, note: value });
+    }
+  }
+
+  function pruneDeliveredForScene(sceneId, unsentDraftIds = []) {
+    if (!sceneId) return;
+    const keepSet = new Set(unsentDraftIds);
+    const current = saved.current.get(sceneId);
+    if (!current) {
+      applied.current.delete(sceneId);
+      return;
+    }
+    const nextElements = [];
+    for (const el of current.elements ?? []) {
+      const keptChanges = (el.changes ?? []).filter(change =>
+        keepSet.has(`style:${sceneId}::${el.selector}::${change.prop}`));
+      if (keptChanges.length) {
+        nextElements.push({ ...el, changes: keptChanges });
+      }
+    }
+    const next = new Map(saved.current);
+    if (nextElements.length) next.set(sceneId, { ...current, elements: nextElements });
+    else next.delete(sceneId);
+    applied.current.delete(sceneId);
+    save(next);
+    saveHistory({
+      undo: steps.current.undo.filter(step =>
+        step.page?.sceneId !== sceneId || (step.after?.changes ?? []).some(c => keepSet.has(`style:${sceneId}::${step.target?.selector}::${c.prop}`))),
+      redo: steps.current.redo.filter(step =>
+        step.page?.sceneId !== sceneId || (step.after?.changes ?? []).some(c => keepSet.has(`style:${sceneId}::${step.target?.selector}::${c.prop}`))),
+    });
   }
 
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply,
     selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
-    handoff, drafts, locate, edit, note, clear, notice, pending, restore,
+    handoff, drafts, locate, edit, note, clear, pruneDeliveredForScene, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
     selectedPage: key && board ? (sameDraftRoute && currentDraft ? currentDraft : pageInfo(board, frame)) : null,
   };

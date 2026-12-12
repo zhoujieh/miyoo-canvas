@@ -238,4 +238,23 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.match(bubbleMarkup, /阿杰/);
   assert.match(bubbleMarkup, /标记已验证/);
   assert.match(bubbleMarkup, /继续回复/);
+  assert.match(bubbleMarkup, /更多操作/);
+
+  // 3. overlays===false（showPassivePins=false）时隐藏被动图钉，保留评论模式作者设置芯片与指针头像
+  const hiddenPassiveMarkup = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    showPassivePins: false,
+    commentMode: true,
+    pointer: { x: 240, y: 180 },
+    pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
+    parked: [{ id: 'p-1', scene: 'cart', x: 120, y: 120 }],
+    itemsById: new Map([['a-1', note]]),
+    bounds,
+    authorProfile,
+    onChangeAuthorName: () => {},
+  }));
+  assert.match(hiddenPassiveMarkup, /data-testid="comment-author-chip"/);
+  assert.match(hiddenPassiveMarkup, /data-testid="comment-pointer-avatar"/);
+  assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-screen-pin"/);
+  assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
 });

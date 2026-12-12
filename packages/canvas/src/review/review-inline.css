@@ -4,14 +4,26 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 25;
+}
+
+.canvas-inline-stage .canvas-pin-layer {
+  z-index: 24;
 }
 
 .canvas-inline-dismiss {
   position: fixed;
   inset: 0;
+  z-index: 20;
   pointer-events: auto;
   background: transparent;
+}
+
+.canvas-inline-author-chip {
+  position: fixed;
+  top: calc(var(--workspace-gutter, 16px) + 44px);
+  right: var(--workspace-gutter, 16px);
+  z-index: 26;
+  pointer-events: auto;
 }
 
 .canvas-comment-pointer-avatar {

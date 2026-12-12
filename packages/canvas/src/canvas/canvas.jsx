@@ -52,8 +52,9 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
-  mode, onMode, review, bridges, runtime, previews = [], mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards }) {
+  mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
+  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards,
+  cameraControlRef, changeItemsByAnnotationId, onMarkVerified }) {
   const sceneAgents = useMemo(() => {
     const visible = agents.filter(agent => agentInScene(agent, scene));
     return visible.length ? visible : noAgents;
@@ -61,6 +62,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
+  const [pointer, setPointer] = useState(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
   const stopCamera = useCallback(() => {
@@ -267,6 +269,18 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     const previous = adapter.getCamera();
     adapter.setCamera({ ...previous, x: previous.x - dx / previous.s, y: previous.y - dy / previous.s });
   }, [adapter]);
+
+  useEffect(() => {
+    if (mode !== 'comment') setPointer(null);
+  }, [mode]);
+
+  useEffect(() => {
+    if (!cameraControlRef) return;
+    cameraControlRef.current = { pan };
+    return () => {
+      if (cameraControlRef.current?.pan === pan) cameraControlRef.current = null;
+    };
+  }, [cameraControlRef, pan]);
 
   useEffect(() => {
     if (!active) return;
@@ -486,7 +500,16 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
       data-density={canvasDensity(zoom)}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
-      onPointerDown={beginPan} onPointerMove={event => { moveBoardDrag(event); guides.move(event); movePan(event); }}
+      onPointerDown={beginPan} onPointerMove={event => {
+        moveBoardDrag(event);
+        guides.move(event);
+        movePan(event);
+        if (mode === 'comment') {
+          if (event.target.closest?.('[data-canvas-controls]')) setPointer(null);
+          else setPointer({ x: event.clientX, y: event.clientY });
+        }
+      }}
+      onPointerLeave={() => { if (mode === 'comment') setPointer(null); }}
       onPointerUp={event => { void dropBoard(event); guides.end(event); endPan(event); }}
       onPointerCancel={event => { if (boardGesture.current?.id === event.pointerId) stopBoardDrag(); }}
       onClickCapture={event => {
@@ -518,12 +541,15 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
-        mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}
-        onToggleInspector={onToggleInspector} onOpenReview={onOpenReview}
+        mode={mode} onMode={onMode} mobile={mobile}
         overlays={overlays} onToggleOverlays={onToggleOverlays} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
-      visible={active && overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+      visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
+      overlays={overlays} mode={mode} pointer={pointer}
+      changeItemsByAnnotationId={changeItemsByAnnotationId}
+      onMarkVerified={onMarkVerified}
+      onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;

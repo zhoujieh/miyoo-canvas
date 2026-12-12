@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, Code, HStack, IconButton, Text, TextInput, VStack } from '../ui/controls';
-import { PanelHeader, PanelShell, Pill } from '../ui';
+import { PanelAlertDialog, PanelHeader, PanelShell, Pill } from '../ui';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
-import { ReviewAvatar } from '../review/review-author-popover';
+import { ReviewAuthorPopover, ReviewAvatar } from '../review/review-author-popover';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
 import {
   CHANGE_STATUS,
   DELIVERY_PHASE,
+  canVerifyItem,
   deriveSheetSummary,
   describeChangeKind,
   groupChangeItems,
@@ -102,7 +103,6 @@ function GenericSummary({ item }) {
 function ChangeItemRow({
   item,
   selected,
-  canVerify,
   authorProfile,
   missingTarget,
   onLocate,
@@ -115,7 +115,16 @@ function ChangeItemRow({
   const descriptor = describeChangeKind(item.kind, item.kindLabel);
   const verified = item.status === CHANGE_STATUS.VERIFIED;
   const legacyResolved = Boolean(item.legacyResolved) && !verified;
-  const statusLabel = legacyResolved ? '旧已处理（待确认）' : (STATUS_LABELS[item.status] ?? '待发送');
+  const verifiable = canVerifyItem(item);
+  const canReply = !verified && !legacyResolved && !item.removedFromSource
+    && ((item.deliveredRevision ?? 0) > 0 || item.status === CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp);
+  const statusLabel = item.removedFromSource
+    ? '源评论已删除'
+    : legacyResolved
+      ? '旧已处理（待确认）'
+      : item.hasUnverifiedFollowUp
+        ? '待返修'
+        : (STATUS_LABELS[item.status] ?? '待发送');
 
   function submitReply(event) {
     event?.preventDefault?.();
@@ -143,18 +152,30 @@ function ChangeItemRow({
       <Text type="caption" color="secondary">{statusLabel}</Text>
     </button>
 
-    {missingTarget && (
+    {(missingTarget || item.anchorState === 'missing') && (
       <Text type="caption" role="status" className="change-sheet-status-error">
         当前页面未找到目标元素，已保留原条目
       </Text>
     )}
+    {item.anchorState === 'orphaned' && (
+      <Text type="caption" role="status" className="change-sheet-status-warning">
+        未锚定到页面元素，请在画布中重新定位或补充说明
+      </Text>
+    )}
+    {item.agentSummary && !verified && (
+      <Text type="caption" color="secondary">回执：{item.agentSummary}</Text>
+    )}
 
-    {!verified && !legacyResolved && (canVerify || item.status === CHANGE_STATUS.DONE) && (
+    {(verifiable || canReply) && !legacyResolved && (
       <div className="change-sheet-row-actions">
-        <Button size="sm" variant="secondary" label="标记已验证"
-          icon={<Glyph name="Check" />} onClick={() => onVerify?.(item.id)} />
-        <Button size="sm" variant="ghost" label={replyOpen ? '收起评论' : '评论'}
-          onClick={() => setReplyOpen(prev => !prev)} />
+        {verifiable && (
+          <Button size="sm" variant="secondary" label="标记已验证"
+            icon={<Glyph name="Check" />} onClick={() => onVerify?.(item.id)} />
+        )}
+        {canReply && (
+          <Button size="sm" variant="ghost" label={replyOpen ? '收起评论' : '评论'}
+            onClick={() => setReplyOpen(prev => !prev)} />
+        )}
       </div>
     )}
 
@@ -162,8 +183,6 @@ function ChangeItemRow({
       <div className="change-sheet-row-actions">
         <Button size="sm" variant="secondary" label="转为待改"
           onClick={() => onRestoreLegacy?.(item.id)} />
-        <Button size="sm" variant="ghost" label="标记已验证"
-          onClick={() => onVerify?.(item.id)} />
       </div>
     )}
 
@@ -189,25 +208,36 @@ export function UnifiedChangeSheet({
   onClose,
   onLocateItem,
   onNotifyAgent,
+  onRetryBatch,
+  onSupersedeBatch,
   onRefreshCurrentPage,
   onVerifyItem,
   onAddFollowUpReply,
   onRestoreLegacyItem,
+  onChangeAuthorName,
+  onSelectAuthorPreset,
+  onUploadAuthorAvatar,
+  onResetAuthorAvatar,
 }) {
+  const [confirmSupersede, setConfirmSupersede] = useState(null);
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
   const pages = useMemo(() => {
-    const activeItems = state.items.filter(item => !item.legacyResolved || item.status === CHANGE_STATUS.VERIFIED);
+    const activeItems = (state?.items ?? []).filter(item =>
+      !item.removedFromSource && (!item.legacyResolved || item.status === CHANGE_STATUS.VERIFIED));
     return groupChangeItems(activeItems);
-  }, [state.items]);
+  }, [state?.items]);
   const legacyItems = useMemo(
-    () => state.items.filter(item => item.legacyResolved && item.status !== CHANGE_STATUS.VERIFIED),
-    [state.items],
+    () => (state?.items ?? []).filter(item =>
+      item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED),
+    [state?.items],
   );
 
-  if (!open) return null;
+  if (!open || !state) return null;
 
-  const { delivery } = state;
+  const { delivery, bindingSummary } = state;
   const hasError = delivery?.phase === DELIVERY_PHASE.ERROR && delivery?.message;
+  const unconfirmedBatch = summary.unconfirmedBatch;
+  const isUnconfirmed = delivery?.phase === DELIVERY_PHASE.UNCONFIRMED || Boolean(unconfirmedBatch);
 
   function renderFooterAction() {
     switch (summary.primaryAction) {
@@ -216,6 +246,21 @@ export function UnifiedChangeSheet({
           label={hasError ? '重试通知 Agent 修改' : '通知 Agent 修改'}
           isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
           onClick={() => onNotifyAgent?.('initial')} />;
+      case 'unconfirmed_batch':
+        return <div className="change-sheet-footer-actions">
+          {unconfirmedBatch && onRetryBatch && (
+            <Button size="sm" variant="secondary" width="100%"
+              label="校验回执并安全重试"
+              isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
+              onClick={() => onRetryBatch(unconfirmedBatch.batchId)} />
+          )}
+          {unconfirmedBatch && onSupersedeBatch && (
+            <Button size="sm" variant="primary" width="100%"
+              label="确认重复风险并废止重发"
+              isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
+              onClick={() => setConfirmSupersede(unconfirmedBatch)} />
+          )}
+        </div>;
       case 'waiting_agent':
         return <Button size="sm" variant="secondary" width="100%"
           label={delivery.message || `${delivery.agentLabel || 'Agent'} 修改中…`}
@@ -238,12 +283,25 @@ export function UnifiedChangeSheet({
     }
   }
 
-  return <PanelShell id="unified-change-sheet-popover" className="change-sheet-popover"
-    role="region" aria-label="修改单" data-testid="unified-change-sheet"
-    header={<PanelHeader title="修改单"
-      subtitle={summary.remaining > 0 ? `${summary.remaining} 项待办` : '已全部验证'}
-      onClose={onClose} />}>
+  return <>
+    <PanelShell id="unified-change-sheet-popover" className="change-sheet-popover"
+      role="region" aria-label="修改单" data-testid="unified-change-sheet"
+      header={<PanelHeader title="修改单"
+        subtitle={summary.remaining > 0 ? `${summary.remaining} 项待办` : '已全部验证'}
+        actions={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
+          onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
+          onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
+          placement="above" alignment="end" triggerLabel="设置评论作者与头像" /> : null}
+        onClose={onClose} />}>
       <div className="change-sheet-scroll">
+        {bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
+          <div className="change-sheet-banner" role="status">
+            <Text type="caption" className="change-sheet-status-warning">
+              {bindingSummary.message || '尚未配置可用的 Agent 绑定，派单前请确认本地绑定设置'}
+            </Text>
+          </div>
+        )}
+
         {!pages.length && !legacyItems.length && (
           <Text size="sm" color="secondary">当前项目暂无待改项。</Text>
         )}
@@ -262,7 +320,6 @@ export function UnifiedChangeSheet({
                 {element.items.map(item => (
                   <ChangeItemRow key={item.id} item={item}
                     selected={state.selectedItemId === item.id}
-                    canVerify={summary.canVerifyItems}
                     authorProfile={authorProfile}
                     missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
                     onLocate={onLocateItem}
@@ -281,7 +338,6 @@ export function UnifiedChangeSheet({
             {legacyItems.map(item => (
               <ChangeItemRow key={item.id} item={item}
                 selected={state.selectedItemId === item.id}
-                canVerify={false}
                 authorProfile={authorProfile}
                 missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
                 onLocate={onLocateItem}
@@ -297,10 +353,30 @@ export function UnifiedChangeSheet({
         {hasError && (
           <Text type="caption" role="status" className="change-sheet-status-error">{delivery.message}</Text>
         )}
-        {!hasError && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
+        {!hasError && isUnconfirmed && (
+          <Text type="caption" role="status" className="change-sheet-status-warning">
+            {unconfirmedBatch?.errorMessage || delivery?.message || '上一批次未收到确认回执，建议先校验回执；若确认废止重发，Agent 可能重复收到通知。'}
+          </Text>
+        )}
+        {!hasError && !isUnconfirmed && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
           <Text type="caption" role="status" color="secondary">{delivery.message}</Text>
         )}
         {renderFooterAction()}
       </footer>
-    </PanelShell>;
+    </PanelShell>
+
+    {confirmSupersede && (
+      <PanelAlertDialog isOpen
+        onOpenChange={nextOpen => { if (!nextOpen) setConfirmSupersede(null); }}
+        title="确认重复风险并废止重发？"
+        description="上一批次已发往宿主通道但未收到确认回执。废止后重发新批次可能会导致目标 Agent 收到两次指令。"
+        actionLabel="确认废止并重发"
+        isActionLoading={delivery.inFlight}
+        onAction={() => {
+          const targetId = confirmSupersede.batchId;
+          setConfirmSupersede(null);
+          onSupersedeBatch?.(targetId);
+        }} />
+    )}
+  </>;
 }

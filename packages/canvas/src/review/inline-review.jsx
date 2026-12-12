@@ -203,18 +203,13 @@ export function InlineCommentComposer({
 
 function CommentActionMenu({ onEdit, onDelete, disabled }) {
   const items = [
-    { key: 'edit', label: '编辑', icon: <Glyph name="Pencil" /> },
-    { key: 'delete', label: '删除', icon: <Glyph name="Trash2" />, isDestructive: true },
+    { id: 'edit', label: '编辑', icon: <Glyph name="Pencil" />, onClick: () => onEdit?.() },
+    { id: 'delete', label: '删除', icon: <Glyph name="Trash2" />, variant: 'destructive', onClick: () => onDelete?.() },
   ];
-  return <DropdownMenu label="更多操作" items={items} itemKey={item => item.key}
-    renderItem={item => item.label}
-    getItemProps={item => ({ icon: item.icon, isDestructive: item.isDestructive })}
-    onAction={key => {
-      if (key === 'edit') onEdit?.();
-      else if (key === 'delete') onDelete?.();
-    }}
-    trigger={<IconButton size="sm" variant="ghost" label="更多操作" isDisabled={disabled}
-      icon={<Glyph name="Ellipsis" />} />} />;
+  return <DropdownMenu placement="below" alignment="end" presentation="popover"
+    renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost"
+      label="更多操作" isDisabled={disabled} icon={<Glyph name="Ellipsis" />} />}
+    items={items} />;
 }
 
 /**
@@ -424,6 +419,7 @@ export function InlineCommentBubble({
  */
 export function InlineReviewOverlay({
   visible = true,
+  showPassivePins = true,
   commentMode = false,
   pointer = null,
   pins = emptyList,
@@ -482,17 +478,34 @@ export function InlineReviewOverlay({
 
   if (!visible) return null;
 
+  const visiblePins = showPassivePins
+    ? pins
+    : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList);
+  const visibleParked = showPassivePins ? parked : emptyList;
+
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
     {(isAdding || isViewing) && (
       <div className="canvas-inline-dismiss" aria-hidden="true"
         onClick={() => onDismiss?.()} />
     )}
 
-    <InlinePinLayer pins={pins} itemsById={itemsById} activeId={activeNote?.id ?? null}
-      hoveredId={hoveredId} draft={draft} draftPoint={draftPoint} parked={parked}
-      bounds={bounds} zoom={zoom} authorProfile={authorProfile}
-      onOpen={onOpen} onHoverChange={setHoveredId} onZoomCluster={onZoomCluster}
-      onResumeDraft={onResumeDraft} />
+    {(visiblePins.length > 0 || visibleParked.length > 0 || isAdding) && (
+      <InlinePinLayer pins={visiblePins} itemsById={itemsById} activeId={activeNote?.id ?? null}
+        hoveredId={hoveredId} draft={draft} draftPoint={draftPoint} parked={visibleParked}
+        bounds={bounds} zoom={zoom} authorProfile={authorProfile}
+        onOpen={onOpen} onHoverChange={setHoveredId} onZoomCluster={onZoomCluster}
+        onResumeDraft={onResumeDraft} />
+    )}
+
+    {commentMode && !isAdding && !isViewing && onChangeAuthorName && (
+      <div className="canvas-inline-author-chip ui-pill" data-testid="comment-author-chip"
+        onClick={event => event.stopPropagation()}>
+        <ReviewAuthorPopover profile={authorProfile}
+          onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
+          onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
+          showNameInTrigger placement="below" alignment="end" triggerLabel="设置评论头像与昵称" />
+      </div>
+    )}
 
     <CommentPointerAvatar visible={commentMode && !isAdding && !isViewing && !hoveredId}
       point={pointer} authorProfile={authorProfile} />

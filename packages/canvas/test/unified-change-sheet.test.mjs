@@ -14,10 +14,12 @@ import {
   beginAgentDelivery,
   buildAgentDeliveryPayload,
   buildRefreshAcceptanceSnapshot,
+  canVerifyItem,
   completeAgentDeliveryAttempt,
   createChangeSheetState,
   deriveSheetSummary,
   groupChangeItems,
+  hydrateServerChangeSheet,
   markItemVerified,
   reopenLegacyItem,
   selectDeliverableItems,
@@ -391,4 +393,66 @@ test('非模态修改单浮层与左下角胶囊按状态机渲染各阶段界�
   state = addSheetFollowUpReply(state, 'comment:a-count', { id: 'r-2', text: '仍然没显示件数' });
   const reworkHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
   assert.match(reworkHtml, /发送评论并通知 Agent 返修/);
+});
+
+test('canVerifyItem 与服务端水合严格校验可验证态并支持超时未确认批次恢复 UI', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+
+  assert.equal(canVerifyItem({ status: 'pending', revision: 1, deliveredRevision: 0 }), false);
+  assert.equal(canVerifyItem({ status: 'acked', revision: 1, deliveredRevision: 1 }), false);
+  assert.equal(canVerifyItem({ status: 'done', revision: 1, deliveredRevision: 1, hasUnverifiedFollowUp: false }), true);
+  assert.equal(canVerifyItem({ status: 'done', revision: 2, deliveredRevision: 1, hasUnverifiedFollowUp: false }), false);
+  assert.equal(canVerifyItem({ status: 'done', revision: 2, deliveredRevision: 2, hasUnverifiedFollowUp: true }), false);
+
+  const hydrated = hydrateServerChangeSheet({
+    data: {
+      projectId: 'proj-mall',
+      revision: 4,
+      selectedItemId: 'comment:a-1',
+      items: [
+        {
+          id: 'comment:a-1',
+          kind: 'comment',
+          annotationId: 'a-1',
+          sceneId: 'cart',
+          sceneTitle: '购物车',
+          status: 'done',
+          revision: 2,
+          deliveredRevision: 1,
+          hasUnverifiedFollowUp: true,
+          activeBatchId: 'batch-timeout',
+          pendingDeliveredRevision: 2,
+          text: '加上总件数',
+          anchorState: 'missing',
+        },
+      ],
+      batches: [
+        {
+          batchId: 'batch-timeout',
+          status: 'unconfirmed',
+          revision: 1,
+          itemIds: ['comment:a-1'],
+        },
+      ],
+    },
+    etag: 'etag-1',
+    bindingSummary: { bound: false, message: '未找到 cart-web Agent 绑定' },
+  }, { projectId: 'proj-mall' });
+
+  assert.equal(hydrated.delivery.phase, DELIVERY_PHASE.UNCONFIRMED);
+  assert.equal(hydrated.delivery.batchId, 'batch-timeout');
+  assert.equal(deriveSheetSummary(hydrated).primaryAction, 'unconfirmed_batch');
+
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: hydrated,
+    open: true,
+    missingTargetIds: new Set(['comment:a-1']),
+    onRetryBatch: () => {},
+    onSupersedeBatch: () => {},
+  }));
+  assert.match(html, /未找到 cart-web Agent 绑定/);
+  assert.match(html, /当前页面未找到目标元素/);
+  assert.match(html, /校验回执并安全重试/);
+  assert.match(html, /确认重复风险并废止重发/);
+  assert.doesNotMatch(html, /标记已验证/);
 });

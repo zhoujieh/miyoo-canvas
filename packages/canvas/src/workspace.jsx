@@ -5,7 +5,7 @@ import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { AgentStatusPill } from './agents/agent-status-pill';
-import { ReviewAuthor, ReviewInspector, useCanvasReview } from './review/canvas-review';
+import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { BoardProperties, usePropertyHistory } from './board/board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { createCameraSession } from './canvas/camera-session.mjs';
@@ -20,7 +20,9 @@ import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './inspector/style-inspector';
-import { ChangeSheetDialog, ChangeSheetPanel } from './inspector/style-change-sheet';
+import { buildRefreshAcceptanceSnapshot } from './inspector/change-sheet-model.mjs';
+import { ChangeSheetTriggerPill, UnifiedChangeSheet } from './inspector/unified-change-sheet';
+import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
 import { createPositionTransition, useSelectionMarker } from './ui/motion';
@@ -94,7 +96,7 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header,
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError, connected, agents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, fileError, connected, changesEventKey = 0, agents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
@@ -114,15 +116,15 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [previewInspector, setPreviewInspector] = useState('handoff');
+  const [showingBoard, setShowingBoard] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
   const [inspectorPinned, setInspectorPinned] = useState(() => {
     try { return storage()?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
   });
   const inspectorRef = useRef(null);
+  const cameraControlRef = useRef(null);
   const [inspectorMotion] = useState(createPositionTransition);
   const cameraOrigin = useRef(null);
-  const [sheetOpen, setSheetOpen] = useState(false);
   const [boardFocus, setBoardFocus] = useState(null);
   const [statusControls, setStatusControls] = useState(null);
   const [browserStatus, setBrowserStatus] = useState('');
@@ -137,13 +139,49 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
     setBoardFocus(null);
   }, []);
   const bridges = useBoardBridges();
-  const review = useCanvasReview({ data, patchDocument, storage: storage(), selectBoard, boards: model.boards, bridges, mode, selected });
+  const changeSheet = useChangeSheet({
+    projectIdHint: data.scope,
+    changesEventKey,
+    annotationsEtag: data.etags?.annotations,
+    canvasEtag: data.etags?.canvas,
+    connected,
+    patchDocument,
+  });
+  const changeItemsByAnnotationId = useMemo(() => {
+    const map = new Map();
+    for (const item of changeSheet.state.items) {
+      if (item.kind === 'comment' && item.annotationId) {
+        map.set(item.annotationId, item);
+      }
+    }
+    return map;
+  }, [changeSheet.state.items]);
+  const review = useCanvasReview({
+    data,
+    patchDocument,
+    storage: storage(),
+    selectBoard,
+    boards: model.boards,
+    bridges,
+    mode,
+    selected,
+    changeItemsByAnnotationId,
+  });
   const history = usePropertyHistory(data, patchDocument);
   const boardMoves = useBoardMoves(data, model, patchDocument);
   const board = model.boards.get(selected);
-  const styles = useStyleDrafts({ bridges, board, locateBoard, mode, active: canvasActive, onPick: () => setInspectorOpen(true) });
-  const showingBoard = mode === 'preview' && previewInspector === 'board';
-  const hasInspector = mode === 'edit' || showingBoard ? Boolean(board) : true;
+  const styles = useStyleDrafts({
+    bridges,
+    board,
+    locateBoard,
+    mode,
+    active: canvasActive,
+    onPick: () => setInspectorOpen(true),
+    onSyncDraftChange: changeSheet.syncStyleChange,
+    onSyncNoteChange: changeSheet.syncStyleNote,
+    onSyncClearDrafts: changeSheet.clearPendingStyleDrafts,
+  });
+  const hasInspector = (mode === 'edit' || mode === 'preview') && Boolean(board);
   const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, board,
     mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden);
@@ -160,16 +198,13 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
       review.leave();
       styles.dismissSelection();
     }
-    if (next !== "preview") {
-      dispatchVisibility('show-workspace');
-      if (next === "edit") setInspectorOpen(!drawerLayout || !styles.frame?.ready);
-      else if (mode === "edit" || showingBoard) setInspectorOpen(false);
-      if (showingBoard) setPreviewInspector('handoff');
+    if (next === 'edit') {
+      setShowingBoard(false);
+      setInspectorOpen(!drawerLayout || !styles.frame?.ready);
     } else {
-      setPreviewInspector('handoff');
+      setShowingBoard(false);
       setInspectorOpen(false);
     }
-    if (next !== "preview") setSheetOpen(false);
     setMode(next);
   }
 
@@ -196,13 +231,15 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
 
   function closeInspector() {
     setInspectorOpen(false);
+    setShowingBoard(false);
     document.querySelector('.canvas-controls button[aria-controls="canvas-inspector"]')?.focus({ preventScroll: true });
   }
 
   function escapeInspector() {
     if (mode === 'preview') {
-      if (!inspectorOpen) return false;
-      closeInspector();
+      if (!inspectorOpen && !changeSheet.open) return false;
+      if (inspectorOpen) closeInspector();
+      else changeSheet.setOpen(false);
     } else {
       if (mode === 'edit') selectBoard(null);
       changeMode('preview');
@@ -288,36 +325,134 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
     if (next) chooseScene(next);
   }
 
+  async function nudgeAwayFromChangeSheet(targetRect) {
+    if (!targetRect || !cameraControlRef.current) return;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const sheetEl = document.getElementById('unified-change-sheet-popover');
+    if (!sheetEl) return;
+    const sheetRect = sheetEl.getBoundingClientRect();
+    const overlaps = !(
+      targetRect.right < sheetRect.left ||
+      targetRect.left > sheetRect.right ||
+      targetRect.bottom < sheetRect.top ||
+      targetRect.top > sheetRect.bottom
+    );
+    if (overlaps) {
+      const dx = Math.max(0, sheetRect.right - targetRect.left + 24);
+      const dy = targetRect.bottom > sheetRect.top ? -(targetRect.bottom - sheetRect.top + 24) : 0;
+      cameraControlRef.current.pan(Math.min(dx, 360), Math.max(dy, -220));
+    }
+  }
+
+  async function handleLocateChangeItem(item) {
+    if (!item) return;
+    await changeSheet.selectItem(item.id);
+    changeSheet.markMissingTarget(item.id, false);
+    if (item.kind === 'comment') {
+      const note = (data.annotations?.items ?? []).find(entry => entry.id === item.annotationId);
+      const targetScene = note?.scene || item.sceneId;
+      if (!note || !targetScene || !locateBoard(targetScene, true)) {
+        changeSheet.markMissingTarget(item.id, true);
+        return;
+      }
+      const result = await review.open(note, true);
+      if (!result?.ok || (note['x-anchor']?.selector && !result.located)) {
+        changeSheet.markMissingTarget(item.id, true);
+        return;
+      }
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const targetEl = document.querySelector('[data-testid="inline-comment-bubble"], [data-testid="inline-screen-pin"][aria-pressed="true"]');
+      if (targetEl) await nudgeAwayFromChangeSheet(targetEl.getBoundingClientRect());
+      return;
+    }
+
+    if (item.kind === 'style') {
+      if (!item.sceneId || !locateBoard(item.sceneId, true)) {
+        changeSheet.markMissingTarget(item.id, true);
+        return;
+      }
+      const targetFrame = await waitForFrame(bridges, item.sceneId);
+      if (!targetFrame?.ready) {
+        changeSheet.markMissingTarget(item.id, true);
+        return;
+      }
+      if (mode === 'edit') {
+        styles.locate({ sceneId: item.sceneId }, { selector: item.selector });
+      }
+      const found = await targetFrame.request('selectElement', { selector: item.selector }).catch(() => null);
+      if (!found) {
+        changeSheet.markMissingTarget(item.id, true);
+        return;
+      }
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const boardEl = document.querySelector(`[data-board="${CSS.escape(item.sceneId)}"]`);
+      if (boardEl) {
+        const boardRect = boardEl.getBoundingClientRect();
+        const viewportW = targetFrame.state?.viewport?.w;
+        const viewportH = targetFrame.state?.viewport?.h;
+        const targetRect = found.rect && viewportW > 0 && viewportH > 0
+          ? {
+              left: boardRect.left + (found.rect.left / viewportW) * boardRect.width,
+              top: boardRect.top + (found.rect.top / viewportH) * boardRect.height,
+              right: boardRect.left + (found.rect.right / viewportW) * boardRect.width,
+              bottom: boardRect.top + (found.rect.bottom / viewportH) * boardRect.height,
+            }
+          : boardRect;
+        await nudgeAwayFromChangeSheet(targetRect);
+      }
+      return;
+    }
+
+    if (!item.sceneId || !locateBoard(item.sceneId, true)) {
+      changeSheet.markMissingTarget(item.id, true);
+    }
+  }
+
+  function handleRefreshCurrentPage() {
+    const targetSceneId = board?.id
+      ?? scene.boards.find(entry => changeSheet.state.items.some(item => item.sceneId === entry.id && item.status === 'done'))?.id
+      ?? scene.boards[0]?.id
+      ?? null;
+    if (!targetSceneId) return;
+    const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
+    styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDraftIds);
+    bridges.get(targetSceneId)?.reload();
+  }
+
+  async function handleVerifyItem(id) {
+    const target = changeSheet.state.items.find(entry => entry.id === id);
+    const ok = await changeSheet.verifyItem(id);
+    if (ok && target?.annotationId && review.active === target.annotationId) {
+      review.closeActive();
+    }
+    return ok;
+  }
+
+  async function handleVerifyNote(note) {
+    const item = changeItemsByAnnotationId.get(note?.id);
+    if (!item) return;
+    const ok = await changeSheet.verifyItem(item.id);
+    if (ok && review.active === note.id) {
+      review.closeActive();
+    }
+  }
+
   const sceneNavProps = { current, onSwitch: chooseScene, order };
   const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} total={entries.length - 1} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
-  const compactInspector = mode === 'preview' && !showingBoard && styles.handoff.summary.elements === 0;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
       selected={inspectorPinned} onClick={toggleInspectorPin} />}
     {inspectorClose}
   </>;
-  const inspector = mode === 'preview' && !showingBoard
-    ? <ChangeSheetPanel styles={styles} notice={fileError || history.notice || styles.notice}
-      canPick={Boolean(board)}
-      onOpen={() => setSheetOpen(true)} onPick={() => changeMode("edit")}
-      onEdit={(page, target) => {
-        changeMode("edit");
-        if (drawerLayout) setInspectorOpen(false);
-        styles.locate(page, target);
-      }} />
-    : mode === "comment"
-      ? <InspectorPanel title="评审标注" actions={<ReviewAuthor review={review} />} notice={fileError}>
-        <ReviewInspector review={review} selected={selected} boards={model.boards} />
-      </InspectorPanel>
-      : mode === 'edit' && styles.element
-        ? <StyleInspector styles={styles} notice={fileError || styles.notice} />
-        : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
-          <DraftRefresh styles={styles} />
-          <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
-            oversizedServices={oversizedServices} />
-        </InspectorPanel>;
+  const inspector = mode === 'edit' && styles.element
+    ? <StyleInspector styles={styles} notice={fileError || styles.notice} />
+    : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
+      <DraftRefresh styles={styles} />
+      <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
+        oversizedServices={oversizedServices} />
+    </InspectorPanel>;
   const scenePanelHeader = <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
     setTemporaryScenes(false);
     dispatchVisibility('pin-navigation');
@@ -338,39 +473,25 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
         <Canvas key={scene.id} scene={scene} agents={agents} selected={selected} onSelect={(id, user = true) => {
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
-            if (user && mode === 'preview' && id) {
-              setPreviewInspector('board');
-              setInspectorOpen(true);
+            if (user && mode === 'preview') {
+              setShowingBoard(Boolean(id));
+              setInspectorOpen(Boolean(id));
             }
           }} title={current.title}
             active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
             inspecting={styles.inspecting} boardFocus={boardFocus}
-            onOpenReview={() => {
-              if (mode === 'comment') setInspectorOpen(open => !open);
-              else {
-                changeMode('comment');
-                setInspectorOpen(true);
-              }
-            }}
-            mobile={drawerLayout} inspectorOpen={hasInspector && inspectorOpen && (mode !== 'preview' || previewInspector === 'handoff')} onToggleInspector={() => {
-              if (mode === 'preview') {
-                if (inspectorOpen && previewInspector === 'handoff') setInspectorOpen(false);
-                else {
-                  setPreviewInspector('handoff');
-                  setInspectorOpen(true);
-                }
-              } else {
-                setInspectorOpen(open => !open);
-              }
-            }}
+            mobile={drawerLayout}
+            cameraControlRef={cameraControlRef}
+            changeItemsByAnnotationId={changeItemsByAnnotationId}
+            onMarkVerified={handleVerifyNote}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
             cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined} />
         {!drawerLayout && hasInspector && <div id="canvas-inspector" ref={inspectorRef}
-          className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')} data-design-empty-inspector={compactInspector || undefined}
-          data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (floating && floatingHidden)}>
+          className={'desktop-panel desktop-panel--' + (floating ? 'floating' : 'right')}
+          data-viewport-edge={floating ? undefined : 'right'} inert={!inspectorOpen || (mode === 'preview' && !showingBoard) || (floating && floatingHidden)}>
           {!floating && <ResizeHandle isReversed resizable={editorPanel} label="调整检查器宽度"><></></ResizeHandle>}
           <LayoutPanel padding={0} isScrollable={false} resizable={floating ? undefined : editorPanel} role="complementary" label="检查器"
             className="desktop-panel-surface workspace-inspector">
@@ -394,8 +515,27 @@ function Workspace({ data, patchDocument, fileError, connected, agents = [], pre
       </Drawer>}
     </main>
     <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
+      changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} onToggle={changeSheet.toggleOpen} /> : null}
       agents={<AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />} />
-    {mode !== 'comment' && <ChangeSheetDialog handoff={styles.handoff} open={canvasActive && sheetOpen} setOpen={setSheetOpen} />}
+    {canvasActive && <UnifiedChangeSheet
+      state={changeSheet.state}
+      open={changeSheet.open}
+      authorProfile={review.authorProfile}
+      missingTargetIds={changeSheet.missingTargetIds}
+      onClose={() => changeSheet.setOpen(false)}
+      onLocateItem={item => void handleLocateChangeItem(item)}
+      onNotifyAgent={mode => void changeSheet.notifyAgent(mode)}
+      onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
+      onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
+      onRefreshCurrentPage={handleRefreshCurrentPage}
+      onVerifyItem={id => void handleVerifyItem(id)}
+      onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
+      onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
+      onChangeAuthorName={review.changeAuthorName}
+      onSelectAuthorPreset={review.selectAuthorPreset}
+      onUploadAuthorAvatar={review.uploadAuthorAvatar}
+      onResetAuthorAvatar={review.resetAuthorAvatar}
+    />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </div>;
 }
@@ -407,7 +547,7 @@ function App() {
   return <Theme theme={neutralTheme} mode={mode}>
     {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews}
       oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
-      connected={state.connected} /> : <Center axis="both" minHeight="100dvh" padding={4}>
+      connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
       <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
     </Center>}
   </Theme>;
