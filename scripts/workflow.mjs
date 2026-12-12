@@ -11,7 +11,7 @@ const repo = 'zhoujieh/miyoo-ux-canvas';
 const project = 'PVT_kwHOALfIWM4BvaXL';
 const marker = 'miyoo-workflow ';
 const dispatchActions = ['claim', 'auto', 'resume', 'retry', 'review'];
-const usage = 'npm run workflow -- audit|claim|auto|resume|retry|review|files-before|files-after|files-check|code-review|rework|deliver|merge|in-review <单号> [--run 本轮ID] [--agent 类型] [--role review|verify] [--dispatch 派工ID] [--auxiliary]';
+const usage = 'npm run workflow -- audit|legacy|claim|auto|resume|retry|review|files-before|files-after|files-check|code-review|rework|deliver|merge|in-review <单号> [--run 本轮ID] [--agent 类型] [--role review|verify] [--dispatch 派工ID] [--auxiliary]';
 const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 20);
 // 不透传外部命令的错误正文、路径、凭据或评论。所有外部查询均只读。
 function run(bin, args) {
@@ -31,7 +31,7 @@ const query = `query($endCursor:String) {
   repository(owner:"zhoujieh",name:"miyoo-ux-canvas") {
     issues(first:100,states:OPEN,after:$endCursor) {
       pageInfo {hasNextPage endCursor}
-      nodes {number body labels(first:100){nodes{name} pageInfo{hasNextPage}}
+      nodes {number body lastEditedAt labels(first:100){nodes{name} pageInfo{hasNextPage}}
         projectItems(first:100){nodes{project{id} fieldValueByName(name:"Status"){
           ... on ProjectV2ItemFieldSingleSelectValue {name optionId}
         }} pageInfo{hasNextPage}}
@@ -244,7 +244,11 @@ function records(gh, number) {
 
 function source(read) {
   const git = (...args) => read('git', args);
-  const gh = (...args) => JSON.parse(read('gh', ['api', ...args]));
+  const gh = (...args) => {
+    const key = 'gh' + JSON.stringify(args);
+    if (!cache.has(key)) cache.set(key, JSON.parse(read('gh', ['api', ...args])));
+    return cache.get(key);
+  };
   // 仅在一次命令内复用相同查询；下一次门禁必须重新读取。
   const cache = new Map();
   const orca = (...args) => {
@@ -263,6 +267,56 @@ function source(read) {
     return reply.result;
   };
   return { git, gh, orca };
+}
+
+// 无独立工作区时无法按单号归属主区执行者。仅在主区完全停手时接受仓主对账。
+// 主区任何新活动使旧凭据失效，宁可暂时多计席，不根据自然语言猜测派工归属。
+function sharedState(orca, main, pool) {
+  requireFact(main.id && main.hostId === 'local', '共享主区身份缺失，暂停单保留占位');
+  const list = orca('agent', 'list', '--worktree', 'id:' + main.id);
+  requireFact(list.truncated === false && !list.nextCursor && !list.hostScope.omittedHostIds.length &&
+    (list.totalCount == null || list.totalCount === list.agents.length) &&
+    list.agents.every(a => a.hostId === 'local' && a.worktreeId === main.id &&
+      a.orcaSessionId && Number.isFinite(a.updatedAt)), '共享主区会话缺证，暂停单保留占位');
+  const history = pool.filter(w => w.workspace === main.id);
+  const latest = history[0];
+  let ended = 0;
+  if (latest) {
+    const { dispatch, worker } = orca('orchestration', 'worker-show', '--dispatch', latest.dispatchId, '--full');
+    ended = utc(dispatch.completedAt);
+    requireFact(dispatch.id === latest.dispatchId && worker.dispatchId === dispatch.id &&
+      worker.worktreeId === main.id && dispatch.taskId === latest.taskId && worker.state === latest.state &&
+      ['failed', 'completed'].includes(dispatch.status) && Number.isFinite(ended), '共享主区最新派工未对清');
+  }
+  return {
+    idle: list.agents.every(a => a.state === 'done'),
+    ended: Math.max(ended, ...list.agents.map(a => a.updatedAt)),
+    proof: digest([main.id, ended, history.map(w => [w.dispatchId, w.taskId, w.state, w.liveness, w.terminalState]),
+      list.agents.map(a => [a.orcaSessionId, a.updatedAt, a.state]).sort()]),
+  };
+}
+
+function sharedPause(gh, issue, row, shared) {
+  const pages = gh('repos/' + repo + '/issues/' + issue.id + '/events?per_page=100', '--paginate', '--slurp');
+  requireFact(Array.isArray(pages) && pages.length && pages.every(Array.isArray), '暂停单缺少流转历史');
+  const events = pages.flat().filter(e => ['labeled', 'unlabeled', 'closed', 'reopened',
+    'project_v2_item_status_changed'].includes(e.event));
+  const lastBlock = events.findLast(e => e.label?.name === 'blocked');
+  requireFact(lastBlock?.event === 'labeled' && events.every(e => Number.isSafeInteger(e.id) &&
+    Number.isFinite(Date.parse(e.created_at))) && (row.lastEditedAt === null || Number.isFinite(Date.parse(row.lastEditedAt))),
+    '暂停单状态时间缺证，保留占位');
+  const context = digest([reviewContext(issue), issue.board, issue.option, row.lastEditedAt, shared.proof,
+    events.map(e => [e.id, e.event, e.created_at, e.label?.name])]);
+  const required = { action: 'pause-shared', issue: issue.id, context, stopped: true, released: true, claimSettled: true };
+  const latest = records(gh, issue.id).entries.at(-1);
+  const data = latest?.data;
+  const since = Math.max(shared.ended, row.lastEditedAt ? Date.parse(row.lastEditedAt) : 0, ...events.map(e => Date.parse(e.created_at)));
+  const valid = shared.idle && same(data, required) && latest.created === latest.time && latest.created > since &&
+    latest.created <= Date.now() && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/.test(data.expiresAt) &&
+    Date.parse(data.expiresAt) > Date.now() &&
+    Object.keys(data).every(k => Object.hasOwn(required, k) || ['cause', 'reason', 'resumeWhen', 'expiresAt'].includes(k)) &&
+    ['technical', 'user'].includes(data.cause) && [data.reason, data.resumeWhen].every(v => typeof v === 'string' && v.trim());
+  return { valid, template: { ...required, cause: 'technical 或 user', reason: '', resumeWhen: '', expiresAt: '' } };
 }
 
 function snapshot({ git, gh, orca }, number) {
@@ -290,6 +344,7 @@ function snapshot({ git, gh, orca }, number) {
       requireFact(trees.some(t => t.id === worker.workspace && t.linkedIssue), '存在无法归单的执行者，须先对账');
     }
   }
+  let shared;
   const issues = rows.map(row => {
     const id = row.number;
     requireFact(!row.labels.pageInfo.hasNextPage && !row.projectItems.pageInfo.hasNextPage, '标签或看板分页不完整');
@@ -310,6 +365,17 @@ function snapshot({ git, gh, orca }, number) {
       claimed, after, history, pending, manual, spec: parseSpec(row.body), bodyHash: hash(row.body),
       workspace: tree && { id: tree.id, path: tree.path, issue: tree.linkedIssue, name: tree.displayName, status: tree.workspaceStatus, comment: tree.comment },
       branch: tree?.branch?.replace(/^refs\/heads\//, ''), head: tree?.head };
+    if (!tree && labels.some(l => ['in-progress', 'code-review'].includes(l))) {
+      requireFact(!trees.some(t => t.branch?.startsWith('refs/heads/issue-' + id + '-') ||
+        t.displayName?.startsWith('issue-' + id + '-')), '同编号工作区绑定不符');
+      issue.claimed = true;
+      if (labels.includes('blocked')) {
+        shared ??= sharedState(orca, main[0], pool);
+        issue.running = !shared.idle;
+        issue.pause = sharedPause(gh, issue, row, shared);
+        issue.claimed = !issue.pause.valid;
+      }
+    }
     // 没有停工证据的 blocked 保守占位。仅停工并由仓主确认只等用户时释放。
     if (labels.includes('blocked') && labels.some(l => ['in-progress', 'code-review'].includes(l)) && !running && after) {
       const pause = records(gh, id).entries.at(-1)?.data;
@@ -334,7 +400,17 @@ function snapshot({ git, gh, orca }, number) {
   const base = remote.find(([ref]) => ref === 'refs/heads/main')?.[1];
   requireFact(/^[0-9a-f]{40}$/.test(base) && base === main[0].head && local.some(([ref, sha]) =>
     ref === 'refs/heads/main' && sha === base), '本地 main、Orca 与远端基线不同步');
+  for (const issue of issues.filter(i => i.pause)) {
+    requireFact(![...local, ...remote].some(([ref]) => ref.startsWith('refs/heads/issue-' + issue.id + '-')),
+      '#' + issue.id + ' 同编号分支未绑定工作区，暂停前须核对归属');
+  }
   target.main = base;
+  // 复工按 Ready 重新取席，不能把已释放的无区单视为原区续派。
+  if (!target.workspace && target.labels.includes('ready') &&
+      records(gh, number).entries.some(e => e.data?.action === 'pause-shared')) {
+    shared ??= sharedState(orca, main[0], pool);
+    target.restart = shared;
+  }
   target.activeBranches = [...new Set([...local, ...remote].map(([ref]) => ref.replace(/^refs\/heads\//, ''))
     .filter(b => b.startsWith('issue-' + number + '-')))];
   target.earlier = issues.filter(i => i.id < number && i.labels.includes('ready') &&
@@ -405,7 +481,136 @@ function failedRelease(orca, issue, details, agent) {
   return hash([ids, resource, agent]);
 }
 
-function receipt(orca, issue, dispatch) {
+// #27 的授权评论由 GitHub 记时。只认这个不可后移的上界，不能从待审分支、
+// 当前时间或补录评论指定切换日期。
+const boundary = { id: 7655588595, time: '2026-12-12T16:29:49Z' };
+const beforeMigration = time => Number.isFinite(time) && time < Date.parse(boundary.time);
+
+function migrationAnchor(source) {
+  const anchor = source.gh('repos/' + repo + '/issues/comments/' + boundary.id);
+  requireFact(anchor.id === boundary.id && anchor.issue_url === 'https://api.github.com/repos/' + repo + '/issues/27' &&
+    anchor.user?.login === 'zhoujieh' && anchor.author_association === 'OWNER' &&
+    anchor.created_at === boundary.time && anchor.updated_at === boundary.time &&
+    typeof anchor.body === 'string' && anchor.body.trim(), '旧派工切换依据缺失或已改变');
+  return digest(anchor.body);
+}
+
+// 迁移不授予只读身份。即使失败、停止或没有文件清单，也须核实原始归属与最终占用。
+function legacyReceipt(orca, issue, row, details, agent) {
+  const { dispatch: d, worker: w, projection: p, terminalResource: resource } = details;
+  const error = row.dispatchId + ' 旧派工身份、退出或资源归属缺证';
+  requireFact(/^run_[\w-]+$/.test(d.runId) && /^task_[\w-]+$/.test(d.taskId), error);
+  const full = workers(orca, d.runId).find(x => x.dispatchId === d.id);
+  const ids = { dispatchId: d.id, runId: d.runId, taskId: d.taskId };
+  const workspace = issue.workspace.id;
+  const handle = d.assigneeHandle;
+  const transferred = resource?.ownerDispatchId !== d.id;
+  // 创建新工作区的首派没有预先解析的 id，须用实际建区效果回查。
+  const created = w.startOptions.resolvedWorktreeId == null &&
+    w.effects?.some(e => e.kind === 'worktree' && e.id === workspace) &&
+    w.residualResources?.some(e => e.kind === 'worktree' && e.id === workspace);
+  requireFact(beforeMigration(utc(d.dispatchedAt)) && utc(d.createdAt) <= utc(d.dispatchedAt) &&
+    d.task_id === d.taskId && row.taskId === d.taskId && row.host === 'local' && d.hostScope?.hostId === 'local' &&
+    typeof handle === 'string' && handle && w.agentTerminalHandle === handle && (created || w.startOptions.resolvedWorktreeId === workspace) &&
+    w.state === row.state && (transferred ? row.terminal == null && full?.resource === null : row.terminal === handle) &&
+    (!row.agent || row.agent.split('/')[0] === agent) &&
+    w.stage === (w.state === 'stopped' ? 'process_stopped' : 'settled') &&
+    same(full, { ...ids, dispatchStatus: d.status, workerState: w.state, agentTerminalHandle: transferred ? null : handle }) &&
+    resource?.id && resource.endpointId && d.processIncarnation &&
+    resource.endpointIncarnation === d.processIncarnation && resource.worktreeId === workspace &&
+    resource.terminalHandle === handle && resource.releaseError === null &&
+    !issue.pending?.some(item => item.dispatchId === d.id), error);
+  const retained = row.liveness === 'live' && row.terminalState === 'retained';
+  if (retained) {
+    requireFact(row.state === 'succeeded' && !transferred && issue.pending &&
+      retainedChat(orca, row)?.place.state === 'done', error);
+  } else {
+    requireFact(row.liveness === 'exited' && resource.releaseState === 'released' &&
+      resource.ownershipState === 'released' && Number.isFinite(utc(resource.releaseCompletedAt)) &&
+      (transferred ? row.terminalState == null : row.terminalState === 'released') &&
+      Array.isArray(w.residualResources) && w.residualResources.every(e =>
+        (e.kind === 'terminal' && e.role === 'agent' && e.id === handle) ||
+        (e.kind === 'worktree' && e.id === workspace)), error);
+  }
+  requireFact(Array.isArray(resource.priorOwnerDispatchIds), error);
+  const chain = [...resource.priorOwnerDispatchIds, resource.ownerDispatchId];
+  requireFact(chain[0] === resource.originDispatchId && chain.includes(d.id) && new Set(chain).size === chain.length &&
+    (!transferred || details.handedOnTo === chain[chain.indexOf(d.id) + 1]), error);
+  for (const dispatch of chain) {
+    const peer = issue.history.find(h => h.dispatchId === dispatch);
+    requireFact(peer && !issue.pending?.includes(peer), error);
+    const other = orca('orchestration', 'worker-show', '--dispatch', dispatch, '--full');
+    requireFact(other.dispatch.id === dispatch && other.dispatch.taskId === peer.taskId &&
+      other.worker.worktreeId === workspace && other.dispatch.processIncarnation === d.processIncarnation &&
+      other.terminalResource?.id === resource.id && other.terminalResource.endpointId === resource.endpointId &&
+      other.terminalResource.ownerDispatchId === resource.ownerDispatchId &&
+      other.terminalResource.originDispatchId === resource.originDispatchId &&
+      other.worker.dispatchId === dispatch && other.terminalResource.endpointIncarnation === d.processIncarnation &&
+      other.terminalResource.worktreeId === workspace && other.terminalResource.terminalHandle === handle &&
+      other.terminalResource.releaseError === null && other.terminalResource.releaseState === resource.releaseState &&
+      other.terminalResource.releaseCompletedAt === resource.releaseCompletedAt &&
+      JSON.stringify(other.terminalResource.priorOwnerDispatchIds) === JSON.stringify(resource.priorOwnerDispatchIds), error);
+  }
+  if (!transferred) requireFact(full.resource && ['id', 'ownerDispatchId', 'originDispatchId', 'endpointId',
+    'endpointIncarnation', 'terminalHandle', 'worktreeId', 'ownershipState', 'releaseState', 'releaseCompletedAt',
+    'releaseError'].every(k => full.resource[k] === resource[k]) &&
+    JSON.stringify(full.resource.priorOwnerDispatchIds) === JSON.stringify(resource.priorOwnerDispatchIds), error);
+  // worker-list 的 projection.resource 只保证 state，详细资源另在 full.resource。
+  const state = transferred ? 'transferred' : retained ? 'external' : 'released';
+  const expected = { state, id: resource.id, ownerDispatchId: resource.ownerDispatchId,
+    releaseState: resource.releaseState, terminalState: row.terminalState ?? null };
+  requireFact(same(p.resource, expected) && full.terminalState === expected.terminalState, error);
+  for (const projection of [p, full.projection]) {
+    requireFact(same(projection, { ...ids, id: d.id }) && projection.workspace?.id === workspace &&
+      projection.liveness?.verdict === row.liveness && projection.host?.id === 'local' &&
+      (!projection.provider?.id || projection.provider.id === agent) &&
+      same(projection.stage, { worker: w.state, dispatch: d.status, detail: w.stage }) &&
+      projection.outcome === row.state && !['working', 'waiting', 'blocked'].includes(projection.stage.activity) &&
+      projection.resource.state === state && Object.entries(expected).every(([k, v]) =>
+        !Object.hasOwn(projection.resource, k) || projection.resource[k] === v), error);
+  }
+  return digest([ids, agent, d.createdAt, d.dispatchedAt, d.completedAt, d.status, w.state, handle,
+    resource.id, resource.endpointId, d.processIncarnation, chain, resource.releaseState, resource.releaseCompletedAt]);
+}
+
+function replacedStop(orca, issue, r, task, result) {
+  const peers = workers(orca, r.run).filter(w => w.taskId === r.task && w.dispatchId !== r.dispatch);
+  if (peers.length !== 1 || !issue.history.some(w => w.dispatchId === peers[0].dispatchId)) return false;
+  const next = receipt(orca, issue, peers[0].dispatchId, true);
+  return next.run === r.run && next.task === r.task && r.completed <= next.started &&
+    next.started <= next.completed && Math.abs(utc(result.completedAt) - next.completed) < 1000 &&
+    next.sender === result.reportedBy && next.sender === result.completedBy &&
+    result.provenance === 'worker_report' && result.messageId && Array.isArray(result.filesModified) &&
+    ((next.succeeded && task.status === 'completed' && result.outcome === 'succeeded') ||
+      (next.failed && task.status === 'failed' && result.outcome === 'failed'));
+}
+
+function legacyRole(source, issue, r, task, binding, entries, window, changes) {
+  const required = { action: 'legacy', boundary: boundary.id, anchor: migrationAnchor(source), ...binding, run: r.run, task: r.task, agent: r.agent,
+    original: digest([task.id, task.run_id, task.created_at, task.task_title, task.spec, task.status, task.result]),
+    commits: digest(changes) };
+  const matches = entries.filter(e => e.data?.action === 'legacy' && e.data.dispatch === r.dispatch &&
+    e.data.base === binding.base && e.data.sha === binding.sha);
+  const record = matches.at(-1);
+  const reason = r.dispatch + ' 待核实：逐笔对照原始任务书、回执和候选差异，仅保守排除该类型，不追认为只读。' +
+    (r.succeeded && window.length ? '确有本人实施提交时可另填 commit 完整 SHA。' : '') +
+    '\n' + marker + JSON.stringify(required);
+  requireFact(matches.length === 1 && record.created === record.time &&
+    record.created > Math.max(Date.parse(boundary.time), r.completed) && record.created <= Date.now() &&
+    Number.isSafeInteger(record.id) && same(record.data, required) &&
+    Object.keys(record.data).every(k => k === 'commit' || Object.hasOwn(required, k)), reason);
+  let role = 'legacy';
+  if (record.data.commit !== undefined) {
+    const commit = window.find(c => c.sha === record.data.commit);
+    requireFact(r.succeeded && commit &&
+      source.git('diff-tree', '--root', '--no-commit-id', '-r', '-m', '--raw', '-z', commit.sha).length,
+    '旧派工提交缺少成功执行、同期差异或提交依据');
+    role = 'implement';
+  }
+  return { ...r, role, reconciled: record.created, proof: hash([required, record.id, record.created, record.digest]) };
+}
+
+function receipt(orca, issue, dispatch, migrating = false) {
   requireFact(/^ctx_[a-z0-9]+$/.test(dispatch) && issue.history.some(w => w.dispatchId === dispatch),
     '派工回执不属于目标工作区');
   const details = orca('orchestration', 'worker-show', '--dispatch', dispatch, '--full');
@@ -420,8 +625,9 @@ function receipt(orca, issue, dispatch) {
   const neverStarted = stopped && d.dispatchedAt === null && d.assigneeHandle === null && worker.effects?.length === 0;
   const launched = worker.stage === 'input_accepted' && worker.state === 'ready' && d.status === 'dispatched';
   const failed = worker.state === 'failed' && d.status === 'failed';
-  const releaseProof = failed && failedRelease(orca, issue, details, agent);
-  return { dispatch, agent, stopped, neverStarted, launched, ...(failed ? { failed, releaseProof } : {}),
+  const historical = migrating ? legacyReceipt(orca, issue, issue.history.find(w => w.dispatchId === dispatch), details, agent) : null;
+  const releaseProof = failed && !migrating && failedRelease(orca, issue, details, agent);
+  return { dispatch, agent, stopped, neverStarted, launched, ...(historical ? { historical } : {}), ...(failed ? { failed, releaseProof } : {}),
     started: utc(neverStarted ? d.createdAt : d.dispatchedAt), completed: utc(d.completedAt),
     run: d.runId, task: d.taskId, sender: d.assigneeHandle,
     endpoint: d.processIncarnation && worker.agentTerminalHandle === d.assigneeHandle &&
@@ -436,7 +642,7 @@ function receipt(orca, issue, dispatch) {
 // 角色来自目标工作区历次派工的原始任务、回执与候选提交；评论只作受限的历史补证。
 const utc = value => Date.parse(value?.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z'));
 
-function dispatchRoles(source, issue, base, evidence, { starting, capture, inspect } = {}) {
+function dispatchRoles(source, issue, base, evidence, { starting, capture, inspect, migrate } = {}) {
   const { git, orca } = source;
   const { entries, files: captures } = evidence;
   const version = { ...scope(issue), base, sha: issue.head };
@@ -449,23 +655,25 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
   });
   let state;
   const current = () => state ??= fileSnapshot(git, issue);
-  // 以仓内协议首次出现的提交为界，避免给新派工借用历史例外。
+  // 原有的实现提交补证沿用仓内协议起点，并受固定迁移上界限制。
   const intro = git('log', '--reverse', '--format=%ct', '-Smiyoo-role', issue.head, '--', 'scripts/workflow.mjs');
-  const cutoff = Number(intro.split('\n')[0]) * 1000;
-  requireFact(cutoff > 0, '无法核实角色协议起点，请核对候选 Git 历史');
+  const cutoff = Math.min(Number(intro.split('\n')[0]) * 1000, Date.parse(boundary.time));
+  requireFact(Number.isFinite(cutoff) && cutoff >= 0, '无法核实角色协议起点，请核对候选 Git 历史');
   const runs = new Map();
   const seen = new Set();
   const start = inspect ? issue.history.findIndex(w => w.dispatchId === inspect) : 0;
   requireFact(start >= 0, '待核实：派工不属于本工作区');
-  let nextStart = start ? receipt(orca, issue, issue.history[start - 1].dispatchId).started : Infinity;
+  const hasLegacy = row => entries.some(e => e.data?.action === 'legacy' && e.data.dispatch === row.dispatchId &&
+    e.data.base === base && e.data.sha === issue.head);
+  const lookup = row => receipt(orca, issue, row.dispatchId, hasLegacy(row) || migrate === row.dispatchId);
+  let nextStart = start && !migrate ? lookup(issue.history[start - 1]).started : Infinity;
   const selected = capture || inspect ? issue.history.slice(start, start + 1) : issue.history;
   const roles = selected.map((row, index) => {
     const pos = index + start;
-    const r = receipt(orca, issue, row.dispatchId);
+    const r = lookup(row);
     const key = r.run + '/' + r.task;
     requireFact(/^run_[\w-]+$/.test(r.run) && /^task_[\w-]+$/.test(r.task) &&
-      row.taskId === r.task && !seen.has(key), r.dispatch + ' 任务归属缺失或重复');
-    seen.add(key);
+      row.taskId === r.task, r.dispatch + ' 任务归属缺失或重复');
     if (!runs.has(r.run)) {
       const list = orca('orchestration', 'task-list', '--run', r.run, '--full');
       requireFact(list.runId === r.run && list.count === list.tasks.length && !list.truncated && !list.nextCursor,
@@ -477,7 +685,13 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
       r.dispatch + ' 缺少可核实的原任务书');
     const task = matches[0];
     const result = task.result && JSON.parse(task.result);
-    const failedStop = row.state === 'stopped' && r.stopped && task.status === 'blocked' && !result;
+    // 同一任务停止后重派时 task-list 只保留最终结果。逐笔查全，同任务的
+    // 后继必须独立匹配回执，否则旧派工既不能借用结果也不能忽略重复。
+    const replaced = r.historical && r.stopped && result && replacedStop(orca, issue, r, task, result);
+    requireFact(!seen.has(key) || replaced, r.dispatch + ' 任务归属缺失或重复');
+    seen.add(key);
+    const failedStop = row.state === 'stopped' && r.stopped &&
+      ((task.status === 'blocked' && !result) || replaced);
     const reported = typeof r.sender === 'string' && r.sender && typeof result?.messageId === 'string' &&
       result.provenance === 'worker_report' && result.reportedBy === r.sender &&
       result.completedBy === r.sender && result.messageId && Array.isArray(result.filesModified) &&
@@ -485,7 +699,7 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
     const done = row.state === 'succeeded' && r.succeeded && task.status === 'completed' &&
       reported && result.outcome === 'succeeded';
     // 保留失败历史。既核实进程已退出，也核对失败结果与原任务，不能仅凭失败状态排除写入。
-    const failedExit = r.releaseProof &&
+    const failedExit = (r.releaseProof || (r.historical && r.failed)) &&
       ((task.status === 'blocked' && task.result === null) ||
         (task.status === 'failed' && reported && result.outcome === 'failed'));
     const live = starting && row === issue.history[0] && r.launched && row.state === 'ready' &&
@@ -499,23 +713,34 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
     const tag = /^miyoo-role (implement|review|verify)$/.exec(markers[0]?.trim())?.[1];
     const legacy = !markers.length && r.started < cutoff;
     const label = r.dispatch + ' 角色证据';
-    requireFact(legacy || (tag && markers.length === 1 && (lines[0] === markers[0] ||
-      (/^选用/.test(lines[0]) && lines.filter(l => l.trim())[1] === markers[0]))), label + '缺失或标记冲突');
+    requireFact(legacy || (r.historical && !markers.length) || (tag && markers.length === 1 && (lines[0] === markers[0] ||
+      (/^选用/.test(lines[0]) && lines.filter(l => l.trim())[1] === markers[0]))), label + '缺失或标记冲突' +
+        (beforeMigration(r.started) ? '，请逐笔核对 legacy ' + issue.id + ' --dispatch ' + r.dispatch : ''));
     // 仅检查显式单号字段和协议行。不读取标题及正文的语义。
     const declared = /^(?:Issue\s*)?#(\d+)\b/i.exec(task.task_title?.trim())?.[1];
     requireFact((!declared || Number(declared) === issue.id) && links.length <= 1, label + '与单号或任务绑定冲突');
     r.link = links[0] ?? null;
-    r.message = result?.messageId;
-    const files = result?.filesModified ?? [];
+    r.message = replaced ? null : result?.messageId;
+    const files = replaced ? [] : result?.filesModified ?? [];
     const binding = { ...version, dispatch: r.dispatch,
       taskProof: digest([r.run, r.task, task.created_at, markers, links]),
       receiptProof: digest([r, task.status, files, window]) };
+    if (r.historical) {
+      nextStart = r.started;
+      const captured = captures.some(e => e.data.dispatch === r.dispatch || (e.data.phase === 'before' &&
+        e.data.after === (issue.history[pos + 1]?.dispatchId ?? null)));
+      const assigned = entries.some(e => e.data?.action === 'role' && e.data.dispatch === r.dispatch &&
+        e.data.sha === issue.head && e.data.base === base);
+      requireFact(!live && !r.neverStarted && !(tag === 'implement' && r.succeeded) && !captured && !assigned,
+        '旧派工补证冲突，请先核对原角色和同期文件记录');
+      return legacyRole(source, issue, r, task, binding, entries, tag ? [] : window, changes);
+    }
     const role = classifyRole(git, tag, r, binding, entries, window, files, label);
     if (failedExit) requireFact(role === 'review', label + '冲突：失败派工不是只读评审');
     const readOnly = role === 'review' || role === 'verify';
     const evidence = readOnly ? verifyFiles({ issue, receipt: r, base, records: captures,
       role, live, capture, current, git, nextStart,
-      priorEnd: issue.history[pos + 1] ? receipt(orca, issue, issue.history[pos + 1].dispatchId).completed : -Infinity }) : {};
+      priorEnd: issue.history[pos + 1] ? lookup(issue.history[pos + 1]).completed : -Infinity }) : {};
     nextStart = r.started;
     return { ...r, role: failedExit ? 'failed-review' : role, live, seal: evidence.seal,
       proof: hash([binding, role, evidence.proof]) };
@@ -526,9 +751,10 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
     return roles[0].seal;
   }
   for (const [index, failed] of roles.entries()) {
-    if (failed.role !== 'failed-review') continue;
+    if (failed.role !== 'failed-review' && !(failed.role === 'legacy' && !failed.succeeded)) continue;
     requireFact(roles.slice(0, index).some(r => r.role === 'implement' && r.succeeded && r.started >= failed.completed),
-      failed.dispatch + ' 失败只读评审后尚无可核实的成功返修，请核对原区后续实现及时间');
+      failed.dispatch + (failed.role === 'legacy' ? ' 历史失败或停止' : ' 失败只读评审') +
+        '后尚无可核实的成功返修，请核对原区后续实现及时间');
   }
   return roles;
 }
@@ -568,8 +794,8 @@ function deliveryEvidence(entries, issue, base, roles) {
   const delivery = entries.findLast(e => e.data?.action === 'deliver');
   const index = roles.findIndex(r => r.dispatch === delivery?.data.after);
   requireFact(index >= 0 && delivery.time === delivery.created &&
-    roles.slice(0, index).every(r => r.role !== 'implement' && r.started > delivery.created) &&
-    roles.slice(index).every(r => r.completed <= delivery.created) &&
+    roles.slice(0, index).every(r => !['legacy', 'implement'].includes(r.role) && r.started > delivery.created) &&
+    roles.slice(index).every(r => r.completed <= delivery.created && (!r.reconciled || r.reconciled <= delivery.created)) &&
     same(delivery.data, { issue: issue.id, base, sha: issue.head, publishable: true, roster: roster(roles.slice(index)) }) &&
     JSON.stringify(delivery.data.implementations) === JSON.stringify(implementationIds(roles)),
     '交付角色记录缺失、已改写或不覆盖完整实现集合，请先重新核实 deliver');
@@ -611,6 +837,10 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
     required.context = reviewContext(issue);
     required.dependenciesMet = true;
     required.conflictFree = true;
+  }
+  if (['claim', 'auto'].includes(action) && issue.restart) {
+    requireFact(issue.restart.idle, '共享主区仍有活动，复工前须先核实没有重复执行');
+    required.restart = issue.restart.proof;
   }
   if (action === 'auto' && issue.earlier.length) required.earlierChecked = issue.earlier.join(',');
   if (action === 'resume') required.notRetry = true;
@@ -660,7 +890,7 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   if (bound) {
     requireFact(roles.some(r => r.role === 'implement') &&
       JSON.stringify(data.implementations) === JSON.stringify(implementationIds(roles)) &&
-      roles.every(r => r.completed <= last.created), '实现者遗漏、角色冲突或记录早于派工完成' + hint);
+      roles.every(r => r.completed <= last.created && (!r.reconciled || r.reconciled <= last.created)), '实现者遗漏、角色冲突或记录早于派工完成' + hint);
   }
   if (required.earlierChecked) requireFact(issue.earlier.every(i => ['依赖', '冲突'].includes(data.skipped?.[i])),
     '须核实编号更小的 Ready；每单只能填「依赖」或「冲突」' + hint);
@@ -797,7 +1027,7 @@ export function workflow(argv, read = run, owner = lockOwner) {
   const number = Number(raw), runId = values.run, reviewer = values.agent;
   const launching = dispatchActions.includes(action);
   requireFact(positionals.length === 2 && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(number) &&
-    (launching || ['audit', 'files-before', 'files-after', 'files-check', 'deliver', 'code-review', 'rework', 'merge', 'in-review'].includes(action)), usage);
+    (launching || ['audit', 'legacy', 'files-before', 'files-after', 'files-check', 'deliver', 'code-review', 'rework', 'merge', 'in-review'].includes(action)), usage);
   requireFact(!values.auxiliary || action === 'review', usage);
   if (action === 'review') requireFact(['antigravity', 'claude', 'codex'].includes(reviewer), usage);
   const src = source(read);
@@ -812,9 +1042,17 @@ export function workflow(argv, read = run, owner = lockOwner) {
   checkLock();
   const { issues, target } = snapshot(src, number);
   const audit = checkWorkflow({ issues, action: 'audit', number });
+  const unresolved = issues.filter(i => i.pause && !i.pause.valid);
+  if (action === 'audit' && unresolved.length) {
+    const hints = unresolved.map(i => i.running ? '#' + i.id + ' 共享主区仍有活动，不可释放' :
+      '#' + i.id + ' 未核实停手和释放，保留占位。仓主核对所有认领和派工后补实际原因、恢复条件及有效期：\n' +
+        marker + JSON.stringify(i.pause.template));
+    throw new Refusal([...audit, ...hints].join('\n'));
+  }
   requireFact(!audit.length, audit.join('，'));
   if (action === 'audit') {
     let result = '#' + number + ' 三处状态一致，开放 ' + issues.length +
+      (target.pause?.valid ? '，无区暂停已核实释放' : '') +
       '，当前工作区活跃派工 ' + target.pending.length + '，未匹配派工的活动会话 ' + target.manual;
     if (target.labels.includes('blocked') && target.labels.some(l => ['in-progress', 'code-review'].includes(l)) && !target.running &&
         target.after && !target.waitingForUser) {
@@ -822,6 +1060,12 @@ export function workflow(argv, read = run, owner = lockOwner) {
         JSON.stringify({ action: 'pause', after: target.after, sha: target.head, waitingForUser: true, stopped: true });
     }
     return result;
+  }
+  if (action === 'legacy') {
+    requireFact(target.workspace && /^ctx_[a-z0-9]+$/.test(values.dispatch), '请传 --dispatch 目标派工ID');
+    const role = dispatchRoles(src, target, target.main, records(src.gh, number),
+      { inspect: values.dispatch, migrate: values.dispatch });
+    return '该笔旧派工已核对：' + role + '，不代替交付、验收或独立放行';
   }
   if (action === 'files-check') {
     requireFact(target.workspace && /^ctx_[a-z0-9]+$/.test(values.dispatch), '请传 --dispatch 目标派工ID');

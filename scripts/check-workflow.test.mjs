@@ -34,6 +34,8 @@ test('认领核对三处状态、锁、前置和去重后的席位，停工待�
   Object.assign(busy[0], { labels: ['in-progress', 'blocked'], waitingForUser: true, claimed: false });
   assert.ok(run('claim', ready, busy).length);
   busy[0].running = false;
+  assert.ok(run('claim', ready, busy).length); // 无区单不能仅凭 waitingForUser 释放
+  busy[0].workspace = { issue: 1, id: 'w1', status: 'in-progress', name: 'issue-1-样例' };
   assert.deepEqual(run('claim', ready, busy), []);
   const reviews = Array.from({ length: 5 }, (_, id) => ({ ...ready, id: id + 1, labels: ['in-review'], board: 'Awaiting Acceptance', option: 'eabba253', head,
     workspace: { issue: id + 1, id: 'w' + id, status: 'in-review', name: 'issue-' + (id + 1) + '-示例', comment: '待阿杰验收 ' + head } }));
@@ -47,6 +49,9 @@ test('认领核对三处状态、锁、前置和去重后的席位，停工待�
 
 test('交付、验收和独立评审必须指向同一提交及当前基线', () => {
   assert.deepEqual(run('merge', merge), []);
+  const history = { ...merge, roleEvidence: [...merge.roleEvidence, { role: 'legacy', dispatch: 'past', agent: 'c' }] };
+  assert.ok(run('merge', history).some(e => e.includes('评审不独立')));
+  assert.ok(run('review', history, [], { reviewer: 'c' }).some(e => e.includes('评审不独立')));
   reject('merge', merge, [{ reviewPlan: undefined }, { reviewPlan: { ...merge.reviewPlan, after: 'three' } },
     { reviewPlan: { ...merge.reviewPlan, sha: main } }, { previousPreviewVerified: false }, { tests: { passed: true, sha: main } }, { remote: main }, { localOnly: true },
     { message: 'Refs #7 Closes #7' }, { upstream: 'origin/main' }, { activeBranches: [branch, 'other'] },

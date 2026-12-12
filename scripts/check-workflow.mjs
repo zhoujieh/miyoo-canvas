@@ -29,7 +29,8 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
     const stage = closed ? 'done' : flow[0] ?? 'backlog';
     const [column, status, option, note] = stages[stage];
     check(board === column && issue.option === option, '#' + id + ' 看板不一致');
-    if (note) {
+    const shared = !workspace && labels.includes('blocked') && activeStages.includes(stage);
+    if (note && !shared) {
       const notes = workspace?.comment?.split(/\r?\n/).filter(line => /代码评审中|待阿杰验收/.test(line));
       const current = notes?.at(-1) ?? '';
       const version = current.match(/\b[a-f0-9]{7,40}\b/g) ?? [];
@@ -42,7 +43,8 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
     }
     if (stage === 'in-review') reviews.add(id);
     if (running || claimed || (activeStages.includes(stage) &&
-      !(labels.includes('blocked') && issue.waitingForUser === true && running === false && claimed === false))) seats.add(id);
+      !(labels.includes('blocked') && (shared ? issue.pause?.valid === true : issue.waitingForUser === true) &&
+        running === false && claimed === false))) seats.add(id);
   }
   check(seats.size <= limits.seats, '执行超出四席');
   if (action === 'audit' && number == null) return errors;
@@ -50,7 +52,9 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
   if (!issue) return [...errors, '目标 Issue 缺失'];
   const { labels, workspace, delivery, review, head, branch } = issue;
   const fresh = !workspace && !labels.some(label => [...activeStages, 'in-review'].includes(label));
-  if (!fresh) {
+  const sharedAudit = action === 'audit' && !workspace && labels.includes('blocked') &&
+    labels.some(l => activeStages.includes(l));
+  if (!fresh && !sharedAudit) {
     check(named(workspace?.id) && workspace.id === delivery?.workspaceId, '交付工作区不符');
     check(new RegExp('^issue-' + number + '-[一-龥a-zA-Z0-9-]*[一-龥][一-龥a-zA-Z0-9-]*$').test(branch) &&
       branch === delivery?.branch && issue.upstream === 'origin/' + branch &&
@@ -103,6 +107,8 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
       check(named(agent), '缺少辅助复核者');
       return errors;
     }
+    check(issue.roleEvidence?.filter(r => r.role === 'legacy').every(r => named(r.agent) &&
+      named(agent) && r.agent.trim().toLowerCase() !== agent.trim().toLowerCase()), '旧派工存在实施可能，评审不独立');
     check(named(agent) && Array.isArray(issue.implementers) && issue.implementers.length &&
       issue.implementers.every(i => named(i.agent) && named(i.dispatch) &&
         i.agent.trim().toLowerCase() !== agent.trim().toLowerCase()), '评审不独立');

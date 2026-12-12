@@ -1641,3 +1641,412 @@ test('跨提交复核只重建旧跟踪部分，现存忽略目录必须仍能�
   assert.throws(() => f.run('deliver'), /待核实/);
   assert.throws(() => f.run('files-check', '--dispatch', 'ctx_d'), /待核实/);
 });
+
+function sharedFixture(busy = 3) {
+  const f = fixture();
+  f.trees[0].workspaceStatus = 'todo';
+  f.rows = [row(7, 'ready', 'Ready'), ...Array.from({ length: busy }, (_, i) => row(i + 1))];
+  f.shared = [];
+  f.pauses = new Map();
+  f.lastEvent = 2;
+  f.now = Math.floor(Date.now() / 1000) * 1000;
+  for (const n of [15, 16]) {
+    const issue = row(n);
+    issue.labels.nodes.push({ name: 'blocked' });
+    issue.lastEditedAt = null;
+    f.rows.push(issue);
+  }
+  const original = f.read;
+  f.read = (bin, args) => {
+    const id = Number(args[1]?.match(/issues\/(15|16)\//)?.[1]);
+    if (bin === 'gh' && id) {
+      if (args[1].includes('/events')) return JSON.stringify([[{ event: 'labeled', id: f.lastEvent,
+        label: { name: 'blocked' }, created_at: new Date(f.now - 60000).toISOString() }]]);
+      return JSON.stringify([f.pauses.has(id) ? [f.pauses.get(id)] : []]);
+    }
+    const raw = original(bin, args);
+    if (bin !== 'orca') return raw;
+    const data = JSON.parse(raw);
+    if (args[0] === 'worktree') Object.assign(data.result.worktrees.at(-1), { id: 'repo::main', hostId: 'local' });
+    if (args[0] === 'agent' && args.includes('id:repo::main')) Object.assign(data.result, {
+      agents: f.shared, truncated: !!f.partial });
+    return JSON.stringify(data);
+  };
+  f.reconcile = () => {
+    assert.throws(() => f.run('audit'), e => {
+      for (const line of e.message.split('\n').filter(s => s.startsWith('miyoo-workflow '))) {
+        const data = JSON.parse(line.slice(15));
+        assert.ok(!('sha' in data || 'after' in data || 'role' in data));
+        const time = new Date(f.now - 5000).toISOString();
+        f.pauses.set(data.issue, { ...comment({ ...data, cause: data.issue === 15 ? 'technical' : 'user',
+          reason: '暂停依据', resumeWhen: '阻塞解除后重新取席', expiresAt: new Date(f.now + 3600000).toISOString() }),
+        created_at: time, updated_at: time });
+      }
+      return f.pauses.size === 2;
+    });
+  };
+  return f;
+}
+
+test('无区暂停先对账再释放：3+2 可再领一单，4+2 不可领，5 真在途仍拒绝', () => {
+  for (const count of [3, 4, 5]) {
+    const f = sharedFixture(count);
+    assert.throws(() => f.run('audit'), /执行超出四席[\s\S]*pause-shared/);
+    assert.throws(() => workflow(['audit', '15'], f.read), /pause-shared/);
+    assert.throws(() => f.run('claim'), /四席/);
+    f.reconcile();
+    if (count === 5) {
+      assert.throws(() => f.run('audit'), /四席/);
+      assert.throws(() => f.run('claim'), /四席/);
+      continue;
+    }
+    assert.match(workflow(['audit', '15'], f.read), /已核实释放/);
+    f.record('claim');
+    if (count === 3) assert.match(f.run('claim'), /通过/);
+    else assert.throws(() => f.run('claim'), /无可用席位/);
+    assert.throws(() => workflow(['resume', '16', '--run', 'r'], f.read, f.owner), /缺少原工作区/);
+  }
+});
+
+test('无区暂停不能靠标签、过期或被改记录释放，主区活动、重新派工、缺页和状态回改都阻止', () => {
+  for (const mutate of [
+    f => { f.pauses.get(15).user.login = 'other'; },
+    f => { f.pauses.get(15).updated_at = new Date(f.now).toISOString(); },
+    f => { f.pauses.delete(15); },
+    f => { f.pauses.set(15, f.pauses.get(16)); },
+    f => { f.lastEvent++; },
+    f => { f.rows.at(-2).body += '改动'; },
+    f => { f.rows.at(-2).labels.nodes.pop(); },
+    f => { f.partial = true; },
+    f => { f.shared = [{ hostId: 'local', worktreeId: 'repo::main', state: 'working', orcaSessionId: 'new', updatedAt: f.now }]; },
+    f => { f.pool.push({ ...worker('ctx_other'), workspace: 'repo::main', state: 'ready', liveness: 'live' }); },
+    f => { f.pool.push({ ...worker('ctx_new'), workspace: 'repo::main' }); },
+    ...[{ claimSettled: false }, { released: false }, { stopped: false }, { reason: '' }, { resumeWhen: '' },
+      { expiresAt: '2001-01-01T00:00:00Z' }].map(change => f => {
+      const e = f.pauses.get(15);
+      e.body = 'miyoo-workflow ' + JSON.stringify({ ...JSON.parse(e.body.slice(15)), ...change });
+    }),
+  ]) {
+    const f = sharedFixture();
+    f.reconcile();
+    f.record('claim');
+    mutate(f);
+    assert.throws(() => f.run('claim'), /四席|主区|无法归单|无可用席位/, String(mutate));
+  }
+});
+
+// 切换前旧 Run 的派工与切换后同版重审分开计时，不用机器当前时间决定迁移资格。
+function migrationFixture(state = 'succeeded') {
+  const f = fixture();
+  const original = f.read;
+  const date = '2026-12-12T16:29:49Z';
+  f.anchor = { id: 7655588595, body: '切换原始依据', issue_url: 'https://api.github.com/repos/zhoujieh/miyoo-ux-canvas/issues/27',
+    user: { login: 'zhoujieh' }, author_association: 'OWNER', created_at: date, updated_at: date };
+  f.runs.ctx_c = 'run_old';
+  f.pool.push({ ...worker('ctx_c'), state, host: 'local', terminal: 'sender' });
+  f.specs.ctx_c = '历史任务';
+  f.times = { ctx_c: ['2026-12-10 09:00:00', '2026-12-10T09:10:00Z'],
+    ctx_a: ['2026-12-13 09:00:00', '2026-12-13T10:00:00Z'],
+    ctx_b: ['2026-12-13 10:01:10', '2026-12-13T10:01:40Z'] };
+  f.taskOverrides = tasks => {
+    const old = tasks.find(t => t.id === 'task_c');
+    if (old && state !== 'succeeded') {
+      old.status = state === 'stopped' ? 'blocked' : 'failed';
+      old.result = state === 'stopped' ? null : JSON.stringify({ ...JSON.parse(old.result), outcome: 'failed' });
+    }
+  };
+  f.read = (bin, args) => {
+    if (bin === 'gh' && args[1].includes('issues/comments/')) return JSON.stringify(f.anchor);
+    const raw = original(bin, args);
+    if (bin !== 'orca') return raw;
+    if (args[1] === 'inbox') return raw.replaceAll('2026-12-10', '2026-12-13');
+    if (args[1] === 'worker-show' && args.includes('ctx_c')) {
+      const info = JSON.parse(raw);
+      const { worker: w, dispatch: d, terminalResource: r } = info.result;
+      const status = state === 'succeeded' ? 'completed' : 'failed';
+      Object.assign(w, { state, stage: state === 'stopped' ? 'process_stopped' : 'settled', residualResources: [] });
+      Object.assign(d, { status, task_id: d.taskId, createdAt: d.dispatchedAt, hostScope: { hostId: 'local' } });
+      Object.assign(r, { id: 'resource', originDispatchId: d.id, priorOwnerDispatchIds: [],
+        ownershipState: 'released', releaseState: 'released', releaseCompletedAt: d.completedAt, releaseError: null });
+      info.result.projection = { id: d.id, dispatchId: d.id, taskId: d.taskId, runId: d.runId, outcome: state,
+        workspace: { id: w.worktreeId }, host: { id: 'local' }, liveness: { verdict: 'exited' },
+        stage: { worker: state, dispatch: status, detail: w.stage, activity: 'unknown' },
+        resource: { id: r.id, ownerDispatchId: d.id, releaseState: 'released', terminalState: 'released', state: 'released' } };
+      f.edit?.(info.result);
+      return JSON.stringify(info);
+    }
+    if (args[1] === 'worker-list' && args.includes('run_old')) {
+      const { worker, dispatch, terminalResource, projection } =
+        JSON.parse(f.read('orca', ['orchestration', 'worker-show', '--dispatch', 'ctx_c'])).result;
+      projection.resource = { state: 'released' };
+      const full = { dispatchId: dispatch.id, runId: dispatch.runId, taskId: dispatch.taskId, projection, resource: terminalResource,
+        workerState: worker.state, dispatchStatus: dispatch.status, agentTerminalHandle: 'sender', terminalState: 'released' };
+      f.editList?.(full);
+      return JSON.stringify({ ok: true, result: { scope: { source: 'flag', run: 'run_old' }, workers: [full] } });
+    }
+    return raw;
+  };
+  const record = f.record;
+  f.record = (...args) => {
+    const data = record(...args);
+    const e = f.comments.at(-1);
+    e.created_at = e.updated_at = e.created_at.replace('2026-12-10', '2026-12-13');
+    return data;
+  };
+  f.reconcile = (extra = {}) => {
+    f.record('legacy', extra, '--dispatch', 'ctx_c');
+    const entry = f.comments.pop();
+    entry.created_at = entry.updated_at = '2026-12-12T16:30:00Z';
+    f.extra.push(entry);
+    return entry;
+  };
+  const deliver = f.deliver;
+  f.deliver = () => {
+    deliver();
+    f.extra.at(-1).created_at = f.extra.at(-1).updated_at = '2026-12-13T10:00:05Z';
+  };
+  f.seal = () => f.event(f.run('files-after'), '2026-12-13T10:01:45Z', 102);
+  return f;
+}
+
+test('历史迁移：#17 无标记、#28 失败和停止、#27 缺同期快照仅排除该类型，重新独立评审后可合入', () => {
+  for (const state of ['succeeded', 'failed', 'stopped', 'review']) {
+    const f = migrationFixture(state === 'review' ? 'succeeded' : state);
+    if (state === 'review') f.specs.ctx_c = 'miyoo-role review';
+    assert.throws(() => f.run('deliver'), /角色证据|退出|文件/);
+    f.reconcile();
+    assert.match(f.run('legacy', '--dispatch', 'ctx_c'), /legacy/);
+    f.deliver();
+    assert.match(f.run('deliver'), /通过/);
+    assert.deepEqual(JSON.parse(f.extra.at(-1).body.slice(15)).implementations, ['ctx_a']);
+    f.approve();
+    assert.match(f.run('merge'), /通过/);
+    f.specs.ctx_c += '\n被替换';
+    assert.throws(() => f.run('merge'), /待核实/);
+  }
+});
+
+test('历史迁移只认可仓主逐笔核实，切换、任务、身份、资源及原始证据缺项或冲突均拒绝', () => {
+  for (const mutate of [
+    f => { f.anchor.updated_at = '2026-12-13T11:00:00Z'; },
+    f => { f.anchor.id++; },
+    f => { f.anchor.body = '已被改写'; },
+    f => { f.anchor.user.login = 'other'; },
+    f => { f.anchor.created_at = f.anchor.updated_at = '2026-12-13T10:00:00Z'; },
+    f => { f.pool.at(-1).liveness = 'unverifiable'; },
+    f => { f.edit = info => { info.terminalResource.releaseError = 'busy'; }; },
+    f => { f.edit = info => { info.projection.stage.activity = 'working'; }; },
+    f => { f.edit = info => { info.dispatch.processIncarnation = 'other'; }; },
+    f => { f.editList = w => { w.resource.ownerDispatchId = 'ctx_b'; }; },
+    f => { f.editList = w => { w.resource.releaseError = 'busy'; }; },
+    f => { f.editList = w => { w.projection.taskId = 'task_other'; }; },
+    f => { f.editList = w => { w.runId = 'run_other'; }; },
+    f => { f.files.ctx_c = ['x']; },
+    f => { f.extra[0].updated_at = '2026-12-12T16:31:00Z'; },
+    f => { f.extra[0].user.login = 'other'; },
+    f => { f.extra.splice(1, 0, { ...f.extra[0], id: 2 }); },
+    f => { f.commits += '\n' + base + ' 1796892601'; },
+    ...['boundary', 'dispatch', 'issue', 'workspace', 'taskProof', 'receiptProof', 'original', 'agent', 'role', 'sha', 'base']
+      .map(field => f => { f.extra[0].body = 'miyoo-workflow ' + JSON.stringify({
+        ...JSON.parse(f.extra[0].body.slice(15)), [field]: 'other' }); }),
+  ]) {
+    const f = migrationFixture();
+    f.reconcile();
+    f.deliver();
+    mutate(f);
+    assert.throws(() => f.run('deliver'), /缺证|缺失|待核实|冲突|角色证据|未确认/, String(mutate));
+  }
+  const f = migrationFixture();
+  f.times.ctx_c = ['2026-12-12 16:29:49', '2026-12-12T16:29:55Z'];
+  f.cutoff = '9999999999';
+  assert.throws(() => f.run('legacy', '--dispatch', 'ctx_c'), /缺证/);
+  assert.throws(() => f.run('deliver'), /角色证据/);
+  f.specs.ctx_c = 'miyoo-role review';
+  assert.throws(() => f.run('deliver'), /文件/);
+});
+
+test('旧派工不能冒充成功实施或独立通过，同类型仅可辅助', () => {
+  for (const state of ['failed', 'stopped']) {
+    const f = migrationFixture(state);
+    f.pool.reverse();
+    f.times.ctx_a = ['2026-12-10 08:59:00', '2026-12-10T09:00:00Z'];
+    f.reconcile();
+    assert.throws(() => f.run('deliver'), /成功返修/);
+  }
+  for (const state of ['failed', 'stopped', 'succeeded']) {
+    const f = migrationFixture(state);
+    f.agents.ctx_c = 'claude';
+    f.reconcile();
+    f.deliver();
+    f.record('review', { passedTests: 25 }, '--agent', 'claude');
+    assert.throws(() => f.run('review', '--agent', 'claude'), /不独立/);
+    f.comments = [];
+    f.plan(true);
+    f.pool.unshift(worker('ctx_b'));
+    f.seal();
+    f.phase('code-review', 'Code Review', '代码评审中');
+    f.record('merge');
+    assert.throws(() => f.run('merge'), /辅助/);
+  }
+  for (const state of ['failed', 'stopped', 'succeeded']) {
+    const f = migrationFixture(state);
+    f.pool.shift();
+    f.commits = sha + ' ' + Date.parse('2026-12-10T09:05:00Z') / 1000;
+    f.reconcile({ commit: sha });
+    if (state !== 'succeeded') assert.throws(() => f.run('deliver'), /提交缺少/);
+    else {
+      f.deliver();
+      assert.match(f.run('deliver'), /通过/);
+      f.delta = '';
+      assert.throws(() => f.run('deliver'), /提交缺少/);
+    }
+  }
+});
+
+test('无区复工回 Ready 后重新持锁取席，主区重入、重复工作区或无空席时拒绝', () => {
+  for (const count of [3, 4]) {
+    const f = sharedFixture(count);
+    f.reconcile();
+    f.trees = [];
+    f.pool = [];
+    f.extra.push(comment({ action: 'pause-shared', issue: 7 }, 0));
+    f.record('claim');
+    if (count === 4) {
+      assert.throws(() => f.run('claim'), /无可用席位/);
+      continue;
+    }
+    assert.match(f.run('claim'), /通过/);
+    assert.throws(() => workflow(['claim', '7', '--run', 'r'], f.read, () => 'other'), /锁/);
+    f.shared = [{ hostId: 'local', worktreeId: 'repo::main', state: 'working', orcaSessionId: 'new', updatedAt: f.now }];
+    assert.throws(() => f.run('claim'), /主区|四席/);
+    f.shared = [];
+    f.trees.push({ ...tree(7), linkedIssue: null });
+    assert.throws(() => f.run('claim'), /工作区/);
+  }
+});
+
+test('同一历史任务停止后重派仅归属最后一笔回执，旧类型仍被排除', () => {
+  const f = migrationFixture('stopped');
+  const read = f.read;
+  f.pool.unshift({ ...worker('ctx_e'), taskId: 'task_c', host: 'local', terminal: 'new' });
+  f.runs.ctx_e = 'run_old';
+  f.taskOverrides = tasks => {
+    if (tasks.length !== 2) return;
+    tasks.splice(0, 1);
+    tasks[0].result = JSON.stringify({ messageId: 'msg_new', outcome: 'succeeded', provenance: 'worker_report',
+      filesModified: [], reportedBy: 'new', completedBy: 'new', completedAt: '2026-12-10T09:30:00Z' });
+    return { count: 1 };
+  };
+  f.read = (bin, args) => {
+    if (bin !== 'orca') return read(bin, args);
+    if (args[1] === 'worker-show' && args.includes('ctx_e')) {
+      const info = JSON.parse(read(bin, args.map(a => a === 'ctx_e' ? 'ctx_c' : a)).replaceAll('ctx_c', 'ctx_e')
+        .replaceAll('sender', 'new').replaceAll('stopped', 'succeeded').replaceAll('failed', 'completed')
+        .replaceAll('process_succeeded', 'settled'));
+      info.result.dispatch.dispatchedAt = '2026-12-10 09:15:00';
+      info.result.dispatch.completedAt = '2026-12-10T09:30:00Z';
+      return JSON.stringify(info);
+    }
+    const raw = read(bin, args);
+    if (args[1] !== 'worker-list' || !args.includes('run_old')) return raw;
+    const info = JSON.parse(raw);
+    const next = JSON.parse(f.read(bin, ['orchestration', 'worker-show', '--dispatch', 'ctx_e'])).result;
+    info.result.workers.push({ ...info.result.workers[0], dispatchId: 'ctx_e', workerState: 'succeeded',
+      dispatchStatus: 'completed', projection: next.projection, agentTerminalHandle: 'new', resource: next.terminalResource });
+    return JSON.stringify(info);
+  };
+  f.reconcile();
+  assert.match(f.run('legacy', '--dispatch', 'ctx_c'), /legacy/);
+  const record = f.record('legacy', {}, '--dispatch', 'ctx_e');
+  const e = f.comments.pop();
+  e.id = 2;
+  e.created_at = e.updated_at = '2026-12-12T16:31:00Z';
+  f.extra.push(e);
+  assert.equal(record.task, 'task_c');
+  f.deliver();
+  assert.match(f.run('deliver'), /通过/);
+  f.pool.shift();
+  assert.throws(() => f.run('deliver'), /冲突|待核实/);
+});
+
+test('#29 移交端点须核对后继与最终释放，错单、活动或移交链冲突不得迁移', () => {
+  const f = migrationFixture();
+  const old = f.pool.at(-1);
+  delete old.terminal;
+  delete old.terminalState;
+  f.edit = ({ terminalResource: r, projection: p }) => {
+    Object.assign(r, { ownerDispatchId: 'ctx_a', priorOwnerDispatchIds: ['ctx_c'] });
+    Object.assign(p.resource, { state: 'transferred', ownerDispatchId: 'ctx_a', terminalState: null });
+  };
+  f.editList = w => {
+    w.projection.resource.state = 'transferred';
+    w.agentTerminalHandle = w.resource = w.terminalState = null;
+  };
+  const read = f.read;
+  f.read = (bin, args) => {
+    const raw = read(bin, args);
+    if (args[1] !== 'worker-show') return raw;
+    const info = JSON.parse(raw);
+    if (args.includes('ctx_c')) info.result.handedOnTo = f.next ?? 'ctx_a';
+    if (args.includes('ctx_a')) {
+      const previous = JSON.parse(read(bin, ['orchestration', 'worker-show', '--dispatch', 'ctx_c'])).result;
+      info.result.terminalResource = previous.terminalResource;
+      info.result.dispatch.processIncarnation = previous.dispatch.processIncarnation;
+    }
+    return JSON.stringify(info);
+  };
+  f.reconcile();
+  f.deliver();
+  assert.match(f.run('deliver'), /通过/);
+  f.next = 'ctx_b';
+  assert.throws(() => f.run('deliver'), /缺证/);
+  f.next = 'ctx_a';
+  old.liveness = 'unverifiable';
+  assert.throws(() => f.run('deliver'), /执行者/);
+  old.liveness = 'exited';
+  f.taskOverrides = tasks => { tasks[0].task_title = '#17'; };
+  assert.throws(() => f.run('deliver'), /单号/);
+});
+
+test('无区暂停和历史迁移用真实 CLI 串接下游，拒绝零次，合法领单与复审合入各一次', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-gates-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'miyoo-dispatch.lock'));
+  writeFileSync(path.join(dir, 'miyoo-dispatch.lock/owner'), 'r\n');
+  function check(f, argv, refusal) {
+    const replies = {};
+    const invoke = () => workflow(argv, (bin, args) => {
+      const raw = args[0] === 'rev-parse' ? dir : f.read(bin, args);
+      replies[JSON.stringify([bin, ...args])] = raw;
+      return raw;
+    }, f.owner);
+    if (refusal) assert.throws(invoke, refusal);
+    else assert.match(invoke(), /通过/);
+    for (const bin of ['orca', 'gh', 'git']) {
+      writeFileSync(path.join(dir, bin), '#!' + process.execPath + '\nconst map=' + JSON.stringify(replies) +
+        ';const value=map[JSON.stringify(["' + bin + '",...process.argv.slice(2)])];' +
+        'if(value===undefined)process.exit(99);process.stdout.write(value);\n', { mode: 0o700 });
+    }
+    const result = spawnSync('/bin/sh', ['-c', '"$@" && echo downstream', 'test', process.execPath,
+      'scripts/workflow.mjs', ...argv], { cwd: new URL('../', import.meta.url), encoding: 'utf8', env: { PATH: dir } });
+    assert.equal(result.status, refusal ? 1 : 0, result.stderr);
+    if (refusal) assert.match(result.stderr, refusal);
+    assert.equal(result.stdout.split('\n').filter(line => line === 'downstream').length, refusal ? 0 : 1);
+  }
+  const shared = sharedFixture();
+  const claim = ['claim', '7', '--run', 'r'];
+  check(shared, claim, /四席/);
+  shared.reconcile();
+  shared.record('claim');
+  check(shared, claim);
+  shared.lastEvent++;
+  check(shared, claim, /四席/);
+  const f = migrationFixture('failed');
+  f.reconcile();
+  f.deliver();
+  check(f, ['deliver', '7']);
+  f.approve();
+  check(f, ['merge', '7']);
+  f.editList = w => { w.resource.endpointId = 'wrong'; };
+  check(f, ['merge', '7'], /缺证/);
+});
