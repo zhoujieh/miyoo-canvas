@@ -585,6 +585,7 @@
   window.addEventListener('pointerout', event => {
     if (!event.relatedTarget && !pointerOwner) clearCommentPointer();
   }, true);
+  window.addEventListener('touchstart', clearCommentPointer, { capture: true, passive: true });
   for (const type of ['pointercancel', 'blur', 'pagehide']) window.addEventListener(type, clearCommentPointer);
   document.addEventListener('visibilitychange', clearCommentPointer);
 
@@ -946,6 +947,7 @@
   }, true);
 
   function edit(el,x,y) {
+    clearCommentPointer();
     signal('annotation-add', { anchor: context(el,x,y), point: { x,y,width:innerWidth,height:innerHeight } });
   }
 

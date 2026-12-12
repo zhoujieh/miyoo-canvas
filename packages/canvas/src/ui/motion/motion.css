@@ -16,6 +16,11 @@
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
   pointer-events: none;
 }
+/* SVG 对齐线由 CSS 从当前透明度继续过渡，避免移动拖动中的端点。 */
+.ui-alignment-layer [data-motion-presence="guide"] {
+  --motion-from: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
   [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"]), .desktop-panel:not([inert]) {

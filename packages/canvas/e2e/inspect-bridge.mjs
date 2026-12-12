@@ -236,25 +236,87 @@ try {
     console.log('实测 模态叠层提升及归位、样式重放、错误帧口令、危险 CSS 拒绝通过');
 
     const cursor = '[data-testid="comment-pointer-avatar"]';
+    const cursorGone = () => waitFor(async () => !await b.query(cursor), '清除头像指针');
+    async function movePointer(x, y) {
+      await b.mouse('mouseMoved', x, y, 'none');
+      await waitFor(() => b.evaluate((selector, x, y) => {
+        const rects = document.querySelectorAll(selector);
+        const rect = rects[0]?.getBoundingClientRect();
+        return rects.length === 1 && Math.hypot(rect.left - x, rect.bottom - y) < 2;
+      }, cursor, x, y), '唯一的头像尖角跟随实际命中点');
+    }
     async function checkPointer(selector, child = false) {
       for (const fraction of [.35, .65]) {
         const [x, y] = await screen(selector, child, [fraction, .5]);
-        await b.mouse('mouseMoved', x, y, 'none');
-        await waitFor(() => b.evaluate((cursor, x, y) => {
-          const rect = document.querySelector(cursor)?.getBoundingClientRect();
-          return rect && Math.hypot(rect.left - x, rect.bottom - y) < 2;
-        }, cursor, x, y), '头像尖角跟随同一元素内移动 ' + selector);
+        await movePointer(x, y);
         assert.equal(await dom((selector, child) => {
           const doc = child ? document.querySelector('#component').contentDocument : document;
           return getComputedStyle(doc.querySelector(selector)).cursor;
         }, selector, child), 'none');
       }
     }
+    async function checkPointerLifecycle() {
+      const width = () => b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().width, iframe);
+      const before = await width();
+      await b.focus(plane);
+      await b.key('-', 4);
+      await waitFor(async () => await width() < before, '缩放实时画板');
+      await checkPointer('#cards');
+      const position = () => b.evaluate(sel => document.querySelector(sel)?.style.translate, cursor);
+      const valid = await position();
+      const { frameId, token } = await latest('state');
+      // 使用本测试页面的真实消息来源与绑定，只改变坐标；不打印凭据。
+      await dom((channel, frameId, token, origin) => {
+        for (const point of [{ x: -1, y: 10 }, { x: innerWidth, y: 1 }, { x: 1, y: innerHeight },
+          { x: NaN, y: 5 }, { x: 10, y: Infinity }, { x: '15', y: 10 }, {}]) {
+          parent.postMessage({ channel, frameId, token, type: 'comment-pointer', point }, origin);
+        }
+      }, channel, frameId, token, app.origin);
+      await command('ping');
+      assert.equal(await position(), valid, '无效坐标不改写有效指针');
+
+      await b.keyEvent(' ');
+      await b.wait(plane + '[data-space-pan]');
+      await cursorGone();
+      assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').cursor, plane), 'grab');
+      await b.keyEvent(' ', 0, 'keyUp');
+      await waitFor(async () => !await b.query(plane + '[data-space-pan]'), '释放平移');
+      await checkPointer('#cards');
+
+      await dom(() => document.body.focus());
+      await b.focus(plane);
+      await cursorGone();
+      assert.notEqual(await dom(() => getComputedStyle(document.body).cursor), 'none');
+      await checkPointer('#cards');
+      const [x, y] = await screen('#cards');
+      await b.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+      try {
+        await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await b.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 12, y }] });
+        await cursorGone();
+        await b.call('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      } finally {
+        await b.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+      }
+      await checkPointer('#cards');
+      await b.mouse('mouseMoved', 1, 1, 'none');
+      await cursorGone();
+      await b.focus(plane);
+      await b.key('=', 4);
+      await waitFor(async () => Math.abs(await width() - before) < 1, '恢复原缩放');
+      console.log('实测 评论指针缩放、无效消息、空格、失焦、触摸和离开');
+    }
     async function note(selector, content, child) {
       await checkPointer(selector, child);
       await clickFrame(selector, child);
       const composer = '.canvas-inline-composer textarea';
       await b.wait(composer);
+      if (selector === '#scrolled') {
+        await cursorGone();
+        await b.wait('[data-testid="inline-draft-pin"]');
+        await checkPointer('#cards');
+        assert.ok(await b.evaluate(sel => document.activeElement.matches(sel), composer), '草稿打开后移动仍保留输入焦点');
+      }
       await b.fill(composer, content);
       await b.key('Enter');
       const saved = await waitFor(async () => (await annotations()).find(item => item.text === content), content);
@@ -269,6 +331,7 @@ try {
     await mode('comment');
     const restore = 'button[aria-label="显示侧栏和画布辅助内容"]';
     if (await b.query(restore)) await b.click(restore);
+    await checkPointerLifecycle();
     if (!await b.query('#unified-change-sheet-popover')) await b.click('[data-testid="change-sheet-trigger"]');
     await dom(() => document.querySelector('#scroll').scrollTop = 12);
     const scrolled = await note('#scrolled', '滚动容器内标注');

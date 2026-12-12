@@ -293,7 +293,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     window.addEventListener('blur', clear);
     const unsubscribe = selectedDocument && selectedFrame.subscribeInspection(message => {
       if (message.type !== 'comment-pointer' || bridges.get(selected) !== selectedFrame ||
-          selectedFrame.documentKey !== selectedDocument || area.current?.hasAttribute('data-space-pan')) return;
+          selectedFrame.documentKey !== selectedDocument || (message.point && area.current?.hasAttribute('data-space-pan'))) return;
       if (message.point) setPointer({ ...message.point, frame: selectedDocument });
       else setPointer(previous => previous?.frame === selectedDocument ? null : previous);
     });
@@ -341,6 +341,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
           (!viewport.matches(':hover') && !viewport.contains(event.target)) ||
           event.target.closest?.('button,a,[role="button"]')) return;
       event.preventDefault();
+      setPointer(null);
       viewport.setAttribute('data-space-pan', '');
     }, options);
     window.addEventListener('keyup', event => { if (isSpaceKey(event)) releaseSpace(); }, options);
@@ -528,6 +529,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
+      data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
       data-density={canvasDensity(zoom)}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
       onPointerDown={beginPan} onPointerMove={event => {

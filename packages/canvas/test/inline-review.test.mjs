@@ -45,6 +45,21 @@ async function loadBundledModule(entry) {
   return import('data:text/javascript;base64,' + Buffer.from(code, 'utf8').toString('base64'));
 }
 
+test('对齐虚线保留 CSS 透明度过渡，标记和共享提示由 Motion 驱动', async () => {
+  const { useGuides } = await loadBundledModule('src/canvas/canvas-guides.jsx');
+  function Guides() {
+    return useGuides({ alignment: [{ id: 'horizontal' }], overlaysVisible: true }).guideLayer;
+  }
+  const guides = renderToStaticMarkup(React.createElement(Guides));
+  assert.match(guides, /<g data-motion-presence="guide"[^>]*>.*data-board-alignment/);
+  assert.doesNotMatch(guides, /data-motion-mini/);
+  const { Presence } = await loadBundledModule('src/ui/motion/index.jsx');
+  for (const motion of ['anchor', 'fast', 'notice', 'fade']) {
+    const html = renderToStaticMarkup(React.createElement(Presence, { show: true, motion }));
+    assert.match(html, /data-motion-mini="true"/);
+  }
+});
+
 test('就地输入条按最小平移与翻转避开边界与目标元素', () => {
   const bounds = { left: 0, top: 0, right: 800, bottom: 600 };
 

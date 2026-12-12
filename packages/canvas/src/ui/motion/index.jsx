@@ -59,7 +59,7 @@ export function Presence({ show, as: Element = 'div', motion = 'fade', initial =
 }
 
 // 固定内层排版宽度，只改变同一个磨砂外框的裁剪边界。输入与焦点不等动画结束。
-export function ExpandingSurface({ width, capsule, preview, children, ...props }) {
+export function ExpandingSurface({ width, capsule, preview, onMeasure, children, ...props }) {
   const outer = useRef(null);
   const inner = useRef(null);
   const showing = React.useContext(Showing);
@@ -67,10 +67,11 @@ export function ExpandingSurface({ width, capsule, preview, children, ...props }
     const node = outer.current;
     const body = inner.current;
     let animation, previous;
-    const resize = () => {
-      const height = body.offsetHeight;
+    const resize = height => {
       if (height === previous) return;
       previous = height;
+      // 定位和外框动画共享内层的一次测量，不再从动画写入后的页面同步读第二遍。
+      if (showing) onMeasure?.(height);
       animation?.stop();
       const radius = token(node, capsule ? 'rounded-full' : 'rounded-lg');
       const target = {
@@ -89,11 +90,12 @@ export function ExpandingSurface({ width, capsule, preview, children, ...props }
         current.then(() => { if (current === animation) node.style.borderRadius = radius; });
       }
     };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(body);
+    resize(body.offsetHeight);
+    const observer = new ResizeObserver(([entry]) =>
+      resize(Math.round(entry.borderBoxSize?.[0]?.blockSize ?? body.offsetHeight)));
+    observer.observe(body, { box: 'border-box' });
     return () => { observer.disconnect(); animation?.stop(); animation = null; };
-  }, [showing, width, capsule, preview]);
+  }, [showing, width, capsule, preview, onMeasure]);
   return <div ref={outer} data-motion-surface="" {...props}>
     <div ref={inner} style={{ width, maxHeight: 'inherit' }}>{children}</div>
   </div>;

@@ -497,7 +497,6 @@ export function InlineReviewOverlay({
   onResetAuthorAvatar,
 }) {
 
-  const surfaceRef = useRef(null);
   const hoverTimer = useRef(null);
   const [preview, setPreview] = useState(null);
   function cancelLeave() {
@@ -543,15 +542,6 @@ export function InlineReviewOverlay({
 
   const [height, setHeight] = useState(0);
   const shown = Boolean(visible && surfacePoint && (isAdding || viewing));
-  useLayoutEffect(() => {
-    const surface = surfaceRef.current;
-    if (!surface || !shown) return;
-    const body = surface.querySelector('[data-motion-surface] > div');
-    const observer = new ResizeObserver(() => setHeight(body.offsetHeight));
-    observer.observe(body);
-    setHeight(body.offsetHeight);
-    return () => observer.disconnect();
-  }, [shown, isAdding, viewing?.id, replying]);
   const surfacePos = useMemo(() => {
     if (!surfacePoint || !bounds) return null;
     const width = isAdding ? COMPOSER_WIDTH : CARD_WIDTH;
@@ -607,7 +597,7 @@ export function InlineReviewOverlay({
 
     <Presence show={shown} motion="anchor" className="ui-annotation-presence">
       {surfacePos && shown && (
-        <div ref={surfaceRef} className="canvas-inline-surface"
+        <div className="canvas-inline-surface"
           data-testid={previewNote ? 'inline-pin-hover-preview' : undefined}
           data-stage={isAdding ? 'compose' : replying && !previewNote ? 'reply' : 'read'}
           onPointerEnter={cancelLeave} onPointerMove={cancelLeave} onPointerLeave={leavePin}
@@ -620,7 +610,8 @@ export function InlineReviewOverlay({
             maxHeight: surfacePos.maxHeight + 'px',
           }}>
           {previewNote && <div className="canvas-pin-bridge" style={hoverBridge(surfacePoint, surfacePos, height)} />}
-          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={isAdding} preview={Boolean(previewNote)}>
+          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={isAdding}
+            preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}

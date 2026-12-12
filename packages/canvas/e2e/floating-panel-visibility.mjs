@@ -326,12 +326,26 @@ try {
     });
     await waitFor(async () => (await getViewportPan(b)).z >= 1.49, '缩放到 150%');
     await b.wait(plane + ':not([data-camera-moving])');
-    await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: 450, deltaX: 0, deltaY: -120, modifiers: 2 });
-    await waitFor(async () => {
-      if ((await getViewportPan(b)).z >= 1.59) return true;
-      await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: 450, deltaX: 0, deltaY: -120, modifiers: 2 });
-      return false;
-    }, '缩放到 ≥ 160%');
+    // 画板可在视口中部；跨源页面内的滚轮不会冒泡到父画布。
+    const wheelPoint = await b.evaluate(() => {
+      const rect = document.querySelector('.canvas-plane').getBoundingClientRect();
+      for (const fy of [.5, .25, .75, .1, .9]) {
+        for (const fx of [.5, .25, .75, .1, .9]) {
+          const x = rect.left + rect.width * fx, y = rect.top + rect.height * fy;
+          const hit = document.elementFromPoint(x, y);
+          if (hit?.matches('.react-flow__pane, .canvas-plane')) return { x, y, target: hit.className };
+        }
+      }
+    });
+    assert.ok(wheelPoint, '150% 视口内须有可用的画布空白处');
+    const zoomBefore = await getViewportPan(b);
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: wheelPoint.x, y: wheelPoint.y,
+      deltaX: 0, deltaY: -120, modifiers: 2 });
+    try {
+      await waitFor(async () => (await getViewportPan(b)).z >= 1.59, '缩放到 ≥ 160%');
+    } finally {
+      console.log('实测 画布滚轮命中和缩放', wheelPoint, zoomBefore.z, (await getViewportPan(b)).z);
+    }
     await b.click(action('聚焦当前页面'));
     await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[data-board="board-1"]'))), '高缩放下画板在视口内');
     await waitPanelOpacity(b, '1', '高缩放选中大画板时面板保持可见');

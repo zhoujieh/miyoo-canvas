@@ -540,7 +540,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-annotation-message { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep persisted status and clusters distinguishable on the restored pins. */
 .canvas-screen-pin[data-cluster="true"] { border-radius: 50%; }
-.canvas-plane[data-mode="comment"]:not([data-space-pan]) .board-hit-target { cursor: none; }
+.canvas-plane[data-marker-cursor]:not([data-space-pan]) .board-hit-target { cursor: none; }
 
 .scene-panel-region {
   position: absolute; z-index: 3; inset: var(--workspace-panel-start) 0 var(--workspace-bottom-clearance);

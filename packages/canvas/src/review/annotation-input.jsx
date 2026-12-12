@@ -49,9 +49,10 @@ export function AnnotationInput({ value, className, containerClassName, ...props
       const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
       const scroll = node.scrollTop;
       node.style.height = '0px';
-      const height = Math.max(line + padding + border, Math.min(line * 8 + padding + border, node.scrollHeight + border));
+      const content = node.scrollHeight + border;
+      const height = Math.max(line + padding + border, Math.min(line * 8 + padding + border, content));
       node.style.height = Math.ceil(height) + 'px';
-      node.style.overflowY = node.scrollHeight > height + 1 ? 'auto' : 'hidden';
+      node.style.overflowY = content > height + 1 ? 'auto' : 'hidden';
       node.scrollTop = scroll;
     }
     resize();

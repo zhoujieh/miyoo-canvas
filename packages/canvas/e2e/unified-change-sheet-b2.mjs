@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
@@ -29,6 +30,41 @@ const commentAuthorChip = '[data-testid="comment-author-chip"]';
 const commentPointerAvatar = '[data-testid="comment-pointer-avatar"]';
 const inlineComposer = '[data-testid="inline-comment-composer"]';
 const inlineBubble = '[data-testid="inline-comment-bubble"]';
+
+// 只控制本地修改单 SSE 的送达顺序。保留服务端实际写盘、轮询、ETag 和浏览器请求。
+function controlSheetEvents(server) {
+  const verifyRequests = [];
+  let held = null;
+  server.prependListener('request', (req, res) => {
+    if (req.url === '/api/changes/verify' && req.method === 'POST') {
+      verifyRequests.push(req.headers['if-match']);
+    }
+    if (req.url !== '/api/events') return;
+    const write = res.write;
+    res.write = function (chunk, ...args) {
+      if (held && typeof chunk === 'string' && chunk.startsWith('event: changes\n')) {
+        held.push({ chunk, send: () => { if (!res.destroyed) write.call(res, chunk, ...args); } });
+        return true;
+      }
+      return write.call(this, chunk, ...args);
+    };
+  });
+  return {
+    verifyRequests,
+    hold() {
+      assert.equal(held, null);
+      held = [];
+    },
+    waitForVersion(etag) {
+      return waitFor(() => held.some(entry => entry.chunk.includes(etag)), '服务端已广播新版本，画布尚未收到');
+    },
+    release() {
+      const events = held;
+      held = null;
+      for (const entry of events) entry.send();
+    },
+  };
+}
 
 function spawnMcpClient({ project, server, profile, agentId, sessionId }) {
   const env = { ...process.env };
@@ -280,6 +316,7 @@ try {
   };
 
   app = await start({ project: projectDir, profile: profileDir, port: 0, hostAdapter });
+  const events = !core && controlSheetEvents(app.server);
 
   await withBrowser(chromeDir, async b => {
     await b.call('Emulation.setDeviceMetricsOverride', {
@@ -722,6 +759,7 @@ try {
     });
     // 补齐件数并报告 batch1 完成，已完成的圆角不应被重复结算。
     serverState.buttonText = '去结算 (2)';
+    events.hold();
     const completion = await mcpBound.tool('miyoo_report_changes', {
       batchId: batch1,
       results: got1.batch.items.map(item => ({ id: item.id, revision: item.revision, summary: '已按要求修改完成' })),
@@ -729,6 +767,10 @@ try {
     trace.push(['MCP', Date.now(), completion.applied, completion.ignored]);
     assert.deepEqual(completion.applied, got1.batch.items.filter(item => item.kind === 'comment').map(item => item.id));
     assert.deepEqual(completion.ignored, [{ id: radius.id, reason: 'stale_batch' }]);
+    const completedEtag = createHash('sha256').update(await readFile(path.join(canvasDir, 'changes.json'))).digest('hex');
+    assert.notEqual(completedEtag, beforePartial.etag);
+    await events.waitForVersion(completedEtag);
+    trace.push(['SSE held', Date.now(), completedEtag]);
     await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'report 后同时提供刷新当前页并验收');
 
     // 单页刷新验收：只重载 cart；已交付 12px 圆角草稿不得覆盖上游 16px，未送出 #cart-title 24px 字号新草稿必须保留！
@@ -751,10 +793,13 @@ try {
     assert.ok((await b.text(sheetPopover))?.includes('24px'), '修改单仍保留未送出新草稿 24px');
 
     // 验收第 1 项（#buy-btn 圆角）：3 -> 2
+    assert.ok((await b.text(commentRow)).includes('处理中'), '点击前仍为部分完成的旧视图');
+    assert.equal(await b.text(triggerPill), '3 项修改');
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
     try {
       await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');
     } finally {
+      events.release();
       const disk = JSON.parse(await readFile(path.join(canvasDir, 'changes.json'), 'utf8'));
       const clicks = await b.evaluate(() => window.verifyClicks);
       console.log('验证时序', JSON.stringify({ trace, clicks, verification, ui: await b.text(triggerPill),
@@ -765,6 +810,8 @@ try {
       offFinished();
       await maybeShot('count-result.png');
     }
+    assert.deepEqual(events.verifyRequests, ['"' + completedEtag + '"'], '原目标未变，使用最新整单版本且只验证一次');
+    assert.equal(await b.evaluate(() => window.verifyClicks.filter(click => click[4] === '标记已验证').length), 1);
     assert.deepEqual(verification, [200], '一次主动验证只发送一次');
     const checked = await readSheet();
     assert.equal(checked.data.items.find(item => item.id === radius.id).status, 'verified');
@@ -829,6 +876,43 @@ try {
     const titleRow = `[data-change-item-id="${title.id}"]`;
     const input = titleRow + ' form input';
     await stable();
+    // 同样让 SSE 晚到，但这次另一端修改了待验目标本身，旧点击不得验证新版本。
+    events.hold();
+    try {
+      const before = await readSheet();
+      const original = before.data.items.find(entry => entry.id === title.id);
+      assert.equal(original.status, 'done');
+      const changed = await b.evaluate(async ({ etag, projectId }, item) => {
+        const response = await fetch('/api/changes', {
+          method: 'PATCH', headers: {
+            'If-Match': '"' + etag + '"', 'Content-Type': 'application/json',
+            'X-Miyoo-Page-Token': document.querySelector('meta[name="miyoo-page-token"]').content,
+          },
+          body: JSON.stringify({
+            op: 'upsertStyle', projectId, sceneId: item.sceneId, selector: item.selector,
+            changes: [{ prop: item.prop, before: item.before, after: '25px' }],
+          }),
+        });
+        return { status: response.status, etag: (await response.json()).etag };
+      }, { etag: before.etag, projectId }, original);
+      assert.equal(changed.status, 200);
+      await events.waitForVersion(changed.etag);
+      assert.ok((await b.text(titleRow)).includes('24px'));
+      const attempts = events.verifyRequests.length;
+      await clickButtonByText('标记已验证', titleRow);
+      await waitFor(async () => (await b.text(sheetPopover))?.includes('待验条目已变化'), '要求重新核对目标');
+      const latest = await readSheet();
+      const updated = latest.data.items.find(item => item.id === title.id);
+      assert.equal(latest.etag, changed.etag);
+      assert.equal(updated.status, 'pending');
+      assert.equal(updated.revision, original.revision + 1);
+      assert.equal(updated.after, '25px');
+      assert.equal(events.verifyRequests.length, attempts, '目标版本已变，不得发出验证请求');
+      assert.equal(sendCalls.length, 2);
+      console.log('实测 目标版本已变，原验证点击未发 POST，保留新版本', updated.revision, updated.after);
+    } finally {
+      events.release();
+    }
     await clickButtonByText('评论', titleRow);
     await b.wait(input);
     await b.fill(input, '字号');

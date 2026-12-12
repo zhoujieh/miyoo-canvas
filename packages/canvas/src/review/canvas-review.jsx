@@ -255,22 +255,31 @@ export function useCanvasReview({
   addFromFrame.current = add;
   useEffect(() => {
     if (!documentKey || mode !== 'comment') return;
-    // 跨源画板上方的浮层正在退场时，浏览器可能把一次点击直接交给父文档的
-    // iframe 元素。子文档事件不会冒泡到这里；仍按实际命中落点并走 captureAnchor。
-    function onFrameClick(event) {
+    // 镜头跳变或浮层退场时，按下可能命中父文档的 iframe 元素，
+    // 而释放落在子文档。只接续父页实际收到的手势，子文档事件不会冒泡到这里。
+    function hitsFrame(event) {
       const target = event.target;
-      if (!event.isTrusted || event.button !== 0 || !event.detail || event.defaultPrevented ||
-          !target.matches?.('iframe.board-live-frame[data-interactive="true"]') ||
-          !target.closest('.canvas-plane[data-mode="comment"]') ||
-          target.closest('[inert], [data-space-pan]') || target.closest('[data-board]')?.dataset.board !== selected ||
-          bridges.get(selected) !== frame || frame.documentKey !== documentKey ||
-          document.elementFromPoint(event.clientX, event.clientY) !== target) return;
-      const box = target.getBoundingClientRect();
+      return event.isTrusted && event.button === 0 && !event.defaultPrevented &&
+        target.matches?.('iframe.board-live-frame[data-interactive="true"]') &&
+        target.closest('.canvas-plane[data-mode="comment"]') &&
+        !target.closest('[inert], [data-space-pan]') && target.closest('[data-board]')?.dataset.board === selected &&
+        bridges.get(selected) === frame && frame.documentKey === documentKey &&
+        document.elementFromPoint(event.clientX, event.clientY) === target;
+    }
+    function onFrameDown(event) {
+      if (event.isPrimary && event.pointerType === 'mouse' && hitsFrame(event)) {
+        event.target.setPointerCapture(event.pointerId);
+      }
+    }
+    function onFrameClick(event) {
+      if (!event.detail || !hitsFrame(event)) return;
+      const box = event.target.getBoundingClientRect();
       const x = (event.clientX - box.left) / box.width;
       const y = (event.clientY - box.top) / box.height;
       const board = boards.get(selected);
       if (board && x >= 0 && x < 1 && y >= 0 && y < 1) addFromFrame.current(board, { x, y });
     }
+    document.addEventListener('pointerdown', onFrameDown, true);
     document.addEventListener('click', onFrameClick, true);
     const unsubscribe = frame.subscribeInspection(message => {
       const { point, anchor } = message;
@@ -280,6 +289,7 @@ export function useCanvasReview({
       }
     });
     return () => {
+      document.removeEventListener('pointerdown', onFrameDown, true);
       document.removeEventListener('click', onFrameClick, true);
       unsubscribe();
     };

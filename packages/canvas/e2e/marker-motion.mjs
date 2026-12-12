@@ -27,7 +27,12 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
   const point = (px, py) => b.evaluate((frame, px, py) => {
     const r = document.querySelector(frame).getBoundingClientRect();
     const x = r.x + px * r.width, y = r.y + py * r.height;
-    return [x, y, document.elementFromPoint(x, y)?.matches(frame), r.width];
+    const hit = document.elementFromPoint(x, y);
+    if (window.markTrace) {
+      window.markTrace.previous = document.querySelector('.canvas-inline-composer textarea');
+      window.markTrace.record('aim', { px, py, x, y, top: r.top, left: r.left, hit: hit?.tagName });
+    }
+    return [x, y, hit?.matches(frame), r.width];
   }, frame, px, py);
   const focused = selector => waitFor(() => b.evaluate(sel => document.activeElement.matches(sel), selector), '实焦点 ' + selector);
   const gone = selector => waitFor(async () => !await b.query(selector), '收起 ' + selector);
@@ -78,7 +83,30 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
     });
     await b.call('Page.startScreencast', { format: 'jpeg', quality: 88, everyNthFrame: 1 });
   }
-  await b.evaluate(() => {
+  await b.evaluate((frame, input) => {
+    // 在快速点击原有 CDP 调用中留证，不插入等待或重发点击。
+    const events = [];
+    const drafts = new WeakMap();
+    let number = 0;
+    function record(type, detail) {
+      const field = document.querySelector(input);
+      if (field && !drafts.has(field)) drafts.set(field, ++number);
+      events.push({ time: performance.now(), type, detail, draft: drafts.get(field),
+        focus: document.activeElement.tagName, focused: !!field && document.activeElement === field,
+        camera: document.querySelector('.react-flow__viewport').style.transform });
+    }
+    const observer = new AbortController();
+    const options = { capture: true, signal: observer.signal };
+    for (const type of ['pointerdown', 'click', 'focusin', 'focusout']) {
+      window.addEventListener(type, e => record(type, [e.target.tagName, e.clientX, e.clientY]), options);
+    }
+    window.addEventListener('message', e => {
+      if (e.source === document.querySelector(frame)?.contentWindow && e.data?.type === 'annotation-add') {
+        const { x, y, width, height } = e.data.point;
+        record('annotation-add', { x, y, width, height });
+      }
+    }, options);
+    window.markTrace = { events, record, observer };
     window.framesMeasured = [];
     window.blocks = [];
     if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
@@ -112,7 +140,7 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
       requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
-  });
+  }, frame, input);
   let complete = false;
   try {
     // 反向时不等待离场完成，落点改变后只有最后一次操作接收输入。
@@ -121,7 +149,10 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
       const [cx, cy, hit] = await point(x, y);
       assert.ok(hit, JSON.stringify({ x, y, cx, cy }));
       await b.clickAt(cx, cy);
-      await focused(input);
+      await waitFor(() => b.evaluate(sel => {
+        const current = document.querySelector(sel);
+        return current && document.activeElement === current && current !== window.markTrace.previous;
+      }, input), '最后一次落点的输入框获得实焦点');
     };
     await aim(.3, .5);
     await ticks(3);
@@ -163,6 +194,12 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
       await b.click(focus);
       await stable();
     }
+    await b.evaluate(() => {
+      window.markTrace.observer.abort();
+      window.markTrace.record('rapid-complete');
+      window.rapidEvents = window.markTrace.events;
+      delete window.markTrace;
+    });
     const points = [[.5,.5], [.09,.11], [.91,.89], [.91,.11], [.09,.89]];
     for (const [i, [px, py]] of points.entries()) {
       if (i) {
@@ -344,6 +381,13 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
     complete = true;
     console.log('实测 五次连续落点、正文、跨间隙悬停、回复、收起通过');
   } finally {
+    const rapid = await b.evaluate(() => {
+      window.markTrace?.observer.abort();
+      window.markTrace?.record('rapid-failed');
+      return window.rapidEvents ?? window.markTrace?.events;
+    });
+    await save('rapid.json', rapid);
+    console.log('快速改点', JSON.stringify(rapid));
     const data = await b.evaluate(() => {
       window.running = false;
       return window.framesMeasured;
