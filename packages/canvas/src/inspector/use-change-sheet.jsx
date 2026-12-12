@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId } from './change-sheet-model.mjs';
+import { canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
   const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
   const beforeChanges = Array.isArray(beforeDraft?.changes) ? beforeDraft.changes : [];
+  const beforeByProp = new Map(beforeChanges.map(change => [change.prop, change]));
   const afterByProp = new Map(afterChanges.map(change => [change.prop, change]));
-  const result = afterChanges.map(change => ({
+  // 不把同一元素上未编辑的旧属性随其它属性一起回写。
+  const result = afterChanges.filter(change => {
+    const prev = beforeByProp.get(change.prop);
+    return !prev || prev.after !== change.after ||
+      (prev.token?.reference ?? prev.token) !== (change.token?.reference ?? change.token);
+  }).map(change => ({
     prop: change.prop,
     label: change.label ?? change.prop,
     before: change.before ?? null,
@@ -64,6 +70,17 @@ export function useChangeSheet({
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState('');
   const [missingTargetIds, setMissingTargetIds] = useState(() => new Set());
+  // 跨 ETag 重读保留本地输入，即使原行因另一端的验证或删除而卸载。
+  const [styleReplies, setStyleReplies] = useState(() => new Map());
+  const editStyleReply = useCallback((item, text) => {
+    setStyleReplies(previous => {
+      const next = new Map(previous);
+      const key = styleReplyKey(item);
+      if (text) next.set(key, { id: item.id, createdAt: item.createdAt, text });
+      else next.delete(key);
+      return next;
+    });
+  }, []);
   const payloadRef = useRef(null);
   const etagRef = useRef(null);
   const queueRef = useRef(Promise.resolve());
@@ -110,11 +127,11 @@ export function useChangeSheet({
 
   // 全部待办清零时自动收起左下角浮层，避免留着空壳挡住画布。
   useEffect(() => {
-    if (prevRemainingRef.current > 0 && summary.remaining === 0) {
+    if (prevRemainingRef.current > 0 && summary.remaining === 0 && !styleReplies.size) {
       setOpen(false);
     }
     prevRemainingRef.current = summary.remaining;
-  }, [summary.remaining]);
+  }, [summary.remaining, styleReplies]);
 
   const mutateDraftWithRetry = useCallback(async buildBody => enqueue(async () => {
     setError('');
@@ -154,7 +171,7 @@ export function useChangeSheet({
     if (!page?.sceneId || !element?.selector) return null;
     const changes = buildStyleDiffChanges(beforeDraft, afterDraft);
     if (!changes.length) return null;
-    return mutateDraftWithRetry(() => ({
+    return mutateDraftWithRetry(current => ({
       op: 'upsertStyle',
       sceneId: page.sceneId,
       sceneTitle: page.sceneTitle,
@@ -165,7 +182,10 @@ export function useChangeSheet({
       elementText: element.text ?? null,
       tag: element.tag ?? null,
       changes,
-      note: afterDraft?.note ?? beforeDraft?.note ?? '',
+      // 交付后的意见归修改单所有。普通属性编辑只提交值，不覆盖其他端的补评。
+      ...(afterDraft?.note && !current.data.items.some(item => item.kind === 'style'
+        && item.sceneId === page.sceneId && item.selector === element.selector
+        && changes.some(change => change.prop === item.prop)) ? { note: afterDraft.note } : {}),
     }));
   }, [mutateDraftWithRetry]);
 
@@ -416,35 +436,32 @@ export function useChangeSheet({
     }
 
     if (item.kind === 'style') {
-      const nextNote = item.note && !item.note.includes(trimmed)
-        ? `${item.note}\n${trimmed}`
-        : trimmed;
-      const saved = await mutateDraftWithRetry(() => ({
-        op: 'upsertStyle',
-        sceneId: item.sceneId,
-        sceneTitle: item.sceneTitle,
-        route: item.route,
-        device: item.device ?? null,
-        serviceId: item.serviceId ?? null,
-        selector: item.selector,
-        elementText: item.elementText ?? null,
-        tag: item.tag ?? null,
-        changes: [{
-          prop: item.prop,
-          label: item.label ?? item.prop,
-          before: item.before ?? null,
-          after: item.after ?? null,
-          token: item.token ?? null,
-        }],
-        note: nextNote,
-      })).catch(() => null);
+      const saved = await mutateDraftWithRetry(current => {
+        // 初次提交和 409 重试均从与 If-Match 同版的数据生成补丁。
+        const latest = current.data?.items?.find(entry => entry.id === item.id);
+        if (latest?.kind !== 'style' || latest.createdAt !== item.createdAt ||
+            (item.projectId && item.projectId !== current.projectId) || !canReplyToItem(latest)) {
+          throw new Error('原属性已失效，补评未保存');
+        }
+        return {
+          op: 'upsertStyle',
+          sceneId: latest.sceneId,
+          selector: latest.selector,
+          serviceId: latest.serviceId,
+          changes: [{ prop: latest.prop, before: latest.before, after: latest.after, token: latest.token }],
+          note: latest.note ? `${latest.note}\n${trimmed}` : trimmed,
+        };
+      }).catch(err => {
+        setError(err.message);
+        return null;
+      });
       return Boolean(saved);
     }
     return false;
   }, [annotationsEtag, enqueue, fetchChanges, mutateDraftWithRetry, patchDocument]);
 
   return {
-    state,
+    state: { ...state, styleReplies, editStyleReply },
     summary,
     open,
     setOpen,

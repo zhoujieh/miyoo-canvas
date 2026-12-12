@@ -1103,6 +1103,7 @@ export async function mutateChangeSheetDrafts({ projectDir, profileDir, expected
   }
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(body.projectId, projectId);
+  await readSafeProfile({ projectReal, profileDir, projectId });
 
   const [annotationsRes, canvasRes] = await Promise.all([
     readOptionalDoc(annotationsFile),
@@ -1122,7 +1123,6 @@ export async function mutateChangeSheetDrafts({ projectDir, profileDir, expected
   });
 
   const hydratedItems = hydrateItemsForView(result.data, annotations);
-  await readSafeProfile({ projectReal, profileDir, projectId });
   return {
     projectId,
     etag: result.etag,

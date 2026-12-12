@@ -623,6 +623,21 @@ try {
     await mcpBound.tool('miyoo_ack_changes', { batchId: batch1 });
     await waitFor(async () => (await b.text(sheetPopover))?.includes('处理中'), 'ack 后显示处理中');
 
+    // 同批只报告圆角。此时没有任何新草稿，刷新入口不能依赖另一项可交付。
+    const radius = got1.batch.items.find(item => item.kind === 'style');
+    serverState.buttonRadius = '16px';
+    await mcpBound.tool('miyoo_report_changes', {
+      batchId: batch1, results: [{ id: radius.id, revision: radius.revision, summary: '圆角先完成' }],
+    });
+    const styleRow = `[data-change-item-id="${radius.id}"]`;
+    const commentRow = '[data-change-item-id^="comment:"]';
+    await waitFor(async () => (await b.text(styleRow))?.includes('待验证') &&
+      (await b.text(commentRow))?.includes('处理中') &&
+      (await b.text(sheetPopover))?.includes('刷新当前页并验收'), '部分完成时允许刷新');
+    assert.ok((await b.text(styleRow)).includes('标记已验证'));
+    assert.ok(!(await b.text(commentRow)).includes('标记已验证'));
+    await maybeShot('partial-acked.png');
+
     // 在 batch1 已冻结并处理期间，新建未送出的 #cart-title 字号新草稿（2 -> 3 项），并证实 batch1 MCP 读不到未送出新草稿
     await b.key('v');
     await b.wait(`${plane}[data-mode="edit"]`);
@@ -637,8 +652,25 @@ try {
     const gotWhileDrafting = await mcpBound.tool('miyoo_get_changes', { batchId: batch1 });
     assert.equal(gotWhileDrafting.batch.items.length, 2, '新草稿未点通知前不得被 batch1 MCP 读取');
 
-    // 上游将圆角改为 16px（区别于已交付草稿的 12px）并报告 batch1 完成
-    serverState.buttonRadius = '16px';
+    const readSheet = () => b.evaluate(async () => (await fetch('/api/changes')).json());
+    const beforePartial = await readSheet();
+    const previousHome = serverState.homeLoads;
+    const previousCart = serverState.cartLoads;
+    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await waitFor(() => serverState.cartLoads === previousCart + 1, '部分完成仅刷新购物车');
+    await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
+    await waitFor(() => frameDom('cart', () => {
+      const buy = document.querySelector('#buy-btn');
+      return buy && !buy.style.borderRadius && getComputedStyle(buy).borderRadius === '16px'
+        && getComputedStyle(document.querySelector('#cart-title')).fontSize === '24px';
+    }), '部分完成刷新显示真实 16px 且保留未发送的 24px 字号');
+    assert.equal(serverState.homeLoads, previousHome);
+    assert.deepEqual((await readSheet()).data.items, beforePartial.data.items);
+    assert.ok((await b.text(commentRow)).includes('处理中'));
+    assert.equal(sendCalls.length, 1);
+    await maybeShot('partial-refresh.png');
+
+    // 补齐件数并报告 batch1 完成，已完成的圆角不应被重复结算。
     serverState.buttonText = '去结算 (2)';
     await mcpBound.tool('miyoo_report_changes', {
       batchId: batch1,
@@ -722,6 +754,93 @@ try {
     await b.call('Emulation.setDeviceMetricsOverride', {
       width: 1280, height: 860, deviceScaleFactor: 1, mobile: false,
     });
+    // 让第二个 HTTP 客户端在补评 PATCH 发出前修改同一条目，真实触发 If-Match 冲突。
+    const title = got2.batch.items.find(item => item.kind === 'style');
+    const titleRow = `[data-change-item-id="${title.id}"]`;
+    const input = titleRow + ' form input';
+    await stable();
+    await clickButtonByText('评论', titleRow);
+    await b.wait(input);
+    await b.fill(input, '字号');
+    await b.call('Network.enable');
+    const conflicts = [];
+    const offNetwork = b.on('Network.responseReceived', ({ response }) => {
+      if (response.url.endsWith('/api/changes') && response.status === 409) conflicts.push(response.status);
+    });
+    let paused;
+    const offFetch = b.on('Fetch.requestPaused', ({ request, requestId }) => {
+      if (!paused && request.method === 'PATCH') paused = requestId;
+      else void b.call('Fetch.continueRequest', { requestId });
+    });
+    await b.call('Fetch.enable', { patterns: [{ urlPattern: app.origin + '/api/changes' }] });
+    await clickButtonByText('保存评论', titleRow);
+    await waitFor(() => paused, '拦住首个补评请求');
+    const second = await b.evaluate(async id => {
+      const { etag, projectId, data } = await (await fetch('/api/changes')).json();
+      const item = data.items.find(entry => entry.id === id);
+      const response = await fetch('/api/changes', {
+        method: 'PATCH', headers: {
+          'If-Match': '"' + etag + '"', 'Content-Type': 'application/json',
+          'X-Miyoo-Page-Token': document.querySelector('meta[name="miyoo-page-token"]').content,
+        },
+        body: JSON.stringify({
+          op: 'upsertStyle', projectId, sceneId: item.sceneId, selector: item.selector,
+          changes: [{ prop: item.prop, before: item.before, after: '26px', token: 'var(--title-size)' }],
+          note: '调整字号',
+        }),
+      });
+      return response.status;
+    }, title.id);
+    assert.equal(second, 200);
+    await b.call('Fetch.continueRequest', { requestId: paused });
+    await waitFor(async () => !(await b.query(input)), '冲突重试保存成功');
+    await b.call('Fetch.disable');
+    offFetch();
+    offNetwork();
+    assert.deepEqual(conflicts, [409]);
+    await clickButtonByText('评论', titleRow);
+    await b.wait(input);
+    await b.fill(input, '字号');
+    await clickButtonByText('保存评论', titleRow);
+    await waitFor(async () => !(await b.query(input)), '相同意见再次追加');
+    const expectedNote = '调整字号\n字号\n字号';
+    const savedTitle = (await readSheet()).data.items.find(item => item.id === title.id);
+    assert.equal(savedTitle.note, expectedNote);
+    assert.equal(savedTitle.after, '26px');
+    assert.equal(savedTitle.token, 'var(--title-size)');
+    assert.equal(sendCalls.length, 2);
+    await b.call('Page.reload');
+    await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
+    await b.wait(triggerPill);
+    await b.click(triggerPill);
+    await b.wait(titleRow);
+    assert.equal((await readSheet()).data.items.find(item => item.id === title.id).note, expectedNote);
+    await maybeShot('style-conflict-saved.png');
+    await clickButtonByText('发送评论并通知 Agent 返修', sheetPopover);
+    await waitFor(() => sendCalls.length === 3, '属性补评仅主动交付一次');
+    const batchId = sendCalls.at(-1).wokenBatchId;
+    const followUp = await mcpBound.tool('miyoo_get_changes', { batchId });
+    assert.deepEqual(followUp.batch.items.map(({ id, after, token, note }) => ({ id, after, token, note })), [
+      { id: title.id, after: '26px', token: 'var(--title-size)', note: expectedNote },
+    ]);
+    await mcpBound.tool('miyoo_ack_changes', { batchId });
+    serverState.titleFontSize = '26px';
+    await mcpBound.tool('miyoo_report_changes', {
+      batchId, results: [{ id: title.id, revision: savedTitle.revision, summary: '保留最新意见' }],
+    });
+    await waitFor(async () => (await b.text(titleRow))?.includes('标记已验证'), '原条目可继续验收');
+    await b.click(titleRow + ' .change-sheet-row-button');
+    await b.wait(titleRow + '[data-selected]');
+    await stable();
+    const loads = serverState.cartLoads;
+    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await waitFor(() => serverState.cartLoads === loads + 1, '刷新返修后的购物车');
+    await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
+    await waitFor(() => frameDom('cart', () => {
+      const el = document.querySelector('#cart-title');
+      return el && getComputedStyle(el).fontSize === '26px' && !el.style.fontSize;
+    }), '显示上游最新字号');
+    console.log('实测 部分完成刷新、双客户端 409、重复补评、刷新保留和原属性单项返修通过');
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
     await clickButtonByText('标记已验证', '[data-change-item-id^="comment:"]');

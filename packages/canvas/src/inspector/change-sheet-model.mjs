@@ -49,6 +49,14 @@ export function canVerifyItem(item) {
     && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
 }
 
+export const styleReplyKey = item => JSON.stringify([item.id, item.createdAt]);
+
+export function canReplyToItem(item) {
+  return item && !item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED
+    && (item.kind !== 'style' || !['missing', 'orphaned'].includes(item.anchorState))
+    && ((item.deliveredRevision ?? 0) > 0 || item.status === CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp);
+}
+
 export function createChangeSheetState({
   projectId,
   items = [],
@@ -843,7 +851,7 @@ export function deriveSheetSummary(state) {
     primaryAction = 'unconfirmed_batch';
   } else if (hasReworkDelta) {
     primaryAction = 'notify_rework';
-  } else if (counts.done > 0 && counts.pending === 0 && counts.notified === 0 && counts.acked === 0) {
+  } else if (counts.done > 0) {
     primaryAction = 'refresh_verify';
   } else if (delivery.inFlight || counts.notified > 0 || counts.acked > 0) {
     primaryAction = 'waiting_agent';

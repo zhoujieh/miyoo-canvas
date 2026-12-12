@@ -10,6 +10,8 @@ import {
   CHANGE_STATUS,
   DELIVERY_PHASE,
   canVerifyItem,
+  canReplyToItem,
+  styleReplyKey,
   deriveSheetSummary,
   describeChangeKind,
   groupChangeItems,
@@ -109,18 +111,21 @@ function ChangeItemRow({
   onLocate,
   onVerify,
   onAddReply,
+  styleReply, editStyleReply,
   onRestoreLegacy,
   showStatus, review,
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
-  const [replyText, setReplyText] = useState('');
+  const [localText, setLocalText] = useState('');
+  const isStyle = item.kind === 'style' && Boolean(editStyleReply);
+  const replyText = isStyle ? styleReply?.text ?? '' : localText;
+  const setReplyText = text => isStyle ? editStyleReply(item, text) : setLocalText(text);
   const [saving, setSaving] = useState(false);
   const descriptor = describeChangeKind(item.kind, item.kindLabel);
   const verified = item.status === CHANGE_STATUS.VERIFIED;
   const legacyResolved = Boolean(item.legacyResolved) && !verified;
   const verifiable = canVerifyItem(item);
-  const canReply = !verified && !legacyResolved && !item.removedFromSource
-    && ((item.deliveredRevision ?? 0) > 0 || item.status === CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp);
+  const canReply = canReplyToItem(item);
   const statusLabel = item.removedFromSource
     ? '源评论已删除'
     : legacyResolved
@@ -135,7 +140,7 @@ function ChangeItemRow({
     if (!trimmed || saving) return;
     setSaving(true);
     try {
-      if (await onAddReply(item.id, trimmed)) {
+      if (await onAddReply(isStyle ? item : item.id, trimmed)) {
         setReplyText('');
         setReplyOpen(false);
       }
@@ -201,7 +206,7 @@ function ChangeItemRow({
       </div>
     )}
 
-    {replyOpen && !verified && (
+    {replyOpen && canReply && (
       <form className="change-sheet-reply-box" onSubmit={submitReply}>
         <TextInput size="sm" label="补充修改意见" isLabelHidden width="100%"
           placeholder="补充具体返修要求…" isDisabled={saving} value={replyText} onChange={setReplyText} />
@@ -244,6 +249,8 @@ export function UnifiedChangeSheet({
     const history = Boolean(item.legacyResolved) || item.status === CHANGE_STATUS.VERIFIED;
     return currentFilter === 'all' || history === (currentFilter === 'resolved');
   })), [state?.items, currentFilter]);
+  const detachedReplies = [...(state.styleReplies ?? [])].filter(([key]) =>
+    !state.items.some(item => styleReplyKey(item) === key && canReplyToItem(item)));
   const orphans = (review?.stored ?? []).filter(note => note.status === 'orphaned' &&
     !state.items.some(item => item.annotationId === note.id));
   const localStyles = state.items.filter(item => item.kind === 'style' && styles?.drafts.has(item.sceneId));
@@ -324,6 +331,9 @@ export function UnifiedChangeSheet({
         const list = event.currentTarget;
         list.toggleAttribute('data-list-scrolled', list.scrollTop > 0);
       }}>
+        {detachedReplies.map(([key, draft]) => <TextInput key={key} size="sm"
+          label="原属性已失效，补评未保存" value={draft.text}
+          onChange={text => state.editStyleReply(draft, text)} />)}
         {onChangeAuthorName && (
           <div className="change-sheet-author-bar">
             <Text type="caption" color="secondary">评论身份 · {authorProfile?.name}</Text>
@@ -370,7 +380,9 @@ export function UnifiedChangeSheet({
                     <span className="ui-text" data-draft-identifier="" data-type="mono">{element.tag || '元素'} · {element.selector}</span>
                     <span className="ui-badge" data-draft-count="">{element.items.length}</span>
                   </div>}
-                  {element.items.map(item => <ChangeItemRow key={item.id} item={item}
+                  {element.items.map(item => <ChangeItemRow key={item.kind === 'style' ? styleReplyKey(item) : item.id} item={item}
+                    editStyleReply={state.editStyleReply}
+                    styleReply={state.styleReplies?.get(styleReplyKey(item))}
                     showStatus={currentFilter === 'all'} review={review} selected={state.selectedItemId === item.id}
                     authorProfile={authorProfile}
                     missingTarget={Boolean(missingTargetIds?.has?.(item.id))}

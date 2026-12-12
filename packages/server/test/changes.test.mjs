@@ -2127,3 +2127,46 @@ test('#28 已处理专项：预检中转已处理，旧批不可读，外部回�
   assert.equal(history.summary.deliverableCount, 0);
   assert.equal(sends, 1);
 });
+
+for (const existing of [false, true]) {
+  test(`#28 配置错配的 PATCH 不${existing ? '改写既有草稿' : '创建草稿'}，恢复正确配置后可写`, async t => {
+    const env = await setupIsolatedProject(t);
+    const other = await setupIsolatedProject(t);
+    let calls = 0;
+    const hostAdapter = {
+      async inspectSession() { calls++; },
+      async send() { calls++; },
+    };
+    const app = trackApp(t, await start({
+      project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter,
+    })).get();
+    const file = path.join(env.descDir, 'changes.json');
+    const profile = path.join(env.profileDir, 'profile.json');
+    const original = await readFile(profile);
+    const patchStyle = (etag, after) => httpJson(app.origin, '/api/changes', {
+      method: 'PATCH', headers: { 'If-Match': `"${etag ?? 'missing'}"` },
+      body: {
+        projectId: env.projectId, op: 'upsertStyle', sceneId: 'home', selector: '#buy',
+        changes: [{ prop: 'borderRadius', before: '4px', after }],
+      },
+    });
+    if (existing) assert.equal((await patchStyle(null, '8px')).status, 200);
+    const before = (await httpJson(app.origin, '/api/changes')).json;
+    const bytes = existing ? await readFile(file) : null;
+    await writeFile(profile, await readFile(path.join(other.profileDir, 'profile.json')));
+    const rejected = await patchStyle(before.etag, '12px');
+    assert.equal(rejected.status, 403);
+    assert.equal(rejected.json.code, 'PROJECT_MISMATCH');
+    assert.equal(calls, 0);
+    if (existing) assert.deepEqual(await readFile(file), bytes);
+    else await assert.rejects(readFile(file), { code: 'ENOENT' });
+    await writeFile(profile, original);
+    const restored = (await httpJson(app.origin, '/api/changes')).json;
+    assert.equal(restored.etag, before.etag);
+    assert.deepEqual(restored.data.items, before.data.items);
+    const saved = await patchStyle(before.etag, '16px');
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.data.items[0].after, '16px');
+    assert.equal(calls, 0);
+  });
+}

@@ -491,3 +491,82 @@ test('存在待验证 done 项的同时新建未发送草稿，仍保留刷新�
   assert.match(html, /发送评论并通知 Agent 返修/);
   assert.match(html, /刷新当前页并验收/);
 });
+
+test('#28 同批部分完成时保留处理中条目和刷新验收入口', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const state = hydrateServerChangeSheet({
+    projectId: 'proj-mall',
+    data: {
+      batches: [{ batchId: 'mixed', status: 'acked' }],
+      items: ['done', 'acked'].map((status, i) => ({
+        ...cartPage, id: 'style-' + i, kind: 'style', selector: '#buy', prop: i ? 'color' : 'borderRadius',
+        status, revision: 1, deliveredRevision: 1, activeBatchId: i ? 'mixed' : null,
+      })),
+    },
+  });
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, onRefreshCurrentPage() {} }));
+  assert.equal(deriveSheetSummary(state).remaining, 2);
+  assert.match(html, /处理中/);
+  assert.equal(html.match(/标记已验证/g)?.length, 1);
+  assert.match(html, /刷新当前页并验收/);
+});
+
+test('#28 属性补评使用冲突后的最新版本，重复与子串逐次追加，失效时不写', async t => {
+  const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
+  const old = {
+    ...cartPage, id: 'style:cart::#buy::color', kind: 'style', selector: '#buy',
+    before: '#000', after: '#111', prop: 'color', token: 'var(--old)', note: '请加深颜色',
+    status: 'done', deliveredRevision: 1, revision: 1, createdAt: '2026-01-01T00:00:00Z',
+  };
+  const newer = { ...old, after: '#222', token: 'var(--new)', note: '请加深颜色\n保留高亮', revision: 2 };
+  for (const [name, latest, text, ok] of [
+    ['子串', old, '加深', true],
+    ['重复', old, old.note, true],
+    ['另一客户端更新了属性及意见', newer, '保留高亮', true],
+    ['已删除', null, '别复活', false],
+    ['已验证', { ...old, status: 'verified' }, '别复活', false],
+    ['同 ID 重建', { ...old, createdAt: '2026-02-01T00:00:00Z' }, '别复活', false],
+  ]) {
+    await t.test(name, async t => {
+      let hook;
+      function Probe() {
+        hook = useChangeSheet({ projectIdHint: 'proj-mall' });
+        return null;
+      }
+      renderToStaticMarkup(React.createElement(Probe));
+      const attempts = [];
+      t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, '/api/changes');
+        const item = attempts.length ? latest : old;
+        const payload = { projectId: 'proj-mall', etag: attempts.length ? 'new' : 'old', data: { items: item ? [item] : [] } };
+        if (!options) return Response.json(payload);
+        attempts.push([options.headers['If-Match'], JSON.parse(options.body)]);
+        if (attempts.length === 1) return Response.json({ code: 'ETAG_CONFLICT' }, { status: 409 });
+        return Response.json(payload);
+      });
+      await hook.refresh();
+      const result = await hook.addFollowUpReply(old, text);
+      assert.equal(result, ok);
+      assert.deepEqual(attempts.map(a => a[0]), ok ? ['"old"', '"new"'] : ['"old"']);
+      if (!ok) return;
+      const body = attempts[1][1];
+      assert.equal(body.changes[0].after, latest.after);
+      assert.equal(body.changes[0].token, latest.token);
+      assert.equal(body.note, latest.note + '\n' + text);
+    });
+  }
+});
+
+test('#28 另一端已验证或删除属性时保留未保存的输入，不向原条目再提交', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const item = { ...cartPage, id: 'style:cart::#buy::color', kind: 'style', prop: 'color',
+    selector: '#buy', status: 'verified', revision: 1, deliveredRevision: 1, createdAt: '2026-01-01T00:00:00Z' };
+  for (const items of [[], [item]]) {
+    const state = createChangeSheetState({ projectId: 'proj-mall', items });
+    state.styleReplies = new Map([[JSON.stringify([item.id, item.createdAt]), { ...item, text: '未发送的意见' }]]);
+    const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state }));
+    assert.match(html, /未发送的意见/);
+    assert.match(html, /原属性已失效/);
+    assert.doesNotMatch(html, /保存评论/);
+  }
+});
