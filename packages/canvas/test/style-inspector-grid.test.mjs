@@ -386,3 +386,30 @@ test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且�
     else globalThis.cancelAnimationFrame = savedCancelRaf;
   }
 });
+
+test('SVG 根和子图形均保留可编辑填色输入框，交替选择不沿用旧值', async t => {
+  for (const key of ['window', 'CSS', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => saved ? Object.defineProperty(globalThis, key, saved) : delete globalThis[key]);
+  }
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.CSS = { supports: () => true };
+  globalThis.window = {
+    localStorage: { getItem: () => '["填充"]' },
+    document: { documentElement: { dataset: {} } },
+    matchMedia: () => ({ matches: false }),
+  };
+  const { StyleSections } = await loadBundledModule('src/inspector/style-inspector.jsx');
+  for (const [tag, computed] of [['svg', '#2266aa'], ['rect', '#11aa55'], ['svg', '#993366']]) {
+    const markup = renderToStaticMarkup(React.createElement(StyleSections, {
+      element: { tag, selector: tag, isSvg: true, isSvgGraphic: true, tokens: [],
+        styles: { fill: { inline: computed, computed } } },
+      targetKey: 'doc:' + tag, changes: [], disabled: false, onChange() {},
+    }));
+    const input = markup.match(/<input\b[^>]*data-style-property="fill"[^>]*>/)?.[0];
+    assert.ok(input, tag);
+    assert.doesNotMatch(input, /\s(?:disabled|readonly)\b/i);
+    assert.ok(input.toLowerCase().includes('value="' + computed + '"'), input);
+  }
+});

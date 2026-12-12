@@ -1,3 +1,4 @@
+import { input } from './frozen-input.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -11,7 +12,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRepo = fileURLToPath(new URL('../../', import.meta.url));
 const fixtureHtmlPath = fileURLToPath(new URL('./fixture.html', import.meta.url));
-const manifestsPath = fileURLToPath(new URL('./manifests.json', import.meta.url));
 
 function sha256Buffer(buf) {
   return createHash('sha256').update(buf).digest('hex');
@@ -158,7 +158,7 @@ export async function prepareScoringWorkspace(opts) {
   if (opts.noRestore) {
     return { scoringRepo: opts.repo, tempScoreRoot: null, restoredFiles: [] };
   }
-  const manifests = JSON.parse(readFileSync(manifestsPath, 'utf8'));
+  const manifests = JSON.parse(input('manifests.json'));
   const restoreEntries = manifests.sharedNonExperimentDependencies.externalScoringRestorationFiles;
   const tempScoreRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-probe-score-'));
   const skipNames = new Set(['.git', 'node_modules', '.artifacts']);

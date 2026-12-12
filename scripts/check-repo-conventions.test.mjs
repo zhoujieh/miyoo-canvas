@@ -100,3 +100,14 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
   }, dir => repoConventionViolations(dir, { checkDist: true }));
   assert.deepEqual(fixed, []);
 });
+
+test('检查包根代码路径与缺失的发布副本', async () => {
+  const bad = await withTempRepo({
+    'packages/server/BadName.mjs': '',
+    'packages/mcp/guide.md': '说明书',
+    'packages/schema/schema/item.schema.json': {},
+  }, dir => repoConventionViolations(dir, { checkDist: true }));
+  for (const key of ['BadName.mjs', 'dist/guide.md', 'mcp/dist/schema', 'server/dist/schema']) {
+    assert.ok(bad.some(message => message.includes(key)), JSON.stringify(bad));
+  }
+});

@@ -94,3 +94,18 @@ test('拦截 指针不同步、非白名单目录、文档断链、Token 缺失�
   }, dir => docGovernanceViolations(dir));
   assert.deepEqual(fixed, []);
 });
+
+test('允许移除索引和单个或全部指针，保留文档仍核查链接与环境变量', async () => {
+  for (const files of [{}, { 'CLAUDE.md': '@AGENTS.md' }]) {
+    assert.deepEqual(await withTempDocsRepo({ ...files, 'AGENTS.md': '# 规则',
+      'scripts/demo.mjs': 'process.env.MIYOO_HOME' }, dir => docGovernanceViolations(dir)), []);
+  }
+  const errors = await withTempDocsRepo({
+    'GEMINI.md': '@AGENTS.md',
+    'README.md': '[越界](../foo.md) [移除](docs/README.md)',
+    'scripts/demo.mjs': 'process.env.MIYOO_UNKNOWN',
+  }, dir => docGovernanceViolations(dir));
+  for (const reason of ['目标 AGENTS.md 缺失', '越界', '断链', 'MIYOO_UNKNOWN']) {
+    assert.ok(errors.some(error => error.includes(reason)), reason);
+  }
+});

@@ -104,7 +104,13 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   if (existsSync(path.join(rootDir, 'packages'))) {
     for (const pkg of readdirSync(path.join(rootDir, 'packages'), { withFileTypes: true })) {
       if (!pkg.isDirectory()) continue;
-      for (const sub of ['src', 'test', 'audit', 'e2e']) {
+      const pkgDir = path.join(rootDir, 'packages', pkg.name);
+      for (const entry of readdirSync(pkgDir, { withFileTypes: true })) {
+        if (entry.isFile() && /\.(?:mjs|js|jsx|css|json|html)$/.test(entry.name) && !kebabFilePattern.test(entry.name)) {
+          errors.push('代码文件或目录名非小写 kebab-case：packages/' + pkg.name + '/' + entry.name);
+        }
+      }
+      for (const sub of ['src', 'test', 'audit', 'e2e', 'schema']) {
         const target = path.join(rootDir, 'packages', pkg.name, sub);
         if (existsSync(target)) codeRoots.push([`packages/${pkg.name}/${sub}`, target]);
       }
@@ -170,18 +176,18 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   if (checkDist) {
     const guideSrc = path.join(rootDir, 'packages/mcp/guide.md');
     const guideDist = path.join(rootDir, 'packages/mcp/dist/guide.md');
-    if (existsSync(guideSrc) && existsSync(guideDist) && sha256File(guideSrc) !== sha256File(guideDist)) {
+    if (existsSync(guideSrc) && (!existsSync(guideDist) || sha256File(guideSrc) !== sha256File(guideDist))) {
       errors.push('packages/mcp/dist/guide.md 与 packages/mcp/guide.md 内容不一致，请运行 npm run build');
     }
-    const schemaDir = path.join(rootDir, 'packages/schema');
+    const schemaDir = path.join(rootDir, 'packages/schema/schema');
     if (existsSync(schemaDir)) {
       for (const entry of readdirSync(schemaDir)) {
         if (!entry.endsWith('.schema.json')) continue;
         const srcHash = sha256File(path.join(schemaDir, entry));
         for (const target of ['packages/mcp/dist/schema', 'packages/server/dist/schema']) {
           const distSchema = path.join(rootDir, target, entry);
-          if (existsSync(distSchema) && sha256File(distSchema) !== srcHash) {
-            errors.push(`${target}/${entry} 与 packages/schema/${entry} 不一致，请运行 npm run build`);
+          if (!existsSync(distSchema) || sha256File(distSchema) !== srcHash) {
+            errors.push(`${target}/${entry} 与 packages/schema/schema/${entry} 不一致，请运行 npm run build`);
           }
         }
       }

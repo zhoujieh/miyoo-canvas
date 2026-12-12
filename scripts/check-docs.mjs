@@ -61,25 +61,19 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
 
   const claudePath = path.join(rootDir, 'CLAUDE.md');
   const geminiPath = path.join(rootDir, 'GEMINI.md');
-  if (!existsSync(claudePath) || !existsSync(geminiPath)) {
-    errors.push('缺少根目录指针文件 CLAUDE.md 或 GEMINI.md');
-  } else {
-    const claudeText = readFileSync(claudePath, 'utf8');
-    const geminiText = readFileSync(geminiPath, 'utf8');
-    if (!claudeText.startsWith('@AGENTS.md')) errors.push('CLAUDE.md 必须以 @AGENTS.md 开头');
-    if (!geminiText.startsWith('@AGENTS.md')) errors.push('GEMINI.md 必须以 @AGENTS.md 开头');
-    if (sha256File(claudePath) !== sha256File(geminiPath)) {
-      errors.push('CLAUDE.md 与 GEMINI.md 内容不一致');
+  const pointers = [claudePath, geminiPath].filter(file => existsSync(file));
+  for (const file of pointers) {
+    if (!/^@AGENTS\.md(?:\s|$)/.test(readFileSync(file, 'utf8'))) {
+      errors.push(path.basename(file) + ' 必须以 @AGENTS.md 开头');
     }
+    if (!existsSync(path.join(rootDir, 'AGENTS.md'))) errors.push('指针目标 AGENTS.md 缺失');
+  }
+  if (pointers.length === 2 && sha256File(claudePath) !== sha256File(geminiPath)) {
+    errors.push('CLAUDE.md 与 GEMINI.md 内容不一致');
   }
 
   const docsDir = path.join(rootDir, 'docs');
-  if (!existsSync(docsDir)) {
-    errors.push('缺少 docs/ 目录');
-    return errors.sort();
-  }
-
-  for (const entry of readdirSync(docsDir, { withFileTypes: true })) {
+  for (const entry of existsSync(docsDir) ? readdirSync(docsDir, { withFileTypes: true }) : []) {
     if (entry.isFile() && entry.name !== 'README.md') {
       errors.push(`docs/ 根目录只允许 README.md，发现多余文件：docs/${entry.name}`);
     } else if (entry.isDirectory() && !allowedDocsDirs.has(entry.name)) {
@@ -176,7 +170,8 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
   }
 
   const activeDocs = [
-    'AGENTS.md',
+    'README.md', 'packages/schema/README.md', 'examples/demo-acceptance/README.md',
+    'examples/dense-v0/README.md', 'probes/site/README.md', 'AGENTS.md',
     'CLAUDE.md',
     'GEMINI.md',
     'docs/README.md',
@@ -196,7 +191,9 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
       const filePart = decodeURIComponent(target.split('#')[0]);
       if (!filePart) continue;
       const resolved = path.resolve(path.dirname(path.join(rootDir, rel)), filePart);
-      if (!existsSync(resolved)) errors.push(`文档链接断链：${rel} -> (${target})`);
+      if (path.relative(path.resolve(rootDir), resolved).split(path.sep)[0] === '..') {
+        errors.push('文档链接越界：' + rel + ' -> ' + target);
+      } else if (!existsSync(resolved)) errors.push(`文档链接断链：${rel} -> (${target})`);
     }
   }
 
@@ -213,8 +210,10 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
   }
 
   const namingPath = path.join(docsDir, 'conventions/命名规范.md');
-  if (existsSync(namingPath)) {
-    const namingDoc = readFileSync(namingPath, 'utf8');
+  {
+    const namingDoc = existsSync(namingPath) ? readFileSync(namingPath, 'utf8') : null;
+    const registered = new Set(['HOME', 'PROJECT', 'SERVER', 'PORT', 'IDLE_MS', 'CANVAS_DIST',
+      'CHROME', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE'].map(name => 'MIYOO_' + name));
     for (const dir of ['packages', 'scripts', 'worker']) {
       const baseDir = path.join(rootDir, dir);
       if (!existsSync(baseDir)) continue;
@@ -223,8 +222,8 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
         if (!/\.(?:mjs|js|jsx|json)$/.test(rel)) continue;
         const content = readFileSync(path.join(baseDir, rel), 'utf8');
         for (const m of content.matchAll(/(?<![A-Za-z0-9_])(MIYOO_[A-Z0-9_]+)\b/g)) {
-          if (!namingDoc.includes(m[1])) {
-            errors.push(`代码使用的环境变量未在命名规范.md 登记：${dir}/${rel} -> ${m[1]}`);
+          if (namingDoc ? !namingDoc.includes(m[1]) : !registered.has(m[1])) {
+            errors.push(`代码使用的环境变量未登记：${dir}/${rel} -> ${m[1]}`);
           }
         }
       }

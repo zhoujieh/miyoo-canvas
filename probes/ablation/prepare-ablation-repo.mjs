@@ -1,3 +1,4 @@
+import { input, frozenFile, revision } from './frozen-input.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomInt } from 'node:crypto';
@@ -14,9 +15,8 @@ import {
 } from './leak-rules.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-const manifests = JSON.parse(readFileSync(fileURLToPath(new URL('./manifests.json', import.meta.url)), 'utf8'));
+const manifests = JSON.parse(input('manifests.json'));
 const baselineCommit = manifests.baselineCommit;
-const taskInputPath = fileURLToPath(new URL('./task-input.md', import.meta.url));
 const NEUTRAL_BRANCH = 'main';
 
 function sha256Buffer(buf) {
@@ -92,8 +92,8 @@ function listBaselineTree() {
   });
 }
 
-function listCurrentTrackedFiles() {
-  const lines = execFileSync('git', ['-c', 'core.quotePath=false', 'ls-files', '-s'], {
+function listFrozenFiles() {
+  const lines = execFileSync('git', ['-c', 'core.quotePath=false', 'ls-tree', '-r', revision], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
@@ -220,7 +220,7 @@ const freeBytes = Number(fsStats.bavail) * Number(fsStats.bsize);
 const freeGiB = Number((freeBytes / (1024 ** 3)).toFixed(2));
 assert.ok(freeGiB >= 5, `磁盘可用空间不足 (${freeGiB} GiB < 5 GiB)`);
 
-const taskInputBuf = readFileSync(taskInputPath);
+const taskInputBuf = frozenFile('probes/ablation/task-input.md');
 const taskInputText = taskInputBuf.toString('utf8');
 assert.ok(taskInputText.includes(manifests.taskPrompt), 'task-input.md 未逐字包含预登记试题');
 assert.deepEqual(
@@ -231,16 +231,14 @@ assert.deepEqual(
 
 const baselineEntries = listBaselineTree();
 const baselineMdEntries = baselineEntries.filter(e => e.path.endsWith('.md'));
-const commonEntries = listCurrentTrackedFiles().filter(
+const commonEntries = listFrozenFiles().filter(
   e => !e.path.endsWith('.md') && !e.path.startsWith('probes/ablation/') && !e.path.startsWith('.artifacts/'),
 );
 
 const commonBlobs = new Map();
 for (const entry of commonEntries) {
-  const absPath = path.join(repoRoot, entry.path);
-  const buf = readFileSync(absPath);
-  const st = lstatSync(absPath);
-  const mode = (st.mode & 0o111) ? '100755' : '100644';
+  const buf = frozenFile(entry.path);
+  const mode = entry.mode;
   commonBlobs.set(entry.path, { buf, mode, sha256: sha256Buffer(buf) });
 }
 

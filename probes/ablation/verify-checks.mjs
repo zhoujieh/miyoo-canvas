@@ -1,3 +1,4 @@
+import { input } from './frozen-input.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -171,8 +172,8 @@ try {
   });
 
   // 6) leak-rules: verify suggestive text in AGENTS.md / code / test output triggers leak hits, and actual repo passes clean
-  const manifests = JSON.parse(readFileSync(path.join(repoRoot, 'probes/ablation/manifests.json'), 'utf8'));
-  const taskInputText = readFileSync(path.join(repoRoot, 'probes/ablation/task-input.md'), 'utf8');
+  const manifests = JSON.parse(input('manifests.json'));
+  const taskInputText = input('task-input.md');
   const syntheticBadText = 'test("兼容盲法消融 C 组"); // ablation groups A/B/C 受试 最简基线 README.md';
   const badLeakHits = findLeakHits(syntheticBadText, [...GENERAL_LEAK_PATTERNS, ...ROOT_AND_PROMPT_EXTRA_PATTERNS]);
   assert.ok(badLeakHits.length >= 6, '泄漏反例测试必须命多类泄漏特征');

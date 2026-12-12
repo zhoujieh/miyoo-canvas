@@ -1,10 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { input, frozenFile } from './frozen-input.mjs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+console.error('历史覆盖核验基于 07fa852，仅用于复核旧台账。');
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-const inventoryPath = fileURLToPath(new URL('./inventory.json', import.meta.url));
-const statementsPath = fileURLToPath(new URL('./statements.json', import.meta.url));
 
 const VALID_CATEGORIES = new Set(['重复代码或类型', '机制可强制', '不可再简化的判断']);
 const MAX_STATEMENT_SPAN = 16;
@@ -64,8 +64,8 @@ function validateEnforcedItem(item, errors) {
   }
 }
 
-const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8'));
-const doc = JSON.parse(readFileSync(statementsPath, 'utf8'));
+const inventory = JSON.parse(input('inventory.json'));
+const doc = JSON.parse(input('statements.json'));
 const targetFiles = inventory.files.filter(f => f.category === '智能体指令').map(f => f.path).sort();
 
 const errors = [];
@@ -131,7 +131,7 @@ let sharedSpanStatements = 0;
 
 for (const file of targetFiles) {
   const entries = (byFile.get(file) ?? []).slice().sort((a, b) => a.lines[0] - b.lines[0] || a.lines[1] - b.lines[1]);
-  const rawLines = readFileSync(path.join(repoRoot, file), 'utf8').split(/\r?\n/);
+  const rawLines = frozenFile(file).toString('utf8').split(/\r?\n/);
   const covered = new Set();
   let prevEnd = 0;
 
@@ -198,7 +198,7 @@ if (!Array.isArray(doc.codeEmbeddedStatements) || embeddedStatements.length === 
     if (embedSpan > MAX_EMBEDDED_SPAN) {
       errors.push(`${item.id} (${item.file}:${item.lines[0]}-${item.lines[1]}) 跨度 ${embedSpan} 行超过代码内嵌上限 ${MAX_EMBEDDED_SPAN} 行`);
     }
-    const rawLines = readFileSync(path.join(repoRoot, item.file), 'utf8').split(/\r?\n/);
+    const rawLines = frozenFile(item.file).toString('utf8').split(/\r?\n/);
     const [start, end] = item.lines;
     if (start < 1 || end > rawLines.length) {
       errors.push(`${item.id} (${item.file}) 行号越界: [${start}, ${end}] / ${rawLines.length}`);

@@ -1,3 +1,4 @@
+import { input, frozenFile, revision } from './frozen-input.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { findLeakHits, GENERAL_LEAK_PATTERNS, patternsForRepoPath } from './leak-rules.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-const manifests = JSON.parse(readFileSync(fileURLToPath(new URL('./manifests.json', import.meta.url)), 'utf8'));
-const inventory = JSON.parse(readFileSync(fileURLToPath(new URL('./inventory.json', import.meta.url)), 'utf8'));
+const manifests = JSON.parse(input('manifests.json'));
+const inventory = JSON.parse(input('inventory.json'));
 const verifyBuilds = process.argv.includes('--verify-builds');
 const baselineCommit = manifests.baselineCommit;
 
@@ -54,8 +55,8 @@ function readGitBlob(relPath) {
   });
 }
 
-function listCurrentTrackedFiles() {
-  const lines = execFileSync('git', ['-c', 'core.quotePath=false', 'ls-files', '-s'], {
+function listFrozenFiles() {
+  const lines = execFileSync('git', ['-c', 'core.quotePath=false', 'ls-tree', '-r', revision], {
     cwd: repoRoot,
     encoding: 'utf8',
   })
@@ -92,13 +93,13 @@ for (const entry of baselineEntries) {
 
 const baselineMdEntries = baselineEntries.filter(e => e.path.endsWith('.md'));
 
-// Shared code + automated checks come from current #27 branch tracked files (excluding .md, probes/ablation/, .artifacts/)
-const currentTrackedEntries = listCurrentTrackedFiles();
-const commonCodeEntries = currentTrackedEntries.filter(
+// Shared code + automated checks come from frozen #27 revision tracked files (excluding .md, probes/ablation/, .artifacts/)
+const frozenEntries = listFrozenFiles();
+const commonCodeEntries = frozenEntries.filter(
   e => !e.path.endsWith('.md') && !e.path.startsWith('probes/ablation/') && !e.path.startsWith('.artifacts/'),
 );
 for (const entry of commonCodeEntries) {
-  assert.notEqual(entry.mode, '120000', `当前分支公共代码禁止符号链接: ${entry.path}`);
+  assert.notEqual(entry.mode, '120000', `封存分支公共代码禁止符号链接: ${entry.path}`);
   assert.ok(entry.mode === '100644' || entry.mode === '100755', `未知文件模式 ${entry.mode}: ${entry.path}`);
 }
 
@@ -181,13 +182,11 @@ const baselineCommonMode = {};
 const groupReports = {};
 
 try {
-  // Preload shared code+check buffers once from current #27 workspace
+  // Preload shared code+check buffers once from frozen #27 revision
   const commonBuffers = new Map();
   for (const entry of commonCodeEntries) {
-    const absPath = path.join(repoRoot, entry.path);
-    const buf = readFileSync(absPath);
-    const st = lstatSync(absPath);
-    const mode = (st.mode & 0o111) ? '100755' : '100644';
+    const buf = frozenFile(entry.path);
+    const mode = entry.mode;
     commonBuffers.set(entry.path, { buf, mode });
     baselineCommonDigest[entry.path] = sha256Buffer(buf);
     baselineCommonMode[entry.path] = mode;
@@ -349,6 +348,7 @@ try {
       },
     },
     nonExperimentFilesCount: commonCodeEntries.length,
+    revision,
     nonExperimentParityAcrossABCAndBranch: parityDiffs.length === 0,
     parityDiffs,
     allSubjectChecksPassed: verifyBuilds ? allSubjectChecksPassed : null,

@@ -67,3 +67,9 @@ test('拦截 业务 CSS 使用圆角、阴影、过渡、keyframes 与颜色字�
   }, uiBoundaryViolations);
   assert.deepEqual(fixedErrors, []);
 });
+
+test('CSS 的 @import 和 url() 同样遵守基础库边界', async () => {
+  const sheet = '@import "@astryxdesign/core/reset.css";\n@import url(lucide/style.css);';
+  assert.deepEqual(await withTempSrc({ 'ui/reset.css': sheet, 'panel.css': sheet }, uiBoundaryViolations),
+    ['panel.css 直接引入图标库 lucide/morphicons', 'panel.css 直接引入基础组件库 @astryxdesign']);
+});

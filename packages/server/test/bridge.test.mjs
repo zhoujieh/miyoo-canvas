@@ -20,7 +20,7 @@ function style(initial = {}) {
   };
 }
 
-function bridge() {
+function bridge(tag = 'p') {
   const listeners = new Map();
   const replies = [];
   const origin = 'https://canvas.example';
@@ -28,7 +28,7 @@ function bridge() {
   const inline = style({ '--space-local': '8px' });
   inline.setProperty('color', 'red', 'important');
   const element = {
-    localName: 'p', id: 'target', classList: [], isConnected: true, style: inline,
+    localName: tag, id: 'target', classList: [], isConnected: true, style: inline,
     closest: () => null, getAttribute: () => null, getBoundingClientRect: () => ({ x: 0, y: 0, width: 50, height: 20 }),
     getClientRects: () => [1],
   };
@@ -78,7 +78,7 @@ test('页面桥只在帧鉴权后允许合法变量，保留引用、解析值�
   await bind();
   assert.equal(await apply({ color: 'var(--brand-primary)' }, { token: 'wrong' }), undefined);
   const reply = await apply({ color: 'var(--brand-primary)' });
-  assert.equal(reply.ok, true);
+  assert.equal(reply.ok, true, reply.error);
   const [{ before, after, token }] = reply.result.changes;
   assert.deepEqual([before, after, token.reference, token.value], ['red', 'blue', 'var(--brand-primary)', 'blue']);
   assert.equal(inline.getPropertyValue('color'), 'var(--brand-primary)');
@@ -494,4 +494,18 @@ test('页面桥拦截 click、window.open、navigate，放行 pushState 并按�
   b.history.back();
   assert.equal(b.getNativeBackCalls(), 1);
   assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 1);
+});
+
+test('精简 DOM 下页面桥仍能回读 SVG 填色、编辑并还原', async () => {
+  for (const tag of ['svg', 'rect']) {
+    const { apply, bind, inline } = bridge(tag);
+    await bind();
+    for (const fill of ['blue', 'red', null]) {
+      const reply = await apply({ fill });
+      assert.equal(reply.ok, true, reply.error);
+      assert.equal(reply.result.element.tag, tag);
+      assert.equal(reply.result.element.styles.fill.computed, fill ?? '');
+      assert.equal(inline.getPropertyValue('fill'), fill ?? '');
+    }
+  }
 });

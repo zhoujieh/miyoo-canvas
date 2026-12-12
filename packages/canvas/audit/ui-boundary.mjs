@@ -61,6 +61,16 @@ export async function uiBoundaryViolations(root = sourceRoot) {
         }
       }
     }
+    if (relative.endsWith('.css')) {
+      const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const [, specifier] of css.matchAll(/@import\s+(?:url\(\s*)?['"]?([^'"\s)]+)/gi)) {
+        for (const boundary of libraryBoundaries) {
+          if (!boundary.allowed(relative) && boundary.pattern.test("import '" + specifier + "'")) {
+            errors.push(relative + ' ' + boundary.message);
+          }
+        }
+      }
+    }
     if (relative.startsWith('ui/')) continue;
     if (!relative.endsWith('.css') || relative === 'tokens.css' || relative === 'flow/flow-links.css') continue;
     const css = source.replace(/\/\*[\s\S]*?\*\//g, '');

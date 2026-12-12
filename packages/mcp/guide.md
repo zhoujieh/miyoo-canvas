@@ -28,41 +28,61 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 ## 4. ID 命名规则与输入上限
 
-- 所有分组、页面、画板与连线 ID（`boardId`、`parent`、`linkId`、`from`、`to`、`id`）必须满足 `^[a-z][a-z0-9_-]{1,63}$`（长度 2–64 字符），优先使用简短小写 `kebab-case`（如 `checkout-flow`、`order-confirm`）。
 - **禁止一次铺满整个项目**：每次只添加当前用户明确要求的功能范围或单个页面，按需求增量生长，不要自动扫描整个仓库一次性建满所有页面。
-- **字段与载荷上限**（Unicode 码点数计长）：
-  - `title` / `parentTitle` ≤ 120 字符；`label` ≤ 80 字符；`agentName` / `name` / 设备名 ≤ 40 字符；`agentId` ≤ 64 字符；`serviceId` / `previewId` ≤ 30 字符。
-  - `project` 相对路径 ≤ 260 字符；`canvasDir` ≤ 64 字符；`serviceOrigin` / `serviceUrl` / `origin` / `command` ≤ 512 字符；`anchor.selector` / `anchor.route` ≤ 512 字符；`anchor.text` ≤ 200 字符；`sceneId` ≤ 128 字符。
-  - 容器上限：`services` ≤ 16 项、深度 ≤ 6、序列化 ≤ 16 KiB（单项 ≤ 4 KiB、≤ 16 个属性、字符串 ≤ 1024 字符）；`source` 深度 ≤ 4、≤ 16 个属性、≤ 16 项、字符串 ≤ 1024 字符、≤ 4 KiB；`device` 对象深度 ≤ 1、≤ 4 个属性、≤ 256 B；`context` 深度 ≤ 5、≤ 16 个属性、≤ 16 项、字符串 ≤ 1024 字符、≤ 8 KiB；`anchor` 深度 ≤ 2、≤ 5 个属性、≤ 2 KiB。
-  - stdio 单行 JSON-RPC 请求 ≤ 1 MiB（`1,048,576` 字节），超限将丢弃该行并返回错误，不影响后续请求。
+
+<!-- limits -->
+- 分组、页面、画板与连线 ID 须符合 `^[a-z][a-z0-9_-]{1,63}$`，优先用简短小写 `kebab-case`。
+- 字符串上限（Unicode 码点）
+  - `color` ≤ 7。
+  - `services[].id`、`serviceId`、`preview`、`previewId` ≤ 30。
+  - `device`、`agentName`、`name` ≤ 40。
+  - `canvasDir`、`boardId`、`parent`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
+  - `services[].label`、`label` ≤ 80。
+  - `title`、`parentTitle` ≤ 120。
+  - `sceneId` ≤ 128。
+  - `anchor.text` ≤ 200。
+  - `project` ≤ 260。
+  - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`anchor.selector`、`anchor.route`、`origin` ≤ 512。
+- 容器上限
+  - `services` 深度 ≤ 6、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 16384。
+  - `services[]` 深度 ≤ 5、属性数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
+  - `source` 深度 ≤ 4、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 4096。
+  - `device` 深度 ≤ 1、属性数 ≤ 4、字符串长度 ≤ 40、字节数 ≤ 256。
+  - `context` 深度 ≤ 5、属性数 ≤ 16、项数 ≤ 16、字符串长度 ≤ 1024、字节数 ≤ 8192。
+  - `anchor` 深度 ≤ 2、属性数 ≤ 5、字节数 ≤ 2048。
+  - `anchor.point` 深度 ≤ 2、属性数 ≤ 2、字节数 ≤ 128。
+- stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
+<!-- /limits -->
 
 ## 5. 设备选择规则与 App 容器上下文（不要一律用默认手机）
 
 建板时必须根据页面的目标端选择 `device` 参数，**禁止所有页面一律使用默认手机**：
 
-- **手机端（mobile）**：
-  - `phone`（`390×844`，手机兼容预设）
-  - `phone-small`（`360×640`，小屏手机）
-  - `iphone-se`（`375×667`，iPhone SE）
-  - `iphone-13-mini`（`375×812`，iPhone 13 mini）
-  - `iphone-14`（`390×844`，iPhone 14）
-  - `iphone-15-pro`（`393×852`，iPhone 15 Pro）
-  - `iphone-15-pro-max`（`430×932`，iPhone 15 Pro Max）
-  - `iphone-16-pro`（`402×874`，iPhone 16 Pro）
-  - `iphone-16-pro-max`（`440×956`，iPhone 16 Pro Max）
-  - `iphone-air`（`420×912`，iPhone Air，安全区为推测）
-  - `iphone-duo-outer`（`466×678`，iPhone Duo 外屏，状态栏在右侧竖排，默认竖屏，支持横竖屏切换，旧原型画布取值）
-  - `iphone-duo-unfolded`（`951×669`，iPhone Duo 内屏，状态栏在右侧竖排，默认横屏 `landscape`，支持横竖屏切换，旧原型画布取值）
-  - `pixel-8`（`412×915`，Pixel 8）
-  - `galaxy-s24`（`360×780`，Galaxy S24）
-- **平板端（tablet）**：
-  - `tablet`（`768×1024`，平板兼容预设）
-  - `ipad-mini`（`744×1133`，iPad mini）
-  - `ipad-air-11`（`820×1180`，iPad Air 11"）
-  - `ipad-pro-13`（`1032×1376`，iPad Pro 13"）
-- **桌面端（pc）**：
-  - `desktop`（`1440×900`，桌面）
-  - `desktop-wide`（`1920×1080`，宽屏桌面）
+<!-- devices -->
+- `phone`（`390×844`，mobile，手机）
+- `phone-small`（`360×640`，mobile，小屏手机）
+- `tablet`（`768×1024`，tablet，平板）
+- `desktop`（`1440×900`，pc，桌面）
+- `desktop-wide`（`1920×1080`，pc，宽屏桌面）
+- `iphone-se`（`375×667`，mobile，iPhone SE）
+- `iphone-13-mini`（`375×812`，mobile，iPhone 13 mini）
+- `iphone-14`（`390×844`，mobile，iPhone 14）
+- `iphone-15-pro`（`393×852`，mobile，iPhone 15 Pro）
+- `iphone-15-pro-max`（`430×932`，mobile，iPhone 15 Pro Max）
+- `iphone-16-pro`（`402×874`，mobile，iPhone 16 Pro）
+- `iphone-16-pro-max`（`440×956`，mobile，iPhone 16 Pro Max）
+- `iphone-air`（`420×912`，mobile，iPhone Air）
+- `iphone-duo-outer`（`466×678`，mobile，iPhone Duo 外屏）
+- `iphone-duo-unfolded`（`951×669`，mobile，iPhone Duo 内屏）
+- `pixel-8`（`412×915`，mobile，Pixel 8）
+- `galaxy-s24`（`360×780`，mobile，Galaxy S24）
+- `ipad-mini`（`744×1133`，tablet，iPad mini）
+- `ipad-air-11`（`820×1180`，tablet，iPad Air 11"）
+- `ipad-pro-13`（`1032×1376`，tablet，iPad Pro 13"）
+<!-- /devices -->
+
+iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值，状态栏在右侧竖排，均可切换方向。外屏默认竖屏，内屏默认横屏。
+
 - **自定义尺寸**：`{ "w": 宽, "h": 高 }`（正数像素）
 
 ### 设备与 App 容器上下文（`context`）
@@ -77,15 +97,17 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **`tabBar`**：底部 Tab 配置 `{ items: [{ id, label, icon, path? }], active? }`（2–5 项）：
   - `id` 在 `items` 内唯一；`active` 指向默认高亮项 `id`（缺省或无效时回退首项并给出 warning）。
   - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
-  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：`Activity`, `AlignCenter`, `AlignJustify`, `AlignLeft`, `AlignRight`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BetweenHorizontalStart`, `Bold`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Code`, `Copy`, `Crosshair`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Focus`, `Folder`, `FolderOpen`, `Hand`, `ImagePlus`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `LockKeyhole`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Monitor`, `Moon`, `MousePointer2`, `Navigation`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelRight`, `Paperclip`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `Redo2`, `RefreshCw`, `RotateCcw`, `Scan`, `Search`, `SeparatorHorizontal`, `SeparatorVertical`, `Share`, `ShoppingBag`, `Square`, `SquareDashed`, `SquareSquare`, `Sun`, `Tags`, `Trash2`, `Type`, `Undo2`, `User`, `Users`, `Workflow`, `X`。
+  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignJustify`, `AlignLeft`, `AlignRight`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BetweenHorizontalStart`, `Bold`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Code`, `Copy`, `Crosshair`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Focus`, `Folder`, `FolderOpen`, `Hand`, `ImagePlus`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `LockKeyhole`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Monitor`, `Moon`, `MousePointer2`, `Navigation`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelRight`, `Paperclip`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plus`, `Redo2`, `RefreshCw`, `RotateCcw`, `Scan`, `Search`, `SeparatorHorizontal`, `SeparatorVertical`, `Share`, `ShoppingBag`, `Square`, `SquareDashed`, `SquareSquare`, `Sun`, `Tags`, `Trash2`, `Type`, `Undo2`, `User`, `Users`, `Workflow`, `X`<!-- /icons -->。
 
 ## 6. 默认摆放规则与调整办法
 
 调用 `miyoo_upsert_board` 且未传 `x` / `y` 坐标时，系统按以下默认规则自动摆放：
 
-- **不重叠**：新板不会与同一父节点下的其他已有画板重叠（检测包含画板本体及上方 `44px` 标题带）。
-- **同行左到右与换行**：同一父节点内从左到右排列，固定水平间距 **`160px`**，行宽上限 **`2400px`**，超出时自动换行，固定垂直行间距 **`120px`**（含 `44px` 标题带占位）。
-- **连线右侧优先**：若新板被某条连线（`link.to === boardId`）指向且源板已有位置，优先摆在源板右侧（`source.x + source.w + 160`）。
+<!-- layout -->
+- 避开同一父节点下已有画板和上方 44px 标题带。
+- 从左向右排列，水平间距 160px，行宽超过 2400px 自动换行，垂直间距 120px（含标题带）。
+- 有连线指向新板且源板有位置时优先放在源板右侧（源板右缘加 160px）。
+<!-- /layout -->
 - **自动建父节点**：若指定的 `parent` 分组不存在且提供了 `parentTitle`（可选 `parentKind`），会先自动创建该父分组再建板。
 - **按需调整**：若需调整位置、标题、设备或父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
 
