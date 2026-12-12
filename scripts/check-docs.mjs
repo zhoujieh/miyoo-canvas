@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -59,6 +59,10 @@ function parseDesignFrontMatterKeys(designText) {
 export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = false } = {}) {
   const errors = [];
 
+  const root = path.join(rootDir, 'AGENTS.md');
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isFile()) errors.push('指针目标 AGENTS.md 缺失或不是普通文件');
+  else if (!readFileSync(root, 'utf8').trim()) errors.push('AGENTS.md 为空');
+
   const claudePath = path.join(rootDir, 'CLAUDE.md');
   const geminiPath = path.join(rootDir, 'GEMINI.md');
   const pointers = [claudePath, geminiPath].filter(file => existsSync(file));
@@ -66,7 +70,6 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     if (!/^@AGENTS\.md(?:\s|$)/.test(readFileSync(file, 'utf8'))) {
       errors.push(path.basename(file) + ' 必须以 @AGENTS.md 开头');
     }
-    if (!existsSync(path.join(rootDir, 'AGENTS.md'))) errors.push('指针目标 AGENTS.md 缺失');
   }
   if (pointers.length === 2 && sha256File(claudePath) !== sha256File(geminiPath)) {
     errors.push('CLAUDE.md 与 GEMINI.md 内容不一致');
@@ -178,7 +181,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     'packages/mcp/guide.md',
     ...walkFiles(path.join(docsDir, 'conventions')).filter(f => f.endsWith('.md')).map(f => `docs/conventions/${f}`),
     ...walkFiles(path.join(docsDir, 'plan')).filter(f => f.endsWith('.md')).map(f => `docs/plan/${f}`),
-  ].filter(rel => existsSync(path.join(rootDir, rel)));
+  ].filter(rel => lstatSync(path.join(rootDir, rel), { throwIfNoEntry: false })?.isFile());
 
   for (const rel of activeDocs) {
     const raw = readFileSync(path.join(rootDir, rel), 'utf8');

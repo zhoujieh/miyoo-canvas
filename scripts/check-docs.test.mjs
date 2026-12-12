@@ -109,3 +109,10 @@ test('允许移除索引和单个或全部指针，保留文档仍核查链接�
     assert.ok(errors.some(error => error.includes(reason)), reason);
   }
 });
+
+test('双指针均删除后仍要求根 AGENTS.md 存在且有内容', async () => {
+  for (const files of [{}, { 'AGENTS.md': '  \n' }]) {
+    const errors = await withTempDocsRepo(files, dir => docGovernanceViolations(dir));
+    assert.ok(errors.some(e => e.includes('AGENTS.md')));
+  }
+});

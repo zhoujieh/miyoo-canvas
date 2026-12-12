@@ -1,13 +1,29 @@
+import { build } from 'esbuild';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
-const importPrefix = /(?:^|[;\n])\s*(?:import\s+(?:[^'"]*?\bfrom\s+)?|export\s+[^'"]*?\bfrom\s+|.*?\bimport\s*\(\s*|.*?\brequire\s*\(\s*)/;
-const packageImport = pkg => new RegExp(
-  `${importPrefix.source}['"](?:${pkg})(?:/[^'"]*)?['"]`,
-  'm',
-);
+const packageImport = pkg => new RegExp(`^(?:${pkg})(?:/|$)`);
+
+// 仅解析单文件；不追踪依赖、不写产物，也不执行被检查模块。
+async function modulePaths(source, relative) {
+  const loader = relative.endsWith('tsx') ? 'tsx' : /\.([cm]?ts)$/.test(relative) ? 'ts' : 'jsx';
+  const { metafile } = await build({
+    stdin: { contents: source, loader, sourcefile: relative },
+    bundle: true, external: ['*'], write: false, metafile: true, logLevel: 'silent',
+    treeShaking: false, tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
+  });
+  const paths = Object.values(metafile.inputs).flatMap(input => input.imports.map(item => item.path));
+  // TypeScript 的纯类型声明在生成导入表之前已被擦除。
+  if (loader !== 'jsx') {
+    const text = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+    for (const [, specifier] of text.matchAll(/\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)) {
+      paths.push(specifier);
+    }
+  }
+  return paths;
+}
 const libraryBoundaries = [
   {
     pattern: packageImport('@astryxdesign\\/[^\'"]+'),
@@ -54,9 +70,9 @@ export async function uiBoundaryViolations(root = sourceRoot) {
     const relative = path.relative(root, file).replaceAll('\\', '/');
     const source = await readFile(file, 'utf8');
     if (/\.[cm]?[jt]sx?$/.test(relative)) {
-      const stripped = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+      const paths = await modulePaths(source, relative);
       for (const boundary of libraryBoundaries) {
-        if (!boundary.allowed(relative) && boundary.pattern.test(stripped)) {
+        if (!boundary.allowed(relative) && paths.some(value => boundary.pattern.test(value))) {
           errors.push(relative + ' ' + boundary.message);
         }
       }
@@ -65,7 +81,7 @@ export async function uiBoundaryViolations(root = sourceRoot) {
       const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
       for (const [, specifier] of css.matchAll(/@import\s+(?:url\(\s*)?['"]?([^'"\s)]+)/gi)) {
         for (const boundary of libraryBoundaries) {
-          if (!boundary.allowed(relative) && boundary.pattern.test("import '" + specifier + "'")) {
+          if (!boundary.allowed(relative) && boundary.pattern.test(specifier)) {
             errors.push(relative + ' ' + boundary.message);
           }
         }

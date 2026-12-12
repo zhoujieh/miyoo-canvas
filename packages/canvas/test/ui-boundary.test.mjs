@@ -73,3 +73,30 @@ test('CSS 的 @import 和 url() 同样遵守基础库边界', async () => {
   assert.deepEqual(await withTempSrc({ 'ui/reset.css': sheet, 'panel.css': sheet }, uiBoundaryViolations),
     ['panel.css 直接引入图标库 lucide/morphicons', 'panel.css 直接引入基础组件库 @astryxdesign']);
 });
+
+test('紧凑导入、再导出与字面量动态加载均不能绕过组件边界', async () => {
+  const forbidden = [
+    "import{X}from 'lucide-react'",
+    "import X from'morphicons'",
+    "export{X}from 'lucide'",
+    "export*from'@astryxdesign/core'",
+    "import*as X from'lucide-react/icons'",
+    "export * as X from'@xyflow/react'",
+    "export { default as Y } /* gap */ from'@dnd-kit/core'",
+    "import'perfect-cursors'",
+    "const lib = import(\u0060lucide\u0060)",
+    "const x=require('morphicons/react')",
+    "import { X } from '@astryxdesign/core/Button'",
+    "import type{X}from'lucide'",
+  ];
+  const files = Object.fromEntries(forbidden.map((text, index) => ['panel/' + index + '.tsx', text]));
+  const errors = await withTempSrc(files, uiBoundaryViolations);
+  assert.deepEqual(errors.map(e => e.split(' ')[0]), Object.keys(files).sort());
+  assert.deepEqual(await withTempSrc({
+    'ui/icons.jsx': "export{X}from'lucide-react';import'@astryxdesign/core'",
+    'flow/link-anchors.jsx': "export*from'@xyflow/react'",
+    'workspace/scene-nav.jsx': "import{X}from'@dnd-kit/core'",
+    'agents/agent-cursors.jsx': "import'perfect-cursors'",
+    'panel/ok.jsx': "/* export*from'lucide' */ const text = \"import{X}from 'lucide-react'\"; import 'lucide-local';",
+  }, uiBoundaryViolations), []);
+});
