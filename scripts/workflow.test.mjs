@@ -64,7 +64,8 @@ function fixture() {
     assert.equal(sub, 'worker-show');
     const id = args[args.indexOf('--dispatch') + 1];
     return wrap({ dispatch: { id, status: 'completed', completedAt: f.completed ?? '2026-12-10T10:00:00Z' },
-      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::7', state: 'succeeded', startOptions: { agent: f.agents[id] } } });
+      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::7', state: 'succeeded',
+        startOptions: { agent: f.agents[id], launch: { effective: { agent: f.effective?.[id] } } } } });
   };
   f.run = (action, ...more) => workflow([action, '7', '--run', 'r', ...more], f.read, f.owner);
   f.record = (action, extra = {}, ...args) => {
@@ -252,4 +253,17 @@ test('自动领单不得跳过编号更小的可领单，依赖和改动冲突�
   assert.match(f.run('auto'), /通过/);
   f.rows.push(row(3, 'ready', 'Ready'));
   assert.throws(() => f.run('auto'), /记录/);
+});
+
+test('旧派工沿用实际启动类型，缺失、冲突及同类型评审一律拒绝', () => {
+  const f = fixture();
+  f.record('merge', { implementations: ['ctx_a'] });
+  f.agents.ctx_a = null;
+  assert.throws(() => f.run('merge'), /回执或 Agent/);
+  f.effective = { ctx_a: 'antigravity' };
+  assert.match(f.run('merge'), /通过/);
+  f.effective.ctx_a = 'claude';
+  assert.throws(() => f.run('merge'), /不独立/);
+  f.agents.ctx_a = 'codex';
+  assert.throws(() => f.run('merge'), /回执或 Agent/);
 });

@@ -196,9 +196,12 @@ function receipt(orca, issue, dispatch) {
   requireFact(/^ctx_[a-z0-9]+$/.test(dispatch) && issue.history.some(w => w.dispatchId === dispatch),
     '派工回执不属于目标工作区');
   const { dispatch: d, worker } = orca('orchestration', 'worker-show', '--dispatch', dispatch, '--full');
+  const requested = worker.startOptions.agent;
+  const agent = worker.startOptions.launch?.effective?.agent ?? requested;
   requireFact(d.id === dispatch && worker.dispatchId === dispatch && worker.worktreeId === issue.workspace.id &&
-    /^[a-z0-9-]+$/.test(worker.startOptions.agent), '无法核实回执或 Agent');
-  return { dispatch, agent: worker.startOptions.agent, completed: Date.parse(d.completedAt),
+    typeof agent === 'string' && /^[a-z0-9-]+$/.test(agent) && (requested == null || requested === agent),
+    '无法核实回执或 Agent');
+  return { dispatch, agent, completed: Date.parse(d.completedAt),
     succeeded: worker.state === 'succeeded' && d.status === 'completed' };
 }
 
