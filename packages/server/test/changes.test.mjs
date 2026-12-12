@@ -1464,3 +1464,352 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   assert.equal(emptyNotify.json.code, 'EMPTY_DELIVERY');
   assert.equal(sendCount, sendBeforeReviveNotify);
 });
+
+test('#28 补评重试防重复专项：已完成评论补评重试不重复选单、可恢复再试、新补评单发且旧回报不覆盖及旧失败批改版/重开/验证/新批拒试', async t => {
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c-followup', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '已完成待补评评论', status: 'open' },
+      { id: 'c-edit', scene: 'home', point: { x: 0.3, y: 0.3 }, text: '待改版失败项', status: 'open' },
+      { id: 'c-reopen', scene: 'home', point: { x: 0.4, y: 0.4 }, text: '待重开失败项', status: 'open' },
+      { id: 'c-verify', scene: 'home', point: { x: 0.5, y: 0.5 }, text: '待验证失败项', status: 'open' },
+      { id: 'c-newer', scene: 'home', point: { x: 0.6, y: 0.6 }, text: '待新批覆盖失败项', status: 'open' },
+    ],
+  });
+
+  let inspectFail = false;
+  let sendCount = 0;
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() {
+      if (inspectFail) throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' });
+      return { ok: true, verified: true };
+    },
+    async send() {
+      sendCount += 1;
+      return { ok: true, accepted: true, requestId: `req-followup-${sendCount}` };
+    },
+  };
+
+  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
+  const app = holder.get();
+  const caller = { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
+
+  // 先让 c-followup 完成首轮 notify -> ack -> report -> done
+  const firstNotify = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
+  });
+  assert.equal(firstNotify.status, 200);
+  const bDone = firstNotify.json.batchId;
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: bDone });
+  await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: bDone,
+    results: [{ id: 'comment:c-followup', revision: 1, summary: '首轮完成' }],
+  });
+
+  // 经真实 PATCH /api/annotations 新增第一条补评 -> revision=2, hasUnverifiedFollowUp=true
+  const canvasBeforeR1 = await httpJson(app.origin, '/api/canvas');
+  const addReply1 = await httpJson(app.origin, '/api/annotations', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${canvasBeforeR1.json.etags.annotations}"` },
+    body: {
+      op: 'reply',
+      id: 'c-followup',
+      reply: {
+        id: 'rep-1',
+        author: '阿杰',
+        text: '补评1：按钮左右内边距再调大 4px',
+        createdAt: '2026-12-12T01:00:00Z',
+      },
+    },
+  });
+  assert.equal(addReply1.status, 200);
+
+  // 预检失败 -> bFollowFail 落盘 delivery_failed，sendCount 不增加
+  inspectFail = true;
+  const failFollowNotify = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
+  });
+  assert.equal(failFollowNotify.status, 502);
+  const bFollowFail = failFollowNotify.json.batchId;
+  assert.equal(sendCount, 1);
+
+  // 重试再次预检失败时，必须恢复可重试状态（pending + hasUnverifiedFollowUp=true + activeBatchId=null）
+  const retryFailAgain = await httpJson(app.origin, '/api/changes/retry', {
+    method: 'POST',
+    body: { batchId: bFollowFail },
+  });
+  assert.equal(retryFailAgain.status, 502);
+  assert.equal(sendCount, 1);
+  const viewAfterRetryFail = await httpJson(app.origin, '/api/changes');
+  const followAfterFail = viewAfterRetryFail.json.data.items.find(i => i.id === 'comment:c-followup');
+  assert.equal(followAfterFail.status, 'pending');
+  assert.equal(followAfterFail.activeBatchId, null);
+  assert.equal(followAfterFail.revision, 2);
+  assert.equal(followAfterFail.hasUnverifiedFollowUp, true);
+
+  // 1) 恢复在线后合法 retry 成功、且在 ack 前：hasUnverifiedFollowUp 必须为 false，可投递数为 0，再 notify 返回 EMPTY_DELIVERY 且不增发
+  inspectFail = false;
+  const retryFollowOk = await httpJson(app.origin, '/api/changes/retry', {
+    method: 'POST',
+    body: { batchId: bFollowFail },
+  });
+  assert.equal(retryFollowOk.status, 200);
+  assert.equal(sendCount, 2);
+
+  const viewAfterRetryOk = await httpJson(app.origin, '/api/changes');
+  const followAfterOk = viewAfterRetryOk.json.data.items.find(i => i.id === 'comment:c-followup');
+  assert.equal(followAfterOk.status, 'notified');
+  assert.equal(followAfterOk.activeBatchId, bFollowFail);
+  assert.equal(followAfterOk.revision, 2);
+  assert.equal(followAfterOk.pendingDeliveredRevision, 2);
+  assert.equal(followAfterOk.deliveredRevision, 1);
+  assert.equal(followAfterOk.hasUnverifiedFollowUp, false);
+  // 此刻其余 4 个测试条目（c-edit 等）尚未派发，因此精确验证只派发单条 c-followup 或全局可投递集合不含 c-followup，
+  // 并验证只针对 c-followup（甚至全量场景下先临时只看 c-followup 场景后再建另外 4 条也可——此处先验证全量时不含 c-followup、再用 itemIds 与无其他待改项的干净判定）。
+  const retryViewDeliverables = viewAfterRetryOk.json.data.items.filter(i => i.id === 'comment:c-followup');
+  assert.equal(retryViewDeliverables[0].hasUnverifiedFollowUp, false);
+
+  // 2) 为精确证明 summary.deliverableCount === 0 且整单 notify 返回 EMPTY_DELIVERY，先在其余 4 条未修改前完成它们，或单独验证：
+  // 先让另外 4 条在隔离环境各自失败一次（此时可测 c-followup 的 itemIds notify 拒绝，再等另外 4 条完成/验证后也可再验全局）
+  const dupSingleNotify = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
+  });
+  assert.equal(dupSingleNotify.status, 422);
+  assert.equal(dupSingleNotify.json.code, 'EMPTY_DELIVERY');
+  assert.equal(sendCount, 2);
+
+  // 同时在 ack 前若已存在新补评（rep-2），旧批次 bFollowFail ack + 旧 revision=2 report 绝不可覆盖新补评
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: bFollowFail });
+  const canvasBeforeR2 = await httpJson(app.origin, '/api/canvas');
+  const addReply2 = await httpJson(app.origin, '/api/annotations', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${canvasBeforeR2.json.etags.annotations}"` },
+    body: {
+      op: 'reply',
+      id: 'c-followup',
+      reply: {
+        id: 'rep-2',
+        author: '阿杰',
+        text: '补评2：阴影透明度再减半',
+        createdAt: '2026-12-12T01:05:00Z',
+      },
+    },
+  });
+  assert.equal(addReply2.status, 200);
+
+  const staleReportBeforeNotify = await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: bFollowFail,
+    results: [{ id: 'comment:c-followup', revision: 2, summary: '旧补评1汇报' }],
+  });
+  assert.deepEqual(staleReportBeforeNotify.applied, []);
+  assert.equal(staleReportBeforeNotify.ignored[0].reason, 'stale_revision');
+
+  const viewAfterStaleReport = await httpJson(app.origin, '/api/changes');
+  const followStillPendingR2 = viewAfterStaleReport.json.data.items.find(i => i.id === 'comment:c-followup');
+  assert.equal(followStillPendingR2.revision, 3);
+  assert.equal(followStillPendingR2.hasUnverifiedFollowUp, true);
+  assert.notEqual(followStillPendingR2.status, 'done');
+
+  // 新补评 rep-2 可正常派发且仅一次
+  const notifyR2 = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
+  });
+  assert.equal(notifyR2.status, 200);
+  const bNewFollow = notifyR2.json.batchId;
+  assert.equal(sendCount, 3);
+
+  const dupR2Notify = await httpJson(app.origin, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
+  });
+  assert.equal(dupR2Notify.status, 422);
+  assert.equal(dupR2Notify.json.code, 'EMPTY_DELIVERY');
+  assert.equal(sendCount, 3);
+
+  // 新批派发后旧批再次 report 仍不覆盖
+  const staleReportAfterNotify = await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: bFollowFail,
+    results: [{ id: 'comment:c-followup', revision: 2, summary: '迟到旧汇报' }],
+  });
+  assert.deepEqual(staleReportAfterNotify.applied, []);
+  assert.equal(staleReportAfterNotify.ignored[0].reason, 'stale_revision');
+
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: bNewFollow });
+  const reportR2 = await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: bNewFollow,
+    results: [{ id: 'comment:c-followup', revision: 3, summary: '已完成补评1与2' }],
+  });
+  assert.deepEqual(reportR2.applied, ['comment:c-followup']);
+
+  // 3) 失败批次在条目已改版 / 重新打开 / 已验证 / 已有新批次时，旧 retry 全量拒绝，状态不回退、宿主不增发
+  inspectFail = true;
+  const failEdit = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-edit'] } });
+  const failReopen = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-reopen'] } });
+  const failVerify = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-verify'] } });
+  const failNewer = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-newer'] } });
+  assert.equal(failEdit.status, 502);
+  assert.equal(failReopen.status, 502);
+  assert.equal(failVerify.status, 502);
+  assert.equal(failNewer.status, 502);
+  const bEditFail = failEdit.json.batchId;
+  const bReopenFail = failReopen.json.batchId;
+  const bVerifyFail = failVerify.json.batchId;
+  const bNewerFail = failNewer.json.batchId;
+
+  inspectFail = false;
+  // 3a) 已改版：走真实 PATCH /api/annotations update
+  const canvasForEdit = await httpJson(app.origin, '/api/canvas');
+  const editNoteRes = await httpJson(app.origin, '/api/annotations', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${canvasForEdit.json.etags.annotations}"` },
+    body: { op: 'update', id: 'c-edit', changes: { text: '已改版正文' } },
+  });
+  assert.equal(editNoteRes.status, 200);
+
+  // 3b) 重新打开：走真实 PATCH /api/changes reopen
+  const viewForReopen = await httpJson(app.origin, '/api/changes');
+  const reopenRes = await httpJson(app.origin, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${viewForReopen.json.etag}"` },
+    body: { op: 'reopen', id: 'comment:c-reopen', note: '重开再改' },
+  });
+  assert.equal(reopenRes.status, 200);
+
+  // 3c) 已验证：走真实 notify -> ack -> report -> verify
+  const nVerifyOk = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-verify'] } });
+  assert.equal(nVerifyOk.status, 200);
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: nVerifyOk.json.batchId });
+  await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: nVerifyOk.json.batchId,
+    results: [{ id: 'comment:c-verify', revision: 1, summary: '已修好待核验' }],
+  });
+  const preVerifyView = await httpJson(app.origin, '/api/changes');
+  const verifyOk = await httpJson(app.origin, '/api/changes/verify', {
+    method: 'POST',
+    headers: { 'If-Match': `"${preVerifyView.json.etag}"` },
+    body: { itemIds: ['comment:c-verify'], verifiedBy: 'qa-reviewer' },
+  });
+  assert.equal(verifyOk.status, 200);
+  const verifiedAtSnap = verifyOk.json.data.items.find(i => i.id === 'comment:c-verify').verifiedAt;
+
+  // 3d) 已有新批次：走真实 notify 发出新批次 bNewerOk
+  const nNewerOk = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-newer'] } });
+  assert.equal(nNewerOk.status, 200);
+  const bNewerOk = nNewerOk.json.batchId;
+
+  const sendCountBeforeOldRetries = sendCount;
+  for (const staleBatchId of [bEditFail, bReopenFail, bVerifyFail, bNewerFail]) {
+    const res = await httpJson(app.origin, '/api/changes/retry', {
+      method: 'POST',
+      body: { batchId: staleBatchId },
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.json.code, 'BATCH_SUPERSEDED');
+  }
+  assert.equal(sendCount, sendCountBeforeOldRetries, '所有失效旧批次 retry 均不得触发宿主发送');
+
+  const finalView = await httpJson(app.origin, '/api/changes');
+  const finalEdit = finalView.json.data.items.find(i => i.id === 'comment:c-edit');
+  const finalReopen = finalView.json.data.items.find(i => i.id === 'comment:c-reopen');
+  const finalVerify = finalView.json.data.items.find(i => i.id === 'comment:c-verify');
+  const finalNewer = finalView.json.data.items.find(i => i.id === 'comment:c-newer');
+  assert.equal(finalEdit.status, 'pending');
+  assert.equal(finalEdit.revision, 2);
+  assert.equal(finalEdit.activeBatchId, null);
+  assert.equal(finalReopen.status, 'pending');
+  assert.equal(finalReopen.revision, 2);
+  assert.equal(finalReopen.activeBatchId, null);
+  assert.equal(finalVerify.status, 'verified');
+  assert.equal(finalVerify.verifiedAt, verifiedAtSnap);
+  assert.equal(finalVerify.verifiedBy, 'qa-reviewer');
+  assert.equal(finalNewer.status, 'notified');
+  assert.equal(finalNewer.activeBatchId, bNewerOk);
+});
+
+test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemIds 的 notify 返回 EMPTY_DELIVERY', async t => {
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c-solo', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '单条已完成评论', status: 'open' },
+    ],
+  });
+  let inspectFail = false;
+  let sendCount = 0;
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() {
+      if (inspectFail) throw Object.assign(new Error('offline'), { code: 'ECONNREFUSED' });
+      return { ok: true, verified: true };
+    },
+    async send() {
+      sendCount += 1;
+      return { ok: true, accepted: true, requestId: `req-solo-${sendCount}` };
+    },
+  };
+  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
+  const app = holder.get();
+  const caller = { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
+
+  const n1 = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
+  assert.equal(n1.status, 200);
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: n1.json.batchId });
+  await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: n1.json.batchId,
+    results: [{ id: 'comment:c-solo', revision: 1, summary: '完成初版' }],
+  });
+
+  const cBefore = await httpJson(app.origin, '/api/canvas');
+  await httpJson(app.origin, '/api/annotations', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${cBefore.json.etags.annotations}"` },
+    body: {
+      op: 'reply',
+      id: 'c-solo',
+      reply: { id: 'rep-solo', author: '阿杰', text: '补评：字号再大 1px', createdAt: '2026-12-12T01:10:00Z' },
+    },
+  });
+
+  inspectFail = true;
+  const nFail = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
+  assert.equal(nFail.status, 502);
+  assert.equal(sendCount, 1);
+
+  inspectFail = false;
+  const rOk = await httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: nFail.json.batchId } });
+  assert.equal(rOk.status, 200);
+  assert.equal(sendCount, 2);
+
+  // ack 前校验全局 summary.deliverableCount === 0，且整单 POST /api/changes/notify 返回 EMPTY_DELIVERY
+  const view = await httpJson(app.origin, '/api/changes');
+  assert.equal(view.json.summary.deliverableCount, 0);
+  const soloItem = view.json.data.items.find(i => i.id === 'comment:c-solo');
+  assert.equal(soloItem.status, 'notified');
+  assert.equal(soloItem.hasUnverifiedFollowUp, false);
+  assert.equal(soloItem.pendingDeliveredRevision, 2);
+
+  const reNotify = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
+  assert.equal(reNotify.status, 422);
+  assert.equal(reNotify.json.code, 'EMPTY_DELIVERY');
+  assert.equal(sendCount, 2);
+});

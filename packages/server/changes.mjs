@@ -1727,15 +1727,12 @@ export async function retryBatchDelivery({
           if (!otherBatch || otherBatch.batchId === batchId) continue;
           const overlaps = (otherBatch.frozenItems ?? []).some(fi => targetIds.has(fi.id));
           if (!overlaps) continue;
-          const isActiveBatch = [
+          const isOlderInFlightBatch = [
             BATCH_STATUS.PREPARING,
             BATCH_STATUS.SENDING,
-            BATCH_STATUS.NOTIFIED,
-            BATCH_STATUS.ACKED,
-            BATCH_STATUS.DONE,
             BATCH_STATUS.UNCONFIRMED,
           ].includes(otherBatch.status);
-          if (idx > curBatchIndex || isActiveBatch) {
+          if (idx > curBatchIndex || isOlderInFlightBatch) {
             reject(409, 'BATCH_SUPERSEDED', '原批次中已有条目被后续更新批次认领，该旧失败批次已永久失效');
           }
         }
@@ -1767,11 +1764,13 @@ export async function retryBatchDelivery({
           ...synced,
           items: (synced.items ?? []).map(item => {
             if (!targetIds.has(item.id)) return item;
+            const frozenRev = frozenRevisionById.get(item.id) ?? (item.revision ?? 1);
             return {
               ...item,
               status: CHANGE_STATUS.NOTIFIED,
               activeBatchId: batchId,
-              pendingDeliveredRevision: item.revision ?? 1,
+              pendingDeliveredRevision: frozenRev,
+              hasUnverifiedFollowUp: (item.revision ?? 1) > frozenRev,
               updatedAt: now,
             };
           }),
