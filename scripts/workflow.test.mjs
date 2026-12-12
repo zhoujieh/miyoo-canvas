@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -994,20 +995,40 @@ test('评审报告中的已修复是观察结论；同期提交或文件写入�
 
 function failedReview({ reported = false } = {}) {
   const f = fixture();
-  f.pool.unshift({ ...worker('ctx_d'), state: 'failed', terminal: 'sender' });
+  f.pool.unshift({ ...worker('ctx_d'), state: 'failed', terminal: 'sender', host: 'local' });
   f.times = { ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:10:00Z'],
     ctx_d: ['2026-12-10 09:15:00', '2026-12-10T09:25:00Z'],
     ctx_c: ['2026-12-10 09:30:00', '2026-12-10T10:00:00Z'] };
   const read = f.read;
+  const runId = 'run_test', dispatchId = 'ctx_d', taskId = 'task_d', worktreeId = 'repo::work-7';
+  const ids = { runId, dispatchId, taskId };
+  const resource = { id: 'wtr_d', worktreeId, ownershipState: 'released', releaseState: 'released',
+    terminalHandle: 'sender', endpointId: 'endpoint-d', endpointIncarnation: 'structured:session-d',
+    ownerDispatchId: dispatchId, originDispatchId: dispatchId, priorOwnerDispatchIds: [],
+    releaseCompletedAt: '2026-12-10 09:25:02', releaseError: null };
+  const projection = { ...ids, id: dispatchId, outcome: 'failed', workspace: { id: worktreeId },
+    host: { id: 'local' }, provider: { id: 'claude' }, liveness: { verdict: 'exited' },
+    stage: { worker: 'failed', dispatch: 'failed', detail: 'settled' },
+    resource: { id: 'wtr_d', ownerDispatchId: dispatchId, state: 'released',
+      releaseState: 'released', terminalState: 'released' } };
   f.read = (bin, args) => {
+    if (bin === 'orca' && args[1] === 'worker-list' && args.includes('--full')) {
+      const full = { ...ids, workerState: 'failed', dispatchStatus: 'failed', agentTerminalHandle: 'sender',
+        terminalState: 'released', resource: structuredClone(resource), projection: structuredClone(projection) };
+      const page = { scope: { source: 'flag', run: runId }, workers: [full] };
+      f.listChange?.(full, page);
+      return JSON.stringify({ ok: true, result: page });
+    }
     const reply = read(bin, args);
     if (bin !== 'orca') return reply;
     const { result } = JSON.parse(reply);
     if (args[1] === 'worker-show' && args.includes('ctx_d')) {
-      result.dispatch.status = 'failed';
-      result.worker.state = 'failed';
-      result.projection = { liveness: { verdict: 'exited' } };
-      result.terminalResource = { releaseState: 'released' };
+      Object.assign(result.dispatch, { status: 'failed', task_id: taskId, hostScope: { hostId: 'local' },
+        processIncarnation: 'structured:session-d' });
+      Object.assign(result.worker, { state: 'failed', stage: 'settled', agentTerminalHandle: 'sender', residualResources: [] });
+      result.worker.startOptions.resolvedWorktreeId = worktreeId;
+      result.projection = structuredClone(projection);
+      result.terminalResource = structuredClone(resource);
       f.failChange?.(result);
     }
     if (args[1] === 'task-list') {
@@ -1067,5 +1088,164 @@ test('失败历史仍活跃、未释放、错派工、写入或无法核实后�
     f.pool.unshift(worker('ctx_c'));
     mutate(f);
     assert.throws(() => f.run('deliver'), /执行者|失败|冲突|缺失|回执|归属/, String(mutate));
+  }
+});
+
+test('依据旧资料的写指令不会被验证动作掩盖，先后顺序与文件清单无关', () => {
+  for (const text of [
+    '根据上一轮的只读评审结论，调整脚本并验证输出，保留改动交给下一位统一提交。',
+    '根据只读核验记录，调整脚本并验证输出，保留改动交给下一位统一提交。',
+    '验证输出后修改脚本，参考先前只读审查的建议。',
+    '按之前的只读复核，先检查再调整工作流脚本，由负责人提交。',
+    '核对结果，把工作流脚本调整好，改动留给下一位提交。',
+    '不需要提交，只修改 scripts/workflow.mjs 并检查结果。',
+  ]) {
+    for (const files of [[], ['scripts/demo.mjs']]) {
+      const f = delayedImplementation(files);
+      f.specs.ctx_c = text;
+      f.deliver();
+      assert.deepEqual(JSON.parse(f.extra[0].body.slice(15)).implementations, ['ctx_c', 'ctx_a'], text);
+      f.record('review', { passedTests: 25 }, '--agent', 'claude');
+      assert.throws(() => f.run('review', '--agent', 'claude'), /不独立/, text);
+      const g = delayedImplementation(files);
+      g.specs.ctx_c = text;
+      g.agents.ctx_c = 'antigravity';
+      g.approve();
+      assert.match(g.run('merge'), /核对通过/);
+
+      // 让同类型的假通过回执和全部证据完全匹配，必须在合入点独立拒绝。
+      g.agents.ctx_c = 'claude';
+      g.extra[0] = f.extra[0];
+      const plan = g.comments[0];
+      plan.body = f.comments[0].body;
+      g.comments.pop();
+      g.record('merge');
+      const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 20);
+      g.verdicts[0].subject = 'MiYoo #7 评审通过 ' +
+        hash([7, tree(7).id, plan.id, Date.parse(plan.created_at), hash(plan.body)]);
+      assert.throws(() => g.run('merge'), /不独立/, text);
+    }
+  }
+});
+
+test('职责不明不能仅凭旧资料授予只读，明确禁止修改与混合职责分别处理', () => {
+  for (const text of ['根据上一轮的只读评审结论，验证输出。', '核对只读核验记录，不调整脚本。']) {
+    const f = delayedImplementation([]);
+    f.specs.ctx_c = text;
+    assert.throws(() => f.run('deliver'), /仅历史任务可核对原文/);
+  }
+  const f = delayedImplementation([]);
+  f.specs.ctx_c = '仅做只读评审，不得修改脚本，核对实现者修改脚本后的输出。';
+  assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
+  for (const text of ['只读评审，同时调整脚本并验证。', '执行只读核验，验证后修改代码。']) {
+    f.specs.ctx_c = text;
+    assert.throws(() => f.run('deliver'), /角色证据冲突/);
+  }
+});
+
+function changeReport(f, id, body) {
+  const read = f.read;
+  f.read = (bin, args) => {
+    const raw = read(bin, args);
+    if (bin !== 'orca' || args[1] !== 'task-list') return raw;
+    const data = JSON.parse(raw);
+    const task = data.result.tasks.find(t => t.id === id);
+    if (task?.result) task.result = JSON.stringify({ ...JSON.parse(task.result), body });
+    return JSON.stringify(data);
+  };
+}
+
+test('候选状态、明确否定和转述不算本人写入，正常及失败只读回执都须保留结构化证据', () => {
+  for (const body of [
+    '经查，已修复上轮问题。复核证据保存在临时目录，未写入原区。',
+    '我没有修改脚本，也未提交代码。',
+    '我没改过脚本，核对了候选提交。',
+    '实现者说：“我已经修改了脚本，待统一提交。”我只做了核对。',
+    '我确认实现者已修改脚本，检查通过。',
+    '本次修改不是我完成的，我只审查了代码。',
+    '我未修改或提交任何代码。',
+    '并非我修改脚本，原作者已经修复。',
+    '下文引用了“我已经修改了脚本”。',
+  ]) {
+    const f = fixture();
+    changeReport(f, 'task_b', body);
+    f.approve();
+    assert.match(f.run('merge'), /核对通过/, body);
+    const g = failedReview({ reported: true });
+    g.pool.unshift(worker('ctx_c'));
+    changeReport(g, 'task_d', body);
+    g.record('deliver');
+    assert.match(g.run('deliver'), /核对通过/, body);
+  }
+});
+
+test('本人明确写入即使回报空清单也不能排除，语序、延后提交和混合动作均检查', () => {
+  for (const body of [
+    '我已经修改了脚本，供下一位执行者统一提交。',
+    '我已经修改了脚本，工作区改动由后续实施者提交。',
+    '脚本是我改的，尚未推送。',
+    '调整由本人完成，其他人负责提交。',
+    '本人核对后修改了代码。',
+    '我已对候选脚本做了调整。',
+    '我是实现者，测试后已经写入文件。',
+    '我先验证输出，随后调整了脚本。',
+    '我没有提交，但已修改脚本。',
+    '经查，已修复。另一个问题我已经在工作区处理并写入文件。',
+    '实现者说：“我已经改过了。”我又改了脚本。',
+  ]) {
+    const f = fixture();
+    f.plan();
+    f.pool.unshift(worker('ctx_b'));
+    changeReport(f, 'task_b', body);
+    assert.throws(() => f.run('code-review'), /角色证据冲突/, body);
+    const g = failedReview({ reported: true });
+    g.pool.unshift(worker('ctx_c'));
+    changeReport(g, 'task_d', body);
+    assert.throws(() => g.run('deliver'), /角色证据冲突/, body);
+  }
+});
+
+test('失败评审退出证明的投影、资源及完整列表逐字段校验，缺失和矛盾均拒绝', () => {
+  for (const [side, names] of [
+    ['show', ['dispatch.id', 'dispatch.taskId', 'dispatch.task_id', 'dispatch.runId', 'dispatch.assigneeHandle',
+      'dispatch.processIncarnation', 'dispatch.hostScope.hostId', 'worker.agentTerminalHandle', 'worker.worktreeId',
+      'worker.startOptions.resolvedWorktreeId', 'worker.dispatchId', 'worker.stage', 'worker.residualResources']],
+    ['list', ['taskId', 'runId', 'dispatchId', 'agentTerminalHandle', 'terminalState', 'workerState', 'dispatchStatus']],
+    ...['show', 'list'].map(side => [side, [
+      'projection.id', 'projection.dispatchId', 'projection.runId', 'projection.taskId', 'projection.workspace.id',
+      'projection.host.id', 'projection.provider.id', 'projection.liveness.verdict', 'projection.stage.detail',
+      'projection.stage.worker', 'projection.stage.dispatch', 'projection.outcome', 'projection.resource.id',
+      'projection.resource.ownerDispatchId', 'projection.resource.releaseState', 'projection.resource.terminalState',
+      ...['id', 'worktreeId', 'terminalHandle', 'ownerDispatchId', 'originDispatchId', 'endpointIncarnation',
+        'endpointId', 'ownershipState', 'releaseState', 'releaseCompletedAt', 'releaseError', 'priorOwnerDispatchIds']
+        .map(key => (side === 'show' ? 'terminalResource.' : 'resource.') + key),
+    ]]),
+  ]) {
+    for (const name of names) for (const missing of [false, true]) {
+      const f = failedReview({ reported: true });
+      f.pool.unshift(worker('ctx_c'));
+      f[side === 'show' ? 'failChange' : 'listChange'] = reply => {
+        const parts = name.split('.');
+        const field = parts.pop();
+        const obj = parts.reduce((parent, key) => parent[key], reply);
+        if (missing) delete obj[field];
+        else obj[field] = 'other';
+      };
+      assert.throws(() => f.run('deliver'), /冲突|缺失|回执|归属|不符|重复/, side + ' ' + name + ' ' + missing);
+    }
+  }
+});
+
+test('失败评审完整列表分页按派工查找，错 Run、缺页和重复记录不放行', () => {
+  for (const change of [
+    (worker, page) => { page.scope.run = 'run_other'; },
+    (worker, page) => { page.truncated = true; },
+    (worker, page) => { page.workers.push(worker); },
+    (worker, page) => { page.workers = []; },
+  ]) {
+    const f = failedReview();
+    f.pool.unshift(worker('ctx_c'));
+    f.listChange = change;
+    assert.throws(() => f.run('deliver'), /Run|分页|重复|冲突/);
   }
 });

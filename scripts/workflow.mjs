@@ -54,13 +54,14 @@ function parseSpec(body) {
   return { goal: sections.目标, scope: sections.范围, acceptance: sections.验收标准 };
 }
 
-function workers(orca) {
+function workers(orca, runId) {
   const all = [], cursors = new Set(), ids = new Set();
   let total;
   let cursor;
   do {
-    const page = orca('orchestration', 'worker-list', '--limit', '100', ...(cursor ? ['--cursor', cursor] : []));
-    requireFact(page.scope.source === 'all', 'Worker 查询受当前 Run 限制，请从未绑定 Run 的本机终端核对');
+    const scope = runId ? ['--run', runId, '--full'] : [];
+    const page = orca('orchestration', 'worker-list', ...scope, '--limit', '100', ...(cursor ? ['--cursor', cursor] : []));
+    requireFact(runId ? same(page.scope, { source: 'flag', run: runId }) : page.scope.source === 'all', 'Worker 查询受当前 Run 限制，请从未绑定 Run 的本机终端核对');
     requireFact((page.warnings ?? []).every(w => /^Showing \d+ of \d+ Dispatches,/.test(w) && page.nextCursor),
       'Worker 列表有未处理警告');
     for (const warning of page.warnings ?? []) {
@@ -351,6 +352,45 @@ function snapshot({ git, gh, orca }, number) {
   return { issues, target };
 }
 
+// 仅失败历史需要回读同 Run 的完整资源记录。精简列表没有 endpointId，
+// 单用 worker-show 自身的字段无法排除整份资源来自另一端点。
+function failedRelease(orca, issue, details, agent) {
+  const { dispatch: d, worker: w, terminalResource: r } = details;
+  const row = issue.history.find(item => item.dispatchId === d.id);
+  const terminal = d.assigneeHandle;
+  const workspace = issue.workspace.id;
+  const reason = d.id + ' 失败评审的退出、释放证据缺失或归属冲突';
+  const present = value => typeof value === 'string' && value.trim().length > 0;
+  requireFact(/^run_[\w-]+$/.test(d.runId) && present(terminal) && present(d.processIncarnation) &&
+    d.task_id === d.taskId && d.hostScope?.hostId === 'local' && row.taskId === d.taskId &&
+    row.state === 'failed' && row.terminal === terminal && row.host === 'local' &&
+    row.liveness === 'exited' && row.terminalState === 'released' &&
+    w.agentTerminalHandle === terminal && w.startOptions.resolvedWorktreeId === workspace &&
+    w.stage === 'settled' && w.residualResources?.length === 0 &&
+    present(r?.id) && present(r.endpointId) && Number.isFinite(utc(r.releaseCompletedAt)), reason);
+
+  const matches = workers(orca, d.runId).filter(item => item.dispatchId === d.id);
+  const full = matches[0];
+  const ids = { dispatchId: d.id, runId: d.runId, taskId: d.taskId };
+  requireFact(matches.length === 1 && same(full, { ...ids, workerState: 'failed', dispatchStatus: 'failed',
+    agentTerminalHandle: terminal, terminalState: 'released' }), reason);
+  const resource = { id: r.id, worktreeId: workspace, terminalHandle: terminal,
+    originDispatchId: d.id, ownerDispatchId: d.id, endpointId: r.endpointId,
+    endpointIncarnation: d.processIncarnation, ownershipState: 'released', releaseState: 'released',
+    releaseCompletedAt: r.releaseCompletedAt, releaseError: null };
+  for (const item of [r, full.resource]) {
+    requireFact(same(item, resource) && item.priorOwnerDispatchIds?.length === 0, reason);
+  }
+  for (const p of [details.projection, full.projection]) {
+    requireFact(same(p, { ...ids, id: d.id, outcome: 'failed' }) &&
+      p.host?.id === 'local' && p.workspace?.id === workspace && p.provider?.id === agent &&
+      p.liveness?.verdict === 'exited' && same(p.stage, { worker: 'failed', dispatch: 'failed', detail: 'settled' }) &&
+      same(p.resource, { id: r.id, ownerDispatchId: d.id, state: 'released',
+        releaseState: 'released', terminalState: 'released' }), reason);
+  }
+  return hash([ids, resource, agent]);
+}
+
 function receipt(orca, issue, dispatch) {
   requireFact(/^ctx_[a-z0-9]+$/.test(dispatch) && issue.history.some(w => w.dispatchId === dispatch),
     '派工回执不属于目标工作区');
@@ -366,15 +406,8 @@ function receipt(orca, issue, dispatch) {
   const neverStarted = stopped && d.dispatchedAt === null && d.assigneeHandle === null && worker.effects?.length === 0;
   const launched = worker.stage === 'input_accepted' && worker.state === 'ready' && d.status === 'dispatched';
   const failed = worker.state === 'failed' && d.status === 'failed';
-  const { projection, terminalResource } = details;
-  const exited = failed && (!projection || (projection.liveness?.verdict === 'exited' &&
-    (!projection.workspace || projection.workspace.id === issue.workspace.id))) &&
-    (!terminalResource || (terminalResource.releaseState === 'released' &&
-      (!terminalResource.worktreeId || terminalResource.worktreeId === issue.workspace.id) &&
-      (!terminalResource.terminalHandle || terminalResource.terminalHandle === d.assigneeHandle))) &&
-    (!worker.agentTerminalHandle || worker.agentTerminalHandle === d.assigneeHandle) &&
-    (!worker.residualResources || worker.residualResources.length === 0);
-  return { dispatch, agent, stopped, neverStarted, launched, ...(failed ? { failed, exited } : {}),
+  const releaseProof = failed && failedRelease(orca, issue, details, agent);
+  return { dispatch, agent, stopped, neverStarted, launched, ...(failed ? { failed, releaseProof } : {}),
     started: utc(neverStarted ? d.createdAt : d.dispatchedAt), completed: utc(d.completedAt),
     run: d.runId, task: d.taskId, sender: d.assigneeHandle,
     succeeded: worker.state === 'succeeded' && d.status === 'completed' };
@@ -421,9 +454,7 @@ function dispatchRoles(source, issue, base, entries, starting = false) {
     const done = row.state === 'succeeded' && r.succeeded && task.status === 'completed' &&
       reported && result.outcome === 'succeeded';
     // 保留失败历史。既核实进程已退出，也核对失败结果与原任务，不能仅凭失败状态排除写入。
-    const failedExit = r.exited && row.state === 'failed' && row.liveness === 'exited' &&
-      row.terminalState === 'released' && typeof r.sender === 'string' && r.sender &&
-      (!row.terminal || row.terminal === r.sender) &&
+    const failedExit = r.releaseProof &&
       ((task.status === 'blocked' && task.result === null) ||
         (task.status === 'failed' && reported && result.outcome === 'failed'));
     const live = starting && row === issue.history[0] && r.launched && row.state === 'ready' &&
@@ -448,6 +479,60 @@ function dispatchRoles(source, issue, base, entries, starting = false) {
   return roles;
 }
 
+// 在本次指令的动作位置识别职责。引用资料和核对对象本身不授予读写角色。
+const readDuty = /(?:^|[：:，。；\s]|负责|执行|进行|仅做|只做|仅限|作为|请|本次)(?:全新|本轮)?(?:只读(?:独立|辅助)?(?:评审|审查|复核|复审|核验|验证)?|独立只读评审)(?=$|[：:，。；、\s])/;
+const noWrite = /(?:不得|禁止|不允许|不能|不许|不要|请勿|不)(?:在[^，。；\n]{1,12})?(?:新建或)?(?:写入|改动|改|修改)(?:任何)?(?:文件|代码|脚本|仓库|工作区|[^，。；\n]{1,38}(?:代码|脚本))/;
+const changeObject = /(?:调整|修改|改写|修订|更新|重构|补写|新建|编写|改动|改|修复|完善|修正|重写|编辑)(?:了|本单|对应|相关|现有|原有|工作流|测试|检查|这些|的|\s)*(?:脚本|代码|源码|程序|实现|组件|接口|[\w./-]+\.(?:m?js|jsx|tsx?))/g;
+const objectFirst = /(?:把|将|对)[^，。；\n]{0,24}(?:脚本|代码|源码|组件|接口|\.[cm]?[jt]sx?)[^，。；\n]{0,12}(?:调整|修改|改写|重构|更新|修复|改好|改完)/g;
+const actionParts = text => text.split(/[。；，,;\n]|(?:然后|随后|接着|并且|同时|但是|但|并|再|且|却)/);
+const denied = /(?:禁止|不得|不能|不允许|无需|无须|不许|请勿|不要|没有|并未|未曾|从未|没|未|不|勿)(?:直接|实际|自行|再|进行|做|作|\s)*$/;
+
+function assignsChanges(text) {
+  return actionParts(text).some(part => {
+    for (const m of [...part.matchAll(changeObject), ...part.matchAll(objectFirst)]) {
+      const before = part.slice(0, m.index).trimEnd();
+      if (denied.test(before) || /(?:禁止|不许|不得|未|不)(?:在|对|把|将)[^，；。]{0,25}$/.test(before) ||
+          /(?:检查|验证|复核|核对|确认|是否|查看|审查)(?:过|了|一下|\s)*$/.test(before)) continue;
+      if (/(?:实现者|开发者|他人|对方|上一位)(?:已|已经|负责)?$/.test(before)) continue;
+      return true;
+    }
+    return false;
+  });
+}
+
+// 回报的自然语言仅能提出写入冲突，不能代替独立的只读、文件和提交证据。
+function reportsOwnChange(text) {
+  const actions = /修改|调整|提交|写入|修复|改动|改写|重写|更改|编辑|改了|改过|改的|改完|改好|改成|改脚本|补写|新增|推送/g;
+  const speaker = /本人|我(?:们)?/;
+  const attributed = /(?:引用|转述|原话|写道|原文|(?:实现者|开发者|作者|对方|他|她|报告)(?:称|说|表示|回报|回复|告诉))(?:是|为|了)?[：:]?\s*$/;
+  const direct = text.replace(/[“「『"][^”」』"\n]*[”」』"]/g,
+    (quote, index) => attributed.test(text.slice(0, index)) ? '引文' : quote);
+  for (const sentence of direct.split(/[。；;\n]/)) {
+    let self = false;
+    for (const part of actionParts(sentence)) {
+      const who = speaker.exec(part);
+      if (who) {
+        const lead = part.slice(0, who.index);
+        self = !attributed.test(lead) && !/(?:不是|非|未由|并非)(?:由)?$/.test(lead);
+        if (self && /(?:修改|调整|提交|写入|修复|改动)(?:是|由|归)?(?:我|本人)(?:做|完成|负责|提交|写入|的)/.test(part) &&
+            !/(?:不是|并非|非|未由)(?:由)?(?:我|本人)/.test(part)) return true;
+      }
+      if (!self) continue;
+      for (const m of part.matchAll(actions)) {
+        if (who && m.index < who.index) continue;
+        const prefix = part.slice(who ? who.index + who[0].length : 0, m.index).trim()
+          .replace(/^.*(?:之后|以后|后)(?=已经|已|实际|又|直接|$)/, '');
+        if (/(?:实现者|对方|原作者|他人|上一位|前人)(?:已|已经|负责|实际)?$/.test(prefix) ||
+            /^(?:候选|旧版|原版)(?:版本|提交|代码)?(?:已|已经)?$/.test(prefix)) { self = false; break; }
+        if (denied.test(prefix) || /(?:没有|从未|未曾|未做|未对|并未|未作|没做|没有做|无需|未进行|不曾|不会|不负责|未(?:修改|改动|提交|写入|调整)(?:或|和))/.test(prefix)) continue;
+        if (/(?:检查|验证|复核|核对|确认|查看|观察|发现|看到|经查|转述|引用|审阅|审查|仅做了?只读)/.test(prefix)) continue;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function classifyRole(task, result, r, binding, entries, committed, cutoff) {
   const title = task.task_title ?? '';
   const spec = task.spec.trim();
@@ -463,19 +548,18 @@ function classifyRole(task, result, r, binding, entries, committed, cutoff) {
   requireFact((legacy || issues.length) && issues.every(n => Number(n) === binding.issue), label + '与单号冲突或缺少任务标题 #编号');
   // 已修复等结论可能描述被审提交。写入证据取自提交与文件回执；职责取自派工指令。
   const written = committed || result?.filesModified.length > 0;
-  const duties = (title + '\n' + spec)
-    .replace(/(?:参照|参考|查看|查阅|对照|依据|根据|使用|阅读|读取|沿用|按)[^，。；\n]{0,24}只读(?:独立|辅助)?(?:评审|复核|审查|复审|验证)?(?:记录|材料|资料|报告|结果|意见|证据|文档)/g, '资料')
-    .replace(/只读(?:独立|辅助)?(?:评审|复核|审查|复审|验证)(?:记录|材料|资料|报告|结果|意见|证据|文档)/g, '资料');
-  const readOnly = /只读(?:独立|辅助)?(?:评审|审查|复核|复审|核验|验证|[，。；：、])|不得(?:改|修改).{0,48}(?:代码|脚本)|禁止写入/.test(duties);
+  const duties = title + '\n' + spec;
   const purpose = duties.slice(0, title.length + 221);
-  const review = /只读(?:独立|辅助)?(?:复核|评审|复审|审查)|独立(?:只读|代码)?(?:评审|复审)(?!用)/.test(purpose);
+  const readOnly = actionParts(duties).some(part => {
+    const role = readDuty.exec(part);
+    return role && !/(?:参照|参考|依据|根据|对照|查看|引用|读取|查阅|沿用|使用|另派|另行)/.test(part.slice(0, role.index));
+  }) || noWrite.test(duties);
+  const review = /(?:只读(?:独立|辅助)?|独立(?:只读|代码)?)(?:复核|评审|复审|审查)(?=$|[：:，。；、\s])/.test(purpose);
   const verify = /外置探测|核验访问证据|证据复核|只读验证|只读核验/.test(purpose);
   const assignment = /实现功能|原实现者接续|仅修|修复并提交|请实做|续做实现|开发实现|修改并提交/.test(purpose) ||
-    duties.split(/[。；，\n]/).some(clause =>
-      !/禁止|不得|不能|无需|不许|不改|不修改|未修改|请勿|不要|仅核对|是否|检查|验证|复核/.test(clause) &&
-      /(?:调整|修改|改写|修订|更新|重构|补写|编写|改动|改)(?:本单|对应|相关|现有|原有|工作流|测试|这些|的|\s)*(?:脚本|代码|源码|程序|实现|组件|接口|[\w./-]+\.(?:m?js|jsx|tsx?))/.test(clause));
+    assignsChanges(duties);
   const restricted = readOnly && (review || verify);
-  const claimsEdit = /(?:本人|我)(?:已|实际)?(?:修改|调整|提交|写入|修复|改动)/.test(result?.body ?? '');
+  const claimsEdit = reportsOwnChange([result?.subject, result?.body].join('\n'));
   requireFact(!claimsEdit || (!restricted && tag !== 'review' && tag !== 'verify'),
     label + '冲突：回报自述改动与只读职责不一致，须核实写入归属');
   const supplements = entries.filter(e => e.data?.action === 'role' && e.data.dispatch === r.dispatch &&
@@ -505,7 +589,7 @@ function classifyRole(task, result, r, binding, entries, committed, cutoff) {
   const reportLine = result.body?.split(/\r?\n/)[data.reportLine - 1] ?? '';
   const implementation = data.role === 'implement' && /实现|修改|修复|开发/.test(taskLine) &&
     /(?:本人|我|本次|本轮)已(?:实现|修改|修复|提交)/.test(reportLine);
-  const verification = data.role === 'verify' && /只读|禁止修改|不得改动/.test(taskLine) &&
+  const verification = data.role === 'verify' && !claimsEdit && (readDuty.test(taskLine) || /(?:^|[，。；])(?:禁止修改|不得改动)$/.test(taskLine)) &&
     /只读|未修改|未写入/.test(reportLine) && !/(?:本人|我|本次|本轮)已(?:实现|修改|修复|提交)/.test(result.body);
   requireFact(implementation || verification, reason);
   return data.role;
