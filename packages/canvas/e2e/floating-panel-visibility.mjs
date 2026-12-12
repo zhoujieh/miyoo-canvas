@@ -157,7 +157,10 @@ try {
     await b.wait('#canvas-inspector:not([inert]):not([data-floating-hidden])');
     await waitPanelOpacity(b, '1', '回到视口后面板恢复显示');
 
-    // 5. 滞回区间（20%–30%）来回平移，状态变化次数 <= 1。
+    // 5. 滞回区间（20%–30%）来回平移，状态变化次数 <= 1；从隐藏态进入 20%–30% 仍须保持隐藏，能拦住「<20% 隐藏、≥20% 恢复」。
+    const ratio22 = Math.round(boardBox.left + boardBox.width * 0.78);
+    const ratio28 = Math.round(boardBox.left + boardBox.width * 0.72);
+    // 5a. 从可见态进入 20%–30% 来回平移：保持可见，变化次数 <= 1。
     await b.evaluate(() => {
       window.__floatingHiddenChanges = 0;
       const node = document.querySelector('#canvas-inspector');
@@ -171,17 +174,51 @@ try {
       });
       window.__floatingObserver.observe(node, { attributes: true, attributeFilter: ['data-floating-hidden'] });
     });
-    const ratio22 = Math.round(boardBox.left + boardBox.width * 0.78);
-    const ratio28 = Math.round(boardBox.left + boardBox.width * 0.72);
     await setCamera(b, baseCam.x - ratio22, baseCam.y);
     await setCamera(b, baseCam.x - ratio28, baseCam.y);
     await setCamera(b, baseCam.x - ratio22, baseCam.y);
     await setCamera(b, baseCam.x - ratio28, baseCam.y);
-    const changes = await b.evaluate(() => {
+    const visibleChanges = await b.evaluate(() => {
       window.__floatingObserver.disconnect();
       return window.__floatingHiddenChanges;
     });
-    assert.ok(changes <= 1, `滞回区间来回平移状态变化次数应 <= 1，实际为 ${changes}`);
+    assert.ok(visibleChanges <= 1, `可见态滞回区间来回平移状态变化次数应 <= 1，实际为 ${visibleChanges}`);
+
+    // 5b. 先移到 < 20% 隐藏，再回到 20%–30% 来回平移：仍必须保持隐藏（changes === 0 且 data-floating-hidden 仍在）。
+    await setCamera(b, baseCam.x - hideDelta, baseCam.y);
+    await b.wait('#canvas-inspector[inert][data-floating-hidden="true"]');
+    await b.evaluate(() => {
+      window.__floatingHiddenChanges = 0;
+      const node = document.querySelector('#canvas-inspector');
+      window.__floatingHiddenLast = node.hasAttribute('data-floating-hidden');
+      window.__floatingObserver = new MutationObserver(() => {
+        const cur = node.hasAttribute('data-floating-hidden');
+        if (cur !== window.__floatingHiddenLast) {
+          window.__floatingHiddenLast = cur;
+          window.__floatingHiddenChanges += 1;
+        }
+      });
+      window.__floatingObserver.observe(node, { attributes: true, attributeFilter: ['data-floating-hidden'] });
+    });
+    await setCamera(b, baseCam.x - ratio22, baseCam.y);
+    await setCamera(b, baseCam.x - ratio28, baseCam.y);
+    await setCamera(b, baseCam.x - ratio22, baseCam.y);
+    await setCamera(b, baseCam.x - ratio28, baseCam.y);
+    const hiddenChanges = await b.evaluate(() => {
+      window.__floatingObserver.disconnect();
+      return window.__floatingHiddenChanges;
+    });
+    assert.equal(hiddenChanges, 0, `隐藏态进入 20%–30% 滞回区间不应提前恢复，实际变化次数 ${hiddenChanges}`);
+    assert.equal(await b.query('#canvas-inspector[inert][data-floating-hidden="true"]'), true, '隐藏态在 20%–30% 区间仍须保持隐藏');
+
+    // 5c. 面板隐藏时打开全局浮层（工具栏缩放菜单）不应取消隐藏。
+    await b.click('button.workspace-zoom');
+    await b.wait('[role="menu"]');
+    await b.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    assert.equal(await b.query('#canvas-inspector[inert][data-floating-hidden="true"]'), true, '打开工具栏缩放菜单不应让已隐藏面板取消隐藏');
+    await b.key('Escape');
+    await b.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
     await setCamera(b, baseCam.x, baseCam.y);
     await waitPanelOpacity(b, '1', '恢复初始位置后面板可见');
 

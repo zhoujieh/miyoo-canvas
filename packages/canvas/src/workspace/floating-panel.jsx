@@ -8,14 +8,14 @@ function hasOpenPopup(panel) {
   if (panel.querySelector('[role="combobox"][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) {
     return true;
   }
-  for (const node of document.querySelectorAll('[popover]:popover-open')) {
+  for (const node of panel.querySelectorAll('[popover]:popover-open')) {
     if (node.matches('[role="tooltip"]') || node.querySelector('[role="tooltip"]')) continue;
     if (node.matches('[role="menu"], [role="dialog"], [role="listbox"], .astryx-popover, .astryx-context-menu') ||
       node.querySelector('[role="menu"], [role="dialog"], [role="listbox"], .astryx-popover, .astryx-context-menu')) {
       return true;
     }
   }
-  return Boolean(document.querySelector('dialog[open]'));
+  return Boolean(panel.querySelector('dialog[open]'));
 }
 
 export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange) {
@@ -42,7 +42,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     const obstacles = [...workspace.querySelectorAll(viewportObstacle)].filter(node => node !== panel && !status.contains(node));
     const surface = panel.querySelector('.workspace-inspector');
     const width = 280;
-    let frame, geometry, sizeDirty = true;
+    let frame, geometry, sizeDirty = true, alive = true;
     let hidden = false;
 
     function syncHidden(next) {
@@ -81,7 +81,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       const top = origin.top + camera.f + targetY * camera.d;
       const target = { left, top, right: left + targetWidth * camera.a, bottom: top + targetHeight * camera.d };
       const locked = panel.contains(document.activeElement) || hasOpenPopup(panel);
-      const nextHidden = locked ? false : nextFloatingHidden(visibilityRatio(target, origin), hidden);
+      const nextHidden = locked ? hidden : nextFloatingHidden(visibilityRatio(target, origin), hidden);
       if (nextHidden !== hidden || (nextHidden && panel.dataset.floatingHidden !== 'true') ||
         (!nextHidden && panel.dataset.floatingHidden === 'true')) {
         syncHidden(nextHidden);
@@ -133,10 +133,22 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     panel.addEventListener('focusout', schedule);
     panel.addEventListener('click', schedule);
     document.addEventListener('toggle', schedule, true);
-    if (panel.dataset.floatingSide) motion.snapshot(panel);
+    const prevSide = panel.dataset.floatingSide;
+    if (prevSide) motion.snapshot(panel);
     place();
     motion.play(panel);
+    if (prevSide) {
+      const animations = panel.getAnimations().filter(animation => animation.playState === 'running');
+      if (animations.length) {
+        panel.dataset.floatingMoving = 'true';
+        Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+          if (alive) delete panel.dataset.floatingMoving;
+        });
+      }
+    }
     return () => {
+      alive = false;
+      delete panel.dataset.floatingMoving;
       cancelAnimationFrame(frame);
       cameraChanges.disconnect();
       contentChanges.disconnect();
