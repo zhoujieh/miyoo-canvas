@@ -403,7 +403,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       const nextConsumed = normalizeConsumed(data.consumed);
       if (!nextConsumed) return;
       const nextSource = safeAreaSources.includes(data.source) ? data.source : 'declared';
-      const nextForm = ['titlebar', 'fullscreen', 'pending'].includes(data.form) ? data.form : 'plain';
+      const nextForm = ['non-fullscreen', 'fullscreen', 'pending'].includes(data.form) ? data.form : 'plain';
       const nextFormSource = typeof data.formSource === 'string' ? data.formSource.slice(0, 24) : 'default';
       clearAckTimer();
       if (!binding) {

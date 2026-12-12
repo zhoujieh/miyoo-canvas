@@ -176,7 +176,7 @@
       syncVirtualScrollbar();
       return;
     }
-    currentSafeArea = normalizeSafeArea(adapterForm && formNow === 'titlebar' ? { ...area, top: 0 } : area);
+    currentSafeArea = normalizeSafeArea(adapterForm && formNow === 'non-fullscreen' ? { ...area, top: 0 } : area);
     for (const edge of ['top', 'right', 'bottom', 'left']) {
       root.style?.setProperty?.('--miyoo-safe-' + edge, currentSafeArea[edge] + 'px');
     }
@@ -234,7 +234,7 @@
     }
   }
 
-  // 原生方法留痕：已模拟的与「未模拟的原生方法」都记下来，随检查器显示；未模拟的同时在页面控制台告警，绝不静默吞掉。
+  // 原生方法留痕：未模拟的方法在浏览器控制台告警，每个方法只打一次。
   const nativeCalls = new Map();
   let nativeFlushQueued = false;
   function flushNativeCalls() {
@@ -246,7 +246,7 @@
     entry.count += 1;
     entry.handled = handled;
     nativeCalls.set(key, entry);
-    if (!handled) { try { console.warn('[MiYoo] 未模拟的原生方法 ' + channel + ' ' + entry.name); } catch { /* 忽略。 */ } }
+    if (!handled && entry.count === 1) { try { console.warn('[MiYoo] 未模拟的原生方法 ' + channel + ' ' + entry.name); } catch { /* 忽略。 */ } }
     if (!nativeFlushQueued) {
       nativeFlushQueued = true;
       Promise.resolve().then(() => { nativeFlushQueued = false; flushNativeCalls(); });
@@ -1983,7 +1983,7 @@
   // ——— App 容器的全屏 / 非全屏判定 ———
   const formMemoryKey = 'miyoo-form-memory';
   function readFormMemory() {
-    try { const value = (JSON.parse(sessionStorage.getItem(formMemoryKey) || '{}') || {})[routeKey()]; return value === 'fullscreen' || value === 'titlebar' ? value : null; } catch { return null; }
+    try { const value = (JSON.parse(sessionStorage.getItem(formMemoryKey) || '{}') || {})[routeKey()]; return value === 'fullscreen' || value === 'non-fullscreen' ? value : value === 'titlebar' ? 'non-fullscreen' : null; } catch { return null; }
   }
   function writeFormMemory(form) {
     try {
@@ -1995,7 +1995,7 @@
   const formEvidenceSource = () => (formEvidence.hint ? 'hint' : formEvidence.ack ? 'ack' : formEvidence.bridge ? 'bridge' : formEvidence.env ? 'env' : null);
   function commitForm(next, source) {
     if (next === formNow && source === formSource) return;
-    const topChanged = (next === 'titlebar') !== (formNow === 'titlebar');
+    const topChanged = (next === 'non-fullscreen') !== (formNow === 'non-fullscreen');
     formNow = next;
     formSource = source;
     if (topChanged && !isPc) applySafeArea(deviceSafeArea, false);
@@ -2004,7 +2004,7 @@
   function decideFormNow() {
     if (!adapterForm || isPc) return;
     const forced = sceneMode !== 'auto' ? [sceneMode, 'override'] : serviceMode !== 'auto' ? [serviceMode, 'service'] : null;
-    if (forced) { commitForm(forced[0] === 'page' ? 'fullscreen' : 'titlebar', forced[1]); return; }
+    if (forced) { commitForm(forced[0] === 'page' ? 'fullscreen' : 'non-fullscreen', forced[1]); return; }
     const source = formEvidenceSource();
     if (source) { commitForm('fullscreen', source); return; }
     if (formNow === 'pending') {
@@ -2028,7 +2028,7 @@
     const settled = document.readyState === 'complete' && Date.now() - lastMutationAt >= 1000 && Boolean(document.body?.children?.length);
     if (!settled) { formQuietStreak = 0; scheduleAutoConsumeScan(400); return; }
     formQuietStreak += 1;
-    if (formQuietStreak >= 2) { commitForm('titlebar', 'fallback'); writeFormMemory('titlebar'); return; }
+    if (formQuietStreak >= 2) { commitForm('non-fullscreen', 'fallback'); writeFormMemory('non-fullscreen'); return; }
     scheduleAutoConsumeScan(450);
   }
   // SPA 路由切换：证据按路由重算，第一帧沿用这条路由上次的判定。

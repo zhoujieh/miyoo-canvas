@@ -19,7 +19,7 @@ MiYoo 的画板就是一个「容器」：页面在真实环境里怎么拿安�
 
 | 字段 | 作用 |
 | --- | --- |
-| `container.fullscreen.param` | URL 查询串里带这个参数（如微购的 `navigatorType`）→ **全屏形态**：页面自己画导航栏，状态栏与底部横条叠在页面上，状态栏高度通过桥拿。不带 → **原生标题栏形态**：画布画原生状态栏 + 标题栏（返回键、标题取页面 `document.title`），网页从标题栏下面开始，顶部 `env()` 为 0，页面不需要适配。没写这个字段时一律按全屏处理。 |
+| `container.fullscreen.param` | URL 查询串里带这个参数（如微购的 `navigatorType`）→ **全屏形态**：页面自己画导航栏，状态栏与底部横条叠在页面上，状态栏高度通过桥拿。不带 → **非全屏形态**：画板只提供设备外框，不画导航栏，网页从状态栏下方开始，顶部 `env()` 为 0，页面不需要适配。没写这个字段时一律按全屏处理。 |
 | `container.presentation.param` | URL 带这个参数的新页面用「弹出」转场（从底部移入，关闭时向下退出）；其余新页面从右侧移入、返回时向右退出。 |
 
 适配器声明 `kind: app` 后，整页跳转（链接、`location.href`、`window.open`）会像 App 新开 WebView 一样压成新的一层，返回弹栈；画板上写 `context.host: browser` 可关闭。
@@ -29,7 +29,7 @@ MiYoo 的画板就是一个「容器」：页面在真实环境里怎么拿安�
 画板默认全屏（页面铺满设备框，状态栏盖在页面上）。页面桥按**适配证据**判定页面有没有适配安全区：
 
 - 有证据 → 保持全屏：页面用了 `env()` / `constant()`；页面调用了 `__miyooSafeAreaAck`；页面调用了声明了 `adapts: true` 的桥方法（例如通过桥取状态栏高度——**只有适配器声明了才算**：微购每个页面启动都会调这个方法，调用本身不能说明页面已适配，所以微购适配器不声明）；画板 / 服务显式声明（`safeAreaMode: page` = 全屏、`host` = 非全屏）；网址带 `container.fullscreen.param`（快速提示，不是唯一依据）。
-- 没有证据 → 页面渲染完、安静 1s、连续两次一致后自动退回非全屏：画布模拟原生状态栏 + 标题栏（返回键，标题取页面 `document.title`），网页在标题栏下面。
+- 没有证据 → 页面渲染完、安静 1s、连续两次一致后自动退回非全屏：画板只保留设备外框（不画导航栏），网页从状态栏下方开始。
 - 判定结果按路由记忆；判定期间整页留在加载遮罩后面，露出时已是最终形态（超过 3s 按全屏放出）。检查器「安全区」区块显示「全屏（检测到适配：…）」或「非全屏（未检测到适配，已退回）」，三选一（自动 / 全屏 / 非全屏）可手动覆盖。
 
 ### 模拟原生方法
@@ -38,9 +38,9 @@ MiYoo 的画板就是一个「容器」：页面在真实环境里怎么拿安�
 
 - `handlers.<通道>.methods.<方法>`：`response`（返回值模板）和/或 `action`（`back` 返回、`close` 关闭当前 WebView、`openPage` 打开新页面（配 `urlPath`）、`none`），可加 `presentation: "present"`。
 - `legacy`：旧的「数字编号」通道。iOS 是 `window.webkit.messageHandlers.<webkitHandler>.postMessage({ type, shareData })`，安卓是 `window.<nativeObject>.<nativeMethod>(type, data)`；`calls.<编号>` 里写 `action`。
-- 返回 / 关闭 / 标题栏返回键 / 画板右键「返回上一页」走同一个返回逻辑：先消费当前页自己的历史，用尽后弹栈。
+- 返回 / 关闭 / 画板标题旁返回箭头 / 画板右键「返回上一页」走同一个返回逻辑：先消费当前页自己的历史，用尽后弹栈。
 
-- `wego-app-ios.service-fragment.json`：微购 App（iOS）。依据：业务页用 `client_type=ios`、`version` 判定 App，`navigatorType=2` 表示全屏 WebView（页面自画导航栏），原生通过 `callFromTDWeb` 通道的 `get_status_bar_height` 返回 `{ statusBarHeight, bottomSafeHeight }`（iOS 为对象，安卓为 JSON 字符串，单位同 CSS px）；页面里的返回按钮调旧通道 `appShare(29)`（iOS 的 `WAWebViewJSFunctionType_GoBack`，kb-server 查证），关闭 WebView 是 67；URL 带 `navigatorType` 的页面是全屏 WebView，其余页面在原生标题栏下面。
+- `wego-app-ios.service-fragment.json`：微购 App（iOS）。依据：业务页用 `client_type=ios`、`version` 判定 App，`navigatorType=2` 表示全屏 WebView（页面自画导航栏），原生通过 `callFromTDWeb` 通道的 `get_status_bar_height` 返回 `{ statusBarHeight, bottomSafeHeight }`（iOS 为对象，安卓为 JSON 字符串，单位同 CSS px）；页面里的返回按钮调旧通道 `appShare(29)`（iOS 的 `WAWebViewJSFunctionType_GoBack`，kb-server 查证），关闭 WebView 是 67；URL 带 `navigatorType` 的页面是全屏 WebView，其余页面从状态栏下方开始。
 - `wechat-webview.service-fragment.json`：微信 WebView。页面在原生标题栏下方，由画布代垫。
 
 用法：把片段里的字段合并进 profile 里对应服务即可。

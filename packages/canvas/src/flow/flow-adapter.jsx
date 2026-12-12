@@ -1,7 +1,9 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useBridgeDocument } from '../board/board-bridge';
+import { useAppStackState, useBridgeDocument } from '../board/board-bridge';
+import { IconButton } from '../ui/controls';
+import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
 import { boardStatusLabels, previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
@@ -76,18 +78,26 @@ const BoardNode = memo(function BoardNode({ id, data: board }) {
   const preview = previewBadge(board, previews);
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
+  const stack = useAppStackState(bridges, id);
+  const canGoBack = pressed && Boolean(stack?.stackActive && stack.depth > 1);
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
   return <section data-board={id} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
-      <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
-        onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
-        <span className="board-title-label">{board.title}</span>
-        {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
-          data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
-        {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
-      </button>
+      <div className="board-title-row">
+        <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
+          onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
+          <span className="board-title-label">{board.title}</span>
+          {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
+            data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
+          {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
+        </button>
+        {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+          data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
+      </div>
       {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
       <span className="board-detail">{board.device.w} × {board.device.h} px
         {board.status && <span> · {Object.hasOwn(boardStatusLabels, board.status) ? boardStatusLabels[board.status] : board.status}</span>}

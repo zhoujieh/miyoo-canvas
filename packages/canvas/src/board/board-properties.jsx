@@ -8,7 +8,7 @@ import { PreviewDialog } from '../workspace/preview-dialog';
 import { Field, Segmented } from '../ui';
 import { InspectorSection } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
-import { useAppStackState, useBridgeShell } from './board-bridge';
+import { useAppStackState } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
 
 const scenesFields = {
@@ -308,8 +308,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
         {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device')}</>)}
       </>}
     </PropertyForm>
-    {section('安全区', <SafeAreaSetting id={id} item={item} board={board} data={data} bridges={bridges} history={history}
-      etag={etag} oversizedServices={oversizedServices} />)}
+    {section('安全区', <SafeAreaSetting id={id} item={item} board={board} data={data} history={history} etag={etag} />)}
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} target={{ link: link.id }}
       item={link} fields={linkFields} etag={etag} history={history}>
       {({ field }) => <>
@@ -351,38 +350,13 @@ const safeAreaModeOptions = [
   { value: 'page', label: '页面自理' },
   { value: 'host', label: '画布代垫' },
 ];
-// App 容器：全屏 / 非全屏的判定来源。
-const formSourceLabels = {
-  hint: '网址带全屏参数', ack: '页面声明了已适配', bridge: '页面通过桥取了状态栏高度', env: '检测到页面用了 env() 安全区',
-  override: '画板设置', service: '服务配置', remembered: '沿用该路由上次判定', fallback: '未检测到适配，已退回', default: '默认',
-};
 const appModeOptions = [
   { value: 'auto', label: '自动' },
   { value: 'page', label: '全屏' },
   { value: 'host', label: '非全屏' },
 ];
-export function appFormText(shell) {
-  const source = formSourceLabels[shell.formSource] ?? formSourceLabels.default;
-  if (shell.form === 'fullscreen') return '全屏（' + (shell.formSource === 'override' || shell.formSource === 'service' ? source : '检测到适配：' + source) + '）';
-  if (shell.form === 'titlebar') return '非全屏（' + source + '）';
-  return '判定中…（默认全屏，等页面渲染完再确认）';
-}
-const safeAreaSourceLabels = {
-  override: '画板设置', declared: '页面主动声明', service: '服务配置', adapter: '容器适配器',
-  detected: '检测到页面使用 env()', cover: '页面声明 viewport-fit=cover', remembered: '沿用该路由上次判定', default: '默认',
-};
-const edgeLabels = { top: '上', right: '右', bottom: '下', left: '左' };
 
-export function safeAreaDecisionText(board, shell) {
-  if (board.device.isPc) return 'PC 没有安全区';
-  const edges = Object.keys(edgeLabels).filter(edge => shell.consumed[edge] && board.device[edge] > 0);
-  const source = safeAreaSourceLabels[shell.source] ?? safeAreaSourceLabels.default;
-  if (!edges.length) return '当前：画布代垫（' + source + '）';
-  return '当前：页面自理 ' + edges.map(edge => edgeLabels[edge]).join('、') + '（' + source + '）';
-}
-
-function SafeAreaSetting({ id, item, board, data, bridges, history, etag, oversizedServices }) {
-  const shell = useBridgeShell(bridges, id);
+function SafeAreaSetting({ id, item, board, data, history, etag }) {
   const mode = item.context?.safeAreaMode ?? 'auto';
   const live = board.source?.kind === 'url' && !board.device.isPc;
   const service = board.source?.kind === 'url' ? data.runtime?.services?.find(entry => entry.id === board.source.service) : null;
@@ -392,19 +366,8 @@ function SafeAreaSetting({ id, item, board, data, bridges, history, etag, oversi
     const result = await history.save({ scene: id }, { context: { safeAreaMode: next === 'auto' ? null : next } }, { item, etag });
     if (!result.ok) history.report(result);
   }
-  return <VStack gap={1}>
-    <Segmented label="安全区" layout="fill" options={appContainer ? appModeOptions : safeAreaModeOptions} value={mode}
-      isDisabled={!live || history.pending} onChange={save} />
-    <Text type="caption" data-testid="safe-area-decision">{!live ? (board.device.isPc ? 'PC 没有安全区' : '仅网页画板可用')
-      : appContainer ? appFormText(shell) : safeAreaDecisionText(board, shell)}</Text>
-    {service?.container && <Text type="caption" color="tertiary" data-testid="container-adapter">
-      {'容器：' + (service.container.label || (service.container.kind === 'app' ? 'App 容器' : '浏览器'))}
-    </Text>}
-    {live && (shell.native ?? []).filter(call => !call.handled).map(call => <Text key={call.channel + call.name} type="caption" color="tertiary" data-testid="native-unmocked">
-      {'未模拟的原生方法 ' + (call.channel === 'legacy' ? '旧通道 ' : '') + call.name + (call.count > 1 ? '（' + call.count + ' 次）' : '')}
-    </Text>)}
-    {oversizedServices?.includes(board.source?.service) && <Text type="caption" color="tertiary">页面超限，未改写 env()</Text>}
-  </VStack>;
+  return <Segmented label="安全区" layout="fill" options={appContainer ? appModeOptions : safeAreaModeOptions} value={mode}
+    isDisabled={!live || history.pending} onChange={save} />;
 }
 
 function SizeDialog({ size, pending, onClose, onApply }) {

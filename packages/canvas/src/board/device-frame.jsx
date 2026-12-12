@@ -6,7 +6,6 @@ import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { AppTabBar } from './app-tab-bar';
 import { appLayerForm, isAdapterDriven, isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { AppTitleBar } from './app-title-bar';
 import { LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
@@ -123,18 +122,16 @@ function LiveLayer({
   );
   useBridgeUpdates(bridges);
   const layerFrame = bridges.getLayer(board.id, layer.id);
-  // App 容器：每一层默认全屏，页面桥按适配证据判定；没适配的退回非全屏（原生状态栏 + 标题栏，网页在标题栏下面）。
+  // App 容器：每一层默认全屏，页面桥按适配证据判定；没适配的退回非全屏（从状态栏下方开始，不加任何导航栏）。
   // 判定出来之前整层留在加载遮罩后面，避免先全屏再退回的跳动；超时（3s）按默认全屏放出。
   const form = adapterDriven ? appLayerForm(layer.url, source.container, layerFrame?.shellState?.form) : 'plain';
-  const titlebar = form === 'titlebar';
+  const nonFullscreen = form === 'non-fullscreen';
   const [formTimedOut, setFormTimedOut] = useState(false);
   useEffect(() => {
     if (!adapterDriven || form !== 'pending' || status !== 'ready') return undefined;
     const timer = setTimeout(() => setFormTimedOut(true), 3000);
     return () => clearTimeout(timer);
   }, [adapterDriven, form, status]);
-  const titleText = (layerFrame?.state?.title || '').trim() || board.title;
-  const goBack = () => bridges.back(board.id);
   const ready = status === 'ready' && (form !== 'pending' || formTimedOut);
   const showSnapshot = index === 0 ? snapshot : null;
   const loadStatus = status;
@@ -163,8 +160,7 @@ function LiveLayer({
         if (event.target === event.currentTarget && event.propertyName === 'transform') onClearExit?.();
       } : undefined}
     >
-      {titlebar && <AppTitleBar top={board.device.top} theme={board.theme} title={titleText}
-        interactive={interactive && isTop && mode === 'preview'} onBack={goBack} />}
+      {nonFullscreen && board.device.top > 0 && <div className="device-status-spacer" style={{ height: board.device.top }} aria-hidden="true" />}
       <div className="device-layer-body">
         <LiveFrame
           key={liveAttempt}
@@ -401,15 +397,17 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
   const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
   // 适配器声明为 App 容器时：原生 WebView 一开始就是全屏的，状态栏、底部横条叠在页面上，不需要等页面握手判定。
   const adapterDriven = display === 'live' && isAdapterDriven(board, source);
-  const consumed = adapterDriven ? { top: true, right: true, bottom: true, left: true }
+  const appContainer = Boolean(tabBar || stackActive);
+  const topLayerUrl = stack?.layers?.[stack.layers.length - 1]?.url ?? source?.url;
+  const topLayerId = stack?.layers?.[stack.layers.length - 1]?.id;
+  const topNonFullscreen = adapterDriven && appLayerForm(topLayerUrl, source?.container, bridges.getLayer(board.id, topLayerId)?.shellState?.form) === 'non-fullscreen';
+  const consumed = adapterDriven
+    ? { top: appContainer ? true : !topNonFullscreen, right: true, bottom: true, left: true }
     : display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
   const consumedTop = Boolean(consumed.top);
   const consumedRight = Boolean(consumed.right);
   const consumedBottom = activeLayerHasTab ? false : Boolean(consumed.bottom);
   const consumedLeft = Boolean(consumed.left);
-  const topLayerUrl = stack?.layers?.[stack.layers.length - 1]?.url ?? source?.url;
-  const topLayerId = stack?.layers?.[stack.layers.length - 1]?.id;
-  const topTitlebar = adapterDriven && appLayerForm(topLayerUrl, source.container, bridges.getLayer(board.id, topLayerId)?.shellState?.form) === 'titlebar';
   const contentTop = consumedTop ? 0 : top;
   const contentRight = consumedRight ? 0 : right;
   const contentBottom = consumedBottom ? 0 : bottom;
@@ -422,9 +420,9 @@ export function DeviceFrame({ board, source, display, interactive, mode, bridges
   let leftTone = defaultTone;
   let rightTone = defaultTone;
   if (statusConsumed) {
-    // 原生标题栏形态下状态栏盖在标题栏上，按默认色；全屏形态才按页面内容取色。
-    leftTone = topTitlebar ? defaultTone : (appearance?.leftTone ?? defaultTone);
-    rightTone = topTitlebar ? defaultTone : (appearance?.rightTone ?? defaultTone);
+    // 非全屏形态下状态栏盖在纯色占位区上，按默认色；全屏形态才按页面内容取色。
+    leftTone = topNonFullscreen ? defaultTone : (appearance?.leftTone ?? defaultTone);
+    rightTone = topNonFullscreen ? defaultTone : (appearance?.rightTone ?? defaultTone);
   } else if (overrideColor) {
     stripBg = overrideColor.hex;
     const tone = contrastTone(overrideColor.rgb);

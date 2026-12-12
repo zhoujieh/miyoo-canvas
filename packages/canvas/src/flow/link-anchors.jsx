@@ -94,10 +94,9 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
             viewport = { w: entry.viewport.w, h: entry.viewport.h * (ch / (ch - TAB_BAR_HEIGHT)) };
           }
         }
-        // App 容器的原生标题栏形态：页面从状态栏 + 标题栏下面开始，锚点换算要把这段让出来。
-        const headerBoard = bridge.shellState?.form === 'titlebar' ? boardsById.get(edge.from) : null;
-        const extraTop = headerBoard ? (headerBoard.device?.top ?? 0) + 44 : 0;
-        resolved.set(edge.id, { ...entry, viewport, consumed: extraTop ? { ...consumed, top: true } : consumed, ...(extraTop && { extraTop }) });
+        // App 容器的非全屏形态：页面从状态栏下方开始，锚点换算要把顶部状态栏让出来。
+        const nonFullscreen = bridge.shellState?.form === 'non-fullscreen';
+        resolved.set(edge.id, { ...entry, viewport, consumed: nonFullscreen ? { ...consumed, top: false } : consumed });
       }
     }
     return resolved.size ? resolved : null;

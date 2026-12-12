@@ -136,8 +136,8 @@ test('App 容器适配器：服务声明 app 即启用页面栈，WebView 形态
   assert.equal(appLayerForm('http://x/a?navigatorType=2#/p', container), 'fullscreen');
   assert.equal(appLayerForm('http://x/a#/p?navigatorType=2', container), 'pending', '只认查询串里的参数，hash 里的不算');
   assert.equal(appLayerForm('http://x/a', container), 'pending');
-  assert.equal(appLayerForm('http://x/a', container, 'titlebar'), 'titlebar');
-  assert.equal(appLayerForm('http://x/a?navigatorType=2', container, 'titlebar'), 'titlebar', '桥的判定优先于快速提示');
+  assert.equal(appLayerForm('http://x/a', container, 'non-fullscreen'), 'non-fullscreen');
+  assert.equal(appLayerForm('http://x/a?navigatorType=2', container, 'non-fullscreen'), 'non-fullscreen', '桥的判定优先于快速提示');
   assert.equal(appLayerForm('http://x/a', { kind: 'app' }), 'pending');
   assert.equal(appLayerForm('http://x/a', { kind: 'browser' }), 'plain');
   assert.equal(appLayerForm('not a url', container), 'pending');

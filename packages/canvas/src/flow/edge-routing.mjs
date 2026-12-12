@@ -110,7 +110,7 @@ export function boardElementRect(board, measurement) {
   const { rect, viewport, consumed } = measurement;
   if (!(viewport.w > 0 && viewport.h > 0 && rect.w > 0 && rect.h > 0)) return null;
   const dl = consumed?.left ? 0 : (board.device?.left ?? 0);
-  const dt = (consumed?.top ? 0 : (board.device?.top ?? 0)) + (measurement.extraTop ?? 0);
+  const dt = consumed?.top ? 0 : (board.device?.top ?? 0);
   const dr = consumed?.right ? 0 : (board.device?.right ?? 0);
   const db = consumed?.bottom ? 0 : (board.device?.bottom ?? 0);
   const cw = Math.max(1, board.w - dl - dr), ch = Math.max(1, board.h - dt - db);

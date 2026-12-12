@@ -16,16 +16,16 @@ export function isAdapterApp(board, source) {
   return Boolean(source?.container?.kind === 'app' && board?.context?.host !== 'browser');
 }
 
-// App 容器由适配器接管状态栏、标题栏与安全区；画板 / 服务手动指定的 page（全屏）、host（非全屏）由桥按同一套形态处理。
+// App 容器由适配器接管状态栏与安全区；画板 / 服务手动指定的 page（全屏）、host（非全屏）由桥按同一套形态处理。
 export function isAdapterDriven(board, source) {
   return Boolean(isAdapterApp(board, source) && isAppDevice(board?.device));
 }
 
-// App 容器里每个页面（层）有两种形态：全屏（页面铺满，状态栏盖在页面上）和非全屏（原生状态栏 + 标题栏，网页在标题栏下面）。
+// App 容器里每个页面（层）有两种形态：全屏（页面铺满，状态栏盖在页面上）和非全屏（网页从状态栏下方开始，不被状态栏挡住）。
 // 形态由页面桥按适配证据判定，经握手回传；握手之前只能靠 URL 里的全屏参数这个快速提示，没有提示时是 'pending'（待判定）。
 export function appLayerForm(url, container, reported) {
   if (container?.kind !== 'app') return 'plain';
-  if (reported === 'fullscreen' || reported === 'titlebar') return reported;
+  if (reported === 'fullscreen' || reported === 'non-fullscreen') return reported;
   const param = container.fullscreenParam;
   if (!param) return 'pending';
   try { return new URL(url).searchParams.get(param) ? 'fullscreen' : 'pending'; } catch { return 'pending'; }
