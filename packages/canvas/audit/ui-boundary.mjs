@@ -3,7 +3,38 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
-const foundation = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"](?:@astryxdesign\/[^'"]+|lucide(?:-react)?|morphicons)(?:\/[^'"]*)?['"]/;
+const importPrefix = /(?:^|[;\n])\s*(?:import\s+(?:[^'"]*?\bfrom\s+)?|export\s+[^'"]*?\bfrom\s+|.*?\bimport\s*\(\s*|.*?\brequire\s*\(\s*)/;
+const packageImport = pkg => new RegExp(
+  `${importPrefix.source}['"](?:${pkg})(?:/[^'"]*)?['"]`,
+  'm',
+);
+const libraryBoundaries = [
+  {
+    pattern: packageImport('@astryxdesign\\/[^\'"]+'),
+    allowed: relative => relative.startsWith('ui/'),
+    message: '直接引入基础组件库 @astryxdesign',
+  },
+  {
+    pattern: packageImport('lucide(?:-react)?|morphicons'),
+    allowed: relative => relative.startsWith('ui/'),
+    message: '直接引入图标库 lucide/morphicons',
+  },
+  {
+    pattern: packageImport('@xyflow\\/react'),
+    allowed: relative => relative === 'flow/flow-adapter.jsx' || relative === 'flow/link-anchors.jsx',
+    message: '在白名单模块之外直接引入 @xyflow/react',
+  },
+  {
+    pattern: packageImport('@dnd-kit\\/[^\'"]+'),
+    allowed: relative => relative === 'workspace/scene-nav.jsx',
+    message: '在 workspace/scene-nav.jsx 之外直接引入 @dnd-kit',
+  },
+  {
+    pattern: packageImport('perfect-cursors'),
+    allowed: relative => relative === 'agents/agent-cursors.jsx',
+    message: '在 agents/agent-cursors.jsx 之外直接引入 perfect-cursors',
+  },
+];
 const appearance = /(?:^|;)\s*((?:border-[\w-]*radius|box-shadow))\s*:/;
 const motionDeclaration = /(?:^|[;{])\s*(transition(?:-[\w-]+)?)\s*:/g;
 const keyframes = /@(?:-\w+-)?keyframes\b/;
@@ -21,9 +52,16 @@ export async function uiBoundaryViolations(root = sourceRoot) {
     if (!entry.isFile()) continue;
     const file = path.join(entry.parentPath, entry.name);
     const relative = path.relative(root, file).replaceAll('\\', '/');
-    if (relative.startsWith('ui/')) continue;
     const source = await readFile(file, 'utf8');
-    if (/\.[cm]?[jt]sx?$/.test(relative) && foundation.test(source)) errors.push(relative + ' 直接引入基础组件或图标库');
+    if (/\.[cm]?[jt]sx?$/.test(relative)) {
+      const stripped = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+      for (const boundary of libraryBoundaries) {
+        if (!boundary.allowed(relative) && boundary.pattern.test(stripped)) {
+          errors.push(relative + ' ' + boundary.message);
+        }
+      }
+    }
+    if (relative.startsWith('ui/')) continue;
     if (!relative.endsWith('.css') || relative === 'tokens.css' || relative === 'flow/flow-links.css') continue;
     const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const [, property] of css.matchAll(motionDeclaration)) errors.push(relative + ' 使用 ' + property);

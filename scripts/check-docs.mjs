@@ -1,0 +1,247 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
+const allowedDocsDirs = new Set(['plan', 'conventions', 'tasks', 'results', 'release', 'local']);
+const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp']);
+const allowedRoleRootFiles = {
+  plan: new Set(['方案v5.md']),
+  conventions: new Set(['分支与工作树管理约定.md', '命名规范.md']),
+  tasks: new Set(['任务书-chore-代码命名与历史截图清理.md']),
+  results: new Set(['chore-代码命名与历史截图清理结果.md']),
+};
+const forbiddenHome = '/' + 'Users' + '/';
+const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
+
+function sha256File(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function walkFiles(dir, prefix = '') {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? prefix + '/' + entry.name : entry.name;
+    if (entry.isDirectory()) out.push(...walkFiles(path.join(dir, entry.name), rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out;
+}
+
+function stripMarkdownCode(text) {
+  return text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '');
+}
+
+function parseDesignFrontMatterKeys(designText) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(designText);
+  if (!match) return { body: designText, tokens: {} };
+  const fmLines = match[1].split(/\r?\n/);
+  const tokens = { colors: [], rounded: [], spacing: [], motion: [] };
+  let section = null;
+  for (const line of fmLines) {
+    const top = /^([a-z]+):\s*$/.exec(line);
+    if (top) {
+      section = Object.hasOwn(tokens, top[1]) ? top[1] : null;
+      continue;
+    }
+    const keyMatch = /^  ([a-z][a-z0-9-]*):/.exec(line);
+    if (section && keyMatch) tokens[section].push(keyMatch[1]);
+  }
+  return { body: designText.slice(match[0].length), tokens };
+}
+
+/**
+ * Enforce repository documentation governance, pointer sync, DESIGN.md budgets/refs,
+ * CSS token parity, active markdown relative links, and MIYOO_* env-var registration.
+ */
+export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = false } = {}) {
+  const errors = [];
+
+  const claudePath = path.join(rootDir, 'CLAUDE.md');
+  const geminiPath = path.join(rootDir, 'GEMINI.md');
+  if (!existsSync(claudePath) || !existsSync(geminiPath)) {
+    errors.push('缺少根目录指针文件 CLAUDE.md 或 GEMINI.md');
+  } else {
+    const claudeText = readFileSync(claudePath, 'utf8');
+    const geminiText = readFileSync(geminiPath, 'utf8');
+    if (!claudeText.startsWith('@AGENTS.md')) errors.push('CLAUDE.md 必须以 @AGENTS.md 开头');
+    if (!geminiText.startsWith('@AGENTS.md')) errors.push('GEMINI.md 必须以 @AGENTS.md 开头');
+    if (sha256File(claudePath) !== sha256File(geminiPath)) {
+      errors.push('CLAUDE.md 与 GEMINI.md 内容不一致');
+    }
+  }
+
+  const docsDir = path.join(rootDir, 'docs');
+  if (!existsSync(docsDir)) {
+    errors.push('缺少 docs/ 目录');
+    return errors.sort();
+  }
+
+  for (const entry of readdirSync(docsDir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name !== 'README.md') {
+      errors.push(`docs/ 根目录只允许 README.md，发现多余文件：docs/${entry.name}`);
+    } else if (entry.isDirectory() && !allowedDocsDirs.has(entry.name)) {
+      errors.push(`docs/ 一级目录不在白名单中：docs/${entry.name}`);
+    }
+  }
+
+  for (const role of ['plan', 'conventions', 'tasks', 'results']) {
+    const roleDir = path.join(docsDir, role);
+    if (!existsSync(roleDir)) continue;
+    for (const entry of readdirSync(roleDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && !allowedModuleDirs.has(entry.name)) {
+        errors.push(`docs/${role}/ 二级模块目录不在白名单中：docs/${role}/${entry.name}`);
+      } else if (entry.isFile()) {
+        const rel = `docs/${role}/${entry.name}`;
+        const allowed = allowedRoleRootFiles[role]?.has(entry.name);
+        if (!allowed || (strictLegacy && (role === 'tasks' || role === 'results'))) {
+          errors.push(`docs/${role}/ 根目录文件违反二维归属：${rel}`);
+        }
+      }
+    }
+  }
+
+  for (const rel of walkFiles(path.join(docsDir, 'results'))) {
+    if (!rel.endsWith('.md')) errors.push(`docs/results/ 禁止提交非 .md 文件：docs/results/${rel}`);
+  }
+
+  const implStages = new Map();
+  const reviewStages = new Map();
+  for (const rel of walkFiles(path.join(docsDir, 'tasks'))) {
+    if (!rel.endsWith('.md')) continue;
+    const base = path.basename(rel);
+    const match = /^任务书-([PS]\d+(?:[a-z]\d*[a-z]?|\d*[a-z]?))/.exec(base);
+    if (!match) continue;
+    const isReview = /(?:独立评审|独立复审|规格评审)(?!问题修复)/.test(base);
+    const bucket = isReview ? reviewStages : implStages;
+    bucket.set(match[1], [...(bucket.get(match[1]) || []), `docs/tasks/${rel}`]);
+  }
+  for (const [label, bucket] of [['实现任务书', implStages], ['评审任务书', reviewStages]]) {
+    for (const [id, paths] of bucket) {
+      if (paths.length > 1) errors.push(`docs/tasks/ 阶段编号 ${id}（${label}）重复：${paths.join(' vs ')}`);
+    }
+  }
+
+  const canvasDocsDir = path.join(docsDir, 'conventions/canvas');
+  const designPath = path.join(canvasDocsDir, 'DESIGN.md');
+  if (existsSync(designPath)) {
+    const designText = readFileSync(designPath, 'utf8');
+    const charCount = [...designText].length;
+    if (charCount > 24000) errors.push(`DESIGN.md 超过 24000 字符上限：${charCount}`);
+    const { body, tokens } = parseDesignFrontMatterKeys(designText);
+    const bodyLines = body.split(/\r?\n/).length;
+    if (bodyLines > 320) errors.push(`DESIGN.md 正文超过 320 行上限：${bodyLines}`);
+
+    const cleanBody = stripMarkdownCode(body);
+    for (const m of cleanBody.matchAll(/(?:^|[\s(（【"'：:])@([^\s)`'",;；，。、）\]】]+\.md)/g)) {
+      const ref = m[1];
+      if (ref.startsWith('/') || ref.split('/').includes('..')) {
+        errors.push(`DESIGN.md @ 引用路径越界或为绝对路径：@${ref}`);
+        continue;
+      }
+      if (!existsSync(path.join(canvasDocsDir, ref))) {
+        errors.push(`DESIGN.md @ 引用目标不存在：@${ref}`);
+      }
+    }
+
+    const tokensCssPath = path.join(rootDir, 'packages/canvas/src/tokens.css');
+    if (existsSync(tokensCssPath)) {
+      const css = readFileSync(tokensCssPath, 'utf8');
+      for (const k of tokens.colors ?? []) {
+        if (!css.includes(`--colors-${k}:`)) errors.push(`tokens.css 缺少 DESIGN.md 颜色变量：--colors-${k}`);
+      }
+      for (const k of tokens.rounded ?? []) {
+        if (!css.includes(`--rounded-${k}:`)) errors.push(`tokens.css 缺少 DESIGN.md 圆角变量：--rounded-${k}`);
+      }
+      for (const k of tokens.spacing ?? []) {
+        if (!css.includes(`--spacing-${k}:`) && !css.includes(`--${k}:`)) {
+          errors.push(`tokens.css 缺少 DESIGN.md 间距变量：--spacing-${k} / --${k}`);
+        }
+      }
+      for (const k of tokens.motion ?? []) {
+        if (!css.includes(`--motion-${k}:`)) errors.push(`tokens.css 缺少 DESIGN.md 动效变量：--motion-${k}`);
+      }
+    }
+  }
+
+  const specDir = path.join(canvasDocsDir, '规格');
+  if (existsSync(specDir)) {
+    for (const rel of walkFiles(specDir)) {
+      if (!rel.endsWith('.md')) continue;
+      const chars = [...readFileSync(path.join(specDir, rel), 'utf8')].length;
+      if (chars > 8000) errors.push(`规格文件超过 8000 字符上限（${chars}）：docs/conventions/canvas/规格/${rel}`);
+    }
+  }
+
+  const activeDocs = [
+    'AGENTS.md',
+    'CLAUDE.md',
+    'GEMINI.md',
+    'docs/README.md',
+    'packages/mcp/guide.md',
+    ...walkFiles(path.join(docsDir, 'conventions')).filter(f => f.endsWith('.md')).map(f => `docs/conventions/${f}`),
+    ...walkFiles(path.join(docsDir, 'plan')).filter(f => f.endsWith('.md')).map(f => `docs/plan/${f}`),
+  ].filter(rel => existsSync(path.join(rootDir, rel)));
+
+  for (const rel of activeDocs) {
+    const raw = readFileSync(path.join(rootDir, rel), 'utf8');
+    const clean = stripMarkdownCode(raw);
+    if (clean.includes(forbiddenHome)) errors.push(`现行文档出现本机用户目录前缀：${rel}`);
+    if (clean.includes(forbiddenPrivTmp)) errors.push(`现行文档出现本机临时路径：${rel}`);
+    for (const m of clean.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+      const target = m[1].trim();
+      if (/^(?:https?:|mailto:|#|<)/.test(target) || target.includes('<')) continue;
+      const filePart = decodeURIComponent(target.split('#')[0]);
+      if (!filePart) continue;
+      const resolved = path.resolve(path.dirname(path.join(rootDir, rel)), filePart);
+      if (!existsSync(resolved)) errors.push(`文档链接断链：${rel} -> (${target})`);
+    }
+  }
+
+  if (strictLegacy) {
+    for (const folder of ['tasks', 'results']) {
+      for (const rel of walkFiles(path.join(docsDir, folder))) {
+        if (!rel.endsWith('.md')) continue;
+        const fullRel = `docs/${folder}/${rel}`;
+        const text = readFileSync(path.join(rootDir, fullRel), 'utf8');
+        if (text.includes(forbiddenHome)) errors.push(`历史文档出现本机用户目录前缀：${fullRel}`);
+        if (text.includes(forbiddenPrivTmp)) errors.push(`历史文档出现本机临时路径：${fullRel}`);
+      }
+    }
+  }
+
+  const namingPath = path.join(docsDir, 'conventions/命名规范.md');
+  if (existsSync(namingPath)) {
+    const namingDoc = readFileSync(namingPath, 'utf8');
+    for (const dir of ['packages', 'scripts', 'worker']) {
+      const baseDir = path.join(rootDir, dir);
+      if (!existsSync(baseDir)) continue;
+      for (const rel of walkFiles(baseDir)) {
+        if (rel.includes('dist/') || rel.includes('node_modules/') || rel.endsWith('.test.mjs')) continue;
+        if (!/\.(?:mjs|js|jsx|json)$/.test(rel)) continue;
+        const content = readFileSync(path.join(baseDir, rel), 'utf8');
+        for (const m of content.matchAll(/(?<![A-Za-z0-9_])(MIYOO_[A-Z0-9_]+)\b/g)) {
+          if (!namingDoc.includes(m[1])) {
+            errors.push(`代码使用的环境变量未在命名规范.md 登记：${dir}/${rel} -> ${m[1]}`);
+          }
+        }
+      }
+    }
+  }
+
+  return errors.sort();
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const strictLegacy = process.argv.includes('--strict-legacy');
+  const rootArg = process.argv.slice(2).find(a => !a.startsWith('--'));
+  const errors = docGovernanceViolations(rootArg || defaultRoot, { strictLegacy });
+  if (errors.length) {
+    console.error(errors.join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.log('实测 文档治理、指针同步、Token 与链接检查通过');
+  }
+}
