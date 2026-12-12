@@ -3,7 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
-import { AxisInput, CssInput, FourSideRow, InspectorField, InspectorSection, numericValue, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
+import { AxisInput, CssInput, FourSideRow, InspectorField, InspectorSection, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
@@ -49,10 +49,10 @@ const paddingSides = [
   { label: '左内边距', icon: fieldMark('左') },
 ];
 const radiusSides = [
-  { label: '左上圆角', icon: fieldMark('↖') },
-  { label: '右上圆角', icon: fieldMark('↗') },
-  { label: '右下圆角', icon: fieldMark('↘') },
-  { label: '左下圆角', icon: fieldMark('↙') },
+  { label: '左上圆角', icon: fieldMark('↖'), index: 0 },
+  { label: '右上圆角', icon: fieldMark('↗'), index: 1 },
+  { label: '左下圆角', icon: fieldMark('↙'), index: 3 },
+  { label: '右下圆角', icon: fieldMark('↘'), index: 2 },
 ];
 
 function WeightField({ item, onChange }) {
@@ -223,7 +223,7 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
       const changed = changedFields(changes, props);
       if (onlyChanges && !changed.size) return null;
       const open = css || onlyChanges || expanded.includes(title);
-      function field(property) {
+      function field(property, { leadingField = null, singleColumn = false } = {}) {
         if (!element.styles?.[property] || (onlyChanges && !changed.has(property))) return null;
         const style = element.styles[property];
         const value = getValue(property);
@@ -241,13 +241,14 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         }
         if (!css && !picker && property === 'borderRadius') {
           return <FourSideRow key={property} item={item} onChange={update}
-            unifiedIcon="Scan" sides={radiusSides} toggleLabel="分别设置圆角" />;
+            unifiedIcon="Scan" sides={radiusSides} toggleLabel="分别设置圆角"
+            leadingField={leadingField} keepUnified />;
         }
         const number = numbers[property];
         const color = colorProperties.has(property);
         const icon = number?.icon ?? fieldIcons[property];
-        const span = span2Properties.has(property) || picker ? 2 : undefined;
-        return <InspectorField key={property} span={span} label={picker || !icon ? label : undefined}>
+        const span = !singleColumn && (span2Properties.has(property) || picker) ? 2 : undefined;
+        return <InspectorField key={property} span={span} label={!singleColumn && (picker || !icon) ? label : undefined}>
           {!css && color && picker && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
           {picker || (css ? <CssInput item={item} icon={icon} color={color} onChange={update} />
             : color ? <Field className="canvas-inspector-color-field">
@@ -262,8 +263,14 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
                       : <CssInput item={item} icon={icon} onChange={update} />)}
         </InspectorField>;
       }
-      const pairs = columnPairs[title] ?? [];
-      const paired = pairs.flat();
+      const borderRadiusToken = !css && !disabled && element.styles?.borderRadius &&
+        groups.find(candidate => candidate.property === 'borderRadius')?.tokens
+          .find(token => tokenReference(token) === getValue('borderRadius'));
+      const pairAppearance = title === '外观' && !css && !borderRadiusToken &&
+        Boolean(element.styles?.borderRadius) && Boolean(parseFourSides(getValue('borderRadius'))) &&
+        (!onlyChanges || changed.has('borderRadius'));
+      const pairs = title === '外观' ? (css ? [['opacity', 'borderRadius']] : []) : (columnPairs[title] ?? []);
+      const paired = [...pairs.flat(), ...(pairAppearance ? ['opacity'] : [])];
       // 排版首行为字体族预留坑位（fontFamilyRow 默认 null，本期不渲染）。
       const reservedFontFamily = title === '排版' ? fontFamilyRow : null;
       return <InspectorSection key={title} title={title} count={changed.size ? '已改 ' + changed.size : undefined}
@@ -271,10 +278,12 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         action={!disabled && <TokenPicker title={title} groups={groups} getValue={getValue} onSelect={bind} />}>
         {reservedFontFamily}
         {pairs.map(pair => {
-          const items = pair.map(field).filter(Boolean);
+          const items = pair.map(name => field(name)).filter(Boolean);
           return items.length ? <div key={pair[0]} className="canvas-inspector-columns ui-panel-grid-row">{items}</div> : null;
         })}
-        {available.filter(name => !paired.includes(name)).map(field)}
+        {available.filter(name => !paired.includes(name)).map(name =>
+          field(name, name === 'borderRadius' && pairAppearance ? { leadingField: field('opacity', { singleColumn: true }) } : undefined)
+        )}
       </InspectorSection>;
     })}
   </VStack>;
