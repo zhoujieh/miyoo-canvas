@@ -1,10 +1,24 @@
 import { useLayoutEffect } from 'react';
-import { floatingPanelPosition } from './floating-panel.mjs';
+import { floatingPanelPosition, nextFloatingHidden, visibilityRatio } from './floating-panel.mjs';
 import { viewportObstacle, visibleViewport } from './viewport-insets.mjs';
 
 export const inspectorPinKey = 'miyoo-inspector-pinned';
 
-export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) {
+function hasOpenPopup(panel) {
+  if (panel.querySelector('[role="combobox"][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) {
+    return true;
+  }
+  for (const node of document.querySelectorAll('[popover]:popover-open')) {
+    if (node.matches('[role="tooltip"]') || node.querySelector('[role="tooltip"]')) continue;
+    if (node.matches('[role="menu"], [role="dialog"], [role="listbox"], .astryx-popover, .astryx-context-menu') ||
+      node.querySelector('[role="menu"], [role="dialog"], [role="listbox"], .astryx-popover, .astryx-context-menu')) {
+      return true;
+    }
+  }
+  return Boolean(document.querySelector('dialog[open]'));
+}
+
+export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange) {
   const boardId = board?.id;
   const targetX = board && board.x + (elementRect ? elementRect.x + board.device.left : 0);
   const targetY = board && board.y + (elementRect ? elementRect.y + board.device.top : 0);
@@ -15,6 +29,8 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
     if (!panel) return;
     if (!enabled || !boardId) {
       delete panel.dataset.floatingSide;
+      delete panel.dataset.floatingHidden;
+      onHiddenChange?.(false);
       motion.play(panel);
       return;
     }
@@ -27,6 +43,14 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
     const surface = panel.querySelector('.workspace-inspector');
     const width = 280;
     let frame, geometry, sizeDirty = true;
+    let hidden = false;
+
+    function syncHidden(next) {
+      hidden = next;
+      if (hidden) panel.dataset.floatingHidden = 'true';
+      else delete panel.dataset.floatingHidden;
+      onHiddenChange?.(hidden);
+    }
 
     function place() {
       frame = undefined;
@@ -56,6 +80,12 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
       const left = origin.left + camera.e + targetX * camera.a;
       const top = origin.top + camera.f + targetY * camera.d;
       const target = { left, top, right: left + targetWidth * camera.a, bottom: top + targetHeight * camera.d };
+      const locked = panel.contains(document.activeElement) || hasOpenPopup(panel);
+      const nextHidden = locked ? false : nextFloatingHidden(visibilityRatio(target, origin), hidden);
+      if (nextHidden !== hidden || (nextHidden && panel.dataset.floatingHidden !== 'true') ||
+        (!nextHidden && panel.dataset.floatingHidden === 'true')) {
+        syncHidden(nextHidden);
+      }
       const position = floatingPanelPosition(target, bounds, avoid, { width, height });
       panel.style.setProperty('--floating-x', position.left - origin.left + 'px');
       panel.style.setProperty('--floating-y', position.top - origin.top + 'px');
@@ -99,6 +129,10 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
     const visibility = new MutationObserver(invalidateSize);
     syncObserved();
     for (const node of obstacles) visibility.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert'] });
+    panel.addEventListener('focusin', schedule);
+    panel.addEventListener('focusout', schedule);
+    panel.addEventListener('click', schedule);
+    document.addEventListener('toggle', schedule, true);
     if (panel.dataset.floatingSide) motion.snapshot(panel);
     place();
     motion.play(panel);
@@ -108,6 +142,10 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion) 
       contentChanges.disconnect();
       visibility.disconnect();
       layoutChanges.disconnect();
+      panel.removeEventListener('focusin', schedule);
+      panel.removeEventListener('focusout', schedule);
+      panel.removeEventListener('click', schedule);
+      document.removeEventListener('toggle', schedule, true);
     };
-  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion]);
+  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion, onHiddenChange]);
 }
