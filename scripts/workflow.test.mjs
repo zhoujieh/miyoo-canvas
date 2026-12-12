@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -62,6 +62,9 @@ function fixture() {
     }
     assert.equal(bin, 'orca');
     const wrap = result => JSON.stringify({ ok: true, result });
+    if (cmd === 'agent' && sub === 'list') {
+      return wrap({ hostScope: { omittedHostIds: [] }, truncated: false, agents: [] });
+    }
     if (cmd === 'worktree') return wrap({ truncated: !!f.truncated, totalCount: f.trees.length + 1,
       hostScope: { omittedHostIds: [] }, worktrees: [...f.trees, { repoId: 'repo', isMainWorktree: true,
         head: f.main, workspaceStatus: 'todo', branch: 'refs/heads/main' }] });
@@ -684,4 +687,254 @@ test('完整角色页与真实预览场景缺一不可', () => {
     return JSON.stringify(page);
   };
   assert.throws(() => f.run('audit'), /分页不全/);
+});
+
+// 原生聊天复用时，派工、任务与资源 ID 各不相同，当前活动会同步到旧派工。
+function retained(f, n = 7) {
+  const workspace = tree(n).id;
+  const session = '11111111-2222-3333-4444-555555555555';
+  const incarnation = 'structured:' + session;
+  const pane = 'structured-agent-session-' + session + ':';
+  const terminal = 'sender';
+  const chat = { state: 'done', change: () => {}, calls: [], manual: [] };
+  const pool = ['ctx_c', 'ctx_a'].map(id => ({
+    ...worker(id, n), host: 'local', terminal, terminalState: 'retained', liveness: 'live',
+  }));
+  f.agents.ctx_c = 'codex';
+  if (n === 7) f.pool = pool;
+  else f.pool.push(...pool);
+  const original = f.read;
+  f.read = (bin, args) => {
+    if (bin !== 'orca') return original(bin, args);
+    chat.calls.push(args.join(' '));
+    const [cmd, sub] = args;
+    const place = { worktreeId: workspace, orcaSessionId: session, agent: 'codex',
+      kind: 'chat', hostId: 'local', paneKey: pane + 'current', state: chat.state };
+    let value;
+    if (cmd === 'agent' && sub === 'show') {
+      assert.equal(args[2], 'orca_session_id:' + session);
+      value = { kind: 'chat', orcaSessionId: session, places: [place] };
+    } else {
+      value = JSON.parse(original(bin, args)).result;
+      if (cmd === 'agent' && args.includes('id:' + workspace)) value.agents = [place, ...chat.manual];
+      if (sub === 'task-list') {
+        for (const task of value.tasks) {
+          task.completed_at = JSON.parse(task.result).completedAt;
+          if (task.id === 'task_new') Object.assign(task, { status: 'dispatched', result: null, completed_at: null });
+        }
+      }
+      if (sub === 'worker-show' && pool.some(w => w.dispatchId === value.dispatch.id && w.terminal === terminal)) {
+        const { dispatch: d, worker: w } = value;
+        const current = d.id === 'ctx_new';
+        if (current) {
+          Object.assign(d, { status: 'dispatched', dispatchedAt: '2026-12-10 10:01:00', completedAt: null });
+          w.state = 'ready';
+        }
+        Object.assign(d, { processIncarnation: incarnation, assigneePaneKey: pane + d.id, hostScope: { hostId: 'local' } });
+        Object.assign(w, { worktreeId: workspace, agentTerminalHandle: terminal, residualResources: [],
+          stage: current ? 'input_accepted' : 'settled',
+          effects: [{ kind: 'terminal', id: terminal, role: 'agent' }, { kind: 'dispatch_input', id: terminal, state: 'accepted' }] });
+        w.startOptions.resolvedWorktreeId = workspace;
+        value.terminal = null;
+        value.handedOnTo = null;
+        value.observation = { status: 'live', addressable: true, exactWorker: true };
+        value.terminalResource = { id: 'resource-' + d.id, endpointIncarnation: incarnation, endpointId: 'endpoint',
+          terminalHandle: terminal, worktreeId: workspace, ownershipState: 'external', releaseState: 'not_requested',
+          recoveryAttemptCount: 0, priorOwnerDispatchIds: [], releaseRequestedAt: null, releaseCompletedAt: null, releaseError: null, autoReleaseAt: null,
+          retainedReason: 'external_terminal', ownerDispatchId: d.id, originDispatchId: d.id };
+        value.projection = { dispatchId: d.id, taskId: d.taskId, runId: d.runId, workspace: { id: workspace },
+          host: { id: 'local' }, provider: { id: 'codex' }, liveness: { verdict: 'live' },
+          outcome: current ? 'in_progress' : 'succeeded',
+          stage: { worker: w.state, dispatch: d.status, detail: w.stage, activity: chat.state },
+          resource: { id: value.terminalResource.id, ownerDispatchId: d.id, state: 'external',
+            releaseState: 'not_requested', terminalState: 'retained' } };
+      }
+    }
+    chat.change(sub, value, args);
+    return JSON.stringify({ ok: true, result: value });
+  };
+  chat.resume = () => {
+    f.agents.ctx_new = 'codex';
+    pool.unshift({ ...pool[0], ...worker('ctx_new', n), state: 'ready', liveness: 'live',
+      terminalState: 'retained', outcome: 'in_progress' });
+    chat.state = 'working';
+  };
+  return chat;
+}
+
+test('跨页复用的已结聊天空闲时零占用，保留两份角色、原始 liveness 并在一次快照内复用查询', () => {
+  const f = fixture(), chat = retained(f);
+  assert.match(f.run('audit'), /活跃派工 0/);
+  assert.deepEqual(f.record('deliver').implementations, ['ctx_c', 'ctx_a']);
+  chat.calls.length = 0;
+  assert.match(f.run('deliver'), /核对通过/);
+  assert.equal(new Set(chat.calls).size, chat.calls.length);
+  for (const [name, count] of [['worker-show', 2], ['task-list', 1], ['agent show', 1], ['worker-list', 2]]) {
+    assert.equal(chat.calls.filter(c => c.includes(name)).length, count, name);
+  }
+  assert.ok(f.pool.every(w => w.liveness === 'live'));
+  chat.state = 'working';
+  assert.throws(() => f.run('resume'), /已有执行者/);
+  chat.resume();
+  assert.match(f.run('audit'), /活跃派工 1，未匹配派工的活动会话 0/);
+  assert.throws(() => f.run('review', '--agent', 'claude'), /已有执行者/);
+  chat.state = 'done';
+  assert.throws(() => f.run('retry'), /已有执行者/);
+});
+
+test('只读评审在途只算一笔，历史实现未丢失；交付、核准、预览转待验、退回和返工不能绕过重新工作', () => {
+  const f = fixture(), chat = retained(f);
+  f.plan();
+  f.pool.unshift({ ...worker('ctx_b'), state: 'ready', liveness: 'live', terminalState: 'active' });
+  assert.match(f.run('audit'), /活跃派工 1/);
+  assert.throws(() => f.run('resume'), /已有执行者/);
+  f.pool[0] = worker('ctx_b');
+  assert.match(f.run('code-review'), /核对通过/);
+  f.phase('code-review', 'Code Review', '代码评审中');
+  f.record('merge');
+  assert.match(f.run('merge'), /核对通过/);
+  chat.state = 'working';
+  assert.throws(() => f.run('merge'), /已有执行者/);
+  chat.state = 'done';
+  f.main = sha;
+  f.record('in-review');
+  assert.match(f.run('in-review'), /核对通过/);
+  chat.state = 'working';
+  assert.throws(() => f.run('in-review'), /已有执行者/);
+  chat.state = 'done';
+  f.phase('in-review', 'Awaiting Acceptance', '待阿杰验收');
+  assert.match(f.run('audit'), /活跃派工 0/);
+  f.record('rework');
+  assert.match(f.run('rework'), /核对通过/);
+  chat.state = 'working';
+  assert.throws(() => f.run('rework'), /停手|执行者/);
+  chat.state = 'done';
+  f.phase('in-progress', 'In Progress', '');
+  f.runId = 'retry-after';
+  f.owner = () => 'retry-after';
+  f.record('retry', { retries: 1 });
+  assert.match(f.run('retry'), /核对通过/);
+  chat.state = 'working';
+  assert.throws(() => f.run('retry'), /已有执行者/);
+});
+
+test('关闭单的确证空闲聊天不阻塞开放单，重新工作则拒绝，单独手动开启的新聊天也会阻止派工', () => {
+  const f = fixture();
+  f.pool = [worker('ctx_d')];
+  f.trees.push({ ...tree(8), workspaceStatus: 'completed' });
+  const old = retained(f, 8);
+  assert.match(f.run('audit'), /活跃派工 0/);
+  old.state = 'working';
+  assert.throws(() => f.run('audit'), /未绑定开放/);
+  const g = fixture(), chat = retained(g);
+  chat.manual.push({ hostId: 'local', kind: 'chat', state: 'working', orcaSessionId: 'different', worktreeId: tree(7).id });
+  assert.match(g.run('audit'), /未匹配派工的活动会话 1/);
+  assert.throws(() => g.run('review', '--agent', 'claude'), /已有执行者/);
+});
+
+test('空闲豁免要求完整且相互一致的派工、会话、任务及终端证据', () => {
+  for (const mutate of [
+    x => { delete x.terminalResource.endpointIncarnation; },
+    x => { x.terminalResource.endpointId = x.dispatch.id; },
+    x => { x.terminalResource.terminalHandle = 'unrelated'; },
+    x => { x.terminalResource.ownerDispatchId = 'other'; },
+    x => { x.terminalResource.retainedReason = 'keep_open'; },
+    x => { x.terminalResource.releaseState = 'pending'; },
+    x => { x.terminalResource.releaseRequestedAt = 'pending'; },
+    x => { x.terminalResource.worktreeId = 'other'; },
+    x => { x.dispatch.processIncarnation = 'ordinary'; },
+    x => { x.dispatch.assigneeHandle = 'other'; },
+    x => { x.dispatch.taskId = 'wrong'; },
+    x => { x.dispatch.status = 'dispatched'; },
+    x => { x.projection.stage.activity = 'working'; },
+    x => { x.projection.stage.activity = 'unknown'; },
+    x => { x.projection.stage.detail = 'input_accepted'; },
+    x => { x.projection.resource.terminalState = 'release_unknown'; },
+    x => { x.worker.residualResources = ['background']; },
+    x => { x.worker.worktreeId = 'other'; },
+    x => { x.terminal = { pid: 1234 }; },
+    x => { x.observation.exactWorker = false; },
+  ]) {
+    const f = fixture(), chat = retained(f);
+    chat.change = (sub, value) => { if (sub === 'worker-show') mutate(value); };
+    assert.throws(() => f.run('resume'), /执行者/, String(mutate));
+  }
+  for (const mutate of [
+    x => { x.orcaSessionId = 'different'; },
+    x => { x.kind = 'terminal'; },
+    x => { x.places[0].kind = 'terminal'; },
+    x => { x.places[0].worktreeId = 'other'; },
+    x => { x.places[0].state = 'unknown'; },
+    x => { x.places[0].state = 'working'; },
+    x => { x.places[0].orcaSessionId = 'other'; },
+    x => { x.places.push(x.places[0]); },
+    x => { x.places = []; },
+  ]) {
+    const f = fixture(), chat = retained(f);
+    chat.change = (sub, value) => { if (sub === 'show') mutate(value); };
+    assert.throws(() => f.run('resume'), /执行者/, String(mutate));
+  }
+  for (const state of ['blocked', 'waiting', 'unknown', 'working']) {
+    const f = fixture(), chat = retained(f);
+    chat.state = state;
+    assert.throws(() => f.run('deliver'), /执行者/);
+  }
+  for (const mutate of [
+    t => { t.status = 'dispatched'; }, t => { t.result = null; }, t => { t.run_id = 'other'; },
+    t => { t.completed_at = null; }, t => { t.result = t.result.replace('succeeded', 'failed'); },
+  ]) {
+    const f = fixture(), chat = retained(f);
+    chat.change = (sub, value) => { if (sub === 'task-list') mutate(value.tasks[0]); };
+    assert.throws(() => f.run('resume'), /执行者/);
+  }
+  for (const state of ['active', 'release_pending', 'release_unknown']) {
+    const f = fixture();
+    retained(f);
+    f.pool[0].terminalState = state;
+    assert.throws(() => f.run('resume'), /执行者/);
+  }
+});
+
+test('三条在途加一条等待用户，只有停手的保留聊天释放第四席', () => {
+  const f = fixture();
+  f.pool = [];
+  f.trees = [tree(4)];
+  f.rows = [row(7, 'ready', 'Ready'), row(1), row(2), row(3), row(4)];
+  f.rows.at(-1).labels.nodes.push({ name: 'blocked' });
+  const chat = retained(f, 4);
+  f.pause = [comment({ action: 'pause', sha, after: 'ctx_c', waitingForUser: true, stopped: true })];
+  f.record('claim');
+  assert.match(f.run('claim'), /通过/);
+  chat.state = 'working';
+  assert.throws(() => f.run('claim'), /无可用席位/);
+});
+
+test('保留聊天的真实 CLI：空闲放行一次，重入或查询异常下游零动作', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'miyoo-retained-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'miyoo-dispatch.lock'));
+  writeFileSync(path.join(dir, 'miyoo-dispatch.lock/owner'), 'r\n');
+  const f = fixture(), chat = retained(f);
+  f.record('resume');
+  for (const state of ['done', 'working', 'query-error']) {
+    chat.state = state === 'working' ? 'working' : 'done';
+    const replies = {};
+    try {
+      workflow(['resume', '7', '--run', 'r'], (bin, args) => {
+        const value = args[0] === 'rev-parse' ? dir : f.read(bin, args);
+        if (state !== 'query-error' || args[1] !== 'show') replies[JSON.stringify([bin, ...args])] = value;
+        return value;
+      }, f.owner);
+    } catch (err) { assert.match(err.message, /执行者/); }
+    for (const bin of ['orca', 'gh', 'git']) {
+      writeFileSync(path.join(dir, bin), '#!' + process.execPath + '\nconst map=' + JSON.stringify(replies) +
+        ';const value=map[JSON.stringify(["' + bin + '",...process.argv.slice(2)])];' +
+        'if(value===undefined)process.exit(99);process.stdout.write(value);\n', { mode: 0o700 });
+    }
+    const result = spawnSync('/bin/sh', ['-c', '"$1" scripts/workflow.mjs resume 7 --run r && echo downstream', 'test', process.execPath],
+      { cwd: new URL('../', import.meta.url), encoding: 'utf8', env: { PATH: dir } });
+    assert.equal(result.status, state === 'done' ? 0 : 1, result.stderr);
+    assert.equal(result.stdout.split('\n').filter(line => line === 'downstream').length, state === 'done' ? 1 : 0);
+    if (state !== 'done') assert.match(result.stderr, state === 'working' ? /执行者/ : /查询失败/);
+  }
 });

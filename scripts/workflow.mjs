@@ -87,6 +87,128 @@ function active(row) {
     row.liveness !== 'exited' || ['active', 'release_unknown', 'release_pending'].includes(row.terminalState);
 }
 
+// 资源在线只说明端点仍存在。保留原始行供角色核验，另算本轮占用。
+function retainedChat(orca, row) {
+  if (row.host !== 'local' || row.liveness !== 'live' || row.terminalState !== 'retained' ||
+      !['ready', 'succeeded'].includes(row.state) || !row.terminal || !row.taskId) return;
+  const info = orca('orchestration', 'worker-show', '--dispatch', row.dispatchId, '--full');
+  const { dispatch: d, worker: w, terminalResource: resource, projection: p } = info;
+  const id = /^structured:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(resource?.endpointIncarnation)?.[1];
+  const pane = 'structured-agent-session-' + id + ':';
+  const terminal = row.terminal;
+  const agent = w?.startOptions?.launch?.effective?.agent ?? w?.startOptions?.agent;
+  if (!id || !resource.endpointId || !resource.id || !agent || !row.workspace ||
+      (w.startOptions.agent != null && w.startOptions.agent !== agent) ||
+      (w.startOptions.terminal != null && w.startOptions.terminal !== terminal) ||
+      (row.agent && row.agent.split('/')[0] !== agent) ||
+      d.id !== row.dispatchId || d.taskId !== row.taskId || !d.runId ||
+      w.dispatchId !== d.id || w.state !== row.state || w.worktreeId !== row.workspace ||
+      w.startOptions.resolvedWorktreeId !== row.workspace || d.hostScope?.hostId !== 'local' ||
+      d.assigneeHandle !== terminal || w.agentTerminalHandle !== terminal || resource.terminalHandle !== terminal ||
+      d.processIncarnation !== resource.endpointIncarnation || !d.assigneePaneKey?.startsWith(pane) ||
+      resource.originDispatchId !== d.id || resource.ownerDispatchId !== d.id ||
+      resource.worktreeId !== row.workspace || resource.ownershipState !== 'external' ||
+      resource.releaseState !== 'not_requested' || resource.retainedReason !== 'external_terminal' ||
+      resource.releaseRequestedAt !== null || resource.releaseCompletedAt !== null || resource.releaseError !== null ||
+      resource.autoReleaseAt !== null || info.terminal !== null || info.handedOnTo !== null ||
+      w.lastError || resource.recoveryAttemptCount !== 0 || resource.priorOwnerDispatchIds?.length !== 0 ||
+      w.residualResources?.length !== 0 || w.effects?.filter(e => e.kind === 'terminal').length !== 1 ||
+      !w.effects.some(e => e.kind === 'terminal' && e.role === 'agent' && e.id === terminal) ||
+      !w.effects.some(e => e.kind === 'dispatch_input' && e.id === terminal && e.state === 'accepted') ||
+      !same(info.observation, { exactWorker: true, addressable: true, status: 'live' }) ||
+      p.dispatchId !== d.id || p.runId !== d.runId || p.taskId !== d.taskId || p.workspace?.id !== row.workspace ||
+      p.host?.id !== 'local' || p.liveness?.verdict !== 'live' || p.provider?.id !== agent ||
+      (row.outcome != null && row.outcome !== p.outcome) ||
+      !same(p.resource, { id: resource.id, ownerDispatchId: d.id, state: 'external',
+        terminalState: 'retained', releaseState: 'not_requested' }) ||
+      !same(p.stage, { worker: w.state, dispatch: d.status, detail: w.stage })) return;
+
+  const list = orca('orchestration', 'task-list', '--run', d.runId, '--full');
+  const tasks = list.tasks.filter(t => t.id === row.taskId);
+  if (list.runId !== d.runId || list.truncated || list.nextCursor || list.count !== list.tasks.length ||
+      tasks.length !== 1 || tasks[0].run_id !== d.runId) return;
+  const task = tasks[0];
+  const current = row.state === 'ready';
+  if (current) {
+    if (w.stage !== 'input_accepted' || d.status !== 'dispatched' || p.outcome !== 'in_progress' ||
+        task.status !== 'dispatched' || task.result !== null || d.completedAt !== null ||
+        !Number.isFinite(utc(d.dispatchedAt))) return;
+  } else {
+    if (w.stage !== 'settled' || d.status !== 'completed' || p.outcome !== 'succeeded' ||
+        task.status !== 'completed' || !task.result || !Number.isFinite(utc(d.completedAt)) ||
+        !(utc(d.dispatchedAt) <= utc(d.completedAt)) ||
+        !(Math.abs(utc(task.completed_at) - utc(d.completedAt)) < 1000)) return;
+    const report = JSON.parse(task.result);
+    if (!same(report, { provenance: 'worker_report', outcome: 'succeeded', reportedBy: terminal, completedBy: terminal }) ||
+        !report.messageId || !(Math.abs(utc(report.completedAt) - utc(d.completedAt)) < 1000)) return;
+  }
+  const chat = orca('agent', 'show', 'orca_session_id:' + id);
+  const place = chat.places?.[0];
+  if (chat.kind !== 'chat' || chat.orcaSessionId !== id || chat.places?.length !== 1 ||
+      !same(place, { kind: 'chat', orcaSessionId: id, worktreeId: row.workspace, hostId: 'local', agent }) ||
+      !place.paneKey?.startsWith(pane) || place.state !== p.stage.activity) return;
+  return { row, id, place, current, endpoint: resource.endpointId, start: utc(d.dispatchedAt), end: utc(d.completedAt) };
+}
+
+function occupancy(orca, pool, trees, repoId) {
+  const busy = new Set(pool.filter(active));
+  const extra = new Map();
+  const groups = new Map();
+  for (const row of busy) {
+    if (!row.workspace?.startsWith(repoId + '::') || !row.terminal) continue;
+    if (!groups.has(row.terminal)) groups.set(row.terminal, []);
+    groups.get(row.terminal).push(row);
+  }
+  const listed = new Map();
+  for (const tree of trees.filter(t => t.linkedIssue && !t.isMainWorktree)) {
+    const list = orca('agent', 'list', '--worktree', 'id:' + tree.id);
+    requireFact(list.truncated === false && list.hostScope.omittedHostIds.length === 0 &&
+      list.agents.every(a => a.hostId === 'local' && a.worktreeId === tree.id), '工作区会话列表不完整或归属不明');
+    listed.set(tree.id, list.agents);
+  }
+  const confirmed = [];
+  for (const group of groups.values()) {
+    if (!group.some(w => w.state === 'succeeded' && w.terminalState === 'retained' && w.liveness === 'live')) continue;
+    const proofs = group.map(row => retainedChat(orca, row));
+    const first = proofs[0];
+    if (!first || !proofs.every(p => p && p.id === first.id && p.endpoint === first.endpoint &&
+        p.row.workspace === first.row.workspace)) continue;
+    const places = listed.get(first.row.workspace)?.filter(a => a.orcaSessionId === first.id);
+    if (places && (places.length !== 1 || places[0].kind !== 'chat' || places[0].agent !== first.place.agent ||
+        places[0].paneKey !== first.place.paneKey || places[0].state !== first.place.state)) continue;
+    const ongoing = proofs.filter(p => p.current);
+    // 同一聊天被续用后，旧派工也会显示 working。必须有真实的新执行者接替占位。
+    const idle = first.place.state === 'done' && !ongoing.length;
+    const reused = first.place.state === 'working' && ongoing.length === 1 && first.current &&
+      proofs.slice(1).every(p => p.end <= first.start);
+    if (idle || reused) confirmed.push(proofs);
+  }
+  for (const proofs of confirmed) {
+    const [first] = proofs;
+    if (confirmed.some(other => other !== proofs &&
+        (other[0].id === first.id || other[0].endpoint === first.endpoint))) continue;
+    for (const p of proofs) if (!p.current) busy.delete(p.row);
+  }
+
+  // 没有新派工的手动活动也占位，但不伪造派工历史。
+  for (const [workspace, places] of listed) {
+    const working = places.filter(p => p.state !== 'done');
+    if (!working.length) continue;
+    const known = new Set();
+    for (const row of busy) {
+      if (row.workspace !== workspace || !row.terminal || row.liveness !== 'live') continue;
+      const { dispatch: d, worker: w } = orca('orchestration', 'worker-show', '--dispatch', row.dispatchId, '--full');
+      if (d.id === row.dispatchId && d.assigneeHandle === row.terminal && w.worktreeId === workspace &&
+          d.taskId === row.taskId && w.dispatchId === d.id && d.processIncarnation?.startsWith('structured:')) {
+        known.add(d.processIncarnation);
+      }
+    }
+    extra.set(workspace, working.filter(p => p.kind !== 'chat' || !p.orcaSessionId ||
+      !known.has('structured:' + p.orcaSessionId)).length);
+  }
+  return { busy, extra };
+}
+
 // 最新仓主记录决定本轮。无法解析、同一评论多行或旧评论回改，都不得回落到先前的通过结论。
 function records(gh, number) {
   const pages = gh('repos/' + repo + '/issues/' + number + '/comments?per_page=100', '--paginate', '--slurp');
@@ -109,9 +231,21 @@ function records(gh, number) {
 function source(read) {
   const git = (...args) => read('git', args);
   const gh = (...args) => JSON.parse(read('gh', ['api', ...args]));
+  // 仅在一次命令内复用相同查询；下一次门禁必须重新读取。
+  const cache = new Map();
   const orca = (...args) => {
+    const key = JSON.stringify(args);
+    if (cache.has(key)) return cache.get(key);
     const reply = JSON.parse(read('orca', [...args, '--environment', 'local', '--json']));
     requireFact(reply.ok && reply.result, 'Orca 未返回完整结果');
+    if (args[0] === 'agent') {
+      const entries = reply.result.places ?? reply.result.agents;
+      for (const item of entries) {
+        delete item.lastAssistantMessage;
+        delete item.title;
+      }
+    }
+    cache.set(key, reply.result);
     return reply.result;
   };
   return { git, gh, orca };
@@ -132,7 +266,8 @@ function snapshot({ git, gh, orca }, number) {
   requireFact(main.length === 1 && main[0].workspaceStatus === 'todo' && main[0].branch === 'refs/heads/main',
     '主工作区应停在 main 和待办');
   const pool = workers(orca);
-  for (const worker of pool.filter(active)) {
+  const { busy, extra } = occupancy(orca, pool, trees, main[0].repoId);
+  for (const worker of busy) {
     // 旧版已完成且工作区已回收的记录没有进程字段，不据此推断仍在派工。
     if (worker.state === 'succeeded' && worker.liveness === 'unverifiable' &&
         !worker.terminalState && !trees.some(t => t.id === worker.workspace)) continue;
@@ -152,11 +287,13 @@ function snapshot({ git, gh, orca }, number) {
     const history = tree ? pool.filter(w => w.workspace === tree.id) : [];
     if (tree) requireFact(!tree.parentWorktreeId && !tree.isArchived && tree.hostId === 'local', '#' + id + ' 工作区层级或来源异常');
     const labels = row.labels.nodes.map(l => l.name);
-    const running = history.some(active);
-    const claimed = history.some(w => active(w) && w.liveness !== 'live');
+    const pending = history.filter(w => busy.has(w));
+    const manual = extra.get(tree?.id) ?? 0;
+    const running = pending.length > 0 || manual > 0;
+    const claimed = pending.some(w => w.liveness !== 'live');
     const after = history[0]?.dispatchId ?? null;
     const issue = { id, closed: false, labels, board: items[0].fieldValueByName?.name, option: items[0].fieldValueByName?.optionId, running,
-      claimed, after, history, spec: parseSpec(row.body), bodyHash: hash(row.body),
+      claimed, after, history, pending, manual, spec: parseSpec(row.body), bodyHash: hash(row.body),
       workspace: tree && { id: tree.id, issue: tree.linkedIssue, name: tree.displayName, status: tree.workspaceStatus, comment: tree.comment },
       branch: tree?.branch?.replace(/^refs\/heads\//, ''), head: tree?.head };
     // 没有停工证据的 blocked 保守占位。仅停工并由仓主确认只等用户时释放。
@@ -174,7 +311,7 @@ function snapshot({ git, gh, orca }, number) {
     if (tree.branch?.startsWith('refs/heads/issue-' + number + '-') || tree.displayName?.startsWith('issue-' + number + '-')) {
       requireFact(tree.linkedIssue === number, '同编号工作区绑定不符');
     }
-    if (pool.some(w => w.workspace === tree.id && active(w))) {
+    if (extra.get(tree.id) || pool.some(w => w.workspace === tree.id && busy.has(w))) {
       requireFact(issues.some(i => i.id === tree.linkedIssue), '执行者未绑定开放 Issue');
     }
   }
@@ -373,7 +510,7 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   const data = last?.data;
   const { id, after, head, main } = issue;
   if (action === 'code-review') {
-    requireFact(!issue.history.slice(1).some(active), '原区还有未确认退出的执行者');
+    requireFact(!issue.manual && !issue.pending.some(w => w !== issue.history[0]), '原区还有未确认退出的执行者');
     requireFact(data?.action === 'review' && data.base === main && data.sha === head,
       '缺少本轮送审计划或基线、提交已变化');
     const roles = dispatchRoles(source, issue, main, entries, true);
@@ -590,7 +727,7 @@ export function workflow(argv, read = run, owner = lockOwner) {
   requireFact(!audit.length, audit.join('，'));
   if (action === 'audit') {
     let result = '#' + number + ' 三处状态一致，开放 ' + issues.length +
-      '，当前工作区活跃派工 ' + target.history.filter(active).length;
+      '，当前工作区活跃派工 ' + target.pending.length + '，未匹配派工的活动会话 ' + target.manual;
     if (target.labels.includes('blocked') && target.labels.some(l => ['in-progress', 'code-review'].includes(l)) && !target.running &&
         target.after && !target.waitingForUser) {
       result += '\n仍占席，仅确认全员停手且只等用户时由仓主补录\n' + marker +
@@ -598,7 +735,7 @@ export function workflow(argv, read = run, owner = lockOwner) {
     }
     return result;
   }
-  if (launching || action === 'merge' || action === 'in-review') {
+  if (launching || action === 'deliver' || action === 'merge' || action === 'in-review') {
     requireFact(!target.running, '同一工作区已有执行者或未确认退出，禁止重复操作');
   }
   if (['review', 'resume', 'retry', 'merge', 'deliver', 'code-review', 'rework', 'in-review'].includes(action)) {
