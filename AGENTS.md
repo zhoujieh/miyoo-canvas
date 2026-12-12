@@ -6,7 +6,9 @@
 
 Backlog 只放想法和未定草稿。自动领单即使队列为空也按原意分拣未分类或近一小时更新的无阶段单，满员只分拣。阿杰确认要做就标 `ready`、同步看板 Ready，排队不占名额、不建工作区。负责人补齐启动条件和目标、范围、验收标准三节。领单和前置合入、验收时，按原单区分合入、人工验收与试用完成，核对重复工作和冲突。条件未满足、证据不足或有冲突就保留 Ready，按编号继续选单。正常等待不挂 `blocked`，确需拍板、外部受阻或熔断时加此辅助标签并写明解除条件，保留原阶段。
 
-在能查全部派工的本机终端，用 `npm run workflow -- <动作> <单号> [参数]` 检查，以 `&&` 串接对应操作。派工用 `claim/auto/resume/retry/review`，交付、合入、转待验依次用 `deliver/merge/in-review`。按提示在原单补证，亲自核对授权和评审结论。流转后用 `audit` 核对。
+开发和返工用 `in-progress`。核实只读评审启动后转 `code-review`（Code Review），辅助复核也计入，要求返工立即退回开发。辅助意见不能放行。待合入、刷新和场景实测仍属评审。仅同一提交自动验收与独立评审通过、结论已写回原单、合入 main 且 47632 场景实测通过，才转 `in-review`（Awaiting Acceptance）并设 Needs you。两阶段在 Orca 都用 `in-review`，备注写明代码评审中或待阿杰验收及版本。
+
+在能查全部派工的本机终端，用 `npm run workflow -- <动作> <单号> [参数]` 检查，以 `&&` 串接对应操作。认领和续做用 `claim/auto/resume/retry`，交付后依次用 `deliver`、`review`、`code-review`，辅助复核在 review 加 `--auxiliary`。退回用 `rework`，合入和转待验用 `merge`、`in-review`。按提示填写派工角色、评审绑定行和原单证据，亲自核对授权和结论。流转后用 `audit` 核对。
 
 派工前在 Git 公用目录用 mkdir 取得 `miyoo-dispatch.lock`，将本轮 ID 写入 owner 并传给 `--run`。首派从 main 用 `new-top-level` 建工作区。核对回执和左栏后只释放自己的锁，结果不明先对账。评审只读，`--agent` 依次考虑 antigravity、Claude Sonnet，均不可用才用 Codex 并说明原因。局部明确用 medium，跨状态、隔离、性能风险或争议用 high。
 
