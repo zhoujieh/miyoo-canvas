@@ -15,6 +15,52 @@ import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 // iPhone 16 Pro 竖屏 402×874，安全区 62 / 34；iPad Air 11" 820×1180，安全区 24 / 20。
 const up = await startMatrixUpstreams();
 const probeRequests = [];
+const noncePolicy = "script-src 'nonce-bWl5b28tdGVzdA==' 'strict-dynamic'; connect-src 'none'; object-src 'none'; base-uri 'none'";
+const trustedPolicies = new Map([
+  ['/tt-strict', "require-trusted-types-for 'script'"],
+  ['/tt-none', "require-trusted-types-for 'script'; trusted-types 'none'"],
+  ['/tt-named', "require-trusted-types-for 'script'; trusted-types album-only"],
+  ['/tt-self', "require-trusted-types-for 'script'; trusted-types 'none'"],
+]);
+function contentPolicy(pathname) {
+  const trusted = trustedPolicies.get(pathname);
+  const scripts = pathname === '/tt-self' ? "script-src 'self'; connect-src 'none'; base-uri 'none'" : noncePolicy;
+  return trusted ? scripts + '; ' + trusted : scripts;
+}
+const firstScript = `window.__order = ['first'];
+window.__heights = {};
+function readNativeHeight(phase) {
+  window.WebViewJavascriptBridge?.callHandler('callFromTDWeb', { param: { id: 'get_status_bar_height' } },
+    result => { window.__heights[phase] = result?.statusBarHeight; });
+}
+readNativeHeight('script');
+window.__docSeq = Number(document.documentElement.dataset.seq);
+window.__firstScriptTop = getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim();
+window.__firstScriptSearch = location.search;
+window.__firstScriptCache = localStorage.getItem('statusBarCache');
+window.__firstName = window.name;
+window.__firstBridge = typeof window.WebViewJavascriptBridge?.callHandler;
+if (parent !== window) parent.postMessage({ type: 'probe-script', docSeq: window.__docSeq }, location.ancestorOrigins[0]);
+requestAnimationFrame(() => {
+  readNativeHeight('frame');
+  window.__firstFrameTop = getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim();
+});`;
+const secondScript = `window.__order.push('second');
+addEventListener('DOMContentLoaded', () => window.__order.push('ready'));`;
+const moduleScript = "window.__order.push('module')";
+const childScript = `window.sample = {
+  first: performance.now(),
+  top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+  app: typeof window.WebViewJavascriptBridge,
+  identified: !!document.querySelector('script[data-miyoo-board]'),
+  login: localStorage.getItem('login'),
+  cache: localStorage.getItem('statusBarCache'),
+};
+requestAnimationFrame(() => {
+  sample.frame = performance.now();
+  sample.waitingScript = performance.getEntriesByType('resource').some(entry =>
+    entry.name.includes('/__miyoo/bridge.js?frame=') || entry.name.includes('/__miyoo/context.js?frame='));
+});`;
 let disabledLoads = 0, childLoads = 0;
 const probeServer = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://x');
@@ -31,26 +77,21 @@ const probeServer = http.createServer((request, response) => {
       setTimeout(() => parent.postMessage({ type: 'outside-result', firstName, replies }, host), 300);
     </script>`);
   }
-  if (pathname === '/nested') {
+  if (pathname === '/nested' || pathname === '/nested-self') {
     childLoads++;
+    const external = pathname === '/nested-self';
+    const script = external ? '<script src="/child.js"></script>' : `<script nonce="bWl5b28tdGVzdA==">${childScript}</script>`;
     return response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "script-src 'nonce-bWl5b28tdGVzdA==' 'strict-dynamic'; connect-src 'none'",
-    }).end(`<!doctype html><html><head><script nonce="bWl5b28tdGVzdA==">
-      window.sample = {
-        first: performance.now(),
-        top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
-        app: typeof window.WebViewJavascriptBridge,
-        identified: !!document.querySelector('script[data-miyoo-board]'),
-        login: localStorage.getItem('login'),
-        cache: localStorage.getItem('statusBarCache'),
-      };
-      requestAnimationFrame(() => {
-        sample.frame = performance.now();
-        sample.waitingScript = performance.getEntriesByType('resource').some(entry =>
-          entry.name.includes('/__miyoo/bridge.js?frame=') || entry.name.includes('/__miyoo/context.js?frame='));
-      });
-    </script></head><body>内嵌业务页</body></html>`);
+      'Content-Security-Policy': contentPolicy(external ? '/tt-self' : '/tt-none'),
+    }).end(`<!doctype html><html><head>${script}</head><body>内嵌业务页</body></html>`);
+  }
+  if (pathname === '/child.js') {
+    return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(childScript);
+  }
+  if (pathname === '/first.js' || pathname === '/second.js' || pathname === '/module.js') {
+    const js = pathname === '/first.js' ? firstScript : pathname === '/second.js' ? secondScript : moduleScript;
+    return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(js);
   }
   if (pathname === '/defer.js') {
     return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end("window.__order.push('defer')");
@@ -59,34 +100,27 @@ const probeServer = http.createServer((request, response) => {
     probeRequests.push({ url: request.url, referer: request.headers.referer });
     return response.writeHead(302, { Location: '/next?term=why?' }).end();
   }
-  if (!['/probe', '/next', '/disabled'].includes(pathname)) return response.writeHead(404).end('not found');
+  const trusted = trustedPolicies.get(pathname);
+  if (!trusted && !['/probe', '/next', '/disabled'].includes(pathname)) return response.writeHead(404).end('not found');
   const probeDocSeq = pathname === '/disabled' ? ++disabledLoads : probeRequests.push({ url: request.url, referer: request.headers.referer });
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>R3 Probe</title>
-<script nonce="bWl5b28tdGVzdA==">
-window.__order = ['first'];
-window.__docSeq = ${probeDocSeq};
-window.__firstScriptTop = getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim();
-window.__firstScriptSearch = location.search;
-window.__firstScriptCache = localStorage.getItem('statusBarCache');
-window.__firstName = window.name;
-window.__firstBridge = typeof window.WebViewJavascriptBridge?.callHandler;
-if (parent !== window) parent.postMessage({ type: 'probe-script', docSeq: window.__docSeq }, location.ancestorOrigins[0]);
-requestAnimationFrame(() => {
-  window.__firstFrameTop = getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim();
-});
-</script>
-<script>window.__cspBypassed = true;</script>
+  const external = pathname === '/tt-self';
+  const scripts = external ? `
+<script src="/first.js"></script>
+<script src="/defer.js" defer></script>
+<script src="/module.js" type="module"></script>
+<script src="/second.js"></script>` : `
+<script nonce="bWl5b28tdGVzdA==">${firstScript}</script>
+${trusted ? '' : '<script>window.__cspBypassed = true;</script>'}
 <script nonce="bWl5b28tdGVzdA==" src="/defer.js" defer></script>
-<script nonce="bWl5b28tdGVzdA==" type="module">window.__order.push('module')</script>
-<script nonce="bWl5b28tdGVzdA==">
-window.__order.push('second');
-addEventListener('DOMContentLoaded', () => window.__order.push('ready'));
-</script>
+<script nonce="bWl5b28tdGVzdA==" type="module">${moduleScript}</script>
+<script nonce="bWl5b28tdGVzdA==">${secondScript}</script>`;
+  const html = `<!doctype html><html data-seq="${probeDocSeq}"><head><meta charset="utf-8"><title>R3 Probe</title>
+${scripts}
 <style>body{margin:0;padding-top:env(safe-area-inset-top,0px);}</style>
 </head><body><div id="probe">ok-${probeDocSeq}</div></body></html>`;
   response.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-    'Content-Security-Policy': "script-src 'nonce-bWl5b28tdGVzdA==' 'strict-dynamic'; connect-src 'none'; object-src 'none'",
+    'Content-Security-Policy': contentPolicy(pathname),
   }).end(pathname === '/next' ? html.replace('<head>', '').replace('</head>', '') : html);
 });
 probeServer.listen(0, '127.0.0.1');
@@ -672,7 +706,7 @@ try {
       const readProbe = (id, prev = 0) => waitFor(async () => {
         const snap = await evalProbeBoard(id, `({
           cspBypassed: Boolean(window.__cspBypassed), mode: document.compatMode, order: window.__order,
-          docSeq: window.__docSeq, name: window.__firstName, bridge: window.__firstBridge,
+          heights: window.__heights, docSeq: window.__docSeq, name: window.__firstName, bridge: window.__firstBridge,
           script: window.__firstScriptTop, frame: window.__firstFrameTop, search: window.__firstScriptSearch,
           firstCache: JSON.parse(window.__firstScriptCache || 'null')?.statusBarHeight,
           cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null')?.statusBarHeight,
@@ -687,6 +721,12 @@ try {
         const targetId = await probeTarget(id);
         const { sessionId } = await b.call('Target.attachToTarget', { targetId, flatten: true });
         const docs = [], commits = [];
+        let policyHeader;
+        const offResponse = b.on('Network.responseReceived', event => {
+          if (event.type === 'Document' && event.frameId === targetId) {
+            policyHeader = Object.entries(event.response.headers).find(([key]) => key.toLowerCase() === 'content-security-policy')?.[1];
+          }
+        });
         const offRequest = b.on('Network.requestWillBeSent', event => {
           if (event.type === 'Document' && event.frameId === targetId) docs.push(new URL(event.request.url));
         });
@@ -695,6 +735,14 @@ try {
         });
         try {
           await b.call('Page.enable', {}, sessionId);
+          if (trustedPolicies.has(hops[0])) {
+            await b.call('Page.addScriptToEvaluateOnNewDocument', { source: `
+              window.__violations = [];
+              addEventListener('securitypolicyviolation', event => {
+                window.__violations.push([event.effectiveDirective, event.blockedURI, event.sample]);
+              });
+            ` }, sessionId);
+          }
           await b.call('Network.enable', {}, sessionId);
           await b.call('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
           const start = probeRequests.length;
@@ -710,10 +758,12 @@ try {
           assert.equal(snap.mode, 'CSS1Compat', label + ' 保持标准文档模式');
           assert.equal(snap.cspBypassed, false, label + ' CSP 仍生效');
           assert.deepEqual(snap.order, ['first', 'second', 'defer', 'module', 'ready']);
+          if (trustedPolicies.has(hops[0])) assert.equal(policyHeader, contentPolicy(hops[0]), '严格 CSP 原文未变');
           for (const doc of docs) assert.equal(doc.searchParams.has('__miyoo_board'), false);
           counts.push({ label, actual, hops });
           return snap;
         } finally {
+          offResponse();
           offRequest();
           offCommit();
           await b.call('Target.detachFromTarget', { sessionId }).catch(() => {});
@@ -850,6 +900,47 @@ try {
       const named = await measure('手机业务刷新', phone, () => evalProbeBoard(phone, 'location.reload()'));
       assert.deepEqual([named.name, named.script, named.frame, named.firstCache], ['album-navigation', '62px', '62px', 62]);
       const go = path => evalProbeBoard(phone, `location.assign(${JSON.stringify(path)})`);
+      // 独立验证 TT 强制模式、禁止全部策略、仅允许业务策略，监听器必须在代理引导脚本之前安装。
+      const strictResults = [];
+      for (const [path, policy] of trustedPolicies) {
+        const snap = await measure(path, phone, () => go(path), [path]);
+        // 空白子页继承父页的 Trusted Types。不能向其动态写入 script.src。
+        await evalProbeBoard(phone, `(() => {
+          const frame = document.createElement('iframe');
+          document.body.append(frame);
+          frame.contentDocument.addEventListener('securitypolicyviolation', event => {
+            window.__violations.push([event.effectiveDirective, event.blockedURI, event.sample]);
+          });
+        })()`);
+        if (path === '/tt-self') {
+          const before = childLoads;
+          await evalProbeBoard(phone, `(() => {
+            const frame = document.createElement('iframe');
+            frame.id = 'external-child'; frame.src = '/nested-self'; document.body.prepend(frame);
+          })()`);
+          const child = await waitFor(() => evalProbeBoard(phone, `(() => {
+            const value = document.getElementById('external-child').contentWindow.sample;
+            return value?.frame && value;
+          })()`), '严格策略同源外部脚本子页', 5000);
+          console.log('实测 仅允许同源外部脚本的子页首脚本和首帧 ms', child.first, child.frame);
+          assert.equal(childLoads - before, 1);
+          assert.ok(child.first < 1000 && child.frame < 1200);
+          assert.deepEqual([child.app, child.identified, child.top, child.cache], ['undefined', false, '0px', null]);
+        }
+        await delay(80);
+        const security = await evalProbeBoard(phone, `({
+          violations: window.__violations, noDefault: window.trustedTypes.defaultPolicy === null,
+        })`);
+        const result = { script: snap.script, frame: snap.frame, bridge: snap.bridge, heights: snap.heights, ...security };
+        console.log('实测', policy, result);
+        strictResults.push([policy, result]);
+      }
+      for (const [policy, result] of strictResults) {
+        assert.deepEqual(result, {
+          script: '62px', frame: '62px', bridge: 'function', heights: { script: 62, frame: 62 },
+          violations: [], noDefault: true,
+        }, policy);
+      }
       const next = await measure('同源整页跳转', phone, () => go('/next?term=why?'), ['/next']);
       assert.equal(next.script, '62px');
       const redirected = await measure('真实 302', phone, () => go('/redirect'), ['/redirect', '/next']);
@@ -888,7 +979,7 @@ try {
   } finally {
     await r3App.close();
   }
-  console.log('实测 安全区场景矩阵（A～F、底部横条、横屏左右、平板、PC、App 容器 + JSBridge、SPA 与整页跳转的往返、同源同路径多画板刷新隔离、跨源身份保护、业务窗口名和原始查询串、单次文档导航与上游请求计数）通过');
+  console.log('实测 安全区场景矩阵（A～F、底部横条、横屏左右、平板、PC、App 容器 + JSBridge、SPA 与整页跳转的往返、同源同路径多画板刷新隔离、跨源身份保护、业务窗口名和原始查询串、严格 Trusted Types、单次文档导航与上游请求计数）通过');
 } finally {
   await app.close();
   await up.close();

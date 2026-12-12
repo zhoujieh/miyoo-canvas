@@ -1,12 +1,8 @@
 (() => {
   'use strict';
   const script = document.currentScript;
-  const bridgeURL = script?.src;
-  // 上下文限本次解析的直属画板。内嵌业务 iframe 使用自己的普通桥，不读取父文档的配置。
-  const frameContext = script?.previousElementSibling;
-  if (window.parent === window.top && window.parent !== window && frameContext?.hasAttribute('data-miyoo-context')) {
-    Object.assign(script.dataset, frameContext.dataset);
-  }
+  // 强制 Trusted Types 时，子页只使用代理随 HTML 发出的静态桥，不向空白子页动态写入脚本 URL。
+  const bridgeURL = script?.dataset.miyooTrustedTypes === 'true' ? null : script?.src?.split('?')[0];
   let canvasOrigin = script?.dataset.miyooCanvasOrigin;
   try {
     if (window.parent.document.documentElement.hasAttribute('data-miyoo-bridge')) canvasOrigin = window.parent.origin;
@@ -1621,10 +1617,10 @@
       const record = {frame,frameId:crypto.randomUUID(),pending:new Map(),points:{}};
       const connect = () => {
         const doc = nestedDocument(record);
-        if (!doc || !bridgeURL) return;
+        if (!doc) return;
         if (doc.URL === 'about:blank' && (frame.hasAttribute('src') || frame.hasAttribute('srcdoc'))) return;
         if (doc.documentElement.hasAttribute('data-miyoo-bridge')) bindNested(record);
-        if (!doc.documentElement.hasAttribute('data-miyoo-bridge') && !doc.querySelector('script[data-miyoo-canvas-origin]')) {
+        if (bridgeURL && !doc.documentElement.hasAttribute('data-miyoo-bridge') && !doc.querySelector('script[data-miyoo-canvas-origin]')) {
           const script = doc.createElement('script');
           script.dataset.miyooCanvasOrigin = window.origin;
           script.src=bridgeURL;doc.head.append(script);

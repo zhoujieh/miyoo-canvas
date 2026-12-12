@@ -56,3 +56,18 @@ test('超时、关闭、取消或超过容量只放行无身份脚本，回收�
   frames.close();
   assert.equal(await last, null);
 });
+
+test('子页只可按自身代理来源放弃绑定，不能影响其他文档或覆盖已有确认', async () => {
+  const frames = createFrameContexts();
+  const unbound = frames.issue(origin);
+  const bound = frames.issue(origin);
+  const child = frames.take(unbound, origin, new EventEmitter());
+  frames.skip(bound, canvas);
+  assert.equal(bind(frames, bound, 'phone'), 204);
+  frames.skip(bound, origin);
+  frames.skip(unbound, origin);
+  assert.equal(await child, null);
+  assert.equal(bind(frames, unbound, 'phone'), 404);
+  assert.equal(await frames.take(bound, origin, new EventEmitter()), 'phone');
+  frames.close();
+});

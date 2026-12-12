@@ -180,6 +180,37 @@ test('仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端点只读'
   assert.equal(calls, expected);
 });
 
+test('Trusted Types 禁止内联引导时走静态外部脚本，跨源请求不能消费上下文', async t => {
+  const csp = "script-src 'self'; connect-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+  const f = await fixture(t, (_req, res) => res.writeHead(200, {
+    'Content-Type': 'text/html', 'Content-Security-Policy': csp,
+  }).end('<!doctype html><head><script src="/app.js"></script></head>'));
+  const raw = JSON.parse(await readFile(path.join(f.desc, 'canvas.json'), 'utf8'));
+  const boardId = raw.scenes.find(s => s.source?.service === 'shop-web').id;
+  const page = await f.request('/web', { headers: { 'Sec-Fetch-Dest': 'iframe' } });
+  assert.equal(page.headers['content-security-policy'], csp);
+  const html = page.body.toString();
+  const nonce = /data-miyoo-frame="([^"]+)"/.exec(html)?.[1];
+  assert.ok(nonce);
+  const scriptPath = '/__miyoo/bridge.js?frame=' + nonce;
+  assert.match(html, /<script src="\/__miyoo\/frame.js" [^>]*><\/script><script src="\/__miyoo\/bridge.js\?frame=/);
+  assert.ok(html.includes(scriptPath) && html.indexOf(scriptPath) < html.indexOf('/app.js'));
+  assert.doesNotMatch(html, /data-miyoo-board=|document\.write/);
+  const bind = await f.request('/api/frame-context', { method: 'POST', headers: {
+    Host: f.canvasHost, Origin: f.app.origin, 'Sec-Fetch-Site': 'same-origin',
+    'X-Miyoo-Frame': nonce, 'X-Miyoo-Origin': f.proxyOrigin, 'X-Miyoo-Board': encodeURIComponent(boardId),
+  } });
+  assert.equal(bind.status, 204);
+  const script = site => f.request(scriptPath, { headers: { 'Sec-Fetch-Site': site, 'Sec-Fetch-Dest': 'script' } });
+  assert.doesNotMatch((await script('cross-site')).body.toString(), /^Object.assign/);
+  const bridge = await script('same-origin');
+  assert.equal(bridge.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.equal(bridge.headers['cache-control'], 'no-store');
+  const payload = /^Object\.assign\(document.currentScript.dataset,(.+)\);/.exec(bridge.body.toString())?.[1];
+  assert.equal(JSON.parse(payload).miyooBoard, boardId);
+  assert.doesNotMatch((await script('same-origin')).body.toString(), /^Object.assign/);
+});
+
 test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等上游结束', { timeout: 5000 }, async t => {
   let finish;
   const binary = Buffer.from([0, 1, 0xff, 0x80]);
@@ -393,15 +424,19 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   const exampleCanvas = JSON.parse(await readFile(path.join(f.desc, 'canvas.json'), 'utf8'));
   const firstSceneId = exampleCanvas.scenes.find(s => s.source?.service === 'shop-web').id;
   async function bindDocument(id) {
-    const html = await f.request('/gz.html', { headers: { 'Sec-Fetch-Dest': 'iframe' } });
-    const adapted = html.body.toString();
-    const nonce = /data-miyoo-frame="([^"]+)"/.exec(adapted)?.[1];
+    const page = await f.open('/gz.html', { headers: { 'Sec-Fetch-Dest': 'iframe' } });
+    const stream = page[Symbol.asyncIterator]();
+    let prefix = '';
+    while (!prefix.includes('</script>')) {
+      const { value, done } = await stream.next();
+      assert.equal(done, false);
+      prefix += value.toString();
+    }
+    const nonce = /data-miyoo-frame="([^"]+)"/.exec(prefix)?.[1];
     assert.ok(nonce);
-    const prelude = adapted.indexOf('/__miyoo/frame.js');
-    assert.ok(prelude >= 0 && prelude < adapted.indexOf('/__miyoo/bridge.js"'));
-    assert.doesNotMatch(adapted, /__miyoo\/(?:context|bridge)\.js\?frame=/);
-    assert.equal(html.headers['cache-control'], 'no-store');
-    assert.doesNotMatch(adapted, /data-miyoo-(?:board=|container|safe-mode|scene-mode|declared-cover)/);
+    assert.equal(page.headers['cache-control'], 'no-store');
+    assert.equal(page.headers['content-length'], undefined);
+    assert.doesNotMatch(prefix, /data-miyoo-(?:board=|container|safe-mode|scene-mode|declared-cover)|<body|document\.write/);
     const bind = (extra = {}) => f.request('/api/frame-context', {
       method: 'POST', headers: {
         Host: f.canvasHost, Origin: f.app.origin, 'Sec-Fetch-Site': 'same-origin',
@@ -412,19 +447,25 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     assert.equal((await bind({ Host: f.host })).status, 421);
     assert.equal((await bind({ Origin: f.proxyOrigin })).status, 403);
     assert.equal((await bind({ 'X-Miyoo-Origin': f.origin })).status, 404);
+    const plain = await f.request('/__miyoo/bridge.js?plain=' + nonce, {
+      headers: { 'Sec-Fetch-Dest': 'script', 'Sec-Fetch-Site': 'cross-site' },
+    });
+    assert.doesNotMatch(plain.body.toString(), /data-miyoo-board=/);
     assert.equal((await bind()).status, 204);
     assert.equal((await bind()).status, 404);
-    const path = '/__miyoo/context.js?frame=' + nonce;
-    const headers = { 'Sec-Fetch-Dest': 'script', 'Sec-Fetch-Site': 'same-origin' };
-    const wrong = await f.request(path, { headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' } });
-    assert.doesNotMatch(wrong.body.toString(), /^Object.assign/);
-    const bridge = await f.request(path, { headers });
-    assert.equal(bridge.headers['cross-origin-resource-policy'], 'same-origin');
-    assert.equal(bridge.headers['cache-control'], 'no-store');
-    const again = await f.request(path, { headers });
-    assert.doesNotMatch(again.body.toString(), /^Object.assign/);
-    const payload = /^Object\.assign\(document.currentScript.dataset,(.+)\);/.exec(bridge.body.toString())?.[1];
-    return payload ? JSON.parse(payload) : null;
+    let rest = '';
+    for await (const chunk of stream) rest += chunk.toString();
+    assert.match(rest, /^<script src="\/__miyoo\/bridge\.js[^"]*".*?<\/script><meta/);
+    const miyooBoard = /data-miyoo-board="([^"]*)"/.exec(rest)?.[1];
+    if (!miyooBoard) {
+      assert.doesNotMatch(rest, /data-miyoo-container/);
+      return null;
+    }
+    return {
+      miyooBoard,
+      miyooContainer: /data-miyoo-container="([^"]*)"/.exec(rest)?.[1].replaceAll('&quot;', '"') ?? 'null',
+      miyooSafeArea: /data-miyoo-safe-area="([^"]*)"/.exec(rest)?.[1].replaceAll('&quot;', '"'),
+    };
   }
   const { miyooContainer: containerAttr } = await bindDocument(firstSceneId);
   assert.deepEqual(JSON.parse(containerAttr), {

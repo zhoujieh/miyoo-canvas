@@ -30,21 +30,27 @@ function loadBridgeScript() {
 const bridgePath = '/__miyoo/bridge.js';
 const bridgeScript = loadBridgeScript();
 const bindPath = '/__miyoo/frame.js';
-const contextPath = '/__miyoo/context.js';
-// 只有浏览器知道当前文档的实际层级。不要把等待身份的 URL 放进原 HTML，否则预加载扫描器也会替子页请求。
+// 只有直属画板向宿主确认身份。子页通过同源脚本请求声明无需身份，不能给其他来源绑定画板。
 const bindScript = `(() => {
   const script = document.currentScript;
   const { miyooCanvasOrigin, miyooFrame } = script.dataset;
-  if (parent === window || parent !== top || window.origin === 'null' ||
-      (location.ancestorOrigins?.length && location.ancestorOrigins[0] !== miyooCanvasOrigin) ||
-      !/^[a-f0-9-]{36}$/.test(miyooFrame)) return;
-  // 仅在解析原文档时插入本地上下文脚本，复用 CSP nonce。静态桥和原业务脚本继续按原生顺序执行。
-  if (document.readyState !== 'loading') return;
-  const nonce = script.nonce && /^[a-zA-Z0-9+/_-]+=*$/.test(script.nonce) ? ' nonce="' + script.nonce + '"' : '';
-  try {
-    document.write('<script src="${contextPath}?frame=' + miyooFrame + '" data-miyoo-context' + nonce + '></script>');
-  } catch { return; }
-  parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
+  if (!/^[a-f0-9-]{36}$/.test(miyooFrame)) return;
+  if (parent !== window && parent === top && window.origin !== 'null' &&
+      (!location.ancestorOrigins?.length || location.ancestorOrigins[0] === miyooCanvasOrigin)) {
+    parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
+    return;
+  }
+  if (script.src) {
+    // 仅同源外部脚本可用时，子页导入不含身份的空模块，释放当前文档的等待。
+    import('${bindPath}?plain=' + miyooFrame).catch(() => {});
+    return;
+  }
+  const link = document.createElement('link');
+  link.rel = 'preload';
+  link.as = 'script';
+  link.nonce = script.nonce;
+  link.href = '${bridgePath}?plain=' + miyooFrame;
+  document.head.append(link);
 })();`;
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -385,9 +391,11 @@ function cspNonce(csp, directiveNames) {
     const sources = item.split(/\s+/);
     return !sources.some(source => source.startsWith("'nonce-")) || sources.includes("'nonce-" + value + "'");
   })) ?? nonces[0];
-  const inlineAllowed = !matched.length || Boolean(nonce) || matched.every(item => {
+  const inlineAllowed = matched.every(item => {
     const sources = item.split(/\s+/);
-    return sources.includes("'unsafe-inline'") && !sources.some(source => source.startsWith("'nonce-") || source.startsWith("'sha"));
+    if (nonce && sources.includes("'nonce-" + nonce + "'")) return true;
+    return sources.includes("'unsafe-inline'") && !sources.some(source =>
+      source.startsWith("'nonce-") || source.startsWith("'sha") || source === "'strict-dynamic'");
   });
   return { nonce, inlineAllowed };
 }
@@ -443,24 +451,34 @@ function containerPayload(service, context, isPc) {
 
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null } = options;
-  const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
+  const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
+  const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
-  const safeAreaAttr = !frame && !isPc && safeArea
-    ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(safeArea)) + '"'
-    : '';
-  const pcAttr = isPc ? ' data-miyoo-pc="true"' : '';
-  const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
   const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
-  const common = ' data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"';
+  const trusted = policies(scriptPolicies).some(items => items.some(item => directive(item) === 'require-trusted-types-for'));
+  const common = ' data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
+    (trusted ? ' data-miyoo-trusted-types="true"' : '');
   const nonceAttr = scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '';
-  const prelude = frame ? '<script src="' + bindPath + '"' + common + ' data-miyoo-frame="' + frame + '"' + nonceAttr + '></script>' : '';
-  const script = prelude + '<script src="' + bridgePath + '"' + common +
-    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + themeParamAttr + styleNonceAttr +
-    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
+  const prelude = frame ? '<script' + (inlineAllowed ? '' : ' src="' + bindPath + '"') +
+    common + ' data-miyoo-frame="' + frame + '"' + nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
+  function bridgeTag(bound) {
+    const pc = bound?.isPc ?? isPc;
+    const area = bound?.safeArea ?? (frame ? null : safeArea);
+    const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
+    const src = frame && !bound ? bridgePath + (inlineAllowed ? '?plain=' : '?frame=') + frame : bridgePath;
+    return '<script src="' + src + '"' + common +
+      (!pc && area ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(area)) + '"' : '') +
+      (pc ? ' data-miyoo-pc="true"' : '') +
+      (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
+      (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
+      (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
+      coverAttr + themeParamAttr + styleNonceAttr +
+      (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
+  }
 
   // 省略 head 时也要让浏览器先解析原来的 doctype 和 html，避免进入怪异模式。
   let index = 0;
@@ -470,10 +488,11 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
     index = tag.index + tag[0].length;
     if (/^<head(?=[\s/>])/i.test(tag[0])) break;
   }
-  let out = html.slice(0, index) + script + html.slice(index);
+  const prefix = html.slice(0, index) + prelude;
+  let rest = html.slice(index);
   if (!isPc) {
-    const vp = viewportWithCover(out);
-    out = vp.html;
+    const vp = viewportWithCover(rest);
+    rest = vp.html;
     const headExtras = [];
     if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
     if (!frame && safeArea && styleInlineAllowed) {
@@ -481,13 +500,15 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
       headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
     }
     if (headExtras.length) {
-      const closeHead = /<\/head\s*>/i.exec(out);
+      const closeHead = /<\/head\s*>/i.exec(rest);
       if (closeHead) {
-        out = out.slice(0, closeHead.index) + headExtras.join('') + out.slice(closeHead.index);
+        rest = rest.slice(0, closeHead.index) + headExtras.join('') + rest.slice(closeHead.index);
       }
     }
   }
-  return out;
+  // 只允许外部脚本时先交付整个文档，由桥脚本请求等待确认，避免 HTML 占满同源连接。
+  if (!frame || !inlineAllowed) return prefix + bridgeTag() + rest;
+  return { prefix, finish: bound => bridgeTag(bound) + rest };
 }
 
 // 即使本机解析配置变化，也只把 localhost 连接到允许的回环地址。
@@ -592,27 +613,49 @@ async function serveScript(request, response, pathname, service, boardContext) {
     'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   };
   if (request.method === 'HEAD') return response.writeHead(200, headers).end();
-  if (pathname === bindPath) return response.writeHead(200, headers).end(bindScript);
-  if (pathname === bridgePath) return response.writeHead(200, headers).end(bridgeScript);
-  const nonce = new URL(request.url, service.proxyOrigin).searchParams.get('frame');
+  const query = new URL(request.url, service.proxyOrigin).searchParams;
+  const localScript = request.headers['sec-fetch-site'] === 'same-origin' && request.headers['sec-fetch-dest'] === 'script';
+  const plain = query.get('plain');
+  if (plain && localScript) boardContext.frames.skip(plain, service.proxyOrigin);
+  if (pathname === bindPath) return response.writeHead(200, headers).end(plain ? '' : bindScript);
   let setup = '';
-  if (nonce && request.headers['sec-fetch-site'] === 'same-origin' && request.headers['sec-fetch-dest'] === 'script') {
+  const nonce = query.get('frame');
+  if (nonce && localScript) {
     headers['cross-origin-resource-policy'] = 'same-origin';
-    const boardId = await boardContext.frames.take(nonce, service.proxyOrigin, response);
+    const id = await boardContext.frames.take(nonce, service.proxyOrigin, response);
     if (response.destroyed) return;
-    const frame = boardId && boardContext.resolveFrame(boardId);
-    if (boardId && frame?.boardId === boardId) {
+    const bound = confirmedFrame(service, boardContext, id);
+    if (bound) {
       const payload = {
-        miyooBoard: boardId,
-        miyooSafeArea: JSON.stringify(frame.safeArea),
-        miyooPc: String(frame.isPc),
-        miyooSafeAreaRewrite: String(service.safeAreaRewrite !== false && !frame.isPc),
-        miyooContainer: JSON.stringify(containerPayload(service, frame.context, frame.isPc)),
+        miyooBoard: bound.boardId,
+        miyooSafeArea: JSON.stringify(bound.safeArea),
+        miyooPc: String(bound.isPc),
+        miyooSafeAreaRewrite: String(bound.rewriteEnabled),
+        miyooContainer: JSON.stringify(bound.container),
       };
       setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
     }
   }
-  response.writeHead(200, headers).end(setup);
+  response.writeHead(200, headers).end(setup + bridgeScript);
+}
+
+function confirmedFrame(service, boardContext, id) {
+  const frame = id && boardContext.resolveFrame(id);
+  return id && frame?.boardId === id ? {
+    ...frame,
+    rewriteEnabled: service.safeAreaRewrite !== false && !frame.isPc,
+    container: containerPayload(service, frame.context, frame.isPc),
+  } : null;
+}
+
+// 同一个 HTTP 响应分两段。先发引导，确认后再发静态桥和业务原文。
+// 浏览器按正常顺序解析标签，不调用 Trusted Types 保护的 HTML 或脚本 URL 写入接口。
+async function finishFrame(response, service, boardContext, nonce, body) {
+  const pending = boardContext.frames.take(nonce, service.proxyOrigin, response);
+  response.write(body.prefix);
+  const id = await pending;
+  if (response.destroyed) return;
+  response.end(body.finish(confirmedFrame(service, boardContext, id)));
 }
 
 export function proxyRequest(request, response, service, runtime, boardContext = {}) {
@@ -621,7 +664,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   if (!target) return response.writeHead(421).end('Host 不匹配');
   const pathname = requestPath(request.url);
   if (!pathname) return response.writeHead(400).end('代理路径无效');
-  if (pathname === bridgePath || pathname === bindPath || pathname === contextPath) {
+  if (pathname === bridgePath || pathname === bindPath) {
     return serveScript(request, response, pathname, service, boardContext).catch(() => {
       if (!response.destroyed) response.writeHead(500).end();
     });
@@ -725,25 +768,30 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       }
 
       const text = decoded.toString('utf8');
-      let body;
+      let body, frame;
       if (isHtml) {
         const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
         const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
-        const frame = boardContext.canBind && request.headers['sec-fetch-dest'] === 'iframe' &&
+        const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
+          directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
+        frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
           !(status >= 300 && status < 400 && headers.location) &&
           boardContext.frames.issue(service.proxyOrigin);
         if (frame) headers['cache-control'] = 'no-store';
         body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam, frame });
+          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'] });
         headers['content-type'] = 'text/html; charset=utf-8';
       } else {
         body = rewriteSafeAreaCss(text);
         headers['content-type'] = 'text/css; charset=utf-8';
       }
       delete headers['content-encoding'];
-      headers['content-length'] = Buffer.byteLength(body);
+      if (typeof body !== 'string') delete headers['content-length'];
+      else headers['content-length'] = Buffer.byteLength(body);
       for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
-      response.writeHead(status, headers).end(body);
+      response.writeHead(status, headers);
+      if (typeof body !== 'string') await finishFrame(response, service, boardContext, frame, body);
+      else response.end(body);
     } catch {
       fail();
     }
@@ -754,7 +802,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || pathname === contextPath || request.method !== 'GET' ||
+  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
 
   const upstream = upstreamRequest(request, target, service, request.url, true);
