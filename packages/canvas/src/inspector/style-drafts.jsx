@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBridgeUpdates } from '../board/board-bridge';
-import { activeDraftPage, nextPlayback } from './draft-playback.mjs';
+import { activeDraftPage, historyFrame, nextPlayback, resetBoardStyles } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
 const emptyHistory = () => ({ undo: [], redo: [] });
@@ -258,10 +258,10 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       const { page, target, before, after } = next.action;
       const value = redo ? after : before;
       const pageKey = stylePageKey(page);
-      const targetFrame = bridges.get(page.sceneId);
+      const targetFrame = historyFrame(bridges, page, owners.current.get(pageKey), applied.current.get(pageKey));
       const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
       let changes = value?.changes ?? [];
-      if (targetFrame?.ready && targetFrame.state.route === page.route && owners.current.get(pageKey) === targetFrame.pageOwner) {
+      if (targetFrame) {
         const existingDraft = activeDraftPage(saved.current, page.sceneId, targetFrame);
         if (existingDraft && applied.current.get(pageKey) !== targetFrame.documentKey) {
           await replay(page.sceneId, targetFrame);
@@ -282,11 +282,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   function clear() {
     return run(async () => {
       const pages = [...saved.current.keys()];
-      const results = await Promise.allSettled(pages.map(async id => {
-        const targetFrame = bridges.get(id);
-        if (targetFrame?.ready) await targetFrame.request('resetAllStyles');
-        return id;
-      }));
+      const results = await Promise.allSettled(pages.map(id => resetBoardStyles(bridges, id)));
       const remainder = new Map(saved.current);
       for (const result of results) {
         if (result.status !== 'fulfilled') continue;
