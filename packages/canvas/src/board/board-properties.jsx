@@ -10,6 +10,7 @@ import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspecto
 import { usePanelState } from '../ui/use-panel-state';
 import { useAppStackState } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
+import { isAppDevice } from './app-stack.mjs';
 
 const scenesFields = {
   title: { label: '标题', icon: 'Type' },
@@ -19,7 +20,7 @@ const scenesFields = {
 };
 const linkFields = { label: { label: '连线标签', placeholder: '添加连线标签', icon: 'Link2' } };
 const customProperty = ':custom-property';
-const boardGroups = ['基本', '设备', '安全区', '连线'];
+const boardGroups = ['基本', '设备', '连线'];
 
 const asText = value => value && typeof value === 'object' ? value.w + ' × ' + value.h : value ?? '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -217,7 +218,9 @@ function PropertyForm({ target, item, fields, etag, history, className, children
           onChange={event => change('device', w + ' × ' + event.target.value)}
           onKeyDown={event => stepDimension(event, h ?? board.h, next => change('device', w + ' × ' + next))} />
       </div>
-      {stack?.tabNotice && <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
+      {stack?.tabNotice && !(item.source?.kind === 'url' && item.context?.host !== 'browser' && isAppDevice(board?.device) &&
+        data.runtime?.services?.find(s => s.id === item.source.service)?.container?.kind === 'app') &&
+        <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
       {errors.device && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{errors.device}</Text>}
     </>;
   }

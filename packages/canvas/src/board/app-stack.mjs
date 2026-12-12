@@ -16,7 +16,7 @@ export function isAdapterApp(board, source) {
   return Boolean(source?.container?.kind === 'app' && board?.context?.host !== 'browser');
 }
 
-// App 容器由适配器接管状态栏与安全区；画板 / 服务手动指定的 page（全屏）、host（非全屏）由桥按同一套形态处理。
+// App 容器默认全屏，状态栏与底部横条透明叠在页面上；显式设置 context.host: browser 可关闭。
 export function isAdapterDriven(board, source) {
   return Boolean(isAdapterApp(board, source) && isAppDevice(board?.device));
 }

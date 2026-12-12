@@ -319,8 +319,16 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   assert.ok(Buffer.byteLength(bigCss) > 5 * 1024 * 1024);
 
   const seenUrls = [];
+  const seenReferers = [];
   const f = await fixture(t, (req, res) => {
     seenUrls.push(req.url);
+    seenReferers.push(req.headers.referer ?? '');
+    if (req.url === '/redirect-same') {
+      return res.writeHead(302, { Location: '/unregistered-detail?name=a%20b&flag&v=~' }).end();
+    }
+    if (req.url === '/redirect-ext') {
+      return res.writeHead(302, { Location: 'https://example.com/outside?name=a%20b' }).end();
+    }
     if (req.url === '/gz.html') {
       assert.equal(req.headers['if-none-match'], undefined);
       const raw = gzipSync('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="padding-top:env(safe-area-inset-top)"></body></html>');
@@ -377,7 +385,9 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     bridge: { global: 'Bridge', handlers: {}, legacy: { webkitHandler: 'webViewApp', calls: { 29: { action: 'back' } } } },
   };
   await f.configure();
-  const adapted = (await f.request('/gz.html', { headers: { Accept: 'text/html' } })).body.toString('utf8');
+  const exampleCanvas = JSON.parse(await readFile(path.join(f.desc, 'canvas.json'), 'utf8'));
+  const firstSceneId = exampleCanvas.scenes.find(s => s.source?.service === 'shop-web').id;
+  const adapted = (await f.request('/gz.html?__miyoo_board=' + encodeURIComponent(firstSceneId), { headers: { Accept: 'text/html' } })).body.toString('utf8');
   assert.doesNotMatch(adapted, /data-miyoo-safe-mode/);
   assert.doesNotMatch(adapted, /data-miyoo-scene-mode/);
   const containerAttr = /data-miyoo-container="([^"]*)"/.exec(adapted)?.[1].replaceAll('&quot;', '"');
@@ -415,6 +425,26 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   assert.match(ipadHtml, /data-miyoo-board="ipad-app"/);
   assert.match(ipadHtml, /--miyoo-safe-top:24px/);
   assert.doesNotMatch(seenUrls.at(-1), /__miyoo_board/);
+  // 业务查询串原样保留，不重新编码；Referer 里的 __miyoo_board 被剥离。
+  await f.request('/gz.html?name=a%20b&__miyoo_board=ipad-app&flag&v=~', {
+    headers: { Accept: 'text/html', Referer: f.proxyOrigin + '/prev?name=a%20b&__miyoo_board=ipad-app&flag&v=~' },
+  });
+  assert.equal(seenUrls.at(-1), '/gz.html?name=a%20b&flag&v=~');
+  assert.equal(seenReferers.at(-1), f.origin + '/prev?name=a%20b&flag&v=~');
+  // 模糊请求（多画板同路径、无 __miyoo_board）不猜测首个画板，不注入 container。
+  const ambiguousCtx = resolveProxyBoardContext({ canvas: multiCanvas }, f.service, null, '/gz.html');
+  assert.equal(ambiguousCtx.ambiguous, true);
+  assert.equal(ambiguousCtx.boardId, '');
+  const ambiguousHtml = (await f.request('/gz.html', { headers: { Accept: 'text/html' } })).body.toString('utf8');
+  assert.doesNotMatch(ambiguousHtml, /data-miyoo-container/);
+  assert.doesNotMatch(ambiguousHtml, /data-miyoo-board=/);
+  // 同源 302 重定向到未登记路径仍保留 __miyoo_board 且不重编码业务参数；外域 302 不附加。
+  const sameRedirect = await f.request('/redirect-same?__miyoo_board=ipad-app');
+  assert.equal(sameRedirect.status, 302);
+  assert.equal(sameRedirect.headers.location, f.proxyOrigin + '/unregistered-detail?name=a%20b&flag&v=~&__miyoo_board=ipad-app');
+  const extRedirect = await f.request('/redirect-ext?__miyoo_board=ipad-app');
+  assert.equal(extRedirect.status, 302);
+  assert.equal(extRedirect.headers.location, 'https://example.com/outside?name=a%20b');
   // host: browser 时不注入 container（避免写 localStorage）。
   const browserHtml = (await f.request('/gz.html?__miyoo_board=browser-app', { headers: { Accept: 'text/html' } })).body.toString('utf8');
   assert.doesNotMatch(browserHtml, /data-miyoo-container/);

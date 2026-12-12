@@ -495,3 +495,133 @@ test('页面桥拦截 click、window.open、navigate，放行 pushState 并按�
   assert.equal(b.getNativeBackCalls(), 1);
   assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 1);
 });
+
+test('无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪 pushState、前进后退与 hash 返回次数', async () => {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const signals = [];
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage: message => signals.push(message) };
+  const entries = [{ url: `${origin}/home`, state: null }];
+  let index = 0;
+  let nativeBackCalls = 0;
+  const location = {
+    get href() { return entries[index].url; },
+    get pathname() { return new URL(entries[index].url).pathname; },
+    get search() { return new URL(entries[index].url).search; },
+    get hash() { return new URL(entries[index].url).hash; },
+    origin,
+  };
+  const history = {
+    get state() { return entries[index].state; },
+    pushState(state, _title, url) {
+      const nextUrl = new URL(String(url), entries[index].url).href;
+      entries.splice(index + 1, entries.length - index - 1, { url: nextUrl, state: state ?? null });
+      index += 1;
+    },
+    replaceState(state, _title, url) {
+      const nextUrl = url ? new URL(String(url), entries[index].url).href : entries[index].url;
+      entries[index] = { url: nextUrl, state: state ?? null };
+    },
+    back() {
+      nativeBackCalls += 1;
+      if (index > 0) {
+        const prevHash = location.hash;
+        index -= 1;
+        listeners.get('popstate')?.({ state: entries[index].state });
+        if (location.hash !== prevHash) listeners.get('hashchange')?.({});
+      }
+    },
+    forward() {
+      if (index + 1 < entries.length) {
+        const prevHash = location.hash;
+        index += 1;
+        listeners.get('popstate')?.({ state: entries[index].state });
+        if (location.hash !== prevHash) listeners.get('hashchange')?.({});
+      }
+    },
+    go(delta) {
+      const target = index + (Number(delta) || 0);
+      if (target >= 0 && target < entries.length) {
+        if (delta < 0) nativeBackCalls += 1;
+        index = target;
+        listeners.get('popstate')?.({ state: entries[index].state });
+      }
+    },
+  };
+  const windowObj = {
+    parent, origin, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener() {},
+  };
+  const documentObj = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App', readyState: 'loading',
+    currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin, miyooThemeParam: 'theme', miyooTestHooks: 'true' } },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (name, fn) => docListeners.set(name, fn),
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  const sandbox = {
+    window: windowObj, document: documentObj, URL, location, history,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    setTimeout: fn => { fn(); return 1; },
+    clearTimeout() {},
+    devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  };
+  runInNewContext(source, sandbox);
+  const send = data => listeners.get('message')({
+    source: parent, origin: canvasOrigin, data: { channel: 'miyoo-bridge/1', frameId: 'f1', token: 't1', ...data },
+  });
+  let reqSeq = 0;
+  const navigateBack = () => send({
+    type: 'request', id: `nav-${++reqSeq}`, cmd: 'navigate', payload: { action: 'back' },
+  });
+
+  await send({ type: 'init' });
+  await send({
+    type: 'safeAreaUpdate',
+    safeArea: { top: 47, right: 0, bottom: 0, left: 0 },
+    isPc: false,
+    stackEnabled: true,
+    hasStackParent: true,
+  });
+
+  // 1) pushState -> back -> forward -> back -> 再 back 才发 pop-page
+  history.pushState({ page: 1 }, '', '/step-1');
+  history.back(); // 回到 /home（索引 0，有内部历史可消费）
+  assert.equal(nativeBackCalls, 1);
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 0);
+
+  history.forward(); // 前进到 /step-1，seq 恢复到 1，应重新允许一次层内 back
+  history.back(); // 通过补丁后的 history.back()：消费层内历史回到 /home
+  assert.equal(nativeBackCalls, 2);
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 0);
+
+  // 已在层根部（seq === baseSeq），再次通过 host-navigate back 返回应触发 pop-page
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 1);
+
+  // 2) hash 导航两次（#a -> #b）后，连续两次 back 都消费层内历史，第三次才 pop-page
+  entries.splice(index + 1, entries.length - index - 1, { url: `${origin}/home#a`, state: null });
+  index += 1;
+  listeners.get('hashchange')?.({});
+  entries.splice(index + 1, entries.length - index - 1, { url: `${origin}/home#b`, state: null });
+  index += 1;
+  listeners.get('hashchange')?.({});
+
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 1);
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 1);
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 2);
+});

@@ -534,9 +534,20 @@ export function withBoardParam(rawUrl, boardId, bridgeOrigin) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.origin !== bridgeOrigin) return rawUrl;
-    if (parsed.searchParams.get('__miyoo_board') === boardId) return parsed.href;
-    parsed.searchParams.set('__miyoo_board', boardId);
-    return parsed.href;
+    const hashIdx = rawUrl.indexOf('#');
+    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
+    const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
+    const qIdx = withoutHash.indexOf('?');
+    const base = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+    const kept = qIdx >= 0
+      ? withoutHash.slice(qIdx + 1).split('&').filter(Boolean).filter(part => {
+        const eq = part.indexOf('=');
+        const key = eq >= 0 ? part.slice(0, eq) : part;
+        try { return decodeURIComponent(key) !== '__miyoo_board'; } catch { return key !== '__miyoo_board'; }
+      })
+      : [];
+    kept.push('__miyoo_board=' + encodeURIComponent(boardId));
+    return base + '?' + kept.join('&') + hash;
   } catch {
     return rawUrl;
   }

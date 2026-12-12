@@ -285,8 +285,9 @@ try {
       rewriteStatus: document.querySelectorAll('[data-testid="safe-area-rewrite-status"]').length,
       stackStatus: document.querySelectorAll('[data-testid="stack-status"]').length,
       safeAreaSeg: document.querySelectorAll('[aria-label="安全区"]').length,
+      tabDiagnostic: document.querySelectorAll('[data-testid="tab-diagnostic"]').length,
     }));
-    assert.deepEqual(inspectorClutter, { decision: 0, adapter: 0, unmocked: 0, rewriteStatus: 0, stackStatus: 0, safeAreaSeg: 0 }, 'App 容器检查器删掉整个安全区区块，且不显示冗余提示文字与状态行');
+    assert.deepEqual(inspectorClutter, { decision: 0, adapter: 0, unmocked: 0, rewriteStatus: 0, stackStatus: 0, safeAreaSeg: 0, tabDiagnostic: 0 }, 'App 容器检查器删掉整个安全区区块，且不显示冗余提示文字、tab-diagnostic 与状态行');
     await b.key('z');
 
     // G4b App 容器下所有页面均为全屏容器，桥方法始终返回真实状态栏高度（不返回 0）。
@@ -368,6 +369,21 @@ try {
     await evalIn(inBoard('s3-unadapted-nav'), `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: 99, bottomSafeHeight: 99 }))`);
     const ipadAfterPhoneWrite = await evalIn(inBoard('s14-tablet-app'), `JSON.parse(localStorage.getItem('statusBarCache') || 'null')`);
     assert.deepEqual(ipadAfterPhoneWrite, { statusBarHeight: 24, bottomSafeHeight: 20 }, 'Phone 覆写 statusBarCache 不影响 iPad 画板');
+    // Rework #2 回归：iPad 画板执行 location.reload() 后仍保持 24/20，且不覆盖 Phone 画板缓存。
+    await evalIn(inBoard('s3-unadapted-nav'), `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: 62, bottomSafeHeight: 34 }))`);
+    await evalIn(inBoard('s14-tablet-app'), `location.reload()`);
+    const ipadAfterReload = await waitFor(async () => {
+      const val = await evalIn(inBoard('s14-tablet-app'), `document.documentElement.hasAttribute('data-miyoo-bridge') ? ({
+        top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+        bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
+        cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
+        hasBoardParam: new URLSearchParams(location.search).has('__miyoo_board'),
+      }) : null`).catch(() => null);
+      return val && val.top === '24px' && val.cache?.statusBarHeight === 24 ? val : false;
+    }, 'iPad 画板 reload 后恢复 24/20 身份', 8000);
+    assert.deepEqual(ipadAfterReload, { top: '24px', bottom: '20px', cache: { statusBarHeight: 24, bottomSafeHeight: 20 }, hasBoardParam: false });
+    const phoneAfterIpadReload = await evalIn(inBoard('s3-unadapted-nav'), `JSON.parse(localStorage.getItem('statusBarCache') || 'null')`);
+    assert.deepEqual(phoneAfterIpadReload, { statusBarHeight: 62, bottomSafeHeight: 34 }, 'iPad reload 不改写 Phone 缓存');
 
     // Rework #1 回归 2：同层 pushState 后，返回入口（appShare 29、标题栏返回箭头、history.back）均先消费层内历史再弹栈；67 直接弹栈。
     await ensureLive('g-titlebar');
@@ -442,6 +458,35 @@ try {
       cache: { statusBarHeight: 24, bottomSafeHeight: 20 },
       bridge: { statusBarHeight: 24, bottomSafeHeight: 20 },
     });
+
+    // Rework #2 回归：单页模式 + Tab 在 App 适配器下切换设备，安全区与底边同步更新。
+    const tabSwitchStatus = await b.evaluate(async () => {
+      const current = await fetch('/api/canvas').then(r => r.json());
+      const response = await fetch('/api/canvas', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
+        body: JSON.stringify({
+          scene: 'c-jsbridge',
+          changes: {
+            device: 'iphone-16-pro',
+            context: {
+              navigation: 'single',
+              tabBar: { active: 'home', items: [{ id: 'home', label: '首页', icon: 'LayoutGrid' }, { id: 'me', label: '我的', icon: 'User' }] },
+            },
+          },
+        }),
+      });
+      return response.status;
+    });
+    assert.equal(tabSwitchStatus, 200, '单页模式 + Tab 切回 iPhone 成功');
+    const afterSingleTab = await waitFor(async () => {
+      const val = await evalIn(inBoard('c-jsbridge'), `({
+        top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+        bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
+      })`).catch(() => null);
+      return val?.top === '62px' && val?.bottom === '34px' ? val : false;
+    }, '单页模式 + Tab 切回 iPhone 后安全区更新为 62/34', 8000);
+    assert.deepEqual(afterSingleTab, { top: '62px', bottom: '34px' });
 
     assert.equal(matrixScenes.length, 29);
   });

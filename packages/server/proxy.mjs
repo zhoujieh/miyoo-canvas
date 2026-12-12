@@ -150,6 +150,30 @@ function cleanHeaders(headers) {
   return result;
 }
 
+export function stripQueryParamRaw(rawQuery, name) {
+  if (!rawQuery || !rawQuery.includes(name)) return rawQuery;
+  const qIndex = rawQuery.indexOf('?');
+  const hasQ = qIndex >= 0;
+  const body = hasQ ? rawQuery.slice(qIndex + 1) : rawQuery;
+  const prefix = hasQ ? rawQuery.slice(0, qIndex) : '';
+  const parts = body.split('&').filter(Boolean);
+  const kept = parts.filter(part => {
+    const eq = part.indexOf('=');
+    const key = eq >= 0 ? part.slice(0, eq) : part;
+    try { return decodeURIComponent(key) !== name; } catch { return key !== name; }
+  });
+  return kept.length ? prefix + '?' + kept.join('&') : prefix;
+}
+
+export function setQueryParamRaw(rawUrl, name, value) {
+  const hashIdx = rawUrl.indexOf('#');
+  const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
+  const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
+  const cleaned = stripQueryParamRaw(withoutHash, name);
+  const sep = cleaned.includes('?') ? (cleaned.endsWith('?') || cleaned.endsWith('&') ? '' : '&') : '?';
+  return cleaned + sep + encodeURIComponent(name) + '=' + encodeURIComponent(value) + hash;
+}
+
 function upstreamHeaders(request, source, target, upgrade, disableConditional = false) {
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
@@ -167,7 +191,9 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
   if (headers.origin === source) headers.origin = target.origin;
   if (typeof headers.referer === 'string') {
     const referer = URL.parse(headers.referer);
-    if (referer?.origin === source) headers.referer = target.origin + referer.pathname + referer.search + referer.hash;
+    if (referer?.origin === source) {
+      headers.referer = target.origin + referer.pathname + stripQueryParamRaw(referer.search, '__miyoo_board') + referer.hash;
+    }
   }
   if (upgrade) {
     headers.connection = 'Upgrade';
@@ -207,7 +233,7 @@ function policies(header) {
 
 const directive = value => value.split(/\s+/, 1)[0].toLowerCase();
 
-function responseHeaders(response, target, path, service, policy) {
+function responseHeaders(response, target, path, service, policy, boardId = '') {
   const headers = cleanHeaders(response.headers);
   const removeFrame = policy?.stripFrameHeaders !== false;
   if (removeFrame) delete headers['x-frame-options'];
@@ -226,7 +252,8 @@ function responseHeaders(response, target, path, service, policy) {
     const location = URL.parse(headers.location, target.origin + path);
     if (location && !location.username && !location.password &&
         [target.origin, ...(service.aliases ?? [])].includes(location.origin)) {
-      headers.location = service.proxyOrigin + location.pathname + location.search + location.hash;
+      const rewritten = service.proxyOrigin + location.pathname + location.search + location.hash;
+      headers.location = boardId ? setQueryParamRaw(rewritten, '__miyoo_board', boardId) : rewritten;
     }
   }
   if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].map(cookie =>
@@ -522,7 +549,20 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const pathMatch = target => (target ? candidates.filter(scene => normalizedUrl(scene.source.path) === target) : []);
   const reqMatches = pathMatch(reqTarget);
   const refMatches = pathMatch(refTarget);
-  const matchedList = exactBoard.length ? exactBoard : reqMatches.length ? reqMatches : refMatches.length ? refMatches : candidates;
+  let matchedList = null;
+  if (exactBoard.length) matchedList = exactBoard;
+  else if (reqMatches.length === 1) matchedList = reqMatches;
+  else if (refMatches.length === 1) matchedList = refMatches;
+  else if (candidates.length === 1) matchedList = candidates;
+  if (!matchedList) {
+    return {
+      boardId: '',
+      ambiguous: true,
+      isPc: false,
+      context: null,
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    };
+  }
   const nonPc = matchedList.find(scene => !deviceGeometry(scene, data?.layout?.nodes?.[scene.id], defaults, data?.devices).isPc);
   const chosen = nonPc ?? matchedList[0];
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
@@ -564,20 +604,15 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const path = readOnly ? pathname : normalizedPath(pathname);
   if (!allows(request, service, path)) return response.writeHead(405, { Allow: safeMethods.join(', ') }).end();
   const rawQuery = request.url.slice(pathname.length);
-  let cleanQuery = rawQuery;
-  if (rawQuery.includes('__miyoo_board=')) {
-    const parsedQuery = new URLSearchParams(rawQuery.startsWith('?') ? rawQuery.slice(1) : rawQuery);
-    parsedQuery.delete('__miyoo_board');
-    const serialized = parsedQuery.toString();
-    cleanQuery = serialized ? '?' + serialized : '';
-  }
+  const cleanQuery = stripQueryParamRaw(rawQuery, '__miyoo_board');
   const upstreamPath = path + cleanQuery;
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const boardId = typeof boardContext.boardId === 'string' ? boardContext.boardId : '';
   const bridgeOptionsExtra = {
-    container: containerPayload(service, boardContext.context, isPc),
-    boardId: typeof boardContext.boardId === 'string' ? boardContext.boardId : '',
+    container: boardContext.ambiguous ? null : containerPayload(service, boardContext.context, isPc),
+    boardId,
   };
 
   const fail = () => {
@@ -601,7 +636,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   upstream.on('response', async result => {
     try {
       const status = result.statusCode;
-      const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
+      const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardId);
       const contentType = headers['content-type'] ?? '';
       const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
       const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);

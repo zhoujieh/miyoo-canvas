@@ -19,7 +19,7 @@ MiYoo 的画板就是一个「容器」：页面在真实环境里怎么拿安�
 - 网页占满整块屏幕高度，状态栏和底部横条透明叠在网页上面。
 - CSS 的 `env()` 与桥方法返回当前设备框真实的安全区数值，任何时候都不返回 `0`。
 - `container.query`、`container.storage` 和 `container.fullscreen.param` 照常补齐；如画板设了 `context.host: browser`，则停用 App 容器行为（不注入 `container`、不写 `localStorage`）。
-- 同源多画板（例如 Phone 与 iPad 共用同一服务）通过画板 ID 隔离 `localStorage`，同一画板内的多层共享存储，避免状态栏缓存互相覆盖。
+- 同源多画板（例如 Phone 与 iPad 共用同一服务）仅对 `container.storage` 声明的键按画板 ID 通过 `Storage.prototype.{getItem,setItem,removeItem}` 做前缀隔离；其余业务键保持原生 `localStorage` 完全共享。注意：直接使用属性语法（如 `localStorage.key` / `localStorage['key']`）或 `localStorage.clear()` 不会被隔离。
 
 | 字段 | 作用 |
 | --- | --- |

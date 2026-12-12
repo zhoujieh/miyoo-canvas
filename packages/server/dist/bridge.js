@@ -14,13 +14,47 @@
   const sandboxed = window.origin === 'null';
   const loadFailed = script?.dataset.miyooLoadFailed === 'true';
   const boardId = script?.dataset.miyooBoard || '';
-  if (boardId) {
-    // 把画板标识从地址栏移除，避免业务代码看到内部参数；只在内存里用于同源多画板的适配键隔离。
+  const stripQueryParamRaw = (rawQuery, name) => {
+    if (!rawQuery || !rawQuery.includes(name)) return rawQuery;
+    const qIndex = rawQuery.indexOf('?');
+    const hasQ = qIndex >= 0;
+    const body = hasQ ? rawQuery.slice(qIndex + 1) : rawQuery;
+    const prefix = hasQ ? rawQuery.slice(0, qIndex) : '';
+    const kept = body.split('&').filter(Boolean).filter(part => {
+      const eq = part.indexOf('=');
+      const key = eq >= 0 ? part.slice(0, eq) : part;
+      try { return decodeURIComponent(key) !== name; } catch { return key !== name; }
+    });
+    return kept.length ? prefix + '?' + kept.join('&') : prefix;
+  };
+  const setQueryParamRaw = (rawUrl, name, value) => {
+    const hashIdx = rawUrl.indexOf('#');
+    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
+    const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
+    const cleaned = stripQueryParamRaw(withoutHash, name);
+    const sep = cleaned.includes('?') ? (cleaned.endsWith('?') || cleaned.endsWith('&') ? '' : '&') : '?';
+    return cleaned + sep + encodeURIComponent(name) + '=' + encodeURIComponent(value) + hash;
+  };
+  const boardSessionKey = '__miyoo_board_id';
+  if (!boardId) {
+    // 刷新（location.reload）或同源跳转丢失 __miyoo_board 时，服务端不会猜测画板身份；
+    // 从当前 iframe 独享的 sessionStorage 恢复画板 ID，在 body 解析前立即带回同一代理源重取首帧。
     try {
-      const cleanLoc = new URL(location.href);
-      if (cleanLoc.searchParams.has('__miyoo_board')) {
-        cleanLoc.searchParams.delete('__miyoo_board');
-        history.replaceState(history.state, '', cleanLoc.pathname + cleanLoc.search + cleanLoc.hash);
+      const storedBoardId = window.sessionStorage?.getItem(boardSessionKey);
+      if (storedBoardId && !location.search.includes('__miyoo_board=')) {
+        location.replace(setQueryParamRaw(location.href, '__miyoo_board', storedBoardId));
+        return;
+      }
+    } catch { /* 沙箱或禁用存储时跳过。 */ }
+  }
+  if (boardId) {
+    // 记录到当前 iframe 独享的 sessionStorage（不随 URL 泄露到外部，也不影响业务 localStorage），
+    // 同时以字符串方式从地址栏移除 __miyoo_board，避免重新编码业务查询串。
+    try { window.sessionStorage?.setItem(boardSessionKey, boardId); } catch { /* 忽略。 */ }
+    try {
+      if (location.search && location.search.includes('__miyoo_board')) {
+        const cleanSearch = stripQueryParamRaw(location.search, '__miyoo_board');
+        history.replaceState(history.state, '', location.pathname + cleanSearch + location.hash);
       }
     } catch { /* 无法改写地址时保持原样。 */ }
   }
@@ -1955,7 +1989,6 @@
     if (isPc) return;
     const eff = effectiveMode();
     if (eff.mode === 'page') commitConsumed(allEdges(true), eff.source);
-    else if (eff.mode === 'host') commitConsumed(allEdges(false), eff.source);
     else if (eff.mode === 'fixed') commitConsumed(eff.consumed, eff.source);
     else scheduleAutoConsumeScan(50);
   }
@@ -2001,10 +2034,27 @@
   let hasStackParent = false;
   let themeParam = script?.dataset?.miyooThemeParam || '';
   let inHistoryCall = 0;
-  let fallbackHistoryDepth = 0;
   let publishedCanGoBack = null;
+  const layerSeqKey = '__miyooLayerSeq';
   const origHistoryBack = typeof history?.back === 'function' ? history.back : null;
   const origHistoryGo = typeof history?.go === 'function' ? history.go : null;
+  const origReplaceState = typeof history?.replaceState === 'function' ? history.replaceState : null;
+  const canStampState = state => state === null || state === undefined || (typeof state === 'object' && !Array.isArray(state));
+  const readLayerSeq = state => (state && typeof state === 'object' && typeof state[layerSeqKey] === 'number' ? state[layerSeqKey] : null);
+  const stampLayerSeq = (state, seq) => (canStampState(state) ? { ...(state && typeof state === 'object' ? state : {}), [layerSeqKey]: seq } : state);
+  let layerBaseSeq = 0;
+  let layerCurrentSeq = 0;
+  let layerNextSeq = 1;
+  {
+    const existingSeq = readLayerSeq(history?.state);
+    if (existingSeq !== null) {
+      layerBaseSeq = existingSeq;
+      layerCurrentSeq = existingSeq;
+      layerNextSeq = existingSeq + 1;
+    } else if (!window.navigation && origReplaceState && canStampState(history?.state)) {
+      try { origReplaceState.call(history, stampLayerSeq(history.state, 0), '', location.href); } catch { /* 忽略。 */ }
+    }
+  }
   const privateParamTokens = new Set([
     'token', 'auth', 'authorization', 'session', 'sid', 'ticket',
     'password', 'passwd', 'secret', 'signature', 'sign', 'code', 'key', 'credential',
@@ -2051,11 +2101,10 @@
     if (window.navigation && typeof window.navigation.canGoBack === 'boolean') {
       return window.navigation.canGoBack;
     }
-    return fallbackHistoryDepth > 0;
+    return layerCurrentSeq > layerBaseSeq;
   }
   function performLayerBack(args = []) {
     if (canGoBackInLayer()) {
-      if (!window.navigation) fallbackHistoryDepth = Math.max(0, fallbackHistoryDepth - 1);
       return origHistoryBack ? Reflect.apply(origHistoryBack, history, args) : navigation.back();
     }
     if (hasStackParent) signal('pop-page');
@@ -2499,17 +2548,42 @@
   for (const name of ['scroll', 'resize', 'hashchange', 'popstate', 'toggle', 'close']) {
     window.addEventListener(name, updatePage, { capture: true, passive: true });
   }
+  window.addEventListener('popstate', event => {
+    const seq = readLayerSeq(event?.state ?? history?.state);
+    if (seq !== null) layerCurrentSeq = seq;
+  }, { capture: true, passive: true });
   window.addEventListener('hashchange', () => {
-    if (!window.navigation) fallbackHistoryDepth += 1;
+    if (window.navigation) return;
+    // 遍历历史（back / forward）进入已有条目时，history.state 已携带 __miyooLayerSeq；
+    // 新增 hash 条目时没有 __miyooLayerSeq，此时才分配新的递增序号。
+    const seq = readLayerSeq(history?.state);
+    if (seq !== null) {
+      layerCurrentSeq = seq;
+      return;
+    }
+    const nextSeq = layerNextSeq++;
+    layerCurrentSeq = nextSeq;
+    if (origReplaceState && canStampState(history?.state)) {
+      try { origReplaceState.call(history, stampLayerSeq(history.state, nextSeq), '', location.href); } catch { /* 忽略。 */ }
+    }
   }, { capture: true, passive: true });
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
     if (typeof original !== 'function') continue;
-    history[name] = function (...args) {
+    history[name] = function (state, unused, url) {
       inHistoryCall += 1;
       try {
-        const result = Reflect.apply(original, this, args);
-        if (name === 'pushState' && !window.navigation) fallbackHistoryDepth += 1;
+        let nextArgs = arguments;
+        if (!window.navigation && canStampState(state)) {
+          if (name === 'pushState') {
+            const nextSeq = layerNextSeq++;
+            layerCurrentSeq = nextSeq;
+            nextArgs = [stampLayerSeq(state, nextSeq), unused, ...(arguments.length > 2 ? [url] : [])];
+          } else {
+            nextArgs = [stampLayerSeq(state, layerCurrentSeq), unused, ...(arguments.length > 2 ? [url] : [])];
+          }
+        }
+        const result = Reflect.apply(original, this, nextArgs);
         updatePage();
         return result;
       } finally {
@@ -2910,7 +2984,6 @@
           if (hasStackParent && delta === -1) signal('pop-page');
           return;
         }
-        if (!window.navigation) fallbackHistoryDepth = Math.max(0, fallbackHistoryDepth + delta);
       }
       return Reflect.apply(origHistoryGo, this, arguments);
     };
