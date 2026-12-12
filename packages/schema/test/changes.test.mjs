@@ -212,4 +212,8 @@ test('changes schema 校验 anchorState、removedFromSource、sending/superseded
   badBatchStatus.batches[0].status = 'unknown_batch_status';
   const statusIssues = validateDocument('changes', badBatchStatus);
   assert.ok(statusIssues.some(item => item.level === 'error' && item.path.includes('status')));
+
+  const missingAnchorDoc = structuredClone(doc);
+  missingAnchorDoc.items[0].anchorState = 'missing';
+  assert.deepEqual(validateDocument('changes', missingAnchorDoc), []);
 });

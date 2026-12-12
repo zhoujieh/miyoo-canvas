@@ -294,7 +294,7 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
     const existing = commentByAnnotationId.get(note.id);
 
     if (note.status === 'deleted' || note.status === 'removed') {
-      if (existing && (existing.status !== CHANGE_STATUS.PENDING || (existing.deliveredRevision ?? 0) > 0 || existing.activeBatchId)) {
+      if (existing) {
         nextComments.push({
           ...existing,
           anchorState: 'removed',
@@ -420,22 +420,20 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
 
   for (const [annotationId, existing] of commentByAnnotationId.entries()) {
     if (seenAnnotationIds.has(annotationId)) continue;
-    if (!annotationsLoaded) {
-      // annotations.json 暂时缺失/不可读时保留既有记录，不判为明确删除。
-      nextComments.push({
-        ...existing,
-        anchorState: existing.anchorState ?? 'orphaned',
-      });
-      continue;
-    }
-    if (existing.status !== CHANGE_STATUS.PENDING || (existing.deliveredRevision ?? 0) > 0 || existing.activeBatchId) {
+    if (existing.removedFromSource) {
       nextComments.push({
         ...existing,
         anchorState: 'removed',
         removedFromSource: true,
-        legacyStatus: 'removed',
       });
+      continue;
     }
+    // 仅从源文件中缺席（无明确删除事件或删除标记）时只标 missing，完整保留原记录、核验与批次历史。
+    nextComments.push({
+      ...existing,
+      anchorState: annotationsLoaded ? 'missing' : (existing.anchorState === 'orphaned' ? 'orphaned' : 'missing'),
+      removedFromSource: false,
+    });
   }
 
   return {
@@ -479,6 +477,7 @@ function selectDeliverableItems(items = []) {
     && !item.legacyResolved
     && !item.removedFromSource
     && item.anchorState !== 'orphaned'
+    && item.anchorState !== 'missing'
     && item.status !== CHANGE_STATUS.VERIFIED
   ));
   return openItems.filter(item => {
@@ -500,7 +499,8 @@ function summarizeView(items = [], batches = []) {
   const legacy = items.filter(item => item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED);
   const open = active.filter(item => item.status !== CHANGE_STATUS.VERIFIED);
   const verifiedCount = items.filter(item => item.status === CHANGE_STATUS.VERIFIED).length;
-  const orphanedCount = items.filter(item => item.anchorState === 'orphaned').length;
+  const orphanedCount = items.filter(item => item.anchorState === 'orphaned' && !item.removedFromSource).length;
+  const missingCount = items.filter(item => item.anchorState === 'missing' && !item.removedFromSource).length;
   const removedCount = items.filter(item => item.removedFromSource === true).length;
   const counts = {
     total: active.length,
@@ -512,6 +512,7 @@ function summarizeView(items = [], batches = []) {
     verified: verifiedCount,
     legacy: legacy.length,
     orphaned: orphanedCount,
+    missing: missingCount,
     removed: removedCount,
   };
   for (const item of open) {
@@ -582,6 +583,86 @@ async function retryAtomicChanges({ changesFile, projectId, mutator }) {
     }
   }
   throw new StoreError('LOCK_TIMEOUT', '并发更新修改单重试耗尽');
+}
+
+async function lockBatchInFlightMutation({ changesFile, projectId, batchId, mutator }) {
+  let registered = false;
+  try {
+    return await retryAtomicChanges({
+      changesFile,
+      projectId,
+      mutator: async current => {
+        if (registered) {
+          activeInFlightDeliveries.delete(batchId);
+          registered = false;
+        }
+        const nextDoc = await mutator(current);
+        activeInFlightDeliveries.add(batchId);
+        registered = true;
+        return nextDoc;
+      },
+    });
+  } catch (error) {
+    if (registered) {
+      activeInFlightDeliveries.delete(batchId);
+    }
+    throw error;
+  }
+}
+
+function assertHostAdapterSupported(routing, hostAdapter) {
+  if (!hostAdapter || typeof hostAdapter.send !== 'function') {
+    reject(422, 'CHANNEL_UNAVAILABLE', '当前环境未挂载可用的本地宿主唤醒适配器', {
+      reason: 'channel_unavailable',
+      deliveryState: 'failed_not_sent',
+    });
+  }
+  const host = routing?.host;
+  if (!['orca', 'custom-adapter'].includes(host) || (hostAdapter.name && hostAdapter.name !== host)) {
+    reject(422, 'CHANNEL_UNAVAILABLE', `不支持或未挂载目标宿主通道：${host || 'unknown'}`, {
+      reason: 'channel_unavailable',
+      deliveryState: 'failed_not_sent',
+    });
+  }
+}
+
+export async function markAnnotationRemovedInChanges({
+  projectDir,
+  annotationId,
+  noteText,
+  now = new Date().toISOString(),
+} = {}) {
+  if (typeof annotationId !== 'string' || !annotationId.trim()) return { changed: false };
+  const { projectId, changesFile } = await assertSafeProjectDir(projectDir);
+  const existing = await readOptionalDoc(changesFile);
+  if (!existing) return { changed: false };
+  const targetId = commentItemKey(annotationId);
+  if (!(existing.data.items ?? []).some(item => item?.id === targetId)) {
+    return { changed: false };
+  }
+  let updated = false;
+  await retryAtomicChanges({
+    changesFile,
+    projectId,
+    mutator: current => {
+      let localChanged = false;
+      const items = (current.items ?? []).map(item => {
+        if (item?.id !== targetId) return item;
+        localChanged = true;
+        return {
+          ...item,
+          anchorState: 'removed',
+          removedFromSource: true,
+          legacyStatus: 'removed',
+          ...(noteText !== undefined ? { textSnapshot: noteText } : {}),
+          updatedAt: now,
+        };
+      });
+      updated = localChanged;
+      return localChanged ? { ...current, items } : current;
+    },
+  });
+  return { changed: updated };
 }
 
 function assertNoForbiddenCanvasFields(body) {
@@ -1295,10 +1376,12 @@ export async function notifyChanges({
   let routing = null;
   let messageText = '';
   let textHash = '';
+  const batchId = `batch-${randomUUID().slice(0, 12)}`;
 
-  await retryAtomicChanges({
+  await lockBatchInFlightMutation({
     changesFile,
     projectId,
+    batchId,
     mutator: async current => {
       const [annotationsRes, canvasRes] = await Promise.all([
         readOptionalDoc(annotationsFile),
@@ -1350,8 +1433,8 @@ export async function notifyChanges({
           deliveryState: 'failed_not_sent',
         });
       }
+      assertHostAdapterSupported(routing, hostAdapter);
 
-      const batchId = `batch-${randomUUID().slice(0, 12)}`;
       const frozenItems = deliverable.map(item => makeFrozenSnapshotItem(item, noteById));
       const payloadHash = hashDeliveryPayload({
         projectId,
@@ -1401,7 +1484,6 @@ export async function notifyChanges({
         frozenItems,
       };
 
-      activeInFlightDeliveries.add(batchId);
       return {
         ...synced,
         items: synced.items.map(item => (
@@ -1465,7 +1547,7 @@ export async function retryBatchDelivery({
     reject(422, 'PATCH_INVALID', '重试需要指定 batchId');
   }
 
-  const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
+  const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(reqProjectId, projectId);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
 
@@ -1515,6 +1597,7 @@ export async function retryBatchDelivery({
   if (!routing.ok) {
     reject(422, routing.reason.toUpperCase(), routing.message, { reason: routing.reason });
   }
+  assertHostAdapterSupported(routing, hostAdapter);
   if (routing.agentId !== batch.agentId) {
     reject(409, 'REPLAY_TARGET_MISMATCH', '当前绑定 Agent 已变化，禁止向新目标重放旧批次');
   }
@@ -1568,15 +1651,15 @@ export async function retryBatchDelivery({
       now: Boolean(receipt.now),
     };
 
-    await retryAtomicChanges({
+    await lockBatchInFlightMutation({
       changesFile,
       projectId,
+      batchId,
       mutator: current => {
         const curBatch = (current.batches ?? []).find(b => b.batchId === batchId);
         if (!curBatch || curBatch.status !== BATCH_STATUS.UNCONFIRMED) {
           reject(409, 'IN_FLIGHT', '该批次状态已变更或正在重放中');
         }
-        activeInFlightDeliveries.add(batchId);
         return {
           ...current,
           batches: (current.batches ?? []).map(b => (b.batchId === batchId
@@ -1594,7 +1677,7 @@ export async function retryBatchDelivery({
       },
     });
   } else {
-    // failed_not_sent：确认先前未曾发出，重新锁定批次并经预检后再首次无 --retry-request 发送。
+    // failed_not_sent：确认先前未曾发出，必须在同一原子事务内校验整批归属、状态、版本及是否有更新批次认领。
     runPreflight = true;
     messageText = formatWakeupBatchMessage({
       projectId,
@@ -1605,25 +1688,85 @@ export async function retryBatchDelivery({
     });
     textHash = hashDeliveryText(messageText);
 
-    await retryAtomicChanges({
+    await lockBatchInFlightMutation({
       changesFile,
       projectId,
-      mutator: current => {
-        const curBatch = (current.batches ?? []).find(b => b.batchId === batchId);
-        if (!curBatch || curBatch.status !== BATCH_STATUS.DELIVERY_FAILED) {
-          reject(409, 'IN_FLIGHT', '该批次正在投递中或状态已变化');
+      batchId,
+      mutator: async current => {
+        const [annotationsRes, canvasRes] = await Promise.all([
+          readOptionalDoc(annotationsFile),
+          readOptionalDoc(canvasFile),
+        ]);
+        const synced = syncDocumentWithAnnotations(current, {
+          projectId,
+          canvas: canvasRes?.data ?? null,
+          annotations: annotationsRes?.data ?? null,
+          now,
+        });
+
+        const curBatchIndex = (synced.batches ?? []).findIndex(b => b.batchId === batchId);
+        const curBatch = curBatchIndex >= 0 ? synced.batches[curBatchIndex] : null;
+        if (!curBatch) reject(404, 'BATCH_NOT_FOUND', `找不到批次：${batchId}`);
+        if (curBatch.status === BATCH_STATUS.SUPERSEDED) {
+          reject(409, 'BATCH_SUPERSEDED', '该批次已被废止失效，请重新发起通知');
         }
-        const targetIds = new Set((batch.frozenItems ?? []).map(fi => fi.id));
-        const frozenRevisionById = new Map((batch.frozenItems ?? []).map(fi => [fi.id, fi.revision]));
-        activeInFlightDeliveries.add(batchId);
+        if (curBatch.status === BATCH_STATUS.PREPARING || curBatch.status === BATCH_STATUS.SENDING) {
+          reject(409, 'IN_FLIGHT', '该批次正在投递中，请勿重复重试');
+        }
+        if (curBatch.status !== BATCH_STATUS.DELIVERY_FAILED) {
+          reject(409, 'IN_FLIGHT', '该批次状态已变化，无法重试');
+        }
+
+        const frozenItems = curBatch.frozenItems ?? [];
+        const targetIds = new Set(frozenItems.map(fi => fi.id));
+        const frozenRevisionById = new Map(frozenItems.map(fi => [fi.id, fi.revision ?? 1]));
+        const itemById = new Map((synced.items ?? []).filter(Boolean).map(it => [it.id, it]));
+
+        for (let idx = 0; idx < (synced.batches ?? []).length; idx++) {
+          const otherBatch = synced.batches[idx];
+          if (!otherBatch || otherBatch.batchId === batchId) continue;
+          const overlaps = (otherBatch.frozenItems ?? []).some(fi => targetIds.has(fi.id));
+          if (!overlaps) continue;
+          const isActiveBatch = [
+            BATCH_STATUS.PREPARING,
+            BATCH_STATUS.SENDING,
+            BATCH_STATUS.NOTIFIED,
+            BATCH_STATUS.ACKED,
+            BATCH_STATUS.DONE,
+            BATCH_STATUS.UNCONFIRMED,
+          ].includes(otherBatch.status);
+          if (idx > curBatchIndex || isActiveBatch) {
+            reject(409, 'BATCH_SUPERSEDED', '原批次中已有条目被后续更新批次认领，该旧失败批次已永久失效');
+          }
+        }
+
+        for (const fi of frozenItems) {
+          const item = itemById.get(fi.id);
+          const expectedRev = frozenRevisionById.get(fi.id) ?? 1;
+          if (!item) {
+            reject(409, 'BATCH_SUPERSEDED', `原条目 ${fi.id} 已不存在，旧批次已失效`);
+          }
+          if (item.removedFromSource || item.anchorState === 'removed' || item.anchorState === 'missing' || item.anchorState === 'orphaned') {
+            reject(409, 'BATCH_SUPERSEDED', `条目 ${item.id} 当前处于 ${item.anchorState ?? 'removed'} 状态，旧批次已失效`);
+          }
+          if (item.activeBatchId !== null && item.activeBatchId !== undefined) {
+            reject(409, 'BATCH_SUPERSEDED', `条目 ${item.id} 当前归属批次 ${item.activeBatchId}，禁止重发旧失败批次`);
+          }
+          if (item.status !== CHANGE_STATUS.PENDING) {
+            reject(409, 'BATCH_SUPERSEDED', `条目 ${item.id} 状态为 ${item.status}，禁止重试旧失败批次`);
+          }
+          if ((item.revision ?? 1) !== expectedRev) {
+            reject(409, 'BATCH_SUPERSEDED', '原条目已发生新修改，请重新发起通知而非重试旧批次');
+          }
+          if ((item.deliveredRevision ?? 0) >= expectedRev) {
+            reject(409, 'BATCH_SUPERSEDED', `条目 ${item.id} 修订版 ${expectedRev} 已被后续批次投递，旧批次已失效`);
+          }
+        }
+
         return {
-          ...current,
-          items: (current.items ?? []).map(item => {
-            if (!targetIds.has(item.id) || item.status === CHANGE_STATUS.VERIFIED) return item;
-            if ((item.revision ?? 1) !== frozenRevisionById.get(item.id)) {
-              activeInFlightDeliveries.delete(batchId);
-              reject(409, 'BATCH_SUPERSEDED', '原条目已发生新修改，请重新发起通知而非重试旧批次');
-            }
+          ...synced,
+          items: (synced.items ?? []).map(item => {
+            if (!targetIds.has(item.id)) return item;
             return {
               ...item,
               status: CHANGE_STATUS.NOTIFIED,
@@ -1632,7 +1775,7 @@ export async function retryBatchDelivery({
               updatedAt: now,
             };
           }),
-          batches: (current.batches ?? []).map(b => (b.batchId === batchId
+          batches: (synced.batches ?? []).map(b => (b.batchId === batchId
             ? {
                 ...b,
                 status: BATCH_STATUS.PREPARING,

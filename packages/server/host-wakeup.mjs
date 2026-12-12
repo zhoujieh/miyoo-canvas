@@ -439,18 +439,38 @@ export function createOrcaHostAdapter({
       try {
         const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
         const parsed = tryParseJson(stdout);
+        const sendResult = parsed && isObject(parsed.result) ? parsed.result : parsed;
+        const rawRequestId = sendResult?.requestId
+          ?? sendResult?.request_id
+          ?? (parsed && !isObject(parsed.result) ? parsed.id : sendResult?.id)
+          ?? parsed?.error?.requestId
+          ?? null;
+        const requestId = typeof rawRequestId === 'string' && rawRequestId.trim()
+          ? rawRequestId.trim()
+          : null;
         if (parsed && parsed.ok === false) {
-          return classifyOrcaError(
+          const classified = classifyOrcaError(
             new Error(parsed.error?.message ?? parsed.message ?? 'Orca send returned ok=false'),
             { phase: 'send', isReplay: Boolean(retryRequestId) },
           );
+          if (!classified.definiteNotSent && classified.unconfirmed && requestId) {
+            return { ...classified, requestId };
+          }
+          return classified;
         }
-        const sendResult = parsed && isObject(parsed.result) ? parsed.result : parsed;
-        const requestId = sendResult?.requestId
-          ?? sendResult?.request_id
-          ?? (parsed && !isObject(parsed.result) ? parsed.id : sendResult?.id)
-          ?? null;
-        if (!parsed || typeof requestId !== 'string' || !requestId.trim()) {
+        if (parsed && sendResult?.accepted === false) {
+          return {
+            ok: false,
+            definiteNotSent: false,
+            unconfirmed: true,
+            requestId,
+            reason: typeof sendResult?.reason === 'string' && sendResult.reason.trim()
+              ? sendResult.reason.trim()
+              : (requestId ? 'delivery_unconfirmed' : 'receipt_missing'),
+            message: sendResult?.message || '宿主已返回但未确认受理完成，已进入未确认保护状态',
+          };
+        }
+        if (!parsed || !requestId) {
           return {
             ok: false,
             definiteNotSent: false,
@@ -462,8 +482,8 @@ export function createOrcaHostAdapter({
         }
         return {
           ok: true,
-          accepted: sendResult?.accepted !== false,
-          requestId: requestId.trim(),
+          accepted: true,
+          requestId,
           raw: parsed,
         };
       } catch (error) {

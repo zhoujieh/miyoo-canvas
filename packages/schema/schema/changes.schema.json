@@ -148,7 +148,7 @@
           },
           "anchorState": {
             "type": "string",
-            "enum": ["located", "orphaned", "removed", "scene_missing"]
+            "enum": ["located", "orphaned", "missing", "removed", "scene_missing"]
           },
           "removedFromSource": {
             "type": "boolean"

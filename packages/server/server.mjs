@@ -401,10 +401,13 @@ export async function start({
       if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
       if (request.method === 'PATCH') {
         const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
-        const { status, body, targets } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
+        const { status, body, targets, changesMutated } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
         if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
           const boards = name === 'layout' ? (await load().catch(() => null))?.canvas?.scenes : body.data.scenes;
           announceWrite(events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
+        }
+        if (changesMutated) {
+          events.notifyChangesUpdated?.();
         }
         return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
       }
