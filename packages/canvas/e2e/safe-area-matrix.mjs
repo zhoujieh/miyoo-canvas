@@ -50,18 +50,21 @@ addEventListener('DOMContentLoaded', () => window.__order.push('ready'));`;
 const moduleScript = "window.__order.push('module')";
 const childScript = `window.sample = {
   first: performance.now(),
+  start: performance.timeOrigin,
   top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
   app: typeof window.WebViewJavascriptBridge,
   identified: !!document.querySelector('script[data-miyoo-board]'),
   login: localStorage.getItem('login'),
   cache: localStorage.getItem('statusBarCache'),
 };
+if (parent.__batchRuns) parent.__batchRuns.push(location.search);
 requestAnimationFrame(() => {
   sample.frame = performance.now();
   sample.waitingScript = performance.getEntriesByType('resource').some(entry =>
     entry.name.includes('/__miyoo/bridge.js?frame=') || entry.name.includes('/__miyoo/context.js?frame='));
 });`;
 let disabledLoads = 0, childLoads = 0;
+const batches = new Map();
 const probeServer = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://x');
   if (pathname === '/favicon.ico') return response.writeHead(204).end();
@@ -80,11 +83,19 @@ const probeServer = http.createServer((request, response) => {
   if (pathname === '/nested' || pathname === '/nested-self') {
     childLoads++;
     const external = pathname === '/nested-self';
+    const batch = batches.get(new URL(request.url, 'http://x').searchParams.get('batch'));
     const script = external ? '<script src="/child.js"></script>' : `<script nonce="bWl5b28tdGVzdA==">${childScript}</script>`;
-    return response.writeHead(200, {
+    const send = () => response.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': contentPolicy(external ? '/tt-self' : '/tt-none'),
+      'Content-Security-Policy': external ? contentPolicy('/tt-self') : batch ? noncePolicy : contentPolicy('/tt-none'),
     }).end(`<!doctype html><html><head>${script}</head><body>内嵌业务页</body></html>`);
+    if (!batch) return send();
+    // Chrome 的单来源 HTTP/1.1 连接池最多同时承载六个请求。实测有六个未结束的请求才一起回包。
+    batch.urls.push(request.url);
+    if (batch.released) return send();
+    batch.pending.push(send);
+    if (batch.pending.length === 6) batch.release();
+    return;
   }
   if (pathname === '/child.js') {
     return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(childScript);
@@ -663,9 +674,13 @@ try {
         source: `if (window === top) {
           window.probeScripts = [];
           window.heldRequests = [];
+          window.releases = [];
           addEventListener('message', event => {
             const frame = [...document.querySelectorAll('.board-live-frame')].find(f => f.contentWindow === event.source);
             const board = frame?.closest('[data-board]')?.dataset.board;
+            if (event.data?.type === 'board-request' && /^[a-f0-9]{36}$/.test(event.data.nonce)) {
+              window.releases.push(board);
+            }
             if (event.data?.type === 'board-request' && window.holdBoard && board === window.holdBoard) {
               event.stopImmediatePropagation();
               window.heldRequests.push(event.data);
@@ -821,6 +836,76 @@ try {
       }
       assert.deepEqual(await readProbe('r3-phone'), parentBefore, '子页加载不改变父画板上下文或重取父页');
       await evalProbeBoard('r3-phone', "document.querySelector('#nested').remove()");
+      // 每组在同一轮浏览器任务里启动所有子页，指明唯一 URL，分别核对服务端取页和首脚本执行次数。
+      const concurrentResults = [];
+      for (const path of ['/nested', '/nested-self']) {
+        for (const count of [6, 8]) {
+          const name = path.slice(1) + '-' + count;
+          const batch = { urls: [], pending: [], released: false };
+          batch.release = () => {
+            if (batch.released) return;
+            batch.released = true;
+            batch.peak = batch.pending.length;
+            for (const send of batch.pending.splice(0)) send();
+          };
+          batches.set(name, batch);
+          const urls = Array.from({ length: count }, (_, i) => path + '?batch=' + name + '&slot=' + i);
+          const deadline = setTimeout(batch.release, 1000);
+          try {
+            const { samples, runs } = await evalProbeBoard('r3-phone', `(async () => {
+              const urls = ${JSON.stringify(urls)};
+              window.__batchRuns = [];
+              const frames = urls.map((url, index) => {
+                const frame = document.createElement('iframe');
+                frame.src = url;
+                frame.style.cssText = 'position:fixed;top:' + index * 30 + 'px;left:0;width:100px;height:26px';
+                return frame;
+              });
+              try {
+                document.body.prepend(...frames);
+                const limit = performance.now() + 6500;
+                while (!frames.every(f => f.contentWindow.sample?.frame && f.contentDocument.readyState === 'complete')) {
+                  if (performance.now() > limit) throw Error('并发子页未完成');
+                  await new Promise(resolve => setTimeout(resolve, 20));
+                }
+                return { samples: frames.map(f => ({ ...f.contentWindow.sample,
+                  finalIdentity: !!f.contentDocument.querySelector('script[data-miyoo-board]'),
+                  finalApp: typeof f.contentWindow.WebViewJavascriptBridge,
+                })), runs: [...window.__batchRuns] };
+              } finally {
+                frames.forEach(frame => frame.remove());
+                delete window.__batchRuns;
+              }
+            })()`);
+            const range = field => {
+              const values = samples.map(sample => sample[field]);
+              return [Math.min(...values), Math.max(...values)].map(n => Math.round(n * 10) / 10);
+            };
+            const [earliest, latest] = range('start');
+            console.log('实测 子页并发', name, JSON.stringify({
+              started: count, peak: batch.peak, spreadMs: Math.round(latest - earliest), requests: batch.urls.length,
+              scripts: runs.length, firstMs: range('first'), frameMs: range('frame'),
+            }));
+            assert.equal(batch.peak, 6, name + ' 上游必须同时收到六个请求');
+            assert.ok(latest - earliest < 300, name + ' 所有子页须并发启动');
+            assert.deepEqual(batch.urls.sort(), [...urls].sort(), name + ' 每个子页只取一次');
+            assert.deepEqual(runs.sort(), urls.map(url => new URL(url, probeOrigin).search).sort(), name + ' 业务首脚本各执行一次');
+            for (const sample of samples) {
+              assert.deepEqual([sample.identified, sample.app, sample.finalIdentity, sample.finalApp,
+                sample.top, sample.login, sample.cache], [false, 'undefined', false, 'undefined', '0px', 'shared-login', null]);
+            }
+            concurrentResults.push({ name, samples });
+          } finally {
+            clearTimeout(deadline);
+            batch.release();
+            batches.delete(name);
+          }
+        }
+      }
+      for (const { name, samples } of concurrentResults) {
+        assert.ok(samples.every(s => s.first < 1000 && s.frame < 1200), name + ' 不应等待身份超时');
+      }
+      assert.deepEqual(await readProbe('r3-phone'), parentBefore, '子页并发期间父画板保持不变');
       // 刻意覆写手机和一块平板的适配器缓存，另一块同规格平板不能串值。
       const writeHeight = (id, height) => evalProbeBoard(id,
         `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: ${height} }))`);
@@ -889,7 +974,9 @@ try {
       assert.equal(probeRequests.length, ordinaryCount + 3, '并发刷新每板只请求一次');
       const bindCount = () => b.networkRequests.filter(url => url === r3App.origin + '/api/frame-context').length;
       const bound = bindCount();
-      assert.equal(bound, 10, '三板初次、交错刷新、并发刷新确认上下文，另一次放行无桥文档');
+      const releases = await b.evaluate(() => window.releases);
+      assert.deepEqual(releases, Array(2 + 6 + 8 + 6 + 8).fill('r3-phone'), '同源子页经实际父桥放行');
+      assert.equal(bound - releases.length, 10, '三板初次、交错刷新、并发刷新确认上下文，另一次放行无桥文档');
       await evalProbeBoard('r3-tablet-copy', `location.replace(${JSON.stringify(probeOrigin + '/outside')})`);
       const outside = await waitFor(() => b.evaluate(() => window.outsideRequested && window.outsideResult),
         '外站首脚本读取窗口名并尝试索取身份', 5000);

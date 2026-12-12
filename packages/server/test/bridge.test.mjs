@@ -156,7 +156,7 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
     styleSheets: [],
   };
   const window = {
-    parent, origin, innerWidth: viewport.w, innerHeight: viewport.h, scrollX: 0, scrollY: 0,
+    parent, top: parent, origin, innerWidth: viewport.w, innerHeight: viewport.h, scrollX: 0, scrollY: 0,
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener() {},
   };
@@ -180,8 +180,22 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
     for (const fn of batch) fn();
   };
   const plain = value => JSON.parse(JSON.stringify(value));
-  return { send, signals, flushRaf, rafQueue, listeners, plain };
+  return { send, signals, flushRaf, rafQueue, listeners, plain, window };
 }
+
+test('子帧桥只接受同源直属子窗口的放行消息，不转交身份 UUID', async () => {
+  const { send, signals, window } = linkBridge();
+  const child = { parent: window };
+  const release = { type: 'nested-release', nonce: 'a'.repeat(36) };
+  const requests = () => signals.filter(m => m.type === 'board-request');
+  await send(release, child, 'https://outside.example');
+  await send(release, { parent: {} });
+  await send({ ...release, nonce: crypto.randomUUID() }, child);
+  assert.equal(requests().length, 0);
+  await send(release, child);
+  assert.equal(requests().length, 1);
+  assert.equal(requests()[0].nonce, release.nonce);
+});
 
 test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {
   const btn = {

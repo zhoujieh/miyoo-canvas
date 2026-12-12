@@ -1597,6 +1597,41 @@
     } catch { return null; }
   }
 
+  // 外部引导脚本可能在预加载的桥请求之后才分到连接。子页尚未执行脚本时，
+  // 父桥也能从同源文档已解析的首个标签取得放行凭据。两边在同一事件循环中只取一次。
+  const pendingChildren = new Map();
+  let childCheck = 0;
+  function forwardRelease(key) {
+    if (typeof key !== 'string' || !/^[a-f0-9]{36}$/.test(key)) return;
+    send({ type: window.parent === window.top ? 'board-request' : 'nested-release', nonce: key });
+  }
+  function checkChildren() {
+    childCheck = 0;
+    for (const [frame, until] of pendingChildren) {
+      if (!frame.isConnected || Date.now() >= until) {
+        pendingChildren.delete(frame);
+        continue;
+      }
+      const doc = sameOriginFrame(frame);
+      if (doc?.readyState !== 'loading') continue; // src 刚变时仍可能读到上一份已完成的文档。
+      const marker = doc.querySelector('script[data-miyoo-frame]');
+      if (!marker) continue;
+      pendingChildren.delete(frame);
+      const key = marker.dataset.miyooRelease;
+      if (!key) continue;
+      delete marker.dataset.miyooRelease;
+      forwardRelease(key);
+    }
+    if (pendingChildren.size) childCheck = later(checkChildren, 16);
+  }
+  function watchChild(frame) {
+    if (!frame.src || frame.hasAttribute('srcdoc') || !frame.isConnected) return;
+    try { if (new URL(frame.src).origin !== window.origin) return; } catch { return; }
+    // 只在新文档到达前短暂观察，已加载、移除或页面离开时立即收回。
+    pendingChildren.set(frame, Date.now() + 2000);
+    if (!childCheck) childCheck = later(checkChildren, 0);
+  }
+
   function nestedDocument(record) {
     const doc = sameOriginFrame(record.frame);
     if (doc !== record.document) {
@@ -1609,13 +1644,16 @@
   function scanNested() {
     for (const [frame,record] of nestedFrames) if (!frame.isConnected) {
       disconnectNested(record);
+      pendingChildren.delete(frame);
       frame.removeEventListener('load',record.load);
       nestedFrames.delete(frame);
     }
     for (const frame of document.querySelectorAll('iframe')) {
       if (nestedFrames.has(frame)) continue;
       const record = {frame,frameId:crypto.randomUUID(),pending:new Map(),points:{}};
-      const connect = () => {
+      const connect = event => {
+        if (event?.type === 'load') pendingChildren.delete(frame);
+        if (!binding) return;
         const doc = nestedDocument(record);
         if (!doc) return;
         if (doc.URL === 'about:blank' && (frame.hasAttribute('src') || frame.hasAttribute('srcdoc'))) return;
@@ -1627,14 +1665,28 @@
         }
       };
       record.load = connect;
-      nestedFrames.set(frame,record);frame.addEventListener('load',connect);connect();
+      nestedFrames.set(frame, record);
+      frame.addEventListener('load', connect);
+      watchChild(frame);
+      connect();
     }
   }
 
   function startNested() {
-    if (nestedObserver) return;
-    nestedObserver = new MutationObserver(scanNested);
-    nestedObserver.observe(document.documentElement,{childList:true,subtree:true});scanNested();
+    if (nestedObserver) {
+      for (const record of nestedFrames.values()) record.load();
+      return;
+    }
+    nestedObserver = new MutationObserver(changes => {
+      let changed = false;
+      for (const change of changes) {
+        if (change.type === 'childList') changed = true;
+        else if (change.target.localName === 'iframe') watchChild(change.target);
+      }
+      if (changed) scanNested();
+    });
+    nestedObserver.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    scanNested();
   }
 
   function nestedSelector(record, selector) {
@@ -1673,6 +1725,7 @@
     if (!record.connected || data.frameId !== record.frameId || data.token !== record.token) return;
     if (data.type === 'pagehide') {
       disconnectNested(record);
+      watchChild(record.frame);
     } else if (data.type === 'state') {
       if (!record.synced) {
         record.synced = true;
@@ -2580,6 +2633,9 @@
     if (binding) send({ type, ...binding, ...detail });
   }
   window.addEventListener('pagehide', () => {
+    pendingChildren.clear();
+    unlater(childCheck);
+    childCheck = 0;
     changeCanvasTool('preview');
     resetAllStyles();
     clearLinkAnchors();
@@ -2603,10 +2659,19 @@
   window.addEventListener('keyup', event => { if (event.code === 'Space') releaseSpace(); });
   window.addEventListener('blur', releaseSpace);
 
+  // 宿主的 init 要等 load，而 load 又等嵌套页。先观察子文档，普通桥握手仍须等 init。
+  if (!sandboxed && script?.dataset.miyooBoard) startNested();
+
   let pageObserver;
   window.addEventListener('message', async event => {
     const data = event.data;
     if (event.source !== window.parent) {
+      // 子页首脚本前可能尚未完成普通桥握手。只转发同源直属子帧的放行凭据，不能转发身份 UUID。
+      if (data?.channel === channel && data.type === 'nested-release') {
+        if (sandboxed || event.origin !== window.origin || event.source?.parent !== window) return;
+        forwardRelease(data.nonce);
+        return;
+      }
       receiveNested(event);
       receiveNestedLinkEvent(event);
       return;

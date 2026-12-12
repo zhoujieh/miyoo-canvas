@@ -30,16 +30,28 @@ function loadBridgeScript() {
 const bridgePath = '/__miyoo/bridge.js';
 const bridgeScript = loadBridgeScript();
 const bindPath = '/__miyoo/frame.js';
-// 只有直属画板向宿主确认身份。子页通过同源脚本请求声明无需身份，不能给其他来源绑定画板。
+// 只有直属画板向宿主确认身份。同源子页通过已经加载的父桥放行，不再占用业务来源的连接。
 const bindScript = `(() => {
   const script = document.currentScript;
-  const { miyooCanvasOrigin, miyooFrame } = script.dataset;
+  const { miyooCanvasOrigin, miyooFrame, miyooRelease } = script.dataset;
   if (!/^[a-f0-9-]{36}$/.test(miyooFrame)) return;
   if (parent !== window && parent === top && window.origin !== 'null' &&
       (!location.ancestorOrigins?.length || location.ancestorOrigins[0] === miyooCanvasOrigin)) {
     parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
     return;
   }
+  if (parent !== top && window.origin !== 'null') {
+    try {
+      if (parent.origin === window.origin && parent.document.documentElement.hasAttribute('data-miyoo-bridge')) {
+        if (miyooRelease) {
+          delete script.dataset.miyooRelease;
+          parent.postMessage({ channel: 'miyoo-bridge/1', type: 'nested-release', nonce: miyooRelease }, window.origin);
+        }
+        return;
+      }
+    } catch { /* 跨源父页不可访问，也不向它发送凭据。 */ }
+  }
+  // 独立嵌入或跨源父页没有可用的同源父桥，沿用无身份加载。
   if (script.src) {
     // 仅同源外部脚本可用时，子页导入不含身份的空模块，释放当前文档的等待。
     import('${bindPath}?plain=' + miyooFrame).catch(() => {});
@@ -464,12 +476,13 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
     (trusted ? ' data-miyoo-trusted-types="true"' : '');
   const nonceAttr = scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '';
   const prelude = frame ? '<script' + (inlineAllowed ? '' : ' src="' + bindPath + '"') +
-    common + ' data-miyoo-frame="' + frame + '"' + nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
+    common + ' data-miyoo-frame="' + frame.nonce + '" data-miyoo-release="' + frame.release + '"' +
+    nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
   function bridgeTag(bound) {
     const pc = bound?.isPc ?? isPc;
     const area = bound?.safeArea ?? (frame ? null : safeArea);
     const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
-    const src = frame && !bound ? bridgePath + (inlineAllowed ? '?plain=' : '?frame=') + frame : bridgePath;
+    const src = frame && !bound ? bridgePath + (inlineAllowed ? '?plain=' : '?frame=') + frame.nonce : bridgePath;
     return '<script src="' + src + '"' + common +
       (!pc && area ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(area)) + '"' : '') +
       (pc ? ' data-miyoo-pc="true"' : '') +
@@ -790,7 +803,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       else headers['content-length'] = Buffer.byteLength(body);
       for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
       response.writeHead(status, headers);
-      if (typeof body !== 'string') await finishFrame(response, service, boardContext, frame, body);
+      if (typeof body !== 'string') await finishFrame(response, service, boardContext, frame.nonce, body);
       else response.end(body);
     } catch {
       fail();
