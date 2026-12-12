@@ -243,13 +243,13 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     });
   }, [active, selectedFrame, selectedDocument, runZoomCommand]);
 
-  const select = useCallback(id => {
+  const select = useCallback((id, user = true) => {
     behavior.current = 'free';
-    onSelect(id);
+    onSelect(id, user);
   }, [onSelect]);
   const follow = useCallback((id, animate) => {
     stopCamera();
-    select(id);
+    select(id, false);
     fitView('focus', id, animate ?? true);
   }, [select, fitView]);
 
