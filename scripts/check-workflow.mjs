@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+export const limits = { seats: 4, reviews: 5, retries: 2 };
 const stages = {
   backlog: ['Backlog', 'todo'], ready: ['Ready', 'todo'],
   'in-progress': ['In Progress', 'in-progress'], 'in-review': ['In Review', 'in-review'],
@@ -10,7 +11,7 @@ const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const named = value => typeof value === 'string' && value.trim() !== '';
 
 // 消费一次采集的离线快照，不发起派工、推送、合入或删除。
-export function checkWorkflow({ issues, action, number, lockOwner, runId }) {
+export function checkWorkflow({ issues, action, number, lockOwner, runId, manual, reviewer }) {
   const errors = [];
   const check = (ok, reason) => { if (!ok) errors.push(reason); };
   const seats = new Set(), reviews = new Set(), seen = new Set();
@@ -32,44 +33,57 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId }) {
     if (running || claimed || (stage === 'in-progress' &&
       !(labels.includes('blocked') && issue.waitingForUser === true && running === false && claimed === false))) seats.add(id);
   }
-  check(seats.size <= 4, '执行超出四席');
+  check(seats.size <= limits.seats, '执行超出四席');
   if (action === 'audit') return errors;
   const issue = issues.find(i => i.id === number);
   if (!issue) return [...errors, '目标 Issue 缺失'];
   const { labels, workspace, delivery, review, head, branch } = issue;
-  if (action === 'retry') {
-    check(!issue.closed && labels.includes('in-progress') && !labels.includes('blocked'), '不可返工');
-    check(Number.isInteger(issue.retries) && issue.retries >= 0 && issue.retries < 2, '返工次数超限或缺失');
-    check(named(workspace?.id) && workspace.id === delivery?.workspaceId, '返工工作区不符');
-    return errors;
-  }
-  if (action === 'claim') {
+  const starting = ['claim', 'resume', 'retry', 'review'].includes(action);
+  if (starting) {
     check(named(runId) && lockOwner === runId, '未持有本轮认领锁');
-    check(!issue.closed && labels.includes('ready') && !labels.includes('blocked') &&
-      issue.claimed === false && issue.running === false, '不可认领');
-    check(['goal', 'scope', 'acceptance'].every(key => named(issue.spec?.[key])), '任务书缺项');
+    check(!issue.closed && !labels.includes('blocked') && !issue.running && !issue.claimed, '目标已占用、关闭或阻塞');
+    check(seats.has(number) || seats.size < limits.seats, '无可用席位');
     check(issue.dependenciesMet === true && issue.conflictFree === true, '前置或冲突待核');
-    check(seats.size < 4 && reviews.size < 5, '无空位或验收积压');
-    return errors;
+    if (action === 'claim') {
+      check(labels.includes('ready'), '不可认领');
+      check(['goal', 'scope', 'acceptance'].every(key => named(issue.spec?.[key])), '任务书缺项');
+      check(manual === true || reviews.size < limits.reviews, '自动认领暂停，待验收积压');
+      return errors;
+    }
+    check(labels.includes('in-progress') || (action === 'retry' && labels.includes('in-review')), '不可续派');
+    check(named(workspace?.id) && workspace.id === delivery?.workspaceId, '须复用原工作区');
+    if (action === 'retry') {
+      check(Number.isSafeInteger(issue.retries) && issue.retries >= 0 &&
+        (issue.retries < limits.retries || (issue.approvedByAjie === true && named(issue.approval) && issue.approvedRound === issue.retries + 1)), '返工次数超限或缺失');
+      return errors;
+    }
+    if (action === 'resume') return errors;
   }
-  check(['merge', 'remove-local', 'remove-remote'].includes(action), '动作无效');
+  check(['deliver', 'review', 'merge', 'remove-local', 'remove-remote'].includes(action), '动作无效');
   check(named(workspace?.id) && workspace.id === delivery?.workspaceId, '交付工作区不符');
   check(new RegExp('^issue-' + number + '-[一-龥a-zA-Z0-9-]*[一-龥][一-龥a-zA-Z0-9-]*$').test(branch) &&
     branch === delivery?.branch && issue.upstream === 'origin/' + branch &&
     Array.isArray(issue.activeBranches) && issue.activeBranches.length === 1 && issue.activeBranches[0] === branch, '任务分支不符');
   check(sha(head) && head === delivery?.sha && head === issue.remote && issue.localOnly === false, '交付提交或远端不符');
-  if (action === 'merge') {
-    check(!issue.closed && labels.includes('in-progress') && !labels.includes('blocked'), '不可合入');
+  if (['deliver', 'review', 'merge'].includes(action)) {
+    check(!issue.closed && labels.includes('in-progress') && !labels.includes('blocked'), '不在可交付阶段');
+    check(new RegExp('\\bRefs #' + number + '\\b').test(issue.message) &&
+      !/\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#\d+/i.test(issue.message), '提交引用不符');
+    if (action === 'deliver') return errors;
+    const agent = action === 'review' ? reviewer : review?.agent;
+    check(named(agent) && Array.isArray(issue.implementers) && issue.implementers.length &&
+      issue.implementers.every(i => named(i.agent) && named(i.dispatch) &&
+        i.agent.trim().toLowerCase() !== agent.trim().toLowerCase()), '评审不独立');
+    if (action === 'review') return errors;
+    check(!issue.running && !issue.claimed, '尚有执行者');
+
     check(issue.previousPreviewVerified === true, '上次预览未核对');
     check(issue.tests?.passed === true && issue.tests.sha === head, '验收提交不符');
     check(review?.passed === true && review.sha === head && review.issue === number && review.readOnly === true &&
       named(workspace?.id) && review.workspaceId === workspace.id &&
       named(review.record) && sha(issue.main) && review.base === issue.main, '评审记录或基线不符');
-    check(named(review?.agent) && named(review?.dispatch) && Array.isArray(issue.implementers) &&
-      issue.implementers.length && issue.implementers.every(i => named(i.agent) && named(i.dispatch) &&
-        i.agent.trim().toLowerCase() !== review.agent.trim().toLowerCase() && i.dispatch.trim() !== review.dispatch.trim()), '评审不独立');
-    check(new RegExp('\\bRefs #' + number + '\\b').test(issue.message) &&
-      !/\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#\d+/i.test(issue.message), '提交引用不符');
+    check(named(review?.dispatch) && Array.isArray(issue.implementers) &&
+      issue.implementers.every(i => i.dispatch?.trim() !== review.dispatch.trim()), '评审派工冲突');
   } else {
     check(issue.closed && issue.accepted === head && named(issue.acceptanceRecord), '缺少本轮人工验收');
     check(workspace?.source === 'auto' && issue.running === false && issue.claimed === false, '现场不允许回收');

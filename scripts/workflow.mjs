@@ -1,0 +1,373 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { checkWorkflow, limits } from './check-workflow.mjs';
+
+const repo = 'zhoujieh/miyoo-ux-canvas';
+const project = 'PVT_kwHOALfIWM4BvaXL';
+const marker = 'miyoo-workflow ';
+const dispatchActions = ['claim', 'auto', 'resume', 'retry', 'review'];
+const usage = 'npm run workflow -- audit|claim|auto|resume|retry|review|deliver|merge|in-review <单号> [--run 本轮ID] [--agent 评审类型]';
+const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 20);
+class Refusal extends Error {}
+function requireFact(value, reason) {
+  if (!value) throw new Refusal(reason);
+}
+
+// 不透传外部命令的错误正文、路径、凭据或评论。所有外部查询均只读。
+function run(bin, args) {
+  return execFileSync(bin === 'orca' ? process.env.ORCA_CLI_COMMAND || 'orca' : bin, args, {
+    stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 30000,
+  }).trim();
+}
+
+function lockOwner(common) {
+  const dir = join(common, 'miyoo-dispatch.lock');
+  const file = join(dir, 'owner');
+  requireFact(lstatSync(dir).isDirectory() && lstatSync(file).isFile(), '认领锁类型异常');
+  return readFileSync(file, 'utf8').replace(/\r?\n$/, '');
+}
+
+const query = `query($endCursor:String) {
+  repository(owner:"zhoujieh",name:"miyoo-ux-canvas") {
+    issues(first:100,states:OPEN,after:$endCursor) {
+      pageInfo {hasNextPage endCursor}
+      nodes {number body labels(first:100){nodes{name} pageInfo{hasNextPage}}
+        projectItems(first:100){nodes{project{id} fieldValueByName(name:"Status"){
+          ... on ProjectV2ItemFieldSingleSelectValue {name}
+        }} pageInfo{hasNextPage}}
+      }
+    }
+  }
+}`;
+
+function parseSpec(body) {
+  const sections = {};
+  for (const part of body.split(/^#{1,6}[ \t]+/m).slice(1)) {
+    const [title, ...lines] = part.split('\n');
+    const key = ['目标', '范围', '验收标准'].find(name => title.startsWith(name));
+    if (key) sections[key] = lines.join('\n').trim();
+  }
+  return { goal: sections.目标, scope: sections.范围, acceptance: sections.验收标准 };
+}
+
+function workers(orca) {
+  const all = [], cursors = new Set(), ids = new Set();
+  let cursor;
+  do {
+    const page = orca('orchestration', 'worker-list', '--limit', '100', ...(cursor ? ['--cursor', cursor] : []));
+    requireFact(page.scope.source === 'all', 'Worker 查询受当前 Run 限制，请从未绑定 Run 的本机终端核对');
+    requireFact((page.warnings ?? []).every(w => /^Showing \d+ of \d+ Dispatches,/.test(w) && page.nextCursor),
+      'Worker 列表有未处理警告');
+    for (const row of page.workers) {
+      requireFact(row.dispatchId && !ids.has(row.dispatchId), 'Worker 分页出现重复或缺失派工标识');
+      ids.add(row.dispatchId);
+      all.push(row);
+    }
+    cursor = page.nextCursor;
+    requireFact(!cursors.has(cursor), 'Worker 分页游标重复');
+    cursors.add(cursor);
+  } while (cursor);
+  return all;
+}
+
+function active(row) {
+  return !['stopped', 'succeeded', 'failed'].includes(row.state) ||
+    row.liveness !== 'exited' || ['active', 'release_unknown', 'release_pending'].includes(row.terminalState);
+}
+
+// 最新仓主记录决定本轮。无法解析、同一评论多行或旧评论回改，都不得回落到先前的通过结论。
+function records(gh, number) {
+  const pages = gh('repos/' + repo + '/issues/' + number + '/comments?per_page=100', '--paginate', '--slurp');
+  const owner = pages.flat().filter(c => c.user.login === 'zhoujieh' && c.author_association === 'OWNER');
+  const entries = [];
+  for (const c of owner) {
+    const lines = c.body.split(/\r?\n/).map(line => line.trim()).filter(line => /^miyoo-workflow\b/.test(line));
+    if (!lines.length) continue;
+    let data;
+    try {
+      if (lines.length === 1 && lines[0].startsWith(marker)) data = JSON.parse(lines[0].slice(marker.length));
+    } catch { /* 无效记录保留位置，禁止回退 */ }
+    entries.push({ data, id: c.id, time: Date.parse(c.updated_at), created: Date.parse(c.created_at) });
+  }
+  const last = entries.at(-1);
+  if (last && (last.created !== last.time || last.id !== owner.at(-1).id || entries.some(e => e.time > last.time))) last.data = undefined;
+  return { entries, owner };
+}
+
+function source(read) {
+  const git = (...args) => read('git', args);
+  const gh = (...args) => JSON.parse(read('gh', ['api', ...args]));
+  const orca = (...args) => {
+    const reply = JSON.parse(read('orca', [...args, '--environment', 'local', '--json']));
+    requireFact(reply.ok && reply.result, 'Orca 未返回完整结果');
+    return reply.result;
+  };
+  return { git, gh, orca };
+}
+
+function snapshot({ git, gh, orca }, number) {
+  const pages = gh('graphql', '--paginate', '--slurp', '-f', 'query=' + query);
+  const rows = pages.flatMap(page => {
+    requireFact(!page.errors, 'GitHub 查询不完整');
+    return page.data.repository.issues.nodes;
+  });
+  requireFact(!pages.at(-1).data.repository.issues.pageInfo.hasNextPage, 'Issue 分页不完整');
+  const list = orca('worktree', 'list', '--repo', 'name:miyoo-ux-canvas', '--limit', '500');
+  requireFact(!list.truncated && list.totalCount === list.worktrees.length && !list.hostScope.omittedHostIds.length,
+    '工作区范围不完整');
+  const trees = list.worktrees;
+  const main = trees.filter(t => t.isMainWorktree);
+  requireFact(main.length === 1 && main[0].workspaceStatus === 'todo' && main[0].branch === 'refs/heads/main',
+    '主工作区应停在 main 和待办');
+  const pool = workers(orca);
+  for (const worker of pool.filter(active)) {
+    // 旧版已完成且工作区已回收的记录没有进程字段，不据此推断仍在派工。
+    if (worker.state === 'succeeded' && worker.liveness === 'unverifiable' &&
+        !worker.terminalState && !trees.some(t => t.id === worker.workspace)) continue;
+    requireFact(typeof worker.workspace === 'string' && worker.workspace, '存在无法定位的执行者');
+    if (worker.workspace?.startsWith(main[0].repoId + '::')) {
+      requireFact(trees.some(t => t.id === worker.workspace && t.linkedIssue), '存在无法归单的执行者，须先对账');
+    }
+  }
+  const issues = rows.map(row => {
+    const id = row.number;
+    requireFact(!row.labels.pageInfo.hasNextPage && !row.projectItems.pageInfo.hasNextPage, '标签或看板分页不完整');
+    const items = row.projectItems.nodes.filter(item => item.project.id === project);
+    requireFact(items.length === 1, '#' + id + ' 缺少唯一看板项');
+    const matches = trees.filter(t => t.linkedIssue === id);
+    requireFact(matches.length <= 1, '#' + id + ' 绑定多个工作区，须先对账');
+    const tree = matches[0];
+    const history = tree ? pool.filter(w => w.workspace === tree.id) : [];
+    if (tree) requireFact(!tree.parentWorktreeId && !tree.isArchived && tree.hostId === 'local', '#' + id + ' 工作区层级或来源异常');
+    const labels = row.labels.nodes.map(l => l.name);
+    const running = history.some(active);
+    const claimed = history.some(w => active(w) && w.liveness !== 'live');
+    const after = history[0]?.dispatchId ?? null;
+    const issue = { id, closed: false, labels, board: items[0].fieldValueByName?.name, running,
+      claimed, after, history, spec: parseSpec(row.body), bodyHash: hash(row.body),
+      workspace: tree && { id: tree.id, issue: tree.linkedIssue, name: tree.displayName, status: tree.workspaceStatus },
+      branch: tree?.branch?.replace(/^refs\/heads\//, ''), head: tree?.head };
+    // 没有停工证据的 blocked 保守占位。仅停工并由仓主确认只等用户时释放。
+    if (labels.includes('blocked') && labels.includes('in-progress') && !running && after) {
+      const pause = records(gh, id).entries.at(-1)?.data;
+      issue.waitingForUser = pause?.action === 'pause' && pause.after === after &&
+        pause.sha === issue.head && pause.waitingForUser === true && pause.stopped === true;
+    }
+    return issue;
+  });
+  const target = issues.find(i => i.id === number);
+  requireFact(target, '目标不是本仓开放 Issue');
+  for (const tree of trees) {
+    if (tree.isMainWorktree) continue;
+    if (tree.branch?.startsWith('refs/heads/issue-' + number + '-') || tree.displayName?.startsWith('issue-' + number + '-')) {
+      requireFact(tree.linkedIssue === number, '同编号工作区绑定不符');
+    }
+    if (pool.some(w => w.workspace === tree.id && active(w))) {
+      requireFact(issues.some(i => i.id === tree.linkedIssue), '执行者未绑定开放 Issue');
+    }
+  }
+  const local = git('for-each-ref', '--format=%(refname) %(objectname) %(upstream)', 'refs/heads').split('\n').map(l => l.split(' '));
+  const remote = git('ls-remote', '--heads', 'origin').split('\n').map(l => l.split('\t').reverse());
+  const base = remote.find(([ref]) => ref === 'refs/heads/main')?.[1];
+  requireFact(/^[0-9a-f]{40}$/.test(base) && base === main[0].head && local.some(([ref, sha]) =>
+    ref === 'refs/heads/main' && sha === base), '本地 main、Orca 与远端基线不同步');
+  target.main = base;
+  target.activeBranches = [...new Set([...local, ...remote].map(([ref]) => ref.replace(/^refs\/heads\//, ''))
+    .filter(b => b.startsWith('issue-' + number + '-')))];
+  target.earlier = issues.filter(i => i.id < number && i.labels.includes('ready') &&
+    !i.labels.includes('blocked')).map(i => i.id).sort((a, b) => a - b);
+  if (target.workspace) {
+    const ref = 'refs/heads/' + target.branch;
+    const localBranch = local.find(([name]) => name === ref);
+    requireFact(localBranch && localBranch[1] === target.head, '工作区与本地分支不一致');
+    target.upstream = localBranch[2]?.replace(/^refs\/remotes\//, '');
+    target.remote = remote.find(([name]) => name === ref)?.[1];
+    target.message = git('log', '-1', '--format=%B', ref);
+    target.delivery = { branch: target.branch, sha: target.head, workspaceId: target.workspace.id };
+  } else requireFact(!target.activeBranches.length, '同编号分支未绑定工作区');
+  return { issues, target };
+}
+
+function receipt(orca, issue, dispatch) {
+  requireFact(/^ctx_[a-z0-9]+$/.test(dispatch) && issue.history.some(w => w.dispatchId === dispatch),
+    '派工回执不属于目标工作区');
+  const { dispatch: d, worker } = orca('orchestration', 'worker-show', '--dispatch', dispatch, '--full');
+  requireFact(d.id === dispatch && worker.dispatchId === dispatch && worker.worktreeId === issue.workspace.id &&
+    /^[a-z0-9-]+$/.test(worker.startOptions.agent), '无法核实回执或 Agent');
+  return { dispatch, agent: worker.startOptions.agent, completed: Date.parse(d.completedAt),
+    succeeded: worker.state === 'succeeded' && d.status === 'completed' };
+}
+
+function same(data, fields) {
+  return data && Object.entries(fields).every(([key, value]) => data[key] === value);
+}
+
+function evidence(source, issue, action, runId, reviewer) {
+  const { entries, owner } = records(source.gh, issue.id);
+  const last = entries.at(-1);
+  const data = last?.data;
+  const { id, after, head, main, workspace, bodyHash } = issue;
+  const launching = dispatchActions.includes(action);
+  const required = { action, base: main, sha: head ?? null, after };
+  if (launching) {
+    required.round = hash([id, runId]);
+    required.context = hash([bodyHash, workspace?.id, [...issue.labels].sort()]);
+    required.dependenciesMet = true;
+    required.conflictFree = true;
+  }
+  if (action === 'auto' && issue.earlier.length) required.earlierChecked = issue.earlier.join(',');
+  if (action === 'resume') required.notRetry = true;
+  if (action === 'review') required.reviewer = reviewer;
+  if (['review', 'merge', 'deliver'].includes(action)) required.publishable = true;
+  if (action === 'merge') Object.assign(required, {
+    testsPassed: true, reviewPassed: true, readOnly: true, previousPreviewVerified: true,
+  });
+  if (action === 'in-review') required.previewVerified = true;
+  const example = { ...required };
+  if (action === 'retry' && Number.isSafeInteger(data?.retries) && data.retries >= limits.retries) {
+    example.approvedRound = data.retries + 1;
+    example.approvedByAjie = true;
+    example.approval = '本单仓主单独记录的本轮特批评论 URL';
+  }
+  if (required.earlierChecked) example.skipped = Object.fromEntries(issue.earlier.map(i => [i, '依赖或冲突']));
+  if (action === 'retry') example.retries = '核对后填已用自动返工次数（整数）';
+  if (action === 'review' || action === 'merge') example.implementations = ['本轮全部实现派工ID'];
+  const hint = '\n原单仓主另起一行，核实后填写（不得照抄未核实结论）\n' + marker + JSON.stringify(example);
+  requireFact(same(data, required), '缺少本轮有效的原单记录或最新记录与动作不一致' + hint);
+  if (required.earlierChecked) requireFact(issue.earlier.every(i => ['依赖', '冲突'].includes(data.skipped?.[i])),
+    '须核实编号更小的 Ready；每单只能填「依赖」或「冲突」' + hint);
+  const prior = entries.slice(0, -1);
+  if (launching) requireFact(!prior.some(e => e.data?.round === required.round && e.data.after !== after),
+    '本轮已有后续派工，禁止重复启动');
+  const conflict = prior.findLast(e => e.data?.action === action &&
+    e.data.after === after && e.data.sha === required.sha && e.data.round === required.round);
+  if (conflict && JSON.stringify(conflict.data) !== JSON.stringify(data)) {
+    requireFact(data.supersedes === conflict.id, '同轮记录冲突，请核实后显式追加 supersedes 数值 ' + conflict.id + hint);
+  }
+  requireFact(Number.isFinite(last.created) && last.time === last.created, '记录经过编辑，请在原单追加当前证据' + hint);
+  const fields = { dependenciesMet: data.dependenciesMet, conflictFree: data.conflictFree, localOnly: !data.publishable };
+  if (action === 'retry') {
+    const previous = entries.slice(0, -1).map(e => e.data).filter(d => d?.action === 'retry' &&
+      d.after !== after && Number.isSafeInteger(d.retries));
+    requireFact(Number.isSafeInteger(data.retries) && data.retries >= 0 &&
+      previous.every(d => d.retries < data.retries), '返工轮次缺失或回退' + hint);
+    fields.retries = data.retries;
+    if (data.retries >= limits.retries) {
+      const origin = owner.find(c => c.html_url === data.approval && c.id !== last.id);
+      const reference = 'https://github.com/' + repo + '/issues/' + id + '#issuecomment-';
+      requireFact(origin && data.approval === reference + origin.id && data.approvedByAjie === true &&
+        origin.id < last.id && Date.parse(origin.updated_at) <= last.created && data.approvedRound === data.retries + 1 &&
+        !entries.slice(0, -1).some(e => e.data?.approval === data.approval && e.data.round !== data.round),
+        '超过自动上限，须由负责人确认阿杰本轮特批，追加 approvedRound 为本次轮号、approval 为原单单独仓主授权评论的完整 URL' + hint);
+      fields.approvedRound = data.approvedRound;
+      fields.approval = data.approval;
+      fields.approvedByAjie = data.approvedByAjie;
+    }
+  }
+  if (action === 'in-review') {
+    const gate = prior.at(-1)?.data;
+    requireFact(gate?.action === 'merge' && gate.sha === head && gate.after === after &&
+      gate.testsPassed === true && gate.readOnly === true && gate.reviewPassed === true &&
+      gate.previousPreviewVerified === true && gate.publishable === true && /^[a-f0-9]{40}$/.test(gate.base),
+      '缺少对应原单的合入前通过记录');
+    source.git('merge-base', '--is-ancestor', gate.base, main);
+    return validateReview(source, issue, gate, prior.at(-1), prior.slice(0, -1), hint);
+  }
+  if (action === 'review' || action === 'merge') {
+    return validateReview(source, issue, data, last, prior, hint);
+  }
+  return fields;
+}
+
+function validateReview(source, issue, data, last, prior, hint) {
+  const { after, id, workspace } = issue;
+  const fields = { dependenciesMet: data.dependenciesMet, conflictFree: data.conflictFree, localOnly: !data.publishable };
+  const ids = data.implementations;
+  requireFact(Array.isArray(ids) && ids.length && new Set(ids).size === ids.length, '缺少唯一实现派工清单' + hint);
+  fields.implementers = ids.map(dispatch => receipt(source.orca, issue, dispatch));
+  if (data.action === 'merge') {
+    const review = receipt(source.orca, issue, after);
+    const plan = prior.findLast(e => e.data?.action === 'review' && e.data.sha === data.sha)?.data;
+    if (plan) requireFact(plan.base === data.base && plan.reviewer === review.agent &&
+      Array.isArray(plan.implementations) && plan.implementations.every(dispatch => ids.includes(dispatch)),
+      '实际评审与送审记录冲突');
+    requireFact(review.succeeded && review.completed <= last.created && last.time === last.created &&
+      fields.implementers.every(i => i.completed <= review.completed), '最新派工未成功结束或记录早于评审完成');
+    fields.tests = { passed: data.testsPassed, sha: data.sha };
+    fields.review = { ...review, passed: data.reviewPassed, issue: id, record: String(last.id),
+      workspaceId: workspace.id, readOnly: data.readOnly, sha: data.sha, base: data.base };
+    fields.previousPreviewVerified = data.previousPreviewVerified;
+  }
+  return fields;
+}
+
+export function workflow(argv, read = run, owner = lockOwner) {
+  const { positionals, values } = parseArgs({ args: argv, allowPositionals: true,
+    options: { run: { type: 'string' }, agent: { type: 'string' } } });
+  const [action, raw] = positionals;
+  const number = Number(raw), runId = values.run, reviewer = values.agent;
+  const launching = dispatchActions.includes(action);
+  requireFact(positionals.length === 2 && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(number) &&
+    (launching || ['audit', 'deliver', 'merge', 'in-review'].includes(action)), usage);
+  if (action === 'review') requireFact(['antigravity', 'claude', 'codex'].includes(reviewer), usage);
+  const src = source(read);
+  const checkLock = () => {
+    if (!launching) return;
+    requireFact(runId?.trim() && !/[\r\n]/.test(runId), '请传 --run 本轮ID');
+    let held;
+    try { held = owner(src.git('rev-parse', '--path-format=absolute', '--git-common-dir')); }
+    catch { throw new Refusal('无法核对 miyoo-dispatch.lock/owner'); }
+    requireFact(held === runId, '认领锁不属于本轮');
+  };
+  checkLock();
+  const { issues, target } = snapshot(src, number);
+  const audit = checkWorkflow({ issues, action: 'audit' });
+  requireFact(!audit.length, audit.join('，'));
+  if (action === 'audit') {
+    let result = '#' + number + ' 三处状态一致，开放 ' + issues.length +
+      '，当前工作区活跃派工 ' + target.history.filter(active).length;
+    if (target.labels.includes('blocked') && target.labels.includes('in-progress') && !target.running &&
+        target.after && !target.waitingForUser) {
+      result += '\n仍占席，仅确认全员停手且只等用户时由仓主补录\n' + marker +
+        JSON.stringify({ action: 'pause', after: target.after, sha: target.head, waitingForUser: true, stopped: true });
+    }
+    return result;
+  }
+  if (launching || action === 'merge' || action === 'in-review') {
+    requireFact(!target.running, '同一工作区已有执行者或未确认退出，禁止重复操作');
+  }
+  if (['review', 'resume', 'retry', 'merge', 'deliver', 'in-review'].includes(action)) {
+    requireFact(target.workspace && target.after, '缺少原工作区或派工记录');
+  }
+  if (action === 'in-review') {
+    requireFact(target.labels.includes('in-progress') && !target.labels.includes('blocked') &&
+      target.head === target.remote && target.upstream === 'origin/' + target.branch, '待验收状态或交付分支不符');
+    src.git('merge-base', '--is-ancestor', target.head, target.main);
+  }
+  Object.assign(target, evidence(src, target, action, runId, reviewer));
+  const actualMain = target.main;
+  if (action === 'in-review') {
+    // 合入后 main 已推进，复核原来通过时的基线和同一评审回执。
+    target.main = target.review.base;
+  }
+  if (['merge', 'in-review'].includes(action)) src.git('merge-base', '--is-ancestor', target.main, target.head);
+  const decision = action === 'auto' ? 'claim' : action === 'in-review' ? 'merge' : action;
+  const errors = checkWorkflow({ issues, action: decision, number,
+    manual: action === 'claim', reviewer, runId, lockOwner: runId });
+  requireFact(!errors.length, errors.join('，'));
+  checkLock();
+  return '#' + number + ' ' + action + ' 核对通过，主线 ' + actualMain + (target.head ? '，任务提交 ' + target.head : '');
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  try {
+    console.log(workflow(process.argv.slice(2)));
+  } catch (error) {
+    console.error('拒绝执行。' + (error instanceof Refusal ? error.message : '查询失败、返回不完整或参数错误。' + usage));
+    process.exitCode = 1;
+  }
+}
