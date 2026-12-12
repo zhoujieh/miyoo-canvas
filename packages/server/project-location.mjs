@@ -14,6 +14,8 @@ const execFileAsync = promisify(execFile);
 const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const reservedIds = new Set(['canvas', 'www', 'api', 'miyoo']);
 
+export const DEFAULT_SERVER_PORT = 47631;
+
 export function miyooHome() {
   return path.resolve(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'));
 }
@@ -22,7 +24,7 @@ export function runtimeDir() {
   return path.join(miyooHome(), 'runtime');
 }
 
-export function lockFilePath(port = 47631) {
+export function lockFilePath(port = DEFAULT_SERVER_PORT) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('锁文件端口无效：' + port);
   }

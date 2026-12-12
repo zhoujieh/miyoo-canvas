@@ -17,10 +17,10 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canvasOriginFor, ensureProjectServer, fetchServerStatus, pidAlive, readServerLock } from '../packages/server/control.mjs';
-import { profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/project-location.mjs';
+import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/project-location.mjs';
 import { RUNTIME_VERSION } from '../packages/server/version.mjs';
 
-const SERVER_PORT = 47631;
+export const SERVER_PORT = DEFAULT_SERVER_PORT;
 const CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -316,7 +316,8 @@ async function readActiveWorkspace(orca) {
   }
 }
 
-async function resolveInitialTarget(orca, pluginRoot) {
+async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT) {
+  const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {
     const location = await resolveProjectLocation(ws.path).catch(() => null);
@@ -329,7 +330,7 @@ async function resolveInitialTarget(orca, pluginRoot) {
     }
   }
 
-  const running = await fetchServerStatus(CANVAS_ORIGIN);
+  const running = await fetchServerStatus(origin);
   if (running?.ok && running.projectDir && await hasCanvasProject(running.projectDir)) {
     return {
       projectDir: running.projectDir,
@@ -338,7 +339,7 @@ async function resolveInitialTarget(orca, pluginRoot) {
     };
   }
 
-  const lock = await readServerLock(SERVER_PORT);
+  const lock = await readServerLock(port);
   if (lock?.projectDir && await hasCanvasProject(lock.projectDir)) {
     return {
       projectDir: lock.projectDir,
@@ -360,57 +361,98 @@ function openSystemUrl(url) {
   return runExec('xdg-open', [url]);
 }
 
-export default async function activate(orca) {
-  const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
-  const serverScript = path.join(runtimeInfo.runtime, 'server', 'server.mjs');
-  const canvasDist = path.join(runtimeInfo.runtime, 'canvas-dist');
+/**
+ * 为插件侧创建限定在单一 MIYOO_HOME 与单一端口（默认 47631）的服务控制器。
+ */
+export function createServerController({
+  orca = null,
+  pluginRoot = PLUGIN_ROOT,
+  port = SERVER_PORT,
+  serverScript,
+  canvasDist,
+  expectedVersion = RUNTIME_VERSION,
+  extraEnv = {},
+} = {}) {
+  const origin = canvasOriginFor(port);
+  const scopedEnv = { MIYOO_HOME: miyooHome(), ...extraEnv };
 
   async function ensureServerRunning() {
-    const target = await resolveInitialTarget(orca, PLUGIN_ROOT);
-    if (!target) return { action: 'skipped', origin: CANVAS_ORIGIN, status: await fetchServerStatus(CANVAS_ORIGIN) };
+    const target = await resolveInitialTarget(orca, pluginRoot, port);
+    if (!target) return { action: 'skipped', origin, status: await fetchServerStatus(origin) };
     return ensureProjectServer({
       projectDir: target.projectDir,
       profileDir: target.profileDir,
-      port: SERVER_PORT,
+      port,
       serverScript,
       canvasDist,
+      expectedVersion,
+      extraEnv: scopedEnv,
     });
   }
 
+  async function checkAndRestartIfNeeded() {
+    const current = await fetchServerStatus(origin);
+    if (!current?.ok || current.port !== port || current.version !== expectedVersion) {
+      return ensureServerRunning();
+    }
+    return { action: 'running', status: current, origin };
+  }
+
   async function refreshStatusBar() {
-    const status = await fetchServerStatus(CANVAS_ORIGIN);
+    const status = await fetchServerStatus(origin);
     const label = status?.projectDir ? path.basename(status.projectDir) : 'idle';
     const text = status?.ok ? 'MiYoo ●' : 'MiYoo ○';
     const tooltip = status?.ok
-      ? `MiYoo Canvas ${CANVAS_ORIGIN} (${label}, v${status.version})`
-      : `MiYoo Canvas 未运行 (端口 ${SERVER_PORT})`;
-    try {
-      await orca.host.call('statusBar.update', {
-        id: 'miyoo-status',
-        text,
-        tone: status?.ok ? 'success' : 'warning',
-        tooltip,
-      });
-    } catch (error) {
-      orca.log(`statusBar.update failed: ${error?.message ?? error}`);
+      ? `MiYoo Canvas ${origin} (${label}, v${status.version})`
+      : `MiYoo Canvas 未运行 (端口 ${port})`;
+    if (orca?.host?.call) {
+      try {
+        await orca.host.call('statusBar.update', {
+          id: 'miyoo-status',
+          text,
+          tone: status?.ok ? 'success' : 'warning',
+          tooltip,
+        });
+      } catch (error) {
+        orca.log?.(`statusBar.update failed: ${error?.message ?? error}`);
+      }
     }
     return status;
   }
 
+  return {
+    port,
+    origin,
+    ensureServerRunning,
+    checkAndRestartIfNeeded,
+    refreshStatusBar,
+  };
+}
+
+export default async function activate(orca) {
+  const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
+  const serverScript = path.join(runtimeInfo.runtime, 'server', 'server.mjs');
+  const canvasDist = path.join(runtimeInfo.runtime, 'canvas-dist');
+  const controller = createServerController({
+    orca,
+    pluginRoot: PLUGIN_ROOT,
+    port: SERVER_PORT,
+    serverScript,
+    canvasDist,
+    expectedVersion: runtimeInfo.version,
+  });
+
   try {
-    await ensureServerRunning();
+    await controller.ensureServerRunning();
   } catch (error) {
     orca.log(`initial server start failed: ${error?.message ?? error}`);
   }
-  await refreshStatusBar();
+  await controller.refreshStatusBar();
 
   const heartbeat = setInterval(async () => {
     try {
-      const current = await fetchServerStatus(CANVAS_ORIGIN);
-      if (!current?.ok || current.version !== RUNTIME_VERSION) {
-        await ensureServerRunning();
-      }
-      await refreshStatusBar();
+      await controller.checkAndRestartIfNeeded();
+      await controller.refreshStatusBar();
     } catch (error) {
       orca.log(`heartbeat error: ${error?.message ?? error}`);
     }
@@ -418,7 +460,7 @@ export default async function activate(orca) {
   heartbeat.unref?.();
 
   orca.commands.register('miyoo.canvas.status', async () => {
-    const [status, workspace] = await Promise.all([refreshStatusBar(), readActiveWorkspace(orca)]);
+    const [status, workspace] = await Promise.all([controller.refreshStatusBar(), readActiveWorkspace(orca)]);
     return JSON.stringify({
       ok: Boolean(status?.ok),
       runtimeVersion: RUNTIME_VERSION,
@@ -431,8 +473,8 @@ export default async function activate(orca) {
   orca.commands.register('miyoo.canvas.openOrcaTab', async () => {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (!status?.ok) {
-      await ensureServerRunning().catch(() => null);
-      await refreshStatusBar();
+      await controller.ensureServerRunning().catch(() => null);
+      await controller.refreshStatusBar();
     }
     const workspace = await readActiveWorkspace(orca);
     const selector = workspace?.workspaceId || 'active';
@@ -448,8 +490,8 @@ export default async function activate(orca) {
   orca.commands.register('miyoo.canvas.openSystem', async () => {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (!status?.ok) {
-      await ensureServerRunning().catch(() => null);
-      await refreshStatusBar();
+      await controller.ensureServerRunning().catch(() => null);
+      await controller.refreshStatusBar();
     }
     const result = await openSystemUrl(CANVAS_ORIGIN + '/');
     return JSON.stringify({ origin: CANVAS_ORIGIN, result }, null, 2);
