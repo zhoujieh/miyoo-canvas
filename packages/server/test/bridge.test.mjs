@@ -50,9 +50,14 @@ function bridge() {
       { cssRules: [{ cssRules: [{ style: inherited }] }] },
     ],
   };
+  const location = { href: origin + '/', pathname: '/', search: '', hash: '' };
+  const history = { pushState(_state, _title, hash) {
+    location.hash = hash;
+    location.href = origin + '/' + hash;
+  } };
   const window = { parent, addEventListener: (name, fn) => listeners.set(name, fn) };
   runInNewContext(source, {
-    window, document, MutationObserver: class { observe() {} }, requestAnimationFrame() {}, location: { href: origin, pathname: '/' }, history: {},
+    window, document, MutationObserver: class { observe() {} }, requestAnimationFrame() {}, location, history,
     devicePixelRatio: 1,
     CSS: { supports: (prop, value) => prop !== 'color' || /^(red|blue|var\()/.test(value) },
     getComputedStyle: () => ({
@@ -70,7 +75,7 @@ function bridge() {
     await send({ id, type: 'request', cmd: 'applyStyles', payload: { selector: '#target', patch }, ...options });
     return replies.find(reply => reply.id === id);
   }
-  return { apply, inline, bind: () => send({ type: 'init' }) };
+  return { apply, inline, bind: () => send({ type: 'init' }), navigate: hash => history.pushState({}, '', hash) };
 }
 
 test('页面桥只在帧鉴权后允许合法变量，保留引用、解析值和原内联优先级', async () => {
@@ -737,4 +742,38 @@ test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已
   assert.equal(location.search, '?name=a%20b&flag&v=~&term=why?&client_type=ios&navigatorType=2');
   assert.equal(location.hash, '#sec');
   assert.equal(windowObj.name, '');
+});
+
+test('切换路由清理旧页面的内联预览，迟到的同选择器写入被拒绝', async () => {
+  const { bind, apply, inline, navigate } = bridge();
+  await bind();
+  const patch = route => apply({}, { payload: { selector: '#target', patch: { color: 'blue' }, route } });
+  assert.ok((await patch('/')).result);
+  assert.equal(inline.getPropertyValue('color'), 'blue');
+  navigate('#detail');
+  assert.equal(inline.getPropertyValue('color'), 'red');
+  assert.equal((await patch('/')).result, null);
+  assert.equal(inline.getPropertyValue('color'), 'red');
+  assert.ok((await patch('/#detail')).result);
+  assert.equal(inline.getPropertyValue('color'), 'blue');
+  navigate('');
+  assert.equal(inline.getPropertyValue('color'), 'red');
+});
+
+test('恢复请求到达前已滚动或已切换路由时不覆盖，用户显式滚动仍可用', async () => {
+  const { send, window } = linkBridge();
+  await send({ type: 'init' });
+  window.scrollTo = ({ top }) => { window.scrollY = top; };
+  const scroll = (y, restoreRoute) => send({
+    id: String(y), type: 'request', cmd: 'scrollTo', payload: { x: 0, y, restoreRoute },
+  });
+  await scroll(100, '/home#detail');
+  assert.equal(window.scrollY, 0);
+  await scroll(460, '/home');
+  assert.equal(window.scrollY, 460);
+  window.scrollY = 190;
+  await scroll(340, '/home');
+  assert.equal(window.scrollY, 190);
+  await scroll(42);
+  assert.equal(window.scrollY, 42);
 });

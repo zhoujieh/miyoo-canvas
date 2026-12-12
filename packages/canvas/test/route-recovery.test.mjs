@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchesSnapshot, rememberPage, resumePage, trustedRoute } from '../src/board/route-recovery.mjs';
+import { createLayerRecovery, matchesSnapshot, rememberPage, resumePage, trustedRoute } from '../src/board/route-recovery.mjs';
 
 const origin = 'http://app--demo.miyoo.localhost:45210';
 const source = { bridgeOrigin: origin, url: origin + '/home' };
@@ -43,4 +43,46 @@ test('入口快照不用于详情、其他层或没有相同设备上下文的 A
   const first = rememberPage(app, source.url, state('/home?client_type=ios'));
   assert.equal(matchesSnapshot(app, source.url, first), true);
   assert.equal(matchesSnapshot(app, source.url, rememberPage(app, source.url, state('/home?item=42'), first)), false);
+});
+
+test('按真实栈层恢复同址多层坐标，显式刷新、复用原帧与新滚动不回写旧值', () => {
+  const recovery = createLayerRecovery();
+  const calls = [];
+  const layers = ['root', 'middle', 'top'].map(id => ({ id, url: source.url }));
+  let active, mounted;
+  const bridges = {
+    getStack: () => ({ activeLayerId: active, layers }),
+    get: () => mounted,
+    getLayer: (id, layer) => layer === active ? mounted : undefined,
+  };
+  const enter = (id, y, route = '/home') => {
+    active = id;
+    mounted = { state: { ...state(route), scrollY: y }, documentKey: {},
+      request: async (cmd, payload) => calls.push([id, cmd, payload]) };
+    recovery.observe(bridges, 'board', source);
+    return mounted;
+  };
+  enter('root', 460);
+  enter('middle', 280);
+  enter('top', 340);
+  assert.deepEqual(calls, []);
+  const top = enter('top', 0);
+  assert.equal(top.recoveredDocument, top.documentKey);
+  mounted.state.scrollY = 190;
+  recovery.observe(bridges, 'board', source);
+  mounted.documentKey = {};
+  mounted.state.scrollY = 0;
+  recovery.observe(bridges, 'board', source);
+  assert.notEqual(top.recoveredDocument, top.documentKey);
+  layers.pop();
+  enter('middle', 0);
+  layers.pop();
+  enter('root', 0);
+  assert.deepEqual(calls, [['top', 340], ['middle', 280], ['root', 460]].map(([id, y]) =>
+    [id, 'scrollTo', { x: 0, y, restoreRoute: '/home' }]));
+  assert.deepEqual([...recovery.pages.keys()], ['root']);
+  enter('root', 245);
+  enter('root', 100);
+  enter('root', 0, '/elsewhere');
+  assert.equal(calls.length, 3);
 });

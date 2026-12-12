@@ -3,7 +3,7 @@ import { Glyph, MorphGlyph } from '../ui/icons';
 import { Badge, Button, Code, CodeBlock, Collapsible, Dialog, HStack, Heading, IconButton, LayoutFooter, MetadataList, MetadataListItem, StackItem, Text, TextInput, VStack } from '../ui/controls';
 import { InspectorPanel } from './inspector-panel';
 import { EmptyState, PanelShell, PanelAlertDialog, PanelHeader, Pill, Segmented } from '../ui';
-import { formatHandoffJson, formatHandoffMarkdown } from './style-handoff-model.mjs';
+import { formatHandoffJson, formatHandoffMarkdown, stylePageKey } from './style-handoff-model.mjs';
 import { isLowContrastSwatch } from '../workspace/color-contrast.mjs';
 import { themeStore } from '../workspace/theme.mjs';
 
@@ -95,7 +95,7 @@ export function ChangeSheetPanel({ styles, notice, canPick, onOpen, onPick, onEd
         <Badge label={summary.elements + " 元素"} />
         <Badge label={summary.properties + " 属性"} variant="info" />
       </HStack>
-      {pages.map(page => <Collapsible key={page.sceneId} trigger={
+      {pages.map(page => <Collapsible key={stylePageKey(page)} trigger={
         <HStack gap={1} align="center" className="handoff-page-title">
           <VStack gap={0} align="start" className="handoff-difference">
             <Text weight="semibold" size="sm" maxLines={1}>{page.sceneTitle}</Text>
@@ -142,7 +142,7 @@ const codeLocation = ({ path, line }) => path + (line ? ':' + line : '');
 
 function StructuredSheet({ pages }) {
   return <VStack gap={3} data-testid="change-sheet-structured">
-    {pages.map(page => <VStack key={page.sceneId} gap={2}>
+    {pages.map(page => <VStack key={stylePageKey(page)} gap={2}>
       <Heading level={3}>{page.sceneTitle}</Heading>
       <MetadataList orientation="horizontal">
         <MetadataListItem label="路由"><Code>{page.route}</Code></MetadataListItem>

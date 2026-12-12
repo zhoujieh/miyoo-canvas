@@ -209,9 +209,10 @@ async function benchmark(heavy) {
   });
 }
 
-async function pageValue(b, route, expression) {
+async function pageValue(b, route, expression, frameId) {
   const { frameTree } = await b.call('Page.getFrameTree');
-  const child = frameTree.childFrames?.find(({ frame }) => new URL(frame.url).pathname === route);
+  const matches = (id, url) => frameId ? id === frameId : new URL(url).pathname === route;
+  const child = frameTree.childFrames?.find(({ frame }) => matches(frame.id, frame.url));
   let sessionId, contextId;
   if (child) {
     ({ executionContextId: contextId } = await b.call('Page.createIsolatedWorld', {
@@ -219,7 +220,7 @@ async function pageValue(b, route, expression) {
     }));
   } else {
     const { targetInfos } = await b.call('Target.getTargets');
-    const target = targetInfos.find(t => t.type === 'iframe' && new URL(t.url).pathname === route);
+    const target = targetInfos.find(t => t.type === 'iframe' && matches(t.targetId, t.url));
     assert.ok(target, route);
     ({ sessionId } = await b.call('Target.attachToTarget', { targetId: target.targetId, flatten: true }));
   }
@@ -232,17 +233,23 @@ async function pageValue(b, route, expression) {
   }
 }
 
-async function editTitle(b, top, detail) {
+async function selectTitle(b, top, detail) {
   await b.focus(plane);
   await b.key('v');
   await b.wait(plane + '[data-mode="edit"]');
   await waitFor(() => detail("document.documentElement.dataset.miyooCanvasTool === 'edit'"), '编辑工具就绪');
-  const [x, y] = await b.evaluate(sel => {
-    const rect = document.querySelector(sel).getBoundingClientRect();
-    return [rect.x + 55, rect.y + 52];
-  }, top);
+  const [x, y] = await waitFor(() => b.evaluate(sel => {
+    const iframe = document.querySelector(sel);
+    const rect = iframe.getBoundingClientRect();
+    const x = rect.x + 55, y = rect.y + 52;
+    return document.elementFromPoint(x, y) === iframe && [x, y];
+  }, top), '标题坐标命中目标 iframe');
   await b.clickAt(x, y);
   await b.wait('[data-testid="selected-element"]');
+}
+
+async function editTitle(b, top, detail, size = 22) {
+  await selectTitle(b, top, detail);
   const section = '.canvas-inspector-section[aria-label="排版"] .ui-section-header[aria-expanded="false"]';
   if (await b.query(section)) await b.click(section);
   const field = await waitFor(() => b.evaluate(() => {
@@ -250,9 +257,9 @@ async function editTitle(b, top, detail) {
       [...node.labels ?? []].some(label => label.textContent.trim() === '字号'));
     return input?.id && '#' + CSS.escape(input.id);
   }), '字号输入框');
-  await b.fill(field, '22');
+  await b.fill(field, String(size));
   await b.key('Enter');
-  await waitFor(() => detail("getComputedStyle(document.querySelector('a')).fontSize === '22px'"), '样式草稿');
+  await waitFor(async () => await detail("getComputedStyle(document.querySelector('a')).fontSize") === size + 'px', '样式草稿');
   await b.focus(plane);
   await b.key('z');
 }
@@ -460,11 +467,191 @@ async function recoverDetail(b, requests) {
   console.log('实测 App 同层详情保活、单席与缩放回收、冷/热缓存隔离、草稿与返回入口通过');
 }
 
+async function draftHistory(b, detailFirst) {
+  const current = expression => pageValue(b, '/page-0', expression);
+  const title = ready(0);
+  const size = () => current("getComputedStyle(document.querySelector('#title')).fontSize");
+  const expectSize = px => waitFor(async () => await size() === px + 'px', '预览字号 ' + px);
+  const go = async detail => {
+    if (await current("location.hash === '#detail'") !== detail) {
+      await current(detail ? "document.querySelector('#title').click()" : 'history.back()');
+      await waitFor(async () => await current("location.hash === '#detail'") === detail, '进入目标路由');
+      await delay(200);
+    }
+  };
+  const edit = async detail => {
+    await go(detail);
+    await expectSize(16);
+    await editTitle(b, title, current, detail ? 22 : 24);
+    await b.wait(plane + '[data-mode="preview"]');
+  };
+  const checkExport = async (firstOnly = false) => {
+    const trigger = 'button[aria-label="属性 / 修改单"]';
+    if (!await b.query(trigger + '[aria-expanded="true"]')) await b.click(trigger);
+    await b.wait('#canvas-inspector:not([inert]) [data-testid="change-sheet-sidebar"]');
+    const dialog = 'dialog[open][aria-label="样式修改单"]';
+    await b.evaluate(() => [...document.querySelectorAll('button')]
+      .find(button => button.textContent.includes('查看与导出') && !button.disabled)?.click());
+    await b.wait(dialog);
+    await b.click(dialog + ' button[role="radio"][data-value="json"]');
+    await b.wait(dialog + ' pre code');
+    const json = JSON.parse(await b.text(dialog + ' pre code'));
+    const count = firstOnly ? 1 : 2;
+    assert.deepEqual(json.summary, { pages: count, elements: count, properties: count });
+    const rows = json.pages.map(page => {
+      const el = page.elements[0], change = el.changes[0];
+      return { key: 'style:' + page.sceneId + '::' + el.selector + '::' + change.prop,
+        route: page.route, before: change.before, after: change.after };
+    });
+    const entry = await current('location.pathname + location.search');
+    const key = 'style:page-0::#title::fontSize';
+    const expected = [
+      { key, route: entry, before: '16px', after: '24px' },
+      { key, route: entry + '#detail', before: '16px', after: '22px' },
+    ].filter(row => !firstOnly || row.route.endsWith('#detail') === detailFirst);
+    assert.deepEqual(rows.toSorted((a, b) => a.route.length - b.route.length), expected);
+    const sidebar = await b.evaluate(() => [...document.querySelectorAll('[data-testid="change-sheet-sidebar"] .handoff-selector')]
+      .map(node => node.title).sort());
+    assert.deepEqual(sidebar, expected.map(row => row.route), '侧栏按路由各保留一条');
+    const duplicateKeys = b.consoleIssues.filter(issue => /same key|unique.*key/i.test(issue.text));
+    assert.deepEqual(duplicateKeys, []);
+    console.log('实测 路由归属', JSON.stringify({ detailFirst, firstOnly, rows, sidebar, duplicateKeys }));
+    await b.key('Escape');
+    await waitFor(() => b.evaluate(() => !document.querySelector('dialog[open]') &&
+      !document.getAnimations().some(a => a.effect?.target?.matches?.('dialog.ui-dialog'))), '导出窗口关闭');
+  };
+  await b.wait(title + '[data-interactive="true"]');
+  await edit(detailFirst);
+  await edit(!detailFirst);
+  await checkExport();
+  const lastSize = detailFirst ? 24 : 22;
+  const firstSize = detailFirst ? 22 : 24;
+  await selectTitle(b, title, current);
+  const history = async redo => {
+    await b.focus(plane);
+    await b.key('z', redo ? 12 : 4);
+    await delay(180);
+  };
+  const preview = async () => {
+    await b.focus(plane);
+    await b.key('z');
+    await b.wait(plane + '[data-mode="preview"]');
+  };
+  await history(false);
+  await expectSize(16);
+  await preview();
+  await checkExport(true);
+  await selectTitle(b, title, current);
+  await history(false);
+  await expectSize(16);
+  await preview();
+  await go(detailFirst);
+  await expectSize(16);
+  await go(!detailFirst);
+  await expectSize(16);
+  await selectTitle(b, title, current);
+  await history(true);
+  await expectSize(16);
+  await preview();
+  await checkExport(true);
+  await selectTitle(b, title, current);
+  await history(true);
+  await expectSize(lastSize);
+  await preview();
+  await go(detailFirst);
+  await expectSize(firstSize);
+  await go(!detailFirst);
+  await expectSize(lastSize);
+  await checkExport();
+  const old = await current('document.body.dataset.instance');
+  await wheel(b, 1);
+  await b.wait(ready(1));
+  assert.equal(await b.query(ready(0)), false);
+  await b.click(board(1) + ' .board-title');
+  assert.equal(await pageValue(b, '/page-1', "getComputedStyle(document.querySelector('#title')).fontSize"), '16px');
+  await wheel(b, -1);
+  await b.wait(ready(0));
+  await b.click(board(0) + ' .board-title');
+  assert.notEqual(await current('document.body.dataset.instance'), old);
+  await expectSize(lastSize);
+  if (detailFirst) await go(true);
+  else {
+    await b.click(board(0) + ' [data-testid="board-title-back"]');
+    await waitFor(async () => (await current("document.querySelector('#title') && location.hash").catch(() => null)) === '', '恢复后的入口');
+    await b.wait(title);
+  }
+  await expectSize(firstSize);
+  await checkExport();
+}
+
+async function stackScroll(b, requests) {
+  const root = board(0);
+  const top = index => root + ' [data-stack-top="true"][data-stack-layer="' + index + '"] iframe[data-miyoo-bridge="ready"]';
+  const active = async (index, expression) => {
+    const { root: doc } = await b.call('DOM.getDocument');
+    const { nodeId } = await b.call('DOM.querySelector', { nodeId: doc.nodeId, selector: top(index) });
+    const { node } = await b.call('DOM.describeNode', { nodeId });
+    assert.ok(node.frameId, '当前层文档标识');
+    return pageValue(b, null, expression, node.frameId);
+  };
+  const layer = async (index, y) => {
+    await b.wait(top(index));
+    await delay(400);
+    await active(index, 'scrollTo(0,' + y + ')');
+    await delay(180);
+    assert.equal(await active(index, 'scrollY'), y);
+    return active(index, 'document.body.dataset.instance');
+  };
+  const restored = async (index, y, instance) => {
+    await b.wait(top(index));
+    await delay(450);
+    assert.notEqual(await active(index, 'document.body.dataset.instance'), instance);
+    assert.equal(await active(index, 'scrollY'), y);
+  };
+  const back = () => b.click(root + ' [data-testid="board-title-back"]');
+  const entry = await layer(0, 460);
+  await active(0, "document.querySelector('a').click()");
+  const detail = await layer(1, 340);
+  await active(1, "document.querySelector('a').href='/page-0'; document.querySelector('a').click()");
+  const repeated = await layer(2, 620);
+  await wheel(b, 1);
+  await b.wait(ready(1));
+  assert.equal(await b.query(root + ' iframe'), false);
+  await wheel(b, -1);
+  await restored(2, 620, repeated);
+  await back();
+  await restored(1, 340, detail);
+  const second = await active(1, 'document.body.dataset.instance');
+  await wheel(b, 0, 0.24);
+  await waitFor(async () => !await b.query(root + ' iframe'), '低缩放真实回收');
+  await wheel(b, 0, 1 / 0.24);
+  await restored(1, 340, second);
+  await back();
+  await restored(0, 460, entry);
+  const rebuilt = await layer(0, 190);
+  await active(0, "history.scrollRestoration='manual'");
+  await b.click(root + ' .board-title', 'right');
+  await b.wait('[role="menu"]');
+  await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.includes('刷新当前画板')).click());
+  await waitFor(async () => {
+    if (!await b.query(top(0))) return false;
+    return (await active(0, 'document.body.dataset.instance').catch(() => rebuilt)) !== rebuilt;
+  }, '显式刷新更换文档');
+  await delay(400);
+  assert.equal(await active(0, 'scrollY'), 0, '显式刷新不重放旧滚动');
+  console.log('实测 同址三层分别恢复 620、340、460px，显式刷新不重放', requests);
+}
+
 if (!baseline && !process.argv.includes('--perf')) {
   await fixture(false, 8, compare, true);
   await fixture(false, 1, evict);
   await fixture(false, 8, move);
   await fixture(false, 1, recoverDetail, false, true);
+  for (const detailFirst of [true, false]) {
+    await fixture(false, 1, b => draftHistory(b, detailFirst), true, true);
+  }
+  await fixture(false, 1, stackScroll, true);
 }
 if (!process.argv.includes('--functional')) {
   for (const heavy of [false, true]) await benchmark(heavy);

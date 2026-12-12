@@ -1514,6 +1514,11 @@
         originals.delete(entry.element);
         modified.delete(entry.element);
       }
+      // 跨路由修改由宿主按完整页面身份回放；桥只跟踪当前路由的 DOM 重建。
+      if (entry.route !== route) {
+        styleEntries.delete(selector);
+        continue;
+      }
       if (!el?.style || el.closest('script,style,link')) continue;
       const current = originals.get(el);
       const overwritten = [...current?.expected ?? []].filter(([, declarations]) => declarations.some(
@@ -1811,6 +1816,7 @@
     }),
     clearSelection,
     applyStyles: payload => {
+      if (payload.route !== undefined && cleanURL() !== payload.route) return null;
       // 恢复时即使 URL 相同，应用也可能降级到入口，并复用相同的选择器。
       if (payload.expected) {
         const { route, tag, text } = payload.expected;
@@ -1818,7 +1824,8 @@
         const target = find(payload.selector);
         if (!target || target.localName !== tag || describe(target, payload.selector, false)?.text !== text) return null;
       }
-      return viaNested('applyStyles', payload, applyStyles);
+      const { route, ...patch } = payload;
+      return viaNested('applyStyles', patch, applyStyles);
     },
     resetAllStyles,
     syncAnchors,
@@ -1838,7 +1845,11 @@
       }
       setTimeout(navigation[action], 0);
     },
-    scrollTo({ x, y }) {
+    scrollTo({ x, y, restoreRoute }) {
+      // 调度恢复和用户操作之间可能发生导航或滚动，坐标以页面的当前状态为准。
+      if (restoreRoute !== undefined && (cleanURL() !== restoreRoute || window.scrollX || window.scrollY)) {
+        return { scrollX: window.scrollX, scrollY: window.scrollY };
+      }
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('滚动坐标无效');
       window.scrollTo({ left: x, top: y, behavior: 'instant' });
       updatePage();
@@ -2534,6 +2545,7 @@
     if (lastRoute !== cleanURL()) {
       trail = [];
       lastRoute = cleanURL();
+      if (styleEntries.size) reconcileStyles();
     }
     publish();
     publishNavigationState();

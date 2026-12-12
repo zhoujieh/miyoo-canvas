@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBridgeUpdates } from '../board/board-bridge';
-import { buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
+import { activeDraftPage, nextPlayback } from './draft-playback.mjs';
+import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
 const emptyHistory = () => ({ undo: [], redo: [] });
 
@@ -25,13 +26,13 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   const queue = useRef(Promise.resolve());
   const jobs = useRef(0);
   const resume = useRef(null);
-  const resumed = useRef(new WeakSet());
+  const displayed = useRef(new Map());
   const owners = useRef(new Map());
 
   const boardId = board?.id;
   const frame = bridges.get(boardId);
   const key = frame?.documentKey;
-  const element = key && selection?.key === key ? selection.element : null;
+  const element = key && selection?.key === key && selection.route === frame.state.route ? selection.element : null;
   const anchor = mode === 'edit' && (element || !key && selection?.boardId === boardId) ? selection : null;
   const scrollX = frame?.state?.scrollX ?? anchor?.scrollX;
   const scrollY = frame?.state?.scrollY ?? anchor?.scrollY;
@@ -42,9 +43,8 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   }, [anchor, scrollX, scrollY]);
   const wantsInspect = active && mode === 'edit' && Boolean(key);
   const inspecting = wantsInspect;
-  const currentDraft = drafts.get(boardId);
-  const sameDraftRoute = !currentDraft?.route || !frame?.state?.route || currentDraft.route === frame.state.route;
-  const refreshed = Boolean(key && currentDraft && sameDraftRoute && applied.current.get(boardId) !== key);
+  const currentDraft = activeDraftPage(drafts, boardId, frame);
+  const refreshed = Boolean(currentDraft && applied.current.get(stylePageKey(currentDraft)) !== key);
   const handoff = useMemo(() => buildHandoff(drafts), [drafts]);
 
   function save(next) {
@@ -115,11 +115,16 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       return;
     }
     setNotice('');
-    setLocation({ boardId: page.sceneId, selector: target.selector });
+    setLocation({ boardId: page.sceneId, route: page.route, selector: target.selector });
   }
 
   useEffect(() => {
     if (!location || location.boardId !== boardId || !key) return;
+    if (location.route !== frame.state.route) {
+      setNotice('请先打开修改对应的页面');
+      setLocation(null);
+      return;
+    }
     let active = true;
     void frame.request('selectElement', { selector: location.selector }).then(found => {
       if (!active) return;
@@ -139,14 +144,15 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   }
 
   async function replay(sceneId, targetFrame) {
-    const page = saved.current.get(sceneId);
+    const page = activeDraftPage(saved.current, sceneId, targetFrame);
+    if (!page) return;
+    const pageKey = stylePageKey(page);
     const documentKey = targetFrame.documentKey;
-    if (page?.route && targetFrame.state?.route !== page.route) return;
-    if (targetFrame.resumedRoute && owners.current.get(sceneId) !== targetFrame.pageOwner) return;
-    for (const target of page?.elements ?? []) {
-      if (targetFrame.documentKey !== documentKey || bridges.get(sceneId) !== targetFrame) return;
+    if (owners.current.get(pageKey) !== targetFrame.pageOwner) return;
+    for (const target of page.elements) {
+      if (targetFrame.documentKey !== documentKey || bridges.get(sceneId) !== targetFrame || targetFrame.state.route !== page.route) return;
       const result = await targetFrame.request('applyStyles', {
-        selector: target.selector, patch: draftPatch(target),
+        selector: target.selector, patch: draftPatch(target), route: page.route,
         ...(targetFrame.resumedRoute && { expected: { route: page.route, tag: target.tag, text: target.text } }),
       });
       if (!result) {
@@ -155,20 +161,21 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       }
       updateSelection(documentKey, result.element, targetFrame);
     }
-    applied.current.set(sceneId, documentKey);
+    applied.current.set(pageKey, documentKey);
   }
 
-  // 保活淘汰可发生在其它板已被选中之后。只向已恢复到原路由的新文档重放一次。
   const revision = bridges.version();
   useEffect(() => {
     if (!active) return;
-    for (const [id, page] of drafts) {
+    for (const id of drafts.keys()) {
       const target = bridges.get(id);
-      if (!target?.resumedRoute || target.resumedRoute !== page.route || resumed.current.has(target)) continue;
-      resumed.current.add(target);
-      const documentKey = target.documentKey;
+      const next = nextPlayback(displayed.current.get(id), id, target, drafts, owners.current);
+      if (!next) continue;
+      displayed.current.set(id, next.current);
+      if (!next.replay) continue;
+      const { key, route } = next.current;
       void run(async () => {
-        if (target.documentKey !== documentKey || target.resumedRoute !== page.route) return;
+        if (target.documentKey !== key || target.state.route !== route) return;
         await replay(id, target);
       });
     }
@@ -203,7 +210,8 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     if (!previous.selector && !saved.current.has(boardId)) return;
     void run(async () => {
       if (frame.documentKey !== key) return;
-      if (!resumed.current.has(frame)) await replay(boardId, frame);
+      const draft = activeDraftPage(saved.current, boardId, frame);
+      if (draft && applied.current.get(stylePageKey(draft)) !== key) await replay(boardId, frame);
       if (!wantsInspect || !previous.selector || location) return;
       const found = await frame.request('selectElement', { selector: previous.selector });
       if (found && frame.documentKey === key) setSelection(current =>
@@ -214,21 +222,20 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   function edit(page, target, patch, reset = false, group) {
     return run(async () => {
       const sceneId = page.sceneId;
-      const before = elementDraft(saved.current, sceneId, target.selector);
+      const pageKey = stylePageKey(page);
+      const before = elementDraft(saved.current, sceneId, target.selector, page.route);
       const targetFrame = bridges.get(sceneId);
-      if (targetFrame?.ready) {
-        if (page.route && targetFrame.state.route !== page.route) throw new Error('页面已切换，请重新选取元素');
-        const existingDraft = saved.current.get(sceneId);
-        const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
-        if (existingDraft && sameRoute && applied.current.get(sceneId) !== targetFrame.documentKey) {
+      if (targetFrame?.ready && targetFrame.state.route === page.route) {
+        const existingDraft = activeDraftPage(saved.current, sceneId, targetFrame);
+        if (existingDraft && applied.current.get(pageKey) !== targetFrame.documentKey) {
           await replay(sceneId, targetFrame);
         }
         const documentKey = targetFrame.documentKey;
-        const result = await targetFrame.request('applyStyles', { selector: target.selector, patch, reset });
+        const result = await targetFrame.request('applyStyles', { selector: target.selector, patch, reset, route: page.route });
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
-        owners.current.set(sceneId, targetFrame.pageOwner);
+        owners.current.set(pageKey, targetFrame.pageOwner);
         save(replaceDraft(saved.current, page, result.element, result.changes));
-        applied.current.set(sceneId, documentKey);
+        applied.current.set(pageKey, documentKey);
         updateSelection(documentKey, result.element, targetFrame);
       } else if (before && (reset || Object.values(patch).every(value => value === null))) {
         const changes = reset ? [] : before.changes.filter(change => !Object.hasOwn(patch, change.prop));
@@ -236,7 +243,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       } else {
         throw new Error('页面桥尚未就绪');
       }
-      const after = elementDraft(saved.current, sceneId, target.selector);
+      const after = elementDraft(saved.current, sceneId, target.selector, page.route);
       if (!sameStylePatch(before, after)) {
         saveHistory(recordHistory(steps.current, { page, target, before, after, group }));
       }
@@ -250,20 +257,20 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       if (!next) return;
       const { page, target, before, after } = next.action;
       const value = redo ? after : before;
+      const pageKey = stylePageKey(page);
       const targetFrame = bridges.get(page.sceneId);
-      const current = elementDraft(saved.current, page.sceneId, target.selector);
+      const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
       let changes = value?.changes ?? [];
-      if (targetFrame?.ready && (!page.route || targetFrame.state.route === page.route)) {
-        const existingDraft = saved.current.get(page.sceneId);
-        const sameRoute = !existingDraft?.route || !targetFrame.state?.route || existingDraft.route === targetFrame.state.route;
-        if (existingDraft && sameRoute && applied.current.get(page.sceneId) !== targetFrame.documentKey) {
+      if (targetFrame?.ready && targetFrame.state.route === page.route && owners.current.get(pageKey) === targetFrame.pageOwner) {
+        const existingDraft = activeDraftPage(saved.current, page.sceneId, targetFrame);
+        if (existingDraft && applied.current.get(pageKey) !== targetFrame.documentKey) {
           await replay(page.sceneId, targetFrame);
         }
         const documentKey = targetFrame.documentKey;
-        const result = await targetFrame.request('applyStyles', { selector: target.selector, patch: historyPatch(current, value) });
+        const result = await targetFrame.request('applyStyles', { selector: target.selector, patch: historyPatch(current, value), route: page.route });
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);
         changes = result.changes;
-        applied.current.set(page.sceneId, documentKey);
+        applied.current.set(pageKey, documentKey);
         updateSelection(documentKey, result.element, targetFrame);
       }
       save(replaceDraft(saved.current, page, target, changes, current?.note ?? value?.note));
@@ -284,8 +291,11 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
       for (const result of results) {
         if (result.status !== 'fulfilled') continue;
         remainder.delete(result.value);
-        applied.current.delete(result.value);
-        owners.current.delete(result.value);
+        displayed.current.delete(result.value);
+        for (const page of saved.current.get(result.value).values()) {
+          applied.current.delete(stylePageKey(page));
+          owners.current.delete(stylePageKey(page));
+        }
       }
       save(remainder);
       saveHistory(emptyHistory());
@@ -295,7 +305,7 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
   }
 
   function note(page, target, value) {
-    const current = elementDraft(saved.current, page.sceneId, target.selector);
+    const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
     if (current) save(replaceDraft(saved.current, page, current, current.changes, value));
   }
 
@@ -304,6 +314,6 @@ export function useStyleDrafts({ bridges, board, locateBoard, onPick, mode, acti
     selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
     handoff, drafts, locate, edit, note, clear, notice, pending, restore,
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
-    selectedPage: key && board ? (sameDraftRoute && currentDraft ? currentDraft : pageInfo(board, frame)) : null,
+    selectedPage: key && board ? (currentDraft ?? pageInfo(board, frame)) : null,
   };
 }

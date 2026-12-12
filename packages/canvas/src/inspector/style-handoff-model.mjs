@@ -19,15 +19,28 @@ export function isStyleValue(prop, value) {
     && CSS.supports(cssProperty(prop), text);
 }
 
-export function elementDraft(drafts, sceneId, selector) {
-  return drafts.get(sceneId)?.elements.find(element => element.selector === selector);
+// 外层仍按画板判断是否有未提交修改。内层保留完整路径、查询串及片段。
+export function stylePageKey({ sceneId, route }) {
+  return JSON.stringify([sceneId, route]);
+}
+
+export function pageDraft(drafts, sceneId, route) {
+  const routes = drafts.get(sceneId);
+  if (!routes) return undefined;
+  if (route === undefined && routes.size === 1) return routes.values().next().value;
+  return routes.get(route);
+}
+
+export function elementDraft(drafts, sceneId, selector, route) {
+  return pageDraft(drafts, sceneId, route)?.elements.find(element => element.selector === selector);
 }
 
 export function replaceDraft(drafts, page, element, changes, note) {
-  const previous = elementDraft(drafts, page.sceneId, element.selector);
+  const routes = new Map(drafts.get(page.sceneId));
+  const previous = elementDraft(drafts, page.sceneId, element.selector, page.route);
   const match = change => change.before !== change.after || change.token;
   const unique = new Map(changes.filter(match).map(change => [change.prop, change]));
-  const elements = [...(drafts.get(page.sceneId)?.elements ?? [])];
+  const elements = [...(routes.get(page.route)?.elements ?? [])];
   const index = previous ? elements.indexOf(previous) : elements.length;
   const replacement = {
     id: element.selector, selector: element.selector, tag: element.tag, text: element.text,
@@ -36,7 +49,9 @@ export function replaceDraft(drafts, page, element, changes, note) {
   };
   elements.splice(index, Number(Boolean(previous)), ...(unique.size ? [replacement] : []));
   const result = new Map(drafts);
-  if (elements.length) result.set(page.sceneId, { ...page, elements });
+  if (elements.length) routes.set(page.route, { ...page, elements });
+  else routes.delete(page.route);
+  if (routes.size) result.set(page.sceneId, routes);
   else result.delete(page.sceneId);
   return result;
 }
@@ -62,7 +77,7 @@ export function historyPatch(current, target) {
 
 export function recordHistory(history, action) {
   const previous = history.undo.at(-1);
-  if (!action.group || action.group !== previous?.group || action.page.sceneId !== previous.page.sceneId ||
+  if (!action.group || action.group !== previous?.group || stylePageKey(action.page) !== stylePageKey(previous.page) ||
       action.target.selector !== previous.target.selector) {
     return { undo: [...history.undo, action], redo: [] };
   }
@@ -83,7 +98,7 @@ export function moveHistory(history, redo) {
 }
 
 export function buildHandoff(drafts, generatedAt = new Date().toISOString()) {
-  const pages = [...drafts.values()].map(({ sceneId, sceneTitle, route, device, code, elements }) => ({
+  const pages = [...drafts.values()].flatMap(routes => [...routes.values()]).map(({ sceneId, sceneTitle, route, device, code, elements }) => ({
     sceneId, sceneTitle, route, device, ...(code && { code }),
     elements: elements.map(({ changes, ...element }) => ({
       ...element, changes: changes.map(({ prop, label, before, after, token }) => ({ prop, label, before, after, ...(token && { token }) })),

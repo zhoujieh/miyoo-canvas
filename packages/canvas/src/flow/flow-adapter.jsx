@@ -1,7 +1,7 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { rememberPage } from '../board/route-recovery.mjs';
+import { createLayerRecovery } from '../board/route-recovery.mjs';
 import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/board-bridge';
 import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -153,37 +153,24 @@ function ScheduledBoard(props) {
   const scope = useMemo(() => source && JSON.stringify([
     source.url, source.bridgeOrigin, source.container, data.theme, data.device, data.context,
   ]), [source, data.theme, data.device, data.context]);
-  const pages = useMemo(() => new Map(), [scope]);
+  const recovery = useMemo(createLayerRecovery, [scope]);
   useLayoutEffect(() => {
     if (!mounted) {
       if (bridges.getStack(id)) bridges.markStackUnloaded(id);
       return;
     }
-    // 独立保存各层的位置。换栈顶时旧桥可能还在卸载，不能把它当作新层。
-    let restoring = true, lastState;
+    let lastState;
     const observe = () => {
-      const stack = bridges.getStack(id);
-      const layer = stack?.activeLayerId;
-      const frame = bridges.get(id);
-      if (!frame?.state || lastState === frame.state || (layer && bridges.getLayer(id, layer) !== frame)) return;
-      lastState = frame.state;
-      if (stack) {
-        for (const key of pages.keys()) if (!stack.layers.some(item => item.id === key)) pages.delete(key);
-      }
-      const entry = stack?.layers.at(-1)?.url ?? source.url;
-      const prior = pages.get(layer);
-      const page = rememberPage(source, entry, frame.state, prior);
-      pages.set(layer, page);
-      if (!restoring) return;
-      restoring = false;
-      if (prior?.entry === entry && prior.href && prior.href === page.href && (prior.x || prior.y)) {
-        void frame.request('scrollTo', { x: prior.x, y: prior.y }).catch(() => {});
+      const state = bridges.get(id)?.state;
+      if (state && state !== lastState) {
+        lastState = state;
+        recovery.observe(bridges, id, source);
       }
     };
     observe();
     return bridges.subscribe(observe);
-  }, [bridges, id, mounted, pages, source]);
-  return visible || display ? <PageRecovery.Provider value={pages}>
+  }, [bridges, id, mounted, recovery, source]);
+  return visible || display ? <PageRecovery.Provider value={recovery.pages}>
     <BoardNode {...props} offscreen={!visible} />
   </PageRecovery.Provider> : null;
 }

@@ -42,3 +42,30 @@ export function matchesSnapshot(source, entry, record) {
   return actual.origin === base.origin && actual.pathname === base.pathname && actual.hash === base.hash &&
     actual.searchParams.toString() === base.searchParams.toString();
 }
+
+// 一个画板可依次重建多层，甚至多层同址。只消费每个新 iframe 的首次可信状态。
+// 原实例弹回栈顶、显式刷新和后续滚动都不能重新触发旧坐标。
+export function createLayerRecovery() {
+  const pages = new Map();
+  const seen = new WeakSet();
+  function observe(bridges, id, source) {
+    const stack = bridges.getStack(id);
+    const layer = stack?.activeLayerId;
+    const frame = bridges.get(id);
+    if (!frame?.state || (layer && bridges.getLayer(id, layer) !== frame)) return;
+    if (stack) {
+      for (const key of pages.keys()) if (!stack.layers.some(item => item.id === key)) pages.delete(key);
+    }
+    const entry = stack?.layers.at(-1)?.url ?? source.url;
+    const prior = pages.get(layer);
+    const page = rememberPage(source, entry, frame.state, prior);
+    pages.set(layer, page);
+    if (seen.has(frame)) return;
+    seen.add(frame);
+    if (!prior?.href || prior.entry !== entry || prior.href !== page.href) return;
+    frame.recoveredDocument = frame.documentKey;
+    if (page.x || page.y || !(prior.x || prior.y)) return;
+    void frame.request('scrollTo', { x: prior.x, y: prior.y, restoreRoute: page.route }).catch(() => {});
+  }
+  return { pages, observe };
+}
