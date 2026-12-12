@@ -113,39 +113,57 @@ export function numericValue(value, unit = 'px') {
   return Number.isFinite(result) ? result : null;
 }
 
-export function parseFourSides(value) {
+function parseFourSideTokens(value) {
   const parts = String(value ?? '').trim().split(/\s+/).filter(Boolean);
   if (!parts.length || parts.length > 4 || parts.includes('/')) return null;
-  const nums = parts.map(part => numericValue(part, 'px'));
-  if (nums.some(number => number === null)) return null;
-  const [first, second = first, third = first, fourth = second] = nums;
+  if (parts.some(part => numericValue(part, 'px') === null)) return null;
+  const [first, second = first, third = first, fourth = second] = parts;
   return [first, second, third, fourth];
+}
+
+export function parseFourSides(value) {
+  const tokens = parseFourSideTokens(value);
+  return tokens ? tokens.map(part => numericValue(part, 'px')) : null;
 }
 
 export function areFourSidesEqual(values) {
   return values.length === 4 && values[0] === values[1] && values[1] === values[2] && values[2] === values[3];
 }
 
+function formatSideValue(value) {
+  return typeof value === 'string' ? value : Number(Number(value).toFixed(6)) + 'px';
+}
+
 export function formatFourSides(values) {
-  const formatted = values.map(value => Number(Number(value).toFixed(1)) + 'px');
-  if (formatted[0] === formatted[1] && formatted[1] === formatted[2] && formatted[2] === formatted[3]) {
-    return formatted[0];
+  const formatted = values.map(formatSideValue);
+  const nums = formatted.map(part => numericValue(part, 'px'));
+  if (nums.every(num => num !== null) && areFourSidesEqual(nums)) {
+    return formatted.every(part => part === formatted[0]) ? formatted[0] : Number(nums[0].toFixed(6)) + 'px';
   }
   return formatted.join(' ');
 }
 
-export function FourSideRow({ item, onChange, unifiedIcon, sides, toggleLabel, min = 0 }) {
-  const parsed = parseFourSides(item.value);
+export function updateFourSide(current, index, next) {
+  const base = Array.isArray(current) ? current : parseFourSideTokens(current);
+  if (!base) return null;
+  const updated = [...base];
+  updated[index] = formatSideValue(next);
+  return updated;
+}
+
+export function FourSideRow({ item, onChange, unifiedIcon, sides, toggleLabel, min = 0, leadingField = null, keepUnified = false }) {
+  const tokens = parseFourSideTokens(item.value);
+  const parsed = tokens ? tokens.map(part => numericValue(part, 'px')) : null;
   const uniform = parsed ? areFourSidesEqual(parsed) : true;
   const [split, setSplit] = useState(() => (parsed ? !uniform : false));
   const lastTarget = useRef(item.targetKey);
   const lastUniform = useRef(uniform);
   const lastValue = useRef(item.value);
-  const latestSides = useRef(parsed);
+  const latestSides = useRef(tokens);
 
   if (lastTarget.current !== item.targetKey || lastValue.current !== item.value) {
     lastValue.current = item.value;
-    latestSides.current = parsed;
+    latestSides.current = tokens;
   }
 
   useEffect(() => {
@@ -162,11 +180,14 @@ export function FourSideRow({ item, onChange, unifiedIcon, sides, toggleLabel, m
   }, [item.targetKey, uniform, Boolean(parsed)]);
 
   if (!parsed) {
-    return <div className="canvas-inspector-field ui-panel-grid-row">
-      <div className="ui-panel-grid-span-2 ui-panel-field-cell">
-        <CssInput item={item} icon={unifiedIcon} onChange={onChange} />
+    return <>
+      {leadingField}
+      <div className="canvas-inspector-field ui-panel-grid-row">
+        <div className="ui-panel-grid-span-2 ui-panel-field-cell">
+          <CssInput item={item} icon={unifiedIcon} onChange={onChange} />
+        </div>
       </div>
-    </div>;
+    </>;
   }
 
   const toggle = <IconButton className="ui-four-side-toggle ui-panel-grid-action" label={toggleLabel} tooltip={toggleLabel}
@@ -174,50 +195,63 @@ export function FourSideRow({ item, onChange, unifiedIcon, sides, toggleLabel, m
     onClick={() => setSplit(value => !value)} />;
 
   const updateSide = (index, next, group) => {
-    const base = latestSides.current ?? parsed;
-    const updated = [...base];
-    updated[index] = next;
+    const updated = updateFourSide(latestSides.current ?? tokens, index, next);
+    if (!updated) return;
     latestSides.current = updated;
     onChange(formatFourSides(updated), group);
   };
 
-  if (!split) {
-    return <div className="canvas-inspector-field ui-panel-grid-row" data-four-side={item.property}>
-      <div className="ui-panel-grid-span-2 ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon={unifiedIcon} label={item.label} min={min}
-          value={uniform ? parsed[0] : undefined} placeholder={uniform ? undefined : '—'}
-          targetKey={item.targetKey}
-          onChange={(next, group) => onChange(formatFourSides([next, next, next, next]), group)} />
-      </div>
-      {toggle}
+  const renderSide = (side, fallbackIndex) => {
+    const index = side.index ?? fallbackIndex;
+    return <div key={side.label} className="ui-panel-field-cell">
+      <AxisInput disabled={item.disabled} icon={side.icon} label={side.label} min={min}
+        value={parsed[index]} targetKey={item.targetKey}
+        onChange={(next, group) => updateSide(index, next, group)} />
     </div>;
+  };
+
+  const unifiedCell = <div className={[!leadingField && 'ui-panel-grid-span-2', 'ui-panel-field-cell'].filter(Boolean).join(' ')}>
+    <AxisInput disabled={item.disabled} icon={unifiedIcon} label={item.label} min={min}
+      value={uniform ? parsed[0] : undefined} placeholder={uniform ? undefined : '—'}
+      targetKey={item.targetKey}
+      onChange={(next, group) => {
+        const unified = formatSideValue(next);
+        latestSides.current = [unified, unified, unified, unified];
+        onChange(formatFourSides(latestSides.current), group);
+      }} />
+  </div>;
+
+  const unifiedRow = <div className="canvas-inspector-field ui-panel-grid-row" data-four-side={item.property}>
+    {leadingField}
+    {unifiedCell}
+    {toggle}
+  </div>;
+
+  if (!split) return unifiedRow;
+
+  if (keepUnified) {
+    return <>
+      {unifiedRow}
+      <div className="canvas-inspector-field ui-panel-grid-row" data-four-side-extra={item.property}>
+        {renderSide(sides[0], 0)}
+        {renderSide(sides[1], 1)}
+      </div>
+      <div className="canvas-inspector-field ui-panel-grid-row" data-four-side-extra={item.property}>
+        {renderSide(sides[2], 2)}
+        {renderSide(sides[3], 3)}
+      </div>
+    </>;
   }
 
   return <>
     <div className="canvas-inspector-field ui-panel-grid-row" data-four-side={item.property}>
-      <div className="ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon={sides[0].icon} label={sides[0].label} min={min}
-          value={parsed[0]} targetKey={item.targetKey}
-          onChange={(next, group) => updateSide(0, next, group)} />
-      </div>
-      <div className="ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon={sides[1].icon} label={sides[1].label} min={min}
-          value={parsed[1]} targetKey={item.targetKey}
-          onChange={(next, group) => updateSide(1, next, group)} />
-      </div>
+      {renderSide(sides[0], 0)}
+      {renderSide(sides[1], 1)}
       {toggle}
     </div>
     <div className="canvas-inspector-field ui-panel-grid-row" data-four-side-extra={item.property}>
-      <div className="ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon={sides[2].icon} label={sides[2].label} min={min}
-          value={parsed[2]} targetKey={item.targetKey}
-          onChange={(next, group) => updateSide(2, next, group)} />
-      </div>
-      <div className="ui-panel-field-cell">
-        <AxisInput disabled={item.disabled} icon={sides[3].icon} label={sides[3].label} min={min}
-          value={parsed[3]} targetKey={item.targetKey}
-          onChange={(next, group) => updateSide(3, next, group)} />
-      </div>
+      {renderSide(sides[2], 2)}
+      {renderSide(sides[3], 3)}
     </div>
   </>;
 }
