@@ -101,9 +101,10 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
       window.addEventListener(type, e => record(type, [e.target.tagName, e.clientX, e.clientY]), options);
     }
     window.addEventListener('message', e => {
-      if (e.source === document.querySelector(frame)?.contentWindow && e.data?.type === 'annotation-add') {
+      if (e.source !== document.querySelector(frame)?.contentWindow) return;
+      if (e.data?.type === 'annotation-add' || (e.data?.type === 'comment-pointer' && e.data.released === true)) {
         const { x, y, width, height } = e.data.point;
-        record('annotation-add', { x, y, width, height });
+        record(e.data.released ? 'release' : 'annotation-add', { x, y, width, height });
       }
     }, options);
     window.markTrace = { events, record, observer };
@@ -189,6 +190,18 @@ export async function exerciseMarkers({ b, narrow, theme, stable, maybeShot, fra
       await stable();
       assert.equal(await b.evaluate(sel => document.activeElement === document.querySelector(sel)
         && document.activeElement.value === '最后一次落点', input), true);
+      const parked = '[data-testid="inline-parked-pin"]';
+      await aim(.15, .41);
+      await stable();
+      assert.deepEqual(await b.evaluate((input, parked) => [
+        document.querySelectorAll(input).length, document.activeElement.matches(input),
+        document.activeElement.value, document.querySelectorAll(parked).length,
+      ], input, parked), [1, true, '', 1], '新落点只创建一个输入框，前一条草稿仍可取回');
+      await close();
+      await b.click(parked);
+      await focused(input);
+      assert.equal(await b.evaluate(() => document.activeElement.value), '最后一次落点');
+      await gone(parked);
       await b.fill(input, '');
       await close();
       await b.click(focus);

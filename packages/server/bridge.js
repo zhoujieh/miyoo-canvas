@@ -565,6 +565,31 @@
     return canvas && binding && canvasInteractive && canvasTool === 'comment' && !space && !restoring &&
       !document.hidden && canvasMetrics.clip;
   }
+  // 镜头瞬移时，浏览器可能把按下交给父页 iframe 元素，只将松开发给子页。
+  // 同文档点击仍完全由原 annotation-add 处理。无按下的释放只传坐标，不能单独创建标记。
+  let localPress = false, releaseFrame = 0;
+  function cancelRelease() {
+    cancelAnimationFrame(releaseFrame);
+    releaseFrame = 0;
+    localPress = false;
+  }
+  window.addEventListener('pointerdown', event => {
+    cancelRelease();
+    localPress = pointerEnabled() && event.isTrusted && event.pointerType === 'mouse';
+  }, true);
+  window.addEventListener('pointerup', event => {
+    const local = localPress;
+    cancelRelease();
+    if (local || !pointerEnabled() || !event.isTrusted || !event.isPrimary || event.button !== 0 ||
+        event.pointerType !== 'mouse' || !canvasHit(event)) return;
+    const point = { x: event.clientX, y: event.clientY };
+    releaseFrame = requestAnimationFrame(() => {
+      releaseFrame = 0;
+      if (pointerEnabled()) signal('comment-pointer', { point, released: true });
+    });
+  }, true);
+  for (const type of ['click', 'pointercancel', 'keydown']) window.addEventListener(type, cancelRelease, true);
+  for (const type of ['blur', 'pagehide']) window.addEventListener(type, cancelRelease);
   function commentPointer(x, y, owner = null) {
     if (!pointerEnabled() || !Number.isFinite(x) || !Number.isFinite(y) ||
         x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) return clearCommentPointer();
@@ -579,6 +604,7 @@
     });
   }
   window.addEventListener('pointermove', event => {
+    if (event.buttons && pointerEnabled()) localPress = true;
     if (!pointerEnabled() || event.pointerType === 'touch' || event.buttons || !canvasHit(event)) return clearCommentPointer();
     commentPointer(event.clientX, event.clientY);
   }, true);
@@ -591,6 +617,7 @@
 
   function setCanvasTool(tool) {
     if (canvasTool === tool) return;
+    cancelRelease();
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = null;
     editHit = null;
@@ -1422,7 +1449,11 @@
       } else if (Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
           point.x >= 0 && point.x < record.frame.clientWidth && point.y >= 0 && point.y < record.frame.clientHeight) {
         const mapped = nestedPoint(record, point);
-        commentPointer(mapped.x, mapped.y, record);
+        if (data.released === true) {
+          if (document.elementFromPoint(mapped.x, mapped.y) === record.frame) {
+            signal('comment-pointer', { point: { x: mapped.x, y: mapped.y }, released: true });
+          }
+        } else commentPointer(mapped.x, mapped.y, record);
       }
     } else if (data.type === 'annotation-add' && canvasTool === 'comment') {
       const { anchor, point } = data;

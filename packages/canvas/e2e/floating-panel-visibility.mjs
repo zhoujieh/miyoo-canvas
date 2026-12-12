@@ -368,6 +368,8 @@ try {
     await b.wait(plane + '[data-mode="edit"]');
     await b.click(action('聚焦当前页面'));
     await b.wait(frame + '[data-interactive="true"]');
+    // 此段要点选具体元素，不能用聚焦过程中的瞬时倍率换算点击坐标。
+    await b.wait(plane + ':not([data-camera-moving])');
     const { frameTree } = await b.call('Page.getFrameTree');
     const child = frameTree.childFrames?.find(({ frame }) => new URL(frame.url).pathname === '/inspect')?.frame;
     const expr = `JSON.stringify(document.querySelector('#detail-3').getBoundingClientRect())`;
@@ -394,10 +396,11 @@ try {
       const r = node.getBoundingClientRect();
       return { left: r.left, top: r.top, scaleX: r.width / node.offsetWidth, scaleY: r.height / node.offsetHeight };
     }, frame);
-    await b.clickAt(
-      frameRect.left + (innerRect.left + innerRect.width / 2) * frameRect.scaleX,
-      frameRect.top + (innerRect.top + innerRect.height / 2) * frameRect.scaleY,
-    );
+    const x = frameRect.left + (innerRect.left + innerRect.width / 2) * frameRect.scaleX;
+    const y = frameRect.top + (innerRect.top + innerRect.height / 2) * frameRect.scaleY;
+    assert.equal(await b.evaluate((x, y, frame) => document.elementFromPoint(x, y)?.matches(frame), x, y, frame),
+      true, '选取点必须命中实时画板');
+    await b.clickAt(x, y);
     await b.wait('#canvas-inspector .canvas-style-inspector');
     await b.wait('#canvas-inspector.desktop-panel--floating:not([inert]):not([data-floating-hidden])');
     const edgePan = await b.evaluate(() => {

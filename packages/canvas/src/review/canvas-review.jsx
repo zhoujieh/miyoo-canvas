@@ -257,40 +257,60 @@ export function useCanvasReview({
     if (!documentKey || mode !== 'comment') return;
     // 镜头跳变或浮层退场时，按下可能命中父文档的 iframe 元素，
     // 而释放落在子文档。只接续父页实际收到的手势，子文档事件不会冒泡到这里。
-    function hitsFrame(event) {
-      const target = event.target;
-      return event.isTrusted && event.button === 0 && !event.defaultPrevented &&
-        target.matches?.('iframe.board-live-frame[data-interactive="true"]') &&
+    let press;
+    function cancelPress() { press = null; }
+    function hitsFrame(target, x, y) {
+      return target.matches?.('iframe.board-live-frame[data-interactive="true"]') &&
         target.closest('.canvas-plane[data-mode="comment"]') &&
         !target.closest('[inert], [data-space-pan]') && target.closest('[data-board]')?.dataset.board === selected &&
         bridges.get(selected) === frame && frame.documentKey === documentKey &&
-        document.elementFromPoint(event.clientX, event.clientY) === target;
+        document.elementFromPoint(x, y) === target;
     }
     function onFrameDown(event) {
-      if (event.isPrimary && event.pointerType === 'mouse' && hitsFrame(event)) {
-        event.target.setPointerCapture(event.pointerId);
+      cancelPress();
+      if (event.isTrusted && event.isPrimary && event.button === 0 && !event.defaultPrevented &&
+          event.pointerType === 'mouse' && hitsFrame(event.target, event.clientX, event.clientY)) {
+        press = { target: event.target, x: event.clientX, y: event.clientY };
       }
     }
-    function onFrameClick(event) {
-      if (!event.detail || !hitsFrame(event)) return;
-      const box = event.target.getBoundingClientRect();
-      const x = (event.clientX - box.left) / box.width;
-      const y = (event.clientY - box.top) / box.height;
+    function onFrameMove(event) {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) cancelPress();
+    }
+    function finishPress(clientX, clientY) {
+      const start = press;
+      cancelPress();
+      if (!start || Math.hypot(clientX - start.x, clientY - start.y) >= 4 ||
+          !hitsFrame(start.target, clientX, clientY)) return;
+      const box = start.target.getBoundingClientRect();
+      const x = (clientX - box.left) / box.width;
+      const y = (clientY - box.top) / box.height;
       const board = boards.get(selected);
       if (board && x >= 0 && x < 1 && y >= 0 && y < 1) addFromFrame.current(board, { x, y });
     }
-    document.addEventListener('pointerdown', onFrameDown, true);
-    document.addEventListener('click', onFrameClick, true);
+    function onFrameClick(event) {
+      if (event.isTrusted && event.button === 0 && event.detail && !event.defaultPrevented &&
+          event.target === press?.target) finishPress(event.clientX, event.clientY);
+      else cancelPress();
+    }
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    document.addEventListener('pointerdown', onFrameDown, options);
+    document.addEventListener('pointermove', onFrameMove, options);
+    document.addEventListener('click', onFrameClick, options);
+    for (const type of ['pointercancel', 'keydown', 'wheel', 'visibilitychange']) {
+      document.addEventListener(type, cancelPress, options);
+    }
     const unsubscribe = frame.subscribeInspection(message => {
       const { point, anchor } = message;
+      if (message.type === 'comment-pointer-release' && point) finishPress(point.x, point.y);
       const targetBoard = boards.get(selected);
       if (message.type === 'annotation-add' && targetBoard && point?.width > 0 && point?.height > 0) {
+        cancelPress();
         addFromFrame.current(targetBoard, { x: point.x / point.width, y: point.y / point.height }, anchor);
       }
     });
     return () => {
-      document.removeEventListener('pointerdown', onFrameDown, true);
-      document.removeEventListener('click', onFrameClick, true);
+      controller.abort();
       unsubscribe();
     };
   }, [frame, documentKey, mode, selected, boards, bridges]);

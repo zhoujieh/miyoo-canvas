@@ -428,7 +428,8 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         point = { x: rect.left + x * rect.width / iframe.clientWidth, y: rect.top + y * rect.height / iframe.clientHeight };
         if (document.elementFromPoint(point.x, point.y) !== iframe) return;
       }
-      for (const listener of inspectionListeners) listener({ type: data.type, point });
+      const type = data.released === true ? 'comment-pointer-release' : data.type;
+      for (const listener of inspectionListeners) listener({ type, point });
     } else if (['inspect-select', 'shortcut', 'annotation-add'].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {
