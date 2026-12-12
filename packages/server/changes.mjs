@@ -735,8 +735,14 @@ export async function syncAnnotationStatusEdit(projectDir, event) {
   const paths = await assertSafeProjectDir(projectDir);
   const previous = await readOptionalDoc(paths.changesFile);
   if (!previous?.data.items?.some(item => item.annotationId === event.id)) return false;
-  const saved = await persistCommentResolutions({ ...paths, event });
-  return saved.etag !== previous.etag;
+  // 重开后再次明确处理时来源可能仍为 resolved，须把该显式事件也排在发送边界的一侧。
+  let changed = false;
+  await withLockedAnnotations(paths.annotationsFile, async (_, etag) => {
+    if (etag !== event.etag) return;
+    const saved = await persistCommentResolutions({ ...paths, event });
+    changed = saved.etag !== previous.etag;
+  });
+  return changed;
 }
 
 function assertNoForbiddenCanvasFields(body) {
@@ -1126,12 +1132,32 @@ export async function mutateChangeSheetDrafts({ projectDir, profileDir, expected
   };
 }
 
+// 与标注 PATCH 共用项目内 annotations.json 的跨进程写锁。只读草稿，
+// 锁内开始调用宿主，回执在释放锁后等待。仅在回调尚未执行时重试 ETag 冲突。
+async function withLockedAnnotations(file, action) {
+  for (let attempt = 0; ; attempt++) {
+    const source = await readOptionalDoc(file);
+    if (!source) throw new StoreError('FILE_MISSING', '标注文件不存在');
+    let entered = false;
+    try {
+      await patch(file, async annotations => {
+        entered = true;
+        await action(annotations, source.etag);
+      }, { expectedEtag: source.etag });
+      return;
+    } catch (error) {
+      if (entered || error.code !== 'ETAG_CONFLICT' || attempt >= 11) throw error;
+    }
+  }
+}
+
 async function executeHostDeliveryAndSettle({
   projectReal,
   profileDir,
   projectId,
   changesFile,
   annotationsFile,
+  hasComments,
   batchId,
   routing,
   messageText,
@@ -1174,7 +1200,41 @@ async function executeHostDeliveryAndSettle({
     }
 
     const sendingNow = new Date().toISOString();
-    if (!hostResult) {
+    let delivery;
+    async function sendToHost() {
+      let result;
+      try {
+        result = await hostAdapter.send({
+          sessionId: routing.sessionId,
+          text: messageText,
+          environment: routing.environment ?? null,
+          now: Boolean(routing.now),
+          retryRequestId,
+        });
+      } catch (err) {
+        result = {
+          ok: false,
+          definiteNotSent: false,
+          unconfirmed: true,
+          requestId: null,
+          reason: 'send_exception',
+          message: err?.message || '宿主投递调用异常中断，无法确认是否已发送',
+        };
+      }
+      if (!result || typeof result !== 'object') {
+        result = {
+          ok: false,
+          definiteNotSent: false,
+          unconfirmed: true,
+          requestId: null,
+          reason: 'empty_host_result',
+          message: '宿主适配器未返回有效结果，已进入未确认保护状态',
+        };
+      }
+      return result;
+    }
+
+    async function markSending(annotations) {
       const nextLease = new Date(Date.now() + leaseMs).toISOString();
       const sending = await retryAtomicChanges({
         changesFile,
@@ -1183,8 +1243,8 @@ async function executeHostDeliveryAndSettle({
           if (!replayMode) {
             // 预检期间来源还可能改变。尚未发送的整批一旦含已处理项就停止，
             // 绝不删改其中一项后沿用原批次标识或哈希。
-            const source = await readOptionalDoc(annotationsFile);
-            current = syncCommentResolutions(current, source?.data, sendingNow);
+            const source = annotations ?? (await readOptionalDoc(annotationsFile))?.data;
+            current = syncCommentResolutions(current, source, sendingNow);
             const batch = current.batches.find(entry => entry.batchId === batchId);
             const resolvedIds = new Set(current.items.filter(item => item.legacyResolved).map(item => item.id));
             if (batch.frozenItems.some(item => resolvedIds.has(item.id))) return current;
@@ -1213,11 +1273,14 @@ async function executeHostDeliveryAndSettle({
       if (sending.data.batches.find(entry => entry.batchId === batchId)?.status === BATCH_STATUS.PREPARING) {
         hostResult = {
           ok: false, definiteNotSent: true, reason: 'batch_superseded',
-          message: '预检期间有评论已处理，本批次未发出，请重新发起通知',
+          message: '发送前有评论已处理，本批次未发出，请重新发起通知',
         };
       }
     }
 
+    // 仅含评论的首次发送和确定未发重试需要推迟提交。保持纯样式和未确认回执重放的原顺序。
+    const guardComments = hasComments && !replayMode;
+    if (!hostResult && !guardComments) await markSending();
     if (!hostResult) {
       await saveDeliveryReceipt({
         projectDir: projectReal,
@@ -1242,34 +1305,26 @@ async function executeHostDeliveryAndSettle({
         },
       }).catch(() => {});
 
-      try {
-        hostResult = await hostAdapter.send({
-          sessionId: routing.sessionId,
-          text: messageText,
-          environment: routing.environment ?? null,
-          now: Boolean(routing.now),
-          retryRequestId,
-        });
-      } catch (err) {
-        hostResult = {
-          ok: false,
-          definiteNotSent: false,
-          unconfirmed: true,
-          requestId: null,
-          reason: 'send_exception',
-          message: err?.message || '宿主投递调用异常中断，无法确认是否已发送',
-        };
+      if (guardComments) {
+        try {
+          await withLockedAnnotations(annotationsFile, async annotations => {
+            await markSending(annotations);
+            // 在锁内同步调用 send，不能在锁内等待宿主回执。
+            if (!hostResult) delivery = sendToHost();
+          });
+        } catch {
+          // 调用开始后的锁清理或外部文件冲突不能把已发批次当成未发重试。
+          if (!delivery) {
+            hostResult = {
+              ok: false, definiteNotSent: true, reason: 'annotation_check_failed',
+              message: '发送前无法确认评论状态，本批次未发出，请重新检查修改单',
+            };
+          }
+        }
+      } else {
+        delivery = sendToHost();
       }
-      if (!hostResult || typeof hostResult !== 'object') {
-        hostResult = {
-          ok: false,
-          definiteNotSent: false,
-          unconfirmed: true,
-          requestId: null,
-          reason: 'empty_host_result',
-          message: '宿主适配器未返回有效结果，已进入未确认保护状态',
-        };
-      }
+      if (delivery) hostResult = await delivery;
     }
 
     const settleNow = new Date().toISOString();
@@ -1615,6 +1670,7 @@ export async function notifyChanges({
     projectId,
     changesFile,
     annotationsFile,
+    hasComments: preparedBatch.frozenItems.some(item => item.kind === 'comment'),
     batchId: preparedBatch.batchId,
     routing,
     messageText,
@@ -1912,6 +1968,7 @@ export async function retryBatchDelivery({
     projectId,
     changesFile,
     annotationsFile,
+    hasComments: batch.frozenItems.some(item => item.kind === 'comment'),
     batchId,
     routing: dispatchRouting,
     messageText,

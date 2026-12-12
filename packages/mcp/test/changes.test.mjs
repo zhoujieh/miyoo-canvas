@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -684,3 +685,195 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
   assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
   assert.equal(calls.length, 2);
 });
+
+for (const retry of [false, true]) {
+  test('#28 发送边界：账本等待时处理评论，' + (retry ? '确定未发送的重试' : '首次通知') + '不得误发', { timeout: 20000 }, async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-send-boundary-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const project = path.join(root, 'test-project');
+    const projectId = projectIdFor(project);
+    const home = path.join(root, 'home');
+    const profile = path.join(home, 'projects', projectId);
+    const canvas = path.join(project, 'canvas');
+    const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+    const agentId = 'agent-shop';
+    await mkdir(profile, { recursive: true });
+    await mkdir(canvas, { recursive: true });
+    await writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+      schema: SCHEMA_VERSION, id: projectId, name: '隔离项目',
+      agentBindings: { projectId, defaultAgent: { agentId, sessionId, host: 'orca', environment: 'local' } },
+    }));
+    await writeFile(path.join(canvas, 'canvas.json'), JSON.stringify({
+      schema: SCHEMA_VERSION, title: '测试', scenes: [{ id: 'cart', title: '购物车', source: { kind: 'placeholder' } }],
+    }));
+    const source = path.join(canvas, 'annotations.json');
+    const items = ['tracked', 'pending'].map(id => ({
+      id, scene: 'cart', point: { x: 0.4, y: 0.5 }, text: '原文-' + id, status: 'open',
+    }));
+    await writeFile(source, JSON.stringify({ schema: SCHEMA_VERSION, items }));
+    const calls = [];
+    const events = [];
+    let offline = retry;
+    let slowReceipt;
+    const started = Promise.withResolvers();
+    const hostAdapter = {
+      name: 'orca',
+      async inspectSession() {
+        if (offline) throw new Error('模拟预检失败');
+        return { ok: true, verified: true };
+      },
+      async send({ text }) {
+        events.push('hostAdapter.send 开始');
+        calls.push(/batchId="([^"]+)"/.exec(text)?.[1]);
+        if (slowReceipt) {
+          started.resolve();
+          await slowReceipt.promise;
+        }
+        return { ok: true, accepted: true, requestId: 'req-' + calls.length };
+      },
+    };
+    const app = await start({ project, profile, port: 0, hostAdapter });
+    t.after(() => app.close());
+    const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+      '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+    const view = async () => (await httpJson(app.origin, '/api/changes')).json;
+    const notify = () => httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { projectId } });
+    const update = async id => {
+      const { json } = await httpJson(app.origin, '/api/canvas');
+      const result = await httpJson(app.origin, '/api/annotations', {
+        method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
+        body: { op: 'update', id, changes: { status: 'resolved' } },
+      });
+      events.push(id + ' PATCH 返回 ' + result.status);
+      assert.equal(result.status, 200);
+      assert.equal(JSON.parse(await readFile(source, 'utf8')).items.find(item => item.id === id).status, 'resolved');
+    };
+    let failedId;
+    if (retry) {
+      const failed = await notify();
+      assert.equal(failed.json.deliveryState, 'failed_not_sent');
+      assert.equal(calls.length, 0);
+      failedId = failed.json.batchId;
+      offline = false;
+      events.push('预检失败，确认未发送');
+    }
+
+    // 只暂停本项目第一次回执账本加锁，原文件操作照常执行。来源由真实 HTTP 接口修改。
+    const waiting = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const { link, rename } = fs;
+    const ledgerLock = path.join(profile, 'change-deliveries.json.lock');
+    t.mock.method(fs, 'link', async (from, to) => {
+      if (to === ledgerLock) {
+        waiting.resolve();
+        await resume.promise;
+      }
+      return link(from, to);
+    });
+    t.mock.method(fs, 'rename', async (from, to) => {
+      await rename(from, to);
+      if (to === source) events.push('annotations.json 已原子替换');
+    });
+    syncBuiltinESMExports();
+    const dispatch = retry
+      ? httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: failedId } })
+      : notify();
+    let waitingStatus;
+    try {
+      await Promise.race([waiting.promise, dispatch.then(() => assert.fail('未到达回执同步点'))]);
+      const batch = (await view()).data.batches.at(-1);
+      waitingStatus = batch.status;
+      events.push('账本等待，批次 ' + batch.status);
+      assert.deepEqual(batch.frozenItems.map(item => item.id), ['comment:tracked', 'comment:pending']);
+      if (retry) assert.equal(batch.batchId, failedId);
+      await update('tracked');
+      if (waitingStatus === 'preparing') {
+        assert.match(await mcp.tool('miyoo_get_changes', { batchId: batch.batchId }, { fail: true }), /BATCH_NOT_DISPATCHED|未开始投递/);
+      }
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      resume.resolve();
+    }
+    const result = await dispatch;
+    const batchId = result.json.batchId;
+    if (calls.length) {
+      const got = await mcp.tool('miyoo_get_changes', { batchId });
+      events.push('MCP 实际取单 ' + got.batch.items.map(i => i.id).join(', '));
+    }
+    t.diagnostic(events.join(' → '));
+    assert.deepEqual(calls, [], '已处理接口先成功，整批必须停止');
+    assert.equal(waitingStatus, 'preparing', '账本等待时批次尚不可读');
+    assert.equal(result.json.deliveryState, 'failed_not_sent');
+    assert.equal(result.json.summary.deliverableCount, 1);
+    assert.equal(result.json.summary.legacy, 1);
+    assert.equal(result.json.summary.verified, 0);
+    assert.match(await mcp.tool('miyoo_get_changes', { batchId }, { fail: true }), /BATCH_NOT_DISPATCHED|未开始投递/);
+    const oldRetry = await httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId } });
+    assert.equal(oldRetry.json.code, 'BATCH_SUPERSEDED');
+    assert.equal(calls.length, 0);
+
+    // 反向顺序：发送提交期间让 PATCH 真实争用标注锁。宿主保持挂起，
+    // 确认写入只能在 send 开始后成功，且无需等宿主回执。
+    events.length = 0;
+    slowReceipt = Promise.withResolvers();
+    const committing = Promise.withResolvers();
+    const attempted = Promise.withResolvers();
+    const changes = path.join(canvas, 'changes.json');
+    let competing = false;
+    t.mock.method(fs, 'rename', async (from, to) => {
+      if (to === changes && JSON.parse(await readFile(from, 'utf8')).batches.at(-1).status === 'sending' && !competing) {
+        competing = true;
+        committing.resolve();
+        await attempted.promise;
+      }
+      await rename(from, to);
+      if (to === source) events.push('annotations.json 已原子替换');
+    });
+    t.mock.method(fs, 'link', async (from, to) => {
+      try {
+        await link(from, to);
+        if (competing && to === source + '.lock') attempted.resolve('acquired');
+      } catch (error) {
+        if (competing && to === source + '.lock') attempted.resolve(error.code);
+        throw error;
+      }
+    });
+    syncBuiltinESMExports();
+    const next = notify();
+    try {
+      await Promise.race([committing.promise, next.then(() => assert.fail('未到达发送提交点'))]);
+      const editing = update('pending');
+      assert.equal(await Promise.race([attempted.promise, editing.then(() => '提前返回')]), 'EEXIST');
+      await started.promise;
+      await editing;
+      assert.deepEqual(events, ['hostAdapter.send 开始', 'annotations.json 已原子替换', 'pending PATCH 返回 200']);
+      assert.equal(calls.length, 1);
+      t.diagnostic(events.join(' → ') + ' → 放行宿主回执');
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      attempted.resolve();
+      slowReceipt.resolve();
+    }
+    const sent = await next;
+    assert.equal(sent.status, 200);
+    assert.deepEqual(calls, [sent.json.batchId]);
+    const args = { batchId: sent.json.batchId };
+    const frozen = (await mcp.tool('miyoo_get_changes', args)).batch.items;
+    assert.deepEqual(frozen.map(item => item.id), ['comment:pending']);
+    await mcp.tool('miyoo_ack_changes', args);
+    const report = await mcp.tool('miyoo_report_changes', {
+      ...args, results: [{ id: 'comment:pending', revision: frozen[0].revision, summary: '迟到回执' }],
+    });
+    assert.deepEqual(report.applied, []);
+    assert.equal(report.ignored[0].reason, 'stale_revision');
+    assert.deepEqual((await mcp.tool('miyoo_get_changes', args)).batch.items, frozen);
+    const closed = await view();
+    assert.equal(closed.summary.deliverableCount, 0);
+    assert.equal(closed.summary.legacy, 2);
+    assert.equal(closed.summary.verified, 0);
+    assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
+    assert.equal(calls.length, 1);
+  });
+}
