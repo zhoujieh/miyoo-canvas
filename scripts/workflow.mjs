@@ -1,3 +1,4 @@
+import { digest, scope, fileState, verifyFiles, Refusal, requireFact } from './workflow-files.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -10,18 +11,13 @@ const repo = 'zhoujieh/miyoo-ux-canvas';
 const project = 'PVT_kwHOALfIWM4BvaXL';
 const marker = 'miyoo-workflow ';
 const dispatchActions = ['claim', 'auto', 'resume', 'retry', 'review'];
-const usage = 'npm run workflow -- audit|claim|auto|resume|retry|review|code-review|rework|deliver|merge|in-review <单号> [--run 本轮ID] [--agent 评审类型] [--auxiliary]';
+const usage = 'npm run workflow -- audit|claim|auto|resume|retry|review|files-before|files-after|files-check|code-review|rework|deliver|merge|in-review <单号> [--run 本轮ID] [--agent 类型] [--role review|verify] [--dispatch 派工ID] [--auxiliary]';
 const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 20);
-class Refusal extends Error {}
-function requireFact(value, reason) {
-  if (!value) throw new Refusal(reason);
-}
-
 // 不透传外部命令的错误正文、路径、凭据或评论。所有外部查询均只读。
 function run(bin, args) {
   return execFileSync(bin === 'orca' ? process.env.ORCA_CLI_COMMAND || 'orca' : bin, args, {
     stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 30000,
-  }).trim();
+  }).trimEnd();
 }
 
 function lockOwner(common) {
@@ -214,8 +210,18 @@ function occupancy(orca, pool, trees, repoId) {
 function records(gh, number) {
   const pages = gh('repos/' + repo + '/issues/' + number + '/comments?per_page=100', '--paginate', '--slurp');
   const owner = pages.flat().filter(c => c.user.login === 'zhoujieh' && c.author_association === 'OWNER');
-  const entries = [];
+  const entries = [], files = [];
+  let latest;
   for (const c of owner) {
+    const evidence = c.body.split(/\r?\n/).map(line => line.trim()).filter(line => /^miyoo-files\b/.test(line));
+    if (evidence.length) {
+      let data;
+      try { data = JSON.parse(evidence[0].slice('miyoo-files '.length)); } catch { /* 下方统一拒绝 */ }
+      requireFact(evidence.length === 1 && ['before', 'after'].includes(data?.phase) && c.updated_at === c.created_at,
+        '待核实：文件证据无效或经编辑，请对账原单');
+      files.push({ id: c.id, created: Date.parse(c.created_at), time: Date.parse(c.updated_at), data });
+    }
+    if (!evidence.length || c.body.includes(marker)) latest = c.id;
     const lines = c.body.split(/\r?\n/).map(line => line.trim()).filter(line => /^miyoo-workflow\b/.test(line));
     if (!lines.length) continue;
     let data;
@@ -225,8 +231,15 @@ function records(gh, number) {
     entries.push({ data, digest: hash(c.body), id: c.id, time: Date.parse(c.updated_at), created: Date.parse(c.created_at) });
   }
   const last = entries.at(-1);
-  if (last && (last.created !== last.time || last.id !== owner.at(-1).id || entries.some(e => e.time > last.time))) last.data = undefined;
-  return { entries };
+  if (last && (last.created !== last.time || last.id !== latest || entries.some(e => e.time > last.time))) last.data = undefined;
+  for (const e of entries) {
+    const p = e.data;
+    if (p?.action === 'review' && p.fileState) {
+      files.push({ ...e, data: { phase: 'before', role: 'review', issue: p.issue, workspace: p.workspace,
+        sha: p.sha, base: p.base, agent: p.reviewer, after: p.after, round: p.round, auxiliary: p.auxiliary, state: p.fileState } });
+    }
+  }
+  return { entries, files: files.sort((a, b) => a.id - b.id) };
 }
 
 function source(read) {
@@ -295,7 +308,7 @@ function snapshot({ git, gh, orca }, number) {
     const after = history[0]?.dispatchId ?? null;
     const issue = { id, closed: false, labels, board: items[0].fieldValueByName?.name, option: items[0].fieldValueByName?.optionId, running,
       claimed, after, history, pending, manual, spec: parseSpec(row.body), bodyHash: hash(row.body),
-      workspace: tree && { id: tree.id, issue: tree.linkedIssue, name: tree.displayName, status: tree.workspaceStatus, comment: tree.comment },
+      workspace: tree && { id: tree.id, path: tree.path, issue: tree.linkedIssue, name: tree.displayName, status: tree.workspaceStatus, comment: tree.comment },
       branch: tree?.branch?.replace(/^refs\/heads\//, ''), head: tree?.head };
     // 没有停工证据的 blocked 保守占位。仅停工并由仓主确认只等用户时释放。
     if (labels.includes('blocked') && labels.some(l => ['in-progress', 'code-review'].includes(l)) && !running && after) {
@@ -411,26 +424,43 @@ function receipt(orca, issue, dispatch) {
   return { dispatch, agent, stopped, neverStarted, launched, ...(failed ? { failed, releaseProof } : {}),
     started: utc(neverStarted ? d.createdAt : d.dispatchedAt), completed: utc(d.completedAt),
     run: d.runId, task: d.taskId, sender: d.assigneeHandle,
+    endpoint: d.processIncarnation && worker.agentTerminalHandle === d.assigneeHandle &&
+      worker.startOptions.resolvedWorktreeId === issue.workspace.id &&
+      details.terminalResource?.endpointIncarnation === d.processIncarnation &&
+      details.terminalResource.worktreeId === issue.workspace.id && details.terminalResource.terminalHandle === d.assigneeHandle &&
+      details.terminalResource.ownerDispatchId === d.id && details.terminalResource.endpointId
+      ? digest([d.processIncarnation, details.terminalResource.endpointId]) : null,
     succeeded: worker.state === 'succeeded' && d.status === 'completed' };
 }
 
 // 角色来自目标工作区历次派工的原始任务、回执与候选提交；评论只作受限的历史补证。
 const utc = value => Date.parse(value?.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, '$1T$2Z'));
 
-function dispatchRoles(source, issue, base, entries, starting = false) {
+function dispatchRoles(source, issue, base, evidence, { starting, capture, inspect } = {}) {
   const { git, orca } = source;
-  const scope = { issue: issue.id, workspace: hash(issue.workspace.id), base, sha: issue.head };
+  const { entries, files: captures } = evidence;
+  const version = { ...scope(issue), base, sha: issue.head };
   requireFact(/^[a-f0-9]{40}$/.test(base), '缺少对应原单的合入前通过记录');
   const changes = git('log', '--format=%H %ct', base + '..' + issue.head).split('\n').filter(Boolean);
   requireFact(changes.length && changes.every(line => /^[a-f0-9]{40} \d+$/.test(line)), '候选提交历史缺失');
-  const commits = changes.map(line => Number(line.split(' ')[1]) * 1000);
+  const commits = changes.map(line => {
+    const [sha, time] = line.split(' ');
+    return { sha, time: Number(time) * 1000 };
+  });
+  let state;
+  const current = () => state ??= fileState(git, issue);
   // 以仓内协议首次出现的提交为界，避免给新派工借用历史例外。
   const intro = git('log', '--reverse', '--format=%ct', '-Smiyoo-role', issue.head, '--', 'scripts/workflow.mjs');
   const cutoff = Number(intro.split('\n')[0]) * 1000;
   requireFact(cutoff > 0, '无法核实角色协议起点，请核对候选 Git 历史');
   const runs = new Map();
   const seen = new Set();
-  const roles = issue.history.map(row => {
+  const start = inspect ? issue.history.findIndex(w => w.dispatchId === inspect) : 0;
+  requireFact(start >= 0, '待核实：派工不属于本工作区');
+  let nextStart = start ? receipt(orca, issue, issue.history[start - 1].dispatchId).started : Infinity;
+  const selected = capture || inspect ? issue.history.slice(start, start + 1) : issue.history;
+  const roles = selected.map((row, index) => {
+    const pos = index + start;
     const r = receipt(orca, issue, row.dispatchId);
     const key = r.run + '/' + r.task;
     requireFact(/^run_[\w-]+$/.test(r.run) && /^task_[\w-]+$/.test(r.task) &&
@@ -462,16 +492,39 @@ function dispatchRoles(source, issue, base, entries, starting = false) {
       row.liveness === 'live' && task.status === 'dispatched' && !result;
     requireFact((live || ((done || failedStop || failedExit) && r.started <= r.completed)) && utc(task.created_at) <= r.started,
       r.dispatch + ' 派工尚未结束、任务和回执冲突或缺证');
-    const window = commits.filter(time => time >= r.started && (live || time <= r.completed));
-    const binding = { ...scope, dispatch: r.dispatch, taskProof: hash([task.id, task.task_title, task.spec]),
-      receiptProof: hash([r, result, window]) };
-    const role = classifyRole(task, result, r, binding, entries, window.length, cutoff);
-    if (failedExit) requireFact(role === 'review' && !window.length && !result?.filesModified.length,
-      r.dispatch + ' 失败派工缺少明确的只读评审与无写入依据');
-    const links = task.spec.split(/\r?\n/).filter(line => line.startsWith('miyoo-review '));
-    return { ...r, role: failedExit ? 'failed-review' : role, live, link: links.length === 1 ? links[0] : null,
-      proof: hash([binding, role]), message: result?.messageId };
+    const window = commits.filter(({ time }) => time >= r.started && (live || time <= r.completed));
+    const lines = task.spec.trim().split(/\r?\n/);
+    const links = lines.filter(line => line.startsWith('miyoo-review '));
+    const markers = lines.filter(line => /^\s*miyoo-role\b/.test(line));
+    const tag = /^miyoo-role (implement|review|verify)$/.exec(markers[0]?.trim())?.[1];
+    const legacy = !markers.length && r.started < cutoff;
+    const label = r.dispatch + ' 角色证据';
+    requireFact(legacy || (tag && markers.length === 1 && (lines[0] === markers[0] ||
+      (/^选用/.test(lines[0]) && lines.filter(l => l.trim())[1] === markers[0]))), label + '缺失或标记冲突');
+    // 仅检查显式单号字段和协议行。不读取标题及正文的语义。
+    const declared = /^(?:Issue\s*)?#(\d+)\b/i.exec(task.task_title?.trim())?.[1];
+    requireFact((!declared || Number(declared) === issue.id) && links.length <= 1, label + '与单号或任务绑定冲突');
+    r.link = links[0] ?? null;
+    r.message = result?.messageId;
+    const files = result?.filesModified ?? [];
+    const binding = { ...version, dispatch: r.dispatch,
+      taskProof: digest([r.run, r.task, task.created_at, markers, links]),
+      receiptProof: digest([r, task.status, files, window]) };
+    const role = classifyRole(git, tag, r, binding, entries, window, files, label);
+    if (failedExit) requireFact(role === 'review', label + '冲突：失败派工不是只读评审');
+    const readOnly = role === 'review' || role === 'verify';
+    const evidence = readOnly ? verifyFiles({ issue, receipt: r, base, records: captures,
+      role, live, capture, current, git, nextStart,
+      priorEnd: issue.history[pos + 1] ? receipt(orca, issue, issue.history[pos + 1].dispatchId).completed : -Infinity }) : {};
+    nextStart = r.started;
+    return { ...r, role: failedExit ? 'failed-review' : role, live, seal: evidence.seal,
+      proof: hash([binding, role, evidence.proof]) };
   });
+  if (inspect) return roles[0].role;
+  if (capture) {
+    requireFact(roles[0]?.seal, '待核实：只能采集上一笔已结束的只读派工');
+    return roles[0].seal;
+  }
   for (const [index, failed] of roles.entries()) {
     if (failed.role !== 'failed-review') continue;
     requireFact(roles.slice(0, index).some(r => r.role === 'implement' && r.succeeded && r.started >= failed.completed),
@@ -480,126 +533,32 @@ function dispatchRoles(source, issue, base, entries, starting = false) {
   return roles;
 }
 
-// 在本次指令的动作位置识别职责。引用资料和核对对象本身不授予读写角色。
-const readDuty = /(?:^|[：:，。；\s]|负责|执行|进行|仅做|只做|仅限|作为|请|本次)(?:全新|本轮)?(?:只读(?:独立|辅助)?(?:评审|审查|复核|复审|核验|验证)?|独立只读评审)(?=$|[：:，。；、\s])/;
-const noWrite = /(?:不得|禁止|不允许|不能|不许|不要|请勿|不)(?:在[^，。；\n]{1,12})?(?:新建或)?(?:写入|改动|改|修改)(?:任何)?(?:文件|代码|脚本|仓库|工作区|[^，。；\n]{1,38}(?:代码|脚本))/;
-const changeObject = /(?:调整|修改|改写|修订|更新|重构|补写|新建|编写|改动|改|修复|完善|修正|重写|编辑)(?:了|本单|对应|相关|现有|原有|工作流|测试|检查|这些|的|\s)*(?:脚本|代码|源码|程序|实现|组件|接口|[\w./-]+\.(?:m?js|jsx|tsx?))/g;
-const objectFirst = /(?:把|将|对)[^，。；\n]{0,24}(?:脚本|代码|源码|组件|接口|\.[cm]?[jt]sx?)[^，。；\n]{0,12}(?:调整|修改|改写|重构|更新|修复|改好|改完)/g;
-const actionParts = text => text.split(/[。；，,;\n]|(?:然后|随后|接着|并且|同时|但是|但|并|再|且|却)/);
-const denied = /(?:禁止|不得|不能|不允许|无需|无须|不许|请勿|不要|没有|并未|未曾|从未|没|未|不|勿)(?:直接|实际|自行|再|进行|做|作|\s)*$/;
-
-function assignsChanges(text) {
-  return actionParts(text).some(part => {
-    for (const m of [...part.matchAll(changeObject), ...part.matchAll(objectFirst)]) {
-      const before = part.slice(0, m.index).trimEnd();
-      if (denied.test(before) || /(?:禁止|不许|不得|未|不)(?:在|对|把|将)[^，；。]{0,25}$/.test(before) ||
-          /(?:检查|验证|复核|核对|确认|是否|查看|审查)(?:过|了|一下|\s)*$/.test(before)) continue;
-      if (/(?:实现者|开发者|他人|对方|上一位)(?:已|已经|负责)?$/.test(before)) continue;
-      return true;
-    }
-    return false;
-  });
-}
-
-const attributed = /(?:引用|转述|原话|写道|原文|引文|反例|例句|输入样例|(?:实现者|开发者|作者|对方|他|她|报告)(?:称|说|表示|回报|回复|告诉))(?:是|为|了)?[：:]?\s*$/;
-function withoutQuotations(text) {
-  return text.replace(/[“「『"][^”」』"\n]*[”」』"]/g,
-    (quote, index) => attributed.test(text.slice(0, index)) ? '〈引文〉' : quote);
-}
-
-// 回报的自然语言仅能提出写入冲突，不能代替独立的只读、文件和提交证据。
-function reportsOwnChange(text) {
-  const actions = /修改|调整|提交|写入|修复|改动|改写|重写|更改|编辑|改了|改过|改的|改完|改好|改成|改脚本|补写|新增|推送/g;
-  const speaker = /本人|我(?:们)?/;
-  const direct = withoutQuotations(text);
-  for (const sentence of direct.split(/[。；;\n]/)) {
-    let self = false;
-    for (const part of actionParts(sentence)) {
-      const who = speaker.exec(part);
-      if (who) {
-        const lead = part.slice(0, who.index);
-        self = !attributed.test(lead) && !/(?:不是|非|未由|并非)(?:由)?$/.test(lead);
-        const reversed = /(?:修改|调整|提交|写入|修复|改动).{0,24}(?:的|的人|的执行者)是$/.test(lead);
-        if (self && (reversed || /(?:修改|调整|提交|写入|修复|改动)(?:是|由|归)?(?:我|本人)(?:做|完成|负责|提交|写入|的)/.test(part))) {
-          return true;
-        }
-      }
-      if (!self) continue;
-      for (const m of part.matchAll(actions)) {
-        if (who && m.index < who.index) continue;
-        const prefix = part.slice(who ? who.index + who[0].length : 0, m.index).trim()
-          .replace(/^.*(?:之后|以后|后)(?=已经|已|实际|又|直接|$)/, '');
-        if (/(?:实现者|对方|原作者|他人|上一位|前人)(?:已|已经|负责|实际)?$/.test(prefix) ||
-            /^(?:候选|旧版|原版)(?:版本|提交|代码)?(?:已|已经)?$/.test(prefix)) { self = false; break; }
-        if (denied.test(prefix) || /(?:没有|从未|未曾|未做|未对|并未|未作|没做|没有做|无需|未进行|不曾|不会|不负责|未(?:修改|改动|提交|写入|调整)(?:或|和))/.test(prefix)) continue;
-        if (/(?:检查|验证|复核|核对|确认|查看|观察|发现|看到|经查|转述|引用|审阅|审查|仅做了?只读)/.test(prefix)) continue;
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function classifyRole(task, result, r, binding, entries, committed, cutoff) {
-  const title = task.task_title ?? '';
-  const spec = task.spec.trim();
-  const lines = spec.split(/\r?\n/);
-  const markers = lines.filter(line => /^\s*miyoo-role\b/.test(line));
-  const tag = /^miyoo-role (implement|review|verify)$/.exec(markers[0]?.trim())?.[1];
-  const legacy = !markers.length && r.started < cutoff;
-  const label = r.dispatch + ' 角色证据';
-  requireFact(legacy || (tag && markers.length === 1 &&
-    (lines[0] === markers[0] || (/^选用/.test(lines[0]) && lines.filter(l => l.trim())[1] === markers[0]))),
-    label + '缺失或标记冲突；原任务书首行或选用行后应有 miyoo-role implement、review 或 verify');
-  const issues = [title.trim(), ...lines.slice(0, 3)].map(text => /^(?:Issue\s*)?#(\d+)\b/i.exec(text)?.[1]).filter(Boolean);
-  requireFact((legacy || issues.length) && issues.every(n => Number(n) === binding.issue), label + '与单号冲突或缺少任务标题 #编号');
-  // 已修复等结论可能描述被审提交。写入证据取自提交与文件回执；职责取自派工指令。
-  const written = committed || result?.filesModified.length > 0;
-  const duties = withoutQuotations(title + '\n' + spec);
-  const purpose = duties.slice(0, title.length + 221);
-  const readOnly = actionParts(duties).some(part => {
-    const role = readDuty.exec(part);
-    return role && !/(?:参照|参考|依据|根据|对照|查看|引用|读取|查阅|沿用|使用|另派|另行)/.test(part.slice(0, role.index));
-  }) || noWrite.test(duties);
-  const review = /(?:只读(?:独立|辅助)?|独立(?:只读|代码)?)(?:复核|评审|复审|审查)(?=$|[：:，。；、\s])/.test(purpose);
-  const verify = /外置探测|核验访问证据|证据复核|只读验证|只读核验/.test(purpose);
-  const assignment = /实现功能|原实现者接续|仅修|修复并提交|请实做|续做实现|开发实现|修改并提交/.test(purpose) ||
-    assignsChanges(duties);
-  const restricted = readOnly && (review || verify);
-  const claimsEdit = reportsOwnChange([result?.subject, result?.body].join('\n'));
-  requireFact(!claimsEdit || (!restricted && tag !== 'review' && tag !== 'verify'),
-    label + '冲突：回报自述改动与只读职责不一致，须核实写入归属');
+function classifyRole(git, tag, r, binding, entries, window, files, label) {
   const supplements = entries.filter(e => e.data?.action === 'role' && e.data.dispatch === r.dispatch &&
     e.data.base === binding.base && e.data.sha === binding.sha);
+  const changes = window.length || files.length;
   if (r.neverStarted) {
-    requireFact(!written && !result && !supplements.length, label + '未启动记录与实际活动冲突');
+    requireFact(!changes && !r.message && !supplements.length, label + '未启动记录与实际活动冲突');
     return 'not-started';
   }
-  requireFact(!(restricted && (written || assignment || tag === 'implement')) &&
-    !((tag === 'review' || tag === 'verify') && (written || assignment || !readOnly || (tag === 'review' && !review))),
-    label + '冲突：只读与实际写入、实现任务或原始限制不一致');
-  let role;
-  if (written || assignment || tag === 'implement') role = 'implement';
-  else if (tag || restricted) role = tag ?? (review ? 'review' : 'verify');
-  if (role) {
-    requireFact(!supplements.length, label + '已可独立判定，禁止补录覆盖');
-    return role;
+  if (tag) {
+    requireFact(!supplements.length, label + '已声明职责，不得补证覆盖');
+    requireFact(tag === 'implement' || !changes, label + '冲突：提交或文件记录与只读职责不一致，须核实归属');
+    return tag;
   }
-  const entry = supplements[0];
-  const data = entry?.data;
-  const example = { action: 'role', ...binding, role: 'implement 或 verify', taskLine: 1, reportLine: 1 };
-  const reason = label + '不足。仅历史任务可核对原文后按行号逐项补证，勿公开正文\n' + marker + JSON.stringify(example);
-  requireFact(legacy && result && supplements.length === 1 && entry.time === entry.created &&
-    entry.created >= r.completed && same(data, binding) &&
-    Number.isSafeInteger(data.taskLine) && Number.isSafeInteger(data.reportLine), reason);
-  const taskLine = lines[data.taskLine - 1] ?? '';
-  const reportLine = result.body?.split(/\r?\n/)[data.reportLine - 1] ?? '';
-  const implementation = data.role === 'implement' && /实现|修改|修复|开发/.test(taskLine) &&
-    /(?:本人|我|本次|本轮)已(?:实现|修改|修复|提交)/.test(reportLine);
-  const verification = data.role === 'verify' && !claimsEdit && (readDuty.test(taskLine) || /(?:^|[，。；])(?:禁止修改|不得改动)$/.test(taskLine)) &&
-    /只读|未修改|未写入/.test(reportLine) && !/(?:本人|我|本次|本轮)已(?:实现|修改|修复|提交)/.test(result.body);
-  requireFact(implementation || verification, reason);
-  return data.role;
+
+  // 旧任务没有结构化角色。人工只能补入实现集合，不能以补证排除某个 Agent。
+  const record = supplements[0];
+  const commit = window.find(c => c.sha === record?.data.commit);
+  const example = { action: 'role', ...binding, role: 'implement', commit: '核实后填写派工期内的实际提交 SHA' };
+  const reason = label + '不足，待核实：请对照原始派工和 Git 差异核实提交归属；无同期证据不得追补只读' +
+    (window.length ? '\n' + marker + JSON.stringify(example) : '，缺少可关联的提交，请人工对账');
+  requireFact(r.succeeded && r.endpoint && commit && supplements.length === 1 &&
+    record.created === record.time && record.created >= r.completed &&
+    same(record.data, { ...binding, role: 'implement' }), reason);
+  const delta = git('diff-tree', '--root', '--no-commit-id', '-r', '-m', '--raw', '-z', commit.sha);
+  requireFact(delta.length > 0, reason);
+  return 'implement';
 }
 
 const roster = roles => hash(roles.map(r => r.proof));
@@ -633,7 +592,8 @@ function reviewLink(plan, id) {
 }
 
 function evidence(source, issue, action, runId, reviewer, auxiliary) {
-  const { entries } = records(source.gh, issue.id);
+  const archive = records(source.gh, issue.id);
+  const { entries } = archive;
   const last = entries.at(-1);
   const data = last?.data;
   const { id, after, head, main } = issue;
@@ -641,7 +601,7 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
     requireFact(!issue.manual && !issue.pending.some(w => w !== issue.history[0]), '原区还有未确认退出的执行者');
     requireFact(data?.action === 'review' && data.base === main && data.sha === head,
       '缺少本轮送审计划或基线、提交已变化');
-    const roles = dispatchRoles(source, issue, main, entries, true);
+    const roles = dispatchRoles(source, issue, main, archive, { starting: true });
     return validateReview(source, issue, data, last, entries.slice(0, -1), '', roles, true);
   }
   const launching = dispatchActions.includes(action);
@@ -654,7 +614,7 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   }
   if (action === 'auto' && issue.earlier.length) required.earlierChecked = issue.earlier.join(',');
   if (action === 'resume') required.notRetry = true;
-  if (action === 'review') Object.assign(required, { issue: id, reviewer, testsPassed: true,
+  if (action === 'review') Object.assign(required, { ...scope(issue), fileState: fileState(source.git, issue), reviewer, testsPassed: true,
     from: issue.labels.includes('code-review') ? 'code-review' : 'in-progress', auxiliary });
   if (action === 'rework') Object.assign(required, {
     issue: id, context: reviewContext(issue),
@@ -668,7 +628,7 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   const merging = action === 'merge' || action === 'in-review';
   const bound = merging || action === 'review' || action === 'deliver';
   const roles = bound ? dispatchRoles(source, issue,
-    action === 'in-review' ? entries.at(-2)?.data?.base : main, entries) : [];
+    action === 'in-review' ? entries.at(-2)?.data?.base : main, archive) : [];
   if (bound) Object.assign(required, { issue: id, roster: roster(roles) });
   const example = { ...required };
   if (action === 'in-review') example.scene = '填写已实测的场景和结果';
@@ -832,12 +792,12 @@ function validateReview(source, issue, data, last, prior, hint, roles, starting 
 
 export function workflow(argv, read = run, owner = lockOwner) {
   const { positionals, values } = parseArgs({ args: argv, allowPositionals: true,
-    options: { run: { type: 'string' }, agent: { type: 'string' }, auxiliary: { type: 'boolean', default: false } } });
+    options: { run: { type: 'string' }, agent: { type: 'string' }, role: { type: 'string' }, dispatch: { type: 'string' }, auxiliary: { type: 'boolean', default: false } } });
   const [action, raw] = positionals;
   const number = Number(raw), runId = values.run, reviewer = values.agent;
   const launching = dispatchActions.includes(action);
   requireFact(positionals.length === 2 && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(number) &&
-    (launching || ['audit', 'deliver', 'code-review', 'rework', 'merge', 'in-review'].includes(action)), usage);
+    (launching || ['audit', 'files-before', 'files-after', 'files-check', 'deliver', 'code-review', 'rework', 'merge', 'in-review'].includes(action)), usage);
   requireFact(!values.auxiliary || action === 'review', usage);
   if (action === 'review') requireFact(['antigravity', 'claude', 'codex'].includes(reviewer), usage);
   const src = source(read);
@@ -863,6 +823,21 @@ export function workflow(argv, read = run, owner = lockOwner) {
     }
     return result;
   }
+  if (action === 'files-check') {
+    requireFact(target.workspace && /^ctx_[a-z0-9]+$/.test(values.dispatch), '请传 --dispatch 目标派工ID');
+    const role = dispatchRoles(src, target, target.main, records(src.gh, number), { inspect: values.dispatch });
+    return '仅核对该派工的文件证据：' + role + '，不代替完整历史或放行检查';
+  }
+  if (action === 'files-before' || action === 'files-after') {
+    requireFact(!target.running && target.workspace && !target.labels.includes('blocked'), '会话尚在工作、原区未绑定或存在阻塞');
+    if (action === 'files-after') {
+      const seal = dispatchRoles(src, target, target.main, records(src.gh, number), { capture: true });
+      return 'miyoo-files ' + JSON.stringify(seal);
+    }
+    requireFact(['antigravity', 'claude', 'codex'].includes(reviewer) && runId?.trim() && ['review', 'verify'].includes(values.role), '须传 --agent、--run 和 --role review|verify');
+    return 'miyoo-files ' + JSON.stringify({ phase: 'before', ...scope(target), base: target.main, sha: target.head,
+      role: values.role, agent: reviewer, after: target.after, round: hash([number, runId]), state: fileState(src.git, target) });
+  }
   if (launching || action === 'deliver' || action === 'merge' || action === 'in-review') {
     requireFact(!target.running, '同一工作区已有执行者或未确认退出，禁止重复操作');
   }
@@ -886,7 +861,7 @@ export function workflow(argv, read = run, owner = lockOwner) {
     manual: action === 'claim', reviewer, runId, lockOwner: runId });
   requireFact(!errors.length, errors.join('，'));
   checkLock();
-  const binding = target.link ? '\n在评审任务书选用行后放入以下两行，正文明确只读评审\nmiyoo-role review\n' + target.link : '';
+  const binding = target.link ? '\n评审结束后、下一次派工前运行 npm run workflow -- files-after ' + number + ' 并将输出原样记录在原单。\n在评审任务书选用行后放入以下两行，正文明确只读评审\nmiyoo-role review\n' + target.link : '';
   const roleHint = ['claim', 'auto', 'resume', 'retry'].includes(action) ?
     '\n实现任务书首行或选用行后写 miyoo-role implement；仅验证写 miyoo-role verify 并明确只读。任务标题以 #' + number + ' 开头。' : '';
   const instruction = target.subject ? '\n评审员仅在核对本轮验收依据且独立通过时，worker_done 使用精确标题\n' + target.subject : '';

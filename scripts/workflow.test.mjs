@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,7 +33,7 @@ function comment(data, id = 1) {
 }
 
 function fixture() {
-  const f = { rows: [row(7)], main: base, trees: [tree(7)], remote: sha, comments: [],
+  const f = { events: [], rows: [row(7)], main: base, trees: [tree(7)], remote: sha, comments: [],
     pool: [worker('ctx_a')], agents: { ctx_a: 'codex', ctx_b: 'claude', ctx_c: 'antigravity', ctx_d: 'claude' },
     runs: {}, specs: {}, files: {}, extra: [], commits: sha + ' 1796892600', cutoff: '1',
     message: '完成 Refs #7', owner: () => 'r', scope: 'all' };
@@ -42,9 +42,17 @@ function fixture() {
     if (bin === 'gh') {
       assert.equal(cmd, 'api');
       if (sub === 'graphql') return JSON.stringify([{ data: { repository: { issues: { nodes: f.rows, pageInfo } } } }]);
-      return JSON.stringify([sub.includes('/7/comments') ? [...f.extra, ...f.comments] : f.pause ?? []]);
+      return JSON.stringify([sub.includes('/7/comments') ? [...f.extra, ...f.comments, ...f.events] : f.pause ?? []]);
     }
     if (bin === 'git') {
+      if (cmd === '--no-optional-locks') {
+        if (args[3] === 'rev-parse') return sha;
+        if (args[3] === 'reflog') return sha;
+        if (args[3] === 'symbolic-ref') return 'refs/heads/' + branch;
+        assert.equal(args[3], 'ls-files');
+        return '';
+      }
+      if (cmd === 'diff-tree') return f.delta ?? 'M sample';
       if (cmd === 'rev-parse') return '模拟公用目录';
       if (cmd === 'worktree') return f.checkouts ?? f.trees.map(t =>
         'worktree ' + t.path + '\0HEAD ' + t.head + '\0branch ' + t.branch + '\0\0').join('');
@@ -95,11 +103,13 @@ function fixture() {
     assert.equal(sub, 'worker-show');
     const id = args[args.indexOf('--dispatch') + 1];
     const review = id === 'ctx_b';
-    return wrap({ dispatch: { id, status: 'completed', runId: f.runs[id] ?? 'run_test', taskId: 'task_' + id.slice(4), assigneeHandle: 'sender',
+    return wrap({ terminalResource: { terminalHandle: 'sender', endpointId: 'endpoint-' + id,
+        endpointIncarnation: 'structured:session-' + id, worktreeId: tree(7).id, ownerDispatchId: id },
+      dispatch: { id, processIncarnation: 'structured:session-' + id, status: 'completed', runId: f.runs[id] ?? 'run_test', taskId: 'task_' + id.slice(4), assigneeHandle: 'sender',
       dispatchedAt: f.times?.[id]?.[0] ?? (review ? f.started ?? '2026-12-10 10:01:10' : '2026-12-10 09:00:00'),
       completedAt: f.times?.[id]?.[1] ?? (review ? f.completed ?? '2026-12-10T10:01:40.201Z' : '2026-12-10T10:00:00Z') },
-      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::work-7', state: review ? f.state ?? 'succeeded' : 'succeeded',
-        startOptions: { agent: f.agents[id], launch: { effective: { agent: f.effective?.[id] } } } } });
+      worker: { dispatchId: id, worktreeId: f.other ?? 'repo::work-7', agentTerminalHandle: 'sender', state: review ? f.state ?? 'succeeded' : 'succeeded',
+        startOptions: { resolvedWorktreeId: tree(7).id, agent: f.agents[id], launch: { effective: { agent: f.effective?.[id] } } } } });
   };
   f.run = (action, ...more) => workflow([action, '7', '--run', f.runId ?? 'r', ...more], f.read, f.owner);
   f.record = (action, extra = {}, ...args) => {
@@ -115,6 +125,22 @@ function fixture() {
     f.comments.push(entry);
     return template;
   };
+  f.event = (body, created, id) => {
+    const e = comment(body, id);
+    e.created_at = e.updated_at = created;
+    f.events.push(e);
+    return e;
+  };
+  f.seal = (time = '2026-12-10T10:01:45Z', id = 102) => f.event(f.run('files-after'), time, id);
+  f.archive = () => {
+    const prior = f.pool.shift();
+    const open = f.run('files-before', '--agent', 'claude', '--role', 'review');
+    f.pool.unshift(prior);
+    const failed = prior.state === 'failed';
+    if (!failed) f.times = { ...f.times, ctx_d: ['2026-12-10 10:00:01', '2026-12-10T10:00:03Z'] };
+    f.event(open, failed ? '2026-12-10T09:12:00Z' : '2026-12-10T10:00:00Z', 5);
+    f.seal(failed ? '2026-12-10T09:25:10Z' : '2026-12-10T10:00:04Z', 6);
+  };
   f.deliver = () => {
     f.record('deliver');
     const entry = f.comments.pop();
@@ -125,7 +151,7 @@ function fixture() {
   f.phase = (label, board, note) => {
     f.rows[0] = row(7, label, board);
     f.trees[0].workspaceStatus = label === 'in-progress' ? label : 'in-review';
-    f.trees[0].comment = note && note + ' ' + sha;
+    f.trees[0].comment = note && note + ' ' + f.trees[0].head;
   };
   f.plan = (auxiliary = false) => {
     if (!f.extra.length) f.deliver();
@@ -143,6 +169,7 @@ function fixture() {
   f.approve = () => {
     f.plan();
     f.pool.unshift(worker('ctx_b'));
+    f.seal();
     assert.match(f.run('code-review'), /核对通过/);
     f.phase('code-review', 'Code Review', '代码评审中');
     f.record('merge');
@@ -295,10 +322,11 @@ test('用临时命令替身核验真实 CLI 和 &&，拒绝后下游零动作，
   const f = fixture();
   f.pool.unshift(worker('ctx_d'), worker('ctx_c'));
   f.runs.ctx_c = 'run_other';
+  f.archive();
   f.approve();
   for (const [kind, expected] of [
-    ['缺送审', /送审/], ['无新派工', /记录/], ['需返工', /通过回执/], ['远端', /远端/],
-    ['漏最新', /遗漏/], ['漏早期', /遗漏/], ['伪装只读', /角色证据/],
+    ['缺送审', /送审|同期文件/], ['无新派工', /记录|同期文件/], ['需返工', /通过回执/], ['远端', /远端/],
+    ['漏最新', /遗漏|待核实/], ['漏早期', /遗漏|待核实/], ['伪装只读', /角色证据|同期文件/],
     ['缺角色', /角色证据/], ['错归属', /回执/], ['同类型', /记录|不独立/], ['正例', null],
   ]) {
     const pass = !expected;
@@ -309,6 +337,7 @@ test('用临时命令替身核验真实 CLI 和 &&，拒绝后下游零动作，
       if (kind.startsWith('漏') && args[1].includes('/comments')) {
         const pages = JSON.parse(value);
         for (const entry of pages.flat()) {
+          if (!entry.body.startsWith('miyoo-workflow ')) continue;
           const record = JSON.parse(entry.body.slice(15));
           record.implementations = [kind === '漏最新' ? 'ctx_a' : 'ctx_c'];
           entry.body = 'miyoo-workflow ' + JSON.stringify(record);
@@ -318,7 +347,7 @@ test('用临时命令替身核验真实 CLI 和 &&，拒绝后下游零动作，
       if (args[1] === 'task-list' && kind === '伪装只读') response = value.replace('miyoo-role implement', 'miyoo-role review 只读评审');
       if (args[1] === 'task-list' && kind === '缺角色') response = value.replace('miyoo-role implement', '无角色');
       if (args[1] === 'worker-show' && args.includes('ctx_c')) {
-        if (kind === '错归属') response = value.replace('repo::work-7', 'repo::work-8');
+        if (kind === '错归属') response = value.replaceAll('repo::work-7', 'repo::work-8');
         if (kind === '同类型') response = value.replace('antigravity', 'claude');
       }
       if (kind === '远端' && args[0] === 'ls-remote') response = value.replace(sha, base);
@@ -462,6 +491,7 @@ test('完整派工核验覆盖跨 Run 多实现、最近为只读、各阶段漏
       const f = fixture();
       f.pool.unshift(worker('ctx_d'), worker('ctx_c'));
       f.runs.ctx_c = 'run_other';
+      f.archive();
       if (stage === 'deliver') f.record(stage);
       else if (stage === 'review') f.plan();
       else f.approve();
@@ -482,8 +512,8 @@ test('完整派工核验覆盖跨 Run 多实现、最近为只读、各阶段漏
   f.deliver();
   f.record('review', { passedTests: 25 }, '--agent', 'claude');
   assert.throws(() => f.run('review', '--agent', 'claude'), /不独立/);
-  f.specs.ctx_c = 'miyoo-role review\n只读评审，但需实现功能';
-  assert.throws(() => f.run('deliver'), /角色证据冲突/);
+  f.specs.ctx_c = 'miyoo-role review\nmiyoo-role implement';
+  assert.throws(() => f.run('deliver'), /标记冲突/);
 });
 
 test('原任务与回执交叉核验，已知实现不可被补证降级，禁止以未提交推断只读', () => {
@@ -505,30 +535,27 @@ test('原任务与回执交叉核验，已知实现不可被补证降级，禁�
   }
 });
 
-test('历史模糊任务须逐条补证，校验行号、任务与回执摘要、工作区和版本', () => {
+test('历史人工补证只能将实际关联提交纳入实现，不能确认过去只读', () => {
   const f = fixture();
   f.cutoff = '1800000000';
-  f.specs.ctx_a = '实现功能并提交';
-  f.pool.unshift(worker('ctx_d'));
-  f.specs.ctx_d = '校对结果，禁止修改';
-  f.taskOverrides = tasks => {
-    tasks[0].task_title = '#7 校对';
-    const result = JSON.parse(tasks[0].result);
-    result.body = '未修改任何文件';
-    tasks[0].result = JSON.stringify(result);
-  };
+  f.specs.ctx_a = '任意文字';
+  f.commits = sha + ' 1796895000';
   let proof;
   assert.throws(() => f.run('deliver'), error => {
     proof = JSON.parse(error.message.split('\nmiyoo-workflow ')[1]);
-    return proof.action === 'role' && proof.dispatch === 'ctx_d';
+    return proof.action === 'role' && proof.dispatch === 'ctx_a';
   });
-  for (const change of [{ taskLine: 2 }, { role: 'implement' }, { taskProof: '错' }, { receiptProof: '错' },
-    { issue: 9 }, { workspace: '错' }, { sha: base }, { base: sha }]) {
-    f.extra = [comment({ ...proof, role: 'verify', ...change })];
-    assert.throws(() => f.run('deliver'), /角色证据不足/);
+  proof.commit = sha;
+  for (const change of [{ commit: base }, { role: 'verify' }, { taskProof: '错' }, { receiptProof: '错' },
+    { issue: 9 }, { workspace: '错' }, { dispatch: 'ctx_b' }, { sha: base }, { base: sha }]) {
+    f.extra = [comment({ ...proof, ...change })];
+    assert.throws(() => f.run('deliver'), /待核实/);
   }
-  f.extra = [comment({ ...proof, role: 'verify' })];
-  f.record('deliver');
+  f.extra = [comment(proof)];
+  f.delta = '';
+  assert.throws(() => f.run('deliver'), /待核实/);
+  f.delta = 'M sample';
+  assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
   assert.match(f.run('deliver'), /通过/);
 });
 
@@ -556,7 +583,7 @@ test('停止不等于未执行，确无派发和执行副作用的记录才可�
 test('历史实现任务提到另派独立评审和只读证据，不得绕过真实提交归属', () => {
   const f = fixture();
   f.cutoff = '1800000000';
-  f.specs.ctx_a = '另行独立评审，当前不合入。\n使用只读证据复核。';
+  f.specs.ctx_a = 'miyoo-role implement\n另行独立评审，当前不合入。\n使用只读证据复核。';
   f.commits = sha + ' 1796895000';
   f.taskOverrides = tasks => { tasks[0].task_title = '#7 接续工作'; };
   assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
@@ -586,7 +613,7 @@ test('只读评审已实际启动才可转阶段，任务的版本、派工与�
   assert.throws(() => f.run('code-review'), /未结束/);
   stage = 'input_accepted';
   f.specs.ctx_b = f.specs.ctx_b.replace(sha, base);
-  assert.throws(() => f.run('code-review'), /绑定/);
+  assert.throws(() => f.run('code-review'), /绑定|同期文件/);
   assert.throws(() => f.run('merge'), /执行者/);
 });
 
@@ -595,6 +622,7 @@ test('辅助审查可同型并占席，但不能放行。随后原区另派独�
   f.agents.ctx_a = 'claude';
   f.plan(true);
   f.pool.unshift(worker('ctx_b'));
+  f.seal();
   assert.match(f.run('code-review'), /核对通过/);
   f.phase('code-review', 'Code Review', '代码评审中');
   f.record('merge');
@@ -603,8 +631,10 @@ test('辅助审查可同型并占席，但不能放行。随后原区另派独�
   // 保留辅助任务，独立复审改用另一派工和时序。
   f.pool[0] = worker('ctx_d');
   f.specs.ctx_d = f.specs.ctx_b;
+  f.events = [];
   f.times = { ctx_d: ['2026-12-10 10:01:10', '2026-12-10T10:01:40Z'],
     ctx_b: ['2026-12-10 10:02:10', '2026-12-10T10:02:40Z'] };
+  f.seal();
   f.agents.ctx_b = 'antigravity';
   f.runId = 'second';
   f.owner = () => 'second';
@@ -614,6 +644,7 @@ test('辅助审查可同型并占席，但不能放行。随后原区另派独�
   f.specs.ctx_b = 'miyoo-role review\n' + lines.find(l => l.startsWith('miyoo-review ')) + '\n只读复审';
   Object.assign(f.verdicts[0], { subject: lines.at(-1), created_at: '2026-12-10T10:02:40Z' });
   f.pool.unshift(worker('ctx_b'));
+  f.seal('2026-12-10T10:02:45Z', 103);
   assert.match(f.run('code-review'), /核对通过/);
   f.record('merge');
   assert.match(f.run('merge'), /核对通过/);
@@ -790,6 +821,7 @@ test('只读评审在途只算一笔，历史实现未丢失；交付、核准�
   assert.match(f.run('audit'), /活跃派工 1/);
   assert.throws(() => f.run('resume'), /已有执行者/);
   f.pool[0] = worker('ctx_b');
+  f.seal();
   assert.match(f.run('code-review'), /核对通过/);
   f.phase('code-review', 'Code Review', '代码评审中');
   f.record('merge');
@@ -949,7 +981,7 @@ function delayedImplementation(files) {
   f.times = { ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:30:00Z'],
     ctx_c: ['2026-12-10 09:31:00', '2026-12-10T10:00:00Z'] };
   f.commits = sha + ' 1796896801\n' + 'c'.repeat(40) + ' 1796894700';
-  f.specs.ctx_c = '参照只读评审记录，调整脚本并交接给下一位，下一位统一提交。';
+  f.specs.ctx_c = 'miyoo-role implement\n参照只读评审记录，调整脚本并交接给下一位，下一位统一提交。';
   f.taskOverrides = tasks => {
     const task = tasks.find(t => t.id === 'task_c');
     if (task) task.task_title = '#7 接续现有工作';
@@ -973,7 +1005,7 @@ test('参照只读资料改脚本即参与实现，文件回执为空且后人�
     const h = delayedImplementation(files);
     h.specs.ctx_c = '参照只读评审记录，核对结果并交接。';
     if (!files.length) assert.throws(() => h.run('deliver'), /角色证据不足/);
-    else assert.deepEqual(h.record('deliver').implementations, ['ctx_c', 'ctx_a']);
+    else assert.throws(() => h.run('deliver'), /待核实/);
   }
 });
 
@@ -993,7 +1025,7 @@ test('评审报告中的已修复是观察结论；同期提交或文件写入�
   assert.throws(() => f.run('merge'), /角色证据冲突/);
 });
 
-function failedReview({ reported = false } = {}) {
+function failedReview({ reported = false, archive = true } = {}) {
   const f = fixture();
   f.pool.unshift({ ...worker('ctx_d'), state: 'failed', terminal: 'sender', host: 'local' });
   f.times = { ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:10:00Z'],
@@ -1040,6 +1072,7 @@ function failedReview({ reported = false } = {}) {
     }
     return JSON.stringify({ ok: true, result });
   };
+  if (archive) f.archive();
   return f;
 }
 
@@ -1103,13 +1136,13 @@ test('依据旧资料的写指令不会被验证动作掩盖，先后顺序与�
   ]) {
     for (const files of [[], ['scripts/demo.mjs']]) {
       const f = delayedImplementation(files);
-      f.specs.ctx_c = text;
+      f.specs.ctx_c = 'miyoo-role implement\n' + text;
       f.deliver();
       assert.deepEqual(JSON.parse(f.extra[0].body.slice(15)).implementations, ['ctx_c', 'ctx_a'], text);
       f.record('review', { passedTests: 25 }, '--agent', 'claude');
       assert.throws(() => f.run('review', '--agent', 'claude'), /不独立/, text);
       const g = delayedImplementation(files);
-      g.specs.ctx_c = text;
+      g.specs.ctx_c = 'miyoo-role implement\n' + text;
       g.agents.ctx_c = 'antigravity';
       g.approve();
       assert.match(g.run('merge'), /核对通过/);
@@ -1120,6 +1153,8 @@ test('依据旧资料的写指令不会被验证动作掩盖，先后顺序与�
       const plan = g.comments[0];
       plan.body = f.comments[0].body;
       g.comments.pop();
+      g.events = [];
+      g.seal();
       g.record('merge');
       const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 20);
       g.verdicts[0].subject = 'MiYoo #7 评审通过 ' +
@@ -1129,18 +1164,11 @@ test('依据旧资料的写指令不会被验证动作掩盖，先后顺序与�
   }
 });
 
-test('职责不明不能仅凭旧资料授予只读，明确禁止修改与混合职责分别处理', () => {
-  for (const text of ['根据上一轮的只读评审结论，验证输出。', '核对只读核验记录，不调整脚本。']) {
+test('无角色和无同期文件证据的历史记录保持待核实，不能凭标题或原文补为只读', () => {
+  for (const text of ['请改脚本', '不调整脚本', '只读评审', 'Read only', '仅验证']) {
     const f = delayedImplementation([]);
     f.specs.ctx_c = text;
-    assert.throws(() => f.run('deliver'), /仅历史任务可核对原文/);
-  }
-  const f = delayedImplementation([]);
-  f.specs.ctx_c = '仅做只读评审，不得修改脚本，核对实现者修改脚本后的输出。';
-  assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
-  for (const text of ['只读评审，同时调整脚本并验证。', '执行只读核验，验证后修改代码。']) {
-    f.specs.ctx_c = text;
-    assert.throws(() => f.run('deliver'), /角色证据冲突/);
+    assert.throws(() => f.run('deliver'), /待核实/);
   }
 });
 
@@ -1180,8 +1208,9 @@ test('候选状态、明确否定和转述不算本人写入，正常及失败�
   }
 });
 
-test('本人明确写入即使回报空清单也不能排除，语序、延后提交和混合动作均检查', () => {
+test('只读缺证时各种语言的说法都不能放行，证据齐全时仅换报告不改变核准', () => {
   for (const body of [
+    '我检查完成后对脚本做了修改。', '我未修改', 'Read only', 'I edited the script.', '変更なし',
     '我已经修改了脚本，供下一位执行者统一提交。',
     '我已经修改了脚本，工作区改动由后续实施者提交。',
     '脚本是我改的，尚未推送。',
@@ -1197,14 +1226,18 @@ test('本人明确写入即使回报空清单也不能排除，语序、延后�
     '实现者说：“我已经改过了。”我又改了脚本。',
   ]) {
     const f = fixture();
-    f.plan();
-    f.pool.unshift(worker('ctx_b'));
+    f.approve();
     changeReport(f, 'task_b', body);
-    assert.throws(() => f.run('code-review'), /角色证据冲突/, body);
+    assert.match(f.run('merge'), /核对通过/, body);
+    f.events = [];
+    assert.throws(() => f.run('merge'), /待核实/, body);
     const g = failedReview({ reported: true });
     g.pool.unshift(worker('ctx_c'));
     changeReport(g, 'task_d', body);
-    assert.throws(() => g.run('deliver'), /角色证据冲突/, body);
+    g.record('deliver');
+    assert.match(g.run('deliver'), /核对通过/, body);
+    g.events = [];
+    assert.throws(() => g.run('deliver'), /待核实/, body);
   }
 });
 
@@ -1254,12 +1287,163 @@ test('失败评审完整列表分页按派工查找，错 Run、缺页和重复�
 });
 
 
-test('测试说明中引用的写入例句不赋予写权限，例句以外的写指令仍冲突', () => {
+test('任务书正文、标题和回报只改变措辞时，原机器字段和文件证据仍有效', () => {
   const f = fixture();
-  f.plan();
-  f.pool.unshift(worker('ctx_b'));
-  f.specs.ctx_b += '\n复测例句“我已经修改了脚本”，核对结果。';
-  assert.match(f.run('code-review'), /核对通过/);
-  f.specs.ctx_b += '\n随后请执行“调整脚本并验证输出”。';
-  assert.throws(() => f.run('code-review'), /角色证据冲突/);
+  f.approve();
+  f.specs.ctx_b += '\n复测例句“我已经修改了脚本”。随后请执行“调整脚本并验证输出”。';
+  f.taskOverrides = tasks => {
+    const task = tasks[0];
+    task.task_title = '无角色说明';
+    task.result = JSON.stringify({ ...JSON.parse(task.result), subject: '改动完毕', body: '已修改。' });
+  };
+  assert.match(f.run('merge'), /核对通过/);
+  f.files.ctx_b = ['scripts/demo.mjs'];
+  assert.throws(() => f.run('merge'), /角色证据冲突/);
+});
+
+// 只有外部服务和远端跟踪回执用替身，文件内容、索引、历史和 HEAD 来自临时 Git。
+function gitFixture(t, { failed = false } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'miyoo-file-proof-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: {
+    ...process.env, GIT_CONFIG_GLOBAL: path.join(root, '.git', 'empty-config'), GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_DATE: '2026-12-10T09:03:00Z', GIT_COMMITTER_DATE: '2026-12-10T09:03:00Z',
+  } }).trimEnd();
+  const write = (name, contents) => writeFileSync(path.join(root, name), contents);
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'MiYoo Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  write('tracked', 'base');
+  git('add', 'tracked');
+  git('commit', '-qm', 'base');
+  const main = git('rev-parse', 'HEAD');
+  git('checkout', '-qb', branch);
+  write('tracked', 'candidate');
+  git('commit', '-qam', '样例 Refs #7');
+  const head = git('rev-parse', 'HEAD');
+  const f = failed ? failedReview({ reported: true, archive: false }) : fixture();
+  const original = f.read;
+  f.main = main;
+  const target = f.trees[0];
+  Object.assign(target, { path: root, head, id: 'repo::' + root });
+  Object.assign(target.git, { path: root, head });
+  f.read = (bin, args) => {
+    if (bin === 'git') {
+      if (['--no-optional-locks', 'merge-base', 'ls-tree', 'diff-tree'].includes(args[0]) ||
+          (args[0] === 'log' && args[1] !== '--reverse')) return git(...args);
+      return original(bin, args).replaceAll(sha, head);
+    }
+    const raw = original(bin, args);
+    return bin === 'orca' ? raw.replaceAll('repo::work-7', 'repo::' + root) : raw;
+  };
+  return { f, root, git, write, main, head };
+}
+
+test('真实 Git 采集索引、跟踪与未跟踪内容，基线遗留差异不算评审者改动', t => {
+  const { f, git, write } = gitFixture(t);
+  write('tracked', '已有暂存');
+  git('add', 'tracked');
+  write('tracked', '已有未暂存');
+  write('未跟踪 文本', '已有未跟踪');
+  f.approve();
+  assert.match(f.run('merge'), /核对通过/);
+  write('未跟踪 文本', '不同的内容');
+  assert.throws(() => f.run('merge'), /已证实文件状态变化/);
+});
+
+test('工作区文件不变而仅暂存区改变也拒绝，回报否认不改变判定', t => {
+  const { f, git, write } = gitFixture(t);
+  write('tracked', '已有差异');
+  f.approve();
+  changeReport(f, 'task_b', '我从未改过任何文件。');
+  git('add', 'tracked');
+  assert.throws(() => f.run('merge'), /已证实文件状态变化/);
+});
+
+test('未提交、未跟踪、删除、恢复原内容和已提交案例均不放行', t => {
+  for (const mutate of [
+    ({ write }) => write('tracked', 'other'),
+    ({ write }) => write('new file', 'untracked'),
+    ({ root }) => rmSync(path.join(root, 'tracked')),
+    ({ write, root }) => { rmSync(path.join(root, 'tracked')); write('tracked', 'candidate'); },
+    ({ git, write }) => { write('tracked', 'committed'); git('commit', '-qam', 'unexpected'); },
+  ]) {
+    const sample = gitFixture(t);
+    const { f } = sample;
+    f.approve();
+    mutate(sample);
+    assert.throws(() => f.run('merge'), /文件状态变化|待核实/);
+  }
+});
+
+test('失败退出后独立比较实际文件，后续执行者不能用新版本补造此前的只读结果', t => {
+  const { f, write } = gitFixture(t, { failed: true });
+  const failed = f.pool.shift();
+  const start = f.run('files-before', '--agent', 'claude', '--role', 'review');
+  f.pool.unshift(failed);
+  f.event(start, '2026-12-10T09:12:00Z', 5);
+  write('tracked', 'review wrote this');
+  assert.throws(() => f.run('files-after'), /已证实文件状态变化/);
+  f.pool.unshift(worker('ctx_c'));
+  assert.throws(() => f.run('deliver'), /待核实/);
+});
+
+test('角色标记、空清单、错误版本或另一任务的封存记录均不能批准本次合入', () => {
+  const update = (e, changes) => { e.body = 'miyoo-files ' + JSON.stringify({ ...JSON.parse(e.body.slice(12)), ...changes }); };
+  for (const mutate of [
+    f => { f.events = []; },
+    f => { f.events.push({ ...f.events[0], id: 199 }); },
+    f => { f.events[0].updated_at = '2026-12-10T11:00:00Z'; },
+    f => { f.events[0].user.login = 'other'; },
+    f => { f.events[0].created_at = f.events[0].updated_at = '2026-12-10T10:00:00Z'; },
+    f => { f.comments[0].created_at = f.comments[0].updated_at = '2026-12-10T10:01:20Z'; },
+    ...['dispatch', 'receipt', 'workspace', 'base', 'issue', 'sha', 'state', 'before', 'start']
+      .map(key => f => update(f.events[0], { [key]: 'other' })),
+  ]) {
+    const f = fixture();
+    f.approve();
+    mutate(f);
+    assert.throws(() => f.run('merge'), /待核实|文件证据/);
+  }
+});
+
+test('历史人工核验须用派工期间的真实差异，不能以别的提交或普通评论替代', t => {
+  const { f, head, main } = gitFixture(t);
+  f.specs.ctx_a = 'Legacy description';
+  f.cutoff = '1800000000';
+  let proof;
+  assert.throws(() => f.run('deliver'), e => {
+    proof = JSON.parse(e.message.split('\nmiyoo-workflow ')[1]);
+    return proof.action === 'role' && proof.dispatch === 'ctx_a';
+  });
+  f.extra = [comment({ ...proof, commit: main })];
+  assert.throws(() => f.run('deliver'), /待核实/);
+  f.extra = [comment({ ...proof, commit: head })];
+  assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
+  assert.match(f.run('deliver'), /核对通过/);
+});
+
+test('实际文件改变，即使报告否认且后续由他人提交，也不能封存为失败只读', t => {
+  const { f, write, git } = gitFixture(t, { failed: true });
+  const failed = f.pool.shift();
+  const before = f.run('files-before', '--agent', 'claude', '--role', 'review');
+  f.pool.unshift(failed);
+  f.event(before, '2026-12-10T09:12:00Z', 5);
+  changeReport(f, 'task_d', '未改文件');
+  write('tracked', 'changed by someone during review');
+  git('add', 'tracked');
+  assert.throws(() => f.run('files-after'), /已证实文件状态变化/);
+  git('commit', '-qm', 'later handoff');
+  f.pool.unshift(worker('ctx_c'));
+  assert.throws(() => f.run('deliver'), /待核实|不一致/);
+});
+
+test('只核对单次派工不跳过完整门禁，原始记录未采集不得伪补只读', () => {
+  const f = fixture();
+  f.approve();
+  f.events = [];
+  assert.match(f.run('files-check', '--dispatch', 'ctx_a'), /仅核对该派工/);
+  assert.throws(() => f.run('files-check', '--dispatch', 'ctx_unknown'), /待核实/);
+  assert.throws(() => f.run('files-check', '--dispatch', 'ctx_b'), /待核实/);
+  assert.throws(() => f.run('merge'), /待核实/);
 });
