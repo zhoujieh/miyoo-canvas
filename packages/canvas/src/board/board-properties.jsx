@@ -10,6 +10,7 @@ import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspecto
 import { usePanelState } from '../ui/use-panel-state';
 import { useAppStackState } from './board-bridge';
 import { boardStatusLabels } from './board-status.mjs';
+import { isAppDevice } from './app-stack.mjs';
 
 const scenesFields = {
   title: { label: '标题', icon: 'Type' },
@@ -132,10 +133,7 @@ function BoardField({ field, value, onChange, pending, error, describedBy }) {
           if (next !== customProperty) onChange(next);
         }} />
     </Field>
-    {(custom || (value && !known)) && <>
-      {input}
-      <Text type="caption" color="tertiary">可保存自定义值，显示时使用默认样式。</Text>
-    </>}
+    {(custom || (value && !known)) && input}
   </VStack>;
 }
 
@@ -203,14 +201,9 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     if (!Number.isFinite(base)) return;
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 }));
   }
-  function device({ board, data, oversizedServices, stack, onSelect, onCategory, onOrientation }) {
+  function device({ board, data, stack, onSelect, onCategory, onOrientation }) {
     const raw = draft?.values.device;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
-    const stackText = stack?.stackActive
-      ? (stack.stackNotice
-        ? `页面栈：第 ${stack.depth} 层 / 上限 ${stack.maxDepth} · ${stack.stackNotice}`
-        : `页面栈：第 ${stack.depth} 层 / 上限 ${stack.maxDepth}`)
-      : null;
     return <>
       <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
         orientation={board.device.orientation} disabled={history.pending || dirty}
@@ -225,9 +218,9 @@ function PropertyForm({ target, item, fields, etag, history, className, children
           onChange={event => change('device', w + ' × ' + event.target.value)}
           onKeyDown={event => stepDimension(event, h ?? board.h, next => change('device', w + ' × ' + next))} />
       </div>
-      <Text type="caption" className="ui-panel-grid-span-2" data-testid="safe-area-rewrite-status">{rewriteStatusText(board, data, oversizedServices)}</Text>
-      {stackText && <Text type="caption" className="ui-panel-grid-span-2" data-testid="stack-status">{stackText}</Text>}
-      {stack?.tabNotice && <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
+      {stack?.tabNotice && !(item.source?.kind === 'url' && item.context?.host !== 'browser' && isAppDevice(board?.device) &&
+        data.runtime?.services?.find(s => s.id === item.source.service)?.container?.kind === 'app') &&
+        <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
       {errors.device && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{errors.device}</Text>}
     </>;
   }
@@ -309,7 +302,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status')}{field('theme')}</div></>)}
-        {section('设备', <>{device({ board, data, oversizedServices, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device', { span: 2 })}</>)}
+        {section('设备', <>{device({ board, data, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device', { span: 2 })}</>)}
       </>}
     </PropertyForm>
     {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} className="ui-panel-grid-span-2" target={{ link: link.id }}
@@ -338,15 +331,6 @@ const orientationOptions = [
 const presetName = id => Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id;
 const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
 const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
-
-function rewriteStatusText(board, data, oversizedServices) {
-  if (board.device.isPc) return '安全区改写：PC 不改写';
-  if (board.source?.kind !== 'url' || !board.source.service) return '安全区改写：已关闭';
-  const service = data.runtime?.services?.find(item => item.id === board.source.service);
-  if (!service || service.proxy === false || service.safeAreaRewrite === false) return '安全区改写：已关闭';
-  if (oversizedServices?.includes(service.id)) return '安全区改写：超限未改写';
-  return '安全区改写：已启用';
-}
 
 function SizeDialog({ size, pending, onClose, onApply }) {
   const id = useId();
@@ -400,10 +384,9 @@ function DeviceSelector({ board, data, device, orientation, disabled, onSelect, 
         placeholder={placeholder}
         isDisabled={disabled} onChange={onSelect} />
     </Field>
-    {category !== 'pc' && !board.device.isPc && <>
-      <Segmented label="屏幕方向" layout="fill" className="ui-panel-grid-span-2" options={orientationOptions}
+    {category !== 'pc' && !board.device.isPc && <div className="ui-panel-grid-span-2" title={board.device.orientationLocked ? 'iPhone Duo 不支持横竖屏切换' : undefined}>
+      <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
         value={orientation} isDisabled={disabled || Boolean(board.device.orientationLocked)} onChange={onOrientation} />
-      {board.device.orientationLocked && <Text type="caption" className="ui-panel-grid-span-2" color="tertiary" data-testid="orientation-lock-reason">iPhone Duo 不支持横竖屏切换</Text>}
-    </>}
+    </div>}
   </>;
 }

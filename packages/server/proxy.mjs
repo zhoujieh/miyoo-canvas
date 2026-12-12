@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { deviceGeometry } from '../canvas/src/board/devices.mjs';
+import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
 
 const maxRewriteBytes = 5 * 1024 * 1024;
@@ -29,6 +30,16 @@ function loadBridgeScript() {
 
 const bridgePath = '/__miyoo/bridge.js';
 const bridgeScript = loadBridgeScript();
+const bindPath = '/__miyoo/frame.js';
+const bindScript = '(' + startFrameLoader.toString() + ')();';
+// 仅允许同源外部脚本的页面在 HTML 发出后才知道是否为直属画板。
+// 未绑定时阻塞脚本只登记就绪回调，设计桥延后请求，不占用业务首脚本的关键路径。
+const deferredTools = `(() => {
+  const entry = document.currentScript;
+  document.addEventListener('DOMContentLoaded', () => {
+    import('${bridgePath}?tools').then(module => module.default(entry)).catch(() => {});
+  }, { once: true });
+})();`;
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
@@ -76,6 +87,14 @@ export function proxyRuntime(profile, host, previews = []) {
         ...(service.proxy === false && { origin: service.origin }),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
+        container: service.container && typeof service.container === 'object'
+          ? {
+            kind: service.container.kind === 'app' ? 'app' : 'browser',
+            label: typeof service.container.label === 'string' ? service.container.label : undefined,
+            fullscreenParam: typeof service.container.fullscreen?.param === 'string' ? service.container.fullscreen.param : undefined,
+            clientType: typeof service.container.defaults?.clientType === 'string' ? service.container.defaults.clientType : undefined,
+          }
+          : null,
         themeVia: ['query', 'bridge', 'color-scheme'].includes(service.themeVia) ? service.themeVia : null,
         themeParam: service.themeParam,
       })),
@@ -142,6 +161,18 @@ function cleanHeaders(headers) {
   return result;
 }
 
+export function stripQueryParamRaw(rawQuery, name) {
+  const qIndex = rawQuery?.indexOf('?') ?? -1;
+  if (qIndex < 0) return rawQuery;
+  const prefix = rawQuery.slice(0, qIndex);
+  const kept = rawQuery.slice(qIndex + 1).split('&').filter(part => {
+    const eq = part.indexOf('=');
+    const key = eq >= 0 ? part.slice(0, eq) : part;
+    try { return decodeURIComponent(key) !== name; } catch { return key !== name; }
+  });
+  return kept.length ? prefix + '?' + kept.join('&') : prefix;
+}
+
 function upstreamHeaders(request, source, target, upgrade, disableConditional = false) {
   const headers = cleanHeaders(request.headers);
   for (const name of Object.keys(headers)) {
@@ -159,7 +190,9 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
   if (headers.origin === source) headers.origin = target.origin;
   if (typeof headers.referer === 'string') {
     const referer = URL.parse(headers.referer);
-    if (referer?.origin === source) headers.referer = target.origin + referer.pathname + referer.search + referer.hash;
+    if (referer?.origin === source) {
+      headers.referer = target.origin + referer.pathname + stripQueryParamRaw(referer.search, '__miyoo_board') + referer.hash;
+    }
   }
   if (upgrade) {
     headers.connection = 'Upgrade';
@@ -346,9 +379,11 @@ function cspNonce(csp, directiveNames) {
     const sources = item.split(/\s+/);
     return !sources.some(source => source.startsWith("'nonce-")) || sources.includes("'nonce-" + value + "'");
   })) ?? nonces[0];
-  const inlineAllowed = !matched.length || Boolean(nonce) || matched.every(item => {
+  const inlineAllowed = matched.every(item => {
     const sources = item.split(/\s+/);
-    return sources.includes("'unsafe-inline'") && !sources.some(source => source.startsWith("'nonce-") || source.startsWith("'sha"));
+    if (nonce && sources.includes("'nonce-" + nonce + "'")) return true;
+    return sources.includes("'unsafe-inline'") && !sources.some(source =>
+      source.startsWith("'nonce-") || source.startsWith("'sha") || source === "'strict-dynamic'");
   });
   return { nonce, inlineAllowed };
 }
@@ -373,53 +408,98 @@ function viewportWithCover(html) {
   return { html: result, updated };
 }
 
+// 页面自己（注入前）是否声明了 viewport-fit=cover：声明了就是「全屏铺满、自己处理安全区」的页面。
+function declaresViewportCover(html) {
+  for (const tag of html.matchAll(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
+    if (/\bname\s*=\s*(?:"viewport"|'viewport'|viewport\b)/i.test(tag[0]) && /\bviewport-fit\s*=\s*cover\b/i.test(tag[0])) return true;
+  }
+  return false;
+}
+
+// 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
+function containerPayload(service, context, isPc) {
+  const config = service?.container;
+  if (isPc || !config || typeof config !== 'object' || Array.isArray(config)) return null;
+  if (config.kind === 'app' && context?.host === 'browser') return null;
+  const vars = { ...(config.defaults && typeof config.defaults === 'object' ? config.defaults : {}) };
+  for (const key of ['clientType', 'version']) {
+    if (typeof context?.[key] === 'string' && context[key]) vars[key] = context[key];
+  }
+  return {
+    kind: config.kind === 'app' ? 'app' : 'browser',
+    ...(typeof config.userAgentAppend === 'string' && config.userAgentAppend && { userAgentAppend: config.userAgentAppend }),
+    ...(config.fullscreen && typeof config.fullscreen === 'object' && { fullscreen: config.fullscreen }),
+    ...(config.presentation && typeof config.presentation === 'object' && { presentation: config.presentation }),
+    ...(config.query && { query: config.query }),
+    ...(config.storage && { storage: config.storage }),
+    ...(config.bridge && { bridge: config.bridge }),
+    vars,
+  };
+}
+
 function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '' } = options;
-  const { nonce } = cspNonce(csp, ['script-src-elem', 'script-src', 'default-src']);
+  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null } = options;
+  const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
+  const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
-  const safeAreaAttr = !isPc && safeArea
-    ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(safeArea)) + '"'
-    : '';
-  const pcAttr = isPc ? ' data-miyoo-pc="true"' : '';
-  const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
+  const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
-  const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    safeAreaAttr + pcAttr + rewriteAttr + themeParamAttr + styleNonceAttr +
-    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
-
-  let out = html;
-  let injected = false;
-  const tags = /<!--[\s\S]*?-->|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
-  for (const tag of html.matchAll(tags)) {
-    if (/^<head(?=[\s/>])/i.test(tag[0])) {
-      const index = tag.index + tag[0].length;
-      out = html.slice(0, index) + script + html.slice(index);
-      injected = true;
-      break;
-    }
-    if (!/^<(?:!--|html(?=[\s/>]))/i.test(tag[0])) break;
+  const trusted = policies(scriptPolicies).some(items => items.some(item => directive(item) === 'require-trusted-types-for'));
+  const common = ' data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
+    (trusted ? ' data-miyoo-trusted-types="true"' : '');
+  const nonceAttr = scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '';
+  const prelude = frame ? '<script' + (inlineAllowed ? '' : ' src="' + bindPath + '"') +
+    common + ' data-miyoo-frame="' + frame.nonce + '" data-miyoo-release="' + frame.release + '"' +
+    (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
+  function bridgeTag(bound) {
+    const pc = bound?.isPc ?? isPc;
+    const area = bound?.safeArea ?? (frame ? null : safeArea);
+    const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
+    const src = frame && !inlineAllowed ? bridgePath + '?frame=' + frame.nonce : bridgePath;
+    const toolsOnly = frame && inlineAllowed && !bound;
+    return '<script src="' + src + '"' + common +
+      (toolsOnly ? ' async fetchpriority="low"' : '') +
+      (!pc && area ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(area)) + '"' : '') +
+      (pc ? ' data-miyoo-pc="true"' : '') +
+      (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
+      (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
+      (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
+      coverAttr + themeParamAttr + styleNonceAttr +
+      (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
   }
-  if (!injected) out = script + html;
+
+  // 省略 head 时也要让浏览器先解析原来的 doctype 和 html，避免进入怪异模式。
+  let index = 0;
+  const tags = /<!--[\s\S]*?-->|<!doctype\b[^>]*>|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  for (const tag of html.matchAll(tags)) {
+    if (html.slice(index, tag.index).trim() || !/^<(?:!--|!doctype\b|(?:html|head)(?=[\s/>]))/i.test(tag[0])) break;
+    index = tag.index + tag[0].length;
+    if (/^<head(?=[\s/>])/i.test(tag[0])) break;
+  }
+  const prefix = html.slice(0, index) + prelude;
+  let rest = html.slice(index);
   if (!isPc) {
-    const vp = viewportWithCover(out);
-    out = vp.html;
+    const vp = viewportWithCover(rest);
+    rest = vp.html;
     const headExtras = [];
     if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-    if (safeArea && styleInlineAllowed) {
+    if (!frame && safeArea && styleInlineAllowed) {
       const vars = `:root{--miyoo-safe-top:${safeArea.top}px;--miyoo-safe-right:${safeArea.right}px;--miyoo-safe-bottom:${safeArea.bottom}px;--miyoo-safe-left:${safeArea.left}px;}`;
       headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
     }
     if (headExtras.length) {
-      const closeHead = /<\/head\s*>/i.exec(out);
+      const closeHead = /<\/head\s*>/i.exec(rest);
       if (closeHead) {
-        out = out.slice(0, closeHead.index) + headExtras.join('') + out.slice(closeHead.index);
+        rest = rest.slice(0, closeHead.index) + headExtras.join('') + rest.slice(closeHead.index);
       }
     }
   }
-  return out;
+  // 只允许外部脚本时先交付整个文档，由桥脚本请求等待确认，避免 HTML 占满同源连接。
+  if (!frame || !inlineAllowed) return prefix + bridgeTag() + rest;
+  return { prefix, finish: bound => bridgeTag(bound) + rest };
 }
 
 // 即使本机解析配置变化，也只把 localhost 连接到允许的回环地址。
@@ -449,7 +529,7 @@ function requestPath(url) {
   return url?.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url) ? url.split('?')[0] : null;
 }
 
-export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader) {
+export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader, boardId) {
   if (!service) return { isPc: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } };
   const scenes = (data?.view ?? data?.canvas)?.scenes ?? [];
   const defaults = (data?.view ?? data?.canvas)?.defaults;
@@ -464,21 +544,42 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const normalizedUrl = value => {
     const parsed = URL.parse(value, 'http://localhost');
     if (!parsed) return null;
+    parsed.searchParams.delete('__miyoo_board');
     if (service.themeVia === 'query' && service.themeParam) parsed.searchParams.delete(service.themeParam);
     return parsed.pathname + parsed.search;
   };
-  const reqTarget = normalizedUrl(requestUrl);
   const refUrl = refererHeader ? URL.parse(refererHeader) : null;
-  const refTarget = refUrl ? normalizedUrl(refUrl.pathname + refUrl.search) : null;
+  const refPath = refUrl ? refUrl.pathname + refUrl.search : null;
+  // 仅宿主确认的 ID 能选容器，且必须同时属于该服务、该预览并启用桥。路径只供资源样式改写。
+  const enabled = candidates.filter(scene => scene.embed?.bridge !== false);
+  const canBind = enabled.length > 0;
+  const exactBoard = boardId ? enabled.filter(scene => scene.id === boardId) : [];
+  const reqTarget = normalizedUrl(requestUrl);
+  const refTarget = refPath ? normalizedUrl(refPath) : null;
   const pathMatch = target => (target ? candidates.filter(scene => normalizedUrl(scene.source.path) === target) : []);
   const reqMatches = pathMatch(reqTarget);
   const refMatches = pathMatch(refTarget);
-  const matchedList = reqMatches.length ? reqMatches : refMatches.length ? refMatches : candidates;
+  let matchedList = null;
+  if (exactBoard.length) matchedList = exactBoard;
+  else if (reqMatches.length === 1) matchedList = reqMatches;
+  else if (refMatches.length === 1) matchedList = refMatches;
+  else if (candidates.length === 1) matchedList = candidates;
+  if (!matchedList) {
+    return {
+      boardId: '', canBind,
+      ambiguous: true,
+      isPc: false,
+      context: null,
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+    };
+  }
   const nonPc = matchedList.find(scene => !deviceGeometry(scene, data?.layout?.nodes?.[scene.id], defaults, data?.devices).isPc);
   const chosen = nonPc ?? matchedList[0];
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
   return {
+    boardId: exactBoard.length ? chosen.id : '', canBind,
     isPc: geom.isPc,
+    context: exactBoard.length && chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
     safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
       top: Math.round(geom.top * 100) / 100,
       right: Math.round(geom.right * 100) / 100,
@@ -497,26 +598,78 @@ function decompressBody(buffer, encoding) {
   return null;
 }
 
+async function serveScript(request, response, pathname, service, boardContext) {
+  if (!['GET', 'HEAD'].includes(request.method)) return response.writeHead(405, { Allow: 'GET, HEAD' }).end();
+  const headers = {
+    'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+  };
+  if (request.method === 'HEAD') return response.writeHead(200, headers).end();
+  const query = new URL(request.url, service.proxyOrigin).searchParams;
+  const localScript = request.headers['sec-fetch-site'] === 'same-origin' && request.headers['sec-fetch-dest'] === 'script';
+  if (pathname === bindPath) return response.writeHead(200, headers).end(bindScript);
+  if (query.has('tools')) {
+    headers['cross-origin-resource-policy'] = 'same-origin';
+    return response.writeHead(200, headers).end('export default function connect(miyooDeferredEntry) {\n' + bridgeScript + '\n}');
+  }
+  let setup = '';
+  const nonce = query.get('frame');
+  if (nonce && localScript) {
+    headers['cross-origin-resource-policy'] = 'same-origin';
+    const id = await boardContext.frames.take(nonce, service.proxyOrigin, response);
+    if (response.destroyed) return;
+    const bound = confirmedFrame(service, boardContext, id);
+    if (!bound) return response.writeHead(200, headers).end(deferredTools);
+    const payload = {
+      miyooBoard: bound.boardId,
+      miyooSafeArea: JSON.stringify(bound.safeArea),
+      miyooPc: String(bound.isPc),
+      miyooSafeAreaRewrite: String(bound.rewriteEnabled),
+      miyooContainer: JSON.stringify(bound.container),
+    };
+    setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
+  }
+  response.writeHead(200, headers).end(setup + bridgeScript);
+}
+
+function confirmedFrame(service, boardContext, id) {
+  const frame = id && boardContext.resolveFrame(id);
+  return id && frame?.boardId === id ? {
+    ...frame,
+    rewriteEnabled: service.safeAreaRewrite !== false && !frame.isPc,
+    container: containerPayload(service, frame.context, frame.isPc),
+  } : null;
+}
+
+// 同一个 HTTP 响应分两段。先发引导，确认后再发静态桥和业务原文。
+// 浏览器按正常顺序解析标签，不调用 Trusted Types 保护的 HTML 或脚本 URL 写入接口。
+async function finishFrame(response, service, boardContext, nonce, body) {
+  const pending = boardContext.frames.take(nonce, service.proxyOrigin, response);
+  response.write(body.prefix);
+  const id = await pending;
+  if (response.destroyed) return;
+  response.end(body.finish(confirmedFrame(service, boardContext, id)));
+}
+
 export function proxyRequest(request, response, service, runtime, boardContext = {}) {
   if (response.destroyed) return;
   const target = targetFor(service);
   if (!target) return response.writeHead(421).end('Host 不匹配');
   const pathname = requestPath(request.url);
   if (!pathname) return response.writeHead(400).end('代理路径无效');
-  if (pathname === bridgePath) {
-    if (!['GET', 'HEAD'].includes(request.method)) return response.writeHead(405, { Allow: 'GET, HEAD' }).end();
-    return response.writeHead(200, {
-      'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-    }).end(request.method === 'HEAD' ? undefined : bridgeScript);
+  if (pathname === bridgePath || pathname === bindPath) {
+    return serveScript(request, response, pathname, service, boardContext).catch(() => {
+      if (!response.destroyed) response.writeHead(500).end();
+    });
   }
   const readOnly = safeMethods.includes(request.method);
   const path = readOnly ? pathname : normalizedPath(pathname);
   if (!allows(request, service, path)) return response.writeHead(405, { Allow: safeMethods.join(', ') }).end();
-  const upstreamPath = path + request.url.slice(pathname.length);
+  const rawQuery = request.url.slice(pathname.length);
+  const cleanQuery = stripQueryParamRaw(rawQuery, '__miyoo_board');
+  const upstreamPath = path + cleanQuery;
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
-
   const fail = () => {
     if (response.destroyed) return;
     if (response.headersSent) response.destroy();
@@ -607,21 +760,30 @@ export function proxyRequest(request, response, service, runtime, boardContext =
       }
 
       const text = decoded.toString('utf8');
-      let body;
+      let body, frame;
       if (isHtml) {
         const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
         const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
+        const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
+          directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
+        frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
+          !(status >= 300 && status < 400 && headers.location) &&
+          boardContext.frames.issue(service.proxyOrigin);
+        if (frame) headers['cache-control'] = 'no-store';
         body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam });
+          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'] });
         headers['content-type'] = 'text/html; charset=utf-8';
       } else {
         body = rewriteSafeAreaCss(text);
         headers['content-type'] = 'text/css; charset=utf-8';
       }
       delete headers['content-encoding'];
-      headers['content-length'] = Buffer.byteLength(body);
+      if (typeof body !== 'string') delete headers['content-length'];
+      else headers['content-length'] = Buffer.byteLength(body);
       for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
-      response.writeHead(status, headers).end(body);
+      response.writeHead(status, headers);
+      if (typeof body !== 'string') await finishFrame(response, service, boardContext, frame.nonce, body);
+      else response.end(body);
     } catch {
       fail();
     }
@@ -632,7 +794,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || !pathname || pathname === bridgePath || request.method !== 'GET' ||
+  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
 
   const upstream = upstreamRequest(request, target, service, request.url, true);

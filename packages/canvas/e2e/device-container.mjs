@@ -374,8 +374,7 @@ try {
       await b.click('button[aria-label="属性 / 修改单"], button[aria-label="打开检查器"]');
     }
     await b.wait(inspector);
-    await b.wait('.ui-board-properties [data-testid="safe-area-rewrite-status"]');
-    assert.equal(await b.text('.ui-board-properties [data-testid="safe-area-rewrite-status"]'), '安全区改写：已启用');
+    await b.wait('.ui-board-properties [aria-label="画板宽度"]');
 
     // 真实截图像素验证分色状态栏对比度 >= 4.5:1
     await b.click('button[aria-label="聚焦当前页面"]');
@@ -458,9 +457,8 @@ try {
     await b.click('.ui-board-properties button[role="radio"][data-value="pc"]');
     await waitFor(() => b.evaluate(sel => {
       const el = document.querySelector(sel);
-      return el && el.offsetWidth === 1440 && el.offsetHeight === 900 &&
-        document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：PC 不改写';
-    }, content('b-split')), '切到 PC 后画板变为 1440×900 且展示 PC 不改写');
+      return el && el.offsetWidth === 1440 && el.offsetHeight === 900;
+    }, content('b-split')), '切到 PC 后画板变为 1440×900');
     assert.equal(await b.query('.ui-board-properties button[role="radio"][data-value="landscape"]'), false, 'PC 隐藏横竖屏切换');
 
     await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
@@ -509,9 +507,10 @@ try {
       return el && el.offsetWidth === 1440 && el.offsetHeight === 900;
     }, content('b-split')), '撤销二次回到 PC 1440×900');
     await b.click('button[aria-label="撤销属性修改"], button[aria-label="撤销属性"]');
-    await waitFor(() => b.evaluate(() =>
-      document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：已启用'),
-    '撤销三次恢复为原手机设备');
+    await waitFor(() => b.evaluate(sel => {
+      const el = document.querySelector(sel);
+      return el && el.offsetWidth === 874 && el.offsetHeight === 402;
+    }, content('b-split')), '撤销三次恢复为原手机设备');
 
     // 验证隐藏旧键仍可正常渲染且下拉显示当前名称（不空白）
     const legacyPresetPatch = await b.evaluate(async () => {
@@ -548,21 +547,15 @@ try {
     await delay(100);
     assert.equal(await b.evaluate(sel => document.querySelector(sel).offsetHeight, content('b-light-img')), 844, '过期 token 消息被忽略');
 
-    // 触发超过 5 MiB CSS 请求并确认 UI 状态变为超限未改写
+    // 触发超过 5 MiB CSS 请求（不再在面板展示状态行，仅确认请求完成且画板保持稳定）
     await evalFrame('/hero?mode=light-img', `fetch('/big.css').then(r => r.text()).then(t => t.length)`);
     await ensureLive('b-split');
     await b.evaluate(() => document.querySelector('[data-board="b-split"] .board-title')?.click());
-    await waitFor(() => b.evaluate(() =>
-      document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：超限未改写'),
-    '5 MiB 超限 CSS 上报并在面板显示安全区改写：超限未改写');
 
-    // 7. 验证禁用改写服务面板状态 + statusBarColor 显式条色覆盖 + 切回普通页面超时回退宿主缩进
+    // 7. 验证 statusBarColor 显式条色覆盖 + 切回普通页面超时回退宿主缩进
     await b.evaluate(() => {
       document.querySelector('[data-board="b-raw"] .board-title')?.click();
     });
-    await waitFor(() => b.evaluate(() =>
-      document.querySelector('[data-testid="safe-area-rewrite-status"]')?.textContent === '安全区改写：已关闭'),
-    'safeAreaRewrite:false 服务在面板显示已关闭');
 
     await b.evaluate(() => document.querySelector('[data-board="b-legacy"] .board-title')?.click());
     const legacyPatch = await b.evaluate(async () => {

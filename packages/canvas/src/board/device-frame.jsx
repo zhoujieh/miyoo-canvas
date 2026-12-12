@@ -5,8 +5,8 @@ import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { AppTabBar } from './app-tab-bar';
-import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { LiveFrame, useAppStackState, useBridgeShell } from './board-bridge';
+import { isAdapterDriven, isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
+import { LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 
@@ -108,7 +108,7 @@ function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadSta
 function LiveLayer({
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
   activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, poster,
-  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
+  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit, adapterDriven,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [status, liveStatus] = useLiveLoadStatus(true, liveAttempt);
@@ -116,6 +116,12 @@ function LiveLayer({
     () => (showTab ? { ...board, device: { ...board.device, bottom: 0 } } : board),
     [board, showTab],
   );
+  const { top: deviceTop, right: deviceRight, bottom: deviceBottom, left: deviceLeft } = board.device;
+  const deviceSafeArea = useMemo(
+    () => ({ top: deviceTop, right: deviceRight, bottom: deviceBottom, left: deviceLeft }),
+    [deviceTop, deviceRight, deviceBottom, deviceLeft],
+  );
+  useBridgeUpdates(bridges);
   const ready = status === 'ready';
   const showSnapshot = index === 0 ? snapshot : null;
   const loadStatus = status;
@@ -123,7 +129,7 @@ function LiveLayer({
   const failure = loadStatus === 'failed' && !layerFallback;
   const handleStackEvent = useCallback(event => {
     if (!isTop || !stackActive) return;
-    if (event.type === 'push-page') bridges.pushPage(board.id, { url: event.url, source });
+    if (event.type === 'push-page') bridges.pushPage(board.id, { url: event.url, source, presentation: event.presentation });
     else if (event.type === 'pop-page') bridges.popPage(board.id);
   }, [isTop, stackActive, bridges, board.id, source]);
   const retry = () => {
@@ -136,6 +142,7 @@ function LiveLayer({
       data-stack-layer={index}
       data-stack-top={isTop ? 'true' : undefined}
       data-stack-enter={layer.animateEnter ? 'true' : undefined}
+      data-stack-presentation={layer.presentation === 'present' ? 'present' : undefined}
       data-stack-exiting={exiting ? 'true' : undefined}
       data-stack-parked={isParked ? 'true' : undefined}
       inert={!isTop}
@@ -153,6 +160,7 @@ function LiveLayer({
           isTop={isTop}
           stackEnabled={stackActive && Boolean(source.bridgeOrigin)}
           hasStackParent={index > 0}
+          deviceSafeArea={deviceSafeArea}
           interactive={interactive}
           mode={mode}
           bridges={bridges}
@@ -187,7 +195,7 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
+function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive, adapterDriven }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
@@ -201,6 +209,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const [status, liveStatus] = useLiveLoadStatus(live && !appContainer, liveAttempt);
 
   const { w, h, top, bottom, left, right } = board.device;
+  const deviceSafeArea = useMemo(
+    () => ({ top, right, bottom, left }),
+    [top, right, bottom, left],
+  );
   const poster = board.poster && !posterBroken ? imageUrl(board.poster) : null;
   useEffect(() => setPosterBroken(false), [board.poster]);
   const stack = useAppStackState(bridges, board.id);
@@ -330,6 +342,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
               fallback={fallback}
               onRetrySnapshot={retrySnapshot}
               onPosterError={() => setPosterBroken(true)}
+              adapterDriven={adapterDriven}
               onSelectTab={item => bridges.selectTab(board.id, item, source)}
               onClearExit={() => bridges.clearExit(board.id)}
             />
@@ -348,7 +361,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   };
   return <>
     {live && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges}
-      hidden={!ready} onStatus={liveStatus} />}
+      hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea} />}
     <LayerCover
       ready={ready}
       snapshot={snapshot}
@@ -389,10 +402,14 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
   }
   const cachedAppearance = appearanceByLayer.current.get(activeLayerId) ?? null;
   const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
-  const consumed = display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
+  // 适配器声明为 App 容器时：画板就是全屏容器，状态栏、底部横条透明叠在页面上，不占位、不下移网页。
+  const adapterDriven = display === 'live' && isAdapterDriven(board, source);
+  const consumed = adapterDriven
+    ? { top: true, right: true, bottom: true, left: true }
+    : display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
   const consumedTop = Boolean(consumed.top);
   const consumedRight = Boolean(consumed.right);
-  const consumedBottom = activeLayerHasTab ? false : Boolean(consumed.bottom);
+  const consumedBottom = (activeLayerHasTab && !adapterDriven) ? false : Boolean(consumed.bottom);
   const consumedLeft = Boolean(consumed.left);
   const contentTop = consumedTop ? 0 : top;
   const contentRight = consumedRight ? 0 : right;
@@ -460,7 +477,7 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          tabBar={tabBar} stackActive={stackActive} />
+          tabBar={tabBar} stackActive={stackActive} adapterDriven={adapterDriven} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>;

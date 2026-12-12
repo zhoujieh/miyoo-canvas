@@ -24,7 +24,9 @@ export function liveSource(board, services, previews = []) {
   return {
     url: url.href,
     bridgeOrigin: service.proxy && board.embed?.bridge !== false ? origin : null,
+    ...(service.proxy && board.embed?.bridge === false && { disabledBridgeOrigin: origin }),
     themeVia: service.themeVia,
+    ...(service.container && { container: service.container }),
     ...(previewId && { previewId }),
   };
 }

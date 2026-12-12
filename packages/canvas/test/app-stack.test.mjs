@@ -115,3 +115,32 @@ test('页面栈压栈上限 8、挂载窗口 3、弹栈与 Tab 切换及卸载�
   assert.equal(switched.stackNotice, null);
   assert.equal(switched.activeTabId, 'a');
 });
+
+test('App 容器适配器：服务声明 app 即启用页面栈与全屏容器接管', async () => {
+  const { isAdapterApp, isAdapterDriven } = await import('../src/board/app-stack.mjs');
+  const phone = { kind: 'phone', isPc: false };
+  const container = { kind: 'app', fullscreenParam: 'navigatorType' };
+  const source = { url: 'http://x/a', container };
+  // 适配器声明 app：不需要画板逐个写 context.host，页面栈随之启用；画板显式写 host: browser 可关闭。
+  assert.equal(isAdapterApp({ context: {} }, source), true);
+  assert.equal(isAdapterApp({ context: { host: 'browser' } }, source), false);
+  assert.equal(isStackActive({ device: phone, context: {} }, source), true);
+  assert.equal(isStackActive({ device: phone, context: { navigation: 'single' } }, source), false);
+  assert.equal(isStackActive({ device: phone, context: {} }, { url: 'http://x/a' }), false, '没有适配器的老画板行为不变');
+  // App 容器由适配器接管（全屏容器，安全区透明不占位）。
+  assert.equal(isAdapterDriven({ device: phone, context: {} }, source), true);
+  assert.equal(isAdapterDriven({ device: { kind: 'pc', isPc: true }, context: {} }, source), false);
+  assert.equal(isAdapterDriven({ device: phone, context: {} }, { url: 'http://x/a' }), false);
+});
+
+test('压栈保留转场方式：默认从右侧移入，弹出页从底部移入，退出时沿用同一方式', () => {
+  let state = createStackState('http://x/base', null, { stackActive: true });
+  state = pushStackLayer(state, { url: 'http://x/a' });
+  assert.equal(state.layers.at(-1).presentation, 'push');
+  state = pushStackLayer(state, { url: 'http://x/b', presentation: 'present' });
+  assert.equal(state.layers.at(-1).presentation, 'present');
+  state = popStackLayer(state);
+  assert.equal(state.exitingLayer.presentation, 'present');
+  state = pushStackLayer(state, { url: 'http://x/c', presentation: 'weird' });
+  assert.equal(state.layers.at(-1).presentation, 'push');
+});

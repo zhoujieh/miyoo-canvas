@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { startFrameLoader } from '../frame-loader.mjs';
 import { CANVAS_HOSTNAME } from '../control.mjs';
 
 const appOrigin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
@@ -156,7 +157,7 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
     styleSheets: [],
   };
   const window = {
-    parent, origin, innerWidth: viewport.w, innerHeight: viewport.h, scrollX: 0, scrollY: 0,
+    parent, top: parent, origin, innerWidth: viewport.w, innerHeight: viewport.h, scrollX: 0, scrollY: 0,
     addEventListener: (name, fn) => listeners.set(name, fn),
     removeEventListener() {},
   };
@@ -180,8 +181,57 @@ function linkBridge({ route = '/home', viewport = { w: 390, h: 844 }, elements =
     for (const fn of batch) fn();
   };
   const plain = value => JSON.parse(JSON.stringify(value));
-  return { send, signals, flushRaf, rafQueue, listeners, plain };
+  return { send, signals, flushRaf, rafQueue, listeners, plain, window };
 }
+
+test('加载引导只中继仍挂载且逐层同源的后代放行凭据，不转交身份 UUID', () => {
+  const requests = [], listeners = [];
+  const parent = { postMessage: (data, target) => requests.push({ ...data, target }) };
+  const window = { origin: appOrigin, parent };
+  const canvas = 'https://canvas.example';
+  const document = {
+    documentElement: { setAttribute() {} },
+    currentScript: { dataset: { miyooCanvasOrigin: canvas, miyooFrame: crypto.randomUUID() } },
+    addEventListener() {}, querySelectorAll: () => [],
+  };
+  window.document = document;
+  runInNewContext('(' + startFrameLoader.toString() + ')()', {
+    document, window, top: parent, parent, location: { ancestorOrigins: [canvas] },
+    MutationObserver: class { observe() {} },
+    addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].type, 'board-request');
+  const embed = (owner, origin = appOrigin) => {
+    const view = { parent: owner, origin, document: {} };
+    view.frameElement = { contentWindow: view, ownerDocument: owner.document, contentDocument: view.document, isConnected: true };
+    return view;
+  };
+  const child = embed(window);
+  const grandchild = embed(child);
+  const release = { channel: 'miyoo-bridge/1', type: 'nested-release', nonce: 'a'.repeat(36) };
+  const send = (data, source = child, origin = appOrigin) => listeners.forEach(fn => fn({ data, source, origin }));
+  send(release, child, 'https://outside.example');
+  send(release, { parent: {} });
+  send({ ...release, nonce: crypto.randomUUID() });
+  send(release, embed(embed(window, 'https://outside.example')));
+  send(release, embed(embed(window, 'null')));
+  const detached = embed(window);
+  detached.frameElement.isConnected = false;
+  send(release, embed(detached));
+  const stale = embed(child);
+  stale.frameElement.contentDocument = {};
+  send(release, stale);
+  send(release, { parent, origin: appOrigin });
+  send(release, window);
+
+  assert.equal(requests.length, 1);
+  send(release);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1], { ...release, target: canvas });
+  send(release, grandchild);
+  assert.deepEqual(requests[2], { ...release, target: canvas });
+});
 
 test('syncLinkAnchors 按 selector > text > point 优先级解析并遵守状态与隐私边界', async () => {
   const btn = {
@@ -494,4 +544,197 @@ test('页面桥拦截 click、window.open、navigate，放行 pushState 并按�
   b.history.back();
   assert.equal(b.getNativeBackCalls(), 1);
   assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 1);
+});
+
+test('无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪 pushState、前进后退与 hash 返回次数', async () => {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const signals = [];
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage: message => signals.push(message) };
+  const entries = [{ url: `${origin}/home`, state: null }];
+  let index = 0;
+  let nativeBackCalls = 0;
+  const location = {
+    get href() { return entries[index].url; },
+    get pathname() { return new URL(entries[index].url).pathname; },
+    get search() { return new URL(entries[index].url).search; },
+    get hash() { return new URL(entries[index].url).hash; },
+    origin,
+  };
+  const history = {
+    get state() { return entries[index].state; },
+    pushState(state, _title, url) {
+      const nextUrl = new URL(String(url), entries[index].url).href;
+      entries.splice(index + 1, entries.length - index - 1, { url: nextUrl, state: state ?? null });
+      index += 1;
+    },
+    replaceState(state, _title, url) {
+      const nextUrl = url ? new URL(String(url), entries[index].url).href : entries[index].url;
+      entries[index] = { url: nextUrl, state: state ?? null };
+    },
+    back() {
+      nativeBackCalls += 1;
+      if (index > 0) {
+        const prevHash = location.hash;
+        index -= 1;
+        listeners.get('popstate')?.({ state: entries[index].state });
+        if (location.hash !== prevHash) listeners.get('hashchange')?.({});
+      }
+    },
+    forward() {
+      if (index + 1 < entries.length) {
+        const prevHash = location.hash;
+        index += 1;
+        listeners.get('popstate')?.({ state: entries[index].state });
+        if (location.hash !== prevHash) listeners.get('hashchange')?.({});
+      }
+    },
+    go(delta) {
+      const target = index + (Number(delta) || 0);
+      if (target >= 0 && target < entries.length) {
+        if (delta < 0) nativeBackCalls += 1;
+        index = target;
+        listeners.get('popstate')?.({ state: entries[index].state });
+      }
+    },
+  };
+  const windowObj = {
+    parent, origin, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener() {},
+  };
+  const documentObj = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App', readyState: 'loading',
+    currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin, miyooThemeParam: 'theme', miyooTestHooks: 'true' } },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (name, fn) => docListeners.set(name, fn),
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  const sandbox = {
+    window: windowObj, document: documentObj, URL, location, history,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    setTimeout: fn => { fn(); return 1; },
+    clearTimeout() {},
+    devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  };
+  runInNewContext(source, sandbox);
+  const send = data => listeners.get('message')({
+    source: parent, origin: canvasOrigin, data: { channel: 'miyoo-bridge/1', frameId: 'f1', token: 't1', ...data },
+  });
+  let reqSeq = 0;
+  const navigateBack = () => send({
+    type: 'request', id: `nav-${++reqSeq}`, cmd: 'navigate', payload: { action: 'back' },
+  });
+
+  await send({ type: 'init' });
+  await send({
+    type: 'safeAreaUpdate',
+    safeArea: { top: 47, right: 0, bottom: 0, left: 0 },
+    isPc: false,
+    stackEnabled: true,
+    hasStackParent: true,
+  });
+
+  // 1) pushState -> back -> forward -> back -> 再 back 才发 pop-page
+  history.pushState({ page: 1 }, '', '/step-1');
+  history.back(); // 回到 /home（索引 0，有内部历史可消费）
+  assert.equal(nativeBackCalls, 1);
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 0);
+
+  history.forward(); // 前进到 /step-1，seq 恢复到 1，应重新允许一次层内 back
+  history.back(); // 通过补丁后的 history.back()：消费层内历史回到 /home
+  assert.equal(nativeBackCalls, 2);
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 0);
+
+  // 已在层根部（seq === baseSeq），再次通过 host-navigate back 返回应触发 pop-page
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 1);
+
+  // 2) hash 导航两次（#a -> #b）后，连续两次 back 都消费层内历史，第三次才 pop-page
+  entries.splice(index + 1, entries.length - index - 1, { url: `${origin}/home#a`, state: null });
+  index += 1;
+  listeners.get('hashchange')?.({});
+  entries.splice(index + 1, entries.length - index - 1, { url: `${origin}/home#b`, state: null });
+  index += 1;
+  listeners.get('hashchange')?.({});
+
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 1);
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 1);
+  await navigateBack();
+  assert.equal(signals.filter(m => m.type === 'pop-page').length, 2);
+});
+
+test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已有参数', () => {
+  const listeners = new Map();
+  const docListeners = new Map();
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage() {} };
+  let currentHref = `${origin}/page?name=a%20b&flag&v=~&term=why?&__miyoo_board=b1#sec`;
+  const location = {
+    get href() { return currentHref; },
+    get pathname() { return new URL(currentHref).pathname; },
+    get search() { return new URL(currentHref).search; },
+    get hash() { return new URL(currentHref).hash; },
+    origin,
+  };
+  const history = {
+    state: null,
+    back() {}, forward() {}, go() {}, pushState() {},
+    replaceState(_state, _title, url) {
+      currentHref = new URL(String(url), currentHref).href;
+    },
+  };
+  const container = {
+    kind: 'app',
+    query: { client_type: '${clientType}', name: 'should-not-overwrite' },
+    fullscreen: { param: 'navigatorType', value: '2' },
+    vars: { clientType: 'ios' },
+  };
+  const windowObj = {
+    parent, origin, name: '', innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (n, fn) => listeners.set(n, fn),
+    removeEventListener() {},
+  };
+  const documentObj = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App', readyState: 'loading',
+    currentScript: {
+      dataset: {
+        miyooCanvasOrigin: canvasOrigin,
+        miyooBoard: 'b1',
+        miyooContainer: JSON.stringify(container),
+      },
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (n, fn) => docListeners.set(n, fn),
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  runInNewContext(source, {
+    window: windowObj, document: documentObj, URL, location, history,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  });
+  assert.equal(location.search, '?name=a%20b&flag&v=~&term=why?&client_type=ios&navigatorType=2');
+  assert.equal(location.hash, '#sec');
+  assert.equal(windowObj.name, '');
 });

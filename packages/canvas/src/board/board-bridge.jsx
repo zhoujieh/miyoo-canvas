@@ -57,6 +57,7 @@ export function useBoardBridges() {
     };
     const api = {
       get: id => frames.get(id),
+      getLayer: (id, layerId) => layerFrames.get(id)?.get(layerId),
       version: () => version,
       subscribe(listener) {
         listeners.add(listener);
@@ -137,6 +138,14 @@ export function useBoardBridges() {
         changed();
         return true;
       },
+      // 统一的「返回」：画板右键菜单、App 标题栏返回键、桥的 back / close 都走这一处——先消费当前页自己的历史，用尽后弹栈。
+      back(id) {
+        const frame = frames.get(id);
+        const stack = stacks.get(id);
+        if (stack && stack.layers.length > 1 && !frame?.ready) return api.popPage(id);
+        if (frame?.ready) { void frame.request('navigate', { action: 'back' }).catch(() => {}); return true; }
+        return false;
+      },
       selectTab(id, item, source) {
         const prev = stacks.get(id);
         if (!prev) return;
@@ -190,7 +199,8 @@ export function useBridgeDocument(bridges, id) {
 }
 
 const defaultConsumed = Object.freeze({ top: false, right: false, bottom: false, left: false });
-const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null });
+const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null, source: 'default', native: Object.freeze([]) });
+const safeAreaSources = ['override', 'declared', 'service', 'adapter', 'detected', 'cover', 'remembered', 'default'];
 
 export function useBridgeShell(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
@@ -215,13 +225,14 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent) {
+function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
   let binding;
   let probingBinding;
   let loaded = false;
+  let loadingNonce;
   let space = false;
   let canGoBack = false;
   let state;
@@ -230,9 +241,12 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   let consumed = defaultConsumed;
   let statusAppearance = null;
   let shellSnapshot = defaultShellSnapshot;
+  let decisionSource = 'default';
+  let nativeList = [];
   let desiredSafeArea = null;
   let appliedSafeAreaSig = '';
   let pendingEarlyAck = null;
+  let pendingEarlySource = 'default';
   let ackTimer = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
@@ -240,13 +254,15 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     space = active;
   }
 
-  function updateShell(nextConsumed, nextAppearance) {
+  function updateShell(nextConsumed, nextAppearance, nextSource = decisionSource) {
     const cChanged = JSON.stringify(consumed) !== JSON.stringify(nextConsumed);
     const aChanged = JSON.stringify(statusAppearance) !== JSON.stringify(nextAppearance);
-    if (!cChanged && !aChanged) return false;
+    const sChanged = decisionSource !== nextSource;
+    if (!cChanged && !aChanged && !sChanged) return false;
     consumed = nextConsumed;
     statusAppearance = nextAppearance;
-    shellSnapshot = { consumed, statusAppearance };
+    decisionSource = nextSource;
+    shellSnapshot = { consumed, statusAppearance, source: decisionSource, native: nativeList };
     return true;
   }
 
@@ -262,7 +278,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (!hasAnyConsumed(consumed)) return;
     ackTimer = setTimeout(() => {
       ackTimer = null;
-      if (updateShell(defaultConsumed, statusAppearance)) changed();
+      if (updateShell(defaultConsumed, statusAppearance, 'default')) changed();
     }, 4500);
   }
 
@@ -283,7 +299,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (clearShell) {
       clearAckTimer();
       pendingEarlyAck = null;
-      updateShell(defaultConsumed, null);
+      updateShell(defaultConsumed, null, 'default');
     } else {
       updateShell(consumed, null);
     }
@@ -337,9 +353,34 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   }
 
   function receive(event) {
-    if (!source.bridgeOrigin || event.source !== iframe.contentWindow) return;
+    if (!event.source || event.source !== iframe.contentWindow) return;
     const data = event.data;
     if (data?.channel !== channel) return;
+    // 只由实际承载该文档的宿主确认，不向子窗口发身份。禁用桥时立即放行无身份文档。
+    if (data.type === 'board-request' || data.type === 'nested-release') {
+      const nested = data.type === 'nested-release';
+      const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+      if (event.origin !== (source.bridgeOrigin || source.disabledBridgeOrigin) ||
+          typeof data.nonce !== 'string' || !format.test(data.nonce)) return;
+      if (!nested) loadingNonce = data.nonce;
+      void fetch('/api/frame-context', {
+        method: 'POST',
+        headers: {
+          'X-Miyoo-Frame': data.nonce,
+          'X-Miyoo-Origin': event.origin,
+          'X-Miyoo-Board': !nested && source.bridgeOrigin ? encodeURIComponent(boardId) : '',
+        },
+      }).catch(() => {}); // 宿主关闭或请求中断时，代理按文档独立超时放行。
+      return;
+    }
+    if (!source.bridgeOrigin) return;
+    if (data.type === 'content-ready') {
+      if (event.origin === source.bridgeOrigin && loadingNonce && data.nonce === loadingNonce) {
+        loadingNonce = undefined;
+        onStatus('ready');
+      }
+      return;
+    }
     if (data.type === 'hello') {
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
@@ -359,7 +400,8 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         clearAckTimer();
         const next = pendingEarlyAck;
         pendingEarlyAck = null;
-        if (updateShell(next, statusAppearance)) changed();
+        updateShell(next, statusAppearance, pendingEarlySource);
+        changed();
       }
       return;
     }
@@ -374,12 +416,14 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       }
       const nextConsumed = normalizeConsumed(data.consumed);
       if (!nextConsumed) return;
+      const nextSource = safeAreaSources.includes(data.source) ? data.source : 'declared';
       clearAckTimer();
       if (!binding) {
         pendingEarlyAck = nextConsumed;
+        pendingEarlySource = nextSource;
         return;
       }
-      if (updateShell(nextConsumed, statusAppearance)) changed();
+      if (updateShell(nextConsumed, statusAppearance, nextSource)) changed();
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
@@ -387,6 +431,11 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       pendingEarlyAck = null;
       scheduleAckFallback();
       invalidate();
+    } else if (data.type === 'nativeCalls' && Array.isArray(data.calls)) {
+      nativeList = data.calls.filter(item => item && typeof item.name === 'string' && typeof item.channel === 'string')
+        .slice(0, 24).map(({ channel, name, handled, count }) => ({ channel, name, handled: Boolean(handled), count: Number(count) || 1 }));
+      shellSnapshot = { ...shellSnapshot, native: nativeList };
+      changed();
     } else if (data.type === 'statusBarAppearance' && data.appearance && typeof data.appearance === 'object') {
       const a = data.appearance;
       const validTone = v => v === 'light' || v === 'dark';
@@ -434,7 +483,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         changed();
       }
     } else if (data.type === 'push-page' && typeof data.url === 'string' && data.url) {
-      onStackEvent?.({ type: 'push-page', url: data.url });
+      onStackEvent?.({ type: 'push-page', url: data.url, presentation: data.presentation === 'present' ? 'present' : 'push' });
     } else if (data.type === 'pop-page') {
       onStackEvent?.({ type: 'pop-page' });
     } else if (data.type === 'link-anchors') {
@@ -444,7 +493,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   const onError = () => onStatus('failed');
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
-  if (source.bridgeOrigin) window.addEventListener('message', receive);
+  if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
   return {
     get state() { return state; },
     get anchorPoints() { return anchorPoints; },
@@ -480,6 +529,9 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         stackEnabled: Boolean(next?.stackEnabled),
         hasStackParent: Boolean(next?.hasStackParent),
         themeParam: typeof next?.themeParam === 'string' ? next.themeParam : '',
+        ...(next?.deviceSafeArea && { deviceSafeArea: next.deviceSafeArea }),
+        ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
+        ...(typeof next?.version === 'string' && next.version && { version: next.version }),
       };
       desiredSafeArea = normalized;
       if (!binding) return;
@@ -490,6 +542,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     },
     reload() {
       loaded = false;
+      loadingNonce = undefined;
       pendingEarlyAck = null;
       scheduleAckFallback();
       invalidate();
@@ -503,9 +556,10 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     },
   };
 }
+
 export function LiveFrame({
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
-  interactive, mode, bridges, hidden, onStatus, onStackEvent,
+  interactive, mode, bridges, hidden, onStatus, onStackEvent, deviceSafeArea,
 }) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
@@ -520,6 +574,7 @@ export function LiveFrame({
     const frame = connect(
       ref.current,
       layerSource,
+      board.id,
       () => {
         frame.applyTheme(theme.current);
         bridges.changed();
@@ -535,7 +590,7 @@ export function LiveFrame({
       controller.current = null;
       setFrameInstance(null);
     };
-  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
 
   useLayoutEffect(() => {
     if (!frameInstance) return undefined;
@@ -580,8 +635,11 @@ export function LiveFrame({
     controller.current?.applySafeArea({
       top, right, bottom, left, isPc, theme: board.theme,
       stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
+      clientType: board.context?.clientType, version: board.context?.version,
+      deviceSafeArea,
     });
-  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam]);
+  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
+    board.context?.clientType, board.context?.version]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}
