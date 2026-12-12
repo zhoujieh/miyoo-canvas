@@ -938,3 +938,134 @@ test('保留聊天的真实 CLI：空闲放行一次，重入或查询异常下�
     if (state !== 'done') assert.match(result.stderr, state === 'working' ? /执行者/ : /查询失败/);
   }
 });
+
+function delayedImplementation(files) {
+  const f = fixture();
+  f.pool.unshift(worker('ctx_c'));
+  f.runs.ctx_c = 'run_feature';
+  f.agents.ctx_c = 'claude';
+  f.cutoff = '1800000000';
+  f.times = { ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:30:00Z'],
+    ctx_c: ['2026-12-10 09:31:00', '2026-12-10T10:00:00Z'] };
+  f.commits = sha + ' 1796896801\n' + 'c'.repeat(40) + ' 1796894700';
+  f.specs.ctx_c = '参照只读评审记录，调整脚本并交接给下一位，下一位统一提交。';
+  f.taskOverrides = tasks => {
+    const task = tasks.find(t => t.id === 'task_c');
+    if (task) task.task_title = '#7 接续现有工作';
+  };
+  f.files.ctx_c = files;
+  return f;
+}
+
+test('参照只读资料改脚本即参与实现，文件回执为空且后人统一提交也排除其 Agent', () => {
+  for (const files of [[], ['scripts/demo.mjs']]) {
+    const f = delayedImplementation(files);
+    f.deliver();
+    const data = JSON.parse(f.extra[0].body.slice(15));
+    assert.deepEqual(data.implementations, ['ctx_c', 'ctx_a']);
+    f.record('review', { passedTests: 25 }, '--agent', 'claude');
+    assert.throws(() => f.run('review', '--agent', 'claude'), /不独立/);
+    const g = delayedImplementation(files);
+    g.agents.ctx_c = 'antigravity';
+    g.approve();
+    assert.match(g.run('merge'), /核对通过/);
+    const h = delayedImplementation(files);
+    h.specs.ctx_c = '参照只读评审记录，核对结果并交接。';
+    if (!files.length) assert.throws(() => h.run('deliver'), /角色证据不足/);
+    else assert.deepEqual(h.record('deliver').implementations, ['ctx_c', 'ctx_a']);
+  }
+});
+
+test('评审报告中的已修复是观察结论；同期提交或文件写入仍与只读角色冲突', () => {
+  const f = fixture();
+  f.taskOverrides = tasks => {
+    const task = tasks.find(t => t.id === 'task_b');
+    if (task) task.result = JSON.stringify({ ...JSON.parse(task.result),
+      body: '经查，已修复上轮问题。复核证据保存在临时目录，未写入原区。' });
+  };
+  f.approve();
+  assert.match(f.run('merge'), /核对通过/);
+  f.files.ctx_b = ['scripts/demo.mjs'];
+  assert.throws(() => f.run('merge'), /角色证据冲突/);
+  f.files.ctx_b = [];
+  f.commits = sha + ' ' + Date.parse('2026-12-10T10:01:15Z') / 1000;
+  assert.throws(() => f.run('merge'), /角色证据冲突/);
+});
+
+function failedReview({ reported = false } = {}) {
+  const f = fixture();
+  f.pool.unshift({ ...worker('ctx_d'), state: 'failed', terminal: 'sender' });
+  f.times = { ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:10:00Z'],
+    ctx_d: ['2026-12-10 09:15:00', '2026-12-10T09:25:00Z'],
+    ctx_c: ['2026-12-10 09:30:00', '2026-12-10T10:00:00Z'] };
+  const read = f.read;
+  f.read = (bin, args) => {
+    const reply = read(bin, args);
+    if (bin !== 'orca') return reply;
+    const { result } = JSON.parse(reply);
+    if (args[1] === 'worker-show' && args.includes('ctx_d')) {
+      result.dispatch.status = 'failed';
+      result.worker.state = 'failed';
+      result.projection = { liveness: { verdict: 'exited' } };
+      result.terminalResource = { releaseState: 'released' };
+      f.failChange?.(result);
+    }
+    if (args[1] === 'task-list') {
+      const t = result.tasks.find(x => x.id === 'task_d');
+      if (t) {
+        t.status = reported ? 'failed' : 'blocked';
+        t.result = reported ? JSON.stringify({ ...JSON.parse(t.result), outcome: 'failed' }) : null;
+      }
+    }
+    return JSON.stringify({ ok: true, result });
+  };
+  return f;
+}
+
+test('失败只读旧回执保留在历史，只有退出且后续成功返修才可重新交付、送审和独立核准', () => {
+  for (const reported of [false, true]) {
+    const f = failedReview({ reported });
+    f.record('retry', { retries: 1 });
+    assert.match(f.run('retry'), /核对通过/);
+    assert.throws(() => f.run('deliver'), /成功返修/);
+    f.pool.unshift(worker('ctx_c'));
+    f.runId = 'new-round';
+    f.owner = () => 'new-round';
+    const retry = f.comments.pop();
+    retry.created_at = retry.updated_at = '2026-12-10T09:26:00Z';
+    f.extra.push(retry);
+    f.deliver();
+    f.approve();
+    assert.deepEqual(JSON.parse(f.extra[1].body.slice(15)).implementations, ['ctx_c', 'ctx_a']);
+    assert.match(f.run('merge'), /核对通过/);
+    f.pool.splice(2, 1);
+    assert.throws(() => f.run('merge'), /记录/);
+  }
+});
+
+test('失败历史仍活跃、未释放、错派工、写入或无法核实后续实现时拒绝', () => {
+  for (const mutate of [
+    f => { f.pool[1].liveness = 'live'; },
+    f => { f.pool[1].liveness = 'unverifiable'; },
+    f => { f.pool[1].terminalState = 'release_unknown'; },
+    f => { f.pool[1].terminalState = null; },
+    f => { f.pool[1].terminal = 'other'; },
+    f => { f.specs.ctx_d = 'miyoo-role implement\n实现功能'; },
+    f => { f.specs.ctx_d = '核对情况'; },
+    f => { f.files.ctx_d = ['scripts/changed.mjs']; },
+    f => { f.commits = sha + ' ' + Date.parse('2026-12-10T09:20:00Z') / 1000; },
+    f => { f.times.ctx_c[0] = '2026-12-10 09:18:00'; },
+    f => { f.failChange = x => { x.worker.worktreeId = 'repo::other'; }; },
+    f => { f.failChange = x => { x.worker.agentTerminalHandle = 'other'; }; },
+    f => { f.failChange = x => { x.terminalResource.worktreeId = 'other'; }; },
+    f => { f.failChange = x => { x.projection.liveness.verdict = 'live'; }; },
+    f => { f.failChange = x => { x.terminalResource.releaseState = 'pending'; }; },
+    f => { f.failChange = x => { x.worker.residualResources = ['server']; }; },
+    f => { f.failChange = x => { x.dispatch.taskId = 'task_other'; }; },
+  ]) {
+    const f = failedReview({ reported: true });
+    f.pool.unshift(worker('ctx_c'));
+    mutate(f);
+    assert.throws(() => f.run('deliver'), /执行者|失败|冲突|缺失|回执|归属/, String(mutate));
+  }
+});
