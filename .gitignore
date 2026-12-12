@@ -7,7 +7,4 @@ node_modules/
 
 /docs/local/
 
-probes/embed/.results.json
-probes/perf/.results.json
 **/.summary*.md
-**/.s1*-summary.md
