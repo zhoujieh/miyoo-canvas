@@ -28,9 +28,10 @@
   2. **派工**：负责人 `gh issue view <n>` 导出临时 spec 到 `/tmp/task-issue-<n>.md`（不入库）传 `--spec-file`；标签切 `in-progress`；每个 Orca 任务工作区的显示名统一为 `issue-<编号>-<中文任务名>`（如 `issue-17-微购相册真实项目接入`）。新建任务工作区前先关联或建立对应 Issue。首次派工、复用或接管工作区时，负责人用精确工作区标识核对实际显示名和绑定的 Issue；有偏差即用 `orca worktree set --worktree <精确标识> --display-name '<规范显示名>' --issue <编号>` 校正，再用 `orca worktree list` 回读确认。并行（上限 4 个）时在各 Issue 写清文件归属与合入顺序。
      - **派工后核对左侧可见性**。手动派工和自动领单都由派工负责人核验：在 Orca 左侧「工作区 → 进行中」能看到所属项目为 `miyoo-ux-canvas` 的 `issue-<编号>-<中文任务名>`。续做、返修和独立评审核对同一个任务工作区。
      - 如果左侧缺项，先按派工回执核对项目、父级、名称、Issue 和状态，再检查「工作区选项」的项目筛选及全局「隐藏 bot 工作区」开关。该开关应保持关闭。修正后回到左侧核验；若当时无法读取界面，汇报「已派工，左侧显示待核验」，继续使用原工作区。
+     - **任务分支**。每单只保留一条活跃开发分支。派工、接管和返修时一并核对 Git 实际分支、上游、工作区 ID 与 Issue 绑定。首次有效提交即推送，交付及送审前核对远端提交。仅限本地的任务按约定保留在本地。详见 [分支与工作树管理约定 §3.1](docs/conventions/分支与工作树管理约定.md#31-主检出与独立任务工作区)。
   3. **自动验收与独立评审**：每次合入代码或脚本（含人工验收后的返修）前，负责人按下文「评审与验收」取得独立评审结论并写回原 Issue。
   4. **干完即合 `main`**：同一待审提交的自动验收通过、独立评审通过结论已写入原 Issue 后，合入 `main` 并推送，commit 用 `Refs #<n>`（**禁止用 `Closes #<n>`**，防止未人工验收提前关单）；刷新 `main` 预览后，在原 Issue 评论实测结果与证据，挂 `in-review` 标签并同步看板 #1 到 `In Review`，暂留子项工作区（不再向 `CHANGELOG.md` 追加待验收条目）。
-  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`、看板回 `In Progress`，原工作区先同步最新 `main` 再改；人工验收结论由 Bot 根据聊天反馈处理，验收通过后在原 Issue 评论记录 → `gh issue close <n>`（清流转标签，看板移 `Done`）→ 当场回收工作区与本地分支（不再勾选 `CHANGELOG.md`；发版打 `v0.0.<n>` 标签时再将 `docs/release/未发布变更.md` 并入 `CHANGELOG.md` 对应版本）。
+  5. **人工验收收口 / 返工**：要微调则标签回 `in-progress`、看板回 `In Progress`，原工作区先同步最新 `main` 再改。Bot 根据用户明确反馈在原 Issue 记录通过、清流转标签、关单并将看板移到 `Done`。负责人随即按[分支与工作树管理约定 §3.3](docs/conventions/分支与工作树管理约定.md#33-回收人工验收通过后再清理现场)核验并回收，远端删除限用户已授权范围。仅在发版打 `v0.0.<n>` 标签时将实际发布内容从 `docs/release/未发布变更.md` 汇入 `CHANGELOG.md`。
   - **Orca 主工作区**：`main` 对应的主工作区始终保留在「待办」（`todo`）。派工、评审、合入和验收只流转关联对应 Issue 的任务工作区；任务收口时保留主工作区。
   - **Orca 工作区同步**：自动派工先按本仓 Issue 查已有工作区，续做或返修复用原区，首次改代码才从 main 创建顶层工作区。记录派工回执中的工作区标识与来源。每次流转同步 Issue 标签、看板及已绑定该 Issue 的任务工作区，并回读三处核对。用 `orca worktree set --worktree <精确标识> --workspace-status <状态>` 同步：`Backlog`、`Ready` 对应 `todo`（仅已有工作区），`In Progress` 对应 `in-progress`，`In Review` 对应 `in-review`，`Done` 对应 `completed`。`blocked` 是辅助标签，保留当前阶段。人工验收后仅按约定回收自动创建的工作区；手建及来源不明的工作区保留层级和现场，已绑定 Issue 的照常同步状态。
   - **看板同步提醒**：每次 `gh issue edit` 改流转标签后，务必同步执行 `gh project item-edit --project-id PVT_kwHOALfIWM4BvaXL --id <itemId> --field-id PVTSSF_lAHOALfIWM4BvaXLzhtar90 --single-select-option-id <Backlog:32df0001|Ready:53ff3fd2|InProgress:7eebd2fe|InReview:eabba253|Done:c2796c1e>`，防止标签与看板列脱节。
@@ -53,7 +54,7 @@
 - **独立工作区与任务分支**（细则与回收命令见 `docs/conventions/分支与工作树管理约定.md` §3）：
   - 主检出目录（`main`）做规划、验收、合流与常驻预览；改代码子项在主检出目录用 `--worktree new-top-level --name issue-<n>-<中文短名> --base-branch main` 创建（并行上限约 4 个，读 `references/parallel-start.md`；**同一工作区同一时间只让一个 worker 改文件**），同一子项返工/续做复用原工作区。
   - **只读独立评审复用已有工作区**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
-  - **干完即合 `main`，人工验收后再清现场**：子项满足上述两项合入条件后，由负责人合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留子项工作区以便返工；用户人工验收通过后关单并当场回收。
+  - **干完即合 `main`，人工验收后再清现场**：子项满足上述两项合入条件后，由负责人合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留任务分支和工作区以便返工。收口按上文第 5 步执行。
 - **稳定预览（`MiYoo Preview`）**：
   - 人工开发预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm run preview" --keep-open`（使用开发端口 `47632` 与独立配置目录 `~/.miyoo-dev`，与安装版独占端口 `47631`、`~/.miyoo` 隔离；有则复用，断了在该终端重启）。
   - 子项合入 `main` 后，只改前端在 `main` 跑一次 `npm run build` 刷新浏览器即生效；改了 `packages/server/` 则重启该终端。
