@@ -19,7 +19,7 @@
   - **草稿（Open，无流转标签）**：用户随时记的想法或待讨论需求。
   - **`ready`（Open）**：负责人已补全标准任务书（选用、目标、范围、约束、验收标准），随时可派工。
   - **`in-progress`（Open）**：已派 Worker 开发、跑验证或独立评审。
-  - **`in-review`（Open）**：自动验收与独立评审均通过、已合入 `main` 并刷新 `47631` 预览，暂留子项工作区等人工验收。
+  - **`in-review`（Open）**：自动验收与独立评审均通过、已合入 `main` 并刷新 `47632` 开发预览，暂留子项工作区等人工验收。
   - **已完成（Closed，清流转标签）**：用户人工验收通过，由负责人关单并清理子项现场。
   - 辅助标签 `blocked`（非互斥）：卡在人工拍板或外部依赖时挂上，解除即摘。
 - **核心流转动作**：
@@ -54,9 +54,9 @@
   - **只读独立评审复用已有工作区**，直接 `--worktree branch:<待审分支>`（待审在 `main` 则 `current`）复用待审工作区，**不改、不新建任何文件**，结论随 `worker_done` 回报，由负责人 `gh issue comment <n>` 写入对应 Issue。
   - **干完即合 `main`，人工验收后再清现场**：子项满足上述两项合入条件后，由负责人合入 `main`（commit 写 `Refs #<n>`）并更新预览、Issue 切 `in-review`，暂留子项工作区以便返工；用户人工验收通过后关单并当场回收。
 - **稳定预览（`MiYoo Preview`）**：
-  - 人工预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm start" --keep-open`（独占默认端口 `47631`；有则复用，断了在该终端重启）。
+  - 人工开发预览固定在主检出目录（`main`）单开 1 个 `--keep-open` 终端运行：`orca terminal create --worktree current --title "MiYoo Preview" --command "npm run build && npm run preview" --keep-open`（使用开发端口 `47632` 与独立配置目录 `~/.miyoo-dev`，与安装版独占端口 `47631`、`~/.miyoo` 隔离；有则复用，断了在该终端重启）。
   - 子项合入 `main` 后，只改前端在 `main` 跑一次 `npm run build` 刷新浏览器即生效；改了 `packages/server/` 则重启该终端。
-  - Worker 跑 E2E / 截图 / 普查必须用临时端口与独立 `MIYOO_HOME`（跑完即退），**禁止关闭 `MiYoo Preview` 或抢占 `47631`**。
+  - Worker 跑 E2E / 截图 / 普查必须用临时端口与独立 `MIYOO_HOME`（跑完即退），**禁止关闭 `MiYoo Preview` 或抢占安装版 `47631`、开发预览 `47632`**。
 - **异步驱动与异常处理**：起完就结束本轮，由 Orca 唤醒，**不轮询、不挂监视器、不读 worker 终端**。查进度用 `worker-read --dispatch <id>`，追加指令用 `send --to dispatch:<id>`（`--interrupt` 可打断）。`worker_done` 后负责人评审，不通过用 `send` 在原会话改，通过才按「任务 → 结果 → 证据 → 未解决问题」向用户汇报。失败或失联不自行重跑，按 `references/recovery-and-cleanup.md` 处理。
 - 仅单次交接且不需回报时，才用 `orca-cli` 的 `worktree create --agent`。
 
