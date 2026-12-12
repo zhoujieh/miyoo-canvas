@@ -1150,6 +1150,20 @@ async function withLockedAnnotations(file, action) {
   }
 }
 
+function confirmedRetryResult(projectId, batch, etag) {
+  return {
+    ok: true,
+    idempotent: true,
+    statusCode: 200,
+    projectId,
+    batchId: batch.batchId,
+    deliveryState: batch.deliveryState ?? batch.status,
+    etag,
+    batch,
+    message: '批次已确认送达，无需重复发送',
+  };
+}
+
 async function executeHostDeliveryAndSettle({
   projectReal,
   profileDir,
@@ -1240,6 +1254,9 @@ async function executeHostDeliveryAndSettle({
       }
     }
 
+    const acceptedDuringReplay = batch => replayMode &&
+      (batch?.status === BATCH_STATUS.ACKED || batch?.status === BATCH_STATUS.DONE);
+
     async function markSending(annotations) {
       const nextLease = new Date(Date.now() + leaseMs).toISOString();
       const sending = await retryAtomicChanges({
@@ -1247,6 +1264,9 @@ async function executeHostDeliveryAndSettle({
         projectId,
         mutator: async current => {
           const batch = current.batches.find(entry => entry.batchId === batchId);
+          // 重放等待本机账本期间，原消息可能已被接单。按锁内最新状态判定，
+          // 显式重开后已废止的批次仍须经过归属校验并拒绝。
+          if (acceptedDuringReplay(batch)) return current;
           requireOwner(batch, replayMode ? BATCH_STATUS.SENDING : BATCH_STATUS.PREPARING);
           const owned = new Map(current.items.filter(item => item.activeBatchId === batchId)
             .map(item => [item.id, item.pendingDeliveredRevision]));
@@ -1278,6 +1298,7 @@ async function executeHostDeliveryAndSettle({
         },
       });
       const committed = sending.data.batches.find(entry => entry.batchId === batchId);
+      if (acceptedDuringReplay(committed)) return confirmedRetryResult(projectId, committed, sending.etag);
       if (committed?.status === BATCH_STATUS.PREPARING) {
         hostResult = {
           ok: false, definiteNotSent: true, reason: 'batch_superseded',
@@ -1332,7 +1353,8 @@ async function executeHostDeliveryAndSettle({
           }
         }
       } else {
-        await markSending();
+        const confirmed = await markSending();
+        if (confirmed) return confirmed;
         if (!hostResult) delivery = sendToHost();
       }
       if (delivery) hostResult = await delivery;
@@ -1696,17 +1718,7 @@ export async function retryBatchDelivery({
   if (!batch) reject(404, 'BATCH_NOT_FOUND', `找不到批次：${batchId}`);
 
   if (batch.status === BATCH_STATUS.NOTIFIED || batch.status === BATCH_STATUS.ACKED || batch.status === BATCH_STATUS.DONE) {
-    return {
-      ok: true,
-      idempotent: true,
-      statusCode: 200,
-      projectId,
-      batchId,
-      deliveryState: batch.deliveryState ?? batch.status,
-      etag: changesRes.etag,
-      batch,
-      message: '批次已确认送达，无需重复发送',
-    };
+    return confirmedRetryResult(projectId, batch, changesRes.etag);
   }
   if (batch.status === BATCH_STATUS.PREPARING || batch.status === BATCH_STATUS.SENDING) {
     reject(409, 'IN_FLIGHT', '该批次正在投递中，请勿重复重试');

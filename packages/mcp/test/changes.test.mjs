@@ -1176,3 +1176,118 @@ for (const phase of ['preparing', 'sending']) {
     t.diagnostic('原持有进程退出 → 同端口启动失败未写入 → 新实例恢复为 ' + batch.deliveryState + '，无重发');
   });
 }
+
+// 暂停在重放账本的首次加锁前，另一进程通过真实 MCP 接单，宿主尚未收到任何重放调用。
+for (const outcome of ['acked', 'done', 'superseded']) {
+  test('#28 未确认重试提前接单：' + outcome, { timeout: 20000 }, async t => {
+    const { project, projectId, profile, home, sessionId, agentId, readDoc } = await ownerFixture(t);
+    const calls = [];
+    const hostAdapter = {
+      name: 'orca',
+      async inspectSession() { return { ok: true, verified: true }; },
+      async send({ text, retryRequestId }) {
+        calls.push({ batchId: /batchId="([^"]+)"/.exec(text)[1], retryRequestId });
+        return calls.length === 1
+          ? { ok: false, unconfirmed: true, requestId: 'req-early-ack', reason: 'delivery_unconfirmed' }
+          : { ok: true, accepted: true, requestId: 'req-new-batch' };
+      },
+    };
+    const app = await start({ project, profile, port: 0, hostAdapter });
+    t.after(() => app.close());
+    const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+      '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+    const post = (action, body) => httpJson(app.origin, '/api/changes/' + action, { method: 'POST', body });
+    const first = await post('notify', { projectId });
+    assert.equal(first.status, 202);
+    const { batchId } = first.json;
+    const ledger = path.join(profile, 'change-deliveries.json');
+    const receipt = async () => JSON.parse(await readFile(ledger, 'utf8')).deliveries[batchId];
+    const original = await receipt();
+    assert.equal(original.state, 'unconfirmed');
+    assert.equal(original.requestId, 'req-early-ack');
+    const frozen = (await mcp.tool('miyoo_get_changes', { batchId })).batch.items;
+    assert.deepEqual(frozen.map(item => item.id), ['comment:tracked']);
+    const [{ id, revision }] = frozen;
+    const pause = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const { link } = fs;
+    let paused = false;
+    t.mock.method(fs, 'link', async (from, to) => {
+      if (!paused && to === ledger + '.lock') {
+        paused = true;
+        pause.resolve();
+        await resume.promise;
+      }
+      return link(from, to);
+    });
+    syncBuiltinESMExports();
+    const retry = post('retry', { batchId });
+    let confirmed, before, newId;
+    try {
+      await Promise.race([pause.promise, retry.then(() => assert.fail('重试未到达回执写入点'))]);
+      assert.equal((await readDoc()).batches[0].status, 'sending');
+      assert.deepEqual(await receipt(), original);
+      assert.equal(calls.length, 1);
+      const ack = await mcp.tool('miyoo_ack_changes', { batchId });
+      assert.equal(ack.ackedCount, 1);
+      confirmed = await receipt();
+      assert.equal(confirmed.state, 'acked');
+      assert.equal(confirmed.requestId, original.requestId);
+      if (outcome === 'done') {
+        const report = await mcp.tool('miyoo_report_changes', { batchId, results: [{ id, revision, summary: '处理完成' }] });
+        assert.deepEqual(report.applied, [id]);
+      }
+      if (outcome === 'superseded') {
+        const { json } = await httpJson(app.origin, '/api/changes');
+        const reopened = await httpJson(app.origin, '/api/changes', {
+          method: 'PATCH', headers: { 'If-Match': '"' + json.etag + '"' }, body: { op: 'reopen', id },
+        });
+        assert.equal(reopened.status, 200);
+        assert.equal(reopened.json.data.items[0].revision, revision + 1);
+        const next = await post('notify', { projectId });
+        assert.equal(next.status, 200);
+        newId = next.json.batchId;
+        assert.notEqual(newId, batchId);
+        await mcp.tool('miyoo_ack_changes', { batchId: newId });
+      }
+      before = await readDoc();
+      assert.equal(before.batches[0].status, outcome);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+      resume.resolve();
+    }
+
+    const result = await retry;
+    const after = await readDoc();
+    const saved = await receipt();
+    const got = await mcp.tool('miyoo_get_changes', { batchId: newId ?? batchId });
+    if (newId) {
+      assert.match(await mcp.tool('miyoo_get_changes', { batchId }, { fail: true }), /BATCH_SUPERSEDED|废止/);
+    }
+    t.diagnostic('未确认有请求号 → 重放写账本前暂停 → MCP 已接单 → ' + outcome +
+      ' → 放行后 HTTP ' + result.status + ' ' + (result.json.code ?? result.json.deliveryState) +
+      '，原批=' + after.batches[0].status + '，账本=' + confirmed.state + '→' + saved.state +
+      '，宿主总调用=' + calls.length + '，重放调用=' + calls.filter(call => call.retryRequestId).length +
+      '，MCP 可取' + (newId ? '新批（旧批拒读）' : '原批') + '版本=' + got.batch.items[0].revision);
+    assert.deepEqual(after, before);
+    assert.deepEqual(calls.map(call => call.batchId), newId ? [batchId, newId] : [batchId]);
+    assert.equal(calls.some(call => call.retryRequestId), false);
+    assert.equal(got.batch.items[0].revision, newId ? revision + 1 : revision);
+    if (newId) {
+      assert.equal(result.status, 409);
+      assert.equal(result.json.code, 'BATCH_SUPERSEDED');
+      assert.equal(after.items[0].activeBatchId, newId);
+    } else {
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ok, true);
+      assert.equal(result.json.idempotent, true);
+      assert.equal(result.json.deliveryState, outcome);
+      assert.equal(result.json.batch.status, outcome);
+      assert.equal(result.json.batchId, batchId);
+      assert.deepEqual(got.batch.items, frozen);
+    }
+    assert.equal(saved.state, 'acked');
+    assert.deepEqual(saved, confirmed);
+  });
+}
