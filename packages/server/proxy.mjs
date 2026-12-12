@@ -30,12 +30,21 @@ function loadBridgeScript() {
 const bridgePath = '/__miyoo/bridge.js';
 const bridgeScript = loadBridgeScript();
 const bindPath = '/__miyoo/frame.js';
-// 两个普通外部脚本均由 HTML 解析器执行，沿用原页面 CSP。预加载不会改变执行顺序。
+const contextPath = '/__miyoo/context.js';
+// 只有浏览器知道当前文档的实际层级。不要把等待身份的 URL 放进原 HTML，否则预加载扫描器也会替子页请求。
 const bindScript = `(() => {
-  const { miyooCanvasOrigin, miyooFrame } = document.currentScript.dataset;
-  if (parent !== window && parent === top && window.origin !== 'null' && miyooFrame) {
-    parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
-  }
+  const script = document.currentScript;
+  const { miyooCanvasOrigin, miyooFrame } = script.dataset;
+  if (parent === window || parent !== top || window.origin === 'null' ||
+      (location.ancestorOrigins?.length && location.ancestorOrigins[0] !== miyooCanvasOrigin) ||
+      !/^[a-f0-9-]{36}$/.test(miyooFrame)) return;
+  // 仅在解析原文档时插入本地上下文脚本，复用 CSP nonce。静态桥和原业务脚本继续按原生顺序执行。
+  if (document.readyState !== 'loading') return;
+  const nonce = script.nonce && /^[a-zA-Z0-9+/_-]+=*$/.test(script.nonce) ? ' nonce="' + script.nonce + '"' : '';
+  try {
+    document.write('<script src="${contextPath}?frame=' + miyooFrame + '" data-miyoo-context' + nonce + '></script>');
+  } catch { return; }
+  parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: miyooFrame }, miyooCanvasOrigin);
 })();`;
 const safeMethods = ['GET', 'HEAD', 'OPTIONS'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
@@ -449,8 +458,7 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const common = ' data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"';
   const nonceAttr = scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '';
   const prelude = frame ? '<script src="' + bindPath + '"' + common + ' data-miyoo-frame="' + frame + '"' + nonceAttr + '></script>' : '';
-  const src = frame ? bridgePath + '?frame=' + frame : bridgePath;
-  const script = prelude + '<script src="' + src + '"' + common +
+  const script = prelude + '<script src="' + bridgePath + '"' + common +
     safeAreaAttr + pcAttr + rewriteAttr + coverAttr + themeParamAttr + styleNonceAttr +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
 
@@ -585,6 +593,7 @@ async function serveScript(request, response, pathname, service, boardContext) {
   };
   if (request.method === 'HEAD') return response.writeHead(200, headers).end();
   if (pathname === bindPath) return response.writeHead(200, headers).end(bindScript);
+  if (pathname === bridgePath) return response.writeHead(200, headers).end(bridgeScript);
   const nonce = new URL(request.url, service.proxyOrigin).searchParams.get('frame');
   let setup = '';
   if (nonce && request.headers['sec-fetch-site'] === 'same-origin' && request.headers['sec-fetch-dest'] === 'script') {
@@ -603,7 +612,7 @@ async function serveScript(request, response, pathname, service, boardContext) {
       setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
     }
   }
-  response.writeHead(200, headers).end(setup + bridgeScript);
+  response.writeHead(200, headers).end(setup);
 }
 
 export function proxyRequest(request, response, service, runtime, boardContext = {}) {
@@ -612,7 +621,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   if (!target) return response.writeHead(421).end('Host 不匹配');
   const pathname = requestPath(request.url);
   if (!pathname) return response.writeHead(400).end('代理路径无效');
-  if (pathname === bridgePath || pathname === bindPath) {
+  if (pathname === bridgePath || pathname === bindPath || pathname === contextPath) {
     return serveScript(request, response, pathname, service, boardContext).catch(() => {
       if (!response.destroyed) response.writeHead(500).end();
     });
@@ -745,7 +754,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
 export function proxyUpgrade(request, client, head, service, policy) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
-  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || request.method !== 'GET' ||
+  if (!target || !pathname || pathname === bridgePath || pathname === bindPath || pathname === contextPath || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || client.destroyed) return client.destroy();
 
   const upstream = upstreamRequest(request, target, service, request.url, true);

@@ -1,7 +1,12 @@
 (() => {
   'use strict';
   const script = document.currentScript;
-  const bridgeURL = script?.src?.split('?')[0];
+  const bridgeURL = script?.src;
+  // 上下文限本次解析的直属画板。内嵌业务 iframe 使用自己的普通桥，不读取父文档的配置。
+  const frameContext = script?.previousElementSibling;
+  if (window.parent === window.top && window.parent !== window && frameContext?.hasAttribute('data-miyoo-context')) {
+    Object.assign(script.dataset, frameContext.dataset);
+  }
   let canvasOrigin = script?.dataset.miyooCanvasOrigin;
   try {
     if (window.parent.document.documentElement.hasAttribute('data-miyoo-bridge')) canvasOrigin = window.parent.origin;

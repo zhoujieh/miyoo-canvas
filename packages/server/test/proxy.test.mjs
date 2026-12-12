@@ -398,7 +398,8 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     const nonce = /data-miyoo-frame="([^"]+)"/.exec(adapted)?.[1];
     assert.ok(nonce);
     const prelude = adapted.indexOf('/__miyoo/frame.js');
-    assert.ok(prelude >= 0 && prelude < adapted.indexOf('/__miyoo/bridge.js?frame=' + nonce));
+    assert.ok(prelude >= 0 && prelude < adapted.indexOf('/__miyoo/bridge.js"'));
+    assert.doesNotMatch(adapted, /__miyoo\/(?:context|bridge)\.js\?frame=/);
     assert.equal(html.headers['cache-control'], 'no-store');
     assert.doesNotMatch(adapted, /data-miyoo-(?:board=|container|safe-mode|scene-mode|declared-cover)/);
     const bind = (extra = {}) => f.request('/api/frame-context', {
@@ -413,7 +414,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     assert.equal((await bind({ 'X-Miyoo-Origin': f.origin })).status, 404);
     assert.equal((await bind()).status, 204);
     assert.equal((await bind()).status, 404);
-    const path = '/__miyoo/bridge.js?frame=' + nonce;
+    const path = '/__miyoo/context.js?frame=' + nonce;
     const headers = { 'Sec-Fetch-Dest': 'script', 'Sec-Fetch-Site': 'same-origin' };
     const wrong = await f.request(path, { headers: { ...headers, 'Sec-Fetch-Site': 'cross-site' } });
     assert.doesNotMatch(wrong.body.toString(), /^Object.assign/);

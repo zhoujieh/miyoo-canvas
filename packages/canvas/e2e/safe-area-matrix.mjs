@@ -15,7 +15,7 @@ import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 // iPhone 16 Pro 竖屏 402×874，安全区 62 / 34；iPad Air 11" 820×1180，安全区 24 / 20。
 const up = await startMatrixUpstreams();
 const probeRequests = [];
-let disabledLoads = 0;
+let disabledLoads = 0, childLoads = 0;
 const probeServer = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://x');
   if (pathname === '/favicon.ico') return response.writeHead(204).end();
@@ -30,6 +30,27 @@ const probeServer = http.createServer((request, response) => {
       parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: crypto.randomUUID() }, host);
       setTimeout(() => parent.postMessage({ type: 'outside-result', firstName, replies }, host), 300);
     </script>`);
+  }
+  if (pathname === '/nested') {
+    childLoads++;
+    return response.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': "script-src 'nonce-bWl5b28tdGVzdA==' 'strict-dynamic'; connect-src 'none'",
+    }).end(`<!doctype html><html><head><script nonce="bWl5b28tdGVzdA==">
+      window.sample = {
+        first: performance.now(),
+        top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
+        app: typeof window.WebViewJavascriptBridge,
+        identified: !!document.querySelector('script[data-miyoo-board]'),
+        login: localStorage.getItem('login'),
+        cache: localStorage.getItem('statusBarCache'),
+      };
+      requestAnimationFrame(() => {
+        sample.frame = performance.now();
+        sample.waitingScript = performance.getEntriesByType('resource').some(entry =>
+          entry.name.includes('/__miyoo/bridge.js?frame=') || entry.name.includes('/__miyoo/context.js?frame='));
+      });
+    </script></head><body>内嵌业务页</body></html>`);
   }
   if (pathname === '/defer.js') {
     return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end("window.__order.push('defer')");
@@ -623,7 +644,7 @@ try {
         }`,
       });
       await b.call('Network.enable');
-      await b.call('Network.setCacheDisabled', { cacheDisabled: true });
+      await b.call('Network.setCacheDisabled', { cacheDisabled: false });
       await b.call('Page.navigate', { url: r3App.origin });
       await b.wait('.canvas-plane');
 
@@ -722,6 +743,34 @@ try {
         frame.src.includes('__miyoo_board'))), false, '初始业务文档不携带画板参数');
       await evalProbeBoard('r3-phone', "localStorage.setItem('login', 'shared-login')");
       assert.equal(await evalProbeBoard('r3-tablet', "localStorage.getItem('login')"), 'shared-login');
+      // 正常缓存下，从真实受管画板插入同源业务子页，再刷新子页。子页不应申请画板身份或等待宿主。
+      const parentBefore = await readProbe('r3-phone');
+      const nested = [];
+      for (const action of ['首次进入', '原地刷新']) {
+        await evalProbeBoard('r3-phone', `(() => {
+          const prev = document.querySelector('#nested');
+          if (prev) { prev.contentWindow.sample = null; prev.contentWindow.location.reload(); return; }
+          const frame = document.createElement('iframe');
+          frame.id = 'nested'; frame.src = '/nested'; document.body.prepend(frame);
+        })()`);
+        const sample = await waitFor(() => evalProbeBoard('r3-phone',
+          `(() => { const value = document.querySelector('#nested').contentWindow.sample; return value?.frame && value; })()`),
+          '同源子页' + action + '首帧', 5000);
+        nested.push(sample);
+        console.log('实测 同源子页', action, '首脚本/首帧 ms、累计取页数', sample.first, sample.frame, childLoads);
+        assert.equal(childLoads, nested.length);
+      }
+      for (const sample of nested) {
+        assert.ok(sample.first < 1000 && sample.frame < 1200, '子页不应等待 1500ms 超时 ' + JSON.stringify(sample));
+        assert.equal(sample.waitingScript, false);
+        assert.equal(sample.identified, false);
+        assert.equal(sample.app, 'undefined');
+        assert.equal(sample.login, 'shared-login');
+        assert.equal(sample.cache, null);
+        assert.equal(sample.top, '0px');
+      }
+      assert.deepEqual(await readProbe('r3-phone'), parentBefore, '子页加载不改变父画板上下文或重取父页');
+      await evalProbeBoard('r3-phone', "document.querySelector('#nested').remove()");
       // 刻意覆写手机和一块平板的适配器缓存，另一块同规格平板不能串值。
       const writeHeight = (id, height) => evalProbeBoard(id,
         `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: ${height} }))`);
