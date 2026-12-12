@@ -151,13 +151,10 @@ function cleanHeaders(headers) {
 }
 
 export function stripQueryParamRaw(rawQuery, name) {
-  if (!rawQuery || !rawQuery.includes(name)) return rawQuery;
-  const qIndex = rawQuery.indexOf('?');
-  const hasQ = qIndex >= 0;
-  const body = hasQ ? rawQuery.slice(qIndex + 1) : rawQuery;
-  const prefix = hasQ ? rawQuery.slice(0, qIndex) : '';
-  const parts = body.split('&').filter(Boolean);
-  const kept = parts.filter(part => {
+  const qIndex = rawQuery?.indexOf('?') ?? -1;
+  if (qIndex < 0) return rawQuery;
+  const prefix = rawQuery.slice(0, qIndex);
+  const kept = rawQuery.slice(qIndex + 1).split('&').filter(part => {
     const eq = part.indexOf('=');
     const key = eq >= 0 ? part.slice(0, eq) : part;
     try { return decodeURIComponent(key) !== name; } catch { return key !== name; }
@@ -170,7 +167,7 @@ export function setQueryParamRaw(rawUrl, name, value) {
   const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
   const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
   const cleaned = stripQueryParamRaw(withoutHash, name);
-  const sep = cleaned.includes('?') ? (cleaned.endsWith('?') || cleaned.endsWith('&') ? '' : '&') : '?';
+  const sep = cleaned.includes('?') ? '&' : '?';
   return cleaned + sep + encodeURIComponent(name) + '=' + encodeURIComponent(value) + hash;
 }
 
@@ -450,11 +447,12 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const rewriteAttr = rewriteEnabled ? '' : ' data-miyoo-safe-area-rewrite="false"';
   const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
   const containerAttr = container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(container)) + '"' : '';
+  const recoverAttr = options.recoverBoard ? ' data-miyoo-recover-board="true"' : '';
   const boardAttr = boardId ? ' data-miyoo-board="' + escapeAttribute(boardId) + '"' : '';
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const script = '<script src="' + bridgePath + '" data-miyoo-canvas-origin="' + escapeAttribute(canvasOrigin) + '"' +
-    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + containerAttr + boardAttr + themeParamAttr + styleNonceAttr +
+    safeAreaAttr + pcAttr + rewriteAttr + coverAttr + containerAttr + boardAttr + recoverAttr + themeParamAttr + styleNonceAttr +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + (scriptNonce ? ' nonce="' + escapeAttribute(scriptNonce) + '"' : '') + '></script>';
 
   let out = html;
@@ -542,7 +540,9 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   };
   const refUrl = refererHeader ? URL.parse(refererHeader) : null;
   const refPath = refUrl ? refUrl.pathname + refUrl.search : null;
-  const reqBoardId = extractBoardId(requestUrl) ?? (refPath ? extractBoardId(refPath) : null);
+  // 只有本次请求显式携带的 ID 可用作画板身份。路径和 Referer 仅供资源样式改写选几何参数。
+  const reqBoardId = extractBoardId(requestUrl);
+  const recoverBoard = !reqBoardId && candidates.some(scene => scene.embed?.bridge !== false);
   const exactBoard = reqBoardId ? candidates.filter(scene => scene.id === reqBoardId) : [];
   const reqTarget = normalizedUrl(requestUrl);
   const refTarget = refPath ? normalizedUrl(refPath) : null;
@@ -556,7 +556,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   else if (candidates.length === 1) matchedList = candidates;
   if (!matchedList) {
     return {
-      boardId: '',
+      boardId: '', recoverBoard,
       ambiguous: true,
       isPc: false,
       context: null,
@@ -567,7 +567,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const chosen = nonPc ?? matchedList[0];
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
   return {
-    boardId: chosen.id,
+    boardId: exactBoard.length ? chosen.id : '', recoverBoard,
     isPc: geom.isPc,
     context: chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
     safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
@@ -611,7 +611,8 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const boardId = typeof boardContext.boardId === 'string' ? boardContext.boardId : '';
   const bridgeOptionsExtra = {
-    container: boardContext.ambiguous ? null : containerPayload(service, boardContext.context, isPc),
+    recoverBoard: boardContext.recoverBoard && request.method === 'GET' && request.headers['sec-fetch-dest'] === 'iframe',
+    container: boardId ? containerPayload(service, boardContext.context, isPc) : null,
     boardId,
   };
 

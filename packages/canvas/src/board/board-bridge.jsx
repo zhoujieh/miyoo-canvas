@@ -225,7 +225,7 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent) {
+function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
@@ -355,6 +355,12 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (!source.bridgeOrigin || event.source !== iframe.contentWindow) return;
     const data = event.data;
     if (data?.channel !== channel) return;
+    // 刷新时桥在首个业务脚本之前请求身份，此时尚未 load，也不能复用旧文档的绑定。
+    if (data.type === 'board-request') {
+      if (event.origin !== source.bridgeOrigin || typeof data.nonce !== 'string' || !data.nonce) return;
+      event.source.postMessage({ channel, type: 'board-response', nonce: data.nonce, boardId }, source.bridgeOrigin);
+      return;
+    }
     if (data.type === 'hello') {
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
@@ -540,7 +546,7 @@ export function withBoardParam(rawUrl, boardId, bridgeOrigin) {
     const qIdx = withoutHash.indexOf('?');
     const base = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
     const kept = qIdx >= 0
-      ? withoutHash.slice(qIdx + 1).split('&').filter(Boolean).filter(part => {
+      ? withoutHash.slice(qIdx + 1).split('&').filter(part => {
         const eq = part.indexOf('=');
         const key = eq >= 0 ? part.slice(0, eq) : part;
         try { return decodeURIComponent(key) !== '__miyoo_board'; } catch { return key !== '__miyoo_board'; }
@@ -570,6 +576,7 @@ export function LiveFrame({
     const frame = connect(
       ref.current,
       layerSource,
+      board.id,
       () => {
         frame.applyTheme(theme.current);
         bridges.changed();

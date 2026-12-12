@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../server.mjs';
-import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml } from '../proxy.mjs';
+import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, setQueryParamRaw, stripQueryParamRaw } from '../proxy.mjs';
 
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -57,6 +57,14 @@ async function fixture(t, serve = (req, res) => res.end(req.url)) {
   }
   return { app, desc, upstream, origin, address, proxyOrigin, host, canvasHost, service, profile, configure, open, request };
 }
+
+test('代理追加及剥离画板参数只处理首个问号后的键，不改写值和原始编码', () => {
+  const query = '?name=a%20b&flag&v=~&&term=why?';
+  const origin = 'http://localhost';
+  assert.equal(setQueryParamRaw(origin + '/page' + query + '#hash', '__miyoo_board', 'a'),
+    origin + '/page' + query + '&__miyoo_board=a#hash');
+  assert.equal(stripQueryParamRaw(query + '&%5F_miyoo_board=a', '__miyoo_board'), query);
+});
 
 test('代理 Host 精确匹配、请求头改写、响应错误与回环监听', async t => {
   const f = await fixture(t, (req, res) => res.end(JSON.stringify({ headers: req.headers, url: req.url })));
@@ -438,6 +446,14 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   const ambiguousHtml = (await f.request('/gz.html', { headers: { Accept: 'text/html' } })).body.toString('utf8');
   assert.doesNotMatch(ambiguousHtml, /data-miyoo-container/);
   assert.doesNotMatch(ambiguousHtml, /data-miyoo-board=/);
+  const reload = await f.request('/gz.html', {
+    headers: { 'Sec-Fetch-Dest': 'iframe', Referer: f.proxyOrigin + '/prev?__miyoo_board=phone-app' },
+  });
+  assert.match(reload.body.toString(), /data-miyoo-recover-board="true"/);
+  assert.doesNotMatch(reload.body.toString(), /data-miyoo-(?:container|board)=/);
+  const uniquePath = resolveProxyBoardContext({ canvas: { scenes: [multiCanvas.scenes[0]] } }, f.service, null, '/gz.html');
+  assert.equal(uniquePath.boardId, '', '即使路径唯一，刷新时也不猜测身份');
+  assert.equal(uniquePath.recoverBoard, true);
   // 同源 302 重定向到未登记路径仍保留 __miyoo_board 且不重编码业务参数；外域 302 不附加。
   const sameRedirect = await f.request('/redirect-same?__miyoo_board=ipad-app');
   assert.equal(sameRedirect.status, 302);

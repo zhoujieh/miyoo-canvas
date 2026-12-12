@@ -14,18 +14,36 @@ import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 // 画板 = 容器：页面自己处理的边由页面接管，没处理的由画布代垫；页面自己说不清楚（写死高度、读 JSBridge、跨域样式）时用显式声明或容器适配器。
 // iPhone 16 Pro 竖屏 402×874，安全区 62 / 34；iPad Air 11" 820×1180，安全区 24 / 20。
 const up = await startMatrixUpstreams();
-let probeDocSeq = 0;
+const probeRequests = [];
 const probeServer = http.createServer((request, response) => {
   const { pathname } = new URL(request.url, 'http://x');
   if (pathname === '/favicon.ico') return response.writeHead(204).end();
+  if (pathname === '/outside') {
+    return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html><script>
+      const host = location.ancestorOrigins[0];
+      const firstName = window.name;
+      const replies = [];
+      addEventListener('message', event => {
+        if (event.source === parent && event.origin === host) replies.push(event.data);
+      });
+      parent.postMessage({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: crypto.randomUUID() }, host);
+      setTimeout(() => parent.postMessage({ type: 'outside-result', firstName, replies }, host), 300);
+    </script>`);
+  }
   if (pathname !== '/probe') return response.writeHead(404).end('not found');
-  probeDocSeq += 1;
+  const probeDocSeq = probeRequests.push({ url: request.url, referer: request.headers.referer });
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>R3 Probe</title>
 <script>
 window.__docSeq = ${probeDocSeq};
 window.__firstScriptTop = getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim();
 window.__firstScriptSearch = location.search;
 window.__firstScriptCache = localStorage.getItem('statusBarCache');
+window.__firstName = window.name;
+window.__firstBridge = typeof window.WebViewJavascriptBridge?.callHandler;
+parent.postMessage({ type: 'probe-script', docSeq: window.__docSeq }, location.ancestorOrigins[0]);
+requestAnimationFrame(() => {
+  window.__firstFrameTop = getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim();
+});
 </script>
 <style>body{margin:0;padding-top:env(safe-area-inset-top,0px);}</style>
 </head><body><div id="probe">ok-${probeDocSeq}</div></body></html>`;
@@ -324,6 +342,7 @@ try {
       await ensureLive(id);
       await layerIs(id, { count: 1, spacer: false, navbar: false, topOverlay: true }, label + '：App 容器保持全屏');
     }
+    await ensureLive('g-bridge-app');
     const bridgeSbh = await evalIn(url => url.searchParams.get('b') === 'g-bridge-app', `document.getElementById('nav').dataset.sbh`);
     assert.equal(bridgeSbh, '62', '通过桥拿到的是设备框的真实状态栏高度');
 
@@ -395,15 +414,10 @@ try {
     })`);
     assert.deepEqual(phoneS3, { top: '62px', bottom: '34px', cache: { statusBarHeight: 62, bottomSafeHeight: 34 }, token: 'shared-token-123', hasBoardParam: false }, 'Phone 画板保持 62/34、业务键写入成功且剥离 __miyoo_board');
     assert.deepEqual(ipadS14, { top: '24px', bottom: '20px', cache: { statusBarHeight: 24, bottomSafeHeight: 20 }, token: 'shared-token-123', hasBoardParam: false }, 'iPad 画板读到共享 token，且 statusBarCache 仍为 24/20 不串值');
-    // 在 Phone 画板覆写适配器声明键后，iPad 画板的值不受影响。
-    await evalIn(inBoard('s3-unadapted-nav'), `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: 99, bottomSafeHeight: 99 }))`);
-    const ipadAfterPhoneWrite = await evalIn(inBoard('s14-tablet-app'), `JSON.parse(localStorage.getItem('statusBarCache') || 'null')`);
-    assert.deepEqual(ipadAfterPhoneWrite, { statusBarHeight: 24, bottomSafeHeight: 20 }, 'Phone 覆写 statusBarCache 不影响 iPad 画板');
-    // Rework #2 回归：iPad 画板执行 location.reload() 后仍保持 24/20，且不覆盖 Phone 画板缓存。
-    await evalIn(inBoard('s3-unadapted-nav'), `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: 62, bottomSafeHeight: 34 }))`);
-    await evalIn(inBoard('s14-tablet-app'), `location.reload()`);
+    // 29 板场景会淘汰非当前 iframe，跨板覆写隔离在下方三板常驻场景验证。
+    await evalIn(inBoard('s14-tablet-app'), `window.__oldDocument = true; location.reload()`);
     const ipadAfterReload = await waitFor(async () => {
-      const val = await evalIn(inBoard('s14-tablet-app'), `document.documentElement.hasAttribute('data-miyoo-bridge') ? ({
+      const val = await evalIn(inBoard('s14-tablet-app'), `!window.__oldDocument && document.documentElement.hasAttribute('data-miyoo-bridge') ? ({
         top: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
         bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
         cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
@@ -412,6 +426,7 @@ try {
       return val && val.top === '24px' && val.cache?.statusBarHeight === 24 ? val : false;
     }, 'iPad 画板 reload 后恢复 24/20 身份', 8000);
     assert.deepEqual(ipadAfterReload, { top: '24px', bottom: '20px', cache: { statusBarHeight: 24, bottomSafeHeight: 20 }, hasBoardParam: false });
+    await ensureLive('s3-unadapted-nav');
     const phoneAfterIpadReload = await evalIn(inBoard('s3-unadapted-nav'), `JSON.parse(localStorage.getItem('statusBarCache') || 'null')`);
     assert.deepEqual(phoneAfterIpadReload, { statusBarHeight: 62, bottomSafeHeight: 34 }, 'iPad reload 不改写 Phone 缓存');
 
@@ -528,7 +543,7 @@ try {
   const r3Chrome = path.join(tempRoot, 'r3-chrome');
   await Promise.all([mkdir(path.join(r3Project, 'canvas'), { recursive: true }), mkdir(r3Profile, { recursive: true }), mkdir(r3Chrome, { recursive: true })]);
   const appContainer = matrix.profile.services.find(s => s.id === 'app')?.container;
-  const r3Path = '/probe?name=a%20b&flag&v=~';
+  const r3Path = '/probe?name=a%20b&flag&v=~&term=why?';
   await writeFile(path.join(r3Profile, 'profile.json'), JSON.stringify({
     schema: 'miyoo/0',
     id: 'r3-rework',
@@ -539,6 +554,8 @@ try {
     schema: 'miyoo/0',
     title: 'Rework 3 同源同路径刷新隔离',
     scenes: [
+      // 仅为宿主 frame-src 登记可跳转的直连来源，放在可视范围外。
+      { id: 'outside', title: '外站', device: 'iphone-16-pro', status: 'ready', source: { kind: 'url', url: probeOrigin + '/outside' } },
       { id: 'r3-tablet', title: 'R3 同路径平板', device: 'ipad-air-11', status: 'ready', source: { kind: 'url', service: 'r3-app', path: r3Path } },
       { id: 'r3-phone', title: 'R3 同路径手机', device: 'iphone-16-pro', status: 'ready', source: { kind: 'url', service: 'r3-app', path: r3Path } },
       { id: 'r3-tablet-copy', title: 'R3 复制平板', device: 'ipad-air-11', status: 'ready', source: { kind: 'url', service: 'r3-app', path: r3Path } },
@@ -548,6 +565,7 @@ try {
   await writeFile(path.join(r3Project, 'canvas/layout.json'), JSON.stringify({
     schema: 'miyoo/0',
     nodes: {
+      outside: { x: 20000, y: 0 },
       'r3-tablet': { x: 0, y: 0 },
       'r3-phone': { x: 920, y: 0 },
       'r3-tablet-copy': { x: 1420, y: 0 },
@@ -564,97 +582,111 @@ try {
         source: `if (window === window.top) localStorage.setItem(${JSON.stringify('miyoo-canvas-view:' + r3App.projectId)}, ${JSON.stringify(JSON.stringify({
           sceneId: ':overview', views: { ':overview': { x: 40, y: 40, zoom: 0.45 } } }))});`,
       });
+      await b.call('Page.addScriptToEvaluateOnNewDocument', {
+        source: `if (window === top) {
+          window.probeScripts = [];
+          addEventListener('message', event => {
+            const frame = [...document.querySelectorAll('.board-live-frame')].find(f => f.contentWindow === event.source);
+            const board = frame?.closest('[data-board]')?.dataset.board;
+            if (event.data?.type === 'probe-script') window.probeScripts.push([board, event.data.docSeq]);
+            if (board !== 'r3-tablet-copy' || event.origin !== ${JSON.stringify(probeOrigin)}) return;
+            if (event.data?.type === 'board-request') window.outsideRequested = true;
+            if (event.data?.type === 'outside-result') window.outsideResult = event.data;
+          });
+        }`,
+      });
       await b.call('Page.navigate', { url: r3App.origin });
       await b.wait('.canvas-plane');
 
       const ensureProbeReady = id => waitFor(() => b.query(`[data-board="${id}"] iframe[data-miyoo-bridge="ready"]`), id + ' 画板就绪', 15000);
+      // 三块画板 URL 完全相同，沿宿主 DOM 找实际 iframe，独立于桥接实现和窗口名称。
       const evalProbeBoard = async (boardId, expression) => {
-        let seen = [];
-        return waitFor(async () => {
-          const { targetInfos } = await b.call('Target.getTargets');
-          const expectedName = '__miyoo_board__:' + boardId;
-          seen = [];
-          for (const info of targetInfos.filter(t => t.type === 'iframe' && t.url.includes('/probe'))) {
-            let sessionId;
-            try {
-              ({ sessionId } = await b.call('Target.attachToTarget', { targetId: info.targetId, flatten: true }));
-              const check = await b.call('Runtime.evaluate', { expression: 'window.name', returnByValue: true }, sessionId);
-              seen.push({ url: info.url, name: check.result?.value });
-              if (check.result?.value === expectedName) {
-                const reply = await b.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
-                if (reply.exceptionDetails) throw new Error(JSON.stringify(reply.exceptionDetails));
-                return reply.result.value;
-              }
-            } catch {
-              // 刷新重建期间跳过失效的临时 target 会话并重试。
-            } finally {
-              if (sessionId) await b.call('Target.detachFromTarget', { sessionId }).catch(() => {});
-            }
-          }
-          return false;
-        }, '找不到探针 iframe: ' + boardId, 8000).catch(error => {
-          error.message += ' · seen=' + JSON.stringify(seen);
-          throw error;
+        const { root } = await b.call('DOM.getDocument', { depth: 0 });
+        const { nodeId } = await b.call('DOM.querySelector', {
+          nodeId: root.nodeId, selector: `[data-board="${boardId}"] iframe.board-live-frame`,
         });
+        const { node } = await b.call('DOM.describeNode', { nodeId });
+        const { targetInfos } = await b.call('Target.getTargets');
+        const target = targetInfos.find(t => t.type === 'iframe' && t.targetId === node.frameId);
+        assert.ok(target, '未找到 ' + boardId + ' 对应的 iframe target');
+        const { sessionId } = await b.call('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+        try {
+          const reply = await b.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
+          assert.equal(reply.exceptionDetails, undefined, JSON.stringify(reply.exceptionDetails));
+          return reply.result.value;
+        } finally { await b.call('Target.detachFromTarget', { sessionId }).catch(() => {}); }
       };
-      const readProbe = boardId => evalProbeBoard(boardId, `({
-        docSeq: window.__docSeq,
-        firstScriptTop: window.__firstScriptTop,
-        firstScriptSearch: window.__firstScriptSearch,
-        firstFrameTop: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-top').trim(),
-        cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null'),
-      })`);
+      const readProbe = (id, prev = 0) => waitFor(async () => {
+        const snap = await evalProbeBoard(id, `({
+          docSeq: window.__docSeq, name: window.__firstName, bridge: window.__firstBridge,
+          script: window.__firstScriptTop, frame: window.__firstFrameTop, search: window.__firstScriptSearch,
+          firstCache: JSON.parse(window.__firstScriptCache || 'null')?.statusBarHeight,
+          cache: JSON.parse(localStorage.getItem('statusBarCache') || 'null')?.statusBarHeight,
+        })`).catch(() => null);
+        return snap && snap.docSeq > prev && snap.frame !== undefined && snap;
+      }, id + ' 新文档首帧', 8000);
 
-      // 1) 交错加载：先等平板 r3-tablet，再等手机 r3-phone，再等复制平板 r3-tablet-copy。
-      await ensureProbeReady('r3-tablet');
-      await ensureProbeReady('r3-phone');
-      await ensureProbeReady('r3-tablet-copy');
-
-      const beforeReload = {
-        tablet: await readProbe('r3-tablet'),
-        phone: await readProbe('r3-phone'),
-        copy: await readProbe('r3-tablet-copy'),
-      };
-      for (const [label, snap, expectedTop, expectedHeight] of [
-        ['r3-tablet', beforeReload.tablet, '24px', 24],
-        ['r3-phone', beforeReload.phone, '62px', 62],
-        ['r3-tablet-copy', beforeReload.copy, '24px', 24],
-      ]) {
-        assert.equal(snap.firstScriptTop, expectedTop, `${label} 首个业务脚本高度应为 ${expectedTop}`);
-        assert.equal(snap.firstFrameTop, expectedTop, `${label} 首帧高度应为 ${expectedTop}`);
-        assert.equal(snap.cache?.statusBarHeight, expectedHeight, `${label} 缓存高度应为 ${expectedHeight}`);
-        assert.ok(snap.firstScriptSearch.startsWith('?name=a%20b&flag&v=~&'), `${label} 业务查询串应逐字保留: ${snap.firstScriptSearch}`);
-        assert.ok(!snap.firstScriptSearch.includes('__miyoo_board'), `${label} 查询串不应含 __miyoo_board`);
-        assert.match(snap.firstScriptSearch, /client_type=ios/);
-        assert.match(snap.firstScriptSearch, /navigatorType=2/);
+      const boards = [['r3-tablet', 24], ['r3-phone', 62], ['r3-tablet-copy', 24]];
+      const initial = new Map(), refreshed = new Map();
+      for (const [id] of boards) {
+        await ensureProbeReady(id);
+        initial.set(id, await readProbe(id));
       }
-
-      // 2) 分别刷新（先刷夹在最前面的平板 r3-tablet，再刷手机 r3-phone，再刷复制平板 r3-tablet-copy）。
-      for (const [label, prevSnap, expectedTop, expectedHeight] of [
-        ['r3-tablet', beforeReload.tablet, '24px', 24],
-        ['r3-phone', beforeReload.phone, '62px', 62],
-        ['r3-tablet-copy', beforeReload.copy, '24px', 24],
-      ]) {
-        await evalProbeBoard(label, `(location.reload(), true)`);
-        const afterSnap = await waitFor(async () => {
-          const snap = await readProbe(label).catch(() => null);
-          return snap && snap.docSeq > prevSnap.docSeq ? snap : false;
-        }, `${label} 刷新为新文档`, 8000);
-        assert.ok(afterSnap.docSeq > prevSnap.docSeq, `${label} 刷新后必须是新文档`);
-        assert.equal(afterSnap.firstScriptTop, expectedTop, `${label} 刷新后首个业务脚本高度必须为 ${expectedTop}`);
-        assert.equal(afterSnap.firstFrameTop, expectedTop, `${label} 刷新后首帧高度必须为 ${expectedTop}`);
-        assert.equal(afterSnap.cache?.statusBarHeight, expectedHeight, `${label} 刷新后缓存高度必须为 ${expectedHeight}`);
-        assert.ok(afterSnap.firstScriptSearch.startsWith('?name=a%20b&flag&v=~&'), `${label} 刷新后再转发一次查询串也不变形: ${afterSnap.firstScriptSearch}`);
-        assert.ok(!afterSnap.firstScriptSearch.includes('__miyoo_board'), `${label} 刷新后查询串不应含 __miyoo_board`);
+      // 刻意覆写手机和一块平板的适配器缓存，另一块同规格平板不能串值。
+      const writeHeight = (id, height) => evalProbeBoard(id,
+        `localStorage.setItem('statusBarCache', JSON.stringify({ statusBarHeight: ${height} }))`);
+      await writeHeight('r3-phone', 99);
+      await writeHeight('r3-tablet', 88);
+      assert.equal((await readProbe('r3-phone')).cache, 99);
+      assert.equal((await readProbe('r3-tablet')).cache, 88);
+      assert.equal((await readProbe('r3-tablet-copy')).cache, 24);
+      await evalProbeBoard('r3-phone', "window.name = 'album-navigation'");
+      for (const [id] of boards) {
+        await evalProbeBoard(id, 'location.reload()');
+        refreshed.set(id, await readProbe(id, initial.get(id).docSeq));
+        await ensureProbeReady(id);
       }
-      assert.equal((await readProbe('r3-tablet')).cache?.statusBarHeight, 24, '刷新后 r3-tablet 缓存未被改写');
-      assert.equal((await readProbe('r3-phone')).cache?.statusBarHeight, 62, '刷新后 r3-phone 缓存未被改写');
-      assert.equal((await readProbe('r3-tablet-copy')).cache?.statusBarHeight, 24, '刷新后 r3-tablet-copy 缓存未被改写');
+      // 验证持续稳定、跨画板缓存不串，且只执行一次业务脚本。
+      await delay(300);
+      const final = new Map();
+      for (const [id] of boards) final.set(id, await readProbe(id));
+      const scripts = await b.evaluate(() => window.probeScripts);
+      await evalProbeBoard('r3-tablet-copy', `location.replace(${JSON.stringify(probeOrigin + '/outside')})`);
+      const outside = await waitFor(() => b.evaluate(() => window.outsideRequested && window.outsideResult),
+        '外站首脚本读取窗口名并尝试索取身份', 5000);
+      assert.equal(outside.firstName, '', '跨源首脚本不能读到画板标识');
+      assert.deepEqual(outside.replies, [], '外站即使在原 iframe 内也不能索取身份');
+      for (const [id, height] of boards) {
+        for (const [stage, snaps] of [['初次', initial], ['刷新', refreshed]]) {
+          const snap = snaps.get(id);
+          const label = id + stage;
+          assert.equal(snap.name, stage === '刷新' && id === 'r3-phone' ? 'album-navigation' : '', label + ' 业务窗口名');
+          assert.equal(snap.bridge, 'function', label + ' 首个脚本可用 App 桥');
+          assert.equal(snap.script, height + 'px', label + ' 首个业务脚本高度');
+          assert.equal(snap.frame, height + 'px', label + ' 首帧高度');
+          assert.equal(snap.firstCache, height, label + ' 首个业务脚本缓存');
+          assert.equal(snap.cache, height, label + ' 缓存');
+          assert.ok(snap.search.startsWith(r3Path.slice('/probe'.length) + '&'), label + ' 业务参数逐字保留 ' + snap.search);
+          const params = new URLSearchParams(snap.search);
+          assert.equal(params.has('__miyoo_board'), false);
+          for (const [key, value] of Object.entries({ term: 'why?', client_type: 'ios', version: '3000', navigatorType: '2' })) {
+            assert.deepEqual(params.getAll(key), [value], label + ' 独立且唯一的 ' + key);
+          }
+        }
+        assert.deepEqual(final.get(id), refreshed.get(id), id + ' 其他画板刷新后文档和缓存稳定');
+        assert.deepEqual(scripts.filter(([board]) => board === id).map(([, seq]) => seq),
+          [initial.get(id).docSeq, refreshed.get(id).docSeq], id + ' 每次仅执行一份业务脚本');
+      }
+      assert.ok(probeRequests.length >= 6 && probeRequests.length <= 9, '刷新无循环');
+      for (const { url, referer } of probeRequests) {
+        assert.ok(url === r3Path || url.startsWith(r3Path + '&'), '上游收到业务参数原文 ' + url);
+        assert.doesNotMatch(url + (referer || ''), /__miyoo_board/);
+      }
     });
   } finally {
     await r3App.close();
   }
-  console.log('实测 安全区场景矩阵（A～F、底部横条、横屏左右、平板、PC、App 容器 + JSBridge、SPA 与整页跳转的往返、同源同路径多画板刷新隔离）通过');
+  console.log('实测 安全区场景矩阵（A～F、底部横条、横屏左右、平板、PC、App 容器 + JSBridge、SPA 与整页跳转的往返、同源同路径多画板刷新隔离、跨源身份保护、业务窗口名和原始查询串）通过');
 } finally {
   await app.close();
   await up.close();

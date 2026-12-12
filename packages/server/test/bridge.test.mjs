@@ -632,7 +632,7 @@ test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已
   const origin = appOrigin;
   const canvasOrigin = 'http://127.0.0.1:47631';
   const parent = { postMessage() {} };
-  let currentHref = `${origin}/page?name=a%20b&flag&v=~&__miyoo_board=b1#sec`;
+  let currentHref = `${origin}/page?name=a%20b&flag&v=~&term=why?&__miyoo_board=b1#sec`;
   const location = {
     get href() { return currentHref; },
     get pathname() { return new URL(currentHref).pathname; },
@@ -684,64 +684,67 @@ test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已
     devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
     getComputedStyle: () => style(),
   });
-  assert.equal(location.search, '?name=a%20b&flag&v=~&client_type=ios&navigatorType=2');
-  assert.equal(windowObj.name, '__miyoo_board__:b1');
+  assert.equal(location.search, '?name=a%20b&flag&v=~&term=why?&client_type=ios&navigatorType=2');
+  assert.equal(location.hash, '#sec');
+  assert.equal(windowObj.name, '');
 });
 
-test('刷新丢失 boardId 时仅按 window.name 恢复并先 stop 再 replace，无身份时不猜测', () => {
-  const origin = appOrigin;
-  const canvasOrigin = 'http://127.0.0.1:47631';
-  const parent = { postMessage() {} };
-  const runCase = ({ windowName, sessionBoard }) => {
-    const events = [];
-    const location = {
-      href: `${origin}/page?name=a%20b&flag&v=~`,
-      pathname: '/page',
-      search: '?name=a%20b&flag&v=~',
-      hash: '',
-      origin,
-      replace(url) { events.push(['replace', url]); },
-    };
-    const windowObj = {
-      parent, origin, name: windowName, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
-      stop() { events.push(['stop']); },
-      sessionStorage: {
-        getItem: () => sessionBoard,
-        setItem() { throw new Error('不应写 sessionStorage'); },
-      },
-      addEventListener() {}, removeEventListener() {},
-    };
-    const documentObj = {
-      documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
-      body: { style: style(), append() {} },
-      title: 'App', readyState: 'loading',
-      currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin } },
-      querySelector: () => null, querySelectorAll: () => [],
-      addEventListener() {},
-      createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
-      styleSheets: [],
-    };
-    runInNewContext(source, {
-      window: windowObj, document: documentObj, URL, location,
-      history: { state: null, back() {}, forward() {}, go() {}, pushState() {}, replaceState() {} },
-      MutationObserver: class { observe() {} disconnect() {} },
-      ResizeObserver: class { observe() {} disconnect() {} },
-      requestAnimationFrame: fn => { fn(); return 1; },
-      cancelAnimationFrame() {},
-      devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
-      getComputedStyle: () => style(),
-    });
-    return events;
+function requestBoard() {
+  const events = [];
+  const canvasOrigin = 'https://canvas.example';
+  const parent = { postMessage(message, target) { events.push([message.type, target, message.nonce, message.channel]); } };
+  const listeners = new Map();
+  let timeout;
+  const window = {
+    parent, top: parent, origin: appOrigin,
+    stop() { events.push(['stop']); },
+    get name() { throw new Error('不应读取窗口名'); },
+    set name(value) { throw new Error('不应写入窗口名'); },
+    get sessionStorage() { throw new Error('不应读取共享存储'); },
+    get localStorage() { throw new Error('不应读取共享存储'); },
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: type => listeners.delete(type),
   };
+  const location = {
+    origin: appOrigin, pathname: '/page', search: '?term=why?', hash: '#sec',
+    replace(url) { events.push(['replace', url]); },
+  };
+  const document = {
+    currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin, miyooRecoverBoard: 'true' } },
+    documentElement: { hasAttribute: () => false, setAttribute() {} },
+  };
+  runInNewContext(source, {
+    window, document, location, crypto: globalThis.crypto,
+    setTimeout(fn) { timeout = fn; return 1; }, clearTimeout() { timeout = null; },
+  });
+  const nonce = events[1]?.[2];
+  assert.ok(nonce);
+  assert.deepEqual(events, [['stop'], ['board-request', canvasOrigin, nonce, 'miyoo-bridge/1']]);
+  const reply = (event = {}, data = {}) => listeners.get('message')?.({
+    source: parent, origin: canvasOrigin, ...event,
+    data: { channel: 'miyoo-bridge/1', type: 'board-response', nonce, boardId: 'phone', ...data },
+  });
+  return { events, reply, expire: () => timeout?.() };
+}
 
-  // 即使同源 sessionStorage 有别的画板 ID，也绝不读取；仅按 window.name 恢复并先 stop 后 replace。
-  const recovered = runCase({ windowName: '__miyoo_board__:r3-tablet', sessionBoard: 'r3-phone' });
-  assert.deepEqual(recovered, [
-    ['stop'],
-    ['replace', `${origin}/page?name=a%20b&flag&v=~&__miyoo_board=r3-tablet`],
-  ]);
+test('无身份文档只接受实际宿主窗口、预期来源和当前请求的回复，且只恢复一次', () => {
+  const { events, reply, expire } = requestBoard();
+  reply({ source: {} });
+  reply({ origin: 'https://other.example' });
+  reply({ origin: 'null' });
+  reply({}, { nonce: 'previous-document' });
+  reply({}, { channel: 'other' });
+  reply({}, { boardId: '' });
+  assert.equal(events.length, 2);
+  reply();
+  reply();
+  expire();
+  assert.deepEqual(events.slice(2), [['replace', appOrigin + '/page?term=why?&__miyoo_board=phone#sec']]);
+});
 
-  // window.name 无身份时不猜测、不跳转。
-  const unknown = runCase({ windowName: '', sessionBoard: 'r3-phone' });
-  assert.deepEqual(unknown, []);
+test('无宿主回应时只以空标记恢复，不接受过期身份', () => {
+  const { events, reply, expire } = requestBoard();
+  expire();
+  reply();
+  assert.deepEqual(events.slice(2), [['replace', appOrigin + '/page?term=why?&__miyoo_board=#sec']]);
 });

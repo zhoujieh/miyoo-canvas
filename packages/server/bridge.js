@@ -14,64 +14,46 @@
   const sandboxed = window.origin === 'null';
   const loadFailed = script?.dataset.miyooLoadFailed === 'true';
   const boardId = script?.dataset.miyooBoard || '';
-  const stripQueryParamRaw = (rawQuery, name) => {
-    if (!rawQuery || !rawQuery.includes(name)) return rawQuery;
-    const qIndex = rawQuery.indexOf('?');
-    const hasQ = qIndex >= 0;
-    const body = hasQ ? rawQuery.slice(qIndex + 1) : rawQuery;
-    const prefix = hasQ ? rawQuery.slice(0, qIndex) : '';
-    const kept = body.split('&').filter(Boolean).filter(part => {
-      const eq = part.indexOf('=');
-      const key = eq >= 0 ? part.slice(0, eq) : part;
-      try { return decodeURIComponent(key) !== name; } catch { return key !== name; }
-    });
-    return kept.length ? prefix + '?' + kept.join('&') : prefix;
-  };
-  const setQueryParamRaw = (rawUrl, name, value) => {
-    const hashIdx = rawUrl.indexOf('#');
-    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : '';
-    const withoutHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl;
-    const cleaned = stripQueryParamRaw(withoutHash, name);
-    const sep = cleaned.includes('?') ? (cleaned.endsWith('?') || cleaned.endsWith('&') ? '' : '&') : '?';
-    return cleaned + sep + encodeURIComponent(name) + '=' + encodeURIComponent(value) + hash;
-  };
-  const boardWindowNamePrefix = '__miyoo_board__:';
-  const readWindowNameBoardId = () => {
-    try {
-      const raw = typeof window.name === 'string' ? window.name : '';
-      return raw.startsWith(boardWindowNamePrefix) ? raw.slice(boardWindowNamePrefix.length) : '';
-    } catch { return ''; }
-  };
-  const writeWindowNameBoardId = id => {
-    try {
-      const raw = typeof window.name === 'string' ? window.name : '';
-      if (!raw || raw.startsWith(boardWindowNamePrefix)) {
-        window.name = boardWindowNamePrefix + id;
-      }
-    } catch { /* 忽略。 */ }
-  };
-  if (!boardId) {
-    // 刷新（location.reload）或同源跳转丢失 __miyoo_board 时，服务端不会猜测画板身份；
-    // 从按浏览上下文（具体 iframe）隔离的 window.name 恢复画板 ID，先中止当前文档继续解析业务脚本，再带回同一代理源重取首帧。
-    try {
-      const storedBoardId = readWindowNameBoardId();
-      if (storedBoardId && !location.search.includes('__miyoo_board=')) {
-        try { window.stop?.(); } catch { /* 忽略。 */ }
-        location.replace(setQueryParamRaw(location.href, '__miyoo_board', storedBoardId));
-        return;
-      }
-    } catch { /* 沙箱或禁用访问时跳过。 */ }
+  const boardParam = '__miyoo_board';
+  // 仅按第一个 ? 分割地址。后续 ? 属于值，不能当作分隔符，也不重新序列化原始查询串。
+  function appendRawParam(search, name, value) {
+    const pair = encodeURIComponent(name) + '=' + encodeURIComponent(value);
+    return search ? search + '&' + pair : '?' + pair;
   }
-  if (boardId) {
-    // 记录到当前 iframe 独享的 window.name（按浏览上下文隔离，不与同源其他 iframe 共享），
-    // 同时以字符串方式从地址栏移除 __miyoo_board，避免泄露到外部或重新编码业务查询串。
-    writeWindowNameBoardId(boardId);
+  function paramName(part) {
+    const key = part.split('=', 1)[0];
+    try { return decodeURIComponent(key.replace(/\+/g, ' ')); } catch { return key; }
+  }
+  const searchParts = location.search ? location.search.slice(1).split('&') : [];
+  const businessParts = searchParts.filter(part => paramName(part) !== boardParam);
+  if (businessParts.length !== searchParts.length) {
+    const cleanSearch = businessParts.length ? '?' + businessParts.join('&') : '';
     try {
-      if (location.search && location.search.includes('__miyoo_board')) {
-        const cleanSearch = stripQueryParamRaw(location.search, '__miyoo_board');
-        history.replaceState(history.state, '', location.pathname + cleanSearch + location.hash);
-      }
-    } catch { /* 无法改写地址时保持原样。 */ }
+      history.replaceState(history.state, '', location.pathname + cleanSearch + location.hash);
+    } catch { /* 沙箱可能禁止改写地址。 */ }
+  } else if (script?.dataset.miyooRecoverBoard === 'true' && !sandboxed && window.parent === window.top &&
+      (!location.ancestorOrigins?.length || location.ancestorOrigins[0] === canvasOrigin)) {
+    // 停止无身份文档的解析，避免任何业务脚本先看到错误的容器和安全区。
+    // 只向宿主询问，回复必须来自同一父窗口、同一来源并对应本次文档。
+    const nonce = crypto.randomUUID();
+    const recover = id => {
+      window.removeEventListener('message', receiveBoard);
+      clearTimeout(timeout);
+      const search = appendRawParam(location.search, boardParam, id);
+      location.replace(location.origin + location.pathname + search + location.hash);
+    };
+    function receiveBoard(event) {
+      const data = event.data;
+      if (event.source !== window.parent || event.origin !== canvasOrigin || data?.channel !== channel ||
+          data.type !== 'board-response' || data.nonce !== nonce || typeof data.boardId !== 'string' || !data.boardId) return;
+      recover(data.boardId);
+    }
+    window.stop();
+    window.addEventListener('message', receiveBoard);
+    // 无桥画板不响应。空标记仅用来放行一次无身份加载，避免空白或循环。
+    const timeout = setTimeout(() => recover(''), 2000);
+    window.parent.postMessage({ channel, type: 'board-request', nonce }, canvasOrigin);
+    return;
   }
   let isPc = script?.dataset.miyooPc === 'true';
   const declaredCover = script?.dataset.miyooDeclaredCover === 'true';
@@ -375,22 +357,7 @@
     }
     if (container.kind !== 'app') return;
     try {
-      const hasRawParam = (rawSearch, name) => {
-        if (!rawSearch) return false;
-        const body = rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch;
-        if (!body) return false;
-        return body.split('&').filter(Boolean).some(part => {
-          const eq = part.indexOf('=');
-          const key = eq >= 0 ? part.slice(0, eq) : part;
-          try { return decodeURIComponent(key) === name; } catch { return key === name; }
-        });
-      };
-      const appendRawParam = (rawSearch, name, value) => {
-        const pair = encodeURIComponent(name) + '=' + encodeURIComponent(String(value));
-        if (!rawSearch || rawSearch === '?') return '?' + pair;
-        const sep = rawSearch.endsWith('?') || rawSearch.endsWith('&') ? '' : '&';
-        return rawSearch + sep + pair;
-      };
+      const hasRawParam = (search, name) => search.slice(1).split('&').some(part => paramName(part) === name);
       let nextSearch = location.search || '';
       let changed = false;
       for (const [key, template] of Object.entries(container.query && typeof container.query === 'object' ? container.query : {})) {
