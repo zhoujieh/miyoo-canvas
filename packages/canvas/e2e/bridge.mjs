@@ -219,10 +219,10 @@ try {
       await ready('long-board');
     };
 
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await ready('long-board');
     const frameCsp = await b.evaluate(async () => {
-      const html = await fetch('/');
+      const html = await fetch(location.pathname);
       return html.headers.get('content-security-policy').match(/frame-src ([^;]+)/)[1].split(' ');
     });
     assert.deepEqual(frameCsp.sort(), [proxyOrigin, origin].sort());

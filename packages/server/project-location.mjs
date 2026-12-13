@@ -14,29 +14,104 @@ const execFileAsync = promisify(execFile);
 const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const reservedIds = new Set(['canvas', 'www', 'api', 'miyoo']);
 
+export const SLUG_MIN_LENGTH = 2;
+export const SLUG_MAX_LENGTH = 24;
+export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const RESERVED_SLUGS = new Set([
+  'api', 'assets', 'ui', '__miyoo', 'projects', 'status', 'health', 'settings', 'static',
+  'favicon.ico', 'robots.txt', 'canvas', 'www', 'miyoo', 'localhost',
+]);
+
+export function normalizeSlugSegment(raw) {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function truncateSlug(slug, maxLen = SLUG_MAX_LENGTH) {
+  if (typeof slug !== 'string') return '';
+  if (slug.length <= maxLen) return slug.replace(/^-+|-+$/g, '');
+  const slice = slug.slice(0, maxLen);
+  if (slug[maxLen] && slug[maxLen] !== '-') {
+    const lastDash = slice.lastIndexOf('-');
+    if (lastDash >= SLUG_MIN_LENGTH) {
+      const boundary = slice.slice(0, lastDash).replace(/^-+|-+$/g, '');
+      if (boundary.length >= 5) return boundary;
+    }
+  }
+  return slice.replace(/^-+|-+$/g, '');
+}
+
+export function isValidSlug(slug) {
+  return typeof slug === 'string' &&
+    slug.length >= SLUG_MIN_LENGTH &&
+    slug.length <= SLUG_MAX_LENGTH &&
+    !slug.includes('.') &&
+    !slug.includes('--') &&
+    !slug.startsWith('xn-') &&
+    SLUG_PATTERN.test(slug) &&
+    !RESERVED_SLUGS.has(slug);
+}
+
+export function deriveBaseSlug(projectDir, explicitSlug) {
+  if (explicitSlug !== undefined) {
+    if (!isValidSlug(explicitSlug)) {
+      throw new Error(
+        `项目短名无效「${explicitSlug}」：须为 2–24 个小写字母/数字/单连字符，不能以 xn- 开头，不能含 -- 或 .，也不能使用保留词`,
+      );
+    }
+    return explicitSlug;
+  }
+  const rawName = path.basename(path.resolve(projectDir));
+  let base = normalizeSlugSegment(rawName);
+  if (base.length < SLUG_MIN_LENGTH) {
+    throw new Error(
+      `项目目录名「${rawName}」清洗后不足 ${SLUG_MIN_LENGTH} 个英文/数字字符，请在 miyoo_init_project 传入英文短名 slug（2–24 个小写字母/数字/连字符）`,
+    );
+  }
+  if (base.startsWith('xn-')) {
+    base = 'p-' + base;
+  }
+  base = truncateSlug(base, SLUG_MAX_LENGTH);
+  if (RESERVED_SLUGS.has(base)) {
+    base = truncateSlug(base, SLUG_MAX_LENGTH - 4) + '-app';
+  }
+  if (!isValidSlug(base)) {
+    throw new Error(
+      `项目目录名「${rawName}」无法生成合法短名，请在 miyoo_init_project 传入英文短名 slug`,
+    );
+  }
+  return base;
+}
+
 export const DEFAULT_SERVER_PORT = 47631;
 
-export function miyooHome() {
-  return path.resolve(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'));
+export function miyooHome(overrideHome) {
+  return path.resolve(overrideHome || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'));
 }
 
-export function runtimeDir() {
-  return path.join(miyooHome(), 'runtime');
+export function runtimeDir(overrideHome) {
+  return path.join(miyooHome(overrideHome), 'runtime');
 }
 
-export function lockFilePath(port = DEFAULT_SERVER_PORT) {
+export function lockFilePath(port = DEFAULT_SERVER_PORT, overrideHome) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('锁文件端口无效：' + port);
   }
-  return path.join(runtimeDir(), `server.${port}.lock`);
+  return path.join(runtimeDir(overrideHome), `server.${port}.lock`);
 }
 
-export function legacyLockFilePath() {
-  return path.join(runtimeDir(), 'server.lock');
+export function recentProjectsFilePath(overrideHome) {
+  return path.join(miyooHome(overrideHome), 'recent-projects.json');
 }
 
-export function legacyProbeLockFilePath() {
-  return path.join(runtimeDir(), 'detached.lock');
+export function legacyLockFilePath(overrideHome) {
+  return path.join(runtimeDir(overrideHome), 'server.lock');
+}
+
+export function legacyProbeLockFilePath(overrideHome) {
+  return path.join(runtimeDir(overrideHome), 'detached.lock');
 }
 
 export function projectIdFor(mainRoot) {
@@ -56,11 +131,11 @@ export function projectIdFor(mainRoot) {
   return id;
 }
 
-export function profileDirFor(projectId) {
+export function profileDirFor(projectId, overrideHome) {
   if (typeof projectId !== 'string' || !projectIdPattern.test(projectId) || reservedIds.has(projectId) || projectId.length > 30) {
     throw new Error('项目 ID 无效：' + projectId);
   }
-  return path.join(miyooHome(), 'projects', projectId);
+  return path.join(miyooHome(overrideHome), 'projects', projectId);
 }
 
 async function hasCanvasManifest(dir) {

@@ -229,7 +229,7 @@ try {
         }))});
       }`,
     });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(plane);
 
     // Helper: 确保目标画板处于 live 就绪态（受预算切换为快照时点击标题激活）
@@ -512,8 +512,8 @@ try {
 
     // 验证隐藏旧键仍可正常渲染且下拉显示当前名称（不空白）
     const legacyPresetPatch = await b.evaluate(async () => {
-      const current = await fetch('/api/canvas').then(r => r.json());
-      const res = await fetch('/api/canvas', {
+      const current = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-split', changes: { device: 'iphone-15-pro', context: { orientation: null } } }),
@@ -527,8 +527,8 @@ try {
       return el && el.offsetWidth === 393 && el.offsetHeight === 852 && trigger?.textContent?.includes('iPhone 15 Pro');
     }, content('b-split')), '隐藏旧键 iphone-15-pro 仍按 393×852 渲染且下拉显示当前名称');
     await b.evaluate(async () => {
-      const current = await fetch('/api/canvas').then(r => r.json());
-      await fetch('/api/canvas', {
+      const current = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json());
+      await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-split', changes: { device: 'iphone-16-pro', context: { orientation: 'landscape' } } }),
@@ -557,8 +557,8 @@ try {
 
     await b.evaluate(() => document.querySelector('[data-board="b-legacy"] .board-title')?.click());
     const legacyPatch = await b.evaluate(async () => {
-      const current = await fetch('/api/canvas').then(r => r.json());
-      const res = await fetch('/api/canvas', {
+      const current = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-legacy', changes: { context: { statusBarColor: '#fef08a' } } }),
@@ -574,8 +574,8 @@ try {
     const legacyPortraitErr = await measureLeadError('b-legacy', '/legacy', 'header', 'l-legacy-anchor', 'right');
     assert.ok(legacyPortraitErr <= 1, `未消费安全区竖屏锚点起点误差需 <= 1px，实测 ${legacyPortraitErr.toFixed(3)}px`);
     const legacyLandscapePatch = await b.evaluate(async () => {
-      const current = await fetch('/api/canvas').then(r => r.json());
-      const res = await fetch('/api/canvas', {
+      const current = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-legacy', changes: { context: { orientation: 'landscape' } } }),
@@ -658,7 +658,7 @@ try {
           }))});
         }`,
       });
-      await b.call('Page.navigate', { url: perfApp.origin });
+      await b.call('Page.navigate', { url: perfApp.origin + '/' + perfApp.slug + '/' });
       await b.wait(plane);
       await waitFor(() => b.evaluate(() => {
         const frames = document.querySelectorAll('iframe[data-miyoo-bridge="ready"]').length;

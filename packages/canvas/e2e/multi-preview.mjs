@@ -174,13 +174,13 @@ try {
     const latestState = id => b.evaluate(boardId =>
       window.miyooPreviewMessages.findLast(m => m.id === boardId && m.data.type === 'state'), id);
 
-    await b.call('Page.navigate', { url: origin });
+    await b.call('Page.navigate', { url: initRes.url });
     await b.wait(boardFrame('board-a') + '[data-miyoo-bridge="ready"]');
     await b.wait(boardFrame('board-b') + '[data-miyoo-bridge="ready"]');
 
     // 1) CSP frame-src 包含两个二级子域且无控制台 CSP 报错。
     const cspSources = await b.evaluate(async () => {
-      const res = await fetch('/');
+      const res = await fetch(location.pathname);
       return res.headers.get('content-security-policy').match(/frame-src ([^;]+)/)[1].split(' ');
     });
     assert.ok(cspSources.includes(mainProxyOrigin));

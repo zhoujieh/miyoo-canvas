@@ -92,7 +92,7 @@ try {
   app = await start({ project, profile, port: 0 });
   await withBrowser(browser, async b => {
     await b.call('Network.enable');
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(plane);
     await b.wait(ready(0));
     assert.deepEqual(requests, ['/page-0']);

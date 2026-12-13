@@ -36,10 +36,11 @@ function controlSheetEvents(server) {
   const verifyRequests = [];
   let held = null;
   server.prependListener('request', (req, res) => {
-    if (req.url === '/api/changes/verify' && req.method === 'POST') {
+    const reqPath = (req.url ?? '').split('?')[0];
+    if (reqPath.endsWith('/api/changes/verify') && req.method === 'POST') {
       verifyRequests.push(req.headers['if-match']);
     }
-    if (req.url !== '/api/events') return;
+    if (!reqPath.endsWith('/api/events')) return;
     const write = res.write;
     res.write = function (chunk, ...args) {
       if (held && typeof chunk === 'string' && chunk.startsWith('event: changes\n')) {
@@ -323,7 +324,7 @@ try {
       width: 1280, height: 860, deviceScaleFactor: 1, mobile: false,
     });
     if (core) await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(`${iframe('home')}[data-miyoo-bridge="ready"]`);
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
 
@@ -440,7 +441,7 @@ try {
     // 1. 初始 0 项状态：验证页面令牌、旧按钮移除、#9 浮动属性面板保留、浏览器伪造 Agent 头被拒
     const authProbe = await b.evaluate(async () => {
       const token = document.querySelector('meta[name="miyoo-page-token"]')?.getAttribute('content') ?? '';
-      const spoofRes = await fetch('/api/changes/notify', {
+      const spoofRes = await fetch(location.pathname.replace(/\/$/, '') + '/api/changes/notify', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -701,7 +702,7 @@ try {
     const gotWhileDrafting = await mcpBound.tool('miyoo_get_changes', { batchId: batch1 });
     assert.equal(gotWhileDrafting.batch.items.length, 2, '新草稿未点通知前不得被 batch1 MCP 读取');
 
-    const readSheet = () => b.evaluate(async () => (await fetch('/api/changes')).json());
+    const readSheet = () => b.evaluate(async () => (await fetch(location.pathname.replace(/\/$/, '') + '/api/changes')).json());
     const beforePartial = await readSheet();
     const previousHome = serverState.homeLoads;
     const previousCart = serverState.cartLoads;
@@ -728,7 +729,7 @@ try {
       if (eventName === 'changes') trace.push(['SSE', Date.now(), JSON.parse(data).etag]);
     });
     const offRequest = b.on('Network.requestWillBeSent', ({ requestId, request }) => {
-      if (!request.url.startsWith(app.origin + '/api/changes')) return;
+      if (!request.url.startsWith(app.origin + '/' + app.slug + '/api/changes')) return;
       const match = Object.entries(request.headers).find(([key]) => key.toLowerCase() === 'if-match')?.[1];
       requests.set(requestId, [request.method, new URL(request.url).pathname, match]);
       trace.push(['request', Date.now(), ...requests.get(requestId)]);
@@ -737,7 +738,7 @@ try {
       const original = requests.get(requestId);
       if (!original) return;
       trace.push(['response', Date.now(), ...original, response.status]);
-      if (original[1] === '/api/changes/verify') verification.push(response.status);
+      if (original[1].endsWith('/api/changes/verify')) verification.push(response.status);
     });
     const offFinished = b.on('Network.loadingFinished', ({ requestId }) => {
       const original = requests.get(requestId);
@@ -883,7 +884,7 @@ try {
       const original = before.data.items.find(entry => entry.id === title.id);
       assert.equal(original.status, 'done');
       const changed = await b.evaluate(async ({ etag, projectId }, item) => {
-        const response = await fetch('/api/changes', {
+        const response = await fetch(location.pathname.replace(/\/$/, '') + '/api/changes', {
           method: 'PATCH', headers: {
             'If-Match': '"' + etag + '"', 'Content-Type': 'application/json',
             'X-Miyoo-Page-Token': document.querySelector('meta[name="miyoo-page-token"]').content,
@@ -927,13 +928,13 @@ try {
       if (!paused && request.method === 'PATCH') paused = requestId;
       else continued.push(b.call('Fetch.continueRequest', { requestId }));
     });
-    await b.call('Fetch.enable', { patterns: [{ urlPattern: app.origin + '/api/changes' }] });
+    await b.call('Fetch.enable', { patterns: [{ urlPattern: app.origin + '/' + app.slug + '/api/changes' }] });
     await clickButtonByText('保存评论', titleRow);
     await waitFor(() => paused, '拦住首个补评请求');
     const second = await b.evaluate(async id => {
-      const { etag, projectId, data } = await (await fetch('/api/changes')).json();
+      const { etag, projectId, data } = await (await fetch(location.pathname.replace(/\/$/, '') + '/api/changes')).json();
       const item = data.items.find(entry => entry.id === id);
-      const response = await fetch('/api/changes', {
+      const response = await fetch(location.pathname.replace(/\/$/, '') + '/api/changes', {
         method: 'PATCH', headers: {
           'If-Match': '"' + etag + '"', 'Content-Type': 'application/json',
           'X-Miyoo-Page-Token': document.querySelector('meta[name="miyoo-page-token"]').content,

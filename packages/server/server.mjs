@@ -7,9 +7,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pipeline } from 'node:stream/promises';
-import { CANVAS_HOSTNAME, verifyLockHolder } from './control.mjs';
+import {
+  CANVAS_HOSTNAME,
+  allocateSlugInList,
+  isBuiltinExampleProject,
+  readRecentProjects,
+  samePath,
+  verifyLockHolder,
+} from './control.mjs';
 import { loadProject, within } from './project.mjs';
-import { DEFAULT_SERVER_PORT, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
+import {
+  DEFAULT_SERVER_PORT,
+  isValidSlug,
+  lockFilePath,
+  miyooHome,
+  profileDirFor,
+  projectIdFor,
+  resolveProjectLocation,
+} from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
@@ -24,7 +39,20 @@ import { RUNTIME_VERSION } from './version.mjs';
 
 const defaultPort = DEFAULT_SERVER_PORT;
 const escapedCanvasHostname = CANVAS_HOSTNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const defaultProject = fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url));
+function resolveDefaultProject() {
+  const candidates = [
+    fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
+    fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
+  ];
+  for (const dir of candidates) {
+    try {
+      accessSync(path.join(dir, 'canvas', 'canvas.json'), constants.R_OK);
+      return dir;
+    } catch { /* 尝试下一候选目录。 */ }
+  }
+  return candidates[0];
+}
+const defaultProject = resolveDefaultProject();
 function resolveCanvasDist() {
   const candidates = [
     process.env.MIYOO_CANVAS_DIST,
@@ -249,59 +277,56 @@ function validControlToken(provided, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function start({
-  project = defaultProject,
-  profile,
-  port = defaultPort,
-  lock = port > 0,
-  idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
-  hostAdapter = createOrcaHostAdapter(),
-} = {}) {
-  const dist = resolveCanvasDist();
-  const location = await resolveProjectLocation(project);
-  const projectDir = location.root;
-  const projectId = projectIdFor(projectDir);
-  let profileDir = profile === undefined ? undefined : path.resolve(profile);
-  if (profileDir === undefined) {
-    const candidate = profileDirFor(projectId);
-    try {
-      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
-      profileDir = candidate;
-    } catch { /* 未配置本机 profile 时保持 undefined。 */ }
+async function readJsonBody(request, maxBytes = 64 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBytes) throw Object.assign(new Error('请求体过大'), { status: 413 });
+    chunks.push(chunk);
   }
-  const descDir = path.join(projectDir, 'canvas');
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+async function readOptionalJson(filePath) {
+  try {
+    return JSON.parse(await readFile(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export async function start(options = {}) {
+  const {
+    project = defaultProject,
+    profile,
+    port = defaultPort,
+    lock = port > 0,
+    idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
+    hostAdapter = createOrcaHostAdapter(),
+  } = options;
+  const explicitProjectProvided = options.project !== undefined;
+  const dist = resolveCanvasDist();
+  const capturedMiyooHome = miyooHome();
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
-  const validPageTokens = new Set();
-  const issuePageToken = () => {
-    const token = randomBytes(32).toString('hex');
-    validPageTokens.add(token);
-    if (validPageTokens.size > 128) {
-      validPageTokens.delete(validPageTokens.values().next().value);
-    }
-    return token;
-  };
-  const verifyPageToken = provided => {
-    if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
-    for (const candidate of validPageTokens) {
-      if (validControlToken(provided, candidate)) return true;
-    }
-    return false;
-  };
+
   let release;
   let host;
   let proxyHost;
   let lastActivity = Date.now();
   let closing = false;
   let idleTimer;
-  const events = projectEvents(descDir);
-  const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
   const frames = createFrameContexts();
-  const snapshots = createBoardSnapshots();
-  const resolveEffectiveProfileDir = () => {
-    if (profileDir !== undefined) return profileDir;
-    const candidate = profileDirFor(projectId);
+
+  const projectsBySlug = new Map();
+  const runtimes = new Map();
+  const reconciledProjects = new Set();
+
+  const resolveEffectiveProfileDir = meta => {
+    if (meta.profileDir !== undefined && meta.profileDir !== null) return meta.profileDir;
+    const candidate = profileDirFor(meta.projectId, capturedMiyooHome);
     try {
       accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
       return candidate;
@@ -309,23 +334,334 @@ export async function start({
       return undefined;
     }
   };
-  let lastLoggedMismatch = null;
-  const logProfileDiagnostics = diagnostics => {
-    const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
-    if (mismatch) {
-      if (lastLoggedMismatch !== mismatch.message) {
-        lastLoggedMismatch = mismatch.message;
-        console.warn(`[miyoo-server] ${mismatch.message}`);
+
+  let registerQueue = Promise.resolve();
+  const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, isBuiltin, lastUsedAt } = {}) => {
+    const run = async () => {
+      const resolvedDir = await realpath(rawDir).catch(() => path.resolve(rawDir));
+      const projectId = projectIdFor(resolvedDir);
+      let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(rawProfileDir));
+      if (effectiveProfileDir === undefined) {
+        const candidate = profileDirFor(projectId, capturedMiyooHome);
+        try {
+          accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
+          effectiveProfileDir = candidate;
+        } catch { /* 未配置本机 profile 时保持 undefined。 */ }
       }
-    } else {
-      lastLoggedMismatch = null;
+      const profileJson = effectiveProfileDir ? await readOptionalJson(path.join(effectiveProfileDir, 'profile.json')) : null;
+      const canvasJson = await readOptionalJson(path.join(resolvedDir, 'canvas', 'canvas.json'));
+      const profileSlug = isValidSlug(profileJson?.slug) ? profileJson.slug : null;
+      const resolvedTitle = (typeof explicitTitle === 'string' && explicitTitle.trim() ? explicitTitle.trim() : null)
+        ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
+        ?? path.basename(resolvedDir);
+
+      let existingMeta = null;
+      for (const candidate of projectsBySlug.values()) {
+        if (await samePath(candidate.projectDir, resolvedDir)) {
+          existingMeta = candidate;
+          break;
+        }
+      }
+
+      const others = [...projectsBySlug.values()].filter(item => item !== existingMeta);
+      const resolvedSlug = allocateSlugInList(resolvedDir, others, {
+        explicitSlug,
+        profileSlug,
+        matchedSlug: existingMeta?.slug,
+      });
+
+      if (existingMeta && existingMeta.slug !== resolvedSlug) {
+        projectsBySlug.delete(existingMeta.slug);
+        const rt = runtimes.get(existingMeta.slug);
+        if (rt) {
+          runtimes.delete(existingMeta.slug);
+          runtimes.set(resolvedSlug, rt);
+        }
+      }
+
+      const meta = {
+        slug: resolvedSlug,
+        projectId,
+        projectDir: resolvedDir,
+        profileDir: effectiveProfileDir ?? null,
+        title: resolvedTitle,
+        isBuiltin: isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir),
+        lastUsedAt: lastUsedAt ?? existingMeta?.lastUsedAt ?? null,
+        profileId: typeof profileJson?.id === 'string' ? profileJson.id : projectId,
+      };
+      projectsBySlug.set(resolvedSlug, meta);
+      return meta;
+    };
+    const task = registerQueue.then(run, run);
+    registerQueue = task.catch(() => {});
+    return task;
+  };
+
+  const syncRegistry = async () => {
+    const recent = await readRecentProjects({ miyooHomeDir: capturedMiyooHome });
+    for (const item of recent.projects) {
+      try {
+        await registerMeta({
+          projectDir: item.projectDir,
+          profileDir: item.profileDir,
+          slug: item.slug ?? undefined,
+          title: item.title ?? undefined,
+          isBuiltin: false,
+          lastUsedAt: item.lastUsedAt,
+        });
+      } catch { /* 跳过无效或已损坏的登记项。 */ }
     }
   };
-  const load = async () => {
-    const data = await loadProject(projectDir, resolveEffectiveProfileDir(), undefined, host, events.previews.active());
-    logProfileDiagnostics(data.diagnostics);
-    return data;
+
+  const getOrLoadRuntime = async meta => {
+    const existing = runtimes.get(meta.slug);
+    if (existing) {
+      existing.lastActivity = Date.now();
+      return existing;
+    }
+    const descDir = path.join(meta.projectDir, 'canvas');
+    const validPageTokens = new Set();
+    const issuePageToken = () => {
+      const token = randomBytes(32).toString('hex');
+      validPageTokens.add(token);
+      if (validPageTokens.size > 128) {
+        validPageTokens.delete(validPageTokens.values().next().value);
+      }
+      return token;
+    };
+    const verifyPageToken = provided => {
+      if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
+      for (const candidate of validPageTokens) {
+        if (validControlToken(provided, candidate)) return true;
+      }
+      return false;
+    };
+    const events = projectEvents(descDir);
+    const media = createReviewMedia({
+      projectDir: meta.projectDir,
+      descDir,
+      profileDir: resolveEffectiveProfileDir(meta),
+      homeDir: capturedMiyooHome,
+    });
+    const snapshots = createBoardSnapshots();
+    let lastLoggedMismatch = null;
+    const logProfileDiagnostics = diagnostics => {
+      const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
+      if (mismatch) {
+        if (lastLoggedMismatch !== mismatch.message) {
+          lastLoggedMismatch = mismatch.message;
+          console.warn(`[miyoo-server] ${mismatch.message}`);
+        }
+      } else {
+        lastLoggedMismatch = null;
+      }
+    };
+    const load = async () => {
+      const data = await loadProject(
+        meta.projectDir,
+        resolveEffectiveProfileDir(meta),
+        undefined,
+        host,
+        events.previews.active(),
+      );
+      logProfileDiagnostics(data.diagnostics);
+      return data;
+    };
+    const runtime = {
+      meta,
+      descDir,
+      events,
+      media,
+      snapshots,
+      validPageTokens,
+      issuePageToken,
+      verifyPageToken,
+      load,
+      lastActivity: Date.now(),
+      async close() {
+        events.close();
+        await snapshots.close();
+      },
+    };
+    runtimes.set(meta.slug, runtime);
+    if (!reconciledProjects.has(meta.projectDir)) {
+      reconciledProjects.add(meta.projectDir);
+      await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
+    }
+    return runtime;
   };
+
+  const resolveRuntimeForProxyHost = async reqHost => {
+    const match = proxyHost.exec(reqHost ?? '');
+    const hostProjectId = match?.groups?.projectId;
+    if (hostProjectId) {
+      let targetMeta = [...projectsBySlug.values()].find(item => item.projectId === hostProjectId || item.profileId === hostProjectId);
+      if (!targetMeta) {
+        await syncRegistry();
+        targetMeta = [...projectsBySlug.values()].find(item => item.projectId === hostProjectId || item.profileId === hostProjectId);
+      }
+      if (targetMeta) return getOrLoadRuntime(targetMeta);
+    }
+    throw new Error('未找到代理域名对应的项目');
+  };
+
+  await syncRegistry();
+  let primaryMeta;
+  if (explicitProjectProvided || projectsBySlug.size === 0) {
+    const location = await resolveProjectLocation(project);
+    primaryMeta = await registerMeta({
+      projectDir: location.root,
+      profileDir: profile === undefined ? undefined : path.resolve(profile),
+      isBuiltin: await isBuiltinExampleProject(location.root),
+    });
+  } else {
+    primaryMeta = projectsBySlug.values().next().value;
+  }
+
+  const listProjectsPayload = async () => {
+    await syncRegistry();
+    const list = [];
+    for (const meta of projectsBySlug.values()) {
+      const rt = runtimes.get(meta.slug);
+      let boardCount = 0;
+      if (rt) {
+        const data = await rt.load().catch(() => null);
+        boardCount = data?.canvas?.scenes?.length ?? 0;
+      } else {
+        const canvasJson = await readOptionalJson(path.join(meta.projectDir, 'canvas', 'canvas.json'));
+        boardCount = Array.isArray(canvasJson?.scenes) ? canvasJson.scenes.length : 0;
+      }
+      list.push({
+        slug: meta.slug,
+        projectId: meta.projectId,
+        projectDir: meta.projectDir,
+        profileDir: meta.profileDir,
+        title: meta.title,
+        lastUsedAt: meta.lastUsedAt,
+        loaded: Boolean(rt),
+        boardCount,
+        url: `/${meta.slug}/`,
+      });
+    }
+    return list;
+  };
+
+  const serveHtml = async (response, { pageToken = null, sources = "'none'" } = {}) => {
+    const file = path.join(dist, 'index.html');
+    let body = await readFile(file);
+    if (pageToken) {
+      body = Buffer.from(
+        body.toString('utf8').replace(/<head>/i, `<head>\n  <meta name="miyoo-page-token" content="${pageToken}">`),
+        'utf8',
+      );
+    }
+    return send(response, 200, body, {
+      'Content-Type': types['.html'],
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
+        sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    });
+  };
+
+  const handleProjectRequest = async (request, response, meta, subpath) => {
+    const rt = await getOrLoadRuntime(meta);
+    rt.lastActivity = Date.now();
+    const origin = 'http://' + host;
+    const projectBase = '/' + meta.slug + '/';
+
+    if (subpath === '/api/frame-context') {
+      return send(response, frames.bind(request, origin));
+    }
+    if (subpath === '/api/status') {
+      if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+      const fetchSite = request.headers['sec-fetch-site'];
+      if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+        return json(response, 403, { message: '禁止跨站访问状态接口' });
+      }
+      const data = await rt.load().catch(error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: error.message }] }));
+      return json(response, 200, {
+        ok: true,
+        version: RUNTIME_VERSION,
+        pid: process.pid,
+        port: server.address().port,
+        origin,
+        slug: meta.slug,
+        projectDir: meta.projectDir,
+        profileDir: meta.profileDir ?? null,
+        projectId: meta.projectId,
+        boardCount: data.canvas?.scenes?.length ?? 0,
+        diagnostics: data.diagnostics ?? [],
+      });
+    }
+    if (subpath === '/api/board-snapshot') {
+      const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, rt.load, rt.snapshots);
+      return send(response, status, body, headers);
+    }
+    if (subpath === '/api/open-external') {
+      const { status, body, headers } = await handleOpenExternal(request, origin, { basePath: projectBase });
+      return json(response, status, body, headers);
+    }
+    if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
+    if (subpath === '/api/presence' || subpath.startsWith('/api/presence/')) {
+      const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin);
+      return json(response, status, body, headers);
+    }
+    if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {
+      const { status, body, headers } = await handlePreviews(rt.events.previews, request, subpath, {
+        origin,
+        host,
+        load: rt.load,
+      });
+      return json(response, status, body, headers);
+    }
+    if (subpath === '/api/changes' || subpath.startsWith('/api/changes/')) {
+      const { status, body, headers } = await handleChangesRequest(request, {
+        pathname: subpath,
+        origin,
+        projectDir: meta.projectDir,
+        profileDir: resolveEffectiveProfileDir(meta),
+        hostAdapter,
+        serverInstanceId,
+        verifyPageToken: rt.verifyPageToken,
+        onMutated: rt.events.notifyChangesUpdated,
+      });
+      return json(response, status, body, headers);
+    }
+    if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
+    if (request.method === 'PATCH') {
+      const name = /^\/api\/(canvas|layout|annotations)$/.exec(subpath)?.[1];
+      const { status, body, targets, changesMutated } = await editDocument(request, {
+        projectDir: meta.projectDir,
+        profileDir: resolveEffectiveProfileDir(meta),
+        descDir: rt.descDir,
+        name,
+        origin,
+        media: rt.media,
+      });
+      if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
+        const boards = name === 'layout' ? (await rt.load().catch(() => null))?.canvas?.scenes : body.data.scenes;
+        announceWrite(rt.events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
+      }
+      if (changesMutated) {
+        rt.events.notifyChangesUpdated?.();
+      }
+      return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
+    }
+    if (subpath === '/api/canvas') {
+      const { routing, ...data } = await rt.load();
+      const runtimeInfo = routing?.summary ? { ...routing.summary, oversizedServices: rt.events.oversizedServices() } : undefined;
+      return json(response, data.canvas ? 200 : 422, { ...data, slug: meta.slug, title: meta.title, runtime: runtimeInfo });
+    }
+    if (subpath === '/api/events') return rt.events.connect(response);
+    if (subpath.startsWith('/assets/')) return await serveAsset(response, rt.descDir, subpath.slice(8).split('/'));
+    if (subpath === '/') {
+      const { routing, ...data } = await rt.load();
+      const sources = routing ? frameSources(data, routing) : "'none'";
+      const pageToken = rt.issuePageToken();
+      return await serveHtml(response, { pageToken, sources });
+    }
+    return send(response, 404, '路径不存在');
+  };
+
   let close;
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -334,9 +670,12 @@ export async function start({
       return send(response, 421, host ? `Host 不匹配，请使用 http://${host}` : 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
+    const qIdx = request.url.indexOf('?');
+    const rawPath = qIdx === -1 ? request.url : request.url.slice(0, qIdx);
+    const rawSearch = qIdx === -1 ? '' : request.url.slice(qIdx + 1);
     let pathname;
     try {
-      pathname = decodeURIComponent(request.url.split('?')[0]);
+      pathname = decodeURIComponent(rawPath);
     } catch {
       return send(response, 400, '请求路径无效');
     }
@@ -347,23 +686,27 @@ export async function start({
     if (request.headers.host !== host) {
       lastActivity = Date.now();
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
-          pathname === '/api/status' || pathname === '/api/shutdown' ||
+          pathname === '/api/status' || pathname === '/api/shutdown' || pathname === '/api/projects' ||
+          pathname.startsWith('/api/projects/') ||
           pathname === '/api/changes' || pathname.startsWith('/api/changes/') ||
-          pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
+          pathname === '/api/previews' || pathname.startsWith('/api/previews/') ||
+          /^\/[^/]+\/api(?:\/|$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
-        const loaded = await load();
+        const rt = await resolveRuntimeForProxyHost(request.headers.host);
+        rt.lastActivity = Date.now();
+        const loaded = await rt.load();
         const { routing } = loaded;
-        const resolved = resolveProxyTarget(routing, request.headers.host, events.previews.active());
+        const resolved = resolveProxyTarget(routing, request.headers.host, rt.events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
         const boardContext = {
           ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer),
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
-          onOversized: serviceId => events.markOversized(serviceId),
+          onOversized: serviceId => rt.events.markOversized(serviceId),
         };
         return proxyRequest(request, response, resolved.service, routing, boardContext);
       } catch {
@@ -378,18 +721,24 @@ export async function start({
         if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
           return json(response, 403, { message: '禁止跨站访问状态接口' });
         }
-        const data = await load().catch(error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: error.message }] }));
+        const primaryRt = primaryMeta ? await getOrLoadRuntime(primaryMeta).catch(() => null) : null;
+        const data = primaryRt
+          ? await primaryRt.load().catch(error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: error.message }] }))
+          : { diagnostics: [] };
+        const projects = await listProjectsPayload();
         return json(response, 200, {
           ok: true,
           version: RUNTIME_VERSION,
           pid: process.pid,
           port: server.address().port,
           origin: 'http://' + host,
-          projectDir,
-          profileDir: profileDir ?? null,
-          projectId,
+          slug: primaryMeta?.slug ?? null,
+          projectDir: primaryMeta?.projectDir ?? null,
+          profileDir: primaryMeta?.profileDir ?? null,
+          projectId: primaryMeta?.projectId ?? null,
           boardCount: data.canvas?.scenes?.length ?? 0,
           diagnostics: data.diagnostics ?? [],
+          projects,
         });
       }
       if (pathname === '/api/shutdown') {
@@ -403,83 +752,109 @@ export async function start({
         response.once('finish', () => { void close(); });
         return json(response, 200, { ok: true, pid: process.pid });
       }
+      if (pathname === '/api/projects') {
+        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+        const fetchSite = request.headers['sec-fetch-site'];
+        if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+          return json(response, 403, { message: '禁止跨站访问项目列表接口' });
+        }
+        return json(response, 200, { ok: true, projects: await listProjectsPayload() });
+      }
+      if (pathname === '/api/projects/register') {
+        if (request.method !== 'POST') return send(response, 405, '请求方法不受支持', { Allow: 'POST' });
+        if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) {
+          return json(response, 403, { message: '禁止浏览器来源调用项目登记接口' });
+        }
+        if (lock && !validControlToken(request.headers['x-miyoo-control-token'], controlToken)) {
+          return json(response, 403, { message: '控制令牌无效' });
+        }
+        const body = await readJsonBody(request);
+        if (!body?.projectDir || typeof body.projectDir !== 'string') {
+          return json(response, 400, { message: '缺少 projectDir' });
+        }
+        let meta;
+        try {
+          meta = await registerMeta({
+            projectDir: body.projectDir,
+            profileDir: body.profileDir ?? null,
+            slug: body.slug,
+            title: body.title,
+          });
+        } catch (error) {
+          if (error?.code === 'SLUG_CONFLICT') {
+            return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: error.message });
+          }
+          throw error;
+        }
+        if (!reconciledProjects.has(meta.projectDir)) {
+          reconciledProjects.add(meta.projectDir);
+          await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
+        }
+        return json(response, 200, {
+          ok: true,
+          project: {
+            slug: meta.slug,
+            projectId: meta.projectId,
+            projectDir: meta.projectDir,
+            profileDir: meta.profileDir,
+            title: meta.title,
+            url: `/${meta.slug}/`,
+          },
+        });
+      }
+
       lastActivity = Date.now();
-      if (pathname === '/api/board-snapshot') {
-        const origin = 'http://' + host;
-        const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, load, snapshots);
-        return send(response, status, body, headers);
+      if (pathname === '/') {
+        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+        if (rawSearch && new URLSearchParams(rawSearch).get('scene')) {
+          if (projectsBySlug.size === 0) await syncRegistry();
+          if (projectsBySlug.size === 1) {
+            const [onlyMeta] = projectsBySlug.values();
+            response.writeHead(302, { Location: `/${onlyMeta.slug}/?${rawSearch}` });
+            return response.end();
+          }
+        }
+        return await serveHtml(response);
       }
-      if (pathname === '/api/open-external') {
-        const { status, body, headers } = await handleOpenExternal(request, 'http://' + host);
-        return json(response, status, body, headers);
-      }
-      if (pathname === '/api/annotations/media') return await media.handle(request, response, 'http://' + host);
-      if (pathname === '/api/presence' || pathname.startsWith('/api/presence/')) {
-        const { status, body, headers } = await handlePresence(events.presence, request, pathname, 'http://' + host);
-        return json(response, status, body, headers);
-      }
-      if (pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
-        const { status, body, headers } = await handlePreviews(events.previews, request, pathname, {
-          origin: 'http://' + host,
-          host,
-          load,
+      if (pathname.startsWith('/api/')) {
+        return json(response, 404, {
+          ok: false,
+          code: 'LEGACY_CLIENT',
+          message: '画布已升级为多项目按短名分路径（/<slug>/api/...），请升级插件并刷新页面',
         });
-        return json(response, status, body, headers);
       }
-      if (pathname === '/api/changes' || pathname.startsWith('/api/changes/')) {
-        const { status, body, headers } = await handleChangesRequest(request, {
-          pathname,
-          origin: 'http://' + host,
-          projectDir,
-          profileDir: resolveEffectiveProfileDir(),
-          hostAdapter,
-          serverInstanceId,
-          verifyPageToken,
-          onMutated: events.notifyChangesUpdated,
-        });
-        return json(response, status, body, headers);
-      }
-      if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
-      if (request.method === 'PATCH') {
-        const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
-        const { status, body, targets, changesMutated } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
-        if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
-          const boards = name === 'layout' ? (await load().catch(() => null))?.canvas?.scenes : body.data.scenes;
-          announceWrite(events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
-        }
-        if (changesMutated) {
-          events.notifyChangesUpdated?.();
-        }
-        return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
-      }
-      if (pathname === '/api/canvas') {
-        const { routing, ...data } = await load();
-        const runtime = routing?.summary ? { ...routing.summary, oversizedServices: events.oversizedServices() } : undefined;
-        return json(response, data.canvas ? 200 : 422, { ...data, runtime });
-      }
-      if (pathname === '/api/events') return events.connect(response);
-      if (pathname.startsWith('/assets/')) return await serveAsset(response, descDir, pathname.slice(8).split('/'));
-      if (pathname === '/' || /^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
-        const file = path.join(dist, pathname === '/' ? 'index.html' : pathname.slice(4));
-        let body = await readFile(file);
-        const { routing, ...data } = pathname === '/' ? await load() : {};
-        const sources = routing ? frameSources(data, routing) : "'none'";
-        if (pathname === '/') {
-          const pageToken = issuePageToken();
-          body = Buffer.from(
-            body.toString('utf8').replace(/<head>/i, `<head>\n  <meta name="miyoo-page-token" content="${pageToken}">`),
-            'utf8',
-          );
-        }
+      if (/^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
+        if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+        const file = path.join(dist, pathname.slice(4));
+        const body = await readFile(file);
         return send(response, 200, body, {
           'Content-Type': types[path.extname(file)],
-          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
-            sources + "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+          'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
         });
+      }
+
+      const slugMatch = /^\/([^/]+)(\/.*)?$/.exec(pathname);
+      if (slugMatch) {
+        const slug = slugMatch[1];
+        const hasTrailing = slugMatch[2] !== undefined;
+        const subpath = slugMatch[2] || '/';
+        let meta = projectsBySlug.get(slug);
+        if (!meta) {
+          await syncRegistry();
+          meta = projectsBySlug.get(slug);
+        }
+        if (!meta) return send(response, 404, '项目不存在');
+        if (!hasTrailing && request.method === 'GET') {
+          const locationUrl = '/' + slug + '/' + (rawSearch ? '?' + rawSearch : '');
+          response.writeHead(302, { Location: locationUrl });
+          return response.end();
+        }
+        return await handleProjectRequest(request, response, meta, subpath);
       }
       return send(response, 404, '路径不存在');
     } catch (error) {
       if (response.headersSent) return response.destroy();
+      if (error.status === 413) return json(response, 413, { message: error.message }, { Connection: 'close' });
       if (error.code === 'ENOENT') return send(response, 404, '文件不存在');
       console.error(error.message);
       return send(response, 500, '文件操作失败');
@@ -492,8 +867,10 @@ export async function start({
     socket.once('close', () => upgrades.delete(socket));
     socket.on('error', () => socket.destroy());
     try {
-      const { routing } = await load();
-      const resolved = resolveProxyTarget(routing, request.headers.host, events.previews.active());
+      const rt = await resolveRuntimeForProxyHost(request.headers.host);
+      rt.lastActivity = Date.now();
+      const { routing } = await rt.load();
+      const resolved = resolveProxyTarget(routing, request.headers.host, rt.events.previews.active());
       if (resolved.kind !== 'main' && resolved.kind !== 'preview') return socket.destroy();
       proxyUpgrade(request, socket, head, resolved.service, routing?.policy);
     } catch {
@@ -505,12 +882,15 @@ export async function start({
     if (closing) return;
     closing = true;
     clearInterval(idleTimer);
-    events.close();
-    await snapshots.close();
+    for (const rt of runtimes.values()) {
+      await rt.close().catch(() => {});
+    }
+    runtimes.clear();
     frames.close();
     for (const response of proxyResponses) response.destroy();
     for (const socket of upgrades) socket.destroy();
     if (server.listening) {
+      server.closeIdleConnections?.();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     }
     await release?.();
@@ -524,31 +904,52 @@ export async function start({
     const boundPort = server.address().port;
     host = CANVAS_HOSTNAME + ':' + boundPort;
     proxyHost = new RegExp(
-      '^(?:(?=[a-z0-9-]{2,30}\\.)(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*\\.)?[a-z0-9-]{2,30}--[a-z0-9-]{2,30}\\.' +
+      '^(?:(?=[a-z0-9-]{2,30}\\.)(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*\\.)?(?<service>[a-z0-9-]{2,30})--(?<projectId>[a-z0-9-]{2,30})\\.' +
       escapedCanvasHostname + ':' + boundPort + '$',
     );
     release = lock
       ? await acquireLock(boundPort, {
           version: RUNTIME_VERSION,
-          projectDir,
-          profileDir: profileDir ?? null,
-          projectId,
+          projectDir: primaryMeta?.projectDir ?? null,
+          profileDir: primaryMeta?.profileDir ?? null,
+          projectId: primaryMeta?.projectId ?? null,
+          slug: primaryMeta?.slug ?? null,
           token: controlToken,
         })
       : async () => {};
     // 监听或实例锁失败的进程不得参与项目批次恢复。
-    await reconcileInterruptedBatches({ projectDir, serverInstanceId }).catch(() => {});
-    if (Number.isFinite(idleMs) && idleMs > 0) {
-      const interval = Math.min(5000, Math.max(200, Math.floor(idleMs / 4)));
-      idleTimer = setInterval(() => {
-        if (events.clientCount() === 0 && Date.now() - lastActivity > idleMs) {
+    for (const meta of projectsBySlug.values()) {
+      if (!reconciledProjects.has(meta.projectDir)) {
+        reconciledProjects.add(meta.projectDir);
+        await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
+      }
+    }
+    const projectIdleMs = Number.isFinite(idleMs) && idleMs > 0 ? idleMs : 300000;
+    const interval = Math.min(5000, Math.max(200, Math.floor(projectIdleMs / 4)));
+    idleTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [slug, rt] of runtimes) {
+        if (rt.events.clientCount() === 0 && now - rt.lastActivity > projectIdleMs) {
+          runtimes.delete(slug);
+          void rt.close().catch(() => {});
+        }
+      }
+      if (Number.isFinite(idleMs) && idleMs > 0) {
+        let totalClients = 0;
+        for (const rt of runtimes.values()) {
+          totalClients += rt.events.clientCount();
+        }
+        if (totalClients === 0 && now - lastActivity > idleMs) {
           void close();
         }
-      }, interval).unref();
-    }
+      }
+    }, interval).unref();
   } catch (error) {
     clearInterval(idleTimer);
-    events.close();
+    for (const rt of runtimes.values()) {
+      await rt.close().catch(() => {});
+    }
+    runtimes.clear();
     if (server.listening) server.close();
     throw error;
   }
@@ -556,9 +957,10 @@ export async function start({
     server,
     port: server.address().port,
     origin: 'http://' + host,
-    projectDir,
-    profileDir: profileDir ?? null,
-    projectId,
+    slug: primaryMeta?.slug ?? null,
+    projectDir: primaryMeta?.projectDir ?? null,
+    profileDir: primaryMeta?.profileDir ?? null,
+    projectId: primaryMeta?.projectId ?? null,
     controlToken,
     close,
   };

@@ -21,7 +21,7 @@ function reqJson(app, pathname, { method = 'GET', headers = {}, body } = {}) {
     const req = http.request({
       hostname: '127.0.0.1',
       port,
-      path: pathname,
+      path: '/' + app.slug + pathname,
       method,
       headers: { Host: host, ...headers },
     }, async res => {
@@ -41,7 +41,7 @@ async function previewStream(app, t) {
   const { port } = app.server.address();
   const host = new URL(app.origin).host;
   const response = await new Promise((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port, path: '/api/events', headers: { Host: host } }, resolve);
+    const req = http.request({ hostname: '127.0.0.1', port, path: '/' + app.slug + '/api/events', headers: { Host: host } }, resolve);
     req.on('error', reject);
     req.end();
   });

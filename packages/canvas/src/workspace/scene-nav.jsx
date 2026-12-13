@@ -76,8 +76,8 @@ function SceneGroup({ title, items, current, onSwitch, onReorder, expanded, onTo
   </section>;
 }
 
-export function Scenes({ groups, current, onSwitch, order, total }) {
-  const [collapsed, setCollapsed] = usePanelState('miyoo-scene-groups', []);
+export function Scenes({ scope, groups, current, onSwitch, order, total }) {
+  const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
   if (groups[0]?.hidden) {
     const [overview] = groups[0].items;
     return <nav className="scene-nav scene-nav-overview" aria-label="场景入口">

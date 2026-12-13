@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 const maxBodyBytes = 1024;
 const failure = (status, message, headers) => ({ status, body: { message }, headers });
 
-export async function handleOpenExternal(request, origin, { platform = process.platform, launch = spawn } = {}) {
+export async function handleOpenExternal(request, origin, { platform = process.platform, launch = spawn, basePath = '/' } = {}) {
   const url = new URL(origin);
   if (request.headers.host !== url.host) return failure(421, 'Host 不匹配');
   if (request.method !== 'POST') return failure(405, '请求方法不受支持', { Allow: 'POST' });
@@ -11,6 +11,7 @@ export async function handleOpenExternal(request, origin, { platform = process.p
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     return failure(415, '请求体必须是 application/json');
   }
+  url.pathname = basePath;
 
   const tooLarge = () => failure(413, '打开浏览器请求体超过 1 KiB', { Connection: 'close' });
   if (Number(request.headers['content-length']) > maxBodyBytes) return tooLarge();

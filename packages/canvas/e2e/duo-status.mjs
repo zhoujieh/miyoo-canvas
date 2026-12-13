@@ -83,7 +83,7 @@ try {
         }))});
       }`,
     });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await waitFor(
       () => b.evaluate(() => Boolean(document.querySelector('[data-board="duo-outer"] .device-duo-status') &&
         document.querySelector('[data-board="duo-unfolded"] .device-duo-status'))),

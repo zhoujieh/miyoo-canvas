@@ -29,15 +29,15 @@ try {
   });
   const canvas = JSON.parse(await readFile(path.join(project, 'canvas/canvas.json'), 'utf8'));
   app = await start({ port: 0, project, profile });
-  await fixtures.startPreviewHeartbeat(app.origin);
+  await fixtures.startPreviewHeartbeat(app.origin + '/' + app.slug);
 
-  const changes = await fetch(app.origin + '/api/changes');
+  const changes = await fetch(app.origin + '/' + app.slug + '/api/changes');
   assert.equal(changes.status, 200, '修改单接口必须可用');
 
   await withBrowser(path.join(root, 'chrome'), async b => {
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1800, height: 1100, deviceScaleFactor: 1, mobile: false });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
     await b.wait(plane + ':not([data-camera-moving])');
 

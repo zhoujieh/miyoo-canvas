@@ -83,19 +83,21 @@ async function setupIsolatedProject(t, { profileOverrides, annotations } = {}) {
   return { root, projectDir, descDir, miyooHome, profileDir, projectId };
 }
 
-function httpJson(origin, pathname, { method = 'GET', headers = {}, body, originHeader = origin, hostHeader } = {}) {
+function httpJson(origin, pathname, { method = 'GET', headers = {}, body, originHeader, hostHeader } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(origin);
+    const resolvedOriginHeader = originHeader === undefined ? parsed.origin : originHeader;
+    const basePath = parsed.pathname.replace(/\/$/, '');
     const reqHeaders = {
       Host: hostHeader ?? parsed.host,
-      ...(originHeader !== null && method !== 'GET' ? { Origin: originHeader } : {}),
+      ...(resolvedOriginHeader !== null && method !== 'GET' ? { Origin: resolvedOriginHeader } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     };
     const req = http.request({
       host: '127.0.0.1',
       port: Number(parsed.port),
-      path: pathname,
+      path: basePath + pathname,
       method,
       headers: reqHeaders,
     }, res => {
@@ -164,10 +166,10 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
   let app = holder.get();
 
-  const crossSite = await httpJson(app.origin, '/api/changes', { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+  const crossSite = await httpJson(app.origin + '/' + app.slug, '/api/changes', { headers: { 'Sec-Fetch-Site': 'cross-site' } });
   assert.equal(crossSite.status, 403);
 
-  const initial = await httpJson(app.origin, '/api/changes');
+  const initial = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(initial.status, 200);
   assert.equal(initial.json.etag, null);
   assert.equal(initial.json.summary.total, 1);
@@ -182,7 +184,7 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   assert.equal(openComment.attachments.length, 1);
   assert.equal(openComment.replies.length, 1);
 
-  const noOrigin = await httpJson(app.origin, '/api/changes', {
+  const noOrigin = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     originHeader: 'http://evil.example',
     headers: { 'If-Match': '"missing"' },
@@ -190,20 +192,20 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   });
   assert.equal(noOrigin.status, 403);
 
-  const noIfMatch = await httpJson(app.origin, '/api/changes', {
+  const noIfMatch = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     body: { op: 'select', selectedItemId: null },
   });
   assert.equal(noIfMatch.status, 428);
 
-  const forgeStatus = await httpJson(app.origin, '/api/changes', {
+  const forgeStatus = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': '"missing"' },
     body: { op: 'select', selectedItemId: null, status: 'verified' },
   });
   assert.equal(forgeStatus.status, 403);
 
-  const addStyle1 = await httpJson(app.origin, '/api/changes', {
+  const addStyle1 = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': '"missing"' },
     body: {
@@ -217,7 +219,7 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   assert.equal(addStyle1.status, 200);
   const etag1 = addStyle1.json.etag;
 
-  const staleWrite = await httpJson(app.origin, '/api/changes', {
+  const staleWrite = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': '"missing"' },
     body: { op: 'select', selectedItemId: null },
@@ -226,7 +228,7 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   assert.equal(staleWrite.json.code, 'ETAG_CONFLICT');
   assert.equal(staleWrite.json.etag, etag1);
 
-  const addStyle2 = await httpJson(app.origin, '/api/changes', {
+  const addStyle2 = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${etag1}"` },
     body: {
@@ -252,7 +254,7 @@ test('样式草稿合并、ETag 并发冲突、不维护第二份可编辑评论
   // 重启服务并验证持久化完整恢复
   app = await holder.replace(await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
 
-  const afterRestart = await httpJson(app.origin, '/api/changes');
+  const afterRestart = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(afterRestart.status, 200);
   const restoredStyle = afterRestart.json.data.items.find(i => i.id === 'style:home::.primary-btn::backgroundColor');
   assert.equal(restoredStyle.before, '#111111');
@@ -274,7 +276,7 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
   const app = holder.get();
 
-  const proxyReq = await httpJson(app.origin, '/api/changes', {
+  const proxyReq = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     hostHeader: `shop-web--${env.projectId}.miyoo.localhost:${app.port}`,
   });
   assert.equal(proxyReq.status, 421);
@@ -285,7 +287,7 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
     { url: 'http://127.0.0.1:9999/hook' },
     { credentials: 'secret' },
   ]) {
-    const res = await httpJson(app.origin, '/api/changes/notify', {
+    const res = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
       method: 'POST',
       body: forbidden,
     });
@@ -293,7 +295,7 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
     assert.equal(res.json.code, 'CANVAS_TARGET_FORBIDDEN');
   }
 
-  const mixed = await httpJson(app.origin, '/api/changes/notify', {
+  const mixed = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: {},
   });
@@ -310,7 +312,7 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
       id: env.projectId,
       'x-agent-bindings': { defaultAgent: binding },
     }));
-    const res = await httpJson(app.origin, '/api/changes/notify', {
+    const res = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
       method: 'POST',
       body: { sceneIds: ['home'] },
     });
@@ -370,7 +372,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   const app = holder.get();
 
   // 1) createOrcaHostAdapter 预检超时 -> definiteNotSent (502 failed_not_sent)，绝不调用 send
-  const preflightTimeoutRes = await httpJson(app.origin, '/api/changes/notify', {
+  const preflightTimeoutRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c1'] },
   });
@@ -380,7 +382,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
 
   // 2) 重试同一失败批次但 send 超时（无 requestId）-> 202 unconfirmed，再次重试因缺回执被拦且不发出第 2 次 send
   showMode = 'ok';
-  const resTimeout = await httpJson(app.origin, '/api/changes/retry', {
+  const resTimeout = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: preflightTimeoutRes.json.batchId },
   });
@@ -392,14 +394,14 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   assert.ok(sendCall1.args[3].includes(resTimeout.json.batchId));
   assert.ok(!sendCall1.args[3].includes('把标题改为左对齐'));
 
-  const dupNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const dupNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c1'] },
   });
   assert.equal(dupNotify.status, 409);
   assert.equal(dupNotify.json.code, 'UNCONFIRMED_BATCH_PENDING');
 
-  const blindRetry = await httpJson(app.origin, '/api/changes/retry', {
+  const blindRetry = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: resTimeout.json.batchId },
   });
@@ -408,9 +410,9 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   assert.equal(calls.filter(c => c.args[1] === 'send').length, 1, '缺失 requestId 时绝不能发出第二条消息');
 
   // 3) 确认风险并 supersede -> renotify，适配器返回真实格式 { result: { accepted: false, requestId } }，经生产写账本路径落盘后正常重放
-  const viewMissing = await httpJson(app.origin, '/api/changes');
+  const viewMissing = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   sendMode = 'accepted-false';
-  const supRenotify = await httpJson(app.origin, '/api/changes/supersede', {
+  const supRenotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/supersede', {
     method: 'POST',
     headers: { 'If-Match': `"${viewMissing.json.etag}"` },
     body: {
@@ -431,7 +433,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   assert.equal(deliveriesProd.deliveries[prodBatchId].state, 'unconfirmed');
 
   sendMode = 'ok';
-  const replay = await httpJson(app.origin, '/api/changes/retry', {
+  const replay = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: prodBatchId },
   });
@@ -444,7 +446,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
 
   // 4) 对 c2 走生产回执过期路径：适配器返回 { ok: false, result: { requestId } } 落盘 -> retry 时宿主报 receipt expired -> 后续 retry 拒绝再发
   sendMode = 'ok-false-with-req';
-  const expInit = await httpJson(app.origin, '/api/changes/notify', {
+  const expInit = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c2'] },
   });
@@ -453,7 +455,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
 
   sendMode = 'replay-expired';
   const sendBeforeExpiredReplay = calls.filter(c => c.args[1] === 'send').length;
-  const expiredRetry1 = await httpJson(app.origin, '/api/changes/retry', {
+  const expiredRetry1 = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: expBatchId },
   });
@@ -461,7 +463,7 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   assert.equal(expiredRetry1.json.reason, 'receipt_expired');
   assert.equal(calls.filter(c => c.args[1] === 'send').length, sendBeforeExpiredReplay + 1);
 
-  const expiredRetry2 = await httpJson(app.origin, '/api/changes/retry', {
+  const expiredRetry2 = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: expBatchId },
   });
@@ -513,7 +515,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
   let app = holder.get();
 
-  const errPreflight = await httpJson(app.origin, '/api/changes/notify', {
+  const errPreflight = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -521,7 +523,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   assert.equal(errPreflight.json.deliveryState, 'failed_not_sent');
   assert.equal(sendCount, 0);
 
-  const afterFailView = await httpJson(app.origin, '/api/changes');
+  const afterFailView = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const failedBatch = afterFailView.json.data.batches[0];
   assert.equal(failedBatch.status, 'delivery_failed');
   assert.equal(afterFailView.json.data.items[0].status, 'pending');
@@ -529,7 +531,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
 
   // 预检超时同样归类为 definiteNotSent（不进 unconfirmed），且可用 /retry 恢复发送
   phaseMode = 'preflight-timeout';
-  const retryPreflightTimeout = await httpJson(app.origin, '/api/changes/retry', {
+  const retryPreflightTimeout = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: failedBatch.batchId },
   });
@@ -539,7 +541,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
 
   // 2) 慢速 send（sending 阶段）中：并发双连击仅放行 1 次，且 Agent 提前 get/ack 后，晚到的 send 超时不能把 acked 回退为 unconfirmed/failed
   phaseMode = 'slow-fail';
-  const slowReqPromise = httpJson(app.origin, '/api/changes/notify', {
+  const slowReqPromise = httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -550,7 +552,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   }
   assert.ok(releaseSlowSend, '应已进入 hostAdapter.send 并挂起');
 
-  const doubleClick = await httpJson(app.origin, '/api/changes/notify', {
+  const doubleClick = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -558,11 +560,11 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   assert.equal(doubleClick.json.code, 'IN_FLIGHT');
   assert.equal(sendCount, 1);
 
-  const midSending = await httpJson(app.origin, '/api/changes');
+  const midSending = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const sendingBatch = midSending.json.data.batches.find(b => b.status === 'sending');
   assert.ok(sendingBatch);
 
-  const dupRetry = await httpJson(app.origin, '/api/changes/retry', {
+  const dupRetry = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: sendingBatch.batchId },
   });
@@ -596,7 +598,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   assert.equal(slowRes.status, 200);
   assert.equal(slowRes.json.batch.status, 'acked');
 
-  const afterLateSettle = await httpJson(app.origin, '/api/changes');
+  const afterLateSettle = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const settledBatch = afterLateSettle.json.data.batches.find(b => b.batchId === sendingBatch.batchId);
   assert.equal(settledBatch.status, 'acked');
   assert.equal(afterLateSettle.json.data.items[0].status, 'acked');
@@ -702,7 +704,7 @@ test('H1 阶段状态机：预检抛错回退 failed_not_sent、双连击互斥 
   app = await holder.replace(await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
   assert.equal(sendCount, sendBeforeRestart, '重启恢复绝不自动重发任何消息');
 
-  const recoveredView = await httpJson(app.origin, '/api/changes');
+  const recoveredView = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const recoveredPrep = recoveredView.json.data.batches.find(b => b.batchId === 'batch-crashed-preparing');
   const recoveredSend = recoveredView.json.data.batches.find(b => b.batchId === 'batch-crashed-sending');
   const prepItem = recoveredView.json.data.items.find(i => i.id === 'comment:c-prep');
@@ -756,7 +758,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
   const app = holder.get();
 
-  const termRes = await httpJson(app.origin, '/api/changes/notify', {
+  const termRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -765,7 +767,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   assert.equal(sendCount, 0);
 
   showPayload = { id: 'rpc-show-2', ok: true, result: { kind: 'chat', places: [] } };
-  const emptyPlacesRes = await httpJson(app.origin, '/api/changes/notify', {
+  const emptyPlacesRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -775,7 +777,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
 
   // places 非空 + send 返回缺 result.requestId（仅有外层 RPC id）：不得把 rpc-send-outer 当成 requestId
   showPayload = { id: 'rpc-show-3', ok: true, result: { kind: 'chat', places: [{ paneId: 'chat-1' }] } };
-  const noReqIdRes = await httpJson(app.origin, '/api/changes/notify', {
+  const noReqIdRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -787,14 +789,14 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   assert.equal(deliveriesBefore.deliveries[unconfirmedBatchId].requestId, null);
 
   // supersede 校验：缺少 If-Match 返回 428；缺少 confirmDuplicateRisk 返回 422
-  const view1 = await httpJson(app.origin, '/api/changes');
-  const noIfMatch = await httpJson(app.origin, '/api/changes/supersede', {
+  const view1 = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const noIfMatch = await httpJson(app.origin + '/' + app.slug, '/api/changes/supersede', {
     method: 'POST',
     body: { batchId: unconfirmedBatchId, confirmDuplicateRisk: true },
   });
   assert.equal(noIfMatch.status, 428);
 
-  const noConfirm = await httpJson(app.origin, '/api/changes/supersede', {
+  const noConfirm = await httpJson(app.origin + '/' + app.slug, '/api/changes/supersede', {
     method: 'POST',
     headers: { 'If-Match': `"${view1.json.etag}"` },
     body: { batchId: unconfirmedBatchId },
@@ -804,7 +806,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
 
   // 确认重复送达风险后废止并立即 renotify（新批次返回 result.requestId）
   sendPayload = { id: 'rpc-send-outer-2', ok: true, result: { accepted: true, requestId: 'real-req-42' } };
-  const supRes = await httpJson(app.origin, '/api/changes/supersede', {
+  const supRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/supersede', {
     method: 'POST',
     headers: { 'If-Match': `"${view1.json.etag}"` },
     body: {
@@ -837,8 +839,8 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
 
   // 新批次接单，验证已接单批次无法再被 supersede，且对未知非零退出码保守进 unconfirmed
   await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: newBatchId });
-  const viewAcked = await httpJson(app.origin, '/api/changes');
-  const supAcked = await httpJson(app.origin, '/api/changes/supersede', {
+  const viewAcked = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const supAcked = await httpJson(app.origin + '/' + app.slug, '/api/changes/supersede', {
     method: 'POST',
     headers: { 'If-Match': `"${viewAcked.json.etag}"` },
     body: { batchId: newBatchId, confirmDuplicateRisk: true },
@@ -854,14 +856,14 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
     batchId: newBatchId,
     results: [{ id: 'comment:c1', revision: 1, summary: '完成' }],
   });
-  const viewDone = await httpJson(app.origin, '/api/changes');
-  await httpJson(app.origin, '/api/changes/verify', {
+  const viewDone = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${viewDone.json.etag}"` },
     body: { itemIds: ['comment:c1'] },
   });
-  const viewVerified = await httpJson(app.origin, '/api/changes');
-  await httpJson(app.origin, '/api/changes', {
+  const viewVerified = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${viewVerified.json.etag}"` },
     body: {
@@ -872,7 +874,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
     },
   });
   sendShouldExitNonZero = true;
-  const nonZeroRes = await httpJson(app.origin, '/api/changes/notify', {
+  const nonZeroRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -920,7 +922,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   const app = holder.get();
 
   // M4: 先通过 PATCH 落盘追踪，再将 c-orphan 转为 orphaned，验证保留条目与讨论且不计入可派发
-  const initPatch = await httpJson(app.origin, '/api/changes', {
+  const initPatch = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': '"missing"' },
     body: { op: 'select', selectedItemId: 'comment:c-orphan' },
@@ -931,7 +933,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   annDoc0.items = annDoc0.items.map(a => (a.id === 'c-orphan' ? { ...a, status: 'orphaned' } : a));
   await writeFile(annPath0, JSON.stringify(annDoc0, null, 2));
 
-  const view0 = await httpJson(app.origin, '/api/changes');
+  const view0 = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const orphanItem = view0.json.data.items.find(i => i.id === 'comment:c-orphan');
   assert.ok(orphanItem);
   assert.equal(orphanItem.anchorState, 'orphaned');
@@ -944,11 +946,11 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
     { serviceId: 'shop-web', host: 'ssh' },
     { serviceId: 'shop-web', caller: 'fake' },
   ]) {
-    const res = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: forbiddenBody });
+    const res = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: forbiddenBody });
     assert.equal(res.status, 403);
     assert.equal(res.json.code, 'CANVAS_TARGET_FORBIDDEN');
   }
-  const agentHeaderNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const agentHeaderNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     headers: { 'x-miyoo-agent': 'agent-shop' },
     body: { serviceId: 'shop-web' },
@@ -957,7 +959,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   assert.equal(agentHeaderNotify.json.code, 'AGENT_HEADER_FORBIDDEN');
 
   // 发起通知：唤醒正文只能含可信 profile.name（"测试商城"），不含恶意 canvas.title，且不包含 orphaned 评论
-  const n1 = await httpJson(app.origin, '/api/changes/notify', {
+  const n1 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -976,7 +978,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   await writeFile(profilePath, JSON.stringify(mutatedProfile, null, 2));
 
   sendFailMode = 'ok';
-  const mismatchReplay = await httpJson(app.origin, '/api/changes/retry', {
+  const mismatchReplay = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: b1 },
   });
@@ -987,7 +989,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   const changedSessionProfile = structuredClone(origProfile);
   changedSessionProfile['x-agent-bindings'].defaultAgent.sessionId = 'orca_session_id:cccccccc-dddd-4eee-8fff-000000000000';
   await writeFile(profilePath, JSON.stringify(changedSessionProfile, null, 2));
-  const sessionMismatchReplay = await httpJson(app.origin, '/api/changes/retry', {
+  const sessionMismatchReplay = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: b1 },
   });
@@ -997,7 +999,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
 
   // 还原 profile 后成功重放（验证逐字重放同一 text 且传递生产账本保存的 requestId）
   await writeFile(profilePath, JSON.stringify(origProfile, null, 2));
-  const okReplay = await httpJson(app.origin, '/api/changes/retry', {
+  const okReplay = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: b1 },
   });
@@ -1010,8 +1012,8 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   const remoteProfile = structuredClone(origProfile);
   remoteProfile['x-agent-bindings'].defaultAgent.environment = 'ssh';
   await writeFile(profilePath, JSON.stringify(remoteProfile, null, 2));
-  const supBeforeRemote = await httpJson(app.origin, '/api/changes');
-  const reopen1 = await httpJson(app.origin, '/api/changes', {
+  const supBeforeRemote = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const reopen1 = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${supBeforeRemote.json.etag}"` },
     body: { op: 'reopen', id: 'comment:c-open', note: '验证悬空批次重开与远端环境拦截' },
@@ -1019,7 +1021,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   assert.equal(reopen1.status, 200);
   assert.equal(reopen1.json.data.items.find(i => i.id === 'comment:c-open').activeBatchId, null);
 
-  const reopen2 = await httpJson(app.origin, '/api/changes', {
+  const reopen2 = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${reopen1.json.etag}"` },
     body: { op: 'reopen', id: 'comment:c-todelete' },
@@ -1027,7 +1029,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   assert.equal(reopen2.status, 200);
   assert.equal(reopen2.json.data.batches.find(b => b.batchId === b1).status, 'superseded');
 
-  const remoteRes = await httpJson(app.origin, '/api/changes/notify', {
+  const remoteRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-open'] },
   });
@@ -1036,7 +1038,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   assert.match(remoteRes.json.message, /本地|local/i);
 
   await writeFile(profilePath, JSON.stringify(origProfile, null, 2));
-  const n2 = await httpJson(app.origin, '/api/changes/notify', {
+  const n2 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -1082,8 +1084,8 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   assert.deepEqual(reportB2.applied.sort(), ['comment:c-open', 'comment:c-todelete']);
 
   // Low-3: reopen 会清掉 activeBatchId 并废止悬空的 acked/notified 批
-  const beforeReopen = await httpJson(app.origin, '/api/changes');
-  const reopenOpen = await httpJson(app.origin, '/api/changes', {
+  const beforeReopen = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const reopenOpen = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${beforeReopen.json.etag}"` },
     body: { op: 'reopen', id: 'comment:c-open', note: '还需要再调整' },
@@ -1101,7 +1103,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
     .map(a => (a.id === 'c-orphan' ? { ...a, status: 'open' } : a));
   await writeFile(annPath, JSON.stringify(annDoc, null, 2));
 
-  const afterAbsentSync = await httpJson(app.origin, '/api/changes');
+  const afterAbsentSync = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const missingItem = afterAbsentSync.json.data.items.find(i => i.id === 'comment:c-todelete');
   const recoveredOrphan = afterAbsentSync.json.data.items.find(i => i.id === 'comment:c-orphan');
   assert.ok(missingItem);
@@ -1114,24 +1116,24 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
   const annRestored = JSON.parse(await readFile(annPath, 'utf8'));
   annRestored.items.push({ id: 'c-todelete', scene: 'home', point: { x: 0.8, y: 0.8 }, text: '即将完成并删源评论', status: 'open' });
   await writeFile(annPath, JSON.stringify(annRestored, null, 2));
-  const canvasForAnn = await httpJson(app.origin, '/api/canvas');
+  const canvasForAnn = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   assert.ok(canvasForAnn.json.etags.annotations);
 
-  const explicitDel = await httpJson(app.origin, '/api/annotations', {
+  const explicitDel = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${canvasForAnn.json.etags.annotations}"` },
     body: { op: 'delete', id: 'c-todelete' },
   });
   assert.equal(explicitDel.status, 200);
 
-  const afterSourceSync = await httpJson(app.origin, '/api/changes');
+  const afterSourceSync = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const keptDeleted = afterSourceSync.json.data.items.find(i => i.id === 'comment:c-todelete');
   assert.ok(keptDeleted, '显式删除后必须保留历史记录并标记 removedFromSource=true');
   assert.equal(keptDeleted.removedFromSource, true);
   assert.equal(keptDeleted.anchorState, 'removed');
 
   // 已标 removedFromSource 的项不允许 reopen
-  const denyReopenRemoved = await httpJson(app.origin, '/api/changes', {
+  const denyReopenRemoved = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${afterSourceSync.json.etag}"` },
     body: { op: 'reopen', id: 'comment:c-todelete' },
@@ -1141,7 +1143,7 @@ test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 
 
   // 源 annotations.json 暂时缺失（null）时，保留已有修改单条目而不误删
   await rm(annPath);
-  const missingSourceView = await httpJson(app.origin, '/api/changes');
+  const missingSourceView = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(missingSourceView.status, 200);
   assert.ok(missingSourceView.json.data.items.some(i => i.id === 'comment:c-open'));
 });
@@ -1185,7 +1187,7 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
   const customProfile = structuredClone(origProfile);
   customProfile['x-agent-bindings'].defaultAgent.host = 'custom-adapter';
   await writeFile(profilePath, JSON.stringify(customProfile, null, 2));
-  const unsupportedHostRes = await httpJson(app.origin, '/api/changes/notify', {
+  const unsupportedHostRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c1'] },
   });
@@ -1196,14 +1198,14 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
   await writeFile(profilePath, JSON.stringify(origProfile, null, 2));
 
   // 2) 首批 b1 ([c1, c2]) 预检失败 -> b2 仅认领部分 c1 并同样失败（c1/c2 均回到 pending）-> 重试旧批 b1 必须 409 且绝不部分更新 c2 或发送
-  const failB1 = await httpJson(app.origin, '/api/changes/notify', {
+  const failB1 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c1', 'comment:c2'] },
   });
   assert.equal(failB1.status, 502);
   const b1 = failB1.json.batchId;
 
-  const failB2Partial = await httpJson(app.origin, '/api/changes/notify', {
+  const failB2Partial = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c1'] },
   });
@@ -1211,19 +1213,19 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
   const b2 = failB2Partial.json.batchId;
 
   inspectFail = false;
-  const retryOldB1WhileB2Failed = await httpJson(app.origin, '/api/changes/retry', {
+  const retryOldB1WhileB2Failed = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: b1 },
   });
   assert.equal(retryOldB1WhileB2Failed.status, 409);
   assert.equal(retryOldB1WhileB2Failed.json.code, 'BATCH_SUPERSEDED');
   assert.equal(sendCount, 0);
-  const viewAfterOldReject = await httpJson(app.origin, '/api/changes');
+  const viewAfterOldReject = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(viewAfterOldReject.json.data.items.find(i => i.id === 'comment:c2').status, 'pending');
   assert.equal(viewAfterOldReject.json.data.items.find(i => i.id === 'comment:c2').activeBatchId, null);
 
   // 3) 最新失败批 b2 (c1) 可合法重试成功，随后 ack + report 改完 c1 -> 再试旧批 b1 仍必须 409 且绝不回退 c1 状态
-  const retryLegitB2 = await httpJson(app.origin, '/api/changes/retry', {
+  const retryLegitB2 = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: b2 },
   });
@@ -1239,14 +1241,14 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
     results: [{ id: 'comment:c1', revision: 1, summary: 'b2 已改完' }],
   });
 
-  const retryOldAfterDone = await httpJson(app.origin, '/api/changes/retry', {
+  const retryOldAfterDone = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: b1 },
   });
   assert.equal(retryOldAfterDone.status, 409);
   assert.equal(retryOldAfterDone.json.code, 'BATCH_SUPERSEDED');
   assert.equal(sendCount, 1);
-  const viewCheckC1 = await httpJson(app.origin, '/api/changes');
+  const viewCheckC1 = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const doneC1 = viewCheckC1.json.data.items.find(i => i.id === 'comment:c1');
   assert.equal(doneC1.status, 'done');
   assert.equal(doneC1.activeBatchId, null);
@@ -1256,7 +1258,7 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
 
   // 4) 无更新批次抢占的失败批 c3：并发重试仅允许 1 次发出，另 1 次 409 IN_FLIGHT
   inspectFail = true;
-  const failB3 = await httpJson(app.origin, '/api/changes/notify', {
+  const failB3 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c3'] },
   });
@@ -1265,12 +1267,12 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
 
   inspectFail = false;
   slowSend = true;
-  const pRetry1 = httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: b3 } });
+  const pRetry1 = httpJson(app.origin + '/' + app.slug, '/api/changes/retry', { method: 'POST', body: { batchId: b3 } });
   for (let i = 0; i < 40 && !releaseSlowSend; i++) {
     await new Promise(r => setTimeout(r, 15));
   }
   assert.ok(releaseSlowSend);
-  const concurrentRetry2 = await httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: b3 } });
+  const concurrentRetry2 = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', { method: 'POST', body: { batchId: b3 } });
   assert.equal(concurrentRetry2.status, 409);
   assert.equal(concurrentRetry2.json.code, 'IN_FLIGHT');
 
@@ -1283,26 +1285,26 @@ test('R1 旧失败批次重试越权拦截：全量原子校验归属/状态/版
 
   // 5) 并发 ETag 冲突后重入失败/退避时不能残留 activeInFlightDeliveries 内存锁标记：
   //    通过 reopen + 新批失败触发一次，与并发 PATCH /api/changes 同时执行后，再次 retry 仍可正常放行而非卡死 IN_FLIGHT
-  const preReopen3 = await httpJson(app.origin, '/api/changes');
-  const reopenedC3 = await httpJson(app.origin, '/api/changes', {
+  const preReopen3 = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const reopenedC3 = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${preReopen3.json.etag}"` },
     body: { op: 'reopen', id: 'comment:c3', note: '验证 ETag 冲突不残留内存锁' },
   });
   assert.equal(reopenedC3.status, 200);
   inspectFail = true;
-  const failB4 = await httpJson(app.origin, '/api/changes/notify', {
+  const failB4 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c3'] },
   });
   assert.equal(failB4.status, 502);
   const b4 = failB4.json.batchId;
 
-  const prePatchB4 = await httpJson(app.origin, '/api/changes');
+  const prePatchB4 = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   inspectFail = false;
   const [r4, pSelect] = await Promise.all([
-    httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: b4 } }),
-    httpJson(app.origin, '/api/changes', {
+    httpJson(app.origin + '/' + app.slug, '/api/changes/retry', { method: 'POST', body: { batchId: b4 } }),
+    httpJson(app.origin + '/' + app.slug, '/api/changes', {
       method: 'PATCH',
       headers: { 'If-Match': `"${prePatchB4.json.etag}"` },
       body: { op: 'select', selectedItemId: 'comment:c3' },
@@ -1334,7 +1336,7 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   const caller = { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
 
   // 先让 c-miss 走完 notify -> ack -> report -> verify（建立 verified 与历史批次）
-  const notifyMiss = await httpJson(app.origin, '/api/changes/notify', {
+  const notifyMiss = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-miss'] },
   });
@@ -1348,8 +1350,8 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
     batchId: missBatchId,
     results: [{ id: 'comment:c-miss', revision: 1, summary: '完成核验前修改' }],
   });
-  const preVerify = await httpJson(app.origin, '/api/changes');
-  const verifiedRes = await httpJson(app.origin, '/api/changes/verify', {
+  const preVerify = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const verifiedRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${preVerify.json.etag}"` },
     body: { itemIds: ['comment:c-miss'], verifiedBy: 'qa-lead' },
@@ -1358,7 +1360,7 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   const origVerifiedAt = verifiedRes.json.data.items.find(i => i.id === 'comment:c-miss').verifiedAt;
 
   // 再让 c-miss-active 处于已接单进行中状态（保留 activeBatchId）
-  const notifyActiveMiss = await httpJson(app.origin, '/api/changes/notify', {
+  const notifyActiveMiss = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-miss-active'] },
   });
@@ -1373,8 +1375,8 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   await writeFile(annPath, JSON.stringify(annWithoutMiss, null, 2));
 
   // 在缺席状态下发生一次 PATCH 写入并重启服务
-  const viewWhileMissing = await httpJson(app.origin, '/api/changes');
-  const patchDuringMissing = await httpJson(app.origin, '/api/changes', {
+  const viewWhileMissing = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const patchDuringMissing = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${viewWhileMissing.json.etag}"` },
     body: { op: 'select', selectedItemId: 'comment:c-del-api' },
@@ -1382,7 +1384,7 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   assert.equal(patchDuringMissing.status, 200);
 
   app = await holder.replace(await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
-  const afterRestartMissing = await httpJson(app.origin, '/api/changes');
+  const afterRestartMissing = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const keptMissing = afterRestartMissing.json.data.items.find(i => i.id === 'comment:c-miss');
   assert.ok(keptMissing, '缺席后经历写入与重启仍必须保留原记录');
   assert.equal(keptMissing.anchorState, 'missing');
@@ -1407,7 +1409,7 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
     { id: 'c-miss-active', scene: 'home', point: { x: 0.35, y: 0.35 }, text: '可逆缺席进行中批次项', status: 'open' },
   );
   await writeFile(annPath, JSON.stringify(annReturn, null, 2));
-  const afterReturn = await httpJson(app.origin, '/api/changes');
+  const afterReturn = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const returnedItem = afterReturn.json.data.items.find(i => i.id === 'comment:c-miss');
   assert.equal(returnedItem.anchorState, 'located');
   assert.equal(returnedItem.removedFromSource, false);
@@ -1419,8 +1421,8 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   assert.equal(returnedActiveItem.activeBatchId, activeMissBatchId);
 
   // 3) 显式删除：c-del-api 走 PATCH /api/annotations op='delete'；c-del-flag 设 status='deleted'
-  const canvasInfo = await httpJson(app.origin, '/api/canvas');
-  const delApiRes = await httpJson(app.origin, '/api/annotations', {
+  const canvasInfo = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+  const delApiRes = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${canvasInfo.json.etags.annotations}"` },
     body: { op: 'delete', id: 'c-del-api' },
@@ -1432,14 +1434,14 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   await writeFile(annPath, JSON.stringify(annFlagDoc, null, 2));
 
   // 触发落盘保存后即使同 ID 重新写回 annotations.json，也绝不可复活或再派发
-  const afterDelView = await httpJson(app.origin, '/api/changes');
+  const afterDelView = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(afterDelView.json.data.items.find(i => i.id === 'comment:c-del-api').anchorState, 'removed');
   assert.equal(afterDelView.json.data.items.find(i => i.id === 'comment:c-del-api').removedFromSource, true);
   assert.equal(afterDelView.json.data.items.find(i => i.id === 'comment:c-del-flag').anchorState, 'removed');
   assert.equal(afterDelView.json.data.items.find(i => i.id === 'comment:c-del-flag').removedFromSource, true);
   assert.equal(afterDelView.json.summary.deliverableCount, 0);
 
-  await httpJson(app.origin, '/api/changes', {
+  await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${afterDelView.json.etag}"` },
     body: { op: 'select', selectedItemId: null },
@@ -1452,12 +1454,12 @@ test('R2 可逆 missing 语义：源单条缺席后写入与重启保留验证/�
   );
   await writeFile(annPath, JSON.stringify(annAttemptRevive, null, 2));
 
-  const afterReviveAttempt = await httpJson(app.origin, '/api/changes');
+  const afterReviveAttempt = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(afterReviveAttempt.json.data.items.find(i => i.id === 'comment:c-del-api').removedFromSource, true);
   assert.equal(afterReviveAttempt.json.data.items.find(i => i.id === 'comment:c-del-flag').removedFromSource, true);
   assert.equal(afterReviveAttempt.json.summary.deliverableCount, 0);
   const sendBeforeReviveNotify = sendCount;
-  const emptyNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const emptyNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
@@ -1496,7 +1498,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   const caller = { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
 
   // 先让 c-followup 完成首轮 notify -> ack -> report -> done
-  const firstNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const firstNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
   });
@@ -1512,8 +1514,8 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   });
 
   // 经真实 PATCH /api/annotations 新增第一条补评 -> revision=2, hasUnverifiedFollowUp=true
-  const canvasBeforeR1 = await httpJson(app.origin, '/api/canvas');
-  const addReply1 = await httpJson(app.origin, '/api/annotations', {
+  const canvasBeforeR1 = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+  const addReply1 = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${canvasBeforeR1.json.etags.annotations}"` },
     body: {
@@ -1531,7 +1533,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
 
   // 预检失败 -> bFollowFail 落盘 delivery_failed，sendCount 不增加
   inspectFail = true;
-  const failFollowNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const failFollowNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
   });
@@ -1540,13 +1542,13 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   assert.equal(sendCount, 1);
 
   // 重试再次预检失败时，必须恢复可重试状态（pending + hasUnverifiedFollowUp=true + activeBatchId=null）
-  const retryFailAgain = await httpJson(app.origin, '/api/changes/retry', {
+  const retryFailAgain = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: bFollowFail },
   });
   assert.equal(retryFailAgain.status, 502);
   assert.equal(sendCount, 1);
-  const viewAfterRetryFail = await httpJson(app.origin, '/api/changes');
+  const viewAfterRetryFail = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const followAfterFail = viewAfterRetryFail.json.data.items.find(i => i.id === 'comment:c-followup');
   assert.equal(followAfterFail.status, 'pending');
   assert.equal(followAfterFail.activeBatchId, null);
@@ -1555,14 +1557,14 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
 
   // 1) 恢复在线后合法 retry 成功、且在 ack 前：hasUnverifiedFollowUp 必须为 false，可投递数为 0，再 notify 返回 EMPTY_DELIVERY 且不增发
   inspectFail = false;
-  const retryFollowOk = await httpJson(app.origin, '/api/changes/retry', {
+  const retryFollowOk = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
     method: 'POST',
     body: { batchId: bFollowFail },
   });
   assert.equal(retryFollowOk.status, 200);
   assert.equal(sendCount, 2);
 
-  const viewAfterRetryOk = await httpJson(app.origin, '/api/changes');
+  const viewAfterRetryOk = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const followAfterOk = viewAfterRetryOk.json.data.items.find(i => i.id === 'comment:c-followup');
   assert.equal(followAfterOk.status, 'notified');
   assert.equal(followAfterOk.activeBatchId, bFollowFail);
@@ -1577,7 +1579,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
 
   // 2) 为精确证明 summary.deliverableCount === 0 且整单 notify 返回 EMPTY_DELIVERY，先在其余 4 条未修改前完成它们，或单独验证：
   // 先让另外 4 条在隔离环境各自失败一次（此时可测 c-followup 的 itemIds notify 拒绝，再等另外 4 条完成/验证后也可再验全局）
-  const dupSingleNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const dupSingleNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
   });
@@ -1587,8 +1589,8 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
 
   // 同时在 ack 前若已存在新补评（rep-2），旧批次 bFollowFail ack + 旧 revision=2 report 绝不可覆盖新补评
   await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: bFollowFail });
-  const canvasBeforeR2 = await httpJson(app.origin, '/api/canvas');
-  const addReply2 = await httpJson(app.origin, '/api/annotations', {
+  const canvasBeforeR2 = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+  const addReply2 = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${canvasBeforeR2.json.etags.annotations}"` },
     body: {
@@ -1614,14 +1616,14 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   assert.deepEqual(staleReportBeforeNotify.applied, []);
   assert.equal(staleReportBeforeNotify.ignored[0].reason, 'stale_revision');
 
-  const viewAfterStaleReport = await httpJson(app.origin, '/api/changes');
+  const viewAfterStaleReport = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const followStillPendingR2 = viewAfterStaleReport.json.data.items.find(i => i.id === 'comment:c-followup');
   assert.equal(followStillPendingR2.revision, 3);
   assert.equal(followStillPendingR2.hasUnverifiedFollowUp, true);
   assert.notEqual(followStillPendingR2.status, 'done');
 
   // 新补评 rep-2 可正常派发且仅一次
-  const notifyR2 = await httpJson(app.origin, '/api/changes/notify', {
+  const notifyR2 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
   });
@@ -1629,7 +1631,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   const bNewFollow = notifyR2.json.batchId;
   assert.equal(sendCount, 3);
 
-  const dupR2Notify = await httpJson(app.origin, '/api/changes/notify', {
+  const dupR2Notify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web', itemIds: ['comment:c-followup'] },
   });
@@ -1660,10 +1662,10 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
 
   // 3) 失败批次在条目已改版 / 重新打开 / 已验证 / 已有新批次时，旧 retry 全量拒绝，状态不回退、宿主不增发
   inspectFail = true;
-  const failEdit = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-edit'] } });
-  const failReopen = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-reopen'] } });
-  const failVerify = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-verify'] } });
-  const failNewer = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-newer'] } });
+  const failEdit = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-edit'] } });
+  const failReopen = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-reopen'] } });
+  const failVerify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-verify'] } });
+  const failNewer = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-newer'] } });
   assert.equal(failEdit.status, 502);
   assert.equal(failReopen.status, 502);
   assert.equal(failVerify.status, 502);
@@ -1675,8 +1677,8 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
 
   inspectFail = false;
   // 3a) 已改版：走真实 PATCH /api/annotations update
-  const canvasForEdit = await httpJson(app.origin, '/api/canvas');
-  const editNoteRes = await httpJson(app.origin, '/api/annotations', {
+  const canvasForEdit = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+  const editNoteRes = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${canvasForEdit.json.etags.annotations}"` },
     body: { op: 'update', id: 'c-edit', changes: { text: '已改版正文' } },
@@ -1684,8 +1686,8 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   assert.equal(editNoteRes.status, 200);
 
   // 3b) 重新打开：走真实 PATCH /api/changes reopen
-  const viewForReopen = await httpJson(app.origin, '/api/changes');
-  const reopenRes = await httpJson(app.origin, '/api/changes', {
+  const viewForReopen = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const reopenRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': `"${viewForReopen.json.etag}"` },
     body: { op: 'reopen', id: 'comment:c-reopen', note: '重开再改' },
@@ -1693,7 +1695,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   assert.equal(reopenRes.status, 200);
 
   // 3c) 已验证：走真实 notify -> ack -> report -> verify
-  const nVerifyOk = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-verify'] } });
+  const nVerifyOk = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-verify'] } });
   assert.equal(nVerifyOk.status, 200);
   await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: nVerifyOk.json.batchId });
   await agentReportChanges({
@@ -1703,8 +1705,8 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
     batchId: nVerifyOk.json.batchId,
     results: [{ id: 'comment:c-verify', revision: 1, summary: '已修好待核验' }],
   });
-  const preVerifyView = await httpJson(app.origin, '/api/changes');
-  const verifyOk = await httpJson(app.origin, '/api/changes/verify', {
+  const preVerifyView = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const verifyOk = await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${preVerifyView.json.etag}"` },
     body: { itemIds: ['comment:c-verify'], verifiedBy: 'qa-reviewer' },
@@ -1713,13 +1715,13 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   const verifiedAtSnap = verifyOk.json.data.items.find(i => i.id === 'comment:c-verify').verifiedAt;
 
   // 3d) 已有新批次：走真实 notify 发出新批次 bNewerOk
-  const nNewerOk = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-newer'] } });
+  const nNewerOk = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web', itemIds: ['comment:c-newer'] } });
   assert.equal(nNewerOk.status, 200);
   const bNewerOk = nNewerOk.json.batchId;
 
   const sendCountBeforeOldRetries = sendCount;
   for (const staleBatchId of [bEditFail, bReopenFail, bVerifyFail, bNewerFail]) {
-    const res = await httpJson(app.origin, '/api/changes/retry', {
+    const res = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', {
       method: 'POST',
       body: { batchId: staleBatchId },
     });
@@ -1728,7 +1730,7 @@ test('#28 补评重试防重复专项：已完成评论补评重试不重复选�
   }
   assert.equal(sendCount, sendCountBeforeOldRetries, '所有失效旧批次 retry 均不得触发宿主发送');
 
-  const finalView = await httpJson(app.origin, '/api/changes');
+  const finalView = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   const finalEdit = finalView.json.data.items.find(i => i.id === 'comment:c-edit');
   const finalReopen = finalView.json.data.items.find(i => i.id === 'comment:c-reopen');
   const finalVerify = finalView.json.data.items.find(i => i.id === 'comment:c-verify');
@@ -1769,7 +1771,7 @@ test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemId
   const app = holder.get();
   const caller = { agentId: 'agent-shop', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' };
 
-  const n1 = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
+  const n1 = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
   assert.equal(n1.status, 200);
   await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: n1.json.batchId });
   await agentReportChanges({
@@ -1780,8 +1782,8 @@ test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemId
     results: [{ id: 'comment:c-solo', revision: 1, summary: '完成初版' }],
   });
 
-  const cBefore = await httpJson(app.origin, '/api/canvas');
-  await httpJson(app.origin, '/api/annotations', {
+  const cBefore = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+  await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${cBefore.json.etags.annotations}"` },
     body: {
@@ -1792,24 +1794,24 @@ test('#28 补评重试后无其他改动时全局可投递数为 0 且无 itemId
   });
 
   inspectFail = true;
-  const nFail = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
+  const nFail = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
   assert.equal(nFail.status, 502);
   assert.equal(sendCount, 1);
 
   inspectFail = false;
-  const rOk = await httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: nFail.json.batchId } });
+  const rOk = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', { method: 'POST', body: { batchId: nFail.json.batchId } });
   assert.equal(rOk.status, 200);
   assert.equal(sendCount, 2);
 
   // ack 前校验全局 summary.deliverableCount === 0，且整单 POST /api/changes/notify 返回 EMPTY_DELIVERY
-  const view = await httpJson(app.origin, '/api/changes');
+  const view = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(view.json.summary.deliverableCount, 0);
   const soloItem = view.json.data.items.find(i => i.id === 'comment:c-solo');
   assert.equal(soloItem.status, 'notified');
   assert.equal(soloItem.hasUnverifiedFollowUp, false);
   assert.equal(soloItem.pendingDeliveredRevision, 2);
 
-  const reNotify = await httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
+  const reNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { serviceId: 'shop-web' } });
   assert.equal(reNotify.status, 422);
   assert.equal(reNotify.json.code, 'EMPTY_DELIVERY');
   assert.equal(sendCount, 2);
@@ -1850,23 +1852,23 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   const app = holder.get();
 
   // 1) 主画布 HTML 注入 miyoo-page-token；代理子域与 /api/status /api/changes 均不泄露
-  const htmlRes = await fetch(app.origin + '/');
+  const htmlRes = await fetch(app.origin + '/' + app.slug + '/');
   assert.equal(htmlRes.status, 200);
   const htmlText = await htmlRes.text();
   const tokenMatch = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlText);
   assert.ok(tokenMatch, '主画布 HTML 必须注入 64 hex 页面令牌');
   const pageToken = tokenMatch[1];
 
-  const statusRes = await httpJson(app.origin, '/api/status');
+  const statusRes = await httpJson(app.origin + '/' + app.slug, '/api/status');
   assert.equal(JSON.stringify(statusRes.json).includes(pageToken), false);
-  const initChanges = await httpJson(app.origin, '/api/changes');
+  const initChanges = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(JSON.stringify(initChanges.json).includes(pageToken), false);
 
   // 2) 代理子域禁止访问 /api/changes/* 与读取页面 HTML
   const proxyHost = `shop-web--${env.projectId}.${CANVAS_HOSTNAME}:${app.port}`;
-  const proxyGet = await httpJson(app.origin, '/api/changes', { hostHeader: proxyHost });
+  const proxyGet = await httpJson(app.origin + '/' + app.slug, '/api/changes', { hostHeader: proxyHost });
   assert.equal(proxyGet.status, 421);
-  const proxyNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const proxyNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     hostHeader: proxyHost,
     body: { serviceId: 'shop-web' },
@@ -1874,7 +1876,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   assert.equal(proxyNotify.status, 421);
 
   // 3) 浏览器来源请求若缺少或伪造 X-Miyoo-Page-Token，以及携带 x-miyoo-agent / x-miyoo-mcp，一律被拒绝
-  const browserMissingToken = await httpJson(app.origin, '/api/changes/notify', {
+  const browserMissingToken = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     headers: { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', Referer: `${app.origin}/` },
     body: { serviceId: 'shop-web' },
@@ -1882,7 +1884,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   assert.equal(browserMissingToken.status, 403);
   assert.equal(browserMissingToken.json.code, 'PAGE_TOKEN_REQUIRED');
 
-  const browserBadToken = await httpJson(app.origin, '/api/changes/notify', {
+  const browserBadToken = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     headers: {
       'Sec-Fetch-Site': 'same-origin',
@@ -1893,7 +1895,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   assert.equal(browserBadToken.status, 403);
   assert.equal(browserBadToken.json.code, 'PAGE_TOKEN_INVALID');
 
-  const mcpHeaderForbidden = await httpJson(app.origin, '/api/changes/notify', {
+  const mcpHeaderForbidden = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     headers: {
       'Sec-Fetch-Site': 'same-origin',
@@ -1907,7 +1909,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   assert.equal(sendCount, 0);
 
   // 4) 携带主画布有效 X-Miyoo-Page-Token 可正常派发、完成并核验
-  const okNotify = await httpJson(app.origin, '/api/changes/notify', {
+  const okNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     headers: {
       'Sec-Fetch-Site': 'same-origin',
@@ -1931,15 +1933,15 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
     results: [{ id: 'comment:c-auth', revision: 1, summary: '完成校验' }],
   });
 
-  const viewDone = await httpJson(app.origin, '/api/changes');
-  const verifyMissingToken = await httpJson(app.origin, '/api/changes/verify', {
+  const viewDone = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  const verifyMissingToken = await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${viewDone.json.etag}"`, 'Sec-Fetch-Site': 'same-origin' },
     body: { itemIds: ['comment:c-auth'] },
   });
   assert.equal(verifyMissingToken.status, 403);
 
-  const verifyOk = await httpJson(app.origin, '/api/changes/verify', {
+  const verifyOk = await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
     method: 'POST',
     headers: {
       'If-Match': `"${viewDone.json.etag}"`,
@@ -1956,7 +1958,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   const dualProf = structuredClone(prof);
   dualProf['x-agent-bindings'] = { defaultAgent: { agentId: 'agent-other', host: 'custom-adapter' } };
   await writeFile(profilePath, JSON.stringify(dualProf, null, 2));
-  const afterDual = await httpJson(app.origin, '/api/changes');
+  const afterDual = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(afterDual.json.bindingSummary.bound, false);
   assert.equal(afterDual.json.bindingSummary.reason, 'ambiguous');
 
@@ -1964,7 +1966,7 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   const cmdProf = structuredClone(prof);
   cmdProf.agentBindings.defaultAgent.command = 'echo pwn';
   await writeFile(profilePath, JSON.stringify(cmdProf, null, 2));
-  const afterCmd = await httpJson(app.origin, '/api/changes');
+  const afterCmd = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(afterCmd.json.bindingSummary.bound, false);
   assert.equal(afterCmd.json.bindingSummary.reason, 'forbidden_binding_field');
 });
@@ -1986,13 +1988,17 @@ test('#28 已处理专项：预检失败后处理评论，整批重试失效，�
   };
   const launch = () => start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter });
   const holder = trackApp(t, await launch());
-  const request = (suffix = '', options) => httpJson(holder.get().origin, '/api/changes' + suffix, options);
+  const request = (suffix = '', options) => {
+    const current = holder.get();
+    return httpJson(current.origin + '/' + current.slug, '/api/changes' + suffix, options);
+  };
   const view = async () => (await request()).json;
   const notify = () => request('/notify', { method: 'POST', body: {} });
   const update = async body => {
-    const { origin } = holder.get();
-    const { json } = await httpJson(origin, '/api/canvas');
-    const response = await httpJson(origin, '/api/annotations', {
+    const { origin, slug } = holder.get();
+    const base = origin + '/' + slug;
+    const { json } = await httpJson(base, '/api/canvas');
+    const response = await httpJson(base, '/api/annotations', {
       method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' }, body,
     });
     assert.equal(response.status, 200, response.text);
@@ -2062,9 +2068,10 @@ test('#28 已处理专项：预检中转已处理，旧批不可读，外部回�
     },
     async send() { return { ok: true, accepted: true, requestId: 'test-' + ++sends }; },
   };
-  const { origin } = trackApp(t, await start({
+  const started = trackApp(t, await start({
     project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter,
   })).get();
+  const origin = started.origin + '/' + started.slug;
   const view = async () => (await httpJson(origin, '/api/changes')).json;
   const notify = () => httpJson(origin, '/api/changes/notify', { method: 'POST', body: {} });
   const edit = async status => {
@@ -2143,7 +2150,7 @@ for (const existing of [false, true]) {
     const file = path.join(env.descDir, 'changes.json');
     const profile = path.join(env.profileDir, 'profile.json');
     const original = await readFile(profile);
-    const patchStyle = (etag, after) => httpJson(app.origin, '/api/changes', {
+    const patchStyle = (etag, after) => httpJson(app.origin + '/' + app.slug, '/api/changes', {
       method: 'PATCH', headers: { 'If-Match': `"${etag ?? 'missing'}"` },
       body: {
         projectId: env.projectId, op: 'upsertStyle', sceneId: 'home', selector: '#buy',
@@ -2151,7 +2158,7 @@ for (const existing of [false, true]) {
       },
     });
     if (existing) assert.equal((await patchStyle(null, '8px')).status, 200);
-    const before = (await httpJson(app.origin, '/api/changes')).json;
+    const before = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
     const bytes = existing ? await readFile(file) : null;
     await writeFile(profile, await readFile(path.join(other.profileDir, 'profile.json')));
     const rejected = await patchStyle(before.etag, '12px');
@@ -2161,7 +2168,7 @@ for (const existing of [false, true]) {
     if (existing) assert.deepEqual(await readFile(file), bytes);
     else await assert.rejects(readFile(file), { code: 'ENOENT' });
     await writeFile(profile, original);
-    const restored = (await httpJson(app.origin, '/api/changes')).json;
+    const restored = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
     assert.equal(restored.etag, before.etag);
     assert.deepEqual(restored.data.items, before.data.items);
     const saved = await patchStyle(before.etag, '16px');
@@ -2176,8 +2183,8 @@ test('#28 同画板两个页面的同选择器同属性是两条样式草稿，�
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
   const app = holder.get();
   const patchStyle = async (route, change) => {
-    const current = await httpJson(app.origin, '/api/changes');
-    return httpJson(app.origin, '/api/changes', {
+    const current = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+    return httpJson(app.origin + '/' + app.slug, '/api/changes', {
       method: 'PATCH',
       headers: { 'If-Match': `"${current.json.etag ?? 'missing'}"` },
       body: { op: 'upsertStyle', sceneId: 'home', route, selector: '.title', changes: [change] },
@@ -2224,8 +2231,8 @@ test('#28 非入口页的属性补评带路由时命中原页面条目，不覆�
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
   const app = holder.get();
   const patchStyle = async (route, change, note) => {
-    const current = await httpJson(app.origin, '/api/changes');
-    return httpJson(app.origin, '/api/changes', {
+    const current = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+    return httpJson(app.origin + '/' + app.slug, '/api/changes', {
       method: 'PATCH',
       headers: { 'If-Match': `"${current.json.etag ?? 'missing'}"` },
       body: { op: 'upsertStyle', sceneId: 'home', route, selector: '.title', changes: [change], ...(note === undefined ? {} : { note }) },
@@ -2258,16 +2265,16 @@ test('#38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制
   t.after(() => { console.warn = origWarn; });
 
   // 一致时无 PROJECT_MISMATCH 诊断，/api/changes 正常返回 200
-  const okStatus = await httpJson(app.origin, '/api/status');
+  const okStatus = await httpJson(app.origin + '/' + app.slug, '/api/status');
   assert.equal(okStatus.status, 200);
   assert.equal(okStatus.json.diagnostics.some(item => item.code === 'PROJECT_MISMATCH'), false);
-  const okChanges = await httpJson(app.origin, '/api/changes');
+  const okChanges = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(okChanges.status, 200);
   assert.equal(warnings.length, 0);
 
   // 替换为其他项目的 profile.json 后，/api/status 给出明确诊断且控制台有记录
   await writeFile(profileFile, await readFile(path.join(other.profileDir, 'profile.json')));
-  const mismatchStatus = await httpJson(app.origin, '/api/status');
+  const mismatchStatus = await httpJson(app.origin + '/' + app.slug, '/api/status');
   assert.equal(mismatchStatus.status, 200);
   const mismatch = mismatchStatus.json.diagnostics.find(item => item.code === 'PROJECT_MISMATCH');
   assert.ok(mismatch, 'diagnostics 应包含 PROJECT_MISMATCH');
@@ -2280,22 +2287,22 @@ test('#38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制
   assert.match(warnings[0], new RegExp(env.projectId));
 
   // 重复轮询 /api/status 不刷屏控制台
-  await httpJson(app.origin, '/api/status');
+  await httpJson(app.origin + '/' + app.slug, '/api/status');
   assert.equal(warnings.length, 1);
 
   // /api/changes 被拒绝，但 /api/canvas 仍返回 200 保持画布可见
-  const badChanges = await httpJson(app.origin, '/api/changes');
+  const badChanges = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(badChanges.status, 403);
   assert.equal(badChanges.json.code, 'PROJECT_MISMATCH');
-  const canvasRes = await httpJson(app.origin, '/api/canvas');
+  const canvasRes = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
   assert.equal(canvasRes.status, 200);
   assert.ok(canvasRes.json.canvas?.scenes?.length > 0);
 
   // 恢复一致后诊断消失
   await writeFile(profileFile, original);
-  const restoredStatus = await httpJson(app.origin, '/api/status');
+  const restoredStatus = await httpJson(app.origin + '/' + app.slug, '/api/status');
   assert.equal(restoredStatus.status, 200);
   assert.equal(restoredStatus.json.diagnostics.some(item => item.code === 'PROJECT_MISMATCH'), false);
-  const restoredChanges = await httpJson(app.origin, '/api/changes');
+  const restoredChanges = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(restoredChanges.status, 200);
 });

@@ -155,7 +155,7 @@ try {
   let cdpIssues;
   await withBrowser(path.join(temp, 'chrome-a'), async b => {
     cdpIssues = b;
-    await b.call('Page.navigate', { url: canvasOrigin + '/' });
+    await b.call('Page.navigate', { url: initA.url });
     await b.wait('.canvas-plane');
 
     // 4. 自动摆放 3 块画板（省略坐标），验证同排从左到右不重叠与超宽换行，并在浏览器渲染。
@@ -205,21 +205,21 @@ try {
 
   const bytesProjABeforeRepoint = await Promise.all(filesA.map(f => readFile(f, 'utf8')));
 
-  // 6. 切换到第二个项目 B：服务重新指向 B，原项目 A 文件零污染。
+  // 6. 初始化第二个项目 B：多项目服务不重启、不顶掉 A，原项目 A 文件零污染。
   const clientB = startMcpClient(projB, canvasOrigin, env);
   clients.push(clientB);
   const initB = await clientB.tool('miyoo_init_project', { startServer: true });
-  assert.equal(initB.server.action, 'repointed');
+  assert.equal(initB.server.action, 'running');
   assert.deepEqual(await Promise.all(filesA.map(f => readFile(f, 'utf8'))), bytesProjABeforeRepoint);
 
   const statusB = await clientB.tool('miyoo_status', {});
   const statusA = await clientA.tool('miyoo_status', {});
   assert.equal(statusB.server.matchesCurrentProject, true);
-  assert.equal(statusA.server.matchesCurrentProject, false);
+  assert.equal(statusA.server.matchesCurrentProject, true);
 
   // 7. H.1 实测：新页面初始 404 -> building -> ready(url) -> 后端路由上线返回 200 -> 观察概览快照与实时 iframe 各自行为。
   await withBrowser(path.join(temp, 'chrome-h1'), async b => {
-    await b.call('Page.navigate', { url: canvasOrigin + '/' });
+    await b.call('Page.navigate', { url: initB.url });
     await b.wait('.canvas-plane');
 
     await clientB.tool('miyoo_upsert_board', {
@@ -262,7 +262,7 @@ try {
 
     // 进入场景实时视图（?scene=h1-group）：路由初始返回 404，观察 bridge 状态与重试按钮，随后改为 200 看是否自动刷新以及点击重试后的恢复。
     latePageReady = false;
-    await b.call('Page.navigate', { url: canvasOrigin + '/?scene=h1-group' });
+    await b.call('Page.navigate', { url: initB.url + '?scene=h1-group' });
     await b.wait('[data-board="late-board"] iframe[data-miyoo-bridge="failed"]');
     await b.wait('[data-board="late-board"] [data-content-state="failed"] button.nodrag');
 

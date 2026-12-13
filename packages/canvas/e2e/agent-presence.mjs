@@ -25,7 +25,7 @@ const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(pat
 
 try {
   await withBrowser(path.join(temporary, 'chrome'), async b => {
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait('[data-board="cart-ready"]');
     assert.equal(await b.query('[data-agent-status-pill]'), false);
     await Promise.all([

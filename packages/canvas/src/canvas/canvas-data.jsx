@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, nearestBoardPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createSceneModel } from '../workspace/scene-model.mjs';
+import { projectUrl } from './project-path.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
@@ -136,7 +137,7 @@ export function useCanvasData() {
     const revision = ++sequence.current;
     async function load() {
       try {
-        const response = await fetch('/api/canvas', { signal });
+        const response = await fetch(projectUrl('/api/canvas'), { signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.diagnostics?.find(item => item.level === 'error')?.message ?? 'HTTP ' + response.status);
         if (sequence.current !== revision) return;
@@ -165,7 +166,7 @@ export function useCanvasData() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const events = new EventSource('/api/events');
+    const events = new EventSource(projectUrl('/api/events'));
     events.addEventListener('presence', receivePresence);
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
@@ -189,7 +190,7 @@ export function useCanvasData() {
   }, [refresh, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   async function patchDocument(name, body, etag) {
-    const response = await fetch('/api/' + name, {
+    const response = await fetch(projectUrl('/api/' + name), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
       body: JSON.stringify(body),

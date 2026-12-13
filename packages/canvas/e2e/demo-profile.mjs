@@ -72,7 +72,7 @@ try {
     ids.add(config.id);
     const app = await start({ port: 0, project, profile, hostAdapter });
     try {
-      const canvas = await request(app.origin + '/api/canvas');
+      const canvas = await request(app.origin + '/' + app.slug + '/api/canvas');
       assert.equal(canvas.status, 200);
       const { canvas: doc, runtime } = JSON.parse(canvas.text);
       assert.equal(doc.scenes.length, dense ? 14 : 30);
@@ -84,11 +84,11 @@ try {
         assert.equal(page.status, 200);
         assert.match(page.text, /__miyoo\/bridge\.js/);
       }
-      const changes = await request(app.origin + '/api/changes');
+      const changes = await request(app.origin + '/' + app.slug + '/api/changes');
       assert.equal(changes.status, 200);
       assert.equal(JSON.parse(changes.text).summary.remaining, count);
       await withBrowser(path.join(root, 'chrome-' + name), async b => {
-        await b.call('Page.navigate', { url: app.origin });
+        await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
         const trigger = '[data-testid="change-sheet-trigger"]';
         if (count === 0) {
           await b.wait('[data-board]');
@@ -108,7 +108,7 @@ try {
       for (const [endpoint, options] of [['', {}], ['/notify', {
         method: 'POST', headers: { Origin: wrong.origin, 'Content-Type': 'application/json' }, body: '{}',
       }]]) {
-        const result = await request(wrong.origin + '/api/changes' + endpoint, options);
+        const result = await request(wrong.origin + '/' + wrong.slug + '/api/changes' + endpoint, options);
         assert.equal(result.status, 403);
         assert.equal(JSON.parse(result.text).code, 'PROJECT_MISMATCH');
       }

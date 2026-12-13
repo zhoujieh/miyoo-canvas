@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { PanelHeader, PanelShell } from '../ui';
 import { Button, Dialog, IconButton } from '../ui/controls';
+import { projectUrl } from '../canvas/project-path.mjs';
 
 const MiB = 1024 ** 2;
 const imageTypes = ['image/png', 'image/jpeg'];
 const videoType = 'video/mp4';
 export const attachmentAccept = [...imageTypes, videoType].join(',');
-const mediaURL = id => '/api/annotations/media?id=' + encodeURIComponent(id);
+const mediaURL = id => projectUrl('/api/annotations/media?id=' + encodeURIComponent(id));
 export const attachmentsOf = item => Array.isArray(item?.['x-attachments'])
   ? item['x-attachments'].filter(entry => entry && (entry.kind === 'image' || entry.kind === 'video'))
   : [];

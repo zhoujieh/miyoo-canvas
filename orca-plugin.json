@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "miyoo-ux-canvas",
   "name": "MiYoo ux Canvas",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "面向 AI Coding 与全链路产品的可视化交互画布：本地服务、MCP 接入与按需增量建板。",
   "engines": { "orca": ">=1.4.276" },
   "main": "worker/main.mjs",

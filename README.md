@@ -23,7 +23,7 @@ npm run preview
 - **开发预览**：`npm run preview` 启动开发预览（默认 `http://miyoo.localhost:47632`，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离），默认加载 `examples/schema-v0`；可用 `-- --project <目录> --profile <本机配置目录>` 打开指定项目（如 `.demo/project`）。
 - **旧版密集示例**：`npm run demo:dense` 仅启动 14 块画板的 `examples/dense-v0`；也可先 `npm run build` 后执行 `npm start -- --project examples/dense-v0`（或 `examples/schema-v0`）。
 
-在浏览器中打开 [miyoo.localhost:47632](http://miyoo.localhost:47632/)（开发预览，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离；若直接启动安装版默认端口 `47631` 可改用 `npm start`），默认加载 `examples/schema-v0`。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
+在浏览器中打开 [miyoo.localhost:47632](http://miyoo.localhost:47632/) 可看到项目列表页，各项目画板位于 `/<slug>/`（如 `http://miyoo.localhost:47632/schema-v0/`；开发预览使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离；若直接启动安装版默认端口 `47631` 可改用 `npm start`），默认加载 `examples/schema-v0`。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
 
 可用 `npm start -- --project <目录> --profile <本机配置目录>` 加载自己的描述文件。`--project` 指向包含 `canvas/` 的目录，本机覆盖层通过可选的 `--profile` 参数加载。把相对路径图片放在项目的 `canvas/assets/` 中。
 

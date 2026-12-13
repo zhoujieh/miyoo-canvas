@@ -22,6 +22,15 @@
         "pattern": "^(?:canvas|www|api|miyoo)$"
       }
     },
+    "slug": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 24,
+      "pattern": "^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "not": {
+        "pattern": "^(?:api|assets|ui|__miyoo|projects|status|health|settings|static|favicon\\.ico|robots\\.txt|canvas|www|miyoo|localhost)$"
+      }
+    },
     "name": {
       "type": "string"
     },

@@ -98,7 +98,7 @@ try {
         }))});
       }`,
     });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(plane);
 
     const ensureLive = async id => {
