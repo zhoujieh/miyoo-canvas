@@ -1929,6 +1929,155 @@
     focusAnchor: ({ note, request }) => focus(note,request),
     ping: () => 'pong',
     getState: snapshot,
+    async captureSnapshot() {
+      await Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]).catch(() => {});
+      const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
+      const height = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 844));
+      const scale = Math.min(1, 1200 / Math.max(width, height));
+      const outW = Math.max(1, Math.round(width * scale));
+      const outH = Math.max(1, Math.round(height * scale));
+      const origRoot = document.documentElement;
+      const root = origRoot.cloneNode(true);
+
+      const syncFields = (origSelector, apply) => {
+        const origNodes = origRoot.querySelectorAll(origSelector);
+        const cloneNodes = root.querySelectorAll(origSelector);
+        const count = Math.min(origNodes.length, cloneNodes.length);
+        for (let i = 0; i < count; i++) apply(origNodes[i], cloneNodes[i]);
+      };
+
+      syncFields('input', (orig, clone) => {
+        if (orig.type === 'checkbox' || orig.type === 'radio') {
+          if (orig.checked) clone.setAttribute('checked', '');
+          else clone.removeAttribute('checked');
+        } else if (orig.type !== 'file') {
+          clone.setAttribute('value', orig.value);
+        }
+      });
+      syncFields('textarea', (orig, clone) => {
+        clone.textContent = orig.value;
+      });
+      syncFields('select', (orig, clone) => {
+        const origOpts = orig.querySelectorAll('option');
+        const cloneOpts = clone.querySelectorAll('option');
+        const count = Math.min(origOpts.length, cloneOpts.length);
+        for (let i = 0; i < count; i++) {
+          if (origOpts[i].selected) cloneOpts[i].setAttribute('selected', '');
+          else cloneOpts[i].removeAttribute('selected');
+        }
+      });
+      syncFields('canvas', (orig, clone) => {
+        try {
+          const dataUrl = orig.toDataURL('image/png');
+          const img = document.createElement('img');
+          img.setAttribute('src', dataUrl);
+          if (clone.hasAttribute('class')) img.setAttribute('class', clone.getAttribute('class'));
+          if (clone.hasAttribute('style')) img.setAttribute('style', clone.getAttribute('style'));
+          img.style.width = (orig.clientWidth || orig.width) + 'px';
+          img.style.height = (orig.clientHeight || orig.height) + 'px';
+          clone.replaceWith(img);
+        } catch { /* 跨域画布不可导出时忽略。 */ }
+      });
+      syncFields('img', (orig, clone) => {
+        clone.removeAttribute('srcset');
+        clone.removeAttribute('loading');
+        if (!orig.complete || !orig.naturalWidth || !orig.naturalHeight) return;
+        const src = orig.currentSrc || orig.getAttribute('src') || '';
+        if (src.startsWith('data:')) return;
+        try {
+          const maxDim = 1200;
+          const imgScale = Math.min(1, maxDim / Math.max(orig.naturalWidth, orig.naturalHeight));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(orig.naturalWidth * imgScale));
+          c.height = Math.max(1, Math.round(orig.naturalHeight * imgScale));
+          c.getContext('2d').drawImage(orig, 0, 0, c.width, c.height);
+          clone.setAttribute('src', c.toDataURL('image/webp', 0.85));
+        } catch {
+          clone.removeAttribute('src');
+        }
+      });
+
+      const readRules = sheet => {
+        let out = '';
+        let rules;
+        try { rules = sheet.cssRules; } catch { return ''; }
+        if (!rules) return '';
+        for (const rule of rules) {
+          if (rule.type === 3 && rule.styleSheet) out += readRules(rule.styleSheet) + '\n';
+          else out += rule.cssText + '\n';
+        }
+        return out;
+      };
+      syncFields('link[rel~="stylesheet"]', (orig, clone) => {
+        const css = orig.sheet ? readRules(orig.sheet) : '';
+        if (!css) return;
+        const style = document.createElement('style');
+        style.textContent = css;
+        clone.replaceWith(style);
+      });
+
+      for (const node of root.querySelectorAll('script,noscript,iframe,picture > source,' + miyooOverlaySelector)) node.remove();
+      root.removeAttribute('data-miyoo-comment-pointer');
+      for (const node of root.querySelectorAll('[data-miyoo-canvas-hover],[data-miyoo-canvas-selected]')) {
+        node.removeAttribute('data-miyoo-canvas-hover');
+        node.removeAttribute('data-miyoo-canvas-selected');
+      }
+      root.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+      root.style.width = width + 'px';
+      root.style.height = height + 'px';
+      root.style.overflow = 'hidden';
+      if (window.scrollX || window.scrollY) {
+        const cloneBody = root.querySelector('body');
+        if (cloneBody && document.body) {
+          const cs = getComputedStyle(document.body);
+          cloneBody.style.marginTop = (parseFloat(cs.marginTop || '0') - window.scrollY) + 'px';
+          cloneBody.style.marginLeft = (parseFloat(cs.marginLeft || '0') - window.scrollX) + 'px';
+        }
+      }
+
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('width', String(width));
+      svg.setAttribute('height', String(height));
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      const foreign = document.createElementNS(svgNS, 'foreignObject');
+      foreign.setAttribute('x', '0');
+      foreign.setAttribute('y', '0');
+      foreign.setAttribute('width', String(width));
+      foreign.setAttribute('height', String(height));
+      foreign.appendChild(root);
+      svg.appendChild(foreign);
+
+      const xml = new XMLSerializer().serializeToString(svg);
+      // 浏览器用 blob: SVG 绘入 canvas 会触发污染，改用 data: URL 避免 SecurityError。
+      const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+      const rootBg = getComputedStyle(origRoot).backgroundColor;
+      const bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : 'rgba(0, 0, 0, 0)';
+      const transparent = color => !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)';
+      const bgColor = transparent(rootBg) && transparent(bodyBg)
+        ? (boardTheme === 'dark' ? '#111111' : '#ffffff')
+        : null;
+      try {
+        const img = new Image();
+        img.decoding = 'sync';
+        img.src = svgUrl;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        if (bgColor) {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(0, 0, outW, outH);
+        }
+        ctx.drawImage(img, 0, 0, outW, outH);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84));
+        if (!blob) return null;
+        return { mime: blob.type || 'image/webp', bytes: new Uint8Array(await blob.arrayBuffer()) };
+      } catch {
+        return { svgXml: xml, outW, outH, bgColor };
+      }
+    },
     navigate({ action }) {
       if (!Object.hasOwn(navigation, action)) throw new Error('导航操作无效');
       if (action === 'back' && stackEnabled) {

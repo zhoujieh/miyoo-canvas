@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN" data-astryx-theme="stone">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>商品详情</title>
+  <link rel="stylesheet" href="/astryx/theme.css">
+  <link rel="stylesheet" href="/shop.css">
+  <script src="/shop.js"></script>
+</head>
+<body>
+<script>
+  const params = new URLSearchParams(location.search);
+  const level = Math.max(2, Number(params.get('level')) || 2);
+  const token = params.get('token');
+  addEventListener('DOMContentLoaded', () => {
+    const next = document.querySelector('[data-testid="next-layer"]');
+    next.href = '/product.html?level=' + (level + 1) + (token ? '&token=' + encodeURIComponent(token) : '');
+  });
+</script>
+<header class="bar">
+  <button class="back" type="button" data-back aria-label="返回">‹</button>
+  <h1>商品详情</h1>
+  
+</header>
+<main class="page narrow">
+  <img class="thumb lg" src="images/coffee-gift-box.jpg" alt="精装咖啡礼盒">
+  <section class="card">
+    <div class="row between"><span class="price" style="font-size:24px">128.00</span><span class="strike">¥168.00</span></div>
+    <h2>精装咖啡礼盒 深烘 8 袋装</h2>
+    <div class="sep"><span class="tag">包邮</span><span class="tag">七天无理由</span><span class="tag hot">满 199 减 20</span></div>
+  </section>
+  <section class="card">
+    <h2>相关推荐</h2>
+    <a class="line" href="/product.html?level=3" data-testid="next-layer"><img class="thumb" src="images/ceramic-dripper.jpg" alt="手冲陶瓷滤杯"><div class="info"><div class="name">手冲陶瓷滤杯</div><div class="price">40.00</div></div><span class="link">看了又看 ›</span></a>
+  </section>
+</main>
+<footer class="dock"><a class="btn ghost grow" href="/cart.html">购物车</a><a class="btn grow" href="/cart.html" data-testid="add-to-cart">加入购物车</a></footer>
+</body>
+</html>

@@ -1,0 +1,687 @@
+{
+  "schema": "miyoo/0",
+  "title": "演示商城",
+  "defaults": {
+    "device": "iphone-14",
+    "theme": "light"
+  },
+  "groups": [
+    {
+      "id": "g-main-flow",
+      "title": "购物主流程",
+      "kind": "flow"
+    },
+    {
+      "id": "g-orders",
+      "title": "订单管理",
+      "kind": "flow"
+    },
+    {
+      "id": "g-edge",
+      "title": "异常与边界",
+      "kind": "state"
+    },
+    {
+      "id": "g-device",
+      "title": "容器与设备",
+      "kind": "free"
+    },
+    {
+      "id": "g-nav-stack",
+      "title": "导航与栈",
+      "kind": "free"
+    },
+    {
+      "id": "g-link-preview",
+      "title": "连线与多预览",
+      "kind": "free"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "cart",
+      "parent": "g-main-flow",
+      "title": "购物车",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/cart.html"
+      }
+    },
+    {
+      "id": "shipping",
+      "parent": "g-main-flow",
+      "title": "配送方式",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/shipping.html"
+      }
+    },
+    {
+      "id": "confirm",
+      "parent": "g-main-flow",
+      "title": "确认订单",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/confirm.html"
+      }
+    },
+    {
+      "id": "pay",
+      "parent": "g-main-flow",
+      "title": "选择支付",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/pay.html"
+      }
+    },
+    {
+      "id": "submitted",
+      "parent": "g-main-flow",
+      "title": "订单提交",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/submitted.html"
+      }
+    },
+    {
+      "id": "result",
+      "parent": "g-main-flow",
+      "title": "支付结果",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/result.html"
+      }
+    },
+    {
+      "id": "orders",
+      "parent": "g-orders",
+      "title": "查看订单",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/orders.html"
+      }
+    },
+    {
+      "id": "cancel",
+      "parent": "g-orders",
+      "title": "取消订单",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/cancel.html"
+      }
+    },
+    {
+      "id": "order-detail",
+      "parent": "g-orders",
+      "title": "订单详情",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/order-detail.html"
+      }
+    },
+    {
+      "id": "tracking",
+      "parent": "g-orders",
+      "title": "配送进度",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/tracking.html"
+      }
+    },
+    {
+      "id": "invoice",
+      "parent": "g-orders",
+      "title": "电子发票",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/invoice.html"
+      }
+    },
+    {
+      "id": "pay-timeout",
+      "parent": "g-edge",
+      "title": "支付超时",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/pay-timeout.html"
+      }
+    },
+    {
+      "id": "stock-change",
+      "parent": "g-edge",
+      "title": "库存变更",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/stock-change.html"
+      }
+    },
+    {
+      "id": "addresses",
+      "parent": "g-edge",
+      "title": "常用地址",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/addresses.html"
+      }
+    },
+    {
+      "id": "empty-state",
+      "parent": "g-edge",
+      "title": "空状态",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/empty.html"
+      }
+    },
+    {
+      "id": "long-text",
+      "parent": "g-edge",
+      "title": "长文本",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/long-text.html"
+      }
+    },
+    {
+      "id": "dc-phone-portrait-notch",
+      "parent": "g-device",
+      "title": "手机竖屏（刘海 · 浅色 · 安全区改写开）",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "iphone-14",
+      "theme": "light",
+      "context": {
+        "orientation": "portrait"
+      }
+    },
+    {
+      "id": "dc-phone-landscape-island-dark",
+      "parent": "g-device",
+      "title": "手机横屏（灵动岛 · 深色 · 安全区改写关）",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-raw",
+        "path": "/home.html"
+      },
+      "device": "iphone-16-pro",
+      "theme": "dark",
+      "context": {
+        "orientation": "landscape"
+      }
+    },
+    {
+      "id": "dc-statusbar-override",
+      "parent": "g-device",
+      "title": "状态栏颜色覆盖",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "iphone-16-pro",
+      "theme": "light",
+      "context": {
+        "orientation": "portrait",
+        "statusBarColor": "#123456"
+      }
+    },
+    {
+      "id": "dc-tablet",
+      "parent": "g-device",
+      "title": "平板",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "ipad-air-11",
+      "theme": "light"
+    },
+    {
+      "id": "dc-pc",
+      "parent": "g-device",
+      "title": "PC",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "desktop",
+      "theme": "light"
+    },
+    {
+      "id": "device-switch-demo",
+      "parent": "g-device",
+      "title": "设备切换",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "iphone-14",
+      "theme": "light"
+    },
+    {
+      "id": "app-ios-stack",
+      "parent": "g-nav-stack",
+      "title": "App iOS 栈",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "iphone-14",
+      "theme": "light",
+      "context": {
+        "host": "app-ios",
+        "navigation": "stack",
+        "statusBarColor": "#123456",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/home.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/cart.html"
+            },
+            {
+              "id": "orders",
+              "label": "订单",
+              "icon": "FileText",
+              "path": "/orders.html"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "app-android-stack",
+      "parent": "g-nav-stack",
+      "title": "App Android 栈",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "pixel-8",
+      "theme": "light",
+      "context": {
+        "host": "app-android",
+        "navigation": "stack",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/home.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/cart.html"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "app-single-control",
+      "parent": "g-nav-stack",
+      "title": "单页对照",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/home.html"
+      },
+      "device": "iphone-14",
+      "theme": "light",
+      "context": {
+        "host": "app-ios",
+        "navigation": "single",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/home.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/cart.html"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "app-inner-back",
+      "parent": "g-nav-stack",
+      "title": "层内返回",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/product.html?level=2"
+      },
+      "device": "iphone-14",
+      "theme": "light",
+      "context": {
+        "host": "app-ios",
+        "navigation": "stack",
+        "tabBar": {
+          "active": "home",
+          "items": [
+            {
+              "id": "home",
+              "label": "首页",
+              "icon": "LayoutGrid",
+              "path": "/home.html"
+            },
+            {
+              "id": "bag",
+              "label": "购物袋",
+              "icon": "ShoppingBag",
+              "path": "/cart.html"
+            },
+            {
+              "id": "orders",
+              "label": "订单",
+              "icon": "FileText",
+              "path": "/orders.html"
+            },
+            {
+              "id": "me",
+              "label": "我的",
+              "icon": "User"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "anchor-source",
+      "parent": "g-link-preview",
+      "title": "锚点源 · 订单详情",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/order-detail.html"
+      },
+      "device": "iphone-14",
+      "theme": "light"
+    },
+    {
+      "id": "anchor-target",
+      "parent": "g-link-preview",
+      "title": "锚点目标 · 配送进度",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/tracking.html"
+      },
+      "device": "iphone-14",
+      "theme": "light"
+    },
+    {
+      "id": "preview-a",
+      "parent": "g-link-preview",
+      "title": "多预览 A",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/cart.html"
+      },
+      "device": "iphone-14",
+      "theme": "light",
+      "x-preview": "preview-a"
+    },
+    {
+      "id": "preview-b",
+      "parent": "g-link-preview",
+      "title": "多预览 B",
+      "status": "ready",
+      "source": {
+        "kind": "url",
+        "service": "demo-web",
+        "path": "/cart.html"
+      },
+      "device": "iphone-14",
+      "theme": "light",
+      "x-preview": "preview-b"
+    }
+  ],
+  "links": [
+    {
+      "id": "link-cart-shipping",
+      "kind": "navigate",
+      "from": "cart",
+      "to": "shipping",
+      "label": "去结算"
+    },
+    {
+      "id": "link-shipping-confirm",
+      "kind": "navigate",
+      "from": "shipping",
+      "to": "confirm",
+      "label": "选择配送时段"
+    },
+    {
+      "id": "link-confirm-pay-data",
+      "kind": "data",
+      "from": "confirm",
+      "to": "pay",
+      "label": "提交订单后传递订单号与应付金额"
+    },
+    {
+      "id": "link-confirm-pay",
+      "kind": "navigate",
+      "from": "confirm",
+      "to": "pay",
+      "anchor": {
+        "point": {
+          "x": 1,
+          "y": 0.21
+        }
+      }
+    },
+    {
+      "id": "link-pay-submitted",
+      "kind": "event",
+      "from": "pay",
+      "to": "submitted",
+      "label": "确认支付"
+    },
+    {
+      "id": "link-submitted-result",
+      "kind": "navigate",
+      "from": "submitted",
+      "to": "result",
+      "label": "去支付"
+    },
+    {
+      "id": "link-submitted-orders",
+      "kind": "navigate",
+      "from": "submitted",
+      "to": "orders",
+      "label": "查看订单"
+    },
+    {
+      "id": "link-orders-cancel",
+      "kind": "navigate",
+      "from": "orders",
+      "to": "cancel",
+      "label": "取消未支付订单"
+    },
+    {
+      "id": "link-orders-detail",
+      "kind": "navigate",
+      "from": "orders",
+      "to": "order-detail",
+      "label": "查看订单详情"
+    },
+    {
+      "id": "link-detail-tracking",
+      "kind": "navigate",
+      "from": "order-detail",
+      "to": "tracking",
+      "label": "查看物流详情"
+    },
+    {
+      "id": "link-detail-invoice",
+      "kind": "navigate",
+      "from": "order-detail",
+      "to": "invoice",
+      "label": "申请电子发票"
+    },
+    {
+      "id": "link-cancel-orders",
+      "kind": "navigate",
+      "from": "cancel",
+      "to": "orders",
+      "label": "返回订单列表"
+    },
+    {
+      "id": "link-timeout-stock",
+      "kind": "state",
+      "from": "pay-timeout",
+      "to": "stock-change",
+      "label": "重新校验库存"
+    },
+    {
+      "id": "link-stock-timeout",
+      "kind": "state",
+      "from": "stock-change",
+      "to": "pay-timeout",
+      "label": "重新支付"
+    },
+    {
+      "id": "link-addresses-long",
+      "kind": "navigate",
+      "from": "addresses",
+      "to": "long-text",
+      "label": "选择收货地址"
+    },
+    {
+      "id": "link-anchor-selector",
+      "kind": "navigate",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "选择器锚点",
+      "anchor": {
+        "selector": "[data-testid=\"anchor-cta\"]",
+        "side": "right"
+      }
+    },
+    {
+      "id": "link-anchor-text",
+      "kind": "navigate",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "文本锚点",
+      "anchor": {
+        "text": "查看物流详情",
+        "side": "right"
+      }
+    },
+    {
+      "id": "link-anchor-point",
+      "kind": "state",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "坐标锚点",
+      "anchor": {
+        "point": {
+          "x": 0.82,
+          "y": 0.65
+        },
+        "side": "right"
+      }
+    },
+    {
+      "id": "link-anchor-fallback",
+      "kind": "event",
+      "from": "anchor-source",
+      "to": "anchor-target",
+      "label": "锚点缺失退回边缘",
+      "anchor": {
+        "selector": "#non-existent-anchor-element"
+      }
+    }
+  ]
+}

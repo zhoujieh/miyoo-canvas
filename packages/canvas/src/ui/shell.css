@@ -188,7 +188,6 @@
   min-inline-size: 0;
   margin-inline-start: var(--spacing-xs);
   padding-inline: 0 var(--spacing-xs);
-  background-color: transparent;
 }
 .ui-panel-grid .canvas-inspector-color-field .astryx-text-input::before {
   content: '';
@@ -730,6 +729,10 @@ html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-toke
   background-color: var(--fill-control);
 }
 .ui-board-properties .ui-board-select .astryx-selector { background-color: transparent; }
+.ui-panel-grid .canvas-inspector-color-field .astryx-text-input {
+  background-color: transparent;
+  box-shadow: none;
+}
 
 .canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
   background: var(--colors-inspect);

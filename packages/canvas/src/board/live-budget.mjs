@@ -39,29 +39,6 @@ export function capacity({ hardwareConcurrency = 4, deviceMemory = Infinity }, p
   return Math.min(14, cores, memory, policy?.maxFrames ?? Infinity);
 }
 
-export function observeFrameBudget(ceiling, hasDemand, change) {
-  let limit = ceiling, prior, elapsed = 0, slow = 0, fast = 0, animation;
-  function tick(now) {
-    animation = requestAnimationFrame(tick);
-    const delta = now - (prior ?? now);
-    prior = now;
-    if (document.hidden || !hasDemand() || delta > 250) {
-      elapsed = slow = fast = 0;
-      return;
-    }
-    elapsed += delta;
-    if (delta > 24) slow += delta;
-    if (delta < 20) fast += delta;
-    if (elapsed < 1000) return;
-    if (slow >= elapsed * 0.7 && limit > 1) change(--limit);
-    else if (elapsed >= 3000 && fast >= elapsed * 0.9 && limit < ceiling) change(++limit);
-    else if (limit < ceiling && fast >= elapsed * 0.9) return;
-    elapsed = slow = fast = 0;
-  }
-  animation = requestAnimationFrame(tick);
-  return () => cancelAnimationFrame(animation);
-}
-
 export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport, plan) {
   const { areaRatio, maxFrames } = budget;
   const displays = new Map();

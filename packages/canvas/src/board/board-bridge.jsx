@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { resumePage } from './route-recovery.mjs';
+import { createSnapshotCache } from './snapshot-cache.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import {
   clearExitingLayer,
@@ -36,7 +37,8 @@ export function useBoardBridges() {
     const stacks = new Map();
     const stackSnapshots = new WeakMap();
     const exitTimers = new Map();
-    const snapshots = new Map();
+    const snapshots = createSnapshotCache();
+    const snapshotRevisions = new Map();
     const loadedLive = new Set();
     const listeners = new Set();
     let version = 0;
@@ -186,33 +188,22 @@ export function useBoardBridges() {
         clearExitTimer(id);
         if (stacks.delete(id)) changed();
       },
-      getSnapshot(key) {
-        const url = snapshots.get(key);
-        if (!url) return null;
-        snapshots.delete(key);
-        snapshots.set(key, url);
-        return url;
-      },
+      getSnapshot: key => snapshots.get(key),
       setSnapshot(key, url) {
-        const previous = snapshots.get(key);
-        if (previous && previous !== url) URL.revokeObjectURL(previous);
-        snapshots.delete(key);
         snapshots.set(key, url);
-        while (snapshots.size > 96) {
-          const oldest = snapshots.keys().next().value;
-          URL.revokeObjectURL(snapshots.get(oldest));
-          snapshots.delete(oldest);
+      },
+      deleteSnapshot: key => snapshots.delete(key),
+      retainSnapshot: url => snapshots.retain(url),
+      releaseSnapshot: url => snapshots.release(url),
+      clearSnapshots: () => snapshots.clear(),
+      snapshotRevision: id => snapshotRevisions.get(id) ?? 0,
+      invalidateSnapshots(id) {
+        snapshots.deleteByPrefix(id + '\0');
+        snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
+        changed();
+        if (typeof fetch === 'function') {
+          void fetch('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1', { method: 'POST' }).catch(() => {});
         }
-      },
-      deleteSnapshot(key) {
-        const url = snapshots.get(key);
-        if (!url) return;
-        URL.revokeObjectURL(url);
-        snapshots.delete(key);
-      },
-      clearSnapshots() {
-        for (const url of snapshots.values()) URL.revokeObjectURL(url);
-        snapshots.clear();
       },
       hasLoadedLive: key => loadedLive.has(key),
       markLoadedLive(key) {
@@ -573,9 +564,9 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       inspectionListeners.add(listener);
       return () => inspectionListeners.delete(listener);
     },
-    request(cmd, payload) {
+    request(cmd, payload, timeoutMs) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
-      return sendRequest(cmd, payload);
+      return sendRequest(cmd, payload, timeoutMs);
     },
     applyTheme(theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;

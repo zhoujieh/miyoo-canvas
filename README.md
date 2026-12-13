@@ -19,7 +19,7 @@ npm run preview
 
 ### 演示与预览入口
 
-- **合并演示（推荐）**：`npm run demo` 一键合并 `examples/dense-v0` 与 `examples/demo-acceptance` 到临时目录 `.demo/`，启动画布服务（默认 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定）及本地静态夹具与心跳登记，退出时自动清理。详见 [`examples/demo-acceptance/README.md`](examples/demo-acceptance/README.md)。
+- **演示商城（推荐）**：`npm run demo` 把 `examples/demo-shop`（以电商 App 的不同场景分 6 组、30 块真实页面画板）生成到临时目录 `.demo/`，启动画布服务（默认 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定）及本地静态夹具与心跳登记，退出时自动清理；`npm run demo -- --prepare` 只生成不启动，之后用开发预览打开，预览会自带上游服务。详见 [`examples/demo-shop/README.md`](examples/demo-shop/README.md)。
 - **开发预览**：`npm run preview` 启动开发预览（默认 `http://miyoo.localhost:47632`，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离），默认加载 `examples/schema-v0`；可用 `-- --project <目录> --profile <本机配置目录>` 打开指定项目（如 `.demo/project`）。
 - **旧版密集示例**：`npm run demo:dense` 仅启动 14 块画板的 `examples/dense-v0`；也可先 `npm run build` 后执行 `npm start -- --project examples/dense-v0`（或 `examples/schema-v0`）。
 
@@ -55,7 +55,7 @@ npm run preview
 
 | 路径 | 说明 |
 | --- | --- |
-| [`examples/demo-acceptance`](examples/demo-acceptance/README.md) | 人工验收演示画布与本地静态夹具（含 `npm run demo` 合并入口说明） |
+| [`examples/demo-shop`](examples/demo-shop/README.md) | 演示商城：按 App 场景分组的标准演示画布与本地页面夹具（`npm run demo`） |
 | [`examples/dense-v0`](examples/dense-v0/README.md) | 旧版 14 块画板密集布局示例（`npm run demo:dense`） |
 | [`examples/schema-v0`](examples/schema-v0) | `miyoo/0` 基础描述文件与本机配置示例（含 `canvas/`、`local/`、`invalid/`） |
 | [`examples/container-adapters`](examples/container-adapters/README.md) | 宿主容器适配器配置片段（如 App / WebView） |

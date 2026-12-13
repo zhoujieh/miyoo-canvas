@@ -110,6 +110,8 @@ test('App 入口快照使用全屏设备和已登记服务，配置不同不能�
     });
     assert.equal((await get('1', '&cached=1')).status, 200);
     assert.equal((await get('2', '&cached=1')).status, 204);
+    assert.equal((await get('1', '&invalidate=1')).status, 204);
+    assert.equal((await get('1', '&cached=1')).status, 204);
     assert.equal(renders.length, 1);
   } finally {
     await snapshots.close();

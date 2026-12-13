@@ -6,15 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareDenseDemo } from '../../../scripts/demo.mjs';
-import { prepareMergedDemo } from '../../../scripts/demo-merge.mjs';
-import { startDemoFixtures } from '../../../examples/demo-acceptance/serve.mjs';
+import { prepareDemoProject, shopDir } from '../../../scripts/demo-project.mjs';
+import { startDemoFixtures } from '../../../examples/demo-shop/serve.mjs';
 import { projectIdFor } from '../../server/project-location.mjs';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-demo-profile-')));
 const denseDir = fileURLToPath(new URL('../../../examples/dense-v0/', import.meta.url));
-const acceptanceDir = fileURLToPath(new URL('../../../examples/demo-acceptance/', import.meta.url));
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const oldHome = process.env.MIYOO_HOME;
 const shots = process.env.MIYOO_E2E_SHOT_DIR;
@@ -47,21 +46,21 @@ try {
   await symlink(path.join(root, 'real'), alias, 'dir');
   const ids = new Set();
   for (const dense of [false, true]) {
-    const name = dense ? 'dense' : 'merged';
-    const expectedNotes = (await Promise.all((dense ? [denseDir] : [denseDir, acceptanceDir])
+    const name = dense ? 'dense' : 'shop';
+    const expectedNotes = (await Promise.all((dense ? [denseDir] : [shopDir])
       .map(dir => readJson(path.join(dir, 'canvas/annotations.json'))))).flatMap(doc => doc.items);
     const count = expectedNotes.filter(item => item.status === 'open').length;
     const create = async demoRoot => {
       const projectDir = path.join(demoRoot, 'project');
       const profileDir = path.join(demoRoot, 'profile');
-      await (dense ? prepareDenseDemo : prepareMergedDemo)({
-        denseDir, acceptanceDir, demoRoot, projectDir, profileDir,
+      await (dense ? prepareDenseDemo : prepareDemoProject)({
+        demoRoot, projectDir, profileDir,
         upstreamOrigin: 'http://127.0.0.1:' + upstream.address().port,
         webOrigin: fixtures.webOrigin, rawOrigin: fixtures.rawOrigin,
       });
       const config = await readJson(path.join(profileDir, 'profile.json'));
       assert.equal(config.id, projectIdFor(await realpath(projectDir)));
-      assert.deepEqual(config.services.map(s => s.id), dense ? ['design'] : ['design', 'demo-web', 'demo-raw']);
+      assert.deepEqual(config.services.map(s => s.id), dense ? ['design'] : ['demo-web', 'demo-raw']);
       assert.deepEqual((await readJson(path.join(projectDir, 'canvas/annotations.json'))).items, expectedNotes);
       return { config, project: projectDir, profile: profileDir };
     };
@@ -76,7 +75,7 @@ try {
       const canvas = await request(app.origin + '/api/canvas');
       assert.equal(canvas.status, 200);
       const { canvas: doc, runtime } = JSON.parse(canvas.text);
-      assert.equal(doc.scenes.length, dense ? 14 : 27);
+      assert.equal(doc.scenes.length, dense ? 14 : 30);
       for (const service of runtime.services) {
         const scene = doc.scenes.find(entry => entry.source?.service === service.id);
         const target = new URL(scene.source.path, service.proxyOrigin);
@@ -91,6 +90,11 @@ try {
       await withBrowser(path.join(root, 'chrome-' + name), async b => {
         await b.call('Page.navigate', { url: app.origin });
         const trigger = '[data-testid="change-sheet-trigger"]';
+        if (count === 0) {
+          await b.wait('[data-board]');
+          assert.equal(await b.query(trigger), false, '无待办时不显示修改单入口');
+          return;
+        }
         await waitFor(async () => await b.text(trigger) === count + ' 项修改', '左下修改数量');
         await b.click(trigger);
         await b.wait('#unified-change-sheet-popover');

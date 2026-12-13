@@ -113,9 +113,29 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   const drafts = styleHistory?.drafts;
   const updateLive = useCallback(() => {
     clearTimeout(wake.current);
-    if (!active || !sources.size) {
+    if (!sources.size) {
       scheduler.current = null;
       setLive(previous => previous.size ? new Map() : previous);
+      return;
+    }
+    if (!active) {
+      scheduler.current = null;
+      // 切离画布标签时释放实时 iframe 预算（P5a/style-handoff 契约），已加载板退回已捕获快照占位而不触发后台请求。
+      setLive(previous => {
+        let changed = false;
+        const next = new Map();
+        for (const [id, display] of previous) {
+          const source = sources.get(id);
+          if (!source || source.offline || display === 'prefetch') {
+            changed = true;
+            continue;
+          }
+          const paused = (display === 'live' || display === 'warm') ? 'snapshot' : display;
+          if (paused !== display) changed = true;
+          next.set(id, paused);
+        }
+        return changed ? next : previous;
+      });
       return;
     }
     scheduler.current ??= createLiveScheduler();

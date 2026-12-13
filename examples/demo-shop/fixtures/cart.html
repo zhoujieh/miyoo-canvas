@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN" data-astryx-theme="stone">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>购物车</title>
+  <link rel="stylesheet" href="/astryx/theme.css">
+  <link rel="stylesheet" href="/shop.css">
+  <script src="/shop.js"></script>
+</head>
+<body>
+<header class="bar">
+  
+  <h1>购物车</h1>
+  <a class="action" href="/addresses.html">管理</a>
+</header>
+<main class="page">
+  <div class="banner">{{promo}}</div>
+  <section class="card">
+    <div class="line">
+  <img class="thumb" src="images/coffee-gift-box.jpg" alt="精装咖啡礼盒">
+  <div class="info">
+    <div class="name">精装咖啡礼盒</div>
+    <div class="muted">深烘 · 8 袋装</div>
+    <div class="row between"><span class="price">128.00</span><span class="stepper"><button type="button" data-step="-1" aria-label="减少">−</button><output>1</output><button type="button" data-step="1" aria-label="增加">+</button></span></div>
+  </div>
+</div>
+    <hr class="divider">
+    <div class="line">
+  <img class="thumb" src="images/ceramic-dripper.jpg" alt="手冲陶瓷滤杯">
+  <div class="info">
+    <div class="name">手冲陶瓷滤杯</div>
+    <div class="muted">米白 · 02 号</div>
+    <div class="row between"><span class="price">40.00</span><span class="stepper"><button type="button" data-step="-1" aria-label="减少">−</button><output>1</output><button type="button" data-step="1" aria-label="增加">+</button></span></div>
+  </div>
+</div>
+  </section>
+  <section class="card">
+    <div class="kv"><span>商品金额</span><span>¥168.00</span></div>
+    <div class="kv"><span>运费</span><span>¥0.00</span></div>
+  </section>
+</main>
+<footer class="dock">
+  <div class="total">合计 <span class="price">168.00</span></div>
+  <a class="btn" href="/shipping.html">去结算</a>
+</footer>
+</body>
+</html>

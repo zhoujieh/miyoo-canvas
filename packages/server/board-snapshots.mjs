@@ -282,6 +282,12 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
   return {
     get,
     peek: key => cache.get(key)?.image,
+    delete(key) {
+      const saved = cache.get(key);
+      if (!saved) return false;
+      bytes -= saved.image.length;
+      return cache.delete(key);
+    },
     async close() {
       closed = true;
       clearTimeout(idle);
@@ -333,6 +339,10 @@ export async function boardSnapshot(request, url, origin, load, snapshots) {
   const context = app ? createHash('sha256').update(JSON.stringify([device, service?.container])).digest('hex') : null;
   const key = JSON.stringify([id, etags.canvas, upstream, input, context]);
   try {
+    if (url.searchParams.get('invalidate') === '1') {
+      snapshots.delete?.(key);
+      return { status: 204 };
+    }
     // 方向预读不得创建页面，过期缓存也不触发后台刷新。
     const body = url.searchParams.get('cached') === '1'
       ? snapshots.peek(key) : await snapshots.get(key, input, url.searchParams.get('refresh') === '1');
