@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,14 +9,24 @@ import { fileURLToPath } from 'node:url';
 import {
   ensureProjectServer,
   fetchServerStatus,
+  isBuiltinExampleProject,
   isCanvasServerPid,
   matchCanvasServerCommand,
   pidAlive,
+  readRecentProjects,
   readServerLock,
+  recordRecentProject,
   stopLegacyProbeIfPresent,
   stopRunningServer,
 } from '../control.mjs';
-import { legacyLockFilePath, legacyProbeLockFilePath, lockFilePath } from '../project-location.mjs';
+import {
+  legacyLockFilePath,
+  legacyProbeLockFilePath,
+  lockFilePath,
+  profileDirFor,
+  projectIdFor,
+  recentProjectsFilePath,
+} from '../project-location.mjs';
 import { acquireLock, start } from '../server.mjs';
 import { RUNTIME_VERSION } from '../version.mjs';
 
@@ -548,4 +558,106 @@ test('非默认端口下的服务启停、MIYOO_PORT 自动加锁与旧锁令牌
 
   assert.equal(await stopRunningServer({ origin, port }), true);
   assert.equal(pidAlive(child.pid), false, '非默认端口携带旧锁令牌时应优雅退出');
+});
+
+test('最近真实项目持久化列表去重置顶、跳过内置示例与损坏兜底', { timeout: 15000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-srv-recent-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projA = path.join(tmp, 'proj-a');
+  const projB = path.join(tmp, 'proj-b');
+  const fakePluginRoot = path.join(tmp, 'plugin');
+  const pluginExample = path.join(fakePluginRoot, 'examples', 'schema-v0');
+  await cp(fixture, projA, { recursive: true });
+  await cp(fixture, projB, { recursive: true });
+  await cp(fixture, pluginExample, { recursive: true });
+
+  const port = await getFreePort();
+  const origin = `http://miyoo.localhost:${port}`;
+
+  t.after(async () => {
+    await stopRunningServer({ origin, port, miyooHomeDir: miyooHome }).catch(() => {});
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 空记录、损坏 JSON 与符号链接文件均安全返回空列表，不抛错。
+  assert.deepEqual(await readRecentProjects({ miyooHomeDir: miyooHome }), { version: 1, projects: [] });
+  await mkdir(miyooHome, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHome), '{broken-json', 'utf8');
+  assert.deepEqual(await readRecentProjects({ miyooHomeDir: miyooHome }), { version: 1, projects: [] });
+
+  // 2) 内置示例不会被记录（包括仓库自带与插件根目录自带示例）。
+  const repoExample = fileURLToPath(fixture);
+  assert.equal(await isBuiltinExampleProject(repoExample), true);
+  assert.equal(await isBuiltinExampleProject(pluginExample, { pluginRoot: fakePluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(projA, { pluginRoot: fakePluginRoot }), false);
+
+  assert.equal(await recordRecentProject({ projectDir: repoExample, miyooHomeDir: miyooHome }), null);
+  assert.equal(
+    await recordRecentProject({ projectDir: pluginExample, miyooHomeDir: miyooHome, pluginRoot: fakePluginRoot }),
+    null,
+  );
+  assert.deepEqual((await readRecentProjects({ miyooHomeDir: miyooHome })).projects, []);
+
+  // 3) 依次记录 A -> B -> A，应按最近使用置顶去重，保留可扩展列表结构。
+  const profileA = profileDirFor(projectIdFor(projA), miyooHome);
+  await mkdir(profileA, { recursive: true });
+  await writeFile(path.join(profileA, 'profile.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    id: projectIdFor(projA),
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173' }],
+  }), 'utf8');
+
+  await recordRecentProject({ projectDir: projA, profileDir: profileA, miyooHomeDir: miyooHome });
+  await recordRecentProject({ projectDir: projB, profileDir: null, miyooHomeDir: miyooHome });
+  let listed = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(listed.version, 1);
+  assert.equal(listed.projects.length, 2);
+  assert.equal(listed.projects[0].projectDir, await realpath(projB));
+  assert.equal(listed.projects[0].profileDir, null);
+  assert.equal(listed.projects[1].projectDir, await realpath(projA));
+  assert.equal(listed.projects[1].profileDir, await realpath(profileA));
+  assert.ok(listed.projects[0].lastUsedAt);
+
+  await recordRecentProject({ projectDir: projA, profileDir: profileA, miyooHomeDir: miyooHome });
+  listed = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(listed.projects.length, 2);
+  assert.equal(listed.projects[0].projectDir, await realpath(projA));
+  assert.equal(listed.projects[1].projectDir, await realpath(projB));
+
+  // 4) ensureProjectServer 启动真实项目时自动持久化（即使未改全局 process.env.MIYOO_HOME）；trackRecent=false 时不覆盖。
+  const started = await ensureProjectServer({
+    projectDir: projB,
+    profileDir: null,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+  });
+  assert.equal(started.action, 'started');
+  listed = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(listed.projects[0].projectDir, await realpath(projB));
+
+  const skippedTrack = await ensureProjectServer({
+    projectDir: pluginExample,
+    profileDir: null,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+    trackRecent: false,
+    pluginRoot: fakePluginRoot,
+  });
+  assert.equal(skippedTrack.action, 'repointed');
+  listed = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(listed.projects[0].projectDir, await realpath(projB), '打开示例不得覆盖最近真实项目记录');
+
+  // 5) 符号链接形式的 recent-projects.json 读取被忽略且写入时原子替换不跟随符号链接。
+  const outsideTarget = path.join(tmp, 'outside.json');
+  await writeFile(outsideTarget, 'KEEP_SAFE', 'utf8');
+  await rm(recentProjectsFilePath(miyooHome), { force: true });
+  await symlink(outsideTarget, recentProjectsFilePath(miyooHome));
+  assert.deepEqual(await readRecentProjects({ miyooHomeDir: miyooHome }), { version: 1, projects: [] });
+  await recordRecentProject({ projectDir: projA, profileDir: profileA, miyooHomeDir: miyooHome });
+  assert.equal(await readFile(outsideTarget, 'utf8'), 'KEEP_SAFE');
+  assert.equal((await lstat(recentProjectsFilePath(miyooHome))).isSymbolicLink(), false);
 });

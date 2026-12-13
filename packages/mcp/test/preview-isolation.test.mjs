@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,13 +12,28 @@ import {
   CANVAS_HOSTNAME,
   canvasOriginFor,
   fetchServerStatus,
+  lockFileExists,
   pidAlive,
+  readRecentProjects,
+  recordRecentProject,
+  samePath,
   stopRunningServer,
 } from '../../../packages/server/control.mjs';
-import { lockFilePath } from '../../../packages/server/project-location.mjs';
+import {
+  lockFilePath,
+  profileDirFor,
+  projectIdFor,
+  recentProjectsFilePath,
+} from '../../../packages/server/project-location.mjs';
 import { RUNTIME_VERSION } from '../../../packages/server/version.mjs';
+import { initProject } from '../init-project.mjs';
 import { resolvePreviewConfig } from '../../../scripts/preview.mjs';
-import { createServerController, ensureRuntimeDropped, SERVER_PORT } from '../../../worker/main.mjs';
+import {
+  createServerController,
+  ensureRuntimeDropped,
+  resolveInitialTarget,
+  SERVER_PORT,
+} from '../../../worker/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const previewScript = fileURLToPath(new URL('../../../scripts/preview.mjs', import.meta.url));
@@ -291,4 +306,312 @@ test('开发预览脚本默认值、临时端口 /api/status 与锁文件隔离�
   const [exitCode] = await once(child, 'exit');
   assert.equal(exitCode, 0);
   await assert.rejects(lstat(expectedLock), { code: 'ENOENT' });
+});
+
+function createFakeOrca(getActiveWorkspacePath) {
+  return {
+    log() {},
+    host: {
+      async call(method) {
+        if (method === 'workspace.readContext') {
+          const wsPath = getActiveWorkspacePath();
+          return wsPath ? { workspaceId: 'ws-1', branch: 'main', displayName: path.basename(wsPath) } : null;
+        }
+        if (method === 'workspace.list') {
+          const wsPath = getActiveWorkspacePath();
+          return { workspaces: wsPath ? [{ id: 'ws-1', path: wsPath }] : [] };
+        }
+        return null;
+      },
+    },
+  };
+}
+
+async function waitForServerExit(origin, port, pid, miyooHome, timeoutMs = 8000) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    const [status, lockPresent] = await Promise.all([
+      fetchServerStatus(origin),
+      lockFileExists(port, miyooHome),
+    ]);
+    if (!status && !pidAlive(pid) && !lockPresent) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(`等待服务退出超时: pid=${pid}, port=${port}`);
+}
+
+test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实项目后三种异常重启均回到原项目', { timeout: 30000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-restart-'));
+  const miyooHome = path.join(tmp, 'home');
+  const pluginRoot = path.join(tmp, 'plugin-root');
+  const pluginExample = path.join(pluginRoot, 'examples', 'schema-v0');
+  const plainWs = path.join(tmp, 'plain-workspace');
+  const projA = path.join(tmp, 'proj-a');
+  await mkdir(plainWs, { recursive: true });
+  await mkdir(projA, { recursive: true });
+  await cp(fixture, pluginExample, { recursive: true });
+
+  const port = await getFreePort();
+  const origin = canvasOriginFor(port);
+  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
+  const prevHome = process.env.MIYOO_HOME;
+  const prevIdle = process.env.MIYOO_IDLE_MS;
+  process.env.MIYOO_HOME = miyooHome;
+
+  t.after(async () => {
+    await stopRunningServer({ origin, port, miyooHomeDir: miyooHome }).catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
+    else process.env.MIYOO_IDLE_MS = prevIdle;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  let activeWsPath = plainWs;
+  const controller = createServerController({
+    orca: createFakeOrca(() => activeWsPath),
+    pluginRoot,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '250' },
+  });
+
+  // 1) 从未用过真实项目，当前工作区无画板时，首次启动打开插件自带示例，且不记录为真实项目。
+  const firstStart = await controller.ensureServerRunning();
+  assert.equal(firstStart.action, 'started');
+  assert.equal(firstStart.status.projectDir, await realpath(pluginExample));
+  await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
+
+  // 2) 通过 miyoo_init_project 在非 47631 临时端口初始化真实项目 A（同时模拟空闲退出阈值 MIYOO_IDLE_MS=250）：
+  //    非 47631 端口的 initProject 本身不得写入最近项目记录；随后由受管端口上的插件控制器识别并持久化 A。
+  process.env.MIYOO_IDLE_MS = '250';
+  const initRes = await initProject({
+    workspaceRoot: projA,
+    serverOrigin: origin,
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+  });
+  process.env.MIYOO_IDLE_MS = prevIdle ?? '';
+  if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
+
+  assert.equal(initRes.ok, true);
+  assert.equal(initRes.server.action, 'repointed');
+  const realProjA = await realpath(projA);
+  const expectedProfileA = profileDirFor(projectIdFor(realProjA), miyooHome);
+  assert.equal(initRes.server.status.projectDir, realProjA);
+  assert.equal(await samePath(initRes.server.status.profileDir, expectedProfileA), true);
+  await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
+
+  // 3a) 受管端口上的插件控制器巡检到真实项目后，持久化最近项目记录。
+  await controller.checkAndRestartIfNeeded();
+  const recorded = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(recorded.version, 1);
+  assert.equal(recorded.projects.length, 1);
+  assert.equal(recorded.projects[0].projectDir, realProjA);
+  assert.equal(await samePath(recorded.projects[0].profileDir, expectedProfileA), true);
+
+  // 3b) 情况一：空闲退出（删掉锁文件），心跳重启后 /api/status 的项目仍是 A。
+  const pidBeforeIdle = initRes.server.status.pid;
+  await waitForServerExit(origin, port, pidBeforeIdle, miyooHome);
+  const afterIdle = await controller.checkAndRestartIfNeeded();
+  assert.equal(afterIdle.action, 'started');
+  assert.notEqual(afterIdle.status.pid, pidBeforeIdle);
+  const statusAfterIdle = await fetchServerStatus(origin);
+  assert.equal(statusAfterIdle?.projectDir, realProjA);
+  assert.equal(await samePath(statusAfterIdle?.profileDir, expectedProfileA), true);
+
+  // 3b) 情况二：进程被强杀（SIGKILL），心跳重启后 /api/status 的项目仍是 A。
+  const pidBeforeKill = afterIdle.status.pid;
+  process.kill(pidBeforeKill, 'SIGKILL');
+  const killDeadline = performance.now() + 5000;
+  while (performance.now() < killDeadline && pidAlive(pidBeforeKill)) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(pidAlive(pidBeforeKill), false);
+
+  const afterKill = await controller.checkAndRestartIfNeeded();
+  assert.equal(afterKill.action, 'started');
+  assert.notEqual(afterKill.status.pid, pidBeforeKill);
+  const statusAfterKill = await fetchServerStatus(origin);
+  assert.equal(statusAfterKill?.projectDir, realProjA);
+  assert.equal(await samePath(statusAfterKill?.profileDir, expectedProfileA), true);
+
+  // 3c) 情况三：锁文件丢失，服务退出后心跳重启，/api/status 的项目仍是 A。
+  const pidBeforeLockLoss = afterKill.status.pid;
+  await rm(lockFilePath(port, miyooHome), { force: true });
+  process.kill(pidBeforeLockLoss, 'SIGKILL');
+  const lockKillDeadline = performance.now() + 5000;
+  while (performance.now() < lockKillDeadline && pidAlive(pidBeforeLockLoss)) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  assert.equal(await lockFileExists(port, miyooHome), false);
+
+  const afterLockLoss = await controller.checkAndRestartIfNeeded();
+  assert.equal(afterLockLoss.action, 'started');
+  const statusAfterLockLoss = await fetchServerStatus(origin);
+  assert.equal(statusAfterLockLoss?.projectDir, realProjA);
+  assert.equal(await samePath(statusAfterLockLoss?.profileDir, expectedProfileA), true);
+});
+
+test('Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录 > 示例）及记录目录被删回退不报错', { timeout: 25000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-fallback-'));
+  const miyooHome = path.join(tmp, 'home');
+  const pluginRoot = path.join(tmp, 'plugin-root');
+  const pluginExample = path.join(pluginRoot, 'examples', 'schema-v0');
+  const plainWs = path.join(tmp, 'plain-ws');
+  const projA = path.join(tmp, 'proj-a');
+  const projB = path.join(tmp, 'proj-b');
+  const projC = path.join(tmp, 'proj-c');
+  await mkdir(plainWs, { recursive: true });
+  await cp(fixture, pluginExample, { recursive: true });
+  await cp(fixture, projA, { recursive: true });
+  await cp(fixture, projB, { recursive: true });
+  await cp(fixture, projC, { recursive: true });
+
+  const port = await getFreePort();
+  const origin = canvasOriginFor(port);
+  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  t.after(async () => {
+    await stopRunningServer({ origin, port, miyooHomeDir: miyooHome }).catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  let activeWsPath = projA;
+  const orca = createFakeOrca(() => activeWsPath);
+  const controller = createServerController({
+    orca,
+    pluginRoot,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+  });
+
+  // 1) 通过工作区 A 启动，记录 A；随后停止服务并用非画板工作区启动，应优先选最近记录 A（即使残留锁指向示例）。
+  await controller.ensureServerRunning();
+  await stopRunningServer({ origin, port, miyooHomeDir: miyooHome });
+  activeWsPath = plainWs;
+
+  await mkdir(path.dirname(lockFilePath(port, miyooHome)), { recursive: true });
+  await writeFile(lockFilePath(port, miyooHome), JSON.stringify({
+    pid: 999999,
+    port,
+    projectDir: pluginExample,
+    profileDir: null,
+  }), { mode: 0o600 });
+
+  let resolved = await resolveInitialTarget(orca, pluginRoot, port, miyooHome);
+  assert.equal(resolved.projectDir, await realpath(projA));
+  assert.equal(resolved.isExample, false);
+
+  // 2) 若锁文件指向另一个有效真实项目 B，锁文件优先于最近记录 A。
+  await writeFile(lockFilePath(port, miyooHome), JSON.stringify({
+    pid: 999999,
+    port,
+    projectDir: projB,
+    profileDir: null,
+  }), { mode: 0o600 });
+  resolved = await resolveInitialTarget(orca, pluginRoot, port, miyooHome);
+  assert.equal(await samePath(resolved.projectDir, projB), true);
+
+  // 3) 若当前选中工作区 C 有画板，工作区优先于锁和最近记录。
+  activeWsPath = projC;
+  resolved = await resolveInitialTarget(orca, pluginRoot, port, miyooHome);
+  assert.equal(resolved.projectDir, await realpath(projC));
+
+  // 启动工作区 C 后，最近项目列表顶项更新为 C。
+  await controller.ensureServerRunning();
+  const listed = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(listed.projects[0].projectDir, await realpath(projC));
+
+  // 4) 删除记录目录 C 且停服删锁，切换到无画板工作区后重启：不报错并回退到自带示例。
+  await stopRunningServer({ origin, port, miyooHomeDir: miyooHome });
+  await rm(lockFilePath(port, miyooHome), { force: true });
+  await rm(projC, { recursive: true, force: true });
+  activeWsPath = plainWs;
+
+  const fallbackRes = await controller.checkAndRestartIfNeeded();
+  assert.equal(fallbackRes.action, 'started');
+  assert.equal(fallbackRes.status.projectDir, await realpath(pluginExample));
+});
+
+test('Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目，非 47631 端口初始化不改写安装版记录', { timeout: 20000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-port-guard-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projInstalled = path.join(tmp, 'proj-installed');
+  const projTest = path.join(tmp, 'proj-test');
+  await cp(fixture, projInstalled, { recursive: true });
+  await mkdir(projTest, { recursive: true });
+
+  const tempPort = await getFreePort();
+  const tempOrigin = canvasOriginFor(tempPort);
+  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
+  const prevHome = process.env.MIYOO_HOME;
+  const prevIdle = process.env.MIYOO_IDLE_MS;
+  process.env.MIYOO_HOME = miyooHome;
+
+  t.after(async () => {
+    await stopRunningServer({ origin: tempOrigin, port: tempPort, miyooHomeDir: miyooHome }).catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
+    else process.env.MIYOO_IDLE_MS = prevIdle;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 先写入安装版上次真实项目记录，再在非 47631 临时端口真实调用 initProject 启动测试项目，记录必须保持不变。
+  await recordRecentProject({ projectDir: projInstalled, profileDir: null, miyooHomeDir: miyooHome });
+  process.env.MIYOO_IDLE_MS = '60000';
+  const tempRes = await initProject({
+    workspaceRoot: projTest,
+    serverOrigin: tempOrigin,
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+  });
+  assert.equal(tempRes.ok, true);
+  assert.equal(tempRes.server.action, 'started');
+  assert.equal(tempRes.server.status.port, tempPort);
+  assert.equal(tempRes.server.status.projectDir, await realpath(projTest));
+
+  const recentAfterTemp = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(recentAfterTemp.projects.length, 1);
+  assert.equal(recentAfterTemp.projects[0].projectDir, await realpath(projInstalled));
+
+  // 2) 不触碰本机 47631，通过注入 ensureServer 校验 47631 与非 47631 传入的 trackRecent 标记。
+  const calls = [];
+  const fakeEnsureServer = async (opts) => {
+    calls.push({ port: opts.port, trackRecent: opts.trackRecent });
+    return { action: 'started', origin: canvasOriginFor(opts.port), status: { ok: true, port: opts.port } };
+  };
+  await initProject({
+    workspaceRoot: projTest,
+    serverOrigin: canvasOriginFor(SERVER_PORT),
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+    ensureServer: fakeEnsureServer,
+  });
+  await initProject({
+    workspaceRoot: projTest,
+    serverOrigin: tempOrigin,
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+    ensureServer: fakeEnsureServer,
+  });
+  assert.deepEqual(calls, [
+    { port: 47631, trackRecent: true },
+    { port: tempPort, trackRecent: false },
+  ]);
 });
