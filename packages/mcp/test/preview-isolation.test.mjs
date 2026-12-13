@@ -15,6 +15,7 @@ import {
   lockFileExists,
   pidAlive,
   readRecentProjects,
+  recordRecentProject,
   samePath,
   stopRunningServer,
 } from '../../../packages/server/control.mjs';
@@ -383,7 +384,8 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   assert.equal(firstStart.status.projectDir, await realpath(pluginExample));
   await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
 
-  // 2) 通过 miyoo_init_project 初始化真实项目 A（同时模拟空闲退出阈值 MIYOO_IDLE_MS=250）。
+  // 2) 通过 miyoo_init_project 在非 47631 临时端口初始化真实项目 A（同时模拟空闲退出阈值 MIYOO_IDLE_MS=250）：
+  //    非 47631 端口的 initProject 本身不得写入最近项目记录；随后由受管端口上的插件控制器识别并持久化 A。
   process.env.MIYOO_IDLE_MS = '250';
   const initRes = await initProject({
     workspaceRoot: projA,
@@ -401,18 +403,15 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   const expectedProfileA = profileDirFor(projectIdFor(realProjA), miyooHome);
   assert.equal(initRes.server.status.projectDir, realProjA);
   assert.equal(await samePath(initRes.server.status.profileDir, expectedProfileA), true);
+  await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
 
+  // 3a) 受管端口上的插件控制器巡检到真实项目后，持久化最近项目记录。
+  await controller.checkAndRestartIfNeeded();
   const recorded = await readRecentProjects({ miyooHomeDir: miyooHome });
   assert.equal(recorded.version, 1);
   assert.equal(recorded.projects.length, 1);
   assert.equal(recorded.projects[0].projectDir, realProjA);
   assert.equal(await samePath(recorded.projects[0].profileDir, expectedProfileA), true);
-
-  // 3a) 心跳巡检时若服务已运行真实项目但尚无记录（如升级前启动或手工拉起），应自动补录进最近列表。
-  await rm(recentProjectsFilePath(miyooHome), { force: true });
-  await controller.checkAndRestartIfNeeded();
-  const backfilled = await readRecentProjects({ miyooHomeDir: miyooHome });
-  assert.equal(backfilled.projects[0]?.projectDir, realProjA);
 
   // 3b) 情况一：空闲退出（删掉锁文件），心跳重启后 /api/status 的项目仍是 A。
   const pidBeforeIdle = initRes.server.status.pid;
@@ -543,4 +542,76 @@ test('Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录
   const fallbackRes = await controller.checkAndRestartIfNeeded();
   assert.equal(fallbackRes.action, 'started');
   assert.equal(fallbackRes.status.projectDir, await realpath(pluginExample));
+});
+
+test('Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目，非 47631 端口初始化不改写安装版记录', { timeout: 20000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue40-port-guard-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projInstalled = path.join(tmp, 'proj-installed');
+  const projTest = path.join(tmp, 'proj-test');
+  await cp(fixture, projInstalled, { recursive: true });
+  await mkdir(projTest, { recursive: true });
+
+  const tempPort = await getFreePort();
+  const tempOrigin = canvasOriginFor(tempPort);
+  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
+  const prevHome = process.env.MIYOO_HOME;
+  const prevIdle = process.env.MIYOO_IDLE_MS;
+  process.env.MIYOO_HOME = miyooHome;
+
+  t.after(async () => {
+    await stopRunningServer({ origin: tempOrigin, port: tempPort, miyooHomeDir: miyooHome }).catch(() => {});
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
+    else process.env.MIYOO_IDLE_MS = prevIdle;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 先写入安装版上次真实项目记录，再在非 47631 临时端口真实调用 initProject 启动测试项目，记录必须保持不变。
+  await recordRecentProject({ projectDir: projInstalled, profileDir: null, miyooHomeDir: miyooHome });
+  process.env.MIYOO_IDLE_MS = '60000';
+  const tempRes = await initProject({
+    workspaceRoot: projTest,
+    serverOrigin: tempOrigin,
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+  });
+  assert.equal(tempRes.ok, true);
+  assert.equal(tempRes.server.action, 'started');
+  assert.equal(tempRes.server.status.port, tempPort);
+  assert.equal(tempRes.server.status.projectDir, await realpath(projTest));
+
+  const recentAfterTemp = await readRecentProjects({ miyooHomeDir: miyooHome });
+  assert.equal(recentAfterTemp.projects.length, 1);
+  assert.equal(recentAfterTemp.projects[0].projectDir, await realpath(projInstalled));
+
+  // 2) 不触碰本机 47631，通过注入 ensureServer 校验 47631 与非 47631 传入的 trackRecent 标记。
+  const calls = [];
+  const fakeEnsureServer = async (opts) => {
+    calls.push({ port: opts.port, trackRecent: opts.trackRecent });
+    return { action: 'started', origin: canvasOriginFor(opts.port), status: { ok: true, port: opts.port } };
+  };
+  await initProject({
+    workspaceRoot: projTest,
+    serverOrigin: canvasOriginFor(SERVER_PORT),
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+    ensureServer: fakeEnsureServer,
+  });
+  await initProject({
+    workspaceRoot: projTest,
+    serverOrigin: tempOrigin,
+    serverScript,
+    canvasDist,
+    args: { serviceOrigin: 'http://127.0.0.1:5173' },
+    ensureServer: fakeEnsureServer,
+  });
+  assert.deepEqual(calls, [
+    { port: 47631, trackRecent: true },
+    { port: tempPort, trackRecent: false },
+  ]);
 });

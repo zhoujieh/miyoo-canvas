@@ -5,6 +5,7 @@ import { canvasOriginFor, ensureProjectServer } from '../server/control.mjs';
 import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
+  DEFAULT_SERVER_PORT,
   profileDirFor,
   projectIdFor,
   resolveProjectLocation,
@@ -105,6 +106,7 @@ export async function initProject({
   serverScript,
   canvasDist,
   args = {},
+  ensureServer = ensureProjectServer,
 }) {
   let targetBase = workspaceRoot;
   if (args.project !== undefined) {
@@ -211,15 +213,16 @@ export async function initProject({
   }
 
   const parsedOrigin = new URL(serverOrigin);
-  const port = Number(parsedOrigin.port || process.env.MIYOO_PORT || 47631);
+  const port = Number(parsedOrigin.port || process.env.MIYOO_PORT || DEFAULT_SERVER_PORT);
   let serverResult = null;
   if (args.startServer !== false) {
-    serverResult = await ensureProjectServer({
+    serverResult = await ensureServer({
       projectDir: mainRoot,
       profileDir,
       port,
       serverScript,
       canvasDist,
+      trackRecent: port === DEFAULT_SERVER_PORT,
     });
   }
 

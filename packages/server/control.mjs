@@ -242,6 +242,7 @@ export function localRequest(origin, pathname, { method = 'GET', headers = {}, b
       reqHeaders['Content-Type'] = 'application/json';
     }
     const req = http.request({
+      agent: false,
       host: connectHost,
       port: Number(parsed.port) || 80,
       path: parsed.pathname + parsed.search,
