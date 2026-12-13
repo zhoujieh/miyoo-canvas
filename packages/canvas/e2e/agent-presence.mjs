@@ -10,27 +10,30 @@ import { agentDisplayColor, agentPalette } from '../src/agents/agent-palette.mjs
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-presence-e2e-'));
 const project = path.join(temporary, 'project');
+const oldHome = process.env.MIYOO_HOME;
+process.env.MIYOO_HOME = path.join(temporary, 'home');
+let app;
 await cp(new URL('../../../examples/schema-v0/', import.meta.url), project, { recursive: true });
-const app = await start({ project, port: 0 });
-const tools = createCanvasTools({ project, server: app.origin });
 const local = { agentId: 'codex-checkout', name: 'Codex', color: agentPalette[0], boardId: 'incremental-checkout', sceneId: 'checkout-flow' };
 const remote = { agentId: 'gemini-state', name: 'Gemini', color: agentPalette[4], boardId: 'incremental-state', sceneId: 'checkout-states' };
 const reviewer = { agentId: 'claude-review', name: 'Claude', color: agentPalette[5], boardId: local.boardId, sceneId: local.sceneId };
 const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
 const board = agent => '[data-board="' + agent.boardId + '"]';
 const pill = agent => '[data-agent-follow="' + agent.agentId + '"]';
-const set = (agent, patch = {}) => tools('miyoo_set_presence', { ...agent, ...patch });
-const clear = agent => tools('miyoo_clear_presence', { agentId: agent.agentId });
 const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
 
 try {
+  app = await start({ project, port: 0 });
+  const tools = createCanvasTools({ project, server: app.origin });
+  const set = (agent, patch = {}) => tools('miyoo_set_presence', { ...agent, ...patch });
+  const clear = agent => tools('miyoo_clear_presence', { agentId: agent.agentId });
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait('[data-board="cart-ready"]');
     assert.equal(await b.query('[data-agent-status-pill]'), false);
     await Promise.all([
       tools('miyoo_upsert_board', { boardId: local.boardId, parent: local.sceneId, title: '增量结算页',
-        x: 2500, y: 130, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: local.agentId,
+        x: 2180, y: 130, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: local.agentId,
         agentName: local.name, label: '构建结算页' }),
       tools('miyoo_upsert_board', { boardId: remote.boardId, parent: remote.sceneId, title: '支付异常页',
         x: 2800, y: 100, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: remote.agentId,
@@ -50,7 +53,7 @@ try {
     const expectedColors = [local, reviewer].map(agent =>
       'rgb(' + agentDisplayColor(agent).slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')');
     assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), pill(remote)), /异常与补充状态/);
-    await b.wait(board(local) + '[data-agent-working]');
+    await waitFor(() => b.query(board(local) + '[data-agent-working]'), board(local) + '[data-agent-working]', 8000);
     await b.wait(cursor(local));
     await b.wait(cursor(reviewer));
     assert.equal(await b.query(cursor(remote)), false);
@@ -153,6 +156,8 @@ try {
     console.log('实测 完成态切换、TTL 与 DELETE 回收、项目描述文件字节无 Presence 残留通过');
   });
 } finally {
-  await app.close();
+  await app?.close();
+  if (oldHome === undefined) delete process.env.MIYOO_HOME;
+  else process.env.MIYOO_HOME = oldHome;
   await rm(temporary, { recursive: true, force: true });
 }
