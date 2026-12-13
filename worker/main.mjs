@@ -314,15 +314,16 @@ async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHo
 
 async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
   const recent = await readRecentProjects({ miyooHomeDir });
-  // #40 先只使用最近一条真实项目记录；后续 #33 可按列表扩展多项目。
-  const latest = recent.projects[0];
-  if (!latest?.projectDir) return null;
-  if (await isBuiltinExampleProject(latest.projectDir, { pluginRoot })) return null;
-  if (!(await hasCanvasProject(latest.projectDir))) return null;
-  return {
-    projectDir: latest.projectDir,
-    profileDir: await resolveEffectiveProfile(latest.profileDir, latest.projectDir, miyooHomeDir),
-  };
+  for (const item of recent.projects) {
+    if (!item?.projectDir) continue;
+    if (await isBuiltinExampleProject(item.projectDir, { pluginRoot })) continue;
+    if (!(await hasCanvasProject(item.projectDir))) continue;
+    return {
+      projectDir: item.projectDir,
+      profileDir: await resolveEffectiveProfile(item.profileDir, item.projectDir, miyooHomeDir),
+    };
+  }
+  return null;
 }
 
 async function hasCanvasProject(projectRoot) {
@@ -464,30 +465,15 @@ export function createServerController({
     if (!current?.ok || current.port !== port || current.version !== expectedVersion) {
       return ensureServerRunning();
     }
-    if (current.projectDir &&
-        !(await isBuiltinExampleProject(current.projectDir, { pluginRoot })) &&
-        await hasCanvasProject(current.projectDir)) {
-      const recent = await readRecentProjects({ miyooHomeDir: scopedHome });
-      const latest = recent.projects[0];
-      const expectedProfile = current.profileDir ?? null;
-      if (!latest ||
-          !(await samePath(latest.projectDir, current.projectDir)) ||
-          !(await samePath(latest.profileDir ?? null, expectedProfile))) {
-        await recordRecentProject({
-          projectDir: current.projectDir,
-          profileDir: expectedProfile,
-          projectId: current.projectId,
-          miyooHomeDir: scopedHome,
-          pluginRoot,
-        }).catch(() => {});
-      }
-    }
     return { action: 'running', status: current, origin };
   }
 
   async function refreshStatusBar() {
     const status = await fetchServerStatus(origin);
-    const label = status?.projectDir ? path.basename(status.projectDir) : 'idle';
+    const count = Array.isArray(status?.projects) ? status.projects.length : 0;
+    const label = count > 1
+      ? `${count} 个项目`
+      : (status?.projectDir ? path.basename(status.projectDir) : 'idle');
     const text = status?.ok ? 'MiYoo ●' : 'MiYoo ○';
     const tooltip = status?.ok
       ? `MiYoo Canvas ${origin} (${label}, v${status.version})`
@@ -557,6 +543,21 @@ export default async function activate(orca) {
     }, null, 2);
   });
 
+  async function resolveOpenUrl(workspace) {
+    const status = await fetchServerStatus(CANVAS_ORIGIN);
+    if (workspace?.path && Array.isArray(status?.projects)) {
+      const location = await resolveProjectLocation(workspace.path).catch(() => null);
+      if (location?.root) {
+        for (const item of status.projects) {
+          if (item?.slug && item?.projectDir && await samePath(item.projectDir, location.root)) {
+            return `${CANVAS_ORIGIN}/${item.slug}/`;
+          }
+        }
+      }
+    }
+    return CANVAS_ORIGIN + '/';
+  }
+
   orca.commands.register('miyoo.canvas.openOrcaTab', async () => {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (!status?.ok) {
@@ -564,14 +565,15 @@ export default async function activate(orca) {
       await controller.refreshStatusBar();
     }
     const workspace = await readActiveWorkspace(orca);
+    const targetUrl = await resolveOpenUrl(workspace);
     const selector = workspace?.workspaceId || 'active';
     const attempts = [];
     for (const cmd of ['orca', ORCA_FALLBACK]) {
-      const result = await runExec(cmd, ['tab', 'create', '--url', CANVAS_ORIGIN + '/', '--worktree', selector, '--json']);
+      const result = await runExec(cmd, ['tab', 'create', '--url', targetUrl, '--worktree', selector, '--json']);
       attempts.push(result);
       if (result.ok) break;
     }
-    return JSON.stringify({ origin: CANVAS_ORIGIN, workspace, attempts }, null, 2);
+    return JSON.stringify({ origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts }, null, 2);
   });
 
   orca.commands.register('miyoo.canvas.openSystem', async () => {
@@ -580,8 +582,10 @@ export default async function activate(orca) {
       await controller.ensureServerRunning().catch(() => null);
       await controller.refreshStatusBar();
     }
-    const result = await openSystemUrl(CANVAS_ORIGIN + '/');
-    return JSON.stringify({ origin: CANVAS_ORIGIN, result }, null, 2);
+    const workspace = await readActiveWorkspace(orca);
+    const targetUrl = await resolveOpenUrl(workspace);
+    const result = await openSystemUrl(targetUrl);
+    return JSON.stringify({ origin: CANVAS_ORIGIN, url: targetUrl, result }, null, 2);
   });
 }
 

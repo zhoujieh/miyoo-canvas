@@ -39,7 +39,7 @@ try {
       iconPathCount: document.querySelectorAll('.canvas-controls [aria-keyshortcuts="Meta+. Tab"] svg path').length,
     }));
 
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(deskHideBtn);
     await waitFor(async () => (await state()).edges > 0 && (await state()).pins > 0, '等待初始连线与标注钉加载');
 

@@ -14,6 +14,76 @@ const execFileAsync = promisify(execFile);
 const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const reservedIds = new Set(['canvas', 'www', 'api', 'miyoo']);
 
+export const SLUG_MIN_LENGTH = 2;
+export const SLUG_MAX_LENGTH = 24;
+export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const RESERVED_SLUGS = new Set([
+  'api', 'assets', 'ui', '__miyoo', 'projects', 'status', 'health', 'settings', 'static',
+  'favicon.ico', 'robots.txt', 'canvas', 'www', 'miyoo', 'localhost',
+]);
+
+export function normalizeSlugSegment(raw) {
+  return String(raw ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function truncateSlug(slug, maxLen = SLUG_MAX_LENGTH) {
+  if (typeof slug !== 'string') return '';
+  if (slug.length <= maxLen) return slug.replace(/^-+|-+$/g, '');
+  const slice = slug.slice(0, maxLen);
+  if (slug[maxLen] && slug[maxLen] !== '-') {
+    const lastDash = slice.lastIndexOf('-');
+    if (lastDash >= SLUG_MIN_LENGTH) {
+      return slice.slice(0, lastDash).replace(/^-+|-+$/g, '');
+    }
+  }
+  return slice.replace(/^-+|-+$/g, '');
+}
+
+export function isValidSlug(slug) {
+  return typeof slug === 'string' &&
+    slug.length >= SLUG_MIN_LENGTH &&
+    slug.length <= SLUG_MAX_LENGTH &&
+    !slug.includes('.') &&
+    !slug.includes('--') &&
+    !slug.startsWith('xn-') &&
+    SLUG_PATTERN.test(slug) &&
+    !RESERVED_SLUGS.has(slug);
+}
+
+export function deriveBaseSlug(projectDir, explicitSlug) {
+  if (explicitSlug !== undefined) {
+    if (!isValidSlug(explicitSlug)) {
+      throw new Error(
+        `项目短名无效「${explicitSlug}」：须为 2–24 个小写字母/数字/单连字符，不能以 xn- 开头，不能含 -- 或 .，也不能使用保留词`,
+      );
+    }
+    return explicitSlug;
+  }
+  const rawName = path.basename(path.resolve(projectDir));
+  let base = normalizeSlugSegment(rawName);
+  if (base.length < SLUG_MIN_LENGTH) {
+    throw new Error(
+      `项目目录名「${rawName}」清洗后不足 ${SLUG_MIN_LENGTH} 个英文/数字字符，请在 miyoo_init_project 传入英文短名 slug（2–24 个小写字母/数字/连字符）`,
+    );
+  }
+  if (base.startsWith('xn-')) {
+    base = 'p-' + base;
+  }
+  base = truncateSlug(base, SLUG_MAX_LENGTH);
+  if (RESERVED_SLUGS.has(base)) {
+    base = truncateSlug(base, SLUG_MAX_LENGTH - 4) + '-app';
+  }
+  if (!isValidSlug(base)) {
+    throw new Error(
+      `项目目录名「${rawName}」无法生成合法短名，请在 miyoo_init_project 传入英文短名 slug`,
+    );
+  }
+  return base;
+}
+
 export const DEFAULT_SERVER_PORT = 47631;
 
 export function miyooHome(overrideHome) {

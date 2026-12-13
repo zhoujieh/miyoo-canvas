@@ -1,11 +1,19 @@
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
-import { canvasOriginFor, ensureProjectServer } from '../server/control.mjs';
+import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import {
+  allocateSlugInList,
+  canvasOriginFor,
+  ensureProjectServer,
+  readRecentProjects,
+  samePath,
+} from '../server/control.mjs';
 import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
   DEFAULT_SERVER_PORT,
+  deriveBaseSlug,
+  isValidSlug,
   profileDirFor,
   projectIdFor,
   resolveProjectLocation,
@@ -159,11 +167,31 @@ export async function initProject({
   const title = (typeof args.title === 'string' && args.title.trim()) ? args.title.trim() : path.basename(mainRoot);
   const created = { profile: false, canvas: false, layout: false };
 
+  let profileRead = hasProfile ? await read(profileFile) : null;
+  const recent = await readRecentProjects();
+  let matchedRecent = null;
+  const otherRecent = [];
+  for (const item of recent.projects) {
+    if (!matchedRecent && await samePath(item.projectDir, mainRoot)) {
+      matchedRecent = item;
+    } else {
+      otherRecent.push(item);
+    }
+  }
+  const existingProfileSlug = isValidSlug(profileRead?.data?.slug) ? profileRead.data.slug : null;
+  const initialSlug = args.slug !== undefined
+    ? allocateSlugInList(mainRoot, otherRecent, { explicitSlug: args.slug })
+    : allocateSlugInList(mainRoot, otherRecent, {
+        profileSlug: existingProfileSlug,
+        matchedSlug: matchedRecent?.slug,
+      });
+
   let profileData = hasProfile
-    ? (await read(profileFile)).data
+    ? { ...profileRead.data, slug: initialSlug }
     : {
         schema: SCHEMA_VERSION,
         id: projectId,
+        slug: initialSlug,
         name: title,
         codeRoot: mainRoot,
         ...(services ? { services } : {}),
@@ -202,6 +230,8 @@ export async function initProject({
   if (!hasProfile) {
     await write(profileFile, profileData, { expectedEtag: null });
     created.profile = true;
+  } else if (profileRead.data.slug !== initialSlug) {
+    await patch(profileFile, { slug: initialSlug }, { expectedEtag: profileRead.etag });
   }
   if (!hasCanvas) {
     await write(canvasFile, canvasData, { expectedEtag: null });
@@ -219,16 +249,20 @@ export async function initProject({
     serverResult = await ensureServer({
       projectDir: mainRoot,
       profileDir,
+      slug: initialSlug,
+      title,
       port,
       serverScript,
       canvasDist,
       trackRecent: port === DEFAULT_SERVER_PORT,
     });
   }
+  const finalSlug = serverResult?.project?.slug ?? serverResult?.status?.slug ?? initialSlug;
 
   return {
     ok: true,
-    url: `${canvasOriginFor(port)}/`,
+    slug: finalSlug,
+    url: `${canvasOriginFor(port)}/${finalSlug}/`,
     projectId,
     projectDir: mainRoot,
     resolvedFrom: location.inputDir,

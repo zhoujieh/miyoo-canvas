@@ -136,7 +136,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   ]);
   const prior = await c.tool('miyoo_get_state', {});
   assert.ok(prior.groups.length && prior.pages.length && prior.boards.length);
-  const response = await fetch(app.origin + '/api/events', { signal: AbortSignal.timeout(8000) });
+  const response = await fetch(app.origin + '/' + app.slug + '/api/events', { signal: AbortSignal.timeout(8000) });
   const next = await eventReader(response);
   assert.deepEqual(await next(), []);
   const boardId = 'generated-board';
@@ -268,7 +268,8 @@ test('miyoo_init_project 端口推断、需确认、幂等、路径安全与服�
   // 首次初始化推断端口并拉起服务。
   const first = await c1.tool('miyoo_init_project', { startServer: true });
   assert.equal(first.ok, true);
-  assert.equal(first.url, origin + '/');
+  assert.equal(first.slug, 'vite-app');
+  assert.equal(first.url, origin + '/vite-app/');
   assert.deepEqual(first.created, { profile: true, canvas: true, layout: true });
   assert.equal(first.inferredService.origin, 'http://127.0.0.1:5175');
   assert.deepEqual(first.needsConfirmation, []);
@@ -295,15 +296,16 @@ test('miyoo_init_project 端口推断、需确认、幂等、路径安全与服�
   assert.equal(second.server.action, 'running');
   assert.deepEqual(await Promise.all(files.map(file => readFile(file, 'utf8'))), beforeBytes);
 
-  // 无 package.json 时提示需确认，且切换第二个项目时服务重新指向且不污染原项目。
+  // 无 package.json 时提示需确认，且初始化第二个项目时不重启、不顶掉原项目，两项目同时可用。
   const secondProj = await cBare.tool('miyoo_init_project', { startServer: true });
   assert.equal(secondProj.needsConfirmation.length, 1);
-  assert.equal(secondProj.server.action, 'repointed');
+  assert.equal(secondProj.server.action, 'running');
+  assert.equal(secondProj.server.status.pid, first.server.status.pid);
   assert.deepEqual(await Promise.all(files.map(file => readFile(file, 'utf8'))), beforeBytes);
   const bareStatus = await cBare.tool('miyoo_status', {});
   assert.equal(bareStatus.server.matchesCurrentProject, true);
-  const firstStatusAfterRepoint = await c1.tool('miyoo_status', {});
-  assert.equal(firstStatusAfterRepoint.server.matchesCurrentProject, false);
+  const firstStatusAfterSecondInit = await c1.tool('miyoo_status', {});
+  assert.equal(firstStatusAfterSecondInit.server.matchesCurrentProject, true);
 });
 
 test('miyoo_upsert_board 自动摆放、并发不重叠、连线与级联删除保护', { timeout: 10000 }, async t => {
@@ -800,8 +802,8 @@ test('MCP 默认使用 miyoo.localhost、拒绝旧域名主机并原样透传显
     MIYOO_PORT: String(defaultPort),
   });
   const initDefault = await cDefault.tool('miyoo_init_project', { startServer: false, serviceOrigin: 'http://127.0.0.1:5173' });
-  assert.equal(initDefault.url, `${canvasOriginFor(defaultPort)}/`);
-  assert.equal(initDefault.url, `http://${CANVAS_HOSTNAME}:${defaultPort}/`);
+  assert.equal(initDefault.url, `${canvasOriginFor(defaultPort)}/${initDefault.slug}/`);
+  assert.equal(initDefault.url, `http://${CANVAS_HOSTNAME}:${defaultPort}/${initDefault.slug}/`);
 
   // 3) 显式设置 MIYOO_SERVER（如 127.0.0.1 或旧域名）原样使用，不被静默替换；旧域名在 createCanvasTools 校验时直接报错。
   const explicitPort = await getFreePort();

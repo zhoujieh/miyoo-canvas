@@ -91,7 +91,7 @@ test('代理 Host 精确匹配、请求头改写、响应错误与回环监听',
 
 test('来源和别名跨服务重叠拒绝，非回环来源拒绝代理', async t => {
   const f = await fixture(t);
-  const config = () => f.request('/api/canvas', { headers: { Host: f.canvasHost } });
+  const config = () => f.request('/' + f.app.slug + '/api/canvas', { headers: { Host: f.canvasHost } });
   f.profile.services.push({ id: 'other', origin: f.service.aliases[0] });
   await f.configure();
   assert.equal((await f.request('/')).status, 421);
@@ -310,7 +310,7 @@ test('同源写请求直接转发上游，外站跨站写请求拒绝，旧 writ
   ]) {
     f.service.writes = legacyWrites;
     await f.configure();
-    const canvasRes = await f.request('/api/canvas', { headers: { Host: f.canvasHost } });
+    const canvasRes = await f.request('/' + f.app.slug + '/api/canvas', { headers: { Host: f.canvasHost } });
     assert.equal(canvasRes.status, 200);
     assert.deepEqual((JSON.parse(canvasRes.body).diagnostics ?? []).filter(d => d.level === 'error'), []);
     for (const method of ['POST', 'PUT', 'DELETE']) {
@@ -373,7 +373,7 @@ test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配�
   canvas.scenes.push({ id: 'direct-board', source: { kind: 'url', service: 'direct', path: '/' } });
   await writeFile(canvasFile, JSON.stringify(canvas));
   await f.configure();
-  const data = await f.request('/api/canvas', { headers: { Host: f.canvasHost } });
+  const data = await f.request('/' + f.app.slug + '/api/canvas', { headers: { Host: f.canvasHost } });
   assert.equal(data.status, 200);
   const { runtime } = JSON.parse(data.body);
   assert.equal(runtime.id, 'demo');
@@ -456,7 +456,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   // 超过 5 MiB 不改写，原样流式透传且在 runtime 中标记超限服务
   const big = await f.request('/big.css');
   assert.equal(big.body.toString('utf8'), bigCss);
-  const runtimeAfterBig = JSON.parse((await f.request('/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime;
+  const runtimeAfterBig = JSON.parse((await f.request('/' + f.app.slug + '/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime;
   assert.ok(runtimeAfterBig.oversizedServices.includes('shop-web'));
 
   // 服务级关闭 safeAreaRewrite
@@ -530,7 +530,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     bridge: { global: 'Bridge', handlers: {}, legacy: { webkitHandler: 'webViewApp', calls: { 29: { action: 'back' } } } },
     vars: { clientType: 'ios', version: '3000' },
   });
-  const runtimeSummary = JSON.parse((await f.request('/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime.services.find(item => item.id === 'shop-web');
+  const runtimeSummary = JSON.parse((await f.request('/' + f.app.slug + '/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime.services.find(item => item.id === 'shop-web');
   assert.equal(runtimeSummary.safeAreaMode, undefined);
   assert.equal(runtimeSummary.container?.kind, 'app');
   assert.equal(runtimeSummary.container.fullscreenParam, 'navigatorType');

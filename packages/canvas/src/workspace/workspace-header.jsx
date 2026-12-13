@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { PanelHeader, Pill, ToolButton, ToolCapsule } from '../ui';
 import { overviewId } from './scene-model.mjs';
+import { projectUrl } from '../canvas/project-path.mjs';
 
 export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus }) {
   const [opening, setOpening] = useState(false);
@@ -9,7 +10,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
     setOpening(true);
     onStatus('');
     try {
-      const response = await fetch('/api/open-external', {
+      const response = await fetch(projectUrl('/api/open-external'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scene: sceneId === overviewId ? '.' : sceneId ?? '' }),

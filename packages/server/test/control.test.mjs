@@ -168,9 +168,9 @@ test('ensureProjectServer 启停、同项目复用、跨项目安全切换及 PI
     canvasDist,
     extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
   });
-  assert.equal(repointed.action, 'repointed');
-  assert.notEqual(repointed.status.pid, started.status.pid);
-  assert.equal(repointed.status.projectDir, (await readServerLock(port)).projectDir);
+  assert.equal(repointed.action, 'running');
+  assert.equal(repointed.status.pid, started.status.pid);
+  assert.ok(repointed.status.projects.some(item => item.projectDir === projB || item.slug === repointed.project?.slug));
 });
 
 test('进程身份判定精确校验可执行文件与脚本参数位置，且不误杀假进程', { timeout: 15000 }, async t => {
@@ -647,7 +647,7 @@ test('最近真实项目持久化列表去重置顶、跳过内置示例与损�
     trackRecent: false,
     pluginRoot: fakePluginRoot,
   });
-  assert.equal(skippedTrack.action, 'repointed');
+  assert.equal(skippedTrack.action, 'running');
   listed = await readRecentProjects({ miyooHomeDir: miyooHome });
   assert.equal(listed.projects[0].projectDir, await realpath(projB), '打开示例不得覆盖最近真实项目记录');
 

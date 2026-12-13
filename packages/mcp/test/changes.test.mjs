@@ -70,14 +70,17 @@ function launchMcp(t, cli, env) {
 function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(origin);
+    const basePath = parsed.pathname.replace(/\/$/, '');
     const req = http.request({
       host: '127.0.0.1',
       port: Number(parsed.port),
-      path: pathname,
+      path: basePath + pathname,
       method,
+      agent: false,
       headers: {
         Host: parsed.host,
-        ...(method !== 'GET' && { Origin: origin }),
+        Connection: 'close',
+        ...(method !== 'GET' && { Origin: parsed.origin }),
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
         ...headers,
       },
@@ -211,7 +214,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   await mcpA.rpc('initialize', { protocolVersion: '2025-11-25' });
 
   // 1) 在画布添加未送出的样式草稿：未点击「通知 Agent 修改」前不可读取
-  const draftPatch = await httpJson(appA.origin, '/api/changes', {
+  const draftPatch = await httpJson(appA.origin + '/' + appA.slug, '/api/changes', {
     method: 'PATCH',
     headers: { 'If-Match': '"missing"' },
     body: {
@@ -244,7 +247,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.match(errTerminal, /终端/);
 
   // 3) 触发「通知 Agent 修改」并验证：宿主唤醒仅传 batchId 引用；未 ack 前仍为 notified；ack 后变 acked
-  const notify1 = await httpJson(appA.origin, '/api/changes/notify', {
+  const notify1 = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'web-a' },
   });
@@ -254,7 +257,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.ok(wakeups[0].text.includes(batch1Id));
   assert.ok(!wakeups[0].text.includes('卡片圆角改大到 12px'));
 
-  const beforeAckView = await httpJson(appA.origin, '/api/changes');
+  const beforeAckView = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(beforeAckView.json.summary.notified, 2);
   assert.equal(beforeAckView.json.summary.acked, 0);
 
@@ -277,9 +280,9 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.equal(ack1.ackedCount, 2);
 
   // 4) 通知后新增补评，不得污染正在执行的 batch1 冻结快照；且旧批次报告不能覆盖新补评
-  const canvasData = await httpJson(appA.origin, '/api/canvas');
+  const canvasData = await httpJson(appA.origin + '/' + appA.slug, '/api/canvas');
   const annEtag = canvasData.json.etags.annotations;
-  const replyRes = await httpJson(appA.origin, '/api/annotations', {
+  const replyRes = await httpJson(appA.origin + '/' + appA.slug, '/api/annotations', {
     method: 'PATCH',
     headers: { 'If-Match': `"${annEtag}"` },
     body: {
@@ -313,7 +316,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   }, { fail: true });
   assert.match(tryForgeVerify, /参数无效|results/);
 
-  const midView = await httpJson(appA.origin, '/api/changes');
+  const midView = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   const styleMid = midView.json.data.items.find(i => i.id === 'style:home::.card::borderRadius');
   const commentMid = midView.json.data.items.find(i => i.id === 'comment:c-a1');
   assert.equal(styleMid.status, 'done');
@@ -321,14 +324,14 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.equal(commentMid.hasUnverifiedFollowUp, true);
 
   // 5) 人工仅能核验 done 项
-  const badVerify = await httpJson(appA.origin, '/api/changes/verify', {
+  const badVerify = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${midView.json.etag}"` },
     body: { itemIds: ['comment:c-a1'] },
   });
   assert.equal(badVerify.status, 409);
 
-  const okVerifyStyle = await httpJson(appA.origin, '/api/changes/verify', {
+  const okVerifyStyle = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${midView.json.etag}"` },
     body: { itemIds: ['style:home::.card::borderRadius'], verifiedBy: 'reviewer' },
@@ -337,7 +340,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.equal(okVerifyStyle.json.data.items.find(i => i.id === 'style:home::.card::borderRadius').status, 'verified');
 
   // 6) 再次通知返修批次 batch2，仅冻结含新补评的 comment:c-a1 (rev=2)，Agent ack/report 后人工核验通过
-  const notify2 = await httpJson(appA.origin, '/api/changes/notify', {
+  const notify2 = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'web-a' },
   });
@@ -357,10 +360,10 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   });
   assert.deepEqual(report2.applied, ['comment:c-a1']);
 
-  const preVerify2 = await httpJson(appA.origin, '/api/changes');
+  const preVerify2 = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(preVerify2.json.data.items.find(i => i.id === 'comment:c-a1').status, 'done');
 
-  const okVerify2 = await httpJson(appA.origin, '/api/changes/verify', {
+  const okVerify2 = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${preVerify2.json.etag}"` },
     body: { itemIds: ['comment:c-a1'] },
@@ -372,7 +375,7 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   // 7) 重启服务后，两项 verified 状态及两批记录完整保留
   await closeA();
   appA = await start({ project: projectA, profile: profileDirA, port: 0, hostAdapter: fakeHostAdapter });
-  const afterRestart = await httpJson(appA.origin, '/api/changes');
+  const afterRestart = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(afterRestart.json.summary.verified, 2);
   assert.equal(afterRestart.json.data.batches.length, 2);
 
@@ -520,14 +523,14 @@ test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话
   assert.match(spoofErr, /不一致/);
 
   // A 发起通知进入 unconfirmed -> supersede 并 renotify -> 旧批次失效、新批次成功走完 ack/report，同时 B 独立工作互不干扰
-  const notifyA1 = await httpJson(appA.origin, '/api/changes/notify', {
+  const notifyA1 = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'web-a' },
   });
   assert.equal(notifyA1.status, 202);
   const oldBatchA = notifyA1.json.batchId;
 
-  const notifyB1 = await httpJson(appB.origin, '/api/changes/notify', {
+  const notifyB1 = await httpJson(appB.origin + '/' + appB.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'web-b' },
   });
@@ -543,9 +546,9 @@ test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话
   assert.match(crossGetA, /找不到.*批次/);
 
   // 对 A 的 unconfirmed 批次执行 supersede + renotify
-  const viewAUnconf = await httpJson(appA.origin, '/api/changes');
+  const viewAUnconf = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   modeA = 'ok';
-  const supA = await httpJson(appA.origin, '/api/changes/supersede', {
+  const supA = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/supersede', {
     method: 'POST',
     headers: { 'If-Match': `"${viewAUnconf.json.etag}"` },
     body: { batchId: oldBatchA, confirmDuplicateRisk: true, renotify: true, serviceId: 'web-a' },
@@ -575,12 +578,12 @@ test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话
   await appA.close();
   appA = await start({ project: projectA, profile: customProfileA, port: 0, hostAdapter: fakeHostA });
 
-  const viewARestart = await httpJson(appA.origin, '/api/changes');
+  const viewARestart = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(viewARestart.json.data.items.find(i => i.id === 'comment:ca-1').status, 'done');
   assert.equal(viewARestart.json.data.batches.find(b => b.batchId === oldBatchA).status, 'superseded');
   assert.equal(viewARestart.json.data.batches.find(b => b.batchId === newBatchA).status, 'done');
 
-  const verifyA = await httpJson(appA.origin, '/api/changes/verify', {
+  const verifyA = await httpJson(appA.origin + '/' + appA.slug, '/api/changes/verify', {
     method: 'POST',
     headers: { 'If-Match': `"${viewARestart.json.etag}"` },
     body: { itemIds: ['comment:ca-1'], verifiedBy: 'qa' },
@@ -588,7 +591,7 @@ test('双真实运行服务与双真实 stdio MCP 进程隔离、M1 可信会话
   assert.equal(verifyA.status, 200);
   assert.equal(verifyA.json.summary.verified, 1);
 
-  const viewB = await httpJson(appB.origin, '/api/changes');
+  const viewB = await httpJson(appB.origin + '/' + appB.slug, '/api/changes');
   assert.equal(viewB.json.data.items.find(i => i.id === 'comment:cb-1').status, 'notified');
 });
 
@@ -626,12 +629,15 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
     },
   };
   const app = await start({ project, profile, port: 0, hostAdapter });
-  t.after(() => app.close());
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+  });
   const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
     '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
-  const view = async () => (await httpJson(app.origin, '/api/changes')).json;
-  const notify = () => httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { projectId } });
-  const selected = await httpJson(app.origin, '/api/changes', {
+  const view = async () => (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const notify = () => httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { projectId } });
+  const selected = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH', headers: { 'If-Match': '"missing"' }, body: { op: 'select', selectedItemId: 'comment:tracked' },
   });
   assert.equal(selected.status, 200);
@@ -666,7 +672,7 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
   assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
   assert.deepEqual(calls, [batchId]);
 
-  const reopen = await httpJson(app.origin, '/api/changes', {
+  const reopen = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH', headers: { 'If-Match': '"' + closed.etag + '"' }, body: { op: 'reopen', id: 'comment:pending' },
   });
   assert.equal(reopen.status, 200);
@@ -733,14 +739,17 @@ for (const retry of [false, true]) {
       },
     };
     const app = await start({ project, profile, port: 0, hostAdapter });
-    t.after(() => app.close());
+    t.after(async () => {
+      app.server.closeAllConnections();
+      await app.close();
+    });
     const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
       '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
-    const view = async () => (await httpJson(app.origin, '/api/changes')).json;
-    const notify = () => httpJson(app.origin, '/api/changes/notify', { method: 'POST', body: { projectId } });
+    const view = async () => (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+    const notify = () => httpJson(app.origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { projectId } });
     const update = async id => {
-      const { json } = await httpJson(app.origin, '/api/canvas');
-      const result = await httpJson(app.origin, '/api/annotations', {
+      const { json } = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+      const result = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
         method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
         body: { op: 'update', id, changes: { status: 'resolved' } },
       });
@@ -776,7 +785,7 @@ for (const retry of [false, true]) {
     });
     syncBuiltinESMExports();
     const dispatch = retry
-      ? httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId: failedId } })
+      ? httpJson(app.origin + '/' + app.slug, '/api/changes/retry', { method: 'POST', body: { batchId: failedId } })
       : notify();
     let waitingStatus;
     try {
@@ -809,7 +818,7 @@ for (const retry of [false, true]) {
     assert.equal(result.json.summary.legacy, 1);
     assert.equal(result.json.summary.verified, 0);
     assert.match(await mcp.tool('miyoo_get_changes', { batchId }, { fail: true }), /BATCH_NOT_DISPATCHED|未开始投递/);
-    const oldRetry = await httpJson(app.origin, '/api/changes/retry', { method: 'POST', body: { batchId } });
+    const oldRetry = await httpJson(app.origin + '/' + app.slug, '/api/changes/retry', { method: 'POST', body: { batchId } });
     assert.equal(oldRetry.json.code, 'BATCH_SUPERSEDED');
     assert.equal(calls.length, 0);
 
@@ -901,11 +910,12 @@ async function peerMain() {
       },
     } });
     process.once('message', async () => {
+      app.server?.closeAllConnections?.();
       await app.close();
       process.send({ calls });
       process.disconnect();
     });
-    process.send({ origin: app.origin });
+    process.send({ origin: app.origin, slug: app.slug });
   } catch (error) {
     process.send({ error: error.code ?? error.message });
     process.disconnect();
@@ -919,10 +929,25 @@ async function startPeer(t, { project, profile, home }, port, stopAt = '') {
   });
   const exited = once(child, 'exit');
   t.after(async () => {
-    if (child.exitCode === null && !child.signalCode) child.kill();
+    if (child.exitCode === null && !child.signalCode) {
+      child.kill();
+      const timer = setTimeout(() => {
+        if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
+      }, 2000).unref();
+      await exited;
+      clearTimeout(timer);
+      return;
+    }
     await exited;
   });
-  const [info] = await once(child, 'message');
+  const first = await Promise.race([
+    once(child, 'message').then(([msg]) => ({ kind: 'message', msg })),
+    exited.then(([code, signal]) => ({ kind: 'exit', code, signal })),
+  ]);
+  if (first.kind === 'exit') {
+    throw new Error(`peer 进程在就绪前退出: code=${first.code}, signal=${first.signal}`);
+  }
+  const info = first.msg;
   if (info.error) {
     assert.equal((await exited)[0], 0);
     return { ...info, pid: child.pid };
@@ -931,7 +956,7 @@ async function startPeer(t, { project, profile, home }, port, stopAt = '') {
     ...info, pid: child.pid,
     async interrupt() {
       const paused = once(child, 'message');
-      const pending = httpJson(info.origin, '/api/changes/notify', { method: 'POST', body: {} });
+      const pending = httpJson(info.origin + '/' + info.slug, '/api/changes/notify', { method: 'POST', body: {} });
       const [state] = await Promise.race([paused, pending.then(() => assert.fail('未到达中断点'))]);
       assert.equal(state.phase, stopAt);
       assert.equal(state.sends, stopAt === 'sending' ? 1 : 0);
@@ -1008,10 +1033,13 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       },
     };
     const app = await start({ project, profile, port: 0, lock: true, hostAdapter });
-    t.after(() => app.close());
+    t.after(async () => {
+      app.server.closeAllConnections();
+      await app.close();
+    });
     const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
       '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
-    const notify = origin => httpJson(origin, '/api/changes/notify', { method: 'POST', body: { projectId } });
+    const notify = origin => httpJson(origin + '/' + app.slug, '/api/changes/notify', { method: 'POST', body: { projectId } });
     // 同步点只暂停 A 的账本写入，B 独立运行，不改磁盘状态。
     if (!sending) {
       const { link } = fs;
@@ -1041,8 +1069,8 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       after = await readDoc();
       log.push('B 启动后原批=' + after.batches[0].status + ' 条目归属=' + (after.items[0].activeBatchId === batch.batchId ? 'A' : '已释放'));
       if (samePort) {
-        const { json } = await httpJson(app.origin, '/api/canvas');
-        const patch = await httpJson(app.origin, '/api/annotations', {
+        const { json } = await httpJson(app.origin + '/' + app.slug, '/api/canvas');
+        const patch = await httpJson(app.origin + '/' + app.slug, '/api/annotations', {
           method: 'PATCH', headers: { 'If-Match': '"' + json.etags.annotations + '"' },
           body: { op: 'update', id: 'tracked', changes: { status: 'resolved' } },
         });
@@ -1052,9 +1080,9 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       } else {
         // 已实际开始发送，先由 MCP 接单，再由用户重开，切换到合法的新批。
         if (reopen) await mcp.tool('miyoo_ack_changes', { batchId: batch.batchId });
-        const view = (await httpJson(peer.origin, '/api/changes')).json;
+        const view = (await httpJson(peer.origin + '/' + peer.slug, '/api/changes')).json;
         if (reopen) {
-          const opened = await httpJson(peer.origin, '/api/changes', {
+          const opened = await httpJson(peer.origin + '/' + peer.slug, '/api/changes', {
             method: 'PATCH', headers: { 'If-Match': '"' + view.etag + '"' },
             body: { op: 'reopen', id: 'comment:tracked' },
           });
@@ -1063,7 +1091,7 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
           log.push('MCP 已接单，显式重开废止原批');
         }
         competitor = sending && !reopen
-          ? await httpJson(peer.origin, '/api/changes/supersede', {
+          ? await httpJson(peer.origin + '/' + peer.slug, '/api/changes/supersede', {
               method: 'POST', headers: { 'If-Match': '"' + view.etag + '"' },
               body: { batchId: batch.batchId, confirmDuplicateRisk: true, renotify: true },
             })
@@ -1193,10 +1221,13 @@ for (const outcome of ['acked', 'done', 'superseded']) {
       },
     };
     const app = await start({ project, profile, port: 0, hostAdapter });
-    t.after(() => app.close());
+    t.after(async () => {
+      app.server.closeAllConnections();
+      await app.close();
+    });
     const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
       '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
-    const post = (action, body) => httpJson(app.origin, '/api/changes/' + action, { method: 'POST', body });
+    const post = (action, body) => httpJson(app.origin + '/' + app.slug, '/api/changes/' + action, { method: 'POST', body });
     const first = await post('notify', { projectId });
     assert.equal(first.status, 202);
     const { batchId } = first.json;
@@ -1238,8 +1269,8 @@ for (const outcome of ['acked', 'done', 'superseded']) {
         assert.deepEqual(report.applied, [id]);
       }
       if (outcome === 'superseded') {
-        const { json } = await httpJson(app.origin, '/api/changes');
-        const reopened = await httpJson(app.origin, '/api/changes', {
+        const { json } = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+        const reopened = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
           method: 'PATCH', headers: { 'If-Match': '"' + json.etag + '"' }, body: { op: 'reopen', id },
         });
         assert.equal(reopened.status, 200);

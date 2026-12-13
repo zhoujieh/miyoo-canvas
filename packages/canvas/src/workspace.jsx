@@ -28,6 +28,8 @@ import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
 import { createPositionTransition, useSelectionMarker } from './ui/motion';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace/workspace-visibility.mjs';
+import { projectSlugFromLocation } from './canvas/project-path.mjs';
+import { ProjectListPage } from './workspace/project-list';
 import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
@@ -428,7 +430,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     }
   }
 
-  const sceneNavProps = { current, onSwitch: chooseScene, order };
+  const sceneNavProps = { scope: data.scope, current, onSwitch: chooseScene, order };
   const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} total={entries.length - 1} />;
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
@@ -533,16 +535,21 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   </div>;
 }
 
-function App() {
+function CanvasApp() {
   const state = useCanvasData();
+  return state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews}
+    oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
+    connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
+    <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
+  </Center>;
+}
+
+function App() {
   const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
+  const slug = projectSlugFromLocation();
 
   return <Theme theme={neutralTheme} mode={mode}>
-    {state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews}
-      oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
-      connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
-      <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>
-    </Center>}
+    {slug ? <CanvasApp /> : <ProjectListPage />}
   </Theme>;
 }
 

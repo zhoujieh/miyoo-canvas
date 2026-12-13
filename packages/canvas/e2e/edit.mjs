@@ -114,7 +114,7 @@ try {
       await closeMenu();
     };
 
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(titleButton);
     const canvasTab = '#workspace-tab-canvas';
     const canvasPanel = '#workspace-panel-canvas';

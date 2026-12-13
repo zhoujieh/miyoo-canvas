@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, u
 import { resumePage } from './route-recovery.mjs';
 import { createSnapshotCache } from './snapshot-cache.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
+import { projectUrl } from '../canvas/project-path.mjs';
 import {
   clearExitingLayer,
   createStackState,
@@ -202,7 +203,7 @@ export function useBoardBridges() {
         snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
         changed();
         if (typeof fetch === 'function') {
-          void fetch('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1', { method: 'POST' }).catch(() => {});
+          void fetch(projectUrl('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1'), { method: 'POST' }).catch(() => {});
         }
       },
       hasLoadedLive: key => loadedLive.has(key),
@@ -402,7 +403,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         loadingNonce = data.nonce;
         hasLoader = true;
       }
-      void fetch('/api/frame-context', {
+      void fetch(projectUrl('/api/frame-context'), {
         method: 'POST',
         headers: {
           'X-Miyoo-Frame': data.nonce,

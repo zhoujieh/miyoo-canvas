@@ -219,7 +219,7 @@ try {
       await ready('long-board');
     };
 
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await ready('long-board');
     const frameCsp = await b.evaluate(async () => {
       const html = await fetch('/');

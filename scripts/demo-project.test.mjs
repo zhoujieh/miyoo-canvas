@@ -154,13 +154,15 @@ test('预览命令自带上游服务，修改单接口返回 200，所有 url �
       const origin = await new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('预览启动超时：' + output)), 15000);
         const check = () => {
-          const found = output.match(/画板服务 (http:\/\/miyoo\.localhost:\d+)/);
+          const found = output.match(/画板服务 (http:\/\/miyoo\.localhost:\d+(?:\/[^\s/]+)?)/);
           if (found) { clearTimeout(timer); resolve(found[1]); }
         };
         child.stdout.on('data', check);
         child.once('exit', code => { clearTimeout(timer); reject(new Error('预览提前退出 ' + code + '：' + output)); });
       });
-      const port = Number(new URL(origin).port);
+      const parsedOrigin = new URL(origin);
+      const port = Number(parsedOrigin.port);
+      const basePath = parsedOrigin.pathname.replace(/\/$/, '');
       const request = (host, pathname) => new Promise((resolve, reject) => {
         http.get({ host: '127.0.0.1', port, path: pathname, headers: { Host: host } }, response => {
           const chunks = [];
@@ -168,7 +170,7 @@ test('预览命令自带上游服务，修改单接口返回 200，所有 url �
           response.on('end', () => resolve({ status: response.statusCode, text: Buffer.concat(chunks).toString() }));
         }).on('error', reject);
       });
-      const changes = await request(new URL(origin).host, '/api/changes');
+      const changes = await request(parsedOrigin.host, basePath + '/api/changes');
       assert.equal(changes.status, 200, '/api/changes 必须返回 200：' + changes.text);
       const profile = await readJson(path.join(profileDir, 'profile.json'));
       assert.equal(JSON.parse(changes.text).projectId, profile.id);

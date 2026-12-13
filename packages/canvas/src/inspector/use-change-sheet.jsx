@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
+import { projectUrl } from '../canvas/project-path.mjs';
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
   const afterChanges = Array.isArray(afterDraft?.changes) ? afterDraft.changes : [];
@@ -100,7 +101,7 @@ export function useChangeSheet({
 
   const fetchChanges = useCallback(async () => {
     try {
-      const response = await fetch('/api/changes');
+      const response = await fetch(projectUrl('/api/changes'));
       const payload = await readJsonResponse(response);
       setLoadError('');
       applyServerPayload(payload);
@@ -149,7 +150,7 @@ export function useChangeSheet({
       const etag = etagRef.current ?? 'missing';
       const body = buildBody(current);
       if (!body) return current;
-      const response = await fetch('/api/changes', {
+      const response = await fetch(projectUrl('/api/changes'), {
         method: 'PATCH',
         headers: writeAuthHeaders({
           'Content-Type': 'application/json',
@@ -230,7 +231,7 @@ export function useChangeSheet({
       && !item.activeBatchId);
     for (const item of pendingStyles) {
       const etag = etagRef.current ?? 'missing';
-      const response = await fetch('/api/changes', {
+      const response = await fetch(projectUrl('/api/changes'), {
         method: 'PATCH',
         headers: writeAuthHeaders({
           'Content-Type': 'application/json',
@@ -297,7 +298,7 @@ export function useChangeSheet({
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
-        const response = await fetch('/api/changes/notify', {
+        const response = await fetch(projectUrl('/api/changes/notify'), {
           method: 'POST',
           headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ projectId: current.projectId }),
@@ -327,7 +328,7 @@ export function useChangeSheet({
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
-        const response = await fetch('/api/changes/retry', {
+        const response = await fetch(projectUrl('/api/changes/retry'), {
           method: 'POST',
           headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ projectId: current.projectId, batchId }),
@@ -355,7 +356,7 @@ export function useChangeSheet({
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
         const etag = etagRef.current ?? 'missing';
-        const response = await fetch('/api/changes/supersede', {
+        const response = await fetch(projectUrl('/api/changes/supersede'), {
           method: 'POST',
           headers: writeAuthHeaders({
             'Content-Type': 'application/json',
@@ -401,7 +402,7 @@ export function useChangeSheet({
           }
         }
         const etag = etagRef.current ?? 'missing';
-        const response = await fetch('/api/changes/verify', {
+        const response = await fetch(projectUrl('/api/changes/verify'), {
           method: 'POST',
           headers: writeAuthHeaders({
             'Content-Type': 'application/json',
@@ -417,7 +418,7 @@ export function useChangeSheet({
         const nextFocus = nextUnverifiedItemId(result.data?.items ?? [], ids[0]);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         if (nextFocus && result.data) {
-          const selectRes = await fetch('/api/changes', {
+          const selectRes = await fetch(projectUrl('/api/changes'), {
             method: 'PATCH',
             headers: writeAuthHeaders({
               'Content-Type': 'application/json',

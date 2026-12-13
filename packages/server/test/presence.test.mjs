@@ -35,7 +35,7 @@ test('Presence 校验、确定性配色、更新容量与清除', t => {
 function request(app, pathname, options = {}) {
   const { port } = app.server.address();
   return new Promise((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port, path: pathname,
+    const req = http.request({ hostname: '127.0.0.1', port, path: '/' + app.slug + pathname,
       method: options.method, headers: { Host: new URL(app.origin).host, ...options.headers } }, response => resolve(response));
     req.on('error', reject);
     if (options.chunks) for (const chunk of options.chunks) req.write(chunk);

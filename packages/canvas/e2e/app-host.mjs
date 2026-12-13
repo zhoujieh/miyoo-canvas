@@ -115,7 +115,7 @@ try {
     await b.call('Runtime.enable');
     await b.call('DOM.enable');
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(plane);
 
     const topFrameSelector = `${board('b-app')} .device-stack-layer[data-stack-top="true"] iframe`;
@@ -350,8 +350,8 @@ try {
 
     // 8. 切换设备方向：保留 8 层页面栈，按新设备重发安全区
     const editStatus = await b.evaluate(async () => {
-      const latestCanvas = await fetch('/api/canvas').then(r => r.json());
-      const res = await fetch('/api/canvas', {
+      const latestCanvas = await fetch(location.pathname.replace(//$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(//$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${latestCanvas.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-app', changes: { device: 'iphone-15-pro', context: { orientation: 'landscape' } } }),
@@ -390,8 +390,8 @@ try {
 
     // 10. 私有参数放行：切回竖屏并逐层返回第 1 层，再验证 tokenId 放行与 monkey 压栈
     const resetStatus = await b.evaluate(async () => {
-      const info = await fetch('/api/canvas').then(r => r.json());
-      const res = await fetch('/api/canvas', {
+      const info = await fetch(location.pathname.replace(//$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(//$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${info.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-app', changes: { device: 'iphone-14', context: { orientation: 'portrait' } } }),

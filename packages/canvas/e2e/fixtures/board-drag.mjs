@@ -388,7 +388,7 @@ export async function verifyBoardRebounds(b, { file, inspect, capture }) {
           patched = true;
           return response;
         }
-        if (url !== '/api/canvas') return fetch(url, options);
+        if (!String(url).endsWith('/api/canvas')) return fetch(url, options);
         return new Promise(resolve => {
           let sent;
           requests.push({

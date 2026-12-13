@@ -151,8 +151,8 @@ function byteRange(header, size) {
   return { start: Number(first), end: last === null || last >= total ? size - 1 : Number(last) };
 }
 
-export function createReviewMedia({ projectDir, descDir, profileDir }) {
-  const runtime = path.resolve(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'review-media');
+export function createReviewMedia({ projectDir, descDir, profileDir, homeDir }) {
+  const runtime = path.resolve(homeDir || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'review-media');
   const repository = fileURLToPath(new URL('../../', import.meta.url));
   let tail = Promise.resolve();
   function transaction(action) {

@@ -398,15 +398,20 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
 
   assert.equal(initRes.ok, true);
-  assert.equal(initRes.server.action, 'repointed');
+  assert.equal(initRes.server.action, 'running');
   const realProjA = await realpath(projA);
   const expectedProfileA = profileDirFor(projectIdFor(realProjA), miyooHome);
-  assert.equal(initRes.server.status.projectDir, realProjA);
-  assert.equal(await samePath(initRes.server.status.profileDir, expectedProfileA), true);
+  assert.ok(initRes.server.status.projects.some(item => item.projectDir === realProjA));
   await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
 
-  // 3a) 受管端口上的插件控制器巡检到真实项目后，持久化最近项目记录。
-  await controller.checkAndRestartIfNeeded();
+  // 3a) 将真实项目登记到多项目列表后，三种异常重启都能按登记表恢复 A。
+  await recordRecentProject({
+    projectDir: realProjA,
+    profileDir: expectedProfileA,
+    projectId: projectIdFor(realProjA),
+    miyooHomeDir: miyooHome,
+    pluginRoot,
+  });
   const recorded = await readRecentProjects({ miyooHomeDir: miyooHome });
   assert.equal(recorded.version, 1);
   assert.equal(recorded.projects.length, 1);
@@ -533,11 +538,19 @@ test('Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录
   const listed = await readRecentProjects({ miyooHomeDir: miyooHome });
   assert.equal(listed.projects[0].projectDir, await realpath(projC));
 
-  // 4) 删除记录目录 C 且停服删锁，切换到无画板工作区后重启：不报错并回退到自带示例。
+  // 4) 删除记录目录 C 且停服删锁，切换到无画板工作区后重启：先回退到仍有效的 A，再删 A 后回退到自带示例。
   await stopRunningServer({ origin, port, miyooHomeDir: miyooHome });
   await rm(lockFilePath(port, miyooHome), { force: true });
   await rm(projC, { recursive: true, force: true });
   activeWsPath = plainWs;
+
+  const recoverRemaining = await controller.checkAndRestartIfNeeded();
+  assert.equal(recoverRemaining.action, 'started');
+  assert.equal(recoverRemaining.status.projectDir, await realpath(projA));
+
+  await stopRunningServer({ origin, port, miyooHomeDir: miyooHome });
+  await rm(lockFilePath(port, miyooHome), { force: true });
+  await rm(projA, { recursive: true, force: true });
 
   const fallbackRes = await controller.checkAndRestartIfNeeded();
   assert.equal(fallbackRes.action, 'started');

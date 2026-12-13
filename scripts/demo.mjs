@@ -75,7 +75,7 @@ async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
     throw error;
   }
 
-  console.log('画板服务 ' + app.origin);
+  console.log('画板服务 ' + app.origin + '/' + app.slug + '/');
   console.log('上游页面 ' + upstream.origin + '/inspect');
 
   return async () => {
@@ -105,7 +105,7 @@ async function startShopDemo({ port, demoRoot, projectDir, profileDir, fixturePo
     });
 
     app = await start({ project: projectDir, profile: profileDir, port });
-    await fixtures.startPreviewHeartbeat(app.origin);
+    await fixtures.startPreviewHeartbeat(app.origin + '/' + app.slug);
   } catch (error) {
     await fixtures?.close().catch(() => {});
     app?.server?.closeAllConnections?.();
@@ -114,7 +114,7 @@ async function startShopDemo({ port, demoRoot, projectDir, profileDir, fixturePo
     throw error;
   }
 
-  console.log('画板服务 ' + app.origin);
+  console.log('画板服务 ' + app.origin + '/' + app.slug + '/');
   console.log('静态服务：');
   console.log(`  demo-web:  ${fixtures.webOrigin}`);
   console.log(`  demo-raw:  ${fixtures.rawOrigin}`);

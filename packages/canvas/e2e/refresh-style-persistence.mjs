@@ -168,7 +168,7 @@ try {
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1120, deviceScaleFactor: 1, mobile: false });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
     await b.wait(iframe('shop') + '[data-miyoo-bridge="ready"]');
 

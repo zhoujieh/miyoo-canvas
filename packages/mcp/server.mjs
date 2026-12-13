@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest } from '../server/control.mjs';
+import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, readRecentProjects, samePath } from '../server/control.mjs';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '../server/changes.mjs';
-import { profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
+import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from './layout-helper.mjs';
@@ -138,8 +138,14 @@ function normalizeContextPatch(existing, patchContext) {
 
 const tools = [
   tool('miyoo_guide', '获取 MiYoo ux Canvas 完整中文使用说明书（工作流、设备选择、命名与默认摆放规则）。'),
-  tool('miyoo_init_project', '初始化当前项目画布骨架（项目内 canvas/ 与本机 ~/.miyoo/projects/<id>/profile.json），并按需拉起或重新指向画布服务。幂等且不覆盖已有文件。', {
+  tool('miyoo_init_project', '初始化当前项目画布骨架（项目内 canvas/ 与本机 ~/.miyoo/projects/<id>/profile.json），并按需登记到多项目画布服务（不重启其他项目）。幂等且不覆盖已有文件。', {
     title,
+    slug: {
+      type: 'string',
+      minLength: 2,
+      maxLength: 24,
+      description: '可选项目短名（2–24 个小写字母、数字和单连字符，不能以 xn- 开头、不含 -- 或 .，不能使用保留词）。当项目目录名含中文、非英文或语义不清时，由 Agent 按项目语义起简短英文短名传入；未传且目录名清洗后不足 2 字符时将拒绝初始化。',
+    },
     project: { type: 'string', maxLength: 260, description: '项目内相对子路径（默认为当前工作区根）。禁止绝对路径与 ..。' },
     canvasDir: { type: 'string', maxLength: 64, description: '描述目录相对路径，仅允许 canvas。' },
     services: {
@@ -581,6 +587,31 @@ async function getState(file) {
   };
 }
 
+async function resolveBoundSlug({ project, origin, profile }) {
+  const location = await resolveProjectLocation(project);
+  const projectRoot = location.root;
+  const projectsRes = await localRequest(origin.href, '/api/projects', { timeoutMs: 1500 });
+  if (projectsRes?.status === 200 && Array.isArray(projectsRes.json?.projects)) {
+    for (const item of projectsRes.json.projects) {
+      if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
+        return item.slug;
+      }
+    }
+  }
+  const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
+  try {
+    const profileData = (await read(path.join(profileDir, 'profile.json'))).data;
+    if (isValidSlug(profileData?.slug)) return profileData.slug;
+  } catch { /* profile.json 不存在或未设 slug。 */ }
+  const recent = await readRecentProjects();
+  for (const item of recent.projects) {
+    if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
+      return item.slug;
+    }
+  }
+  return deriveBaseSlug(projectRoot);
+}
+
 async function getStatus({ project, origin, profile }) {
   const location = await resolveProjectLocation(project);
   const projectId = projectIdFor(location.root);
@@ -624,14 +655,22 @@ async function getStatus({ project, origin, profile }) {
     }));
   }
 
-  let matchesCurrentProject = false;
-  if (serverStatus?.projectDir) {
-    try {
-      matchesCurrentProject = await realpath(serverStatus.projectDir) === await realpath(location.root);
-    } catch {
-      matchesCurrentProject = path.resolve(serverStatus.projectDir) === path.resolve(location.root);
+  let matchedProject = null;
+  if (Array.isArray(serverStatus?.projects)) {
+    for (const item of serverStatus.projects) {
+      if (item?.projectDir && await samePath(item.projectDir, location.root)) {
+        matchedProject = item;
+        break;
+      }
     }
   }
+  let matchesCurrentProject = Boolean(matchedProject);
+  if (!matchesCurrentProject && serverStatus?.projectDir) {
+    matchesCurrentProject = await samePath(serverStatus.projectDir, location.root);
+  }
+  const boundSlug = matchedProject?.slug
+    ?? (isValidSlug(docInput.profile?.slug) ? docInput.profile.slug : null)
+    ?? (matchesCurrentProject ? serverStatus?.slug ?? null : null);
 
   return {
     server: serverStatus
@@ -641,8 +680,10 @@ async function getStatus({ project, origin, profile }) {
           origin: serverStatus.origin,
           version: serverStatus.version,
           pid: serverStatus.pid,
-          pointingTo: serverStatus.projectDir,
+          pointingTo: matchedProject?.projectDir ?? serverStatus.projectDir,
           matchesCurrentProject,
+          ...(boundSlug && { url: `${origin.origin}/${boundSlug}/` }),
+          ...(Array.isArray(serverStatus.projects) && { projectCount: serverStatus.projects.length }),
         }
       : {
           running: false,
@@ -653,6 +694,7 @@ async function getStatus({ project, origin, profile }) {
         },
     project: {
       id: projectId,
+      ...(boundSlug && { slug: boundSlug }),
       root: location.root,
       resolvedFrom: location.inputDir,
       isGit: location.isGit,
@@ -1010,7 +1052,8 @@ export function createCanvasTools({
     throw new Error('画布服务必须使用无凭据的本机 HTTP(S) 地址');
   }
   async function report(agent, remove = false) {
-    const endpoint = '/api/presence' + (remove ? '/' + encodeURIComponent(agent.agentId) : '');
+    const slug = await resolveBoundSlug({ project, origin, profile });
+    const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(agent.agentId) : '');
     const response = await fetch(new URL(endpoint, origin), {
       method: remove ? 'DELETE' : 'POST',
       ...(!remove && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(agent) }),
@@ -1022,7 +1065,8 @@ export function createCanvasTools({
     return result;
   }
   async function requestPreviews(pathname, options) {
-    const res = await localRequest(origin.href, pathname, options);
+    const slug = await resolveBoundSlug({ project, origin, profile });
+    const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
     const result = res.json ?? {};
     if (res.status < 200 || res.status >= 300) {
