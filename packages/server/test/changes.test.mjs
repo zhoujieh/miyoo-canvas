@@ -2218,3 +2218,30 @@ test('#28 同画板两个页面的同选择器同属性是两条样式草稿，�
   assert.equal(finalItems.length, 2);
   assert.deepEqual(finalItems.map(item => [item.route, item.after]), [['/entry', '20px'], ['/detail?id=1', '16px']]);
 });
+
+test('#28 非入口页的属性补评带路由时命中原页面条目，不覆盖入口页也不新建条目', async t => {
+  const env = await setupIsolatedProject(t);
+  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
+  const app = holder.get();
+  const patchStyle = async (route, change, note) => {
+    const current = await httpJson(app.origin, '/api/changes');
+    return httpJson(app.origin, '/api/changes', {
+      method: 'PATCH',
+      headers: { 'If-Match': `"${current.json.etag ?? 'missing'}"` },
+      body: { op: 'upsertStyle', sceneId: 'home', route, selector: '.title', changes: [change], ...(note === undefined ? {} : { note }) },
+    });
+  };
+  const size = (before, after) => ({ prop: 'fontSize', label: '字号', before, after });
+  await patchStyle('/entry', size('16px', '20px'), '入口页标题');
+  const second = await patchStyle('/detail?id=1', size('12px', '14px'), '详情页标题');
+  const [entry, detail] = second.json.data.items.filter(item => item.kind === 'style');
+  assert.notEqual(entry.id, detail.id);
+
+  const reply = await patchStyle(detail.route, size(detail.before, detail.after), detail.note + '\n再大一点');
+  const items = reply.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map(item => [item.id, item.route, item.note]), [
+    [entry.id, '/entry', '入口页标题'],
+    [detail.id, '/detail?id=1', '详情页标题\n再大一点'],
+  ]);
+});

@@ -109,6 +109,7 @@ function ChangeItemRow({
   selected,
   authorProfile,
   missingTarget,
+  otherPage,
   onLocate,
   onVerify,
   onAddReply,
@@ -180,6 +181,11 @@ function ChangeItemRow({
           icon={<Glyph name="MessageSquare" />} onClick={() => onLocate?.(item)} />}
     </div>}
 
+    {otherPage && !missingTarget && (
+      <Text type="caption" role="status" className="change-sheet-status-warning">
+        请先打开修改对应的页面
+      </Text>
+    )}
     {(missingTarget || item.anchorState === 'missing') && (
       <Text type="caption" role="status" className="change-sheet-status-error">
         当前页面未找到目标元素，已保留原条目
@@ -226,6 +232,7 @@ export function UnifiedChangeSheet({
   styles, review, narrow,
   authorProfile,
   missingTargetIds = null,
+  otherPageIds = null,
   onClose,
   onLocateItem,
   onNotifyAgent,
@@ -387,6 +394,7 @@ export function UnifiedChangeSheet({
                     showStatus={currentFilter === 'all'} review={review} selected={state.selectedItemId === item.id}
                     authorProfile={authorProfile}
                     missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
+                    otherPage={Boolean(otherPageIds?.has?.(item.id))}
                     onLocate={onLocateItem} onVerify={onVerifyItem}
                     onAddReply={onAddFollowUpReply} onRestoreLegacy={onRestoreLegacyItem} />)}
                   {editable && <TextInput size="sm" label="修改意图" value={target.note ?? ''}

@@ -159,6 +159,13 @@ try {
     await waitFor(async () => (await b.evaluate(sel => document.querySelectorAll(sel).length, rows)) === 2, '修改单两行');
     const sheetText = await b.text(summary);
     assert.ok(sheetText.includes('/entry') && sheetText.includes('/detail'), '修改单分别标出两个页面路由');
+    // 当前在详情页：定位入口页的条目提示先打开对应页面，定位详情页的条目不提示。
+    const rowOf = route => summary + ' [data-change-item-id="' + persisted.find(item => item.route === route).id.replace(/"/g, '\\"') + '"]';
+    await b.click(rowOf('/entry') + ' .change-sheet-row-button');
+    await waitFor(async () => (await b.text(rowOf('/entry')))?.includes('请先打开修改对应的页面'), '入口页条目提示先打开对应页面');
+    await b.click(rowOf('/detail') + ' .change-sheet-row-button');
+    await delay(300);
+    assert.ok(!(await b.text(rowOf('/detail')))?.includes('请先打开修改对应的页面'));
     console.log('实测 同画板两页同选择器同属性：两条草稿各带路由落盘，修改单分页展示');
 
     // 撤销只还原所在页面，另一页草稿和落盘记录保留。

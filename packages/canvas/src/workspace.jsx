@@ -21,7 +21,7 @@ import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './inspector/style-inspector';
-import { buildRefreshAcceptanceSnapshot } from './inspector/change-sheet-model.mjs';
+import { buildRefreshAcceptanceSnapshot, styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { ChangeSheetTriggerPill, UnifiedChangeSheet } from './inspector/unified-change-sheet';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
@@ -337,6 +337,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     const request = ++locating.current;
     changeSheet.selectItem(item.id);
     changeSheet.markMissingTarget(item.id, false);
+    changeSheet.markOtherPage(item.id, false);
     const missing = () => {
       if (request === locating.current) changeSheet.markMissingTarget(item.id, true);
     };
@@ -357,6 +358,11 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     const targetFrame = await waitForFrame(bridges, item.sceneId);
     if (request !== locating.current) return;
     if (!targetFrame?.ready) return missing();
+    // 样式条目属于完整路由。页面不同时不去当前页选取同名元素，提示先打开对应页面。
+    if (styleItemOnOtherPage(item, targetFrame.state?.route)) {
+      changeSheet.markOtherPage(item.id, true);
+      return;
+    }
     const found = await targetFrame.request('selectElement', { selector: item.selector }).catch(() => null);
     if (!found) return missing();
     if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId, route: item.route || '/' }, item);
@@ -503,6 +509,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       state={changeSheet.state}
       authorProfile={review.authorProfile}
       missingTargetIds={changeSheet.missingTargetIds}
+      otherPageIds={changeSheet.otherPageIds}
       onClose={() => changeSheet.setOpen(false)}
       onLocateItem={item => void handleLocateChangeItem(item)}
       onNotifyAgent={mode => void changeSheet.notifyAgent(mode)}

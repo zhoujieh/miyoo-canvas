@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, styleReplyKey } from './change-sheet-model.mjs';
+import { sameReviewVersion, canReplyToItem, deriveSheetSummary, hydrateServerChangeSheet, nextUnverifiedItemId, sameStyleRoute, styleReplyKey } from './change-sheet-model.mjs';
 import { serializeAvatarExtension } from '../review/review-author.mjs';
 
 function buildStyleDiffChanges(beforeDraft, afterDraft) {
@@ -70,6 +70,7 @@ export function useChangeSheet({
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState('');
   const [missingTargetIds, setMissingTargetIds] = useState(() => new Set());
+  const [otherPageIds, setOtherPageIds] = useState(() => new Set());
   // 跨 ETag 重读保留本地输入，即使原行因另一端的验证或删除而卸载。
   const [styleReplies, setStyleReplies] = useState(() => new Map());
   const editStyleReply = useCallback((item, text) => {
@@ -184,7 +185,7 @@ export function useChangeSheet({
       changes,
       // 交付后的意见归修改单所有。普通属性编辑只提交值，不覆盖其他端的补评。
       ...(afterDraft?.note && !current.data.items.some(item => item.kind === 'style'
-        && item.sceneId === page.sceneId && item.selector === element.selector
+        && item.sceneId === page.sceneId && item.selector === element.selector && sameStyleRoute(item, page.route)
         && changes.some(change => change.prop === item.prop)) ? { note: afterDraft.note } : {}),
     }));
   }, [mutateDraftWithRetry]);
@@ -250,6 +251,17 @@ export function useChangeSheet({
       if (Boolean(missing) === has) return prev;
       const next = new Set(prev);
       if (missing) next.add(itemId);
+      else next.delete(itemId);
+      return next;
+    });
+  }, []);
+
+  const markOtherPage = useCallback((itemId, other) => {
+    if (!itemId) return;
+    setOtherPageIds(prev => {
+      if (Boolean(other) === prev.has(itemId)) return prev;
+      const next = new Set(prev);
+      if (other) next.add(itemId);
       else next.delete(itemId);
       return next;
     });
@@ -454,6 +466,8 @@ export function useChangeSheet({
         return {
           op: 'upsertStyle',
           sceneId: latest.sceneId,
+          // 补评归到原条目所在页面。缺路由时服务端会回退到入口页，可能写错条目。
+          route: latest.route,
           selector: latest.selector,
           serviceId: latest.serviceId,
           changes: [{ prop: latest.prop, before: latest.before, after: latest.after, token: latest.token }],
@@ -477,6 +491,8 @@ export function useChangeSheet({
     error,
     clearError: () => setError(''),
     missingTargetIds,
+    otherPageIds,
+    markOtherPage,
     markMissingTarget,
     refresh: () => enqueue(() => fetchChanges()),
     syncStyleChange,

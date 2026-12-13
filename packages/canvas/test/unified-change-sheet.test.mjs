@@ -23,6 +23,7 @@ import {
   hydrateServerChangeSheet,
   markItemVerified,
   reopenLegacyItem,
+  styleItemOnOtherPage,
   selectDeliverableItems,
   syncAnnotationsIntoSheet,
   upsertChangeItem,
@@ -627,4 +628,83 @@ test('同画板两个页面的同选择器同属性是两条草稿，各自还�
   const snapshot = buildRefreshAcceptanceSnapshot(next, { sceneId: 'cart' });
   assert.deepEqual(snapshot.unsentDrafts.map(item => [item.route, item.selector, item.prop]),
     [['/entry', '.title', 'fontSize'], ['/detail?id=1', '.title', 'fontSize']]);
+});
+
+async function probeSheetHook(t, items) {
+  const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
+  let hook;
+  function Probe() {
+    hook = useChangeSheet({ projectIdHint: 'proj-mall' });
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+  const writes = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const payload = { projectId: 'proj-mall', etag: 'e' + writes.length, data: { items } };
+    if (!options) return Response.json(payload);
+    writes.push(JSON.parse(options.body));
+    return Response.json(payload);
+  });
+  await hook.refresh();
+  return { hook: () => hook, writes };
+}
+
+const crossPageItems = () => ['/entry', '/detail?id=1'].map((route, index) => ({
+  ...cartPage, route, id: index ? 'style:cart::.title::fontSize@' + route : 'style:cart::.title::fontSize',
+  kind: 'style', selector: '.title', prop: 'fontSize', before: '16px', after: index ? '14px' : '20px',
+  note: index ? '详情页标题' : '入口页标题', status: 'done', deliveredRevision: 1, revision: 1,
+  createdAt: '2026-01-01T00:00:00Z',
+}));
+
+test('#28 跨页属性补评带上原条目的路由，各自归位，不新建其他页面的条目', async t => {
+  const items = crossPageItems();
+  const { hook, writes } = await probeSheetHook(t, items);
+  for (const item of items) {
+    assert.equal(await hook().addFollowUpReply(item, '再大一点'), true);
+  }
+  assert.deepEqual(writes.map(body => [body.op, body.route, body.selector, body.changes[0].prop, body.note]), [
+    ['upsertStyle', '/entry', '.title', 'fontSize', '入口页标题\n再大一点'],
+    ['upsertStyle', '/detail?id=1', '.title', 'fontSize', '详情页标题\n再大一点'],
+  ]);
+  // 与服务端、画布共用的条目 id 规则对照：带路由的补评命中原条目而非新建。
+  for (const [index, body] of writes.entries()) {
+    const next = upsertStyleChanges({ ...createChangeSheetState({ projectId: 'proj-mall' }), items },
+      { page: { ...cartPage, route: body.route }, element: { selector: body.selector }, changes: body.changes, note: body.note });
+    assert.equal(next.items.length, 2);
+    assert.equal(next.items[index].note, body.note);
+    assert.equal(next.items[1 - index].note, items[1 - index].note);
+  }
+});
+
+test('#28 同步草稿时意见判重只看同一页面的条目', async t => {
+  const items = crossPageItems();
+  const { hook, writes } = await probeSheetHook(t, items.slice(0, 1));
+  const element = { selector: '.title', tag: 'h1', text: '标题' };
+  const afterDraft = { note: '新页面意见', changes: [] };
+  const changes = [{ prop: 'fontSize', label: '字号', before: '16px', after: '22px' }];
+  const beforeDraft = { selector: '.title', changes: [{ prop: 'fontSize', label: '字号', before: '16px', after: '16px' }] };
+  const draft = { ...afterDraft, selector: '.title', changes };
+  // 入口页已有该属性条目，详情页同名属性是新条目，意见随新条目写入。
+  await hook().syncStyleChange({ page: { ...cartPage, route: '/detail?id=1' }, element, beforeDraft, afterDraft: draft });
+  // 同页面已有条目时，不覆盖其他端的补评。
+  await hook().syncStyleChange({ page: { ...cartPage, route: '/entry' }, element, beforeDraft, afterDraft: draft });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0].route, '/detail?id=1');
+  assert.equal(writes[0].note, '新页面意见');
+  assert.equal(writes[1].route, '/entry');
+  assert.equal('note' in writes[1], false);
+});
+
+test('#28 定位样式条目前核对路由，其他页面提示先打开对应页面', async () => {
+  const [entry, detail] = crossPageItems();
+  assert.equal(styleItemOnOtherPage(detail, '/entry'), true);
+  assert.equal(styleItemOnOtherPage(detail, '/detail?id=1'), false);
+  assert.equal(styleItemOnOtherPage(entry, undefined), false);
+  assert.equal(styleItemOnOtherPage({ ...entry, route: undefined }, '/detail'), false);
+  assert.equal(styleItemOnOtherPage({ ...entry, kind: 'comment' }, '/detail'), false);
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const state = createChangeSheetState({ projectId: 'proj-mall', items: [entry, detail] });
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, otherPageIds: new Set([detail.id]) }));
+  assert.equal(html.match(/请先打开修改对应的页面/g)?.length, 1);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state })), /请先打开修改对应的页面/);
 });

@@ -42,6 +42,16 @@ const itemRoute = route => route || '/';
  * 旧数据的 id 不含路由，沿用并按其记录的路由匹配；同一画板另一页面出现相同选择器和属性时，
  * id 追加路由后缀。服务端使用同一规则，保证两端 id 一致。
  */
+// 样式条目属于完整路由。其他页面的草稿不能当作当前页面的已有条目。
+export function sameStyleRoute(item, route) {
+  return itemRoute(item?.route) === itemRoute(route);
+}
+
+// 定位样式条目前核对当前预览页面，条目没有记录路由或页面尚未上报路由时不拦截。
+export function styleItemOnOtherPage(item, frameRoute) {
+  return item?.kind === 'style' && Boolean(item.route) && Boolean(frameRoute) && item.route !== frameRoute;
+}
+
 export function resolveStyleItemId(items, { sceneId, selector, prop, route }) {
   const base = styleItemKey(sceneId, selector, prop);
   const wanted = itemRoute(route);
