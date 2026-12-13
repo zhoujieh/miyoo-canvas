@@ -2,6 +2,10 @@
 
 通用设计展示画布，通过本机服务查看画板、添加评论和编辑画板属性。
 
+- 任务追踪与协作看板：以 [GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 及仓库关联看板为准。
+- 版本变更记录：见 [`CHANGELOG.md`](CHANGELOG.md)（未发布条目见 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)）。
+- 协作与流程约定：见 [`AGENTS.md`](AGENTS.md)。
+
 ## 怎么跑
 
 需要 Node.js 22.13.0 或更新版本。在仓库根目录执行：
@@ -12,6 +16,12 @@ npm run build
 npm test
 npm run preview
 ```
+
+### 演示与预览入口
+
+- **合并演示（推荐）**：`npm run demo` 一键合并 `examples/dense-v0` 与 `examples/demo-acceptance` 到临时目录 `.demo/`，启动画布服务（默认 `http://miyoo.localhost:47631`，可用 `-- --port <端口>` 指定）及本地静态夹具与心跳登记，退出时自动清理。详见 [`examples/demo-acceptance/README.md`](examples/demo-acceptance/README.md)。
+- **开发预览**：`npm run preview` 启动开发预览（默认 `http://miyoo.localhost:47632`，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离），默认加载 `examples/schema-v0`；可用 `-- --project <目录> --profile <本机配置目录>` 打开指定项目（如 `.demo/project`）。
+- **旧版密集示例**：`npm run demo:dense` 仅启动 14 块画板的 `examples/dense-v0`；也可先 `npm run build` 后执行 `npm start -- --project examples/dense-v0`（或 `examples/schema-v0`）。
 
 在浏览器中打开 [miyoo.localhost:47632](http://miyoo.localhost:47632/)（开发预览，使用 `~/.miyoo-dev`，与 Orca 安装版独占的 `47631`、`~/.miyoo` 隔离；若直接启动安装版默认端口 `47631` 可改用 `npm start`），默认加载 `examples/schema-v0`。服务监听 `127.0.0.1`。切换场景可查看静态图片、直连页面和未配置的服务路径占位。
 
@@ -29,3 +39,48 @@ npm run preview
 - `npm run test:e2e` 使用 Chrome、临时示例副本和临时端口测试属性编辑、实时页面桥接、样式交接、评注钉和评论附件。需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
 
 解耦检查使用 `MIYOO_DECOUPLE_WORDLIST=/path/to/wordlist.txt npm run check:decoupled`，也可将词表放在被 Git 忽略的 `docs/local/decouple-words.txt` 后直接运行。词表每行一个词。
+
+## 目录地图
+
+### 核心子包（`packages/`）
+
+| 路径 | 包名 | 说明 |
+| --- | --- | --- |
+| [`packages/schema`](packages/schema/README.md) | `@miyoo/schema` | `miyoo/0` 描述文件 JSON Schema、项目校验器、CLI 与原子读写库 |
+| [`packages/canvas`](packages/canvas) | `@miyoo/canvas` | 前端画布工作区（构建产物输出至 `packages/canvas/dist/`） |
+| [`packages/server`](packages/server) | `@miyoo/server` | 本地画布服务、反向代理、页面内桥、修改单与评论附件存储 |
+| [`packages/mcp`](packages/mcp/guide.md) | `@miyoo/mcp` | 面向 AI Agent 的 MCP stdio 服务与建板/连线工具（见 [`packages/mcp/guide.md`](packages/mcp/guide.md)） |
+
+### 示例与夹具（`examples/`）
+
+| 路径 | 说明 |
+| --- | --- |
+| [`examples/demo-acceptance`](examples/demo-acceptance/README.md) | 人工验收演示画布与本地静态夹具（含 `npm run demo` 合并入口说明） |
+| [`examples/dense-v0`](examples/dense-v0/README.md) | 旧版 14 块画板密集布局示例（`npm run demo:dense`） |
+| [`examples/schema-v0`](examples/schema-v0) | `miyoo/0` 基础描述文件与本机配置示例（含 `canvas/`、`local/`、`invalid/`） |
+| [`examples/container-adapters`](examples/container-adapters/README.md) | 宿主容器适配器配置片段（如 App / WebView） |
+| [`examples/safe-area-matrix`](examples/safe-area-matrix) / [`examples/fixtures`](examples/fixtures) | 设备安全区矩阵与设备/App 容器测试夹具 |
+
+### 插件、脚本与探针
+
+| 路径 | 说明 |
+| --- | --- |
+| [`orca-plugin.json`](orca-plugin.json) / [`worker/main.mjs`](worker/main.mjs) | Orca `trusted-worker` 插件清单与主入口 |
+| [`scripts/`](scripts) | 演示与预览启动（`demo.mjs`、`preview.mjs`）、文档与规范检查（`check-docs.mjs`、`check-repo-conventions.mjs`、`check-decoupled.mjs`）、工作流（`workflow.mjs`）及 MCP 指南生成（`mcp-guide.mjs`） |
+| [`probes/`](probes) | 站点形态隔离与消融探针（如 [`probes/site/README.md`](probes/site/README.md)） |
+
+### 文档与协作入口
+
+- **协作与流程**：[`AGENTS.md`](AGENTS.md)（分支、工作树、派工与验收的唯一真相源；原 `docs/README.md` 与旧规范文件已在 #27 精简并入 `AGENTS.md` 与自动检查脚本）
+- **任务与看板**：[GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 与仓库关联的 GitHub Projects 看板
+- **版本记录**：[`CHANGELOG.md`](CHANGELOG.md)（发版时更新）与 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)
+- **来源登记**：[`PROVENANCE.md`](PROVENANCE.md)
+- **历史归档**：`docs/tasks/`（历史任务书）与 `docs/results/`（历史实测与评审记录）
+
+### 文档与规范检查
+
+```sh
+npm run check:docs
+npm run test:docs
+npm run check:conventions
+```
