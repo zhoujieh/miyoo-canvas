@@ -737,3 +737,67 @@ test('#38 修改单加载失败时入口保持可见且记录控制台错误，�
   await assert.rejects(() => hook.refresh(), /本机 profile\.json 的项目 ID 与工作区不匹配/);
   assert.ok(consoleErrors.some(line => line.includes('修改单加载失败') && line.includes('PROJECT_MISMATCH')));
 });
+
+test('#39 仅未发送的样式草稿行提供单条删除按钮，且 deleteStyleItem 调用 deleteStyleDraft 并支持 409 重试', async t => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const pendingStyle = {
+    id: 'style:cart::#title::fontSize', kind: 'style', sceneId: 'cart', sceneTitle: '购物车', route: '/',
+    selector: '#title', prop: 'fontSize', label: '字号', before: '16px', after: '24px',
+    status: 'pending', revision: 1, deliveredRevision: 0, activeBatchId: null,
+  };
+  const notifiedStyle = {
+    ...pendingStyle, id: 'style:cart::#title::color', prop: 'color', label: '文字颜色',
+    status: 'notified', deliveredRevision: 1,
+  };
+  const commentItem = {
+    id: 'comment:a-1', kind: 'comment', annotationId: 'a-1', sceneId: 'cart', sceneTitle: '购物车',
+    text: '调整边距', status: 'pending', deliveredRevision: 0,
+  };
+  const state = createChangeSheetState({
+    projectId: 'proj-mall',
+    items: [pendingStyle, notifiedStyle, commentItem],
+  });
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state }));
+  assert.match(html, /data-change-item-delete="style:cart::#title::fontSize"/);
+  assert.doesNotMatch(html, /data-change-item-delete="style:cart::#title::color"/);
+  assert.doesNotMatch(html, /data-change-item-delete="comment:a-1"/);
+
+  const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
+  let hook;
+  function Probe() {
+    hook = useChangeSheet({ projectIdHint: 'proj-mall', connected: false });
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+
+  const requests = [];
+  let patchAttempt = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    requests.push({ url, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+    if ((init.method ?? 'GET') === 'GET') {
+      return Response.json({
+        projectId: 'proj-mall',
+        etag: patchAttempt === 0 ? 'e1' : 'e2',
+        data: { projectId: 'proj-mall', items: [pendingStyle] },
+      });
+    }
+    patchAttempt += 1;
+    if (patchAttempt === 1) {
+      return Response.json({ code: 'ETAG_CONFLICT', message: '版本冲突' }, { status: 409 });
+    }
+    return Response.json({
+      projectId: 'proj-mall',
+      etag: 'e3',
+      data: { projectId: 'proj-mall', items: [] },
+    });
+  });
+
+  await hook.refresh();
+  assert.equal(await hook.deleteStyleItem(pendingStyle.id), true);
+  const patches = requests.filter(req => req.method === 'PATCH');
+  assert.equal(patches.length, 2);
+  assert.deepEqual(patches.map(req => req.body), [
+    { op: 'deleteStyleDraft', id: pendingStyle.id, projectId: 'proj-mall' },
+    { op: 'deleteStyleDraft', id: pendingStyle.id, projectId: 'proj-mall' },
+  ]);
+});

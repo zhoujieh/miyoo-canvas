@@ -113,6 +113,7 @@ function ChangeItemRow({
   onLocate,
   onVerify,
   onAddReply,
+  onDeleteStyleItem,
   styleReply, editStyleReply,
   onRestoreLegacy,
   showStatus, review,
@@ -153,6 +154,22 @@ function ChangeItemRow({
 
   const comment = item.kind === 'comment';
   const canResolve = review && comment && !legacyResolved && item.status === CHANGE_STATUS.PENDING && !item.deliveredRevision && !item.activeBatchId;
+  const deletableStyle = item.kind === 'style'
+    && item.status === CHANGE_STATUS.PENDING
+    && !(item.deliveredRevision > 0)
+    && !item.activeBatchId
+    && !item.removedFromSource;
+  const rowButton = <button type="button" className={'ui-list-row change-sheet-row-button' + (comment ? ' review-row-main' : '')}
+    onClick={() => onLocate?.(item)}
+    aria-current={selected || undefined}>
+    {comment ? <CommentSummary item={item} authorProfile={authorProfile} showStatus={showStatus} status={statusLabel} /> : <>
+      <span className="ui-pill change-sheet-kind-badge" data-kind={item.kind}>{descriptor.badgeLabel}</span>
+      <div className="change-sheet-row-body">
+        {item.kind === 'style' ? <StyleSummary item={item} /> : <GenericSummary item={item} />}
+      </div>
+      <Text type="caption" color="secondary">{statusLabel}</Text>
+    </>}
+  </button>;
   return <div className={comment ? "change-sheet-row review-row" : "change-sheet-row"} data-change-item-id={item.id}
     data-annotation-id={item.annotationId} data-resolved={legacyResolved || undefined}
     data-review-highlighted={comment && review?.pinHighlight === item.annotationId || undefined}
@@ -160,17 +177,16 @@ function ChangeItemRow({
     onPointerLeave={() => review?.setRowHighlight(null)}
     data-selected={selected || undefined}
     data-verified={verified || undefined}>
-    <button type="button" className={'ui-list-row change-sheet-row-button' + (comment ? ' review-row-main' : '')}
-      onClick={() => onLocate?.(item)}
-      aria-current={selected || undefined}>
-      {comment ? <CommentSummary item={item} authorProfile={authorProfile} showStatus={showStatus} status={statusLabel} /> : <>
-        <span className="ui-pill change-sheet-kind-badge" data-kind={item.kind}>{descriptor.badgeLabel}</span>
-        <div className="change-sheet-row-body">
-          {item.kind === 'style' ? <StyleSummary item={item} /> : <GenericSummary item={item} />}
-        </div>
-        <Text type="caption" color="secondary">{statusLabel}</Text>
-      </>}
-    </button>
+    {comment ? rowButton : (
+      <div className="change-sheet-row-header">
+        {rowButton}
+        {deletableStyle && (
+          <IconButton size="sm" variant="ghost" label="删除修改" tooltip="删除修改"
+            data-change-item-delete={item.id}
+            icon={<Glyph name="Trash2" />} onClick={() => onDeleteStyleItem?.(item)} />
+        )}
+      </div>
+    )}
 
     {comment && <div className="review-row-actions">
       {legacyResolved ? <IconButton size="sm" variant="ghost" label="转为待改" tooltip="转为待改"
@@ -241,6 +257,7 @@ export function UnifiedChangeSheet({
   onRefreshCurrentPage,
   onVerifyItem,
   onAddFollowUpReply,
+  onDeleteStyleItem,
   onRestoreLegacyItem,
   onChangeAuthorName,
   onSelectAuthorPreset,
@@ -396,7 +413,7 @@ export function UnifiedChangeSheet({
                     missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
                     otherPage={Boolean(otherPageIds?.has?.(item.id))}
                     onLocate={onLocateItem} onVerify={onVerifyItem}
-                    onAddReply={onAddFollowUpReply} onRestoreLegacy={onRestoreLegacyItem} />)}
+                    onAddReply={onAddFollowUpReply} onDeleteStyleItem={onDeleteStyleItem} onRestoreLegacy={onRestoreLegacyItem} />)}
                   {editable && <TextInput size="sm" label="修改意图" value={target.note ?? ''}
                     onChange={value => styles.note(draft, target, value)} />}
                 </div>;

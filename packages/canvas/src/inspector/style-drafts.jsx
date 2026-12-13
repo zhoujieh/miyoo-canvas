@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBridgeUpdates } from '../board/board-bridge';
-import { activeDraftPage, historyFrame, nextPlayback, pruneDeliveredDrafts, resetBoardStyles } from './draft-playback.mjs';
+import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
 const emptyHistory = () => ({ undo: [], redo: [] });
@@ -23,6 +23,9 @@ export function useStyleDrafts({
   onSyncDraftChange,
   onSyncNoteChange,
   onSyncClearDrafts,
+  sheetItems,
+  sheetLoaded = false,
+  boards,
 }) {
   useBridgeUpdates(bridges);
   const [selection, setSelection] = useState(null);
@@ -30,17 +33,24 @@ export function useStyleDrafts({
   const [drafts, setDrafts] = useState(() => new Map());
   const [history, setHistory] = useState(emptyHistory);
   const [pending, setPending] = useState(false);
+  const [noteSyncing, setNoteSyncing] = useState(false);
   const [notice, setNotice] = useState('');
   const saved = useRef(drafts);
   const steps = useRef(history);
   const applied = useRef(new Map());
+  const appliedSig = useRef(new Map());
   const queue = useRef(Promise.resolve());
   const jobs = useRef(0);
+  const noteJobs = useRef(0);
   const resume = useRef(null);
   const displayed = useRef(new Map());
   const owners = useRef(new Map());
   // 刷新验收后，仍有未发送草稿的页面在新文档就绪时按路由重放。键为 画板 id，值为刷新前的文档键。
   const pendingPrunedReplay = useRef(new Map());
+  // 记录因「刷新当前页并验收」而主动抑制预览的已交付样式条目，防止同会话内 SSE 更新将其重新叠加回待验页。
+  const suppressedForAcceptance = useRef(new Map());
+  const latestSheet = useRef({ sheetItems, sheetLoaded, boards });
+  latestSheet.current = { sheetItems, sheetLoaded, boards };
 
   const boardId = board?.id;
   const frame = bridges.get(boardId);
@@ -161,7 +171,10 @@ export function useStyleDrafts({
     if (!page) return;
     const pageKey = stylePageKey(page);
     const documentKey = targetFrame.documentKey;
-    if (owners.current.get(pageKey) !== targetFrame.pageOwner) return;
+    const existingOwner = owners.current.get(pageKey);
+    if (existingOwner && existingOwner !== targetFrame.pageOwner) return;
+    const signature = JSON.stringify((page.elements ?? []).map(target => [target.selector, draftPatch(target)]));
+    if (applied.current.get(pageKey) === documentKey && appliedSig.current.get(pageKey) === signature) return;
     for (const target of page.elements) {
       if (targetFrame.documentKey !== documentKey || bridges.get(sceneId) !== targetFrame || targetFrame.state.route !== page.route) return;
       const result = await targetFrame.request('applyStyles', {
@@ -174,7 +187,9 @@ export function useStyleDrafts({
       }
       updateSelection(documentKey, result.element, targetFrame);
     }
+    if (!existingOwner) owners.current.set(pageKey, targetFrame.pageOwner);
     applied.current.set(pageKey, documentKey);
+    appliedSig.current.set(pageKey, signature);
   }
 
   const revision = bridges.version();
@@ -182,7 +197,7 @@ export function useStyleDrafts({
     if (!active) return;
     for (const id of drafts.keys()) {
       const target = bridges.get(id);
-      const next = nextPlayback(displayed.current.get(id), id, target, drafts, owners.current);
+      const next = nextPlayback(displayed.current.get(id), id, target, drafts, owners.current, applied.current);
       if (!next) continue;
       displayed.current.set(id, next.current);
       if (!next.replay) continue;
@@ -193,6 +208,64 @@ export function useStyleDrafts({
       });
     }
   }, [active, bridges, revision, drafts]);
+
+  useEffect(() => {
+    if (!sheetLoaded || pending || noteSyncing) return;
+    const initialNext = hydrateDraftsFromSheet(sheetItems, boards, suppressedForAcceptance.current);
+    const initialDiff = diffDrafts(saved.current, initialNext);
+    if (!initialDiff.changed) return;
+    void run(async () => {
+      if (noteJobs.current > 0) return;
+      const current = latestSheet.current;
+      const nextDrafts = hydrateDraftsFromSheet(current.sheetItems, current.boards, suppressedForAcceptance.current);
+      const diff = diffDrafts(saved.current, nextDrafts);
+      if (!diff.changed) return;
+
+      for (const { page, pageKey, removedSelectors, pageRemoved } of diff.removedByPage) {
+        const appliedKey = applied.current.get(pageKey);
+        if (appliedKey) {
+          for (const frame of mountedFrames(bridges, page.sceneId)) {
+            if (frame.state?.route !== page.route || frame.documentKey !== appliedKey) continue;
+            for (const [selector, props] of removedSelectors) {
+              const patch = Object.fromEntries(props.map(prop => [prop, null]));
+              const result = await frame.request('applyStyles', { selector, patch, route: page.route }).catch(() => null);
+              if (result?.element) updateSelection(frame.documentKey, result.element, frame);
+            }
+          }
+          appliedSig.current.delete(pageKey);
+        }
+        if (pageRemoved) {
+          applied.current.delete(pageKey);
+          appliedSig.current.delete(pageKey);
+          owners.current.delete(pageKey);
+          if (!nextDrafts.has(page.sceneId)) displayed.current.delete(page.sceneId);
+        }
+      }
+
+      const previousDrafts = saved.current;
+      save(nextDrafts);
+      const keepStep = step => {
+        const prevEl = elementDraft(previousDrafts, step.page?.sceneId, step.target?.selector, step.page?.route);
+        const nextEl = elementDraft(nextDrafts, step.page?.sceneId, step.target?.selector, step.page?.route);
+        if (!prevEl && !nextEl) return true;
+        const targetChanges = step.after?.changes?.length ? step.after.changes : (step.before?.changes ?? []);
+        return targetChanges.some(change => nextEl?.changes?.some(entry => entry.prop === change.prop));
+      };
+      saveHistory({ undo: steps.current.undo.filter(keepStep), redo: steps.current.redo.filter(keepStep) });
+
+      for (const pageKey of diff.updatedPages) {
+        const [sceneId, route] = JSON.parse(pageKey);
+        const target = bridges.get(sceneId);
+        if (!target?.ready || target.state?.route !== route) continue;
+        const alreadyApplied = applied.current.get(pageKey) === target.documentKey;
+        const unowned = !owners.current.has(pageKey) && !applied.current.has(pageKey);
+        if (alreadyApplied || unowned) {
+          await replay(sceneId, target);
+          displayed.current.set(sceneId, { key: target.documentKey, route: target.state.route, owner: target.pageOwner });
+        }
+      }
+    });
+  }, [sheetItems, sheetLoaded, boards, bridges, pending, noteSyncing]);
 
   function reapply() {
     return run(async () => {
@@ -275,12 +348,22 @@ export function useStyleDrafts({
         owners.current.set(pageKey, targetFrame.pageOwner);
         save(replaceDraft(saved.current, page, result.element, result.changes));
         applied.current.set(pageKey, documentKey);
+        appliedSig.current.delete(pageKey);
         updateSelection(documentKey, result.element, targetFrame);
       } else if (reverting) {
         const changes = reset ? [] : before.changes.filter(change => !Object.hasOwn(patch, change.prop));
         save(replaceDraft(saved.current, page, target, changes));
+        appliedSig.current.delete(pageKey);
       } else {
         throw new Error('页面桥尚未就绪');
+      }
+      for (const prop of Object.keys(patch)) {
+        suppressedForAcceptance.current.delete(styleItemDraftKey({ sceneId, route: page.route, selector: target.selector, prop }));
+      }
+      if (reset) {
+        for (const change of before?.changes ?? []) {
+          suppressedForAcceptance.current.delete(styleItemDraftKey({ sceneId, route: page.route, selector: target.selector, prop: change.prop }));
+        }
       }
       const after = elementDraft(saved.current, sceneId, target.selector, page.route);
       if (!sameStylePatch(before, after)) {
@@ -318,6 +401,7 @@ export function useStyleDrafts({
         changes = result.changes;
         nextTarget = result.element;
         applied.current.set(pageKey, documentKey);
+        appliedSig.current.delete(pageKey);
         updateSelection(documentKey, result.element, targetFrame);
       }
       save(replaceDraft(saved.current, page, nextTarget, changes, current?.note ?? value?.note));
@@ -342,8 +426,10 @@ export function useStyleDrafts({
         remainder.delete(result.value);
         displayed.current.delete(result.value);
         for (const page of saved.current.get(result.value).values()) {
-          applied.current.delete(stylePageKey(page));
-          owners.current.delete(stylePageKey(page));
+          const pageKey = stylePageKey(page);
+          applied.current.delete(pageKey);
+          appliedSig.current.delete(pageKey);
+          owners.current.delete(pageKey);
         }
       }
       save(remainder);
@@ -358,7 +444,14 @@ export function useStyleDrafts({
     const current = elementDraft(saved.current, page.sceneId, target.selector, page.route);
     if (current) {
       save(replaceDraft(saved.current, page, current, current.changes, value));
-      void onSyncNoteChange?.({ page, element: current, draft: current, note: value });
+      if (onSyncNoteChange) {
+        noteJobs.current += 1;
+        setNoteSyncing(true);
+        void Promise.resolve(onSyncNoteChange({ page, element: current, draft: current, note: value })).finally(() => {
+          noteJobs.current -= 1;
+          if (!noteJobs.current) setNoteSyncing(false);
+        });
+      }
     }
   }
 
@@ -366,9 +459,20 @@ export function useStyleDrafts({
   function pruneDeliveredForScene(sceneId, unsentDrafts = []) {
     if (!sceneId) return;
     pendingPrunedReplay.current.delete(sceneId);
+    const kept = unsentDraftMatcher(sceneId, unsentDrafts);
+    for (const item of latestSheet.current.sheetItems ?? []) {
+      if (item.kind !== 'style' || item.sceneId !== sceneId) continue;
+      if (!kept(item.route || '/', item.selector, item.prop)) {
+        suppressedForAcceptance.current.set(styleItemDraftKey(item), { status: item.status, revision: item.revision ?? 1 });
+      }
+    }
     if (!saved.current.has(sceneId)) return;
     const result = pruneDeliveredDrafts(saved.current, sceneId, unsentDrafts);
-    for (const page of [...result.retained, ...result.dropped]) applied.current.delete(stylePageKey(page));
+    for (const page of [...result.retained, ...result.dropped]) {
+      const pageKey = stylePageKey(page);
+      applied.current.delete(pageKey);
+      appliedSig.current.delete(pageKey);
+    }
     for (const page of result.dropped) owners.current.delete(stylePageKey(page));
     if (result.retained.length) {
       pendingPrunedReplay.current.set(sceneId, bridges.get(sceneId)?.documentKey ?? null);

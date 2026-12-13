@@ -243,6 +243,20 @@ export function useChangeSheet({
     }
   }), [enqueue, fetchChanges, applyServerPayload]);
 
+  const deleteStyleItem = useCallback(async itemId => {
+    if (!itemId) return false;
+    setError('');
+    try {
+      await mutateDraftWithRetry(current => {
+        if (!current?.data?.items?.some(item => item.id === itemId)) return null;
+        return { op: 'deleteStyleDraft', id: itemId };
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, [mutateDraftWithRetry]);
+
   const selectItem = useCallback(itemId => {
     setError('');
     setServerPayload(prev => (prev?.data ? { ...prev, data: { ...prev.data, selectedItemId: itemId } } : prev));
@@ -491,6 +505,7 @@ export function useChangeSheet({
   }, [annotationsEtag, enqueue, fetchChanges, mutateDraftWithRetry, patchDocument]);
 
   return {
+    loaded: Boolean(serverPayload),
     state: { ...state, styleReplies, editStyleReply },
     summary,
     open,
@@ -507,6 +522,7 @@ export function useChangeSheet({
     syncStyleChange,
     syncStyleNote,
     clearPendingStyleDrafts,
+    deleteStyleItem,
     selectItem,
     notifyAgent,
     retryBatch,

@@ -1,11 +1,11 @@
-import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
+import { pageDraft, stylePageKey, stylePropertyLabel } from './style-handoff-model.mjs';
 
 // 回放只面向当前路由。清理和历史操作还需找到压栈后仍持有内联预览的下层文档。
 export function activeDraftPage(drafts, id, frame) {
   return frame?.ready ? pageDraft(drafts, id, frame.state.route) : undefined;
 }
 
-function mountedFrames(bridges, id) {
+export function mountedFrames(bridges, id) {
   const frames = new Set([bridges.get(id)]);
   for (const layer of bridges.getStack(id)?.layers ?? []) {
     frames.add(bridges.getLayer(id, layer.id));
@@ -28,17 +28,193 @@ export async function resetBoardStyles(bridges, id) {
   return id;
 }
 
-export function nextPlayback(previous, id, frame, drafts, owners) {
+export function isOverlayableStyleItem(item) {
+  if (!item || item.kind !== 'style') return false;
+  if (item.removedFromSource || item.legacyResolved) return false;
+  if (!item.sceneId || !item.selector || !item.prop) return false;
+  if (item.status === 'verified') return false;
+  if (item.status === 'done') {
+    // 仅当存在未交付的返修新改时才继续保留预览草稿，避免掩盖待验的真实代码结果。
+    return Boolean(item.hasUnverifiedFollowUp) || (item.revision ?? 1) > (item.deliveredRevision ?? 0);
+  }
+  return item.status === 'pending' || item.status === 'notified' || item.status === 'acked';
+}
+
+export function styleItemDraftKey(item) {
+  return JSON.stringify([item.sceneId, item.route || '/', item.selector, item.prop]);
+}
+
+export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = null) {
+  const drafts = new Map();
+  const noteTimes = new WeakMap();
+  for (const item of items ?? []) {
+    if (!isOverlayableStyleItem(item)) continue;
+    const key = styleItemDraftKey(item);
+    const sup = suppressed?.get?.(key);
+    if (sup) {
+      const revision = item.revision ?? 1;
+      const resumed = (item.status === 'pending' || item.hasUnverifiedFollowUp) && revision > sup.revision;
+      if (!resumed) continue;
+      suppressed.delete(key);
+    }
+    const tokenRef = typeof item.token === 'string' ? item.token : (item.token?.reference ?? null);
+    const value = tokenRef || item.after;
+    if (typeof value !== 'string' || !value) continue;
+    const route = item.route || '/';
+    const board = boards instanceof Map ? boards.get(item.sceneId) : boards?.[item.sceneId];
+    let routes = drafts.get(item.sceneId);
+    if (!routes) {
+      routes = new Map();
+      drafts.set(item.sceneId, routes);
+    }
+    let page = routes.get(route);
+    if (!page) {
+      page = {
+        sceneId: item.sceneId,
+        sceneTitle: item.sceneTitle || board?.title || item.sceneId,
+        route,
+        device: item.device ?? (board ? { w: board.w, h: board.h } : null),
+        ...(board?.code && { code: board.code }),
+        serviceId: item.serviceId ?? board?.source?.service ?? null,
+        elements: [],
+      };
+      routes.set(route, page);
+    }
+    let element = page.elements.find(entry => entry.selector === item.selector);
+    const noteTime = item.updatedAt ?? '';
+    if (!element) {
+      element = {
+        id: item.selector,
+        selector: item.selector,
+        tag: item.tag || '',
+        text: item.elementText || '',
+        note: item.note || '',
+        changes: [],
+      };
+      noteTimes.set(element, noteTime);
+      page.elements.push(element);
+    } else if (item.note && (!element.note || noteTime >= (noteTimes.get(element) ?? ''))) {
+      element.note = item.note;
+      noteTimes.set(element, noteTime);
+    }
+    const token = tokenRef
+      ? (typeof item.token === 'object' && item.token?.reference ? item.token : { reference: tokenRef, value: item.after ?? '' })
+      : undefined;
+    const change = {
+      prop: item.prop,
+      label: item.label || stylePropertyLabel(item.prop),
+      before: item.before ?? '',
+      after: item.after ?? '',
+      value,
+      ...(token && { token }),
+    };
+    const existingIndex = element.changes.findIndex(entry => entry.prop === item.prop);
+    if (existingIndex >= 0) element.changes[existingIndex] = change;
+    else element.changes.push(change);
+  }
+  return drafts;
+}
+
+function patchSignature(element) {
+  return JSON.stringify((element?.changes ?? []).map(change => [
+    change.prop,
+    change.value ?? '',
+    change.token?.reference ?? null,
+  ]));
+}
+
+function elementSignature(element) {
+  return JSON.stringify([
+    element?.note ?? '',
+    (element?.changes ?? []).map(change => [
+      change.prop,
+      change.before ?? '',
+      change.after ?? '',
+      change.value ?? '',
+      change.token?.reference ?? null,
+    ]),
+  ]);
+}
+
+export function diffDrafts(prevDrafts, nextDrafts) {
+  let changed = false;
+  const removedByPage = [];
+  const updatedPages = new Set();
+
+  for (const [sceneId, prevRoutes] of prevDrafts ?? []) {
+    for (const [route, prevPage] of prevRoutes) {
+      const nextPage = nextDrafts?.get(sceneId)?.get(route);
+      const removedSelectors = new Map();
+      for (const prevEl of prevPage.elements ?? []) {
+        const nextEl = nextPage?.elements?.find(entry => entry.selector === prevEl.selector);
+        const nextProps = new Set((nextEl?.changes ?? []).map(change => change.prop));
+        const removedProps = (prevEl.changes ?? []).map(change => change.prop).filter(prop => !nextProps.has(prop));
+        if (removedProps.length) removedSelectors.set(prevEl.selector, removedProps);
+      }
+      if (removedSelectors.size > 0 || !nextPage) {
+        changed = true;
+        removedByPage.push({
+          page: prevPage,
+          pageKey: stylePageKey(prevPage),
+          removedSelectors,
+          pageRemoved: !nextPage,
+        });
+      }
+    }
+  }
+
+  for (const [sceneId, nextRoutes] of nextDrafts ?? []) {
+    for (const [route, nextPage] of nextRoutes) {
+      const prevPage = prevDrafts?.get(sceneId)?.get(route);
+      const pageKey = stylePageKey(nextPage);
+      if (!prevPage) {
+        changed = true;
+        updatedPages.add(pageKey);
+        continue;
+      }
+      const prevBySelector = new Map((prevPage.elements ?? []).map(element => [element.selector, element]));
+      let pagePatchChanged = false;
+      let pageMetaChanged = false;
+      for (const nextEl of nextPage.elements ?? []) {
+        const prevEl = prevBySelector.get(nextEl.selector);
+        if (!prevEl || patchSignature(prevEl) !== patchSignature(nextEl)) {
+          pagePatchChanged = true;
+          break;
+        }
+        if (elementSignature(prevEl) !== elementSignature(nextEl)) {
+          pageMetaChanged = true;
+        }
+      }
+      if (pagePatchChanged) {
+        changed = true;
+        updatedPages.add(pageKey);
+      } else if (pageMetaChanged) {
+        changed = true;
+      }
+    }
+  }
+
+  return { changed, removedByPage, updatedPages };
+}
+
+export function nextPlayback(previous, id, frame, drafts, owners, applied) {
   if (!frame?.ready) return;
   const key = frame.documentKey;
   const route = frame.state.route;
-  if (previous?.key === key && previous.route === route) return;
-  const current = { key, route, owner: frame.pageOwner };
   const page = activeDraftPage(drafts, id, frame);
+  const pageKey = page ? stylePageKey(page) : null;
+  const owner = pageKey ? owners?.get(pageKey) : undefined;
+  const ownerMatches = !owner || owner === frame.pageOwner;
+  // 刷新整页后由修改单水合的草稿尚未绑定页面宿主，首次进入对应路由（含新栈层）应自动重放。
+  const unclaimed = Boolean(page && !owner && (!applied || !applied.has(pageKey)));
+  if (previous?.key === key && previous.route === route) {
+    if (unclaimed) return { current: { key, route, owner: frame.pageOwner }, replay: true };
+    return;
+  }
+  const current = { key, route, owner: frame.pageOwner };
   const switched = previous?.owner === frame.pageOwner && previous?.route !== route;
   const rebuilt = frame.recoveredDocument === key || frame.resumedRoute === route;
-  const matches = page && owners.get(stylePageKey(page)) === frame.pageOwner;
-  return { current, replay: Boolean(matches && (switched || rebuilt)) };
+  return { current, replay: Boolean(page && ownerMatches && (unclaimed || switched || rebuilt)) };
 }
 
 // 刷新验收后只保留仍未发送的草稿。按 路由 + 选择器 + 属性 匹配，同一画板的其他页面互不影响。
