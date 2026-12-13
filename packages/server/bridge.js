@@ -2058,10 +2058,12 @@
   let layerCurrentSeq = 0;
   let layerNextSeq = 1;
   let layerAdopted = false;
-  // 仅 App 页面栈需要内部层序号。画板声明了 App 容器时，同步沿用 App 判定，保证首帧历史不丢；
-  // 其余情况等宿主下发 stackEnabled 后再接管。普通网页与 host:browser 的 history.state 全程原样透传。
+  // 仅 App 页面栈需要内部层序号。服务端按与画布相同的规则在注入时同步声明是否启用页面栈
+  // （data-miyoo-stack），保证首帧历史不丢；宿主随后下发的 stackEnabled 为最终准绳。
+  // 普通网页、host:browser 与 navigation:single 的 history.state 全程原样透传。
+  const stackHint = script?.dataset?.miyooStack === 'true' && !isPc;
   let stackDeclared = false;
-  const layerTracking = () => !window.navigation && (stackDeclared ? stackEnabled : isAppContainer);
+  const layerTracking = () => !window.navigation && (stackDeclared ? stackEnabled : stackHint);
   function adoptLayerHistory() {
     if (layerAdopted) return;
     layerAdopted = true;

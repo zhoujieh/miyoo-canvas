@@ -682,7 +682,7 @@ test('无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪
 });
 
 const plain = value => JSON.parse(JSON.stringify(value));
-function layerHistoryBridge({ container = null, initialState = null } = {}) {
+function layerHistoryBridge({ container = null, initialState = null, stackHint = false } = {}) {
   const listeners = new Map();
   const signals = [];
   const origin = appOrigin;
@@ -731,6 +731,7 @@ function layerHistoryBridge({ container = null, initialState = null } = {}) {
   };
   const dataset = { miyooCanvasOrigin: canvasOrigin, miyooThemeParam: 'theme', miyooTestHooks: 'true' };
   if (container) dataset.miyooContainer = JSON.stringify(container);
+  if (stackHint) dataset.miyooStack = 'true';
   const documentObj = {
     documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
     body: { style: style(), append() {} },
@@ -830,8 +831,8 @@ test('普通网页初始 history.state 为对象时同样原样保留', async ()
   assert.equal(b.received.length, 0);
 });
 
-test('App 容器在首帧同步接管层内历史，早期 pushState 与层内返回计数不变', async () => {
-  const b = layerHistoryBridge({ container: { kind: 'app', vars: {} } });
+test('服务端声明页面栈时首帧同步接管层内历史，早期 pushState 与层内返回计数不变', async () => {
+  const b = layerHistoryBridge({ container: { kind: 'app', vars: {} }, stackHint: true });
   // 宿主还没发任何消息时，初始条目已带层序号，不会丢首帧历史。
   assert.equal(b.history.state?.__miyooLayerSeq, 0);
   // 宿主确认页面栈之前先发生的子页推入，也要计入层内历史。
@@ -860,8 +861,8 @@ test('宿主声明页面栈后才接管层内历史，初始条目补写层序�
   assert.deepStrictEqual(plain(b.history.state), { __miyooLayerSeq: 2 });
 });
 
-test('App 容器被宿主声明为非页面栈后，不再向后续历史状态写入层序号', async () => {
-  const b = layerHistoryBridge({ container: { kind: 'app', vars: {} } });
+test('页面栈被宿主声明为非启用后，不再向后续历史状态写入层序号', async () => {
+  const b = layerHistoryBridge({ container: { kind: 'app', vars: {} }, stackHint: true });
   await b.bind({ stackEnabled: false });
   const pushed = { page: 2 };
   b.history.pushState(pushed, '', '/step-2');
@@ -869,6 +870,32 @@ test('App 容器被宿主声明为非页面栈后，不再向后续历史状态�
   assert.deepStrictEqual(plain(b.history.state), { page: 2 });
   b.history.replaceState({ page: 2, scroll: 5 }, '', '/step-2');
   assert.deepStrictEqual(plain(b.history.state), { page: 2, scroll: 5 });
+});
+
+test('无容器声明的 App 宿主同样靠服务端标记在首帧接管，无标记的 App 容器（navigation: single）原样透传', async () => {
+  // host:app-ios 且服务未声明容器：只有标记，没有 data-miyoo-container。
+  const hosted = layerHistoryBridge({ stackHint: true });
+  assert.deepStrictEqual(plain(hosted.history.state), { __miyooLayerSeq: 0 });
+  hosted.history.pushState({ page: 1 }, '', '/early-step');
+  assert.deepStrictEqual(plain(hosted.history.state), { page: 1, __miyooLayerSeq: 1 });
+  await hosted.bind({ stackEnabled: true, hasStackParent: true });
+  await hosted.navigateBack();
+  assert.equal(hosted.nativeBackCalls(), 1);
+  assert.equal(hosted.popCount(), 0);
+  await hosted.navigateBack();
+  assert.equal(hosted.popCount(), 1);
+
+  // App 容器但 navigation: single：服务端不下发标记，初始 state 与后续写入全部原样。
+  const single = layerHistoryBridge({ container: { kind: 'app', vars: {} } });
+  assert.strictEqual(single.history.state, null);
+  assert.equal(single.received.length, 0);
+  await single.bind({ stackEnabled: false });
+  const pushed = { page: 1 };
+  single.history.pushState(pushed, '', '/step-1');
+  assert.strictEqual(single.received.at(-1).state, pushed);
+  single.hashTo('#a');
+  assert.strictEqual(single.history.state, null);
+  assert.equal(single.received.filter(item => item.name === 'replaceState').length, 0);
 });
 
 test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已有参数', () => {

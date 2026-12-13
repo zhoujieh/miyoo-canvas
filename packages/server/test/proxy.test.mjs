@@ -470,10 +470,12 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
     return {
       miyooBoard,
       miyooContainer: /data-miyoo-container="([^"]*)"/.exec(rest)?.[1].replaceAll('&quot;', '"') ?? 'null',
+      miyooStack: /data-miyoo-stack="true"/.test(rest),
       miyooSafeArea: /data-miyoo-safe-area="([^"]*)"/.exec(rest)?.[1].replaceAll('&quot;', '"'),
     };
   }
-  const { miyooContainer: containerAttr } = await bindDocument(firstSceneId);
+  const { miyooContainer: containerAttr, miyooStack: firstStack } = await bindDocument(firstSceneId);
+  assert.equal(firstStack, true, '适配器声明 App 容器的手机画板同步声明页面栈');
   assert.deepEqual(JSON.parse(containerAttr), {
     kind: 'app', userAgentAppend: ' Probe/1', fullscreen: { param: 'navigatorType' }, presentation: { param: 'present' },
     query: { client_type: '${clientType}' },
@@ -497,6 +499,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
       { id: 'phone-app', device: 'iphone-16-pro', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
       { id: 'ipad-app', device: 'ipad-air-11', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
       { id: 'browser-app', device: 'iphone-16-pro', context: { host: 'browser' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+      { id: 'single-app', device: 'iphone-16-pro', context: { navigation: 'single' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
     ],
   };
   await writeFile(multiCanvasFile, JSON.stringify(multiCanvas));
@@ -537,8 +540,26 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   assert.equal(extRedirect.headers.location, 'https://example.com/outside?name=a%20b');
   // host: browser 时不注入 container（避免写 localStorage）。
   assert.equal(JSON.parse((await bindDocument('browser-app')).miyooContainer), null);
+  // 页面栈标记与画布 isStackActive 同源：手机和平板 App 为 true，browser 与 navigation: single 为 false。
+  assert.equal((await bindDocument('phone-app')).miyooStack, true);
+  assert.equal((await bindDocument('ipad-app')).miyooStack, true);
+  assert.equal((await bindDocument('browser-app')).miyooStack, false);
+  assert.equal((await bindDocument('single-app')).miyooStack, false);
   await writeFile(multiCanvasFile, JSON.stringify(savedCanvas));
   delete f.service.container;
+  // 服务没有容器声明时，仅靠画板 context.host 判定页面栈；普通网页、PC 与未选中画板不声明。
+  const stackScenes = [
+    { id: 'host-ios', device: 'iphone-16-pro', context: { host: 'app-ios' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    { id: 'host-single', device: 'iphone-16-pro', context: { host: 'app-android', navigation: 'single' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    { id: 'plain-web', device: 'iphone-16-pro', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    { id: 'host-pc', device: 'desktop', context: { host: 'app-ios' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+  ];
+  const stackOf = id => resolveProxyBoardContext({ canvas: { scenes: stackScenes } }, f.service, null, '/gz.html', null, id).stack;
+  assert.equal(stackOf('host-ios'), true);
+  assert.equal(stackOf('host-single'), false);
+  assert.equal(stackOf('plain-web'), false);
+  assert.equal(stackOf('host-pc'), false);
+  assert.equal(stackOf(''), false);
 
   // 重新开启但画板为 PC 时不改写 CSS / 不注入 cover
   await f.configure();

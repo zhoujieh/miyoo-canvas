@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFileSync } from 'node:fs';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
+import { isStackActive } from '../canvas/src/board/app-stack.mjs';
 import { deviceGeometry } from '../canvas/src/board/devices.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
@@ -467,6 +468,7 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
       (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
       (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
       (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
+      (bound?.stack ? ' data-miyoo-stack="true"' : '') +
       coverAttr + themeParamAttr + styleNonceAttr +
       (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
   }
@@ -569,6 +571,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
       boardId: '', canBind,
       ambiguous: true,
       isPc: false,
+      stack: false,
       context: null,
       safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
     };
@@ -576,10 +579,16 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   const nonPc = matchedList.find(scene => !deviceGeometry(scene, data?.layout?.nodes?.[scene.id], defaults, data?.devices).isPc);
   const chosen = nonPc ?? matchedList[0];
   const geom = deviceGeometry(chosen, data?.layout?.nodes?.[chosen.id], defaults, data?.devices);
+  const context = exactBoard.length && chosen.context && typeof chosen.context === 'object' ? chosen.context : null;
   return {
     boardId: exactBoard.length ? chosen.id : '', canBind,
     isPc: geom.isPc,
-    context: exactBoard.length && chosen.context && typeof chosen.context === 'object' ? chosen.context : null,
+    context,
+    // 与画布 isStackActive 同源：页面桥据此在首帧决定是否接管历史状态，不必等宿主异步消息。
+    stack: exactBoard.length > 0 && isStackActive(
+      { context: context ?? {}, device: { isPc: geom.isPc, kind: geom.kind } },
+      { url: true, offline: false, container: service.container },
+    ),
     safeArea: geom.isPc ? { top: 0, right: 0, bottom: 0, left: 0 } : {
       top: Math.round(geom.top * 100) / 100,
       right: Math.round(geom.right * 100) / 100,
@@ -625,6 +634,7 @@ async function serveScript(request, response, pathname, service, boardContext) {
       miyooPc: String(bound.isPc),
       miyooSafeAreaRewrite: String(bound.rewriteEnabled),
       miyooContainer: JSON.stringify(bound.container),
+      miyooStack: String(bound.stack === true),
     };
     setup = 'Object.assign(document.currentScript.dataset,' + JSON.stringify(payload) + ');\n';
   }
@@ -637,6 +647,7 @@ function confirmedFrame(service, boardContext, id) {
     ...frame,
     rewriteEnabled: service.safeAreaRewrite !== false && !frame.isPc,
     container: containerPayload(service, frame.context, frame.isPc),
+    stack: !frame.isPc && frame.stack === true,
   } : null;
 }
 
