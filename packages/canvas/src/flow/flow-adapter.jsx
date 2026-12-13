@@ -76,7 +76,7 @@ function showTruncatedBoardTitle(event) {
 }
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
   const pressed = id === selected;
@@ -113,7 +113,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
       <DeviceFrame board={board} source={sources.get(id)} display={live.get(id)}
-        interactive={pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
+        interactive={active && pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
         {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
         {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
         aria-label={'在画板上标注 ' + board.title} onClick={event => {
@@ -249,15 +249,15 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
-  const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
-    [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
+  const choice = useMemo(() => ({ active, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
+    [active, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

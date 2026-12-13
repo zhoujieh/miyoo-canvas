@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { resumePage } from './route-recovery.mjs';
+import { createSnapshotCache } from './snapshot-cache.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import {
   clearExitingLayer,
@@ -36,6 +37,9 @@ export function useBoardBridges() {
     const stacks = new Map();
     const stackSnapshots = new WeakMap();
     const exitTimers = new Map();
+    const snapshots = createSnapshotCache();
+    const snapshotRevisions = new Map();
+    const loadedLive = new Set();
     const listeners = new Set();
     let version = 0;
     const changed = () => {
@@ -184,10 +188,35 @@ export function useBoardBridges() {
         clearExitTimer(id);
         if (stacks.delete(id)) changed();
       },
+      getSnapshot: key => snapshots.get(key),
+      setSnapshot(key, url) {
+        snapshots.set(key, url);
+      },
+      deleteSnapshot: key => snapshots.delete(key),
+      retainSnapshot: url => snapshots.retain(url),
+      releaseSnapshot: url => snapshots.release(url),
+      clearSnapshots: () => snapshots.clear(),
+      snapshotRevision: id => snapshotRevisions.get(id) ?? 0,
+      invalidateSnapshots(id) {
+        snapshots.deleteByPrefix(id + '\0');
+        snapshotRevisions.set(id, (snapshotRevisions.get(id) ?? 0) + 1);
+        changed();
+        if (typeof fetch === 'function') {
+          void fetch('/api/board-snapshot?id=' + encodeURIComponent(id) + '&invalidate=1', { method: 'POST' }).catch(() => {});
+        }
+      },
+      hasLoadedLive: key => loadedLive.has(key),
+      markLoadedLive(key) {
+        loadedLive.add(key);
+      },
+      clearLoadedLive(key) {
+        loadedLive.delete(key);
+      },
       changed,
     };
     return api;
   });
+  useEffect(() => () => bridges.clearSnapshots(), [bridges]);
   return bridges;
 }
 
@@ -535,9 +564,9 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       inspectionListeners.add(listener);
       return () => inspectionListeners.delete(listener);
     },
-    request(cmd, payload) {
+    request(cmd, payload, timeoutMs) {
       if (!state) return Promise.reject(new Error('页面桥尚未就绪'));
-      return sendRequest(cmd, payload);
+      return sendRequest(cmd, payload, timeoutMs);
     },
     applyTheme(theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;

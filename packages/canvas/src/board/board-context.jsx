@@ -62,6 +62,7 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
       bridges.back(menu.boardId);
       return;
     }
+    if (action === 'reload') bridges.invalidateSnapshots?.(menu.boardId);
     if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});
     else if (action === 'reload') frame?.reload();
   };

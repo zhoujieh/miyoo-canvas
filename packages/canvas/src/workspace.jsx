@@ -402,6 +402,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
     const previousKey = frame.documentKey;
     const selector = styles.element?.selector;
+    bridges.invalidateSnapshots?.(targetSceneId);
     await frame.request('navigate', { action: 'reload' }).catch(() => {});
     const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
     if (!next) return;

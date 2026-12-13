@@ -1,5 +1,5 @@
 import { Presence } from '../ui/motion';
-import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, HStack, Text } from '../ui/controls';
 import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
@@ -87,7 +87,18 @@ function useLiveLoadStatus(active, attempt) {
   return [status, liveStatus];
 }
 
-function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadStatus, showCover, retry, onPosterError }) {
+const noopSubscribe = () => () => {};
+
+function PausedBoard({ board, onRefresh }) {
+  return <section className="pending-board" data-content-state="paused">
+    <Text weight="semibold">{board.title}</Text>
+    {sourceLabel(board.source) && <Text className="board-source" size="sm">{sourceLabel(board.source)}</Text>}
+    <Button size="sm" className="nodrag" style={{ position: 'relative', zIndex: 1 }}
+      onClick={onRefresh}>加载快照</Button>
+  </section>;
+}
+
+function LayerCover({ ready, snapshot, failure, fallback, paused, board, poster, title, loadStatus, showCover, retry, onPosterError }) {
   return <>
     <Presence show={!ready && Boolean(snapshot)} className="ui-board-content-cover" motion="content">
       {snapshot && <img className="board-image" data-content-state="snapshot" src={snapshot}
@@ -98,8 +109,9 @@ function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadSta
     </div>}
     {fallback && !snapshot && <img className="board-image" data-content-state="poster" src={poster}
       alt={title} draggable={false} referrerPolicy="no-referrer" onError={onPosterError} />}
+    {!ready && !snapshot && !failure && !fallback && paused && <PausedBoard board={board} onRefresh={retry} />}
     {/* 挂载即显示占位，页面就绪后再淡出，避免加载时出现两次过渡。 */}
-    <Presence initial={false} show={!ready && !snapshot && !failure && !fallback && showCover}
+    <Presence initial={false} show={!ready && !snapshot && !failure && !fallback && !paused && showCover}
       className="ui-board-content-cover" motion="content">
       <LoadStatus status={loadStatus === 'slow' ? 'slow' : 'loading'} />
     </Presence>
@@ -108,7 +120,7 @@ function LayerCover({ ready, snapshot, failure, fallback, poster, title, loadSta
 
 function LiveLayer({
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
-  activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, poster,
+  activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, paused, poster,
   fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit, adapterDriven,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
@@ -174,6 +186,8 @@ function LiveLayer({
           snapshot={showSnapshot}
           failure={failure}
           fallback={layerFallback}
+          paused={false}
+          board={board}
           poster={poster}
           title={board.title}
           loadStatus={index === 0 ? (status === 'ready' ? snapshotStatus : status) : loadStatus}
@@ -201,9 +215,11 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
   const [snapshotStatus, setSnapshotStatus] = useState('loading');
+  const [refreshing, setRefreshing] = useState(false);
   const [posterBroken, setPosterBroken] = useState(false);
   const refresh = useRef(false);
   const image = useRef(null);
+  const capturedRef = useRef('');
   const warm = display === 'warm';
   const live = warm || display === 'live';
   const appContainer = Boolean(tabBar || stackActive);
@@ -222,58 +238,159 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const basePage = matchesSnapshot(source, entry, pages?.get(stack?.activeLayerId));
   const snapshot = basePage ? cached : null;
   const version = JSON.stringify([source.url, source.bridgeOrigin, source.container, board.context, board.theme, w, h, top, bottom, left, right]);
+  const snapshotKey = board.id + '\0' + version;
+  const snapshotRevision = useSyncExternalStore(
+    bridges?.subscribe ?? noopSubscribe,
+    () => bridges?.snapshotRevision?.(board.id) ?? 0,
+  );
+  const frameReady = useSyncExternalStore(
+    bridges?.subscribe ?? noopSubscribe,
+    () => Boolean(bridges?.get?.(board.id)?.ready),
+  );
+  const frameDocKey = useSyncExternalStore(
+    bridges?.subscribe ?? noopSubscribe,
+    () => bridges?.get?.(board.id)?.documentKey ?? '',
+  );
+  const basePageRef = useRef(basePage);
+  basePageRef.current = basePage;
+  const activeCaptureKeyRef = useRef('');
+
   useLayoutEffect(() => {
-    setSnapshot(null);
+    const activeKey = snapshotKey + '\0' + snapshotRevision;
+    activeCaptureKeyRef.current = activeKey;
+    const remembered = bridges?.getSnapshot?.(snapshotKey) ?? null;
+    image.current = remembered;
+    capturedRef.current = '';
+    setSnapshot(remembered);
+    setRefreshing(false);
+    setSnapshotStatus(remembered ? 'ready' : bridges?.hasLoadedLive?.(snapshotKey) ? 'empty' : 'loading');
     return () => {
-      if (image.current) URL.revokeObjectURL(image.current);
+      activeCaptureKeyRef.current = '';
       image.current = null;
     };
-  }, [version]);
+  }, [bridges, snapshotKey, snapshotRevision]);
+  useLayoutEffect(() => {
+    if (!cached || !bridges?.retainSnapshot) return undefined;
+    bridges.retainSnapshot(cached);
+    return () => bridges.releaseSnapshot(cached);
+  }, [bridges, cached]);
+  useLayoutEffect(() => {
+    if (live) bridges?.markLoadedLive?.(snapshotKey);
+  }, [bridges, live, snapshotKey]);
+  useEffect(() => {
+    if (!live || !frameReady || !source.bridgeOrigin || !basePage || (appContainer && (stack?.layers.length ?? 1) > 1)) return;
+    const activeKey = snapshotKey + '\0' + snapshotRevision;
+    const captureTag = activeKey + '\0' + frameDocKey + '\0' + (warm ? 'warm' : 'live');
+    if (capturedRef.current === captureTag) return;
+    const timer = setTimeout(() => {
+      const frame = bridges?.get?.(board.id);
+      if (!frame?.ready || !basePageRef.current || activeCaptureKeyRef.current !== activeKey) return;
+      void frame.request('captureSnapshot', {}, 2500).then(async result => {
+        if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
+        let blob = null;
+        if (result?.bytes) {
+          blob = new Blob([result.bytes], { type: result.mime || 'image/webp' });
+        } else if (result?.svgXml && result.outW > 0 && result.outH > 0) {
+          const svgImg = new Image();
+          svgImg.decoding = 'sync';
+          svgImg.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(result.svgXml);
+          await svgImg.decode();
+          if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
+          const canvas = document.createElement('canvas');
+          canvas.width = result.outW;
+          canvas.height = result.outH;
+          const ctx = canvas.getContext('2d');
+          if (result.bgColor) {
+            ctx.fillStyle = result.bgColor;
+            ctx.fillRect(0, 0, result.outW, result.outH);
+          }
+          ctx.drawImage(svgImg, 0, 0, result.outW, result.outH);
+          blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84));
+        }
+        if (!blob || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
+        const url = URL.createObjectURL(blob);
+        const decoded = new Image();
+        decoded.src = url;
+        let adopted = false;
+        try {
+          await decoded.decode();
+          if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
+          capturedRef.current = captureTag;
+          image.current = url;
+          bridges?.setSnapshot?.(snapshotKey, url);
+          adopted = true;
+          setSnapshot(url);
+          setSnapshotStatus('ready');
+        } finally {
+          if (!adopted) URL.revokeObjectURL(url);
+        }
+      }).catch(() => {});
+    }, warm ? 0 : 180);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [live, warm, frameReady, frameDocKey, source.bridgeOrigin, basePage, appContainer, stack?.layers.length, bridges, board.id, snapshotKey, snapshotRevision]);
   useEffect(() => {
     const prefetch = display === 'prefetch';
-    if (!basePage || (!prefetch && display !== 'snapshot')) return;
-    if (prefetch && image.current) return;
+    if (!basePage) return;
+    if (display === 'deferred') {
+      if (image.current) setSnapshotStatus('ready');
+      else if (bridges?.hasLoadedLive?.(snapshotKey) && !refresh.current) setSnapshotStatus('empty');
+      return;
+    }
+    if (!prefetch && display !== 'snapshot') return;
+    if (image.current && !refresh.current) {
+      setSnapshotStatus('ready');
+      return;
+    }
+    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !refresh.current);
     const controller = new AbortController();
-    setSnapshotStatus('loading');
-    const slow = setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
-    const deadline = setTimeout(() => {
+    setSnapshotStatus(useCacheOnly ? 'empty' : 'loading');
+    const slow = useCacheOnly ? null : setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
+    const deadline = useCacheOnly ? null : setTimeout(() => {
       setSnapshotStatus('failed');
       controller.abort();
     }, boardLoadDeadline);
     const params = new URLSearchParams({ id: board.id });
-    if (prefetch) params.set('cached', '1');
+    if (useCacheOnly) params.set('cached', '1');
     else if (refresh.current) params.set('refresh', '1');
     refresh.current = false;
     void fetch('/api/board-snapshot?' + params, { method: 'POST', signal: controller.signal }).then(async response => {
-      if (response.status === 204) return;
+      if (response.status === 204) {
+        if (!prefetch) setSnapshotStatus('empty');
+        return;
+      }
       if (!response.ok) throw new Error('画板快照请求失败');
       const blob = await response.blob();
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const decoded = new Image();
       decoded.src = url;
+      let adopted = false;
       try {
         await decoded.decode();
         if (controller.signal.aborted) return;
-        if (image.current) URL.revokeObjectURL(image.current);
         image.current = url;
+        if (bridges?.setSnapshot) bridges.setSnapshot(snapshotKey, url);
+        adopted = true;
         setSnapshot(url);
         setSnapshotStatus('ready');
       } finally {
-        if (image.current !== url) URL.revokeObjectURL(url);
+        if (!adopted) URL.revokeObjectURL(url);
       }
     }).catch(() => {
-      if (!controller.signal.aborted && !prefetch) setSnapshotStatus('failed');
+      if (!controller.signal.aborted && !useCacheOnly) setSnapshotStatus('failed');
     }).finally(() => {
       clearTimeout(slow);
       clearTimeout(deadline);
+      setRefreshing(false);
     });
     return () => {
       clearTimeout(slow);
       clearTimeout(deadline);
       controller.abort();
     };
-  }, [display, board.id, version, attempt, basePage]);
+  }, [display, board.id, bridges, snapshotKey, snapshotRevision, attempt, basePage]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
@@ -283,9 +400,14 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     if (appContainer && !live) bridges.markStackUnloaded(board.id);
   }, [appContainer, bridges, board.id, live]);
 
-  const fallback = basePage && !live && snapshotStatus === 'failed' && poster;
+  const loadedBefore = Boolean(bridges?.hasLoadedLive?.(snapshotKey));
+  const effectiveSnapshotStatus = snapshot ? 'ready' : (loadedBefore && !refreshing) ? 'empty' : snapshotStatus;
+  const fallback = basePage && !live && (effectiveSnapshotStatus === 'failed' || effectiveSnapshotStatus === 'empty') && poster;
+  const paused = !live && basePage && !snapshot && !fallback && effectiveSnapshotStatus === 'empty' && display !== 'prefetch' && !refreshing;
   const retrySnapshot = () => {
+    bridges?.clearLoadedLive?.(snapshotKey);
     refresh.current = true;
+    setRefreshing(true);
     setAttempt(value => value + 1);
   };
 
@@ -294,16 +416,18 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   if (appContainer) {
     const activeStack = stack ?? bridges.peekOrInitStack(board.id, source.url, tabBar, stackActive);
     if (!live) {
-      const failure = display === 'snapshot' && snapshotStatus === 'failed' && !fallback;
+      const failure = display === 'snapshot' && effectiveSnapshotStatus === 'failed' && !fallback;
       return <LayerCover
         ready={false}
         snapshot={snapshot}
         failure={failure}
         fallback={fallback}
+        paused={paused}
+        board={board}
         poster={poster}
         title={board.title}
-        loadStatus={snapshotStatus}
-        showCover={display === 'snapshot' || display === 'deferred'}
+        loadStatus={effectiveSnapshotStatus}
+        showCover={(display === 'snapshot' || display === 'deferred') && effectiveSnapshotStatus !== 'empty'}
         retry={retrySnapshot}
         onPosterError={() => setPosterBroken(true)}
       />;
@@ -342,7 +466,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
               mode={mode}
               bridges={bridges}
               snapshot={snapshot}
-              snapshotStatus={snapshotStatus}
+              snapshotStatus={effectiveSnapshotStatus}
               poster={poster}
               fallback={fallback}
               onRetrySnapshot={retrySnapshot}
@@ -358,7 +482,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   }
 
   const ready = live && status === 'ready' && !(warm && snapshot);
-  const loadStatus = live ? status : snapshotStatus;
+  const loadStatus = live ? status : effectiveSnapshotStatus;
   const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
   const retry = () => {
     if (live) setLiveAttempt(value => value + 1);
@@ -372,10 +496,12 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       snapshot={snapshot}
       failure={failure}
       fallback={fallback}
+      paused={paused}
+      board={board}
       poster={poster}
       title={board.title}
       loadStatus={loadStatus}
-      showCover={live || display === 'snapshot' || display === 'deferred'}
+      showCover={live || ((display === 'snapshot' || display === 'deferred') && effectiveSnapshotStatus !== 'empty')}
       retry={retry}
       onPosterError={() => setPosterBroken(true)}
     />

@@ -145,6 +145,7 @@
 - `packages/canvas/src/board/live-budget.mjs`
 - `packages/canvas/src/board/live-scheduler.mjs`
 - `packages/canvas/src/board/route-recovery.mjs`
+- `packages/canvas/src/board/snapshot-cache.mjs`
 - `packages/canvas/src/inspector/change-sheet-model.mjs`
 - `packages/canvas/src/inspector/draft-playback.mjs`
 - `packages/canvas/src/inspector/style-drafts.jsx`
