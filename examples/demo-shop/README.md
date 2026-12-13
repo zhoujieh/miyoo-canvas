@@ -8,6 +8,7 @@
 
 - `generate.mjs`：确定性生成 `canvas/canvas.json`、`layout.json`、`annotations.json`
 - `fixtures/`：商城页面与共用的 `shop.css`、`shop.js`；页面以 `data-astryx-theme="stone"` 启用 Astryx stone 主题，颜色、圆角、字体取自主题令牌，由 `serve.mjs` 从已安装的 `@astryxdesign/theme-stone` 提供 `/astryx/theme.css`；深浅色通过 `?theme=` 参数切换
+- `fixtures/images/`：商品缩略图（本地 JPEG，宽约 600px，见下方「图片来源」）
 - `serve.mjs`：零依赖本地夹具服务（`demo-web`、`demo-raw`、两个多预览上游）
 - 本机配置由 `scripts/demo-project.mjs` 生成：`profile.id` 取项目真实路径的 `projectIdFor`，不写死
 
@@ -51,6 +52,25 @@ npm run preview -- --project .demo/project --profile .demo/profile
 | （新增）空状态、长文本、层内返回 | 补齐场景分组里要求的边界与导航画板 |
 
 不预置评论、属性修改等测试数据，打开即是干净起点。验收类画板 ID 保持不变；原 14 块购物流程画板的 ID 由 `board-1`～`board-14` 改为语义名（`cart`、`shipping` 等），针对旧 ID 保存的评论需要重新挂到新画板。原静态图片与 `/inspect` 检查器测试页已由真实页面替代。
+
+## 图片来源
+
+商品缩略图为本地照片，页面以相对路径 `images/` 引用，运行时不依赖外网。每张图只取 CC0、公有领域或 Unsplash License，无署名强制要求，以下仍逐张登记作者与页面。
+
+| 文件 | 演示中的商品 | 来源页面 | 作者 | 许可证 | 备注 |
+| --- | --- | --- | --- | --- | --- |
+| `coffee-gift-box.jpg` | 精装咖啡礼盒（含商品详情大图） | https://unsplash.com/photos/VMB_XcwLk50 | Uline pac（https://unsplash.com/@ulinepac） | Unsplash License | 画面是咖啡袋与咖啡豆，没有礼盒实拍 |
+| `ceramic-dripper.jpg` | 手冲陶瓷滤杯 | https://unsplash.com/photos/coffee-brewing-equipment-on-a-counter-DmQPFE1jkKI | Yasin Onus（https://unsplash.com/@yasinonus） | Unsplash License | 红色陶瓷滤杯配玻璃分享壶 |
+| `pour-over-kettle.jpg` | 限定手冲壶、手冲壶套装 | https://commons.wikimedia.org/wiki/File:Hario_Buono_V60_drip_kettle.jpg | Fumikas Sagisavas（https://commons.wikimedia.org/wiki/User:Fumikas_Sagisavas） | CC0 1.0 | |
+| `thermos-bottle.jpg` | 保温杯 480ml | https://unsplash.com/photos/stainless-steel-bottle-with-sliced-lemon-and-white-liquid-bFkBNA8nmRY | quokkabottles（https://unsplash.com/@quokkabottle） | Unsplash License | 近似：实际是带套的玻璃水瓶，不是保温杯 |
+| `drip-bag.jpg` | 挂耳咖啡 30 包 | https://unsplash.com/photos/a-person-holding-up-a-bag-of-coffee-caPzHrf1sNA | Matthias Oberholzer（https://unsplash.com/@matthiasoberholzer） | Unsplash License | 近似：手持的咖啡袋，不是挂耳包 |
+| `ground-coffee.jpg` | 研磨咖啡豆 500g | https://unsplash.com/photos/a-bag-of-coffee-beans-spilling-out-of-it-qqBnLkeBD-E | Krasimir Savchev（https://unsplash.com/@k_savchev） | Unsplash License | 近似：画面是咖啡豆，没有研磨粉 |
+| `electric-grinder.jpg` | 电动磨豆机 | https://commons.wikimedia.org/wiki/File:Peugeos_electric_coffee_grinder_photo_1.JPG | Alf van Beem（https://commons.wikimedia.org/wiki/User:Alfvanbeem） | CC0 1.0 | 画面含旧包装盒上的品牌字样 |
+| `french-press.jpg` | 法压壶 600ml | https://unsplash.com/photos/grayscale-photography-of-coffee-press-u5GAr5XyW1Y | Sean Benesh（https://unsplash.com/@seanbenesh） | Unsplash License | |
+| `cup-saucer.jpg` | 咖啡杯碟套装 | https://commons.wikimedia.org/wiki/File:Coffee_cup_(part_of_a_service)_MET_ES8002.jpg | 瓷器原作：Nymphenburg Porcelain Manufactory；照片：大都会艺术博物馆（The Met） | CC0 1.0（Met 开放获取） | 博物馆藏品照片 |
+| `single-origin-beans.jpg` | 耶加雪菲单品豆 | https://commons.wikimedia.org/wiki/File:Coffee_Beans,_color_(28183654506).jpg | Chuck Grimmett（https://www.flickr.com/people/7723128@N04） | CC0 1.0 | |
+
+总大小约 700 KB，远低于 3 MB 上限。
 
 ## 校验
 

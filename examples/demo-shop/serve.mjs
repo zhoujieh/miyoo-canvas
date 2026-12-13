@@ -16,6 +16,7 @@ const mimeTypes = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
 };
 
 const defaultPromo = '满 199 减 20';
@@ -37,9 +38,10 @@ function createFixtureServer(promo = defaultPromo) {
       return res.writeHead(403).end('Forbidden');
     }
     try {
-      let content = await readFile(filePath, 'utf8');
       const ext = path.extname(filePath);
-      if (ext === '.html') content = content.replaceAll('{{promo}}', promo);
+      // 图片等二进制文件原样返回，不能按 utf8 解码
+      let content = await readFile(filePath);
+      if (ext === '.html') content = content.toString('utf8').replaceAll('{{promo}}', promo);
       res.writeHead(200, { 'Content-Type': mimeTypes[ext] ?? 'application/octet-stream' });
       res.end(content);
     } catch {
