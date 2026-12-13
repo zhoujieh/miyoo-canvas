@@ -11,7 +11,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 
 ## 2. 什么时候该用哪些工具
 
-- **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需拉起或重新指向画布服务。
+- **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
 - **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
 - **调整布局与属性**：用 `miyoo_upsert_board` 修改坐标（`x`、`y`）、标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。
@@ -35,6 +35,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - 分组、页面、画板与连线 ID 须符合 `^[a-z][a-z0-9_-]{1,63}$`，优先用简短小写 `kebab-case`。
 - 字符串上限（Unicode 码点）
   - `color` ≤ 7。
+  - `slug` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`previewId`、`projectId` ≤ 30。
   - `device`、`agentName`、`name` ≤ 40。
   - `canvasDir`、`boardId`、`parent`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。

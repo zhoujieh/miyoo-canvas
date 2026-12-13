@@ -207,7 +207,7 @@ try {
 
   canvasServer = await start({ port: 0, project: projectS20, profile: profileS20 });
   const origin = canvasServer.origin;
-  const apiRes = await fetch(origin + '/api/canvas');
+  const apiRes = await fetch(origin + '/' + canvasServer.slug + '/api/canvas');
   const apiData = await apiRes.json();
   assert.equal(apiRes.status, 200, JSON.stringify(apiData.diagnostics));
   const scope = apiData.scope;
@@ -218,7 +218,7 @@ try {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'light' }],
     });
 
-    await openScene(b, origin + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
+    await openScene(b, origin + '/' + canvasServer.slug + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
     await b.wait('.canvas-board[data-board="src"] iframe[data-miyoo-bridge="ready"]');
     await b.wait('[data-link-lead="l-top"]');
     await b.wait('[data-link-lead="l-right"]');
@@ -401,7 +401,7 @@ try {
         });
         for (const zoom of [0.2, 0.25, 0.5, 1, 2, 4]) {
           intercept400 = zoom === 4;
-          await openScene(b, origin + '/?scene=g-main', scope, {
+          await openScene(b, origin + '/' + canvasServer.slug + '/?scene=g-main', scope, {
             sceneId: 'g-main',
             views: { 'g-main': { x: 400 - 240 * zoom, y: 450 - 700 * zoom, zoom } },
           });
@@ -434,7 +434,7 @@ try {
         }
         if (theme === 'dark') {
           intercept400 = false;
-          await openScene(b, origin + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
+          await openScene(b, origin + '/' + canvasServer.slug + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
           await b.wait('.canvas-board[data-board="src"] iframe[data-miyoo-bridge="ready"]');
           await b.wait('[data-board="src"] [data-link-lead="l-top"]');
           await b.click('[data-board="src"] .board-title');
@@ -498,10 +498,10 @@ try {
   }, null, 2));
 
   canvasServer = await start({ port: 0, project: projectPerf, profile: profilePerf });
-  const perfApi = await (await fetch(canvasServer.origin + '/api/canvas')).json();
+  const perfApi = await (await fetch(canvasServer.origin + '/' + canvasServer.slug + '/api/canvas')).json();
   await withBrowser(path.join(temp, 'chrome-perf'), async b => {
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1900, height: 1400, deviceScaleFactor: 1, mobile: false });
-    await openScene(b, canvasServer.origin + '/?scene=g-perf', perfApi.scope, { sceneId: 'g-perf', views: { 'g-perf': { x: 85, y: 35, zoom: 1 } } });
+    await openScene(b, canvasServer.origin + '/' + canvasServer.slug + '/?scene=g-perf', perfApi.scope, { sceneId: 'g-perf', views: { 'g-perf': { x: 85, y: 35, zoom: 1 } } });
     await waitFor(() => b.evaluate(() =>
       document.querySelectorAll('iframe[data-miyoo-bridge="ready"]').length === 14 &&
       document.querySelectorAll('[data-link-lead]').length === 10
@@ -596,10 +596,10 @@ try {
   }
 
   canvasServer = await start({ port: 0, project: projectMcp });
-  const mcpApi = await (await fetch(canvasServer.origin + '/api/canvas')).json();
+  const mcpApi = await (await fetch(canvasServer.origin + '/' + canvasServer.slug + '/api/canvas')).json();
   await withBrowser(path.join(temp, 'chrome-mcp'), async b => {
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await openScene(b, canvasServer.origin + '/?scene=g-mcp', mcpApi.scope, { sceneId: 'g-mcp', views: { 'g-mcp': { x: 80, y: 60, zoom: 1 } } });
+    await openScene(b, canvasServer.origin + '/' + canvasServer.slug + '/?scene=g-mcp', mcpApi.scope, { sceneId: 'g-mcp', views: { 'g-mcp': { x: 80, y: 60, zoom: 1 } } });
     await b.wait('.canvas-board[data-board="mcp-src"] iframe[data-miyoo-bridge="ready"]');
     await b.wait('[data-board="mcp-src"] [data-link-lead="mcp-link"]');
     const mcpCheck = await b.evaluate(() => {

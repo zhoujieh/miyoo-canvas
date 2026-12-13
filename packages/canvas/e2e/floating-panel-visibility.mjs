@@ -114,7 +114,7 @@ try {
         }))});
       }`,
     });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(frame + '[data-miyoo-bridge="ready"]');
 
     // 1. 首次加载：preview 模式虽默认选中第一块画板，但面板保持收起。

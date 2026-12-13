@@ -189,7 +189,7 @@ async function run(b, scene) {
   current = scene;
   const { depth, count, label } = scene;
   await b.call('Page.navigate', { url: 'about:blank' });
-  await b.call('Page.navigate', { url: app.origin });
+  await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
   await b.wait(selector);
   let resumeTools;
   if (scene.dynamic) {
@@ -269,7 +269,7 @@ async function run(b, scene) {
 async function checkBoundaries(b) {
   const scene = current = fixture(2, 1, false, true, { wrappers: 1 });
   await b.call('Page.navigate', { url: 'about:blank' });
-  await b.call('Page.navigate', { url: app.origin });
+  await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
   await b.wait(selector + '[data-miyoo-bridge="ready"]');
   const { targetInfos } = await b.call('Target.getTargets');
   const target = targetInfos.find(t => t.type === 'iframe' && new URL(t.url).pathname === '/level-0');

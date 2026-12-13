@@ -10,6 +10,7 @@ import { matchesSnapshot } from './route-recovery.mjs';
 import { PageRecovery, LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
+import { projectUrl } from '../canvas/project-path.mjs';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -21,7 +22,7 @@ function imageUrl(value) {
   if (/^https?:\/\//i.test(value)) return value;
   const parts = value.replaceAll('\\', '/').split('/').filter(part => part !== '.');
   if (parts[0] !== 'assets' || parts.length < 2 || parts.some(part => !part || part === '..')) return null;
-  return '/' + parts.map(encodeURIComponent).join('/');
+  return projectUrl('/' + parts.map(encodeURIComponent).join('/'));
 }
 
 function BoardContent({ board }) {
@@ -355,7 +356,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     if (useCacheOnly) params.set('cached', '1');
     else if (refresh.current) params.set('refresh', '1');
     refresh.current = false;
-    void fetch('/api/board-snapshot?' + params, { method: 'POST', signal: controller.signal }).then(async response => {
+    void fetch(projectUrl('/api/board-snapshot?' + params), { method: 'POST', signal: controller.signal }).then(async response => {
       if (response.status === 204) {
         if (!prefetch) setSnapshotStatus('empty');
         return;

@@ -35,8 +35,9 @@ async function fixture(t) {
   });
   const file = name => path.join(canvas, name + '.json');
   function request(url, { method = 'GET', headers, body } = {}) {
+    const targetPath = url.startsWith('/ui/') ? url : '/' + app.slug + url;
     return new Promise((resolve, reject) => {
-    const req = http.request({ host: address, port, path: url, method,
+    const req = http.request({ host: address, port, path: targetPath, method,
       headers: Object.fromEntries(Object.entries({ Host: new URL(app.origin).host, ...headers }).filter(([, value]) => value !== undefined)),
     }, res => {
         const chunks = [];
@@ -189,8 +190,8 @@ test('布局节点局部合并保留其他键；缺省标注文件只允许创�
 });
 
 test('外部原子替换触发 SSE 且 etag 与 GET 一致', async t => {
-  const { file, get, origin } = await fixture(t);
-  const response = await fetch(origin + '/api/events', { signal: AbortSignal.timeout(2000) });
+  const { file, get, origin, slug } = await fixture(t);
+  const response = await fetch(origin + '/' + slug + '/api/events', { signal: AbortSignal.timeout(2000) });
   assert.equal(response.status, 200);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   try {

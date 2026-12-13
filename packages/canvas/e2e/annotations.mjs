@@ -98,7 +98,7 @@ try {
     }
 
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 2, mobile: false });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(board + ' .board-title');
     await b.click(action('聚焦当前页面'));
     await b.focus(plane);
@@ -347,9 +347,9 @@ try {
     const saved = await waitFor(async () => (await getReplies()).find(item => item['x-attachments']?.length === 2), '纯附件回复写盘');
     assert.equal(saved.text, '');
     const uuid = saved['x-attachments'].find(item => item.kind === 'video').id;
-    const { scope } = await (await fetch(app.origin + '/api/canvas')).json();
+    const { scope } = await (await fetch(app.origin + '/' + app.slug + '/api/canvas')).json();
     const media = path.join(runtime, 'review-media', scope);
-    const location = '/api/annotations/media?id=' + uuid;
+    const location = '/' + app.slug + '/api/annotations/media?id=' + uuid;
     assert.deepEqual(await readdir(media), [uuid + '.mp4']);
     assert.equal((await readdir(desc)).some(entry => entry.endsWith('.mp4')), false);
 

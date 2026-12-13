@@ -95,7 +95,7 @@ async function main() {
     });
     if (fixtures) {
       app.server.once('close', () => void fixtures.close());
-      await fixtures.startPreviewHeartbeat(app.origin);
+      await fixtures.startPreviewHeartbeat(app.origin + '/' + app.slug);
     }
   } catch (error) {
     await fixtures?.close();
@@ -104,7 +104,7 @@ async function main() {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.once(signal, () => void app.close());
   }
-  console.log('画板服务 ' + app.origin);
+  console.log('画板服务 ' + app.origin + '/' + app.slug + '/');
   if (fixtures) {
     console.log('演示上游 demo-web ' + fixtures.webOrigin + ' · demo-raw ' + fixtures.rawOrigin
       + ' · preview-a ' + fixtures.previewAOrigin + ' · preview-b ' + fixtures.previewBOrigin);

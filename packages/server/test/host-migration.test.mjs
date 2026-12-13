@@ -163,7 +163,7 @@ test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪
   assert.equal(app.origin, canvasOriginFor(port));
 
   // 注册一个 P23b 预览二级子域，验证新域名后缀下的预览路由。
-  const regRes = await rawRequest(port, '/api/previews', {
+  const regRes = await rawRequest(port, '/' + app.slug + '/api/previews', {
     method: 'POST',
     headers: { Host: validHost, 'Content-Type': 'application/json' },
     body: JSON.stringify({ previewId: 'wt-a', serviceId: 'shop-web', origin: upstreamOrigin }),
