@@ -12,6 +12,8 @@ Backlog 只放想法、未定草稿和业务使用中待评估的画板反馈。
 
 派工前在 Git 公用目录用 mkdir 取得 `miyoo-dispatch.lock`，将本轮 ID 写入 owner 并传给 `--run`。首派从 main 用 `new-top-level` 建工作区。核对回执和左栏后只释放自己的锁，结果不明先对账。实现和基础活默认 antigravity；Claude 只做判断类工作（独立评审、方案与疑难裁决），基础活不派 Claude，实在要用只用 Haiku。不使用 Codex，除非阿杰明确要求。评审只读，类型须不同于实现者，`--agent` 先 antigravity，再 Claude Sonnet。局部明确用 medium，跨状态、隔离、性能风险或争议用 high。
 
+任务书写明：Worker 只在需要行动和最终交付时汇报，中途进度不发，结果写回原 Issue 和待办，不转述到 Home。上下文涨到约 15 万或跨阶段就换新会话续做，测试和构建输出只取尾部。
+
 开发预览 http://miyoo.localhost:47632 只在 main 独立 `--keep-open` 终端运行，禁止挂在任务后台。合入后刷新实测，当前场景用 `npm run preview -- --project .demo/project --profile .demo/profile`。回收终端或工作区前记录项目、配置、画板数和代表场景，查精确 pane key、监听端口、TTY、父进程链及全部子进程。关联预览、仍有后台任务或情况不明就保留。每回收一项即复核端口、`/api/status`、项目、画板数和场景，异常停手并按原配置恢复复验，禁止抢占端口。
 
 需阿杰反馈时立即通知 MiYoo Home，同轮去重。阿杰明确通过后关单，核实无占用、无未保存改动、无后续依赖，交付已在本地及远端 main，再回收自动工作区与对应本地、远端任务分支并回读。来源不明或引用变化时保留。仅发版时更新 CHANGELOG。
