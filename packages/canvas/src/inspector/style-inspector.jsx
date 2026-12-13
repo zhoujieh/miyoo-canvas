@@ -296,7 +296,7 @@ export function DraftRefresh({ styles }) {
 export function StyleInspector({ styles, notice }) {
   const [css, setCss] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
-  const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
+  const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={

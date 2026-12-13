@@ -16,6 +16,7 @@ import {
   describeChangeKind,
   groupChangeItems,
 } from './change-sheet-model.mjs';
+import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
 import './unified-change-sheet.css';
 
 const STATUS_LABELS = Object.freeze({
@@ -361,8 +362,8 @@ export function UnifiedChangeSheet({
 
         <Crossfade key={currentFilter} className="change-sheet-list review-sidebar-list">
           {pages.map(page => {
-            const draft = styles?.drafts.get(page.sceneId);
-            return <VStack key={page.sceneId} gap={1}>
+            const draft = styles && pageDraft(styles.drafts, page.sceneId, page.route);
+            return <VStack key={stylePageKey(page)} gap={1}>
               <HStack gap={0.5} align="center" justify="between">
                 <Text size="sm" weight="semibold">{page.sceneTitle}</Text>
                 <Code color="secondary">{page.route}</Code>

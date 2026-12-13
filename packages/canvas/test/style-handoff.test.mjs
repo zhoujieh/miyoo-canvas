@@ -106,3 +106,45 @@ test('同值 Token 绑定仍保留引用和解析值并写入 Markdown 与 JSON'
   assert.ok(formatHandoffMarkdown(handoff).includes('var(--brand-primary)'));
   assert.ok(formatHandoffMarkdown(handoff).includes('123456'));
 });
+
+test('同板两路由复用选择器和属性，正反序编辑、合并和删除互不影响', () => {
+  const detail = { ...page, route: page.route + '#detail' };
+  const edits = [[page, '24px'], [detail, '22px']];
+  for (const order of [edits, [...edits].reverse()]) {
+    let drafts = new Map();
+    let history = { undo: [], redo: [] };
+    for (const [item, value] of order) {
+      drafts = replaceDraft(drafts, item, target, [{ ...change, value, before: '16px', after: value }], item.route);
+      const after = elementDraft(drafts, item.sceneId, target.selector, item.route);
+      history = recordHistory(history, { page: item, target, group: 'drag', after });
+    }
+    assert.equal(drafts.size, 1, '同板多路由只占一个有草稿的画板席位');
+    assert.equal(history.undo.length, 2);
+    assert.equal(elementDraft(drafts, page.sceneId, target.selector), undefined, '路由不明时不猜测归属');
+    const exported = JSON.parse(formatHandoffJson(buildHandoff(drafts)));
+    assert.deepEqual(exported.summary, { pages: 2, elements: 2, properties: 2 });
+    const mapping = exported.pages.map(p => {
+      const [el] = p.elements;
+      const [item] = el.changes;
+      assert.equal(el.note, p.route);
+      return [p.route, p.sceneId, el.selector, item.prop, item.before, item.after];
+    });
+    assert.deepEqual(mapping, order.map(([p, value]) =>
+      [p.route, p.sceneId, target.selector, 'fontSize', '16px', value]));
+    for (const redo of [false, false, true, true]) {
+      const moved = moveHistory(history, redo);
+      const action = moved.action;
+      history = moved.history;
+      drafts = replaceDraft(drafts, action.page, action.target, (redo ? action.after : action.before)?.changes ?? []);
+      const result = buildHandoff(drafts);
+      assert.equal(result.pages.length, history.undo.length);
+      for (const entry of result.pages) {
+        assert.equal(entry.elements[0].changes[0].after, entry.route === detail.route ? '22px' : '24px');
+      }
+    }
+    drafts = replaceDraft(drafts, detail, { ...target, selector: '#sub' }, [change]);
+    assert.equal(buildHandoff(drafts).pages.find(item => item.route === detail.route).elements.length, 2);
+    drafts = replaceDraft(drafts, page, target, []);
+    assert.equal(buildHandoff(drafts).pages[0].route, detail.route);
+  }
+});

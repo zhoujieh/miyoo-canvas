@@ -34,6 +34,24 @@ export function describeChangeKind(kind, customLabel) {
 }
 
 export const styleItemKey = (sceneId, selector, prop) => `style:${sceneId}::${selector}::${prop}`;
+
+const itemRoute = route => route || '/';
+
+/**
+ * 样式草稿按 画板 + 完整路由 + 选择器 + 属性 区分。
+ * 旧数据的 id 不含路由，沿用并按其记录的路由匹配；同一画板另一页面出现相同选择器和属性时，
+ * id 追加路由后缀。服务端使用同一规则，保证两端 id 一致。
+ */
+export function resolveStyleItemId(items, { sceneId, selector, prop, route }) {
+  const base = styleItemKey(sceneId, selector, prop);
+  const wanted = itemRoute(route);
+  const legacy = items.findIndex(item => item.id === base);
+  if (legacy >= 0 && itemRoute(items[legacy].route) === wanted) return { id: base, index: legacy };
+  const suffixed = `${base}@${wanted}`;
+  const index = items.findIndex(item => item.id === suffixed);
+  if (index >= 0) return { id: suffixed, index };
+  return { id: legacy < 0 ? base : suffixed, index: -1 };
+}
 export const commentItemKey = annotationId => `comment:${annotationId}`;
 
 export function isOpenChangeItem(item) {
@@ -106,12 +124,13 @@ export function upsertStyleChanges(state, {
 }) {
   if (!page?.sceneId || !element?.selector) return state;
   const nextItems = [...state.items];
-  const byId = new Map(nextItems.map((item, idx) => [item.id, idx]));
 
   for (const change of changes) {
     if (!change?.prop) continue;
-    const id = styleItemKey(page.sceneId, element.selector, change.prop);
-    const existingIndex = byId.get(id);
+    const { id, index } = resolveStyleItemId(nextItems, {
+      sceneId: page.sceneId, selector: element.selector, prop: change.prop, route: page.route,
+    });
+    const existingIndex = index >= 0 ? index : undefined;
     const existing = existingIndex !== undefined ? nextItems[existingIndex] : null;
     const baselineBefore = existing ? existing.before : change.before;
     const revertedToOriginal = change.after === baselineBefore && !change.token;
@@ -120,8 +139,6 @@ export function upsertStyleChanges(state, {
       const unpublished = existing.status === CHANGE_STATUS.PENDING && (existing.deliveredRevision ?? 0) === 0;
       if (revertedToOriginal && unpublished) {
         nextItems.splice(existingIndex, 1);
-        byId.clear();
-        nextItems.forEach((item, idx) => byId.set(item.id, idx));
         continue;
       }
       const valueChanged = existing.after !== change.after || existing.note !== (note || existing.note);
@@ -183,7 +200,6 @@ export function upsertStyleChanges(state, {
       createdAt: now,
       updatedAt: now,
     };
-    byId.set(id, nextItems.length);
     nextItems.push(created);
   }
 
@@ -731,20 +747,45 @@ export function applyAgentReport(state, {
   return { ok: applied.length > 0, applied, ignored, state: nextState };
 }
 
+/**
+ * 按画板成组。同一画板在不同页面各有样式草稿时，样式按完整路由各自成组，
+ * 评论等其他条目挂到路由相同的一组，没有对应路由时挂到该画板第一个样式页面。
+ */
 export function groupChangeItems(items = []) {
+  const styleRoutes = new Map();
+  for (const item of items) {
+    if (item.kind !== 'style') continue;
+    if (!styleRoutes.has(item.sceneId)) styleRoutes.set(item.sceneId, []);
+    const routes = styleRoutes.get(item.sceneId);
+    if (!routes.includes(itemRoute(item.route))) routes.push(itemRoute(item.route));
+  }
+  const groupKey = item => {
+    const routes = styleRoutes.get(item.sceneId);
+    if (!routes || routes.length < 2) return JSON.stringify([item.sceneId]);
+    const route = routes.includes(itemRoute(item.route)) ? itemRoute(item.route) : routes[0];
+    return JSON.stringify([item.sceneId, route]);
+  };
   const pageMap = new Map();
   for (const item of items) {
-    if (!pageMap.has(item.sceneId)) {
-      pageMap.set(item.sceneId, {
+    const key = groupKey(item);
+    if (!pageMap.has(key)) {
+      pageMap.set(key, {
         sceneId: item.sceneId,
         sceneTitle: item.sceneTitle || item.sceneId,
-        route: item.route || '/',
+        route: itemRoute(item.route),
         device: item.device ?? null,
         serviceId: item.serviceId ?? null,
         elementsMap: new Map(),
       });
     }
-    const page = pageMap.get(item.sceneId);
+    const page = pageMap.get(key);
+    // 页面路由以样式草稿为准，评论的路由是画板入口，可能与实际预览页不同。
+    if (item.kind === 'style' && !page.styleRoute) {
+      page.styleRoute = true;
+      page.route = itemRoute(item.route);
+      page.device = item.device ?? page.device;
+      page.serviceId = item.serviceId ?? page.serviceId;
+    }
     const selector = item.selector || item.anchor?.target?.css || '';
     const elKey = selector || item.elementKey || item.id;
     if (!page.elementsMap.has(elKey)) {
@@ -759,7 +800,7 @@ export function groupChangeItems(items = []) {
     page.elementsMap.get(elKey).items.push(item);
   }
 
-  return [...pageMap.values()].map(({ elementsMap, ...page }) => ({
+  return [...pageMap.values()].map(({ elementsMap, styleRoute, ...page }) => ({
     ...page,
     elements: [...elementsMap.values()],
   }));
@@ -959,5 +1000,9 @@ export function buildRefreshAcceptanceSnapshot(state, {
     // 仅清理当前页已交付待验元素的本地临时草稿样式，保留未发送新草稿记录待后续独立重放。
     suppressDraftOverlayForDelivered: true,
     unsentDraftIds: unsentDraftItems.map(item => item.id),
+    // 画布按 路由 + 选择器 + 属性 匹配本地草稿，避免多页面共用同一 id 时误保留。
+    unsentDrafts: unsentDraftItems
+      .filter(item => item.kind === 'style')
+      .map(item => ({ sceneId: item.sceneId, route: itemRoute(item.route), selector: item.selector, prop: item.prop })),
   };
 }

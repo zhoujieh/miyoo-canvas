@@ -359,7 +359,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (!targetFrame?.ready) return missing();
     const found = await targetFrame.request('selectElement', { selector: item.selector }).catch(() => null);
     if (!found) return missing();
-    if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId }, item);
+    if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId, route: item.route || '/' }, item);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (request !== locating.current) return;
     const content = document.querySelector(`[data-board="${CSS.escape(item.sceneId)}"] .device-content`);
@@ -390,7 +390,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (!frame?.ready) return;
     const { scrollX: x, scrollY: y } = frame.state;
     const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
-    styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDraftIds);
+    styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
     const previousKey = frame.documentKey;
     const selector = styles.element?.selector;
     await frame.request('navigate', { action: 'reload' }).catch(() => {});

@@ -108,6 +108,170 @@
           "themeParam": {
             "type": "string",
             "minLength": 1
+          },
+          "container": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "browser",
+                  "app"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "defaults": {
+                "type": "object",
+                "properties": {
+                  "clientType": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              },
+              "query": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "storage": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "bridge": {
+                "type": "object",
+                "properties": {
+                  "global": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "readyEvent": {
+                    "type": "string"
+                  },
+                  "handlers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "methodPath": {
+                          "type": "string"
+                        },
+                        "methods": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "response": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              },
+                              "as": {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "object"
+                                ]
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "back",
+                                  "close",
+                                  "openPage",
+                                  "none"
+                                ]
+                              },
+                              "urlPath": {
+                                "type": "string"
+                              },
+                              "presentation": {
+                                "type": "string",
+                                "enum": [
+                                  "push",
+                                  "present"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "legacy": {
+                    "type": "object",
+                    "properties": {
+                      "webkitHandler": {
+                        "type": "string"
+                      },
+                      "nativeObject": {
+                        "type": "string"
+                      },
+                      "nativeMethod": {
+                        "type": "string"
+                      },
+                      "calls": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "back",
+                                "close",
+                                "openPage",
+                                "none"
+                              ]
+                            },
+                            "urlPath": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "presentation": {
+                              "type": "string",
+                              "enum": [
+                                "push",
+                                "present"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "userAgentAppend": {
+                "type": "string"
+              },
+              "fullscreen": {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "presentation": {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
           }
         }
       }

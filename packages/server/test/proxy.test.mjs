@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../server.mjs';
-import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml } from '../proxy.mjs';
+import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, stripQueryParamRaw } from '../proxy.mjs';
 
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -57,6 +57,11 @@ async function fixture(t, serve = (req, res) => res.end(req.url)) {
   }
   return { app, desc, upstream, origin, address, proxyOrigin, host, canvasHost, service, profile, configure, open, request };
 }
+
+test('代理剥离旧画板参数只处理首个问号后的键，不改写值和原始编码', () => {
+  const query = '?name=a%20b&flag&v=~&&term=why?';
+  assert.equal(stripQueryParamRaw(query + '&%5F_miyoo_board=a', '__miyoo_board'), query);
+});
 
 test('代理 Host 精确匹配、请求头改写、响应错误与回环监听', async t => {
   const f = await fixture(t, (req, res) => res.end(JSON.stringify({ headers: req.headers, url: req.url })));
@@ -173,6 +178,43 @@ test('仅为未压缩 HTML 注入桥并复制 CSP nonce，桥脚本端点只读'
   assert.equal((await f.request('/__miyoo/bridge.js', { method: 'HEAD' })).body.length, 0);
   assert.equal((await f.request('/__miyoo/bridge.js', { method: 'OPTIONS' })).status, 405);
   assert.equal(calls, expected);
+});
+
+test('Trusted Types 禁止内联引导时走静态外部脚本，跨源请求不能消费上下文', async t => {
+  const csp = "script-src 'self'; connect-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+  const f = await fixture(t, (_req, res) => res.writeHead(200, {
+    'Content-Type': 'text/html', 'Content-Security-Policy': csp,
+  }).end('<!doctype html><head><script src="/app.js"></script></head>'));
+  const raw = JSON.parse(await readFile(path.join(f.desc, 'canvas.json'), 'utf8'));
+  const boardId = raw.scenes.find(s => s.source?.service === 'shop-web').id;
+  const page = await f.request('/web', { headers: { 'Sec-Fetch-Dest': 'iframe' } });
+  assert.equal(page.headers['content-security-policy'], csp);
+  const html = page.body.toString();
+  const nonce = /data-miyoo-frame="([^"]+)"/.exec(html)?.[1];
+  assert.ok(nonce);
+  const scriptPath = '/__miyoo/bridge.js?frame=' + nonce;
+  assert.match(html, /<script src="\/__miyoo\/frame.js" [^>]*><\/script><script src="\/__miyoo\/bridge.js\?frame=/);
+  assert.ok(html.includes(scriptPath) && html.indexOf(scriptPath) < html.indexOf('/app.js'));
+  assert.doesNotMatch(html, /data-miyoo-board=|document\.write/);
+  const bind = await f.request('/api/frame-context', { method: 'POST', headers: {
+    Host: f.canvasHost, Origin: f.app.origin, 'Sec-Fetch-Site': 'same-origin',
+    'X-Miyoo-Frame': nonce, 'X-Miyoo-Origin': f.proxyOrigin, 'X-Miyoo-Board': encodeURIComponent(boardId),
+  } });
+  assert.equal(bind.status, 204);
+  const script = site => f.request(scriptPath, { headers: { 'Sec-Fetch-Site': site, 'Sec-Fetch-Dest': 'script' } });
+  assert.doesNotMatch((await script('cross-site')).body.toString(), /^Object.assign/);
+  const bridge = await script('same-origin');
+  assert.equal(bridge.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.equal(bridge.headers['cache-control'], 'no-store');
+  const payload = /^Object\.assign\(document.currentScript.dataset,(.+)\);/.exec(bridge.body.toString())?.[1];
+  assert.equal(JSON.parse(payload).miyooBoard, boardId);
+  const anonymous = (await script('same-origin')).body.toString();
+  assert.doesNotMatch(anonymous, /^Object.assign|miyooContainer/);
+  assert.match(anonymous, /DOMContentLoaded/);
+  assert.match(anonymous, /bridge\.js\?tools/);
+  const tools = await f.request('/__miyoo/bridge.js?tools');
+  assert.equal(tools.headers['cross-origin-resource-policy'], 'same-origin');
+  assert.doesNotMatch(tools.body.toString(), /^Object.assign/);
 });
 
 test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等上游结束', { timeout: 5000 }, async t => {
@@ -318,7 +360,17 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   const bigCss = '.pad{top:env(safe-area-inset-top)}\n' + '/*x*/'.repeat(1100000);
   assert.ok(Buffer.byteLength(bigCss) > 5 * 1024 * 1024);
 
+  const seenUrls = [];
+  const seenReferers = [];
   const f = await fixture(t, (req, res) => {
+    seenUrls.push(req.url);
+    seenReferers.push(req.headers.referer ?? '');
+    if (req.url === '/redirect-same') {
+      return res.writeHead(302, { Location: '/unregistered-detail?name=a%20b&flag&v=~' }).end();
+    }
+    if (req.url === '/redirect-ext') {
+      return res.writeHead(302, { Location: 'https://example.com/outside?name=a%20b' }).end();
+    }
     if (req.url === '/gz.html') {
       assert.equal(req.headers['if-none-match'], undefined);
       const raw = gzipSync('<!doctype html><html><head><meta name="viewport" content="width=device-width"></head><body style="padding-top:env(safe-area-inset-top)"></body></html>');
@@ -366,8 +418,150 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   const offCss = await f.request('/plain.css');
   assert.equal(offCss.body.toString('utf8'), '.plain{padding-top:env(safe-area-inset-top)}');
 
-  // 重新开启但画板为 PC 时不改写 CSS / 不注入 cover
+  // 重新开启后：容器适配器经桥脚本属性下发，页面自己声明的 cover 单独标记；不再有 safeAreaMode。
   f.service.safeAreaRewrite = true;
+  f.service.container = {
+    kind: 'app', defaults: { clientType: 'ios', version: '3000' }, query: { client_type: '${clientType}' },
+    userAgentAppend: ' Probe/1', fullscreen: { param: 'navigatorType' }, presentation: { param: 'present' },
+    storage: { statusBarCache: '{"statusBarHeight":${top},"bottomSafeHeight":${bottom}}' },
+    bridge: { global: 'Bridge', handlers: {}, legacy: { webkitHandler: 'webViewApp', calls: { 29: { action: 'back' } } } },
+  };
+  await f.configure();
+  const exampleCanvas = JSON.parse(await readFile(path.join(f.desc, 'canvas.json'), 'utf8'));
+  const firstSceneId = exampleCanvas.scenes.find(s => s.source?.service === 'shop-web').id;
+  async function bindDocument(id) {
+    const page = await f.open('/gz.html', { headers: { 'Sec-Fetch-Dest': 'iframe' } });
+    const stream = page[Symbol.asyncIterator]();
+    let prefix = '';
+    while (!prefix.includes('</script>')) {
+      const { value, done } = await stream.next();
+      assert.equal(done, false);
+      prefix += value.toString();
+    }
+    const nonce = /data-miyoo-frame="([^"]+)"/.exec(prefix)?.[1];
+    assert.ok(nonce);
+    assert.equal(page.headers['cache-control'], 'no-store');
+    assert.equal(page.headers['content-length'], undefined);
+    assert.doesNotMatch(prefix, /data-miyoo-(?:board=|container|safe-mode|scene-mode|declared-cover)|<body|document\.write/);
+    const bind = (extra = {}) => f.request('/api/frame-context', {
+      method: 'POST', headers: {
+        Host: f.canvasHost, Origin: f.app.origin, 'Sec-Fetch-Site': 'same-origin',
+        'X-Miyoo-Origin': f.proxyOrigin, 'X-Miyoo-Frame': nonce, 'X-Miyoo-Board': encodeURIComponent(id),
+        ...extra,
+      },
+    });
+    assert.equal((await bind({ Host: f.host })).status, 421);
+    assert.equal((await bind({ Origin: f.proxyOrigin })).status, 403);
+    assert.equal((await bind({ 'X-Miyoo-Origin': f.origin })).status, 404);
+    const release = /data-miyoo-release="([^"]+)"/.exec(prefix)?.[1];
+    assert.match(release, /^[a-f0-9]{36}$/);
+    assert.equal((await bind({ 'X-Miyoo-Frame': release, Origin: f.proxyOrigin })).status, 403);
+    assert.equal((await bind()).status, 204);
+    assert.equal((await bind()).status, 404);
+    let rest = '';
+    for await (const chunk of stream) rest += chunk.toString();
+    assert.match(rest, /^<script src="\/__miyoo\/bridge\.js[^"]*".*?<\/script><meta/);
+    const miyooBoard = /data-miyoo-board="([^"]*)"/.exec(rest)?.[1];
+    if (!miyooBoard) {
+      assert.doesNotMatch(rest, /data-miyoo-container/);
+      assert.match(rest, / async fetchpriority="low"/);
+      return null;
+    }
+    return {
+      miyooBoard,
+      miyooContainer: /data-miyoo-container="([^"]*)"/.exec(rest)?.[1].replaceAll('&quot;', '"') ?? 'null',
+      miyooStack: /data-miyoo-stack="true"/.test(rest),
+      miyooSafeArea: /data-miyoo-safe-area="([^"]*)"/.exec(rest)?.[1].replaceAll('&quot;', '"'),
+    };
+  }
+  const { miyooContainer: containerAttr, miyooStack: firstStack } = await bindDocument(firstSceneId);
+  assert.equal(firstStack, true, '适配器声明 App 容器的手机画板同步声明页面栈');
+  assert.deepEqual(JSON.parse(containerAttr), {
+    kind: 'app', userAgentAppend: ' Probe/1', fullscreen: { param: 'navigatorType' }, presentation: { param: 'present' },
+    query: { client_type: '${clientType}' },
+    storage: { statusBarCache: '{"statusBarHeight":${top},"bottomSafeHeight":${bottom}}' },
+    bridge: { global: 'Bridge', handlers: {}, legacy: { webkitHandler: 'webViewApp', calls: { 29: { action: 'back' } } } },
+    vars: { clientType: 'ios', version: '3000' },
+  });
+  const runtimeSummary = JSON.parse((await f.request('/api/canvas', { headers: { Host: f.canvasHost } })).body).runtime.services.find(item => item.id === 'shop-web');
+  assert.equal(runtimeSummary.safeAreaMode, undefined);
+  assert.equal(runtimeSummary.container?.kind, 'app');
+  assert.equal(runtimeSummary.container.fullscreenParam, 'navigatorType');
+  assert.equal(runtimeSummary.container.clientType, 'ios');
+
+  // 同一来源的多个画板由宿主确认，URL 不再提供身份。
+  const multiCanvasFile = path.join(f.desc, 'canvas.json');
+  const savedCanvas = JSON.parse(await readFile(multiCanvasFile, 'utf8'));
+  const multiCanvas = {
+    ...savedCanvas,
+    links: [],
+    scenes: [
+      { id: 'phone-app', device: 'iphone-16-pro', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+      { id: 'ipad-app', device: 'ipad-air-11', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+      { id: 'browser-app', device: 'iphone-16-pro', context: { host: 'browser' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+      { id: 'single-app', device: 'iphone-16-pro', context: { navigation: 'single' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    ],
+  };
+  await writeFile(multiCanvasFile, JSON.stringify(multiCanvas));
+  const ipadCtx = await bindDocument('ipad-app');
+  assert.equal(ipadCtx.miyooBoard, 'ipad-app');
+  assert.deepEqual(JSON.parse(ipadCtx.miyooSafeArea), { top: 24, right: 0, bottom: 20, left: 0 });
+  assert.equal(await bindDocument('other-board'), null);
+  const spoof = await f.request('/gz.html?__miyoo_board=ipad-app', { headers: { 'Sec-Fetch-Dest': 'iframe' } });
+  assert.doesNotMatch(spoof.body.toString(), /ipad-app|data-miyoo-board/);
+  assert.doesNotMatch(seenUrls.at(-1), /__miyoo_board/);
+  // 业务查询串原样保留，不重新编码；Referer 里的 __miyoo_board 被剥离。
+  await f.request('/gz.html?name=a%20b&__miyoo_board=ipad-app&flag&v=~', {
+    headers: { Accept: 'text/html', Referer: f.proxyOrigin + '/prev?name=a%20b&__miyoo_board=ipad-app&flag&v=~' },
+  });
+  assert.equal(seenUrls.at(-1), '/gz.html?name=a%20b&flag&v=~');
+  assert.equal(seenReferers.at(-1), f.origin + '/prev?name=a%20b&flag&v=~');
+  // 模糊请求（多画板同路径、无 __miyoo_board）不猜测首个画板，不注入 container。
+  const ambiguousCtx = resolveProxyBoardContext({ canvas: multiCanvas }, f.service, null, '/gz.html');
+  assert.equal(ambiguousCtx.ambiguous, true);
+  assert.equal(ambiguousCtx.boardId, '');
+  const ambiguousHtml = (await f.request('/gz.html', { headers: { Accept: 'text/html' } })).body.toString('utf8');
+  assert.doesNotMatch(ambiguousHtml, /data-miyoo-container/);
+  assert.doesNotMatch(ambiguousHtml, /data-miyoo-board=/);
+  const reload = await f.request('/gz.html', {
+    headers: { 'Sec-Fetch-Dest': 'iframe', Referer: f.proxyOrigin + '/prev?__miyoo_board=phone-app' },
+  });
+  assert.match(reload.body.toString(), /data-miyoo-frame=/);
+  assert.doesNotMatch(reload.body.toString(), /data-miyoo-(?:container|board)=/);
+  const uniquePath = resolveProxyBoardContext({ canvas: { scenes: [multiCanvas.scenes[0]] } }, f.service, null, '/gz.html');
+  assert.equal(uniquePath.boardId, '', '即使路径唯一，刷新时也不猜测身份');
+  assert.equal(uniquePath.canBind, true);
+  // 重定向仅改写登记的来源，原始参数不变，任何跳转均不附加身份。
+  const sameRedirect = await f.request('/redirect-same?__miyoo_board=ipad-app');
+  assert.equal(sameRedirect.status, 302);
+  assert.equal(sameRedirect.headers.location, f.proxyOrigin + '/unregistered-detail?name=a%20b&flag&v=~');
+  const extRedirect = await f.request('/redirect-ext?__miyoo_board=ipad-app');
+  assert.equal(extRedirect.status, 302);
+  assert.equal(extRedirect.headers.location, 'https://example.com/outside?name=a%20b');
+  // host: browser 时不注入 container（避免写 localStorage）。
+  assert.equal(JSON.parse((await bindDocument('browser-app')).miyooContainer), null);
+  // 页面栈标记与画布 isStackActive 同源：手机和平板 App 为 true，browser 与 navigation: single 为 false。
+  assert.equal((await bindDocument('phone-app')).miyooStack, true);
+  assert.equal((await bindDocument('ipad-app')).miyooStack, true);
+  assert.equal((await bindDocument('browser-app')).miyooStack, false);
+  assert.equal((await bindDocument('single-app')).miyooStack, false);
+  await writeFile(multiCanvasFile, JSON.stringify(savedCanvas));
+  delete f.service.container;
+  // 服务没有容器声明时，仅靠画板 context.host 判定页面栈；普通网页、PC 与未选中画板不声明。
+  const stackScenes = [
+    { id: 'host-ios', device: 'iphone-16-pro', context: { host: 'app-ios' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    { id: 'host-single', device: 'iphone-16-pro', context: { host: 'app-android', navigation: 'single' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    { id: 'plain-web', device: 'iphone-16-pro', source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+    { id: 'host-pc', device: 'desktop', context: { host: 'app-ios' }, source: { kind: 'url', service: 'shop-web', path: '/gz.html' } },
+  ];
+  const stackOf = id => resolveProxyBoardContext({ canvas: { scenes: stackScenes } }, f.service, null, '/gz.html', null, id).stack;
+  assert.equal(stackOf('host-ios'), true);
+  assert.equal(stackOf('host-single'), false);
+  assert.equal(stackOf('plain-web'), false);
+  assert.equal(stackOf('host-pc'), false);
+  assert.equal(stackOf(''), false);
+
+  // 重新开启但画板为 PC 时不改写 CSS / 不注入 cover
   await f.configure();
   const canvasFile = path.join(f.desc, 'canvas.json');
   const pcCanvas = JSON.parse(await readFile(canvasFile, 'utf8'));

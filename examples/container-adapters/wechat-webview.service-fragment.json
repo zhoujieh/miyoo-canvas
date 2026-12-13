@@ -1,0 +1,7 @@
+{
+  "container": {
+    "kind": "browser",
+    "label": "微信 WebView",
+    "userAgentAppend": " MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN"
+  }
+}

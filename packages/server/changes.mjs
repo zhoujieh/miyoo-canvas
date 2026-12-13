@@ -159,6 +159,21 @@ export function styleItemKey(sceneId, selector, prop) {
   return `style:${sceneId}::${selector}::${prop}`;
 }
 
+const styleRoute = route => route || '/';
+
+// 样式草稿按 画板 + 完整路由 + 选择器 + 属性 区分。旧数据 id 不含路由，沿用并按记录的路由匹配；
+// 同一画板另一页面出现相同选择器和属性时，id 追加路由后缀。画布使用同一规则，两端 id 一致。
+export function resolveStyleItemId(items, { sceneId, selector, prop, route }) {
+  const base = styleItemKey(sceneId, selector, prop);
+  const wanted = styleRoute(route);
+  const legacy = items.findIndex(item => item.id === base);
+  if (legacy >= 0 && styleRoute(items[legacy].route) === wanted) return { id: base, index: legacy };
+  const suffixed = `${base}@${wanted}`;
+  const index = items.findIndex(item => item.id === suffixed);
+  if (index >= 0) return { id: suffixed, index };
+  return { id: legacy < 0 ? base : suffixed, index: -1 };
+}
+
 export function commentItemKey(annotationId) {
   return `comment:${annotationId}`;
 }
@@ -933,13 +948,13 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
       reject(422, 'PATCH_INVALID', 'serviceId 格式无效');
     }
 
-    const byId = new Map(items.map((item, idx) => [item.id, idx]));
+    const resolvedRoute = route ?? scene?.source?.path ?? '/';
     for (const change of changes) {
       if (!isObject(change) || typeof change.prop !== 'string' || !change.prop.trim()) {
         reject(422, 'PATCH_INVALID', '样式条目缺少 prop');
       }
-      const id = styleItemKey(sceneId, selector, change.prop);
-      const existingIdx = byId.get(id);
+      const { id, index } = resolveStyleItemId(items, { sceneId, selector, prop: change.prop, route: resolvedRoute });
+      const existingIdx = index >= 0 ? index : undefined;
       const existing = existingIdx !== undefined ? items[existingIdx] : null;
       const before = existing ? existing.before : (change.before ?? null);
       const after = change.after ?? null;
@@ -950,8 +965,6 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
         const unpublished = existing.status === CHANGE_STATUS.PENDING && (existing.deliveredRevision ?? 0) === 0;
         if (reverted && unpublished) {
           items.splice(existingIdx, 1);
-          byId.clear();
-          items.forEach((entry, idx) => byId.set(entry.id, idx));
           continue;
         }
         const nextNote = note !== undefined ? String(note) : (existing.note ?? '');
@@ -1016,7 +1029,6 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
           verifiedAt: null,
           verifiedBy: null,
         });
-        byId.set(id, items.length - 1);
       }
     }
     return { ...doc, items };

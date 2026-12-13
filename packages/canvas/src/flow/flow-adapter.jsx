@@ -1,7 +1,10 @@
 import React, { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Position, ReactFlow, useReactFlowStoreApi, useViewportStore } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { useBridgeDocument } from '../board/board-bridge';
+import { createLayerRecovery } from '../board/route-recovery.mjs';
+import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/board-bridge';
+import { IconButton } from '../ui/controls';
+import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
 import { boardStatusLabels, previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
@@ -62,6 +65,8 @@ function PreserveStaticPorts() {
 }
 
 const Selection = createContext(null);
+// 空节点只订阅调度变化，避免每次选中、桥状态或编辑器更新都重渲染全部占位节点。
+const Schedule = createContext(null);
 
 function showTruncatedBoardTitle(event) {
   const button = event.currentTarget;
@@ -70,24 +75,36 @@ function showTruncatedBoardTitle(event) {
   else button.removeAttribute('title');
 }
 
-const BoardNode = memo(function BoardNode({ id, data: board }) {
+const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const { selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
   const pressed = id === selected;
   const frameDocument = useBridgeDocument(bridges, id);
+  const stack = useAppStackState(bridges, id);
+  const canGoBack = pressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
-  return <section data-board={id} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
+  return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
-      <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
-        onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
-        <span className="board-title-label">{board.title}</span>
-        {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
-          data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
-        {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
-      </button>
+      <div className="board-title-row">
+        <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
+          onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
+          <span className="board-title-label">{board.title}</span>
+          {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
+            data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
+          {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
+        </button>
+        {canGoBack
+          ? <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+              data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => { event.stopPropagation(); bridges.back(id); }} />
+          : <IconButton className="board-title-back board-title-back-placeholder" size="sm" variant="ghost" label=""
+              icon={<Glyph name="ArrowLeft" />} aria-hidden="true" tabIndex={-1}
+              style={{ visibility: 'hidden', pointerEvents: 'none' }} />}
+      </div>
       {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
       <span className="board-detail">{board.device.w} × {board.device.h} px
         {board.status && <span> · {Object.hasOwn(boardStatusLabels, board.status) ? boardStatusLabels[board.status] : board.status}</span>}
@@ -122,7 +139,44 @@ function CaptionNode({ data }) {
   return <h3 className="canvas-group-title" data-caption={data.id} data-kind={data.type}>{data.title}</h3>;
 }
 
+// React Flow 的默认裁剪会直接销毁离屏 iframe。实时场景只保留轻量节点，
+// 设备、图片和页面仍只为视野内、保活和单个预读目标挂载。
+function ScheduledBoard(props) {
+  const { id, data } = props;
+  const { sources, live, bridges } = useContext(Schedule);
+  const visible = useViewportStore(({ width, height, transform: [x, y, zoom] }) =>
+    x + data.x * zoom < width && x + (data.x + data.w) * zoom > 0 &&
+    y + data.y * zoom < height && y + (data.y + data.h) * zoom > 0);
+  const display = live.get(id);
+  const mounted = display === 'live' || display === 'warm';
+  const source = sources.get(id);
+  const scope = useMemo(() => source && JSON.stringify([
+    source.url, source.bridgeOrigin, source.container, data.theme, data.device, data.context,
+  ]), [source, data.theme, data.device, data.context]);
+  const recovery = useMemo(createLayerRecovery, [scope]);
+  useLayoutEffect(() => {
+    if (!mounted) {
+      if (bridges.getStack(id)) bridges.markStackUnloaded(id);
+      return;
+    }
+    let lastState;
+    const observe = () => {
+      const state = bridges.get(id)?.state;
+      if (state && state !== lastState) {
+        lastState = state;
+        recovery.observe(bridges, id, source);
+      }
+    };
+    observe();
+    return bridges.subscribe(observe);
+  }, [bridges, id, mounted, recovery, source]);
+  return visible || display ? <PageRecovery.Provider value={recovery.pages}>
+    <BoardNode {...props} offscreen={!visible} />
+  </PageRecovery.Provider> : null;
+}
+
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
+const scheduledTypes = { ...nodeTypes, board: ScheduledBoard };
 const selectLinkZoom = ({ transform }) => transform[2];
 const HoverLink = createContext(null);
 const edgeTypes = { link: memo(function CanvasLink(props) {
@@ -201,23 +255,26 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, selected, onS
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
+  const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
   const choice = useMemo(() => ({ selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
     [selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
-    <Selection.Provider value={choice}>
-      <HoverLink.Provider value={hover}>
-        <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-          proOptions={{ hideAttribution: true }}
-          defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
-          onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
-          nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
-          panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
-          zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
-          <PreserveStaticPorts />
-          <LinkAnchorZoomGuard onChange={setZoomReady} />
-        </ReactFlow>
-      </HoverLink.Provider>
-    </Selection.Provider>
+    <Schedule.Provider value={schedule}>
+      <Selection.Provider value={choice}>
+        <HoverLink.Provider value={hover}>
+          <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
+            proOptions={{ hideAttribution: true }}
+            defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
+            onlyRenderVisibleElements={!sources.size} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false}
+            nodesFocusable={false} edgesFocusable={false} deleteKeyCode={null} disableKeyboardA11y
+            panOnDrag={false} panOnScroll={false} panActivationKeyCode={null}
+            zoomOnScroll={false} zoomOnPinch={false} zoomOnDoubleClick={false} zoomActivationKeyCode={null}>
+            <PreserveStaticPorts />
+            <LinkAnchorZoomGuard onChange={setZoomReady} />
+          </ReactFlow>
+        </HoverLink.Provider>
+      </Selection.Provider>
+    </Schedule.Provider>
   </div>;
 });

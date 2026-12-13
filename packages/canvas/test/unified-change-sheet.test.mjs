@@ -583,3 +583,48 @@ test('#28 验证只接受刚核对过的条目版本，其他条目回报可改�
     assert.equal(sameReviewVersion(seen, { ...seen, ...delta }), false, JSON.stringify(delta));
   }
 });
+
+test('同画板两个页面的同选择器同属性是两条草稿，各自还原且分组归到各自页面', () => {
+  const element = { selector: '.title', tag: 'h1', text: '标题' };
+  const entry = { sceneId: 'cart', sceneTitle: '购物车', route: '/entry', device: null };
+  const detail = { sceneId: 'cart', sceneTitle: '购物车', route: '/detail?id=1', device: null };
+  const change = (before, after) => [{ prop: 'fontSize', label: '字号', before, after }];
+  let state = createChangeSheetState({ projectId: 'proj-mall' });
+  state = upsertStyleChanges(state, { page: entry, element, changes: change('16px', '20px') });
+  state = upsertStyleChanges(state, { page: detail, element, changes: change('12px', '14px') });
+  assert.equal(state.items.length, 2);
+  assert.equal(new Set(state.items.map(item => item.id)).size, 2);
+  assert.deepEqual(state.items.map(item => item.route), ['/entry', '/detail?id=1']);
+  assert.equal(state.items[0].id, 'style:cart::.title::fontSize');
+
+  // 评论挂在画板入口路由，与详情页草稿同组展示不会另起一组。
+  state = syncAnnotationsIntoSheet(state, [{
+    id: 'a-title', scene: 'cart', text: '标题再大一点', author: '阿杰', point: { x: 0.5, y: 0.2 },
+    'x-anchor': { selector: '.title', text: '标题' },
+  }]);
+  const grouped = groupChangeItems(state.items);
+  assert.deepEqual(grouped.map(page => page.route), ['/entry', '/detail?id=1']);
+  assert.equal(grouped[0].elements.flatMap(entry => entry.items).length, 2);
+  assert.equal(grouped[1].elements.flatMap(entry => entry.items).length, 1);
+  assert.equal(grouped[1].elements[0].items[0].after, '14px');
+
+  // 其中一页调回原值只移除该页草稿。
+  state = upsertStyleChanges(state, { page: detail, element, changes: change('12px', '12px') });
+  const styles = state.items.filter(item => item.kind === 'style');
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0].route, '/entry');
+  assert.equal(groupChangeItems(state.items).length, 1);
+
+  // 旧 id 的条目按其路由匹配，不会被另一页面覆盖。
+  const legacy = createChangeSheetState({ projectId: 'proj-mall' });
+  const old = { ...upsertStyleChanges(legacy, { page: entry, element, changes: change('16px', '20px') }).items[0] };
+  const next = upsertStyleChanges({ ...legacy, items: [old] }, { page: detail, element, changes: change('12px', '14px') });
+  assert.equal(next.items.length, 2);
+  assert.equal(next.items[0].after, '20px');
+  assert.equal(next.items[1].route, '/detail?id=1');
+
+  // 刷新验收快照按页面给出未发送草稿，供画布逐页保留。
+  const snapshot = buildRefreshAcceptanceSnapshot(next, { sceneId: 'cart' });
+  assert.deepEqual(snapshot.unsentDrafts.map(item => [item.route, item.selector, item.prop]),
+    [['/entry', '.title', 'fontSize'], ['/detail?id=1', '.title', 'fontSize']]);
+});

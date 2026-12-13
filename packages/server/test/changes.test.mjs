@@ -2170,3 +2170,51 @@ for (const existing of [false, true]) {
     assert.equal(calls, 0);
   });
 }
+
+test('#28 同画板两个页面的同选择器同属性是两条样式草稿，各自还原、各自归位，旧 id 数据继续沿用', async t => {
+  const env = await setupIsolatedProject(t);
+  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
+  const app = holder.get();
+  const patchStyle = async (route, change) => {
+    const current = await httpJson(app.origin, '/api/changes');
+    return httpJson(app.origin, '/api/changes', {
+      method: 'PATCH',
+      headers: { 'If-Match': `"${current.json.etag ?? 'missing'}"` },
+      body: { op: 'upsertStyle', sceneId: 'home', route, selector: '.title', changes: [change] },
+    });
+  };
+  const fontSize = (before, after) => ({ prop: 'fontSize', label: '字号', before, after });
+
+  const first = await patchStyle('/entry', fontSize('16px', '20px'));
+  assert.equal(first.status, 200);
+  const second = await patchStyle('/detail?id=1', fontSize('12px', '14px'));
+  assert.equal(second.status, 200);
+  const styleItems = second.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(styleItems.length, 2);
+  assert.deepEqual(styleItems.map(item => item.route), ['/entry', '/detail?id=1']);
+  assert.deepEqual(styleItems.map(item => item.before), ['16px', '12px']);
+  assert.equal(new Set(styleItems.map(item => item.id)).size, 2);
+  // 先到的页面沿用旧版 id，后到的页面追加路由后缀。
+  assert.equal(styleItems[0].id, 'style:home::.title::fontSize');
+
+  // 同一页面再改只更新自己的那一条。
+  const again = await patchStyle('/detail?id=1', fontSize('12px', '18px'));
+  const afterAgain = again.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(afterAgain.length, 2);
+  assert.deepEqual(afterAgain.map(item => item.after), ['20px', '18px']);
+  assert.equal(afterAgain[1].revision, 2);
+
+  // 调回原值只移除该页面的未发草稿，另一页保留。
+  const revertedDetail = await patchStyle('/detail?id=1', fontSize('12px', '12px'));
+  const remaining = revertedDetail.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].route, '/entry');
+  assert.equal(remaining[0].after, '20px');
+
+  // 另一页面回来再改，仍能和旧 id 的条目并存且不重复创建。
+  await patchStyle('/detail?id=1', fontSize('12px', '15px'));
+  const rewrite = await patchStyle('/detail?id=1', fontSize('12px', '16px'));
+  const finalItems = rewrite.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(finalItems.length, 2);
+  assert.deepEqual(finalItems.map(item => [item.route, item.after]), [['/entry', '20px'], ['/detail?id=1', '16px']]);
+});

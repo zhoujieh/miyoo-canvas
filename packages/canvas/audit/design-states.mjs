@@ -1098,13 +1098,11 @@ async function runDesignSession(output, inspect, selected, {
               }
               await b.wait('.ui-board-properties [aria-label="画板宽度"]');
               if (state === 'S21' || state === 'S22') {
-                await b.wait('.ui-board-properties [data-testid="safe-area-rewrite-status"]');
                 await b.wait('.ui-board-properties button[role="radio"][data-value="mobile"]');
                 await b.wait('.ui-board-properties button[role="radio"][data-value="portrait"]');
               }
               if (state === 'S22') {
                 await b.wait(first + ' .device-tabbar .device-tab[data-tab-active="true"]');
-                await b.wait('.ui-board-properties [data-testid="stack-status"]');
               }
               assert.match(await b.text('.ui-board-properties'), /就绪/);
             } else if (state === 'S5a' || state === 'S5b') {

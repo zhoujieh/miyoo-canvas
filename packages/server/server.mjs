@@ -13,6 +13,7 @@ import { DEFAULT_SERVER_PORT, lockFilePath, profileDirFor, projectIdFor, resolve
 import { editDocument, writable } from './edits.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
+import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
@@ -296,6 +297,7 @@ export async function start({
   const events = projectEvents(descDir);
   const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
+  const frames = createFrameContexts();
   const snapshots = createBoardSnapshots();
   const resolveEffectiveProfileDir = () => {
     if (profileDir !== undefined) return profileDir;
@@ -322,6 +324,10 @@ export async function start({
     } catch {
       return send(response, 400, '请求路径无效');
     }
+    if (pathname === '/api/frame-context') {
+      if (request.headers.host !== host) return send(response, 421);
+      return send(response, frames.bind(request, 'http://' + host));
+    }
     if (request.headers.host !== host) {
       lastActivity = Date.now();
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
@@ -339,6 +345,8 @@ export async function start({
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
         const boardContext = {
           ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer),
+          frames,
+          resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => events.markOversized(serviceId),
         };
         return proxyRequest(request, response, resolved.service, routing, boardContext);
@@ -483,6 +491,7 @@ export async function start({
     clearInterval(idleTimer);
     events.close();
     await snapshots.close();
+    frames.close();
     for (const response of proxyResponses) response.destroy();
     for (const socket of upgrades) socket.destroy();
     if (server.listening) {

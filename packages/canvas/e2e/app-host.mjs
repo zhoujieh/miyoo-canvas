@@ -129,7 +129,7 @@ try {
       await b.key('v');
       await b.wait(plane + '[data-mode="edit"]');
       await b.wait(inspector);
-      await b.wait('.ui-board-properties [data-testid="stack-status"]');
+      await b.wait('.ui-board-properties [aria-label="画板宽度"]');
       await b.focus(plane);
       await b.key('z');
       await b.wait(plane + '[data-mode="preview"]');
@@ -210,9 +210,9 @@ try {
       await b.key('v');
       await b.wait(plane + '[data-mode="edit"]');
       await b.wait(inspector);
-      await b.wait('.ui-board-properties [data-testid="stack-status"]');
+      await b.wait('.ui-board-properties [aria-label="画板宽度"]');
       const info = await b.evaluate(() => ({
-        stack: document.querySelector('[data-testid="stack-status"]')?.textContent ?? null,
+        depth: Number(document.querySelector('[data-board="b-app"] .device-stack-layer[data-stack-top="true"]')?.dataset.stackLayer ?? -1) + 1,
         tab: document.querySelector('[data-testid="tab-diagnostic"]')?.textContent ?? null,
       }));
       await b.focus(plane);
@@ -271,7 +271,7 @@ try {
     await waitTopFrameValue(`document.getElementById('page-id')?.textContent`, 'BAG', '切换购物袋 Tab');
     const bagStatus = await readPropertiesStatus();
     assert.equal(bagStatus.tab, null, '切换有效 Tab 后清除未配置诊断');
-    assert.equal(bagStatus.stack, '页面栈：第 1 层 / 上限 8');
+    assert.equal(bagStatus.depth, 1);
 
     // 切回首页 Tab
     await b.click(`${board('b-app')} .device-tab[data-tab-id="home"]`);
@@ -292,7 +292,7 @@ try {
     // 4. 点击进入二级页面，检查压栈、层间状态隔离（无 Tab、无宿主状态栏底色）、底层 inert
     await clickInTopFrame('[data-testid="go-detail"]');
     await waitStackSettled(1);
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 2 层 / 上限 8');
+    assert.equal((await readPropertiesStatus()).depth, 2);
     const layer1Checks = await b.evaluate(() => {
       const layer0 = document.querySelector('[data-board="b-app"] .device-stack-layer[data-stack-layer="0"]');
       const layer1 = document.querySelector('[data-board="b-app"] .device-stack-layer[data-stack-layer="1"]');
@@ -317,7 +317,7 @@ try {
 
     await clickInTopFrame('[data-testid="back-btn"]');
     await waitStackSettled(0);
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 1 层 / 上限 8');
+    assert.equal((await readPropertiesStatus()).depth, 1);
 
     // 6. 右键菜单「返回上一页」在栈深 > 1 时可用并弹栈
     await clickInTopFrame('[data-testid="go-detail"]');
@@ -328,7 +328,7 @@ try {
       [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('返回上一页'))?.click();
     });
     await waitStackSettled(0);
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 1 层 / 上限 8');
+    assert.equal((await readPropertiesStatus()).depth, 1);
 
     // 7. 压栈至上限 8 层、仅挂载 <= 3 个 iframe、第 9 次被拒绝并提示
     await clickInTopFrame('[data-testid="go-detail"]');
@@ -342,10 +342,11 @@ try {
       layerCount: document.querySelectorAll('[data-board="b-app"] .device-stack-layer').length,
     }));
     assert.ok(maxCheck.iframeCount <= 3, '最多同时挂载 3 层 iframe，实际: ' + maxCheck.iframeCount);
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 8 层 / 上限 8');
+    assert.equal((await readPropertiesStatus()).depth, 8);
 
     await clickInTopFrame('[data-testid="next-layer"]');
-    await waitFor(async () => (await readPropertiesStatus()).stack?.includes('已达栈深上限，已拒绝压栈'), '第 9 次压栈被拒绝并给出提示');
+    await delay(300);
+    assert.equal((await readPropertiesStatus()).depth, 8, '第 9 次压栈被拒绝，栈深保持 8 层');
 
     // 8. 切换设备方向：保留 8 层页面栈，按新设备重发安全区
     const editStatus = await b.evaluate(async () => {
@@ -359,7 +360,7 @@ try {
     });
     assert.equal(editStatus, 200, '切换设备与横屏请求成功');
     await waitTopFrameValue(`window.innerWidth`, 734, '切换为 iphone-15-pro 横屏后保留顶层并重算安全区');
-    assert.match((await readPropertiesStatus()).stack, /^页面栈：第 8 层 \/ 上限 8/);
+    assert.equal((await readPropertiesStatus()).depth, 8);
 
     // 9. live 预算卸载恢复：先缩放到 <0.25 卸载，再恢复缩放，仅挂载 1 层顶层 iframe 且只显示栈深
     await b.click('.workspace-zoom');
@@ -385,7 +386,7 @@ try {
     await waitFor(() => b.query(topFrameSelector + '[data-miyoo-bridge="ready"]'), '恢复缩放后顶层 iframe 恢复就绪');
     const restoredIframeCount = await b.evaluate(() => document.querySelectorAll('[data-board="b-app"] .device-stack iframe').length);
     assert.equal(restoredIframeCount, 1, '卸载恢复后仅重新挂载顶层');
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 8 层 / 上限 8', '卸载恢复后只显示当前栈深，不重复旧超限提示');
+    assert.equal((await readPropertiesStatus()).depth, 8, '卸载恢复后保持当前 8 层栈深');
 
     // 10. 私有参数放行：切回竖屏并逐层返回第 1 层，再验证 tokenId 放行与 monkey 压栈
     const resetStatus = await b.evaluate(async () => {
@@ -407,14 +408,14 @@ try {
     await waitFor(() => b.query(`${board('b-app')} .device-tab[data-tab-id="home"]`), '回到主 Tab 层');
     await clickInTopFrame('[data-testid="go-tokenid"]');
     await waitTopFrameValue(`document.getElementById('page-id')?.textContent`, 'DETAIL', 'tokenId 参数放行在当前层跳转');
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 1 层 / 上限 8');
+    assert.equal((await readPropertiesStatus()).depth, 1);
 
     await b.click(`${board('b-app')} .device-tab[data-tab-id="home"]`);
     await waitStackSettled(0);
     await waitTopFrameValue(`document.getElementById('page-id')?.textContent`, 'HOME', '切回首页测试 monkey 参数');
     await clickInTopFrame('[data-testid="go-monkey"]');
     await waitStackSettled(1);
-    assert.equal((await readPropertiesStatus()).stack, '页面栈：第 2 层 / 上限 8');
+    assert.equal((await readPropertiesStatus()).depth, 2);
 
     assert.deepEqual(b.consoleIssues.filter(item => item.level === 'error' || !item.text?.includes('favicon')), [], '控制台无未预期错误');
     console.log('P24b E2E app-host 验证全部通过');
