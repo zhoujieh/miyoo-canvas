@@ -2057,16 +2057,24 @@
   let layerBaseSeq = 0;
   let layerCurrentSeq = 0;
   let layerNextSeq = 1;
-  {
+  let layerAdopted = false;
+  // 仅 App 页面栈需要内部层序号。画板声明了 App 容器时，同步沿用 App 判定，保证首帧历史不丢；
+  // 其余情况等宿主下发 stackEnabled 后再接管。普通网页与 host:browser 的 history.state 全程原样透传。
+  let stackDeclared = false;
+  const layerTracking = () => !window.navigation && (stackDeclared ? stackEnabled : isAppContainer);
+  function adoptLayerHistory() {
+    if (layerAdopted) return;
+    layerAdopted = true;
     const existingSeq = readLayerSeq(history?.state);
     if (existingSeq !== null) {
       layerBaseSeq = existingSeq;
       layerCurrentSeq = existingSeq;
       layerNextSeq = existingSeq + 1;
-    } else if (!window.navigation && origReplaceState && canStampState(history?.state)) {
-      try { origReplaceState.call(history, stampLayerSeq(history.state, 0), '', location.href); } catch { /* 忽略。 */ }
+    } else if (origReplaceState && canStampState(history?.state)) {
+      try { origReplaceState.call(history, stampLayerSeq(history.state, layerCurrentSeq), '', location.href); } catch { /* 忽略。 */ }
     }
   }
+  if (layerTracking()) adoptLayerHistory();
   const privateParamTokens = new Set([
     'token', 'auth', 'authorization', 'session', 'sid', 'ticket',
     'password', 'passwd', 'secret', 'signature', 'sign', 'code', 'key', 'credential',
@@ -2566,7 +2574,7 @@
     if (seq !== null) layerCurrentSeq = seq;
   }, { capture: true, passive: true });
   window.addEventListener('hashchange', () => {
-    if (window.navigation) return;
+    if (!layerTracking()) return;
     // 遍历历史（back / forward）进入已有条目时，history.state 已携带 __miyooLayerSeq；
     // 新增 hash 条目时没有 __miyooLayerSeq，此时才分配新的递增序号。
     const seq = readLayerSeq(history?.state);
@@ -2587,7 +2595,7 @@
       inHistoryCall += 1;
       try {
         let nextArgs = arguments;
-        if (!window.navigation && canStampState(state)) {
+        if (layerTracking() && canStampState(state)) {
           if (name === 'pushState') {
             const nextSeq = layerNextSeq++;
             layerCurrentSeq = nextSeq;
@@ -2697,7 +2705,11 @@
         deviceSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
       }
       applySafeArea(isAppContainer ? deviceSafeArea : (data.safeArea ?? data), nextIsPc);
-      if (typeof data.stackEnabled === 'boolean') stackEnabled = data.stackEnabled && !isPc;
+      if (typeof data.stackEnabled === 'boolean') {
+        stackEnabled = data.stackEnabled && !isPc;
+        stackDeclared = true;
+        if (layerTracking()) adoptLayerHistory();
+      }
       if (typeof data.hasStackParent === 'boolean') hasStackParent = data.hasStackParent;
       if (typeof data.themeParam === 'string') themeParam = data.themeParam;
       containerVars = { ...containerVars, ...(typeof data.clientType === 'string' && data.clientType && { clientType: data.clientType }), ...(typeof data.version === 'string' && data.version && { version: data.version }) };

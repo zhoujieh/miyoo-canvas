@@ -681,6 +681,196 @@ test('无 window.navigation 时通过 history.state.__miyooLayerSeq 精确追踪
   assert.equal(signals.filter(m => m.type === 'pop-page').length, 2);
 });
 
+const plain = value => JSON.parse(JSON.stringify(value));
+function layerHistoryBridge({ container = null, initialState = null } = {}) {
+  const listeners = new Map();
+  const signals = [];
+  const origin = appOrigin;
+  const canvasOrigin = 'http://127.0.0.1:47631';
+  const parent = { postMessage: message => signals.push(message) };
+  const entries = [{ url: `${origin}/home`, state: initialState }];
+  const received = [];
+  let index = 0;
+  let nativeBackCalls = 0;
+  const location = {
+    get href() { return entries[index].url; },
+    get pathname() { return new URL(entries[index].url).pathname; },
+    get search() { return new URL(entries[index].url).search; },
+    get hash() { return new URL(entries[index].url).hash; },
+    origin,
+  };
+  const history = {
+    get state() { return entries[index].state; },
+    pushState(state, _title, url) {
+      received.push({ name: 'pushState', state });
+      const nextUrl = new URL(String(url), entries[index].url).href;
+      entries.splice(index + 1, entries.length - index - 1, { url: nextUrl, state: state ?? null });
+      index += 1;
+    },
+    replaceState(state, _title, url) {
+      received.push({ name: 'replaceState', state });
+      const nextUrl = url ? new URL(String(url), entries[index].url).href : entries[index].url;
+      entries[index] = { url: nextUrl, state: state ?? null };
+    },
+    back() {
+      nativeBackCalls += 1;
+      if (index > 0) {
+        const prevHash = location.hash;
+        index -= 1;
+        listeners.get('popstate')?.({ state: entries[index].state });
+        if (location.hash !== prevHash) listeners.get('hashchange')?.({});
+      }
+    },
+    forward() {},
+    go() {},
+  };
+  const windowObj = {
+    parent, origin, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener() {},
+  };
+  const dataset = { miyooCanvasOrigin: canvasOrigin, miyooThemeParam: 'theme', miyooTestHooks: 'true' };
+  if (container) dataset.miyooContainer = JSON.stringify(container);
+  const documentObj = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App', readyState: 'loading',
+    currentScript: { dataset },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  runInNewContext(source, {
+    window: windowObj, document: documentObj, URL, location, history,
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    setTimeout: fn => { fn(); return 1; },
+    clearTimeout() {},
+    devicePixelRatio: 1, CSS: { supports: () => true }, crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  });
+  const send = data => listeners.get('message')({
+    source: parent, origin: canvasOrigin, data: { channel: 'miyoo-bridge/1', frameId: 'f1', token: 't1', ...data },
+  });
+  const bind = async stack => {
+    await send({ type: 'init' });
+    await send({
+      type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 0, left: 0 }, isPc: false, ...stack,
+    });
+  };
+  // 模拟浏览器自行新增 hash 条目后触发 hashchange。
+  const hashTo = hash => {
+    entries.splice(index + 1, entries.length - index - 1, { url: `${origin}/home${hash}`, state: null });
+    index += 1;
+    listeners.get('hashchange')?.({});
+  };
+  const navigateBack = () => send({ type: 'request', id: `nav-${Math.random()}`, cmd: 'navigate', payload: { action: 'back' } });
+  return {
+    entries, received, history, signals, bind, hashTo, navigateBack,
+    popCount: () => signals.filter(m => m.type === 'pop-page').length,
+    nativeBackCalls: () => nativeBackCalls,
+    current: () => entries[index],
+  };
+}
+
+test('普通网页与 host:browser 的历史状态原样透传，不写入内部层序号', async () => {
+  for (const [label, container] of [['无容器声明', null], ['host:browser 容器', { kind: 'browser', vars: {} }]]) {
+    for (const stack of [{}, { stackEnabled: false, hasStackParent: false }]) {
+      const tag = `${label} ${JSON.stringify(stack)}`;
+      const b = layerHistoryBridge({ container });
+      // 初始 state 为 null 时，加载完成后仍是 null，没有被替换成带内部字段的对象。
+      assert.strictEqual(b.history.state, null, `${tag}：初始 state 应保持 null`);
+      assert.equal(b.received.length, 0, `${tag}：加载不应调用 replaceState`);
+      await b.bind(stack);
+      assert.strictEqual(b.history.state, null, `${tag}：绑定后 state 应保持 null`);
+      assert.equal(b.received.length, 0, `${tag}：绑定不应调用 replaceState`);
+
+      const pushed = { page: 1, nested: { list: [1, 2] } };
+      b.history.pushState(pushed, '', '/step-1');
+      assert.strictEqual(b.received.at(-1).state, pushed, `${tag}：pushState 应原对象透传`);
+      assert.deepStrictEqual(Object.keys(b.history.state).map(String), ['page', 'nested']);
+
+      const replaced = { page: 1, scroll: 120 };
+      b.history.replaceState(replaced, '', '/step-1');
+      assert.strictEqual(b.received.at(-1).state, replaced, `${tag}：replaceState 应原对象透传`);
+      assert.deepStrictEqual(plain(b.history.state), { page: 1, scroll: 120 });
+
+      b.history.pushState(null, '', '/step-2');
+      assert.strictEqual(b.history.state, null, `${tag}：pushState(null) 读回仍为 null`);
+      b.history.replaceState(undefined, '', '/step-2');
+      assert.strictEqual(b.received.at(-1).state, undefined);
+      b.history.pushState('原始字符串', '', '/step-3');
+      assert.strictEqual(b.history.state, '原始字符串');
+      b.history.pushState([1, 2], '', '/step-4');
+      assert.deepStrictEqual(plain(b.history.state), [1, 2]);
+
+      // hash 跳转：浏览器新增条目，桥不得替换其 state。
+      const replaceCalls = b.received.filter(item => item.name === 'replaceState').length;
+      b.hashTo('#a');
+      b.hashTo('#b');
+      assert.strictEqual(b.history.state, null, `${tag}：hash 跳转后 state 保持 null`);
+      assert.equal(b.received.filter(item => item.name === 'replaceState').length, replaceCalls, `${tag}：hash 跳转不应调用 replaceState`);
+      for (const entry of b.entries) {
+        assert.ok(!JSON.stringify(entry.state ?? null).includes('__miyooLayerSeq'), `${tag}：条目不应含内部层序号`);
+      }
+    }
+  }
+});
+
+test('普通网页初始 history.state 为对象时同样原样保留', async () => {
+  const initial = { restored: true, items: [1, 2, 3] };
+  const b = layerHistoryBridge({ initialState: initial });
+  assert.strictEqual(b.history.state, initial);
+  await b.bind({ stackEnabled: false });
+  assert.strictEqual(b.history.state, initial);
+  assert.equal(b.received.length, 0);
+});
+
+test('App 容器在首帧同步接管层内历史，早期 pushState 与层内返回计数不变', async () => {
+  const b = layerHistoryBridge({ container: { kind: 'app', vars: {} } });
+  // 宿主还没发任何消息时，初始条目已带层序号，不会丢首帧历史。
+  assert.equal(b.history.state?.__miyooLayerSeq, 0);
+  // 宿主确认页面栈之前先发生的子页推入，也要计入层内历史。
+  b.history.pushState({ page: 1 }, '', '/early-step');
+  assert.deepStrictEqual(plain(b.history.state), { page: 1, __miyooLayerSeq: 1 });
+  await b.bind({ stackEnabled: true, hasStackParent: true });
+  assert.equal(b.history.state.__miyooLayerSeq, 1);
+  // 层内有历史：back 由页面自己消费，不弹栈。
+  await b.navigateBack();
+  assert.equal(b.nativeBackCalls(), 1);
+  assert.equal(b.popCount(), 0);
+  // 回到层根后再 back 才弹栈。
+  await b.navigateBack();
+  assert.equal(b.nativeBackCalls(), 1);
+  assert.equal(b.popCount(), 1);
+});
+
+test('宿主声明页面栈后才接管层内历史，初始条目补写层序号并保留原有字段', async () => {
+  const b = layerHistoryBridge({ initialState: { keep: 'me' } });
+  assert.deepStrictEqual(plain(b.history.state), { keep: 'me' });
+  await b.bind({ stackEnabled: true, hasStackParent: true });
+  assert.deepStrictEqual(plain(b.history.state), { keep: 'me', __miyooLayerSeq: 0 });
+  b.history.pushState({ page: 1 }, '', '/step-1');
+  assert.deepStrictEqual(plain(b.history.state), { page: 1, __miyooLayerSeq: 1 });
+  b.hashTo('#x');
+  assert.deepStrictEqual(plain(b.history.state), { __miyooLayerSeq: 2 });
+});
+
+test('App 容器被宿主声明为非页面栈后，不再向后续历史状态写入层序号', async () => {
+  const b = layerHistoryBridge({ container: { kind: 'app', vars: {} } });
+  await b.bind({ stackEnabled: false });
+  const pushed = { page: 2 };
+  b.history.pushState(pushed, '', '/step-2');
+  assert.strictEqual(b.received.at(-1).state, pushed);
+  assert.deepStrictEqual(plain(b.history.state), { page: 2 });
+  b.history.replaceState({ page: 2, scroll: 5 }, '', '/step-2');
+  assert.deepStrictEqual(plain(b.history.state), { page: 2, scroll: 5 });
+});
+
 test('页面桥补 App 参数时逐字保留原始业务查询串且不重写已有参数', () => {
   const listeners = new Map();
   const docListeners = new Map();
