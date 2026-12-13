@@ -83,7 +83,7 @@ const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hie
   'linkStrokeConstant', 'linkEndpointRoles', 'selectionLabelConstant',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'toolIconContrast', 'floatEdge', 'minimalBorder', 'dashedGuide', 'p20Tokens', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
-  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy', 'panelGrid'];
+  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy', 'panelGrid', 'dynamicFill'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -714,6 +714,20 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
           .some(padding => Math.abs(parseFloat(padding) - 16) > 1) ||
         header.querySelector('.ui-segmented, [role="radiogroup"], [aria-keyshortcuts*="Meta+Z"], [aria-keyshortcuts*="Meta+Shift+Z"]')) {
       issue('panelStructure', header, geometry);
+    }
+  }
+  if (state === 'S4a') {
+    const fillSection = document.querySelector('.canvas-style-inspector .canvas-inspector-section[aria-label="填充"]');
+    const strokeSection = document.querySelector('.canvas-style-inspector .canvas-inspector-section[aria-label="描边"]');
+    const hasColor = Boolean(fillSection?.querySelector('[data-style-property="color"]'));
+    const hasBg = Boolean(fillSection?.querySelector('[data-style-property="backgroundColor"]'));
+    const hasFill = Boolean(fillSection?.querySelector('[data-style-property="fill"]'));
+    const hasBorderColor = Boolean(strokeSection?.querySelector('[data-style-property="borderColor"]'));
+    const hasStroke = Boolean(strokeSection?.querySelector('[data-style-property="stroke"]'));
+    if (!fillSection || !hasColor || !hasBg || hasFill || !strokeSection || !hasBorderColor || hasStroke) {
+      issue('dynamicFill', fillSection ?? strokeSection ?? plane, {
+        hasColor, hasBg, hasFill, hasBorderColor, hasStroke,
+      });
     }
   }
   if (state === 'S13') {
@@ -1453,6 +1467,7 @@ const stateCounterexamples = {
   '--self-test-board-title-width': { state: 'S18', variant: '25', check: 'boardTitleFit', mutation: 'title' },
   '--self-test-panel-grid-shift': { state: 'S4a', check: 'panelGrid', mutation: 'grid-shift' },
   '--self-test-panel-grid-px': { state: 'S4a', check: 'panelGrid', mutation: 'grid-px' },
+  '--self-test-dynamic-fill': { state: 'S4a', check: 'dynamicFill', mutation: 'dynamic-fill' },
 };
 const args = process.argv.slice(2);
 const counterexample = args.find(arg => Object.hasOwn(stateCounterexamples, arg) || ["--self-test-marker", "--self-test-palette", "--self-test-glass", "--self-test-panel", "--self-test-clipping", "--self-test-selection-label"].includes(arg));
@@ -1545,6 +1560,16 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
         const badge = Object.assign(document.createElement('span'), { className: 'ui-field-unit', textContent: 'px' });
         target.append(badge);
         window.restoreP19Sticky = () => { badge.remove(); delete window.restoreP19Sticky; };
+      }
+    }
+    if (mutation === 'dynamic-fill') {
+      const fillFields = document.querySelector('.canvas-style-inspector .canvas-inspector-section[aria-label="填充"] .ui-inspector-fields');
+      if (fillFields) {
+        const fake = Object.assign(document.createElement('input'), { type: 'text', value: '#000000' });
+        fake.style.font = 'var(--typography-mono-sm)';
+        fake.setAttribute('data-style-property', 'fill');
+        fillFields.append(fake);
+        window.restoreP19Sticky = () => { fake.remove(); delete window.restoreP19Sticky; };
       }
     }
     if (mutation === 'button') document.querySelector('.canvas-inline-card button[aria-label="收起讨论"]').style.borderRadius = '8px';

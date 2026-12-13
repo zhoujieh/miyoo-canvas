@@ -4,7 +4,7 @@ import { HStack, IconButton, NumberInput, Popover, Slider, StackItem, Text, Text
 import { isStyleValue } from './style-handoff-model.mjs';
 import { isLowContrastSwatch } from '../workspace/color-contrast.mjs';
 import { themeStore } from '../workspace/theme.mjs';
-import { SectionHeader } from '../ui';
+import { Field, SectionHeader } from '../ui';
 
 import { Collapse } from '../ui/motion';
 
@@ -274,11 +274,65 @@ function hsvToHex({ h, s, v }) {
   return '#' + channel(5) + channel(3) + channel(1);
 }
 
+function parseAlpha(raw) {
+  if (raw === undefined || raw === null || raw === '') return 1;
+  const text = String(raw).trim();
+  if (text.endsWith('%')) {
+    const n = Number(text.slice(0, -1));
+    return Number.isFinite(n) ? Math.min(1, Math.max(0, n / 100)) : 1;
+  }
+  const n = Number(text);
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1;
+}
+
+export function parseColorParts(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  if (text.toLowerCase() === 'transparent') return { hex: '#000000', alpha: 0 };
+  if (/^#[\da-f]{3}$/i.test(text)) {
+    return { hex: ('#' + [...text.slice(1)].map(p => p + p).join('')).toUpperCase(), alpha: 100 };
+  }
+  if (/^#[\da-f]{4}$/i.test(text)) {
+    const [r, g, b, a] = [...text.slice(1)].map(p => p + p);
+    return { hex: ('#' + r + g + b).toUpperCase(), alpha: Math.round((parseInt(a, 16) / 255) * 100) };
+  }
+  if (/^#[\da-f]{6}$/i.test(text)) return { hex: text.toUpperCase(), alpha: 100 };
+  if (/^#[\da-f]{8}$/i.test(text)) {
+    return { hex: text.slice(0, 7).toUpperCase(), alpha: Math.round((parseInt(text.slice(7), 16) / 255) * 100) };
+  }
+  const rgbComma = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.%]+))?\s*\)$/i.exec(text);
+  if (rgbComma) {
+    const hex = '#' + rgbComma.slice(1, 4).map(p => Math.min(255, Number(p)).toString(16).padStart(2, '0')).join('');
+    return { hex: hex.toUpperCase(), alpha: Math.round(parseAlpha(rgbComma[4]) * 100) };
+  }
+  const rgbSpace = /^rgba?\(\s*(\d+)\s+(\d+)\s+(\d+)(?:\s*\/\s*([\d.%]+))?\s*\)$/i.exec(text);
+  if (rgbSpace) {
+    const hex = '#' + rgbSpace.slice(1, 4).map(p => Math.min(255, Number(p)).toString(16).padStart(2, '0')).join('');
+    return { hex: hex.toUpperCase(), alpha: Math.round(parseAlpha(rgbSpace[4]) * 100) };
+  }
+  return null;
+}
+
+export function isTransparentColor(value) {
+  const text = String(value ?? '').trim().toLowerCase();
+  if (!text || text === 'transparent' || text === 'none') return true;
+  const parts = parseColorParts(text);
+  if (parts) return parts.alpha <= 0;
+  const slashZero = /\/\s*0(?:\.0+)?%?\s*\)$/.exec(text);
+  return Boolean(slashZero);
+}
+
+export function formatColorWithAlpha(hex, alpha) {
+  const clamped = Math.min(100, Math.max(0, Math.round(alpha)));
+  if (clamped >= 100) return hex;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${Number((clamped / 100).toFixed(2))})`;
+}
+
 function toHex(value) {
-  if (/^#[\da-f]{6}$/i.test(value)) return value;
-  if (/^#[\da-f]{3}$/i.test(value)) return '#' + [...value.slice(1)].map(part => part + part).join('');
-  const rgb = /^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\s*\)$/.exec(value);
-  return rgb ? '#' + rgb.slice(1, 4).map(part => Math.min(255, Number(part)).toString(16).padStart(2, '0')).join('') : undefined;
+  return parseColorParts(value)?.hex;
 }
 
 const clamp = n => Math.min(100, Math.max(0, n));
@@ -377,4 +431,84 @@ export function Swatch({ item, previewValue, onChange, onRestore }) {
       data-painted={swatch ? '' : undefined} data-low-contrast={lowContrast ? 'true' : undefined}
       style={swatch ? { '--canvas-swatch-color': swatch } : undefined} />
   </Popover>;
+}
+
+const hasExplicitAlpha = input => /^rgba\(|^#[\da-f]{4}$|^#[\da-f]{8}$|\/\s*[\d.]+%?\s*\)$|^transparent$/i.test(input.trim());
+
+export function ColorField({ item, previewValue, onChange, onRestore }) {
+  const parts = parseColorParts(item.value);
+  const displayAlpha = parts ? String(parts.alpha) : '';
+  const [alphaDraft, setAlphaDraft] = useState(displayAlpha);
+  const alphaId = useId();
+  const interaction = useRef(null);
+  const lastTarget = useRef(item.targetKey);
+  useEffect(() => {
+    if (lastTarget.current !== item.targetKey) {
+      lastTarget.current = item.targetKey;
+      interaction.current = null;
+      setAlphaDraft(displayAlpha);
+    } else if (!interaction.current) {
+      setAlphaDraft(displayAlpha);
+    }
+  }, [displayAlpha, item.targetKey]);
+
+  const preserveAlpha = (next, group) => {
+    if (next && parts && parts.alpha > 0 && parts.alpha < 100 && !hasExplicitAlpha(next)) {
+      const nextParts = parseColorParts(next);
+      if (nextParts) {
+        onChange(formatColorWithAlpha(nextParts.hex, parts.alpha), group);
+        return;
+      }
+    }
+    onChange(next, group);
+  };
+
+  function commitAlpha(text) {
+    if (!parts) return;
+    const raw = text.trim().replace(/%$/, '');
+    const parsed = Number(raw);
+    if (!raw || !Number.isFinite(parsed)) {
+      setAlphaDraft(displayAlpha);
+      return;
+    }
+    const clamped = Math.min(100, Math.max(0, Math.round(parsed)));
+    setAlphaDraft(String(clamped));
+    onChange(formatColorWithAlpha(parts.hex, clamped), interaction.current);
+  }
+
+  function onAlphaKeyDown(event) {
+    if (item.disabled || !parts) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitAlpha(event.currentTarget.value);
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const raw = Number(event.currentTarget.value.trim().replace(/%$/, ''));
+    const base = event.currentTarget.value.trim() !== '' && Number.isFinite(raw) ? raw : parts.alpha;
+    const next = Math.round(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 0, max: 100 }));
+    setAlphaDraft(String(next));
+    onChange(formatColorWithAlpha(parts.hex, next), interaction.current);
+  }
+
+  return <Field className="canvas-inspector-color-field">
+    <Swatch item={item} previewValue={previewValue} onChange={preserveAlpha} onRestore={onRestore} />
+    <CssInput item={item} icon={undefined} color onChange={preserveAlpha} />
+    <div className="canvas-inspector-color-alpha">
+      <label className="ui-sr-only astryx-screen-reader-only" htmlFor={alphaId}>{item.label + '不透明度'}</label>
+      <input id={alphaId} type="text" inputMode="decimal" role="spinbutton"
+        aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={parts?.alpha ?? 100} value={alphaDraft} disabled={item.disabled || !parts}
+        onChange={event => setAlphaDraft(event.target.value)}
+        onFocus={() => { interaction.current = crypto.randomUUID(); }}
+        onBlur={event => {
+          if (alphaDraft !== displayAlpha) commitAlpha(event.currentTarget.value);
+          interaction.current = null;
+        }}
+        onKeyDown={onAlphaKeyDown} />
+      <span className="ui-field-unit" aria-hidden="true">%</span>
+    </div>
+  </Field>;
 }
