@@ -71,6 +71,8 @@
           },
           "writes": {
             "type": "object",
+            "deprecated": true,
+            "description": "已废弃兼容字段：代理默认放行来自该服务代理域的同源写请求，writes.mode 与 writes.allow 不再起拦截作用。",
             "properties": {
               "mode": {
                 "type": "string"

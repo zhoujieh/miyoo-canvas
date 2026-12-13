@@ -107,6 +107,19 @@ test('未知字段和开放枚举产生 info 或 warning，保留原始值', asy
   assert.equal(effectiveEnum('writes.mode', 'future-writes'), 'block');
 });
 
+test('旧配置 services[].writes（mode/allow）兼容读取不报错', async () => {
+  for (const writes of [
+    { mode: 'block' },
+    { mode: 'allow', allow: [{ method: 'POST', path: '/api/save', match: 'exact' }, { method: 'PUT', path: '/api', match: 'prefix' }] },
+  ]) {
+    const issues = await validate({
+      profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', writes }] },
+      canvas,
+    }, local);
+    assert.deepEqual(issues, [], JSON.stringify(writes));
+  }
+});
+
 test('宿主 ID 接受自定义字符串，只检查字段类型', async () => {
   for (const host of ['browser', 'app-android', 'app-ios', 'custom-host']) {
     const custom = { ...canvas, scenes: [{ ...first, context: { host } }] };

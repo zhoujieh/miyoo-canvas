@@ -303,25 +303,33 @@ test('预览 HTTP/SSE、二级子域反代与写策略继承、拒绝回退主�
   assert.equal(redir.status, 302);
   assert.equal(redir.headers.location, 'http://' + previewProxyHost + '/next?from=PREVIEW-A');
 
-  // 写入放行策略继承：仅允许来自预览自身 proxyOrigin 的 /api/save POST。
-  const postProxy = (host, originHeader, reqPath) => new Promise((resolve, reject) => {
+  // 写请求同源边界按预览自身 proxyOrigin 校验：放行自身同源写请求（忽略旧 writes.allow 限制），拒绝其他来源。
+  const postProxy = (host, originHeader, reqPath, method = 'POST') => new Promise((resolve, reject) => {
+    const body = method === 'DELETE' ? '' : 'ok';
     const req = http.request({
       hostname: '127.0.0.1',
       port,
       path: reqPath,
-      method: 'POST',
-      headers: { Host: host, ...(originHeader && { Origin: originHeader }) },
+      method,
+      headers: {
+        Host: host,
+        ...(body && { 'Content-Length': Buffer.byteLength(body) }),
+        ...(originHeader && { Origin: originHeader }),
+      },
     }, async res => {
       const chunks = [];
       for await (const c of res) chunks.push(c);
       resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') });
     });
     req.on('error', reject);
-    req.end('ok');
+    req.end(body);
   });
   assert.equal((await postProxy(previewProxyHost, 'http://' + previewProxyHost, '/api/save')).status, 200);
-  assert.equal((await postProxy(previewProxyHost, 'http://' + mainProxyHost, '/api/save')).status, 405);
-  assert.equal((await postProxy(previewProxyHost, 'http://' + previewProxyHost, '/api/other')).status, 405);
+  assert.equal((await postProxy(previewProxyHost, 'http://' + previewProxyHost, '/api/other')).status, 200);
+  assert.equal((await postProxy(previewProxyHost, 'http://' + previewProxyHost, '/api/other', 'DELETE')).status, 200);
+  assert.equal((await postProxy(previewProxyHost, 'http://' + mainProxyHost, '/api/save')).status, 403);
+  assert.equal((await postProxy(previewProxyHost, 'http://outside.invalid', '/api/save')).status, 403);
+  assert.equal((await postProxy(previewProxyHost, undefined, '/api/save')).status, 403);
 
   // WebSocket 升级转发到预览上游，并拒绝未登记预览升级。
   const wsKey = Buffer.alloc(16, 2).toString('base64');

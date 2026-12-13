@@ -22,6 +22,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 ## 3. 两种内容来源的标准做法
 
 1. **已有页面**：先读项目路由与开发服务配置，确认真实访问地址（服务 ID `service` + 路径 `path` + 必要查询或路径参数），例如 `{ "kind": "url", "service": "web", "path": "/checkout?step=confirm" }`，再调用 `miyoo_upsert_board` 建板。
+   - **代理写请求与同源边界**：经画布反向代理打开的页面默认放行来自该服务代理域的同源写请求（`POST`、`PUT`、`PATCH`、`DELETE` 等直接转发上游，行为与浏览器直开一致），外站跨站写请求仍被拒绝；本机 `profile.json` 中的旧字段 `services[].writes`（`mode` / `allow`）仅保留兼容读取，不再起拦截作用。
 2. **新做页面**：
    - 先调用 `miyoo_upsert_board` 建占位板（省略 `source` 或传 `{ "kind": "placeholder" }`），并设置 `x-agent-status: "building"`（构建中）；
    - 完成页面代码编写与路由接入后，再次调用 `miyoo_upsert_board` 更新为真实地址 `{ "kind": "url", "service": ..., "path": ... }`，并将 `x-agent-status` 更新为 `"ready"`（就绪）。

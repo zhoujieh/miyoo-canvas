@@ -242,36 +242,83 @@ test('JSON、二进制和 SSE 流按原始字节透传，首个事件无需等�
   }
 });
 
-test('写请求默认阻止，放行规则按同源、方法和规范路径边界匹配', async t => {
+test('同源写请求直接转发上游，外站跨站写请求拒绝，旧 writes 配置兼容不拦截', async t => {
+  const seen = [];
   const f = await fixture(t, (req, res) => {
-    req.pipe(res);
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      seen.push({ method: req.method, url: req.url, origin: req.headers.origin, referer: req.headers.referer, body });
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        method: req.method, url: req.url, body,
+      }));
+    });
   });
-  const post = (url, origin = f.proxyOrigin, method = 'POST') => f.request(url, {
-    method, headers: { Origin: origin, 'Content-Length': 2 }, body: 'ok',
-  });
-  const blocked = await post('/api');
-  assert.equal(blocked.status, 405);
-  assert.equal(blocked.headers.allow, 'GET, HEAD, OPTIONS');
+  const sendWrite = (url, opts = {}) => {
+    const { method = 'POST', fetchSite, referer, body = 'ok' } = opts;
+    const origin = Object.hasOwn(opts, 'origin') ? opts.origin : f.proxyOrigin;
+    const headers = { 'Content-Length': Buffer.byteLength(body) };
+    if (origin !== undefined) headers.Origin = origin;
+    if (fetchSite !== undefined) headers['Sec-Fetch-Site'] = fetchSite;
+    if (referer !== undefined) headers.Referer = referer;
+    return f.request(url, { method, headers, body });
+  };
+
+  // 未配置 writes 时，同源 POST/PUT/PATCH/DELETE 均直接转发上游，并改写 Origin/Referer。
+  for (const [method, url, body] of [
+    ['POST', '/api/save?step=1', '{"a":1}'],
+    ['PUT', '/api/items/42', '{"name":"demo"}'],
+    ['PATCH', '/api/items/42', '{"ok":true}'],
+    ['DELETE', '/api/items/42', ''],
+  ]) {
+    const res = await sendWrite(url, {
+      method,
+      fetchSite: 'same-origin',
+      referer: f.proxyOrigin + '/page?__miyoo_board=b1',
+      body,
+    });
+    assert.equal(res.status, 200, `${method} ${url}`);
+    assert.deepEqual(JSON.parse(res.body.toString('utf8')), { method, url, body });
+    assert.equal(seen.at(-1).origin, f.origin);
+    assert.equal(seen.at(-1).referer, f.origin + '/page');
+  }
   assert.equal((await f.request('/api', { method: 'OPTIONS' })).status, 200);
-  f.service.writes = { mode: 'allow', allow: [
-    { method: 'POST', path: '/exact', match: 'exact' },
-    { method: 'POST', path: '/api', match: 'prefix' },
-  ] };
-  await f.configure();
-  for (const url of ['/exact?one=1', '/api', '/api/nested', '/temp/../api']) {
-    const result = await post(url);
-    assert.equal(result.status, 200, url);
-    assert.equal(result.body.toString(), 'ok');
+
+  // 外站跨站、宿主域、上游源、缺 Origin、opaque null 及非 same-origin 的 Sec-Fetch-Site 均拒绝且不到达上游。
+  const upstreamCallsBeforeReject = seen.length;
+  for (const opts of [
+    { origin: 'http://outside.invalid' },
+    { origin: 'https://evil.example', method: 'PUT' },
+    { origin: 'https://evil.example', method: 'DELETE' },
+    { origin: f.origin },
+    { origin: 'http://' + f.canvasHost },
+    { origin: 'null' },
+    { origin: undefined },
+    { origin: f.proxyOrigin, fetchSite: 'cross-site' },
+    { origin: f.proxyOrigin, fetchSite: 'same-site' },
+  ]) {
+    const blocked = await sendWrite('/api/save', opts);
+    assert.equal(blocked.status, 403, JSON.stringify(opts));
   }
-  for (const url of ['/unknown', '/exact/child', '/api2', '/api/../unknown', '/api%2fchild', '/api/%252e%252e/other']) {
-    assert.equal((await post(url)).status, 405, url);
+  assert.equal(seen.length, upstreamCallsBeforeReject);
+
+  // 旧配置 writes (mode: 'block' 或 mode: 'allow' + allow[]) 加载不报错，且不再拦截同源写请求。
+  for (const legacyWrites of [
+    { mode: 'block' },
+    { mode: 'allow', allow: [{ method: 'POST', path: '/exact', match: 'exact' }] },
+  ]) {
+    f.service.writes = legacyWrites;
+    await f.configure();
+    const canvasRes = await f.request('/api/canvas', { headers: { Host: f.canvasHost } });
+    assert.equal(canvasRes.status, 200);
+    assert.deepEqual((JSON.parse(canvasRes.body).diagnostics ?? []).filter(d => d.level === 'error'), []);
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      const ok = await sendWrite('/unlisted/path', { method, body: 'legacy' });
+      assert.equal(ok.status, 200, `${JSON.stringify(legacyWrites)} ${method}`);
+    }
+    assert.equal((await sendWrite('/unlisted/path', { origin: 'http://outside.invalid' })).status, 403);
   }
-  assert.equal((await post('/api', f.origin)).status, 405);
-  assert.equal((await post('/api', f.proxyOrigin, 'DELETE')).status, 405);
-  delete f.service.writes.allow;
-  await f.configure();
-  assert.equal((await post('/anything')).status, 200);
-  assert.equal((await post('/anything', f.origin)).status, 405);
 });
 
 test('WebSocket 升级校验 Host，改写上游来源并双向传输帧', { timeout: 5000 }, async t => {

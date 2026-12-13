@@ -202,28 +202,10 @@ function upstreamHeaders(request, source, target, upgrade, disableConditional = 
   return headers;
 }
 
-function normalizedPath(pathname) {
-  try {
-    if (/%(?:2f|5c|25)|[\\;\x00-\x1f\x7f]/i.test(pathname)) return null;
-    const decoded = decodeURIComponent(pathname);
-    if (/[\\;\x00-\x1f\x7f?#]/.test(decoded) || decoded.includes('//')) return null;
-    return new URL('http://localhost' + decoded).pathname;
-  } catch {
-    return null;
-  }
-}
-
-function allows(request, service, path) {
-  if (safeMethods.includes(request.method)) return true;
-  if (service.writes?.mode !== 'allow' || request.headers.origin !== service.proxyOrigin) return false;
-  if (!path) return false;
-  if (!service.writes.allow) return true;
-  return service.writes.allow.some(rule => {
-    if (rule.method !== request.method || !rule.path) return false;
-    const allowed = normalizedPath(rule.path);
-    if (!allowed) return false;
-    return path === allowed || (rule.match === 'prefix' && path.startsWith(allowed.endsWith('/') ? allowed : allowed + '/'));
-  });
+function allowsWrite(request, service) {
+  if (request.headers.origin !== service.proxyOrigin) return false;
+  const fetchSite = request.headers['sec-fetch-site'];
+  return fetchSite === undefined || fetchSite === 'same-origin';
 }
 
 function policies(header) {
@@ -673,11 +655,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     });
   }
   const readOnly = safeMethods.includes(request.method);
-  const path = readOnly ? pathname : normalizedPath(pathname);
-  if (!allows(request, service, path)) return response.writeHead(405, { Allow: safeMethods.join(', ') }).end();
+  if (!readOnly && !allowsWrite(request, service)) {
+    return response.writeHead(403).end('禁止跨站写请求');
+  }
   const rawQuery = request.url.slice(pathname.length);
   const cleanQuery = stripQueryParamRaw(rawQuery, '__miyoo_board');
-  const upstreamPath = path + cleanQuery;
+  const upstreamPath = pathname + cleanQuery;
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
