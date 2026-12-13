@@ -16,27 +16,31 @@ const reservedIds = new Set(['canvas', 'www', 'api', 'miyoo']);
 
 export const DEFAULT_SERVER_PORT = 47631;
 
-export function miyooHome() {
-  return path.resolve(process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'));
+export function miyooHome(overrideHome) {
+  return path.resolve(overrideHome || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'));
 }
 
-export function runtimeDir() {
-  return path.join(miyooHome(), 'runtime');
+export function runtimeDir(overrideHome) {
+  return path.join(miyooHome(overrideHome), 'runtime');
 }
 
-export function lockFilePath(port = DEFAULT_SERVER_PORT) {
+export function lockFilePath(port = DEFAULT_SERVER_PORT, overrideHome) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('锁文件端口无效：' + port);
   }
-  return path.join(runtimeDir(), `server.${port}.lock`);
+  return path.join(runtimeDir(overrideHome), `server.${port}.lock`);
 }
 
-export function legacyLockFilePath() {
-  return path.join(runtimeDir(), 'server.lock');
+export function recentProjectsFilePath(overrideHome) {
+  return path.join(miyooHome(overrideHome), 'recent-projects.json');
 }
 
-export function legacyProbeLockFilePath() {
-  return path.join(runtimeDir(), 'detached.lock');
+export function legacyLockFilePath(overrideHome) {
+  return path.join(runtimeDir(overrideHome), 'server.lock');
+}
+
+export function legacyProbeLockFilePath(overrideHome) {
+  return path.join(runtimeDir(overrideHome), 'detached.lock');
 }
 
 export function projectIdFor(mainRoot) {
@@ -56,11 +60,11 @@ export function projectIdFor(mainRoot) {
   return id;
 }
 
-export function profileDirFor(projectId) {
+export function profileDirFor(projectId, overrideHome) {
   if (typeof projectId !== 'string' || !projectIdPattern.test(projectId) || reservedIds.has(projectId) || projectId.length > 30) {
     throw new Error('项目 ID 无效：' + projectId);
   }
-  return path.join(miyooHome(), 'projects', projectId);
+  return path.join(miyooHome(overrideHome), 'projects', projectId);
 }
 
 async function hasCanvasManifest(dir) {

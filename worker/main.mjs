@@ -16,7 +16,17 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canvasOriginFor, ensureProjectServer, fetchServerStatus, pidAlive, readServerLock } from '../packages/server/control.mjs';
+import {
+  canvasOriginFor,
+  ensureProjectServer,
+  fetchServerStatus,
+  isBuiltinExampleProject,
+  pidAlive,
+  readRecentProjects,
+  readServerLock,
+  recordRecentProject,
+  samePath,
+} from '../packages/server/control.mjs';
 import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/project-location.mjs';
 import { RUNTIME_VERSION } from '../packages/server/version.mjs';
 
@@ -287,11 +297,32 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
   return { runtime, updated: true, version: targetVersion, release: releaseName };
 }
 
-async function resolveProfileIfPresent(projectRoot) {
+async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
   const projectId = projectIdFor(projectRoot);
-  const profileDir = profileDirFor(projectId);
+  const profileDir = profileDirFor(projectId, miyooHomeDir);
   const entry = await lstat(path.join(profileDir, 'profile.json')).catch(() => null);
   return entry?.isFile() ? profileDir : null;
+}
+
+async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHomeDir) {
+  if (candidateProfileDir) {
+    const entry = await lstat(path.join(candidateProfileDir, 'profile.json')).catch(() => null);
+    if (entry?.isFile()) return candidateProfileDir;
+  }
+  return resolveProfileIfPresent(projectRoot, miyooHomeDir);
+}
+
+async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
+  const recent = await readRecentProjects({ miyooHomeDir });
+  // #40 先只使用最近一条真实项目记录；后续 #33 可按列表扩展多项目。
+  const latest = recent.projects[0];
+  if (!latest?.projectDir) return null;
+  if (await isBuiltinExampleProject(latest.projectDir, { pluginRoot })) return null;
+  if (!(await hasCanvasProject(latest.projectDir))) return null;
+  return {
+    projectDir: latest.projectDir,
+    profileDir: await resolveEffectiveProfile(latest.profileDir, latest.projectDir, miyooHomeDir),
+  };
 }
 
 async function hasCanvasProject(projectRoot) {
@@ -316,7 +347,7 @@ async function readActiveWorkspace(orca) {
   }
 }
 
-async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT) {
+export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir) {
   const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {
@@ -324,33 +355,68 @@ async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT) {
     if (location?.root && await hasCanvasProject(location.root)) {
       return {
         projectDir: location.root,
-        profileDir: await resolveProfileIfPresent(location.root),
+        profileDir: await resolveProfileIfPresent(location.root, miyooHomeDir),
         workspace: ws,
+        isExample: await isBuiltinExampleProject(location.root, { pluginRoot }),
       };
     }
   }
 
   const running = await fetchServerStatus(origin);
   if (running?.ok && running.projectDir && await hasCanvasProject(running.projectDir)) {
+    if (!(await isBuiltinExampleProject(running.projectDir, { pluginRoot }))) {
+      return {
+        projectDir: running.projectDir,
+        profileDir: await resolveEffectiveProfile(running.profileDir, running.projectDir, miyooHomeDir),
+        workspace: ws,
+        isExample: false,
+      };
+    }
+  }
+
+  const lock = await readServerLock(port, miyooHomeDir);
+  if (lock?.projectDir && await hasCanvasProject(lock.projectDir)) {
+    if (!(await isBuiltinExampleProject(lock.projectDir, { pluginRoot }))) {
+      return {
+        projectDir: lock.projectDir,
+        profileDir: await resolveEffectiveProfile(lock.profileDir, lock.projectDir, miyooHomeDir),
+        workspace: ws,
+        isExample: false,
+      };
+    }
+  }
+
+  const recent = await resolveRecentRealProject(pluginRoot, miyooHomeDir);
+  if (recent) {
     return {
-      projectDir: running.projectDir,
-      profileDir: running.profileDir ?? await resolveProfileIfPresent(running.projectDir),
+      projectDir: recent.projectDir,
+      profileDir: recent.profileDir,
       workspace: ws,
+      isExample: false,
     };
   }
 
-  const lock = await readServerLock(port);
+  if (running?.ok && running.projectDir && await hasCanvasProject(running.projectDir)) {
+    return {
+      projectDir: running.projectDir,
+      profileDir: await resolveEffectiveProfile(running.profileDir, running.projectDir, miyooHomeDir),
+      workspace: ws,
+      isExample: true,
+    };
+  }
+
   if (lock?.projectDir && await hasCanvasProject(lock.projectDir)) {
     return {
       projectDir: lock.projectDir,
-      profileDir: lock.profileDir ?? await resolveProfileIfPresent(lock.projectDir),
+      profileDir: await resolveEffectiveProfile(lock.profileDir, lock.projectDir, miyooHomeDir),
       workspace: ws,
+      isExample: true,
     };
   }
 
   const fallback = path.join(pluginRoot, 'examples', 'schema-v0');
   if (await hasCanvasProject(fallback)) {
-    return { projectDir: fallback, profileDir: null, workspace: ws };
+    return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
   }
   return null;
 }
@@ -374,10 +440,11 @@ export function createServerController({
   extraEnv = {},
 } = {}) {
   const origin = canvasOriginFor(port);
-  const scopedEnv = { MIYOO_HOME: miyooHome(), ...extraEnv };
+  const scopedHome = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : miyooHome();
+  const scopedEnv = { MIYOO_HOME: scopedHome, ...extraEnv };
 
   async function ensureServerRunning() {
-    const target = await resolveInitialTarget(orca, pluginRoot, port);
+    const target = await resolveInitialTarget(orca, pluginRoot, port, scopedHome);
     if (!target) return { action: 'skipped', origin, status: await fetchServerStatus(origin) };
     return ensureProjectServer({
       projectDir: target.projectDir,
@@ -387,6 +454,8 @@ export function createServerController({
       canvasDist,
       expectedVersion,
       extraEnv: scopedEnv,
+      trackRecent: !target.isExample,
+      pluginRoot,
     });
   }
 
@@ -394,6 +463,24 @@ export function createServerController({
     const current = await fetchServerStatus(origin);
     if (!current?.ok || current.port !== port || current.version !== expectedVersion) {
       return ensureServerRunning();
+    }
+    if (current.projectDir &&
+        !(await isBuiltinExampleProject(current.projectDir, { pluginRoot })) &&
+        await hasCanvasProject(current.projectDir)) {
+      const recent = await readRecentProjects({ miyooHomeDir: scopedHome });
+      const latest = recent.projects[0];
+      const expectedProfile = current.profileDir ?? null;
+      if (!latest ||
+          !(await samePath(latest.projectDir, current.projectDir)) ||
+          !(await samePath(latest.profileDir ?? null, expectedProfile))) {
+        await recordRecentProject({
+          projectDir: current.projectDir,
+          profileDir: expectedProfile,
+          projectId: current.projectId,
+          miyooHomeDir: scopedHome,
+          pluginRoot,
+        }).catch(() => {});
+      }
     }
     return { action: 'running', status: current, origin };
   }

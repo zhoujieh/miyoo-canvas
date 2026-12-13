@@ -1,17 +1,25 @@
 import { execFile, spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
-import { lstat, readFile, realpath, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   DEFAULT_SERVER_PORT,
   legacyLockFilePath,
   legacyProbeLockFilePath,
   lockFilePath,
+  projectIdFor,
+  recentProjectsFilePath,
 } from './project-location.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
+
+const RECENT_PROJECTS_VERSION = 1;
+const MAX_RECENT_PROJECTS = 20;
+const REPO_EXAMPLE_DIR = fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url));
+let recentWriteQueue = Promise.resolve();
 
 const execFileAsync = promisify(execFile);
 
@@ -186,26 +194,26 @@ export function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
   }
 }
 
-export async function lockFileExists(port = DEFAULT_SERVER_PORT) {
+export async function lockFileExists(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   try {
-    await lstat(lockFilePath(port));
+    await lstat(lockFilePath(port, miyooHomeDir));
     return true;
   } catch {
     return false;
   }
 }
 
-export async function readServerLock(port = DEFAULT_SERVER_PORT) {
+export async function readServerLock(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   try {
-    return JSON.parse(await readFile(lockFilePath(port), 'utf8'));
+    return JSON.parse(await readFile(lockFilePath(port, miyooHomeDir), 'utf8'));
   } catch {
     return null;
   }
 }
 
-export async function readLegacyServerLock() {
+export async function readLegacyServerLock(miyooHomeDir) {
   try {
-    return JSON.parse(await readFile(legacyLockFilePath(), 'utf8'));
+    return JSON.parse(await readFile(legacyLockFilePath(miyooHomeDir), 'utf8'));
   } catch {
     return null;
   }
@@ -371,7 +379,7 @@ export async function verifyLockHolder(lock, port, { timeoutMs = 1000 } = {}) {
   return { valid: true, status, reason: viaLegacyHost ? '锁持有者与旧主机名路径端口状态一致' : '锁持有者与端口状态一致' };
 }
 
-async function samePath(a, b) {
+export async function samePath(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
   try {
@@ -381,10 +389,119 @@ async function samePath(a, b) {
   }
 }
 
-async function waitForStop({ origin, port, pid, timeoutMs = 2500 }) {
+export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
+  if (!projectDir || typeof projectDir !== 'string') return false;
+  const candidates = [REPO_EXAMPLE_DIR];
+  if (pluginRoot) {
+    candidates.push(path.join(pluginRoot, 'examples', 'schema-v0'));
+  }
+  for (const candidate of candidates) {
+    if (await samePath(projectDir, candidate)) return true;
+  }
+  return false;
+}
+
+/**
+ * 读取持久化最近真实项目列表，结构可扩为 #33 多项目历史记录。
+ */
+export async function readRecentProjects({ miyooHomeDir } = {}) {
+  const file = recentProjectsFilePath(miyooHomeDir);
+  try {
+    const info = await lstat(file);
+    if (!info.isFile() || info.isSymbolicLink()) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.projects)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    const projects = [];
+    for (const item of parsed.projects) {
+      if (!item || typeof item.projectDir !== 'string' || !item.projectDir.trim()) continue;
+      const projectDir = item.projectDir;
+      let duplicate = false;
+      for (const existing of projects) {
+        if (await samePath(existing.projectDir, projectDir)) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) continue;
+      const resolvedId = typeof item.projectId === 'string' && item.projectId.trim()
+        ? item.projectId.trim()
+        : projectIdFor(path.resolve(projectDir));
+      projects.push({
+        projectId: resolvedId,
+        projectDir,
+        profileDir: typeof item.profileDir === 'string' && item.profileDir.trim() ? item.profileDir : null,
+        lastUsedAt: typeof item.lastUsedAt === 'string' && item.lastUsedAt.trim() ? item.lastUsedAt : null,
+      });
+    }
+    return { version: RECENT_PROJECTS_VERSION, projects };
+  } catch {
+    return { version: RECENT_PROJECTS_VERSION, projects: [] };
+  }
+}
+
+/**
+ * 将最近使用的真实项目置顶写入持久化列表（跳过插件自带示例）。
+ */
+export function recordRecentProject({ projectDir, profileDir = null, projectId, miyooHomeDir, pluginRoot } = {}) {
+  const run = async () => {
+    if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return null;
+    if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
+
+    const resolvedProjectDir = await realpath(projectDir).catch(() => path.resolve(projectDir));
+    if (await isBuiltinExampleProject(resolvedProjectDir, { pluginRoot })) return null;
+
+    const resolvedProfileDir = profileDir
+      ? await realpath(profileDir).catch(() => path.resolve(profileDir))
+      : null;
+    const resolvedProjectId = typeof projectId === 'string' && projectId.trim()
+      ? projectId.trim()
+      : projectIdFor(resolvedProjectDir);
+
+    const existing = await readRecentProjects({ miyooHomeDir });
+    const rest = [];
+    for (const item of existing.projects) {
+      if (!(await samePath(item.projectDir, resolvedProjectDir))) {
+        rest.push(item);
+      }
+    }
+
+    const entry = {
+      projectId: resolvedProjectId,
+      projectDir: resolvedProjectDir,
+      profileDir: resolvedProfileDir,
+      lastUsedAt: new Date().toISOString(),
+    };
+    const next = {
+      version: RECENT_PROJECTS_VERSION,
+      projects: [entry, ...rest].slice(0, MAX_RECENT_PROJECTS),
+    };
+
+    const file = recentProjectsFilePath(miyooHomeDir);
+    const dir = path.dirname(file);
+    await mkdir(dir, { recursive: true });
+    const tmpFile = path.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+    try {
+      await writeFile(tmpFile, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+      await rename(tmpFile, file);
+    } catch (error) {
+      await unlink(tmpFile).catch(() => {});
+      throw error;
+    }
+    return entry;
+  };
+  const task = recentWriteQueue.then(run, run);
+  recentWriteQueue = task.catch(() => {});
+  return task;
+}
+
+async function waitForStop({ origin, port, pid, timeoutMs = 2500, miyooHomeDir }) {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
-    const [status, lockPresent] = await Promise.all([fetchServerStatus(origin), lockFileExists(port)]);
+    const [status, lockPresent] = await Promise.all([fetchServerStatus(origin), lockFileExists(port, miyooHomeDir)]);
     const alive = pid ? pidAlive(pid) : false;
     if (!status && !alive && !lockPresent) return true;
     await delay(50);
@@ -397,9 +514,9 @@ function statusMatchesTargetPort(status, targetPort) {
   return status.port === targetPort;
 }
 
-export async function stopLegacyProbeIfPresent(origin) {
+export async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
   const port = portFromOrigin(origin);
-  const legacyLockPath = legacyProbeLockFilePath();
+  const legacyLockPath = legacyProbeLockFilePath(miyooHomeDir);
   const legacyLockStat = await lstat(legacyLockPath).catch(() => null);
   const legacyLock = legacyLockStat ? await readFile(legacyLockPath, 'utf8').then(JSON.parse).catch(() => null) : null;
 
@@ -462,10 +579,10 @@ export async function stopLegacyProbeIfPresent(origin) {
   return false;
 }
 
-export async function stopRunningServer({ origin, lock, port: explicitPort } = {}) {
+export async function stopRunningServer({ origin, lock, port: explicitPort, miyooHomeDir } = {}) {
   const port = explicitPort ?? (origin ? portFromOrigin(origin) : (Number.isInteger(lock?.port) ? lock.port : DEFAULT_SERVER_PORT));
   const primaryOrigin = origin ?? canvasOriginFor(port);
-  let currentLock = lock && (lock.port === undefined || lock.port === port) ? lock : await readServerLock(port);
+  let currentLock = lock && (lock.port === undefined || lock.port === port) ? lock : await readServerLock(port, miyooHomeDir);
   let probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
   let status = probe.status;
   let targetOrigin = probe.origin;
@@ -473,7 +590,7 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
   // 兼容旧 server.lock：只读其控制令牌辅助优雅退出，不作为强杀依据。
   let shutdownToken = currentLock?.token;
   if (!shutdownToken && status?.ok) {
-    const legacy = await readLegacyServerLock();
+    const legacy = await readLegacyServerLock(miyooHomeDir);
     if (legacy?.pid === status.pid && (legacy.port === undefined || legacy.port === port)) {
       shutdownToken = legacy.token;
     }
@@ -486,7 +603,7 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
       method: 'POST',
       headers: { 'X-Miyoo-Control-Token': shutdownToken },
     });
-    if (await waitForStop({ origin: targetOrigin, port, pid: status.pid, timeoutMs: 2500 })) {
+    if (await waitForStop({ origin: targetOrigin, port, pid: status.pid, timeoutMs: 2500, miyooHomeDir })) {
       return true;
     }
     probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
@@ -503,27 +620,27 @@ export async function stopRunningServer({ origin, lock, port: explicitPort } = {
         const hostLabel = probe.viaLegacyHost ? `旧主机名路径(${LEGACY_CANVAS_HOSTNAME})` : '当前主机名';
         console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务(${hostLabel}): pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid 与端口`);
         try { process.kill(targetPid, 'SIGTERM'); } catch { /* 已退出。 */ }
-        if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500 })) {
+        if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500, miyooHomeDir })) {
           return true;
         }
         if (!pidAlive(targetPid) && !(await fetchServerStatus(targetOrigin))) {
-          await unlink(lockFilePath(port)).catch(() => {});
+          await unlink(lockFilePath(port, miyooHomeDir)).catch(() => {});
         }
       } else {
         console.error(`[miyoo-control] 拒绝终止进程: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为假`);
       }
     }
-  } else if (currentLock?.pid || await lockFileExists(port)) {
+  } else if (currentLock?.pid || await lockFileExists(port, miyooHomeDir)) {
     console.error(`[miyoo-control] 跳过 kill 并按失效锁处理: lockPid=${currentLock?.pid ?? 'none'}, port=${port}, 依据=未获取到匹配的 /api/status 第二证据`);
   }
 
   if (!(await fetchServerStatus(targetOrigin))) {
-    if (await lockFileExists(port)) {
-      await unlink(lockFilePath(port)).catch(() => {});
+    if (await lockFileExists(port, miyooHomeDir)) {
+      await unlink(lockFilePath(port, miyooHomeDir)).catch(() => {});
     }
   }
 
-  return !(await fetchServerStatus(targetOrigin)) && !(await lockFileExists(port));
+  return !(await fetchServerStatus(targetOrigin)) && !(await lockFileExists(port, miyooHomeDir));
 }
 
 export async function ensureProjectServer({
@@ -534,12 +651,15 @@ export async function ensureProjectServer({
   canvasDist,
   expectedVersion = RUNTIME_VERSION,
   extraEnv = {},
+  trackRecent = true,
+  pluginRoot,
 }) {
   const origin = canvasOriginFor(port);
+  const miyooHomeDir = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : undefined;
   const [probe, lock, hasLockFile] = await Promise.all([
     probeServerStatusWithLegacyFallback(origin, port),
-    readServerLock(port),
-    lockFileExists(port),
+    readServerLock(port, miyooHomeDir),
+    lockFileExists(port, miyooHomeDir),
   ]);
   const status = probe.status;
   if (status?.ok && !probe.viaLegacyHost &&
@@ -547,16 +667,25 @@ export async function ensureProjectServer({
       status.version === expectedVersion &&
       await samePath(status.projectDir, projectDir) &&
       await samePath(status.profileDir, profileDir)) {
+    if (trackRecent) {
+      await recordRecentProject({
+        projectDir: status.projectDir ?? projectDir,
+        profileDir: status.profileDir !== undefined ? status.profileDir : (profileDir ?? null),
+        projectId: status.projectId,
+        miyooHomeDir,
+        pluginRoot,
+      }).catch(() => {});
+    }
     return { action: 'running', status, origin };
   }
 
   let hadRunningServer = Boolean(status);
   if (status || hasLockFile) {
-    const stopped = await stopRunningServer({ origin, lock, port });
+    const stopped = await stopRunningServer({ origin, lock, port, miyooHomeDir });
     if (!stopped) {
       throw new Error(`端口 ${port} 上的旧画布服务未响应关闭请求`);
     }
-  } else if (await stopLegacyProbeIfPresent(origin)) {
+  } else if (await stopLegacyProbeIfPresent(origin, miyooHomeDir)) {
     hadRunningServer = true;
   }
 
@@ -576,6 +705,15 @@ export async function ensureProjectServer({
   while (performance.now() < deadline) {
     const next = await fetchServerStatus(origin);
     if (next?.ok) {
+      if (trackRecent) {
+        await recordRecentProject({
+          projectDir: next.projectDir ?? projectDir,
+          profileDir: next.profileDir !== undefined ? next.profileDir : (profileDir ?? null),
+          projectId: next.projectId,
+          miyooHomeDir,
+          pluginRoot,
+        }).catch(() => {});
+      }
       return { action: hadRunningServer ? 'repointed' : 'started', status: next, origin };
     }
     await delay(50);
