@@ -78,6 +78,17 @@
   opacity: 0.72;
 }
 
+.change-sheet-row-header {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-row-header .change-sheet-row-button {
+  flex: 1;
+  min-inline-size: 0;
+}
+
 .change-sheet-row-button {
   align-items: flex-start;
   gap: var(--spacing-xs);

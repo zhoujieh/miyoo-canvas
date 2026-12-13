@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeDraftPage, historyFrame, nextPlayback, pruneDeliveredDrafts, resetBoardStyles } from '../src/inspector/draft-playback.mjs';
-import { buildHandoff, historyPatch, replaceDraft, stylePageKey } from '../src/inspector/style-handoff-model.mjs';
+import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, isOverlayableStyleItem, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey } from '../src/inspector/draft-playback.mjs';
+import { buildHandoff, draftPatch, historyPatch, replaceDraft, stylePageKey } from '../src/inspector/style-handoff-model.mjs';
 
 test('同文档切换路由和被回收后重建允许回放，显式刷新和其它层不自动回放', () => {
   const id = 'board-1';
@@ -131,4 +131,131 @@ test('未发送草稿保留后逐页回放，导出各挂在各自页面', () =>
     [['/entry', '20px'], ['/detail?id=1', '22px']]);
   const frame = { ready: true, pageOwner: 'layer1', documentKey: {}, state: { route: '/detail?id=1' } };
   assert.equal(activeDraftPage(kept, id, frame).elements[0].changes[0].after, '22px');
+});
+
+test('水合仅保留未验证或待返修的样式项，支持多路由与 Token 绑定并跳过验收抑制项', () => {
+  const boards = new Map([
+    ['shop', { id: 'shop', title: '商城', w: 390, h: 700, code: [{ path: 'src/shop.jsx', line: 12 }], source: { service: 'web' } }],
+  ]);
+  const items = [
+    {
+      id: 'style:shop::#title::fontSize', kind: 'style', sceneId: 'shop', route: '/entry', selector: '#title',
+      tag: 'h1', elementText: '入口标题', prop: 'fontSize', label: '字号', before: '24px', after: '32px',
+      token: null, note: '入口加粗', status: 'pending', revision: 1, deliveredRevision: 0, updatedAt: '2026-12-13T01:00:00Z',
+    },
+    {
+      id: 'style:shop::#title::color', kind: 'style', sceneId: 'shop', route: '/entry', selector: '#title',
+      tag: 'h1', elementText: '入口标题', prop: 'color', label: '文字颜色', before: 'rgb(0, 0, 0)', after: 'rgb(176, 36, 67)',
+      token: 'var(--brand-primary)', note: '入口加粗\n换品牌色', status: 'notified', revision: 1, deliveredRevision: 1, updatedAt: '2026-12-13T02:00:00Z',
+    },
+    {
+      id: 'style:shop::#title::fontSize@/detail', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#title',
+      tag: 'h1', elementText: '详情标题', prop: 'fontSize', label: '字号', before: '18px', after: '26px',
+      token: null, note: '', status: 'acked', revision: 1, deliveredRevision: 1,
+    },
+    {
+      id: 'style:shop::#buy::borderRadius', kind: 'style', sceneId: 'shop', route: '/entry', selector: '#buy',
+      prop: 'borderRadius', before: '4px', after: '12px', status: 'done', revision: 1, deliveredRevision: 1, hasUnverifiedFollowUp: false,
+    },
+    {
+      id: 'style:shop::#sub::fontSize', kind: 'style', sceneId: 'shop', route: '/entry', selector: '#sub',
+      prop: 'fontSize', before: '14px', after: '16px', status: 'done', revision: 2, deliveredRevision: 1, hasUnverifiedFollowUp: true,
+    },
+    {
+      id: 'style:shop::#done::opacity', kind: 'style', sceneId: 'shop', route: '/entry', selector: '#done',
+      prop: 'opacity', before: '1', after: '0.5', status: 'verified', revision: 1, deliveredRevision: 1,
+    },
+    { id: 'comment:c1', kind: 'comment', sceneId: 'shop', text: '备注不影响样式草稿' },
+  ];
+
+  assert.equal(isOverlayableStyleItem(items[0]), true);
+  assert.equal(isOverlayableStyleItem(items[1]), true);
+  assert.equal(isOverlayableStyleItem(items[2]), true);
+  assert.equal(isOverlayableStyleItem(items[3]), false);
+  assert.equal(isOverlayableStyleItem(items[4]), true);
+  assert.equal(isOverlayableStyleItem(items[5]), false);
+  assert.equal(isOverlayableStyleItem(items[6]), false);
+
+  const drafts = hydrateDraftsFromSheet(items, boards);
+  assert.deepEqual([...drafts.get('shop').keys()], ['/entry', '/detail']);
+  const entryPage = drafts.get('shop').get('/entry');
+  assert.deepEqual(entryPage.code, [{ path: 'src/shop.jsx', line: 12 }]);
+  assert.equal(entryPage.elements[0].note, '入口加粗\n换品牌色');
+  assert.deepEqual(draftPatch(entryPage.elements[0]), { fontSize: '32px', color: 'var(--brand-primary)' });
+  assert.deepEqual(entryPage.elements[0].changes[1].token, { reference: 'var(--brand-primary)', value: 'rgb(176, 36, 67)' });
+  assert.equal(entryPage.elements.some(el => el.selector === '#buy' || el.selector === '#done'), false);
+  assert.deepEqual(draftPatch(entryPage.elements[1]), { fontSize: '16px' });
+
+  // 验收刷新期间主动抑制的已交付项在同修订内不被 SSE 恢复；若后续被修改或重开则恢复叠加。
+  const suppressed = new Map([[styleItemDraftKey(items[1]), { status: 'notified', revision: 1 }]]);
+  const afterAccept = hydrateDraftsFromSheet(items, boards, suppressed);
+  assert.deepEqual(draftPatch(afterAccept.get('shop').get('/entry').elements[0]), { fontSize: '32px' });
+  const reworked = items.map((entry, idx) => (idx === 1 ? { ...entry, status: 'pending', revision: 2, hasUnverifiedFollowUp: true } : entry));
+  const afterRework = hydrateDraftsFromSheet(reworked, boards, suppressed);
+  assert.deepEqual(draftPatch(afterRework.get('shop').get('/entry').elements[0]), { fontSize: '32px', color: 'var(--brand-primary)' });
+});
+
+test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备注更新', () => {
+  const prev = hydrateDraftsFromSheet([
+    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', status: 'pending' },
+    { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', status: 'pending' },
+    { id: '3', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#price', prop: 'fontSize', before: '14px', after: '18px', status: 'pending' },
+  ]);
+  const noteOnly = hydrateDraftsFromSheet([
+    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', note: '加大标题', status: 'pending' },
+    { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', note: '加大标题', status: 'pending' },
+    { id: '3', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#price', prop: 'fontSize', before: '14px', after: '18px', status: 'pending' },
+  ]);
+  const noteDiff = diffDrafts(prev, noteOnly);
+  assert.equal(noteDiff.changed, true);
+  assert.equal(noteDiff.removedByPage.length, 0);
+  assert.equal(noteDiff.updatedPages.size, 0);
+
+  const deletedPartial = hydrateDraftsFromSheet([
+    { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', status: 'pending' },
+  ]);
+  const delDiff = diffDrafts(prev, deletedPartial);
+  assert.equal(delDiff.changed, true);
+  assert.equal(delDiff.removedByPage.length, 2);
+  const homeRemoved = delDiff.removedByPage.find(entry => entry.page.sceneId === 'home');
+  assert.equal(homeRemoved.pageRemoved, false);
+  assert.deepEqual([...homeRemoved.removedSelectors.entries()], [['#title', ['fontSize']]]);
+  const shopRemoved = delDiff.removedByPage.find(entry => entry.page.sceneId === 'shop');
+  assert.equal(shopRemoved.pageRemoved, true);
+});
+
+test('水合草稿在首屏与跨路由（含新栈层）自动重放，绑定宿主后显式刷新仍不自动重放', () => {
+  const id = 'shop';
+  const owners = new Map();
+  const applied = new Map();
+  const drafts = hydrateDraftsFromSheet([
+    { id: '1', kind: 'style', sceneId: id, route: '/entry', selector: '#title', prop: 'fontSize', before: '24px', after: '30px', status: 'pending' },
+    { id: '2', kind: 'style', sceneId: id, route: '/detail', selector: '#title', prop: 'fontSize', before: '18px', after: '26px', status: 'notified' },
+  ]);
+
+  let last;
+  const frame = { ready: true, pageOwner: 'layer1', documentKey: {}, state: { route: '/entry' } };
+  const entryFirst = nextPlayback(last, id, frame, drafts, owners, applied);
+  assert.equal(entryFirst.replay, true);
+  last = entryFirst.current;
+  owners.set(stylePageKey({ sceneId: id, route: '/entry' }), frame.pageOwner);
+  applied.set(stylePageKey({ sceneId: id, route: '/entry' }), frame.documentKey);
+
+  // 同一文档显式刷新（documentKey 变更、owner 已绑定）不自动重放，保留「页面已刷新」提示。
+  frame.documentKey = {};
+  const explicitReload = nextPlayback(last, id, frame, drafts, owners, applied);
+  assert.equal(explicitReload.replay, false);
+  last = explicitReload.current;
+
+  // 跳转到详情页（即使压入新栈层 layer2），未认领的详情页草稿仍自动重放。
+  const detailFrame = { ready: true, pageOwner: 'layer2', documentKey: {}, state: { route: '/detail' } };
+  const detailFirst = nextPlayback(last, id, detailFrame, drafts, owners, applied);
+  assert.equal(detailFirst.replay, true);
+  owners.set(stylePageKey({ sceneId: id, route: '/detail' }), detailFrame.pageOwner);
+  applied.set(stylePageKey({ sceneId: id, route: '/detail' }), detailFrame.documentKey);
+
+  // 已被 layer2 认领的详情页草稿不得跨层误用到 layer1。
+  frame.state.route = '/detail';
+  frame.recoveredDocument = frame.documentKey = {};
+  assert.equal(nextPlayback(detailFirst.current, id, frame, drafts, owners, applied).replay, false);
 });

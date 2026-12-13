@@ -183,6 +183,9 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     onSyncDraftChange: changeSheet.syncStyleChange,
     onSyncNoteChange: changeSheet.syncStyleNote,
     onSyncClearDrafts: changeSheet.clearPendingStyleDrafts,
+    sheetItems: changeSheet.state.items,
+    sheetLoaded: changeSheet.loaded,
+    boards: model.boards,
   });
   const hasInspector = (mode === 'edit' || mode === 'preview') && Boolean(board);
   const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
@@ -518,6 +521,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       onRefreshCurrentPage={handleRefreshCurrentPage}
       onVerifyItem={id => void handleVerifyItem(id)}
       onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
+      onDeleteStyleItem={item => void changeSheet.deleteStyleItem(item.id)}
       onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
       onChangeAuthorName={review.changeAuthorName}
       onSelectAuthorPreset={review.selectAuthorPreset}
