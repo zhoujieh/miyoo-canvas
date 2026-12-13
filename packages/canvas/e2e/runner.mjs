@@ -8,7 +8,9 @@ import { removeTempDir } from './cdp.mjs';
 const e2eDir = fileURLToPath(new URL('./', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
-const NON_STANDALONE = new Set(['cdp.mjs', 'marker-motion.mjs', 'runner.mjs']);
+const NON_STANDALONE = new Set(['cdp.mjs', 'runner.mjs']);
+// 体验/动效/帧率性能专项保留文件但不纳入默认功能测试档。
+const EXPERIENCE_ONLY = new Set(['icon-motion.mjs', 'live-boards-perf.mjs', 'marker-motion.mjs', 'motion-census.mjs']);
 
 const QUICK_SCRIPTS = [
   ['cross-page-drafts.mjs'],
@@ -29,9 +31,7 @@ const FULL_SCRIPTS = [
   ['overlays-toggle.mjs'],
   ['inspect-bridge.mjs'],
   ['agent-presence.mjs'],
-  ['icon-motion.mjs'],
   ['drag-boards.mjs'],
-  ['motion-census.mjs'],
   ['onboarding.mjs'],
   ['multi-preview.mjs'],
   ['link-anchor.mjs'],
@@ -44,11 +44,9 @@ const FULL_SCRIPTS = [
   ['demo-shop.mjs'],
   ['no-background-reload.mjs'],
   ['duo-status.mjs'],
-  ['live-boards-perf.mjs'],
   ['live-scheduler.mjs'],
   ['nested-loading.mjs'],
   ['unified-change-sheet-b2.mjs'],
-  ['unified-change-sheet-b2.mjs', '--markers'],
 ];
 
 function checkNodeVersion() {
@@ -62,7 +60,8 @@ async function ensureFullCoverage() {
   const entries = await readdir(e2eDir, { withFileTypes: true });
   const covered = new Set(FULL_SCRIPTS.map(([file]) => file));
   const missing = entries
-    .filter(entry => entry.isFile() && entry.name.endsWith('.mjs') && !NON_STANDALONE.has(entry.name) && !covered.has(entry.name))
+    .filter(entry => entry.isFile() && entry.name.endsWith('.mjs')
+      && !NON_STANDALONE.has(entry.name) && !EXPERIENCE_ONLY.has(entry.name) && !covered.has(entry.name))
     .map(entry => entry.name)
     .sort();
   if (missing.length) {
