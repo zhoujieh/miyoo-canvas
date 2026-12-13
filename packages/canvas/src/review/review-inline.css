@@ -1,0 +1,219 @@
+/* 就地评论气泡、指针头像与输入条样式（严格遵守 tokens 与 ui-boundary 静态边界） */
+
+.canvas-inline-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.canvas-inline-stage .canvas-pin-layer {
+  z-index: 24;
+}
+
+.canvas-inline-author-chip {
+  position: fixed;
+  top: calc(var(--workspace-gutter, 16px) + 48px);
+  right: var(--workspace-gutter, 16px);
+  max-width: calc(100vw - 32px);
+  white-space: nowrap;
+  z-index: 26;
+  pointer-events: auto;
+}
+
+.canvas-screen-pin-pointer.canvas-comment-pointer-avatar {
+  position: fixed;
+  pointer-events: none;
+  z-index: 30;
+  transform: translateY(-100%);
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  background: var(--colors-inspect);
+  border: 2px solid var(--colors-cursor-outline);
+  border-radius: 50% 50% 50% 1px;
+  box-shadow: 0 2px 8px var(--colors-pin-shadow);
+}
+
+.canvas-screen-pin.canvas-screen-pin-avatar {
+  box-sizing: border-box;
+  position: fixed;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid var(--colors-cursor-outline);
+  border-radius: 50%;
+  background: var(--colors-surface);
+  box-shadow: 0 2px 8px var(--colors-pin-shadow);
+  pointer-events: auto;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.canvas-screen-pin.canvas-screen-pin-avatar[data-selected="true"] {
+  outline: 2px solid var(--colors-inspect);
+  outline-offset: 2px;
+  z-index: 3;
+}
+
+.canvas-screen-pin.canvas-screen-pin-avatar[data-avoided="true"]::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: var(--rounded-full);
+  border: 1px solid var(--edge-weak);
+  pointer-events: none;
+}
+
+.canvas-inline-surface, .canvas-screen-pin-pointer, .canvas-screen-pin[data-draft-pin] {
+  top: 0;
+  left: 0;
+}
+.canvas-inline-surface {
+  position: fixed;
+  pointer-events: none;
+  z-index: 29;
+}
+.canvas-inline-surface > [data-motion-surface], .canvas-pin-bridge { pointer-events: auto; }
+.canvas-inline-surface > [data-motion-surface] { contain: layout paint; }
+.canvas-inline-surface[data-placement="left"] > [data-motion-surface] { margin-left: auto; }
+.canvas-inline-surface[data-placement="top"] > [data-motion-surface] { position: absolute; bottom: 0; }
+.canvas-pin-bridge { position: absolute; }
+
+.canvas-inline-composer, .canvas-inline-reply-bar {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-xs);
+  min-block-size: 44px;
+  padding: var(--spacing-sm);
+}
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) > :is(.review-author-trigger, .review-avatar) {
+  flex: 0 0 28px;
+  margin: 0;
+}
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) .ui-icon-button {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.canvas-inline-stage .canvas-comment-input textarea {
+  padding: var(--spacing-xs);
+  line-height: 20px;
+  min-height: 28px;
+}
+.canvas-inline-surface .canvas-comment-input .astryx-text-area { padding: 0; min-height: 0; }
+
+.canvas-inline-composer-field {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.canvas-inline-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+}
+
+.canvas-inline-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  overflow: auto;
+}
+
+.canvas-inline-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+
+.canvas-inline-card-meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-xs);
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.canvas-inline-card-body {
+  padding-inline-start: var(--spacing-xl);
+  user-select: text;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.canvas-inline-reply-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding-top: var(--spacing-xs);
+}
+
+.canvas-inline-reply-bar { background: var(--fill-hover); }
+.canvas-inline-card > .canvas-inline-reply-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.canvas-inline-card > .canvas-inline-card-body {
+  flex: 0 1 auto;
+  overflow-y: auto;
+  min-height: 24px;
+  max-height: 32vh;
+}
+.canvas-inline-card > .canvas-inline-card-body:has(form) { min-height: 48px; }
+.canvas-inline-card > .canvas-inline-card-header { min-height: 40px; }
+.canvas-inline-composer:has(.review-author-error) { flex-wrap: wrap; }
+.canvas-inline-composer .review-author-error { width: 100%; padding: var(--spacing-xs) var(--spacing-md); }
+
+.review-portrait-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+}
+
+.review-portrait-option {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.review-author-error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text);
+}
+
+.canvas-inline-stage { z-index: 1; }
+.canvas-inline-author-chip { display: flex; align-items: center; }
+.canvas-inline-card, .canvas-inline-composer { max-height: inherit; overflow-wrap: anywhere; }
+.canvas-inline-card > * { flex: none; }
+.canvas-inline-card-meta { flex-wrap: wrap; }
+.canvas-inline-surface .canvas-inline-reply-bar { flex: none; }
+
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) :is(.review-avatar, .review-author-trigger) {
+  align-self: flex-start;
+}
+.canvas-inline-stage .canvas-inline-surface .canvas-inline-composer-field :is(.ui-field, .ui-input, .canvas-comment-input):has(:focus-visible) { outline: none; }
+.canvas-inline-composer > :first-child { align-self: flex-start; }
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar):focus-within {
+  outline: 1px solid var(--edge-weak);
+  outline-offset: -1px;
+}
+.canvas-screen-pin[data-draft-pin] { cursor: none; }

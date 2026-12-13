@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { lstat, open, realpath, readFile, mkdir, writeFile, unlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,6 +11,9 @@ import { CANVAS_HOSTNAME, verifyLockHolder } from './control.mjs';
 import { loadProject, within } from './project.mjs';
 import { DEFAULT_SERVER_PORT, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
+import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
+import { createOrcaHostAdapter } from './host-wakeup.mjs';
+import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
@@ -164,12 +167,23 @@ function projectEvents(descDir) {
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
+  const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
   let snapshot;
+  let changesEtag;
   let reading = false;
+  async function readChangesEtag() {
+    const file = path.join(descDir, 'changes.json');
+    try {
+      if ((await lstat(file)).isFile()) {
+        return createHash('sha256').update(await readFile(file)).digest('hex');
+      }
+    } catch { /* 文件尚未创建或短暂不可读。 */ }
+    return null;
+  }
   async function poll() {
     if (!clients.size || reading) return;
     reading = true;
@@ -188,6 +202,11 @@ function projectEvents(descDir) {
         snapshot = next;
         broadcast('data: ' + snapshot + '\n\n');
       }
+      const nextChangesEtag = await readChangesEtag();
+      if (nextChangesEtag !== changesEtag) {
+        changesEtag = nextChangesEtag;
+        broadcast(changesEvent({ etag: changesEtag }));
+      }
     } finally {
       reading = false;
     }
@@ -197,6 +216,7 @@ function projectEvents(descDir) {
     presence,
     previews,
     oversizedServices: () => [...oversized],
+    notifyChangesUpdated: () => { void poll(); },
     markOversized(serviceId) {
       if (!serviceId || oversized.has(serviceId)) return;
       oversized.add(serviceId);
@@ -235,6 +255,7 @@ export async function start({
   port = defaultPort,
   lock = port > 0,
   idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
+  hostAdapter = createOrcaHostAdapter(),
 } = {}) {
   const dist = resolveCanvasDist();
   const location = await resolveProjectLocation(project);
@@ -250,6 +271,23 @@ export async function start({
   }
   const descDir = path.join(projectDir, 'canvas');
   const controlToken = randomBytes(32).toString('hex');
+  const serverInstanceId = randomUUID();
+  const validPageTokens = new Set();
+  const issuePageToken = () => {
+    const token = randomBytes(32).toString('hex');
+    validPageTokens.add(token);
+    if (validPageTokens.size > 128) {
+      validPageTokens.delete(validPageTokens.values().next().value);
+    }
+    return token;
+  };
+  const verifyPageToken = provided => {
+    if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
+    for (const candidate of validPageTokens) {
+      if (validControlToken(provided, candidate)) return true;
+    }
+    return false;
+  };
   let release;
   let host;
   let proxyHost;
@@ -259,8 +297,19 @@ export async function start({
   const events = projectEvents(descDir);
   const media = createReviewMedia({ projectDir, descDir, profileDir });
   const proxyResponses = new Set();
+  const frames = createFrameContexts();
   const snapshots = createBoardSnapshots();
-  const load = () => loadProject(projectDir, profileDir, undefined, host, events.previews.active());
+  const resolveEffectiveProfileDir = () => {
+    if (profileDir !== undefined) return profileDir;
+    const candidate = profileDirFor(projectId);
+    try {
+      accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
+      return candidate;
+    } catch {
+      return undefined;
+    }
+  };
+  const load = () => loadProject(projectDir, resolveEffectiveProfileDir(), undefined, host, events.previews.active());
   let close;
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -275,10 +324,15 @@ export async function start({
     } catch {
       return send(response, 400, '请求路径无效');
     }
+    if (pathname === '/api/frame-context') {
+      if (request.headers.host !== host) return send(response, 421);
+      return send(response, frames.bind(request, 'http://' + host));
+    }
     if (request.headers.host !== host) {
       lastActivity = Date.now();
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
           pathname === '/api/status' || pathname === '/api/shutdown' ||
+          pathname === '/api/changes' || pathname.startsWith('/api/changes/') ||
           pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
@@ -291,6 +345,8 @@ export async function start({
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
         const boardContext = {
           ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer),
+          frames,
+          resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => events.markOversized(serviceId),
         };
         return proxyRequest(request, response, resolved.service, routing, boardContext);
@@ -354,13 +410,29 @@ export async function start({
         });
         return json(response, status, body, headers);
       }
+      if (pathname === '/api/changes' || pathname.startsWith('/api/changes/')) {
+        const { status, body, headers } = await handleChangesRequest(request, {
+          pathname,
+          origin: 'http://' + host,
+          projectDir,
+          profileDir: resolveEffectiveProfileDir(),
+          hostAdapter,
+          serverInstanceId,
+          verifyPageToken,
+          onMutated: events.notifyChangesUpdated,
+        });
+        return json(response, status, body, headers);
+      }
       if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
       if (request.method === 'PATCH') {
         const name = /^\/api\/(canvas|layout|annotations)$/.exec(pathname)?.[1];
-        const { status, body, targets } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
+        const { status, body, targets, changesMutated } = await editDocument(request, { projectDir, profileDir, descDir, name, origin: 'http://' + host, media });
         if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
           const boards = name === 'layout' ? (await load().catch(() => null))?.canvas?.scenes : body.data.scenes;
           announceWrite(events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
+        }
+        if (changesMutated) {
+          events.notifyChangesUpdated?.();
         }
         return json(response, status, body, status === 413 ? { Connection: 'close' } : undefined);
       }
@@ -373,9 +445,16 @@ export async function start({
       if (pathname.startsWith('/assets/')) return await serveAsset(response, descDir, pathname.slice(8).split('/'));
       if (pathname === '/' || /^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
         const file = path.join(dist, pathname === '/' ? 'index.html' : pathname.slice(4));
-        const body = await readFile(file);
+        let body = await readFile(file);
         const { routing, ...data } = pathname === '/' ? await load() : {};
         const sources = routing ? frameSources(data, routing) : "'none'";
+        if (pathname === '/') {
+          const pageToken = issuePageToken();
+          body = Buffer.from(
+            body.toString('utf8').replace(/<head>/i, `<head>\n  <meta name="miyoo-page-token" content="${pageToken}">`),
+            'utf8',
+          );
+        }
         return send(response, 200, body, {
           'Content-Type': types[path.extname(file)],
           'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src " +
@@ -412,6 +491,7 @@ export async function start({
     clearInterval(idleTimer);
     events.close();
     await snapshots.close();
+    frames.close();
     for (const response of proxyResponses) response.destroy();
     for (const socket of upgrades) socket.destroy();
     if (server.listening) {
@@ -440,6 +520,8 @@ export async function start({
           token: controlToken,
         })
       : async () => {};
+    // 监听或实例锁失败的进程不得参与项目批次恢复。
+    await reconcileInterruptedBatches({ projectDir, serverInstanceId }).catch(() => {});
     if (Number.isFinite(idleMs) && idleMs > 0) {
       const interval = Math.min(5000, Math.max(200, Math.floor(idleMs / 4)));
       idleTimer = setInterval(() => {

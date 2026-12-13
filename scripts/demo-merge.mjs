@@ -1,4 +1,5 @@
-import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { projectIdFor } from '../packages/server/project-location.mjs';
+import { access, cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 async function readJson(file) {
@@ -175,9 +176,13 @@ export async function prepareMergedDemo({
     'demo-web': webOrigin,
     'demo-raw': rawOrigin,
   };
+  await rm(demoRoot, { recursive: true, force: true });
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+
   const mergedProfile = {
     ...accProfile,
-    id: 'demo',
+    id: projectIdFor(await realpath(projectDir)),
     name: 'MiYoo 综合演示画布',
     services: [
       {
@@ -190,10 +195,6 @@ export async function prepareMergedDemo({
       )),
     ],
   };
-
-  await rm(demoRoot, { recursive: true, force: true });
-  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
-  await mkdir(profileDir, { recursive: true });
 
   const denseAssetsDir = path.join(denseCanvasDir, 'assets');
   if (await pathExists(denseAssetsDir)) {

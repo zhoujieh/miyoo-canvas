@@ -1,0 +1,645 @@
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Glyph } from '../ui/icons';
+import { Button, DropdownMenu, HStack, IconButton, Text, VStack } from '../ui/controls';
+import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
+import { PanelAlertDialog } from '../ui';
+import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
+import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
+import { resolveAuthorIdentity } from './review-author.mjs';
+import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
+import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog } from './review-attachments';
+import {
+  CARD_WIDTH,
+  COMPOSER_MIN_HEIGHT,
+  COMPOSER_WIDTH,
+  PIN_SIZE,
+  computeInlineSurfacePosition,
+  resolveDensePinLayouts,
+} from './review-geometry.mjs';
+import './review-inline.css';
+
+const emptyList = [];
+const repliesOf = note => (Array.isArray(note?.['x-replies'])
+  ? note['x-replies'].filter(reply => typeof reply?.id === 'string' && typeof reply.text === 'string')
+  : emptyList);
+
+/**
+ * 评论工具激活时跟随指针的头像提示，固定屏幕尺寸且不遮挡落点本身。
+ */
+export function CommentPointerAvatar({ visible, point, authorProfile }) {
+  if (!visible || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+  const author = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
+  return <div className="canvas-screen-pin-pointer canvas-comment-pointer-avatar" aria-hidden="true"
+    data-testid="comment-pointer-avatar"
+    style={{ translate: `${point.x}px ${point.y}px` }}>
+    <ReviewAvatar name={author.name} avatar={author.avatar} src={author.src} size={24} />
+  </div>;
+}
+
+/**
+ * 圆形头像标记层（约 28px，无蓝色水滴，密集气泡自动避让，悬停可预览）。
+ * 已由用户人工确认 verified 的条目收起；旧 status==='resolved' 除非显式 verified 否则仍可独立保留/不擅自等同验收。
+ */
+export function InlinePinLayer({
+  pins = emptyList,
+  itemsById,
+  activeId = null,
+  onPinLeave,
+  rowHighlight,
+  draft = null,
+  draftPoint = null,
+  parked = emptyList,
+  zoom = 1,
+  authorProfile,
+  onOpen,
+  onHoverChange,
+  onZoomCluster,
+  onResumeDraft,
+}) {
+  const layouts = useMemo(
+    // 来源删除比下一帧的投影更新更早，先剔除失效坐标，让 MotionList 保留上一帧头像退场。
+    () => resolveDensePinLayouts(pins.filter(pin => itemsById.has(pin.id)), { pinSize: PIN_SIZE, zoom, activeId }),
+    [pins, itemsById, zoom, activeId],
+  );
+  const draftPin = useRef(null);
+  usePinLanding(draftPin, draftPoint && draft?.id);
+  const currentIdentity = resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
+
+  return <div className="canvas-pin-layer" data-canvas-controls="" aria-label="画板评论头像标记">
+    <MotionList items={layouts} itemKey={layout => layout.key} motion="pin"
+      canExit={key => key.split(',').some(id => !itemsById.has(id))} renderItem={layout => {
+      if (layout.type === 'cluster') {
+        return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
+          data-cluster="true"
+          aria-label={layout.items.length + ' 条评论，放大查看'}
+          style={{ left: layout.displayX + 'px', top: layout.displayY + 'px' }}
+          onClick={() => onZoomCluster?.({ x: layout.x, y: layout.y })}>
+          <Text size="sm" weight="semibold">{layout.items.length}</Text>
+        </button>;
+      }
+      const pin = layout.lead;
+      const item = itemsById?.get(pin.id);
+      if (!item) return null;
+      const identity = resolveAuthorIdentity(item, authorProfile);
+      const selected = activeId === pin.id;
+      return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
+        data-annotation-pin-id={pin.id} data-testid="inline-screen-pin"
+        data-nudge={rowHighlight === pin.id || undefined}
+        data-selected={selected || undefined}
+        data-avoided={layout.avoided || undefined}
+        aria-label={'查看 ' + identity.name + ' 的评论'}
+        aria-pressed={selected}
+        style={{ left: layout.displayX + 'px', top: layout.displayY + 'px' }}
+        onPointerEnter={event => { if (event.pointerType !== 'touch') onHoverChange?.(pin.id, layout); }}
+        onPointerLeave={onPinLeave}
+        onFocus={() => onHoverChange?.(pin.id, layout)}
+        onBlur={onPinLeave}
+        onClick={event => {
+          event.stopPropagation();
+          onOpen?.(item);
+        }}>
+        <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
+      </button>;
+    }} />
+
+    {draft?.type === 'add' && draftPoint && (
+      <span className="canvas-screen-pin canvas-screen-pin-avatar" role="img"
+        ref={draftPin} key={draft.id} data-draft-pin="" aria-label="当前落点" data-testid="inline-draft-pin" data-selected="true"
+        style={{ translate: `${draftPoint.x}px ${draftPoint.y}px` }}>
+        <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
+      </span>
+    )}
+
+    {parked.map(entry => (
+      <button key={entry.id} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
+        aria-label="恢复未发送评论" data-testid="inline-parked-pin"
+        style={{ left: entry.x + 'px', top: entry.y + 'px' }}
+        onClick={event => { event.stopPropagation(); onResumeDraft?.(entry); }}>
+        <ReviewAvatar name={currentIdentity.name} avatar={currentIdentity.avatar} src={currentIdentity.src} size={PIN_SIZE - 4} />
+      </button>
+    ))}
+
+  </div>;
+}
+
+/**
+ * 轻量磨砂圆角就地输入条（~320×44px，去掉「新建标注」标题、关闭栏与蓝色水滴）：
+ * - 自动聚焦、多行自适应、固定屏幕尺寸；
+ * - 空白禁止发送，Enter 提交，Shift+Enter 换行，中文输入选词不误发。
+ */
+export const InlineCommentComposer = React.memo(function InlineCommentComposer({
+  text = '',
+  pending = false,
+  error = '',
+  authorProfile,
+  onChangeText,
+  onSubmit,
+  onDismiss,
+  onChangeAuthorName,
+  onSelectAuthorPreset,
+  onUploadAuthorAvatar,
+  onResetAuthorAvatar,
+  placeholder = '添加评论…',
+}) {
+  const trimmed = String(text ?? '').trim();
+  const canSubmit = Boolean(trimmed) && trimmed.length <= 2000 && !pending;
+
+  function handleSubmit(event) {
+    event?.preventDefault?.();
+    if (!canSubmit) return;
+    onSubmit?.(trimmed);
+  }
+
+  return <form className="canvas-inline-composer" data-testid="inline-comment-composer"
+    onSubmit={handleSubmit}
+    onClick={event => event.stopPropagation()}
+    onKeyDown={event => handleCommentTextareaKeyDown(event, {
+      canSubmit,
+      onSubmit: handleSubmit,
+      onDismiss,
+    })}>
+    {onChangeAuthorName && <ReviewAuthorPopover profile={authorProfile}
+      onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
+      onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
+      placement="below" alignment="start" triggerLabel="设置评论头像与昵称" />}
+    <div className="canvas-inline-composer-field">
+      <AnnotationInput label="评论内容" placeholder={placeholder} value={text}
+        hasAutoFocus isReadOnly={pending} onChange={value => onChangeText?.(value)} />
+    </div>
+    <div className="canvas-inline-composer-actions">
+      <IconButton size="sm" variant="primary" type="submit" label="发送评论" tooltip="发送评论"
+        icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
+    </div>
+    {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
+  </form>;
+});
+
+function CommentActionMenu({ onEdit, onDelete, disabled }) {
+  const items = [
+    { id: 'edit', label: '编辑', icon: <Glyph name="Pencil" />, onClick: () => onEdit?.() },
+    { id: 'delete', label: '删除', icon: <Glyph name="Trash2" />, variant: 'destructive', onClick: () => onDelete?.() },
+  ];
+  return <DropdownMenu placement="below" alignment="end" presentation="popover"
+    renderTrigger={trigger => <IconButton {...trigger} size="sm" variant="ghost"
+      label="更多操作" isDisabled={disabled} icon={<Glyph name="Ellipsis" />} />}
+    items={items} />;
+}
+
+/**
+ * 提交后原地展开的讨论卡片：
+ * 展示头像、姓名、时间、原文、附件、连续回复、编辑/删除、以及可选「✓ 标记已验证」。
+ */
+export function InlineCommentBubble({
+  note,
+  replying = false,
+  onBeginReply,
+  onInteract,
+  authorProfile,
+  editingDraft = null,
+  replyDraft = { text: '', attachments: [], waiting: 0, error: '' },
+  pending = false,
+  message = '',
+  drifted = false,
+  canVerify = false,
+  onChangeEditText,
+  onSaveEdit,
+  onCancelEdit,
+  onStartEdit,
+  onRequestDelete,
+  onChangeReplyText,
+  onEnqueueReplyFiles,
+  onRemoveReplyAttachment,
+  onSendReply,
+  onMarkVerified,
+  onResolve,
+  onDismiss,
+}) {
+  const [previewAttachment, setPreviewAttachment] = useState(null);
+  const fileInputRef = useRef(null);
+  const body = useRef(null);
+  const field = useRef(null);
+  const list = useRef(null);
+  const lastReply = repliesOf(note).at(-1)?.id;
+  useArrival(body, note?.id, 'translateY(4px)');
+  useArrival(field, replying && note?.id, 'translateY(6px)');
+  useArrival(list, replying && lastReply, 'translateY(4px)', 'base', true);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (node && replying) node.scrollTop = node.scrollHeight;
+  }, [lastReply, replying]);
+  if (!note) return null;
+
+  const mainIdentity = resolveAuthorIdentity(note, authorProfile);
+  const mainAttachments = attachmentsOf(note);
+  const replies = repliesOf(note);
+  const editingMain = editingDraft?.type === 'edit' && !editingDraft.replyId;
+  const replyText = replyDraft?.text ?? '';
+  const replyAttachments = replyDraft?.attachments ?? emptyList;
+  const canSendReply = !pending && !replyDraft?.waiting
+    && (Boolean(replyText.trim()) || replyAttachments.length > 0) && replyText.length <= 2000;
+  const isVerified = note.verificationStatus === 'verified' || note['x-verified'] === true;
+
+  function submitEdit(event) {
+    event?.preventDefault?.();
+    const trimmed = String(editingDraft?.text ?? '').trim();
+    if ((!trimmed && !attachmentsOf(replies.find(reply => reply.id === editingDraft?.replyId)).length)
+      || trimmed.length > 2000 || pending) return;
+    onSaveEdit?.(trimmed);
+  }
+
+  function submitReply(event) {
+    event?.preventDefault?.();
+    if (!canSendReply) return;
+    field.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    onSendReply?.();
+  }
+
+  return <section className="canvas-inline-card" ref={body} role="dialog" aria-modal="false"
+    aria-label={'评论讨论 · ' + mainIdentity.name}
+    data-testid="inline-comment-bubble"
+    onPointerDown={event => {
+      if (event.target.closest('button[aria-label="更多操作"], .annotation-attachment')) onInteract?.();
+    }}
+    onClick={event => {
+      event.stopPropagation();
+      if (replying || editingDraft || previewAttachment || !event.currentTarget.contains(event.target) ||
+          event.target.closest('button, form, input, textarea, a, [role="menu"], dialog, [popover], .annotation-images') ||
+          !window.getSelection()?.isCollapsed) return;
+      onBeginReply?.();
+    }}
+    onKeyDown={event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !editingDraft && !previewAttachment &&
+        !event.target.closest('dialog, [popover]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        onDismiss?.();
+      }
+    }}>
+    <header className="canvas-inline-card-header">
+      <ReviewAvatar name={mainIdentity.name} avatar={mainIdentity.avatar} src={mainIdentity.src} size={24} />
+      <div className="canvas-inline-card-meta">
+        <Text size="sm" weight="semibold">{mainIdentity.name}</Text>
+        <Text type="caption" color="secondary" title={formatAnnotationTime(note.createdAt)}>
+          {relativeAnnotationTime(note.createdAt)}
+        </Text>
+      </div>
+      <CommentActionMenu disabled={pending}
+        onEdit={() => onStartEdit?.(note, null)}
+        onDelete={() => onRequestDelete?.(note, null)} />
+      {onResolve && <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
+        data-annotation-status-action="标记已处理" isDisabled={pending}
+        icon={<Glyph name="Check" />} onClick={() => onResolve(note.id)} />}
+      {canVerify && !isVerified && (
+        <Button size="sm" variant="secondary" label="标记已验证"
+          icon={<Glyph name="Check" />} isDisabled={pending}
+          onClick={() => onMarkVerified?.(note)} />
+      )}
+      <IconButton size="sm" variant="ghost" label="收起讨论" icon={<Glyph name="X" />} onClick={onDismiss} />
+    </header>
+
+    <div className="canvas-inline-card-body">
+      {editingMain ? (
+        <form className="canvas-comment-composer annotation-edit-form"
+          onSubmit={submitEdit}
+          onKeyDown={event => handleCommentTextareaKeyDown(event, {
+            canSubmit: Boolean(String(editingDraft?.text ?? '').trim()) && !pending,
+            onSubmit: submitEdit,
+            onDismiss: onCancelEdit,
+          })}>
+          <HStack gap={1} align="end">
+            <div className="canvas-inline-composer-field">
+              <AnnotationInput label="编辑评论内容" value={editingDraft.text} hasAutoFocus
+                isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
+            </div>
+            <IconButton size="sm" variant="primary" type="submit" label="保存修改"
+              icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() || pending} />
+          </HStack>
+        </form>
+      ) : (
+        <Text type="body" className="canvas-annotation-message">{note.text}</Text>
+      )}
+      <AttachmentChips attachments={mainAttachments} onPreview={setPreviewAttachment} />
+      {drifted && (
+        <Text type="caption" color="secondary">页面路由或尺寸已变化，标注位置可能有偏移。</Text>
+      )}
+    </div>
+
+    {replies.length > 0 && (
+      <div ref={list} className="canvas-inline-reply-list">
+        {replies.map(reply => {
+          const replyIdentity = resolveAuthorIdentity(reply, authorProfile);
+          const itemAttachments = attachmentsOf(reply);
+          const editingReply = editingDraft?.type === 'edit' && editingDraft.replyId === reply.id;
+          return <VStack key={reply.id} gap={0.5} data-reply-id={reply.id}>
+            <div className="canvas-inline-card-header">
+              <ReviewAvatar name={replyIdentity.name} avatar={replyIdentity.avatar} src={replyIdentity.src} size={20} />
+              <div className="canvas-inline-card-meta">
+                <Text size="sm" weight="semibold">{replyIdentity.name}</Text>
+                <Text type="caption" color="secondary" title={formatAnnotationTime(reply.createdAt)}>
+                  {relativeAnnotationTime(reply.createdAt)}
+                </Text>
+              </div>
+              <CommentActionMenu disabled={pending}
+                onEdit={() => onStartEdit?.(note, reply)}
+                onDelete={() => onRequestDelete?.(note, reply)} />
+            </div>
+            <div className="canvas-inline-card-body">
+              {editingReply ? (
+                <form className="canvas-comment-composer annotation-edit-form"
+                  onSubmit={submitEdit}
+                  onKeyDown={event => handleCommentTextareaKeyDown(event, {
+                    canSubmit: (Boolean(String(editingDraft?.text ?? '').trim()) || itemAttachments.length > 0) && !pending,
+                    onSubmit: submitEdit,
+                    onDismiss: onCancelEdit,
+                  })}>
+                  <HStack gap={1} align="end">
+                    <div className="canvas-inline-composer-field">
+                      <AnnotationInput label="编辑回复内容" value={editingDraft.text} hasAutoFocus
+                        isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
+                    </div>
+                    <IconButton size="sm" variant="primary" type="submit" label="保存回复"
+                      icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() && !itemAttachments.length} />
+                  </HStack>
+                </form>
+              ) : (
+                reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>
+              )}
+              <AttachmentChips attachments={itemAttachments} onPreview={setPreviewAttachment} />
+            </div>
+          </VStack>;
+        })}
+      </div>
+    )}
+
+    {replying && <>
+      <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
+        disabled={pending} onRemove={id => onRemoveReplyAttachment?.(note.id, id)} />
+      <form ref={field} className="ui-pill canvas-inline-reply-bar" data-testid="inline-reply-form"
+        onSubmit={submitReply}
+        onKeyDown={event => handleCommentTextareaKeyDown(event, {
+          canSubmit: canSendReply,
+          onSubmit: submitReply,
+          onDismiss,
+        })}>
+        <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
+        <div className="canvas-inline-composer-field">
+          <AnnotationInput label="回复内容"
+            placeholder={replies.length ? '继续回复…' : '回复…'}
+            value={replyText} hasAutoFocus isReadOnly={pending}
+            onChange={value => onChangeReplyText?.(note.id, value)}
+            onPaste={event => {
+              const images = [...(event.clipboardData?.files ?? [])]
+                .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
+              if (images.length) {
+                event.preventDefault();
+                onEnqueueReplyFiles?.(note.id, images);
+              }
+            }} />
+        </div>
+        {onEnqueueReplyFiles && <>
+          <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
+            onChange={event => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = '';
+              if (files.length) onEnqueueReplyFiles(note.id, files);
+            }} />
+          <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件"
+            icon={<Glyph name="Paperclip" />} isDisabled={pending}
+            onClick={() => fileInputRef.current?.click()} />
+        </>}
+      <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复"
+        icon={<Glyph name="ArrowUp" />} isLoading={pending || Boolean(replyDraft?.waiting)}
+        isDisabled={!canSendReply} />
+    </form>
+    </>}
+
+    {(replyDraft?.error || message) && (
+      <Text type="caption" role="status">{replyDraft?.error || message}</Text>
+    )}
+    <AttachmentDialog attachment={previewAttachment} onClose={() => setPreviewAttachment(null)} />
+  </section>;
+}
+
+// 只覆盖头像与卡片之间的缝隙，和两端重叠 1px，避免斜向移动穿透画板。
+function hoverBridge(point, pos, height) {
+  const edge = PIN_SIZE / 2;
+  const x = point.x - pos.left, y = point.y - pos.top;
+  if (pos.placement === 'right' || pos.placement === 'left') {
+    const right = pos.placement === 'right';
+    const start = right ? x + 1 : pos.width - 1;
+    const end = right ? 1 : x - 1;
+    const top = Math.min(0, y - edge);
+    const span = end - start;
+    const bottom = Math.max(height, y + edge) - top;
+    const center = y - top;
+    // 走廊靠头像的一边向内凹，中心与圆形点击区始终由头像接收。
+    const near = right ? 0 : span;
+    const far = right ? span : 0;
+    const bend = near + (right ? 24 : -24);
+    return { left: start, width: span, top, height: bottom,
+      clipPath: `path('M${near} 0 H${far} V${bottom} H${near} V${center + 13} Q${bend} ${center} ${near} ${center - 13} Z')` };
+  }
+  const bottom = pos.placement === 'bottom';
+  const start = bottom ? y + edge - 3 : height - 1;
+  const end = bottom ? 1 : y - edge + 3;
+  return { top: start, height: end - start, left: Math.min(0, x - edge), right: Math.min(0, pos.width - x - edge) };
+}
+
+/**
+ * 独立于工作区侧栏的画布就地评论层。
+ */
+export function InlineReviewOverlay({
+  visible = true,
+  onHoverChange, rowHighlight, onOpenHistory,
+  showPassivePins = true,
+  commentMode = false,
+  pointer = null,
+  pins = emptyList,
+  itemsById,
+  activeNote = null,
+  replying = false,
+  activePoint = null,
+  draft = null,
+  draftPoint = null,
+  moving = false,
+  parked = emptyList,
+  bounds,
+  targetRect = null,
+  zoom = 1,
+  authorProfile,
+  replyDraft,
+  pending = false,
+  message = '',
+  drifted = false,
+  canVerify = false,
+  removeTarget = null,
+  onOpen,
+  onResumeDraft,
+  onZoomCluster,
+  onChangeDraftText,
+  onSubmitDraft,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
+  onRequestDelete,
+  onConfirmDelete,
+  onCancelDelete,
+  onChangeReplyText,
+  onEnqueueReplyFiles,
+  onRemoveReplyAttachment,
+  onSendReply,
+  onMarkVerified,
+  onResolve,
+  onDismiss,
+  onChangeAuthorName,
+  onSelectAuthorPreset,
+  onUploadAuthorAvatar,
+  onResetAuthorAvatar,
+}) {
+
+  const hoverTimer = useRef(null);
+  const [preview, setPreview] = useState(null);
+  function cancelLeave() {
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  }
+  function hoverPin(id, layout) {
+    cancelLeave();
+    onHoverChange?.(id);
+    if (!draft && !activeNote) setPreview({ id, x: layout.displayX, y: layout.displayY });
+  }
+  function clearHover() {
+    cancelLeave();
+    onHoverChange?.(null);
+    setPreview(null);
+  }
+  function leavePin() {
+    hoverTimer.current ??= setTimeout(clearHover, 150);
+  }
+  // 穿过跨源 iframe 边界时浏览器不一定派发父文档的 pointerleave。
+  useLayoutEffect(() => {
+    if (preview && pointer) leavePin();
+  }, [pointer]);
+  useLayoutEffect(() => {
+    if (activeNote || draft || !visible || !showPassivePins) setPreview(null);
+    return cancelLeave;
+  }, [activeNote?.id, draft?.id, visible, showPassivePins]);
+  useLayoutEffect(() => {
+    if (!preview) return;
+    function escape(event) {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      clearHover();
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [preview]);
+
+  const isAdding = draft?.type === 'add' && Boolean(draftPoint);
+  const previewNote = !activeNote && !draft && preview && showPassivePins ? itemsById.get(preview.id) : null;
+  const viewing = activeNote ?? previewNote;
+  const surfacePoint = isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+
+  const [height, setHeight] = useState(0);
+  const shown = Boolean(visible && surfacePoint && (isAdding || viewing));
+  const surfacePos = useMemo(() => {
+    if (!surfacePoint || !bounds) return null;
+    const width = isAdding ? COMPOSER_WIDTH : CARD_WIDTH;
+    const available = bounds.right - bounds.left - 16;
+    const right = bounds.right - 8 - surfacePoint.x - PIN_SIZE / 2 - 10;
+    const h = height || (isAdding ? COMPOSER_MIN_HEIGHT : 180);
+    const preferred = available < width + PIN_SIZE + 10 ? available - PIN_SIZE - 10 : width;
+    const pos = computeInlineSurfacePosition({
+      point: surfacePoint, bounds,
+      surfaceWidth: Math.max(1, Math.min(width, Math.max(preferred, right))),
+      surfaceHeight: h, targetRect,
+    });
+    // 镜头带着标记进入舒适区时，不在落点左右两边来回翻转。
+    if (isAdding && moving) {
+      pos.left = surfacePoint.x + PIN_SIZE / 2 + 10;
+      pos.placement = 'right';
+    }
+    // 输入变长时以第一行中线为锚点，空间不足才向上挪动。
+    if (pos.placement === 'right' || pos.placement === 'left') {
+      pos.top = Math.max(bounds.top + 8, Math.min(surfacePoint.y - 22, bounds.bottom - 8 - h));
+    }
+    return pos;
+  }, [surfacePoint, bounds, isAdding, moving, targetRect, height]);
+  if (!visible) return null;
+
+  const visiblePins = showPassivePins
+    ? pins
+    : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList);
+  const visibleParked = showPassivePins ? parked : emptyList;
+
+  return <div className="canvas-inline-stage" data-testid="inline-review-stage">
+    {(showPassivePins || visiblePins.length > 0 || isAdding) && (
+      <InlinePinLayer pins={visiblePins} itemsById={itemsById} activeId={activeNote?.id ?? null}
+        onPinLeave={leavePin} draft={draft} draftPoint={draftPoint} parked={visibleParked}
+        zoom={zoom} authorProfile={authorProfile}
+        onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
+        onResumeDraft={onResumeDraft} />
+    )}
+
+    {commentMode && !isAdding && !viewing && onChangeAuthorName && (
+      <div className="canvas-inline-author-chip ui-pill ui-glass" data-testid="comment-author-chip"
+        onClick={event => event.stopPropagation()}>
+        <ReviewAuthorPopover profile={authorProfile}
+          onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
+          onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
+          showNameInTrigger placement="below" alignment="end" triggerLabel="设置评论头像与昵称" />
+        {onOpenHistory && <Button size="sm" variant="ghost" label="查看历史" onClick={onOpenHistory} />}
+      </div>
+    )}
+
+    <CommentPointerAvatar visible={commentMode}
+      point={pointer} authorProfile={authorProfile} />
+
+    <Presence show={shown} motion="anchor" className="ui-annotation-presence">
+      {surfacePos && shown && (
+        <div className="canvas-inline-surface"
+          data-testid={previewNote ? 'inline-pin-hover-preview' : undefined}
+          data-stage={isAdding ? 'compose' : replying && !previewNote ? 'reply' : 'read'}
+          onPointerEnter={cancelLeave} onPointerMove={cancelLeave} onPointerLeave={leavePin}
+          data-placement={surfacePos.placement}
+          style={{
+            // 只对齐外框到 CSS 像素，避免文字和插入光标在亚像素上抖动；头像仍跟随精确落点。
+            transform: `translate3d(${Math.round(surfacePos.left)}px, ${Math.round(surfacePos.top)}px, 0)`,
+            height: height || undefined,
+            width: surfacePos.width + 'px',
+            maxHeight: surfacePos.maxHeight + 'px',
+          }}>
+          {previewNote && <div className="canvas-pin-bridge" style={hoverBridge(surfacePoint, surfacePos, height)} />}
+          <ExpandingSurface className="ui-glass" width={surfacePos.width} capsule={isAdding}
+            preview={Boolean(previewNote)} onMeasure={setHeight}>
+            {isAdding ? (
+              <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
+                authorProfile={authorProfile} onChangeText={onChangeDraftText}
+                onSubmit={onSubmitDraft} onDismiss={onDismiss}
+                onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}
+                onUploadAuthorAvatar={onUploadAuthorAvatar} onResetAuthorAvatar={onResetAuthorAvatar} />
+            ) : (
+              <InlineCommentBubble key={viewing.id} note={viewing} authorProfile={authorProfile}
+                replying={Boolean(activeNote && replying)} onBeginReply={() => onOpen?.(viewing)}
+                onInteract={previewNote ? () => onOpen?.(viewing, false) : undefined}
+                editingDraft={draft} replyDraft={replyDraft} pending={pending}
+                message={message} drifted={drifted} canVerify={canVerify}
+                onChangeEditText={onChangeDraftText} onSaveEdit={onSaveEdit} onCancelEdit={onCancelEdit}
+                onStartEdit={onStartEdit} onRequestDelete={onRequestDelete}
+                onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
+                onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
+                onMarkVerified={onMarkVerified} onResolve={onResolve} onDismiss={previewNote ? clearHover : onDismiss} />
+            )}
+          </ExpandingSurface>
+        </div>
+      )}
+    </Presence>
+
+    {removeTarget && (
+      <PanelAlertDialog isOpen onOpenChange={open => { if (!open) onCancelDelete?.(); }}
+        title={removeTarget.replyId ? '删除回复？' : '删除评论？'}
+        description={removeTarget.replyId ? '这条回复将被删除。' : '这条评论及其全部回复将被删除。'}
+        actionLabel="删除" isActionLoading={pending} onAction={onConfirmDelete} />
+    )}
+  </div>;
+}

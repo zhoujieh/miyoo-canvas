@@ -104,6 +104,7 @@ export function useCanvasData() {
   const { agents, receivePresence, resetPresence } = useAgentPresence();
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
+  const [changesEventKey, setChangesEventKey] = useState(0);
   const [state, setState] = useState({});
   const [connected, setConnected] = useState(false);
   const current = useRef(null);
@@ -125,6 +126,10 @@ export function useCanvasData() {
       const next = Array.isArray(payload?.oversizedServices) ? payload.oversizedServices : noOversized;
       setOversizedServices(old => JSON.stringify(old) === JSON.stringify(next) ? old : next);
     } catch { /* 忽略格式异常的状态事件。 */ }
+  }, []);
+
+  const receiveChanges = useCallback(() => {
+    setChangesEventKey(prev => prev + 1);
   }, []);
 
   const refresh = useCallback(signal => {
@@ -164,6 +169,7 @@ export function useCanvasData() {
     events.addEventListener('presence', receivePresence);
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
+    events.addEventListener('changes', receiveChanges);
     events.onopen = () => {
       setConnected(true);
       void refresh(controller.signal);
@@ -180,7 +186,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [refresh, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   async function patchDocument(name, body, etag) {
     const response = await fetch('/api/' + name, {
@@ -201,7 +207,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, agents, previews, oversizedServices, patchDocument };
+  return { ...state, connected, agents, previews, oversizedServices, changesEventKey, patchDocument };
 }
 
 export function writeMessage(result) {

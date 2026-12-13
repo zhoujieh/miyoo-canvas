@@ -1,26 +1,29 @@
 /* CSS transitions preserve the current value when a surface reverses direction. */
-[data-motion-presence], .desktop-panel {
+[data-motion-presence]:where(:not([data-motion-mini])), .desktop-panel {
   --motion-from: translate(0);
   opacity: 1;
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 .desktop-panel--left { --motion-from: translateX(-8px); }
 .desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: none; }
-[data-motion-presence="anchor"] { --motion-from: scale(.96); }
+[data-motion-surface] { width: 0; height: 28px; max-height: inherit; overflow: clip; border-radius: var(--rounded-full); }
+.ui-glass[data-motion-surface], .canvas-inline-stage .canvas-inline-composer { border-radius: var(--rounded-full); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
-[data-motion-presence="notice"] { --motion-from: translateY(-8px); }
-[data-motion-presence="fast"] {
-  transition-duration: var(--motion-fast);
-}
-[data-motion-presence][data-motion-exit], .desktop-panel[inert] {
+
+[data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel[inert] {
   opacity: 0;
   transform: var(--motion-from);
   transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
   pointer-events: none;
 }
+/* SVG 对齐线由 CSS 从当前透明度继续过渡，避免移动拖动中的端点。 */
+.ui-alignment-layer [data-motion-presence="guide"] {
+  --motion-from: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
 :is([data-motion-exit], [data-motion-collapsed], .desktop-panel[inert]) * { pointer-events: none !important; }
 @starting-style {
-  [data-motion-presence]:not([data-motion-initial="false"]), .desktop-panel:not([inert]) {
+  [data-motion-presence]:not([data-motion-mini], [data-motion-initial="false"]), .desktop-panel:not([inert]) {
     opacity: 0;
     transform: var(--motion-from);
   }
@@ -106,7 +109,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-motion-presence], [data-motion-presence][data-motion-exit], .desktop-panel, .desktop-panel[inert],
+  [data-motion-presence]:where(:not([data-motion-mini])), [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel, .desktop-panel[inert],
   :is([popover], dialog.ui-dialog, dialog.ui-drawer),
   :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]),
   [data-motion-collapse], [data-motion-collapsed] {
@@ -154,7 +157,6 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 .ui-alignment-layer circle { fill: currentColor; }
 .ui-annotation-presence { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
-.ui-annotation-presence:not([data-motion-exit]) .canvas-annotation-overlay { pointer-events: auto; }
 .ui-annotation-presence { transform-origin: var(--annotation-origin, center); }
 
 .canvas-scene-slot:has(.canvas-plane[data-board-moving]) .desktop-panel--floating {
@@ -164,16 +166,16 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 .canvas-pin-layer > [data-motion-presence="pin"] { transform: none; }
 .canvas-pin-layer [data-motion-exit] .canvas-screen-pin { pointer-events: none; }
 .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin {
-  transform-origin: left bottom;
-  transform: translateY(-100%);
+  transform-origin: center;
+  transform: translate(-50%, -50%);
   transition: transform var(--motion-base) var(--ease-out);
 }
 .canvas-pin-layer [data-motion-presence="pin"][data-motion-exit] .canvas-screen-pin {
-  transform: translateY(-100%) scale(.6);
+  transform: translate(-50%, -50%) scale(.6);
   transition-duration: var(--motion-exit);
 }
 @starting-style {
-  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translateY(-100%) scale(.6); }
+  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translate(-50%, -50%) scale(.6); }
 }
 .ui-board-content-cover {
   position: absolute;
@@ -187,7 +189,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translateY(-100%); transition: none; }
+  .canvas-pin-layer [data-motion-presence="pin"] .canvas-screen-pin { transform: translate(-50%, -50%); transition: none; }
   .ui-board-content-cover[data-motion-exit] { transition-duration: var(--motion-fast); }
 }
 
@@ -228,9 +230,8 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 
 .canvas-pin-layer [data-motion-presence="pin"]:not([data-motion-exit]) .canvas-screen-pin[data-nudge="true"] {
-  transform: translateY(-100%) translate(2px, -2px) scale(1.08);
+  transform: translate(-50%, -50%) translate(2px, -2px) scale(1.08);
 }
-.canvas-screen-pin-number, .canvas-screen-pin-summary { transition: opacity var(--motion-fast); }
 
 :is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])),
 :is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])) *,
@@ -252,6 +253,12 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   transition: transform var(--motion-stack) var(--ease-in);
   pointer-events: none;
 }
+/* 弹出（present）：从底部移入，关闭时向下退出；其余页面（push）从右侧移入、向右退出。 */
+.device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] { transform: translateY(0); }
+@starting-style {
+  .device-stack-layer[data-stack-presentation="present"][data-stack-enter="true"] { transform: translateY(100%); }
+}
+.device-stack-layer[data-stack-presentation="present"][data-stack-exiting="true"] { transform: translateY(100%); }
 @media (prefers-reduced-motion: reduce) {
   .device-stack-layer[data-stack-enter="true"],
   .device-stack-layer[data-stack-exiting="true"] {

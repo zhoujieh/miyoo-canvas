@@ -108,6 +108,170 @@
           "themeParam": {
             "type": "string",
             "minLength": 1
+          },
+          "container": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "browser",
+                  "app"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "defaults": {
+                "type": "object",
+                "properties": {
+                  "clientType": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              },
+              "query": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "storage": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "bridge": {
+                "type": "object",
+                "properties": {
+                  "global": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "readyEvent": {
+                    "type": "string"
+                  },
+                  "handlers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "methodPath": {
+                          "type": "string"
+                        },
+                        "methods": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "response": {
+                                "type": "object",
+                                "additionalProperties": {}
+                              },
+                              "as": {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "object"
+                                ]
+                              },
+                              "action": {
+                                "type": "string",
+                                "enum": [
+                                  "back",
+                                  "close",
+                                  "openPage",
+                                  "none"
+                                ]
+                              },
+                              "urlPath": {
+                                "type": "string"
+                              },
+                              "presentation": {
+                                "type": "string",
+                                "enum": [
+                                  "push",
+                                  "present"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "legacy": {
+                    "type": "object",
+                    "properties": {
+                      "webkitHandler": {
+                        "type": "string"
+                      },
+                      "nativeObject": {
+                        "type": "string"
+                      },
+                      "nativeMethod": {
+                        "type": "string"
+                      },
+                      "calls": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string",
+                              "enum": [
+                                "back",
+                                "close",
+                                "openPage",
+                                "none"
+                              ]
+                            },
+                            "urlPath": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "presentation": {
+                              "type": "string",
+                              "enum": [
+                                "push",
+                                "present"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "userAgentAppend": {
+                "type": "string"
+              },
+              "fullscreen": {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "presentation": {
+                "type": "object",
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -154,6 +318,102 @@
             "type": "number",
             "exclusiveMinimum": 0
           }
+        }
+      }
+    },
+    "agentBindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "defaultAgent": {
+          "$ref": "#/$defs/agentBindingTarget"
+        },
+        "services": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/agentBindingTarget"
+          }
+        },
+        "scenes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/agentBindingTarget"
+          }
+        }
+      }
+    }
+  },
+  "not": {
+    "required": [
+      "agentBindings",
+      "x-agent-bindings"
+    ]
+  },
+  "$defs": {
+    "agentBindingTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agentId"
+      ],
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "host": {
+          "enum": [
+            "orca",
+            "custom-adapter",
+            "none"
+          ]
+        },
+        "channel": {
+          "enum": [
+            "orca",
+            "custom-adapter",
+            "none"
+          ]
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^orca_session_id:[0-9a-fA-F-]{8,64}$"
+        },
+        "environment": {
+          "const": "local"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "canWake": {
+          "type": "boolean"
+        },
+        "now": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "sessionType": {
+          "type": "string"
+        },
+        "isTerminal": {
+          "type": "boolean"
+        },
+        "ambiguous": {
+          "type": "boolean"
         }
       }
     }

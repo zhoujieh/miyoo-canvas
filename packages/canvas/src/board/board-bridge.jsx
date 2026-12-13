@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { resumePage } from './route-recovery.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import {
   clearExitingLayer,
@@ -10,6 +11,8 @@ import {
   switchStackTab,
   syncStackConfig,
 } from './app-stack.mjs';
+
+export const PageRecovery = createContext(null);
 
 const channel = 'miyoo-bridge/1';
 const noopSubscribe = () => () => {};
@@ -57,6 +60,7 @@ export function useBoardBridges() {
     };
     const api = {
       get: id => frames.get(id),
+      getLayer: (id, layerId) => layerFrames.get(id)?.get(layerId),
       version: () => version,
       subscribe(listener) {
         listeners.add(listener);
@@ -137,6 +141,16 @@ export function useBoardBridges() {
         changed();
         return true;
       },
+      // 统一的「返回」：画板右键菜单、App 标题栏返回键、桥的 back / close 都走这一处——先消费当前页自己的历史，用尽后弹栈。
+      back(id) {
+        const frame = frames.get(id);
+        const stack = stacks.get(id);
+        // 实际回收重建的同层详情没有原浏览历史，先退到该层入口，再按原栈处理。
+        if (frame?.resumedRoute && !frame.canGoBack) { frame.returnToEntry(); return true; }
+        if (stack && stack.layers.length > 1 && !frame?.ready) return api.popPage(id);
+        if (frame?.ready) { void frame.request('navigate', { action: 'back' }).catch(() => {}); return true; }
+        return false;
+      },
       selectTab(id, item, source) {
         const prev = stacks.get(id);
         if (!prev) return;
@@ -190,7 +204,8 @@ export function useBridgeDocument(bridges, id) {
 }
 
 const defaultConsumed = Object.freeze({ top: false, right: false, bottom: false, left: false });
-const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null });
+const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null, source: 'default', native: Object.freeze([]) });
+const safeAreaSources = ['override', 'declared', 'service', 'adapter', 'detected', 'cover', 'remembered', 'default'];
 
 export function useBridgeShell(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
@@ -215,13 +230,14 @@ function validState(state, sandboxed) {
     Number.isFinite(state.viewport?.h) && state.viewport.h > 0;
 }
 
-function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent) {
+function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onStackEvent, resume, fallback) {
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
   let binding;
   let probingBinding;
   let loaded = false;
+  let loadingNonce, hasLoader = false;
   let space = false;
   let canGoBack = false;
   let state;
@@ -230,9 +246,12 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   let consumed = defaultConsumed;
   let statusAppearance = null;
   let shellSnapshot = defaultShellSnapshot;
+  let decisionSource = 'default';
+  let nativeList = [];
   let desiredSafeArea = null;
   let appliedSafeAreaSig = '';
   let pendingEarlyAck = null;
+  let pendingEarlySource = 'default';
   let ackTimer = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
@@ -240,13 +259,15 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     space = active;
   }
 
-  function updateShell(nextConsumed, nextAppearance) {
+  function updateShell(nextConsumed, nextAppearance, nextSource = decisionSource) {
     const cChanged = JSON.stringify(consumed) !== JSON.stringify(nextConsumed);
     const aChanged = JSON.stringify(statusAppearance) !== JSON.stringify(nextAppearance);
-    if (!cChanged && !aChanged) return false;
+    const sChanged = decisionSource !== nextSource;
+    if (!cChanged && !aChanged && !sChanged) return false;
     consumed = nextConsumed;
     statusAppearance = nextAppearance;
-    shellSnapshot = { consumed, statusAppearance };
+    decisionSource = nextSource;
+    shellSnapshot = { consumed, statusAppearance, source: decisionSource, native: nativeList };
     return true;
   }
 
@@ -262,7 +283,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (!hasAnyConsumed(consumed)) return;
     ackTimer = setTimeout(() => {
       ackTimer = null;
-      if (updateShell(defaultConsumed, statusAppearance)) changed();
+      if (updateShell(defaultConsumed, statusAppearance, 'default')) changed();
     }, 4500);
   }
 
@@ -283,7 +304,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     if (clearShell) {
       clearAckTimer();
       pendingEarlyAck = null;
-      updateShell(defaultConsumed, null);
+      updateShell(defaultConsumed, null, 'default');
     } else {
       updateShell(consumed, null);
     }
@@ -315,6 +336,8 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   }
 
   function onLoad() {
+    // 非 HTML 错误页没有代理加载器，不会再有可验证的状态消息。
+    if (resume && !hasLoader) { fallback(); return; }
     loaded = true;
     if (binding) {
       // Chromium 跨域 OOPIF 在同文档 history.pushState + history.back() 后会补发一次 load；若 ping 仍响应则保留现存绑定。
@@ -337,9 +360,37 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   }
 
   function receive(event) {
-    if (!source.bridgeOrigin || event.source !== iframe.contentWindow) return;
+    if (!event.source || event.source !== iframe.contentWindow) return;
     const data = event.data;
     if (data?.channel !== channel) return;
+    // 只由实际承载该文档的宿主确认，不向子窗口发身份。禁用桥时立即放行无身份文档。
+    if (data.type === 'board-request' || data.type === 'nested-release') {
+      const nested = data.type === 'nested-release';
+      const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+      if (event.origin !== (source.bridgeOrigin || source.disabledBridgeOrigin) ||
+          typeof data.nonce !== 'string' || !format.test(data.nonce)) return;
+      if (!nested) {
+        loadingNonce = data.nonce;
+        hasLoader = true;
+      }
+      void fetch('/api/frame-context', {
+        method: 'POST',
+        headers: {
+          'X-Miyoo-Frame': data.nonce,
+          'X-Miyoo-Origin': event.origin,
+          'X-Miyoo-Board': !nested && source.bridgeOrigin ? encodeURIComponent(boardId) : '',
+        },
+      }).catch(() => {}); // 宿主关闭或请求中断时，代理按文档独立超时放行。
+      return;
+    }
+    if (!source.bridgeOrigin) return;
+    if (data.type === 'content-ready') {
+      if (event.origin === source.bridgeOrigin && loadingNonce && data.nonce === loadingNonce) {
+        loadingNonce = undefined;
+        onStatus('ready');
+      }
+      return;
+    }
     if (data.type === 'hello') {
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
@@ -359,7 +410,8 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         clearAckTimer();
         const next = pendingEarlyAck;
         pendingEarlyAck = null;
-        if (updateShell(next, statusAppearance)) changed();
+        updateShell(next, statusAppearance, pendingEarlySource);
+        changed();
       }
       return;
     }
@@ -374,19 +426,27 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       }
       const nextConsumed = normalizeConsumed(data.consumed);
       if (!nextConsumed) return;
+      const nextSource = safeAreaSources.includes(data.source) ? data.source : 'declared';
       clearAckTimer();
       if (!binding) {
         pendingEarlyAck = nextConsumed;
+        pendingEarlySource = nextSource;
         return;
       }
-      if (updateShell(nextConsumed, statusAppearance)) changed();
+      if (updateShell(nextConsumed, statusAppearance, nextSource)) changed();
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
     if (data.type === 'pagehide') {
+      resume = null;
       pendingEarlyAck = null;
       scheduleAckFallback();
       invalidate();
+    } else if (data.type === 'nativeCalls' && Array.isArray(data.calls)) {
+      nativeList = data.calls.filter(item => item && typeof item.name === 'string' && typeof item.channel === 'string')
+        .slice(0, 24).map(({ channel, name, handled, count }) => ({ channel, name, handled: Boolean(handled), count: Number(count) || 1 }));
+      shellSnapshot = { ...shellSnapshot, native: nativeList };
+      changed();
     } else if (data.type === 'statusBarAppearance' && data.appearance && typeof data.appearance === 'object') {
       const a = data.appearance;
       const validTone = v => v === 'light' || v === 'dark';
@@ -400,10 +460,12 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       if (updateShell(consumed, next)) changed();
     } else if (data.type === 'state' && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
+        if (resume) { fallback(); return; }
         iframe.dataset.miyooBridge = 'failed';
         onStatus('failed');
         return;
       }
+      if (resume && data.state.url !== resume.href) resume = null;
       state = data.state;
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -417,6 +479,19 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
     } else if (data.type === 'anchor-points' && data.points && typeof data.points === 'object') {
       anchorPoints = data.points;
+    } else if (data.type === 'comment-pointer' && state && iframe.isConnected &&
+        iframe.dataset.interactive === 'true' && plane?.dataset.mode === 'comment') {
+      let point = null;
+      if (data.point !== null) {
+        const { x, y } = data.point ?? {};
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 ||
+            x >= iframe.clientWidth || y >= iframe.clientHeight) return;
+        const rect = iframe.getBoundingClientRect();
+        point = { x: rect.left + x * rect.width / iframe.clientWidth, y: rect.top + y * rect.height / iframe.clientHeight };
+        if (document.elementFromPoint(point.x, point.y) !== iframe) return;
+      }
+      const type = data.released === true ? 'comment-pointer-release' : data.type;
+      for (const listener of inspectionListeners) listener({ type, point });
     } else if (['inspect-select', 'shortcut', 'annotation-add'].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {
@@ -434,7 +509,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         changed();
       }
     } else if (data.type === 'push-page' && typeof data.url === 'string' && data.url) {
-      onStackEvent?.({ type: 'push-page', url: data.url });
+      onStackEvent?.({ type: 'push-page', url: data.url, presentation: data.presentation === 'present' ? 'present' : 'push' });
     } else if (data.type === 'pop-page') {
       onStackEvent?.({ type: 'pop-page' });
     } else if (data.type === 'link-anchors') {
@@ -444,12 +519,14 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
   const onError = () => onStatus('failed');
   iframe.addEventListener('load', onLoad);
   iframe.addEventListener('error', onError);
-  if (source.bridgeOrigin) window.addEventListener('message', receive);
+  if (source.bridgeOrigin || source.disabledBridgeOrigin) window.addEventListener('message', receive);
   return {
     get state() { return state; },
     get anchorPoints() { return anchorPoints; },
     get linkAnchors() { return linkAnchors; },
     get ready() { return Boolean(state); },
+    get resumedRoute() { return state && resume?.route; },
+    returnToEntry() { if (resume) fallback(); },
     get canGoBack() { return canGoBack; },
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
@@ -480,6 +557,9 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
         stackEnabled: Boolean(next?.stackEnabled),
         hasStackParent: Boolean(next?.hasStackParent),
         themeParam: typeof next?.themeParam === 'string' ? next.themeParam : '',
+        ...(next?.deviceSafeArea && { deviceSafeArea: next.deviceSafeArea }),
+        ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
+        ...(typeof next?.version === 'string' && next.version && { version: next.version }),
       };
       desiredSafeArea = normalized;
       if (!binding) return;
@@ -490,6 +570,7 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     },
     reload() {
       loaded = false;
+      loadingNonce = undefined;
       pendingEarlyAck = null;
       scheduleAckFallback();
       invalidate();
@@ -503,9 +584,10 @@ function connect(iframe, source, changed, onStatus, onLinkAnchors, onStackEvent)
     },
   };
 }
+
 export function LiveFrame({
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
-  interactive, mode, bridges, hidden, onStatus, onStackEvent,
+  interactive, mode, bridges, hidden, onStatus, onStackEvent, deviceSafeArea,
 }) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
@@ -513,13 +595,18 @@ export function LiveFrame({
   const stackEventRef = useRef(onStackEvent);
   const [frameInstance, setFrameInstance] = useState(null);
   stackEventRef.current = onStackEvent;
-  const frameUrl = url ?? source.url;
+  const pages = useContext(PageRecovery);
+  const entry = url ?? source.url;
+  // 只在真实挂载时选一次地址。收到 pushState 不应改写存活 iframe 的 src。
+  const [resume, setResume] = useState(() => resumePage(pages?.get(layerId), entry));
+  const frameUrl = resume?.href ?? entry;
   useLayoutEffect(() => { theme.current = board.theme; }, [board.theme]);
   useLayoutEffect(() => {
     const layerSource = frameUrl === source.url ? source : { ...source, url: frameUrl };
     const frame = connect(
       ref.current,
       layerSource,
+      board.id,
       () => {
         frame.applyTheme(theme.current);
         bridges.changed();
@@ -527,7 +614,15 @@ export function LiveFrame({
       onStatus,
       () => notifyLinkAnchors(bridges),
       event => stackEventRef.current?.(event),
+      resume,
+      () => {
+        pages.delete(layerId);
+        onStatus('loading');
+        setResume(null);
+      },
     );
+    // 会话内校验草稿的来源和栈层，不写入修改单。
+    frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);
     controller.current = frame;
     setFrameInstance(frame);
     return () => {
@@ -535,7 +630,7 @@ export function LiveFrame({
       controller.current = null;
       setFrameInstance(null);
     };
-  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.themeVia, onStatus]);
+  }, [board.id, bridges, frameUrl, source.bridgeOrigin, source.disabledBridgeOrigin, source.themeVia, onStatus]);
 
   useLayoutEffect(() => {
     if (!frameInstance) return undefined;
@@ -580,8 +675,11 @@ export function LiveFrame({
     controller.current?.applySafeArea({
       top, right, bottom, left, isPc, theme: board.theme,
       stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
+      clientType: board.context?.clientType, version: board.context?.version,
+      deviceSafeArea,
     });
-  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam]);
+  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
+    board.context?.clientType, board.context?.version]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}

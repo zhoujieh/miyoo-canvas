@@ -1,7 +1,8 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -26,7 +27,7 @@ const board = '[data-board="inspect"]';
 const iframe = board + ' .board-live-frame';
 const plane = '.canvas-plane';
 const pin = id => '[data-annotation-pin-id="' + id + '"]';
-const row = id => '[data-annotation-id="' + id + '"] button:not([aria-label])';
+const row = id => '[data-annotation-id="' + id + '"] .change-sheet-row-button';
 const old = { id: 'legacy', scene: 'inspect', point: { x: 0.12, y: 0.8 }, scrollY: 0, device: { w: 390, h: 650 },
   text: '旧坐标标注', author: '验收', createdAt: '2026-12-09T12:00:00.000Z', status: 'open' };
 const annotations = async () => JSON.parse(await readFile(path.join(files, 'annotations.json'), 'utf8')).items;
@@ -38,7 +39,7 @@ try {
   await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
   await Promise.all([
     writeFile(path.join(profile, 'profile.json'), JSON.stringify({
-      schema: 'miyoo/0', id: 'review', services: [{ id: 'inspect-web', origin: 'http://127.0.0.1:' + upstream.address().port }],
+      schema: 'miyoo/0', id: projectIdFor(await realpath(project)), services: [{ id: 'inspect-web', origin: 'http://127.0.0.1:' + upstream.address().port }],
     })),
     writeFile(path.join(files, 'canvas.json'), JSON.stringify({
       schema: 'miyoo/0', defaults: { device: { w: 390, h: 650 } },
@@ -234,10 +235,88 @@ try {
     }
     console.log('实测 模态叠层提升及归位、样式重放、错误帧口令、危险 CSS 拒绝通过');
 
+    const cursor = '[data-testid="comment-pointer-avatar"]';
+    const cursorGone = () => waitFor(async () => !await b.query(cursor), '清除头像指针');
+    async function movePointer(x, y) {
+      await b.mouse('mouseMoved', x, y, 'none');
+      await waitFor(() => b.evaluate((selector, x, y) => {
+        const rects = document.querySelectorAll(selector);
+        const rect = rects[0]?.getBoundingClientRect();
+        return rects.length === 1 && Math.hypot(rect.left - x, rect.bottom - y) < 2;
+      }, cursor, x, y), '唯一的头像尖角跟随实际命中点');
+    }
+    async function checkPointer(selector, child = false) {
+      for (const fraction of [.35, .65]) {
+        const [x, y] = await screen(selector, child, [fraction, .5]);
+        await movePointer(x, y);
+        assert.equal(await dom((selector, child) => {
+          const doc = child ? document.querySelector('#component').contentDocument : document;
+          return getComputedStyle(doc.querySelector(selector)).cursor;
+        }, selector, child), 'none');
+      }
+    }
+    async function checkPointerLifecycle() {
+      const width = () => b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().width, iframe);
+      const before = await width();
+      await b.focus(plane);
+      await b.key('-', 4);
+      await waitFor(async () => await width() < before, '缩放实时画板');
+      await checkPointer('#cards');
+      const position = () => b.evaluate(sel => document.querySelector(sel)?.style.translate, cursor);
+      const valid = await position();
+      const { frameId, token } = await latest('state');
+      // 使用本测试页面的真实消息来源与绑定，只改变坐标；不打印凭据。
+      await dom((channel, frameId, token, origin) => {
+        for (const point of [{ x: -1, y: 10 }, { x: innerWidth, y: 1 }, { x: 1, y: innerHeight },
+          { x: NaN, y: 5 }, { x: 10, y: Infinity }, { x: '15', y: 10 }, {}]) {
+          parent.postMessage({ channel, frameId, token, type: 'comment-pointer', point }, origin);
+        }
+      }, channel, frameId, token, app.origin);
+      await command('ping');
+      assert.equal(await position(), valid, '无效坐标不改写有效指针');
+
+      await b.keyEvent(' ');
+      await b.wait(plane + '[data-space-pan]');
+      await cursorGone();
+      assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').cursor, plane), 'grab');
+      await b.keyEvent(' ', 0, 'keyUp');
+      await waitFor(async () => !await b.query(plane + '[data-space-pan]'), '释放平移');
+      await checkPointer('#cards');
+
+      await dom(() => document.body.focus());
+      await b.focus(plane);
+      await cursorGone();
+      assert.notEqual(await dom(() => getComputedStyle(document.body).cursor), 'none');
+      await checkPointer('#cards');
+      const [x, y] = await screen('#cards');
+      await b.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+      try {
+        await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await b.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + 12, y }] });
+        await cursorGone();
+        await b.call('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      } finally {
+        await b.call('Emulation.setTouchEmulationEnabled', { enabled: false });
+      }
+      await checkPointer('#cards');
+      await b.mouse('mouseMoved', 1, 1, 'none');
+      await cursorGone();
+      await b.focus(plane);
+      await b.key('=', 4);
+      await waitFor(async () => Math.abs(await width() - before) < 1, '恢复原缩放');
+      console.log('实测 评论指针缩放、无效消息、空格、失焦、触摸和离开');
+    }
     async function note(selector, content, child) {
+      await checkPointer(selector, child);
       await clickFrame(selector, child);
-      const composer = '[aria-label="新建标注"] textarea';
+      const composer = '.canvas-inline-composer textarea';
       await b.wait(composer);
+      if (selector === '#scrolled') {
+        await cursorGone();
+        await b.wait('[data-testid="inline-draft-pin"]');
+        await checkPointer('#cards');
+        assert.ok(await b.evaluate(sel => document.activeElement.matches(sel), composer), '草稿打开后移动仍保留输入焦点');
+      }
       await b.fill(composer, content);
       await b.key('Enter');
       const saved = await waitFor(async () => (await annotations()).find(item => item.text === content), content);
@@ -250,7 +329,10 @@ try {
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
-    await b.click('button[aria-label="查看评审"]');
+    const restore = 'button[aria-label="显示侧栏和画布辅助内容"]';
+    if (await b.query(restore)) await b.click(restore);
+    await checkPointerLifecycle();
+    if (!await b.query('#unified-change-sheet-popover')) await b.click('[data-testid="change-sheet-trigger"]');
     await dom(() => document.querySelector('#scroll').scrollTop = 12);
     const scrolled = await note('#scrolled', '滚动容器内标注');
     assert.equal(scrolled['x-anchor'].target.css, '#scrolled');
@@ -263,9 +345,9 @@ try {
     }, '容器滚动后锚点跟随元素');
     await b.click(row(scrolled.id));
     await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop === 12), '恢复容器滚动位置');
-    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
-    await b.click('button[aria-label="关闭标注"]');
-    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '标注详情退场完成');
+    await b.wait('.ui-annotation-presence:not([inert]) .canvas-inline-card');
+    await b.click('button[aria-label="收起讨论"]');
+    await waitFor(async () => !await b.query('.canvas-inline-card'), '标注详情退场完成');
     await b.wait(pin(old.id));
     const settleLegacyPin = () => waitFor(() => b.evaluate(selector => {
       const pin = document.querySelector(selector);
@@ -277,6 +359,8 @@ try {
     await b.focus(plane);
     await b.key('z');
     await mode('preview');
+    await waitFor(async () => !await b.query(cursor), '退出评论移除指针');
+    assert.notEqual(await dom(() => getComputedStyle(document.querySelector('#open')).cursor), 'none');
     await clickFrame('#open');
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal')), '可信点击打开弹窗');
     await waitFor(async () => !await b.query(pin(scrolled.id)), '遮挡后隐藏钉子');
@@ -294,7 +378,7 @@ try {
     await b.focus(plane);
     await b.key('c');
     await mode('comment');
-    await b.click('button[aria-label="查看评审"]');
+    if (!await b.query('#unified-change-sheet-popover')) await b.click('[data-testid="change-sheet-trigger"]');
     const inside = await note('#modal-target', '弹窗内标注');
     assert.equal(inside['x-anchor'].overlay.css, '#modal');
     assert.equal(inside['x-anchor'].trail[0].target.css, '#open');
@@ -306,9 +390,9 @@ try {
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '列表定位自动打开弹窗并恢复容器滚动');
     await b.wait(pin(inside.id));
-    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
-    await b.click('button[aria-label="关闭标注"]');
-    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '弹窗标注详情退场完成');
+    await b.wait('.ui-annotation-presence:not([inert]) .canvas-inline-card');
+    await b.click('button[aria-label="收起讨论"]');
+    await waitFor(async () => !await b.query('.canvas-inline-card'), '弹窗标注详情退场完成');
     const previousFrame = await latest('state');
     await post('navigate', { action: 'reload' });
     await waitFor(async () => (await latest('state'))?.token !== previousFrame.token, '弹窗标注页重新加载');
@@ -318,9 +402,9 @@ try {
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '重载后列表恢复弹窗和滚动位置');
     await b.wait(pin(inside.id));
-    await b.wait('.ui-annotation-presence:not([inert]) [aria-label="标注详情"]');
-    await b.click('button[aria-label="关闭标注"]');
-    await waitFor(async () => !await b.query('.canvas-annotation-overlay'), '弹窗标注详情退场完成');
+    await b.wait('.ui-annotation-presence:not([inert]) .canvas-inline-card');
+    await b.click('button[aria-label="收起讨论"]');
+    await waitFor(async () => !await b.query('.canvas-inline-card'), '弹窗标注详情退场完成');
     await dom(() => document.querySelector('#modal').close());
     const nested = await note('#child', '同源子页内标注', true);
     assert.equal(nested['x-anchor'].target.css, '#child');

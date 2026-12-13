@@ -1,0 +1,306 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  CARD_WIDTH,
+  COMPOSER_MIN_HEIGHT,
+  COMPOSER_WIDTH,
+  PIN_SIZE,
+  computeInlineSurfacePosition,
+  markerCameraShift,
+  resolveDensePinLayouts,
+} from '../src/review/review-geometry.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const canvasRoot = path.resolve(here, '..');
+
+const nodeBundlePlugin = {
+  name: 'node-test-resolver',
+  setup(plugin) {
+    plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
+    plugin.onResolve({ filter: /^(react|react-dom|lucide|lucide-react|morphicons)(\/|$)/ }, args => ({
+      path: import.meta.resolve(args.path),
+      external: true,
+    }));
+  },
+};
+
+async function loadBundledModule(entry) {
+  const result = await build({
+    absWorkingDir: canvasRoot,
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    plugins: [nodeBundlePlugin],
+    loader: { '.jsx': 'jsx', '.css': 'empty' },
+  });
+  const code = result.outputFiles[0].text;
+  return import('data:text/javascript;base64,' + Buffer.from(code, 'utf8').toString('base64'));
+}
+
+test('对齐虚线保留 CSS 透明度过渡，标记和共享提示由 Motion 驱动', async () => {
+  const { useGuides } = await loadBundledModule('src/canvas/canvas-guides.jsx');
+  function Guides() {
+    return useGuides({ alignment: [{ id: 'horizontal' }], overlaysVisible: true }).guideLayer;
+  }
+  const guides = renderToStaticMarkup(React.createElement(Guides));
+  assert.match(guides, /<g data-motion-presence="guide"[^>]*>.*data-board-alignment/);
+  assert.doesNotMatch(guides, /data-motion-mini/);
+  const { Presence } = await loadBundledModule('src/ui/motion/index.jsx');
+  for (const motion of ['anchor', 'fast', 'notice', 'fade']) {
+    const html = renderToStaticMarkup(React.createElement(Presence, { show: true, motion }));
+    assert.match(html, /data-motion-mini="true"/);
+  }
+});
+
+test('就地输入条按最小平移与翻转避开边界与目标元素', () => {
+  const bounds = { left: 0, top: 0, right: 800, bottom: 600 };
+
+  // 常规居中：优先停在落点右侧且不与 28px 头像重叠
+  const normal = computeInlineSurfacePosition({
+    point: { x: 200, y: 200 },
+    bounds,
+    surfaceWidth: COMPOSER_WIDTH,
+    surfaceHeight: COMPOSER_MIN_HEIGHT,
+  });
+  assert.equal(normal.placement, 'right');
+  assert.equal(normal.flipped, false);
+  assert.ok(normal.left >= 200 + PIN_SIZE / 2);
+
+  // 靠近右边界：自动向左侧翻转
+  const nearRight = computeInlineSurfacePosition({
+    point: { x: 740, y: 200 },
+    bounds,
+    surfaceWidth: COMPOSER_WIDTH,
+    surfaceHeight: COMPOSER_MIN_HEIGHT,
+  });
+  assert.equal(nearRight.placement, 'left');
+  assert.equal(nearRight.flipped, true);
+  assert.ok(nearRight.left + nearRight.width <= bounds.right - 8);
+
+  // 右侧存在目标按钮元素：避开目标区域翻转到左侧
+  const avoidTarget = computeInlineSurfacePosition({
+    point: { x: 400, y: 260 },
+    bounds,
+    surfaceWidth: CARD_WIDTH,
+    surfaceHeight: 180,
+    targetRect: { left: 420, top: 180, width: 240, height: 180 },
+  });
+  assert.equal(avoidTarget.placement, 'left');
+});
+
+test('密集气泡在正常缩放下自动避让不重叠，低缩放下聚合为簇', () => {
+  const overlappingPins = [
+    { id: 'p1', scene: 'cart', x: 100, y: 100 },
+    { id: 'p2', scene: 'cart', x: 102, y: 102 },
+    { id: 'p3', scene: 'cart', x: 104, y: 100 },
+  ];
+
+  const spread = resolveDensePinLayouts(overlappingPins, { zoom: 1, minSpacing: 32 });
+  assert.equal(spread.length, 3);
+  for (let i = 0; i < spread.length; i += 1) {
+    for (let j = i + 1; j < spread.length; j += 1) {
+      const dist = Math.hypot(spread[i].displayX - spread[j].displayX, spread[i].displayY - spread[j].displayY);
+      assert.ok(dist >= 31.9, `pin ${i} 与 ${j} 距离 ${dist} 过近`);
+    }
+  }
+
+  const clustered = resolveDensePinLayouts(overlappingPins, { zoom: 0.45 });
+  assert.equal(clustered.length, 1);
+  assert.equal(clustered[0].type, 'cluster');
+  assert.equal(clustered[0].items.length, 3);
+  const dense = Array.from({ length: 30 }, (_, i) => ({ id: 'note-' + i, scene: 'cart', x: 220, y: 140 + i % 3 * 48 }));
+  assert.equal(resolveDensePinLayouts(dense, { zoom: 0.8 }).length, 3);
+  for (const zoom of [0.8, 1]) {
+    const positions = resolveDensePinLayouts(dense, { zoom, activeId: 'note-1' });
+    assert.equal(positions.length, zoom < 1 ? 4 : 30);
+    assert.equal(positions[0].lead.id, 'note-1');
+    assert.deepEqual([positions[0].displayX, positions[0].displayY], [220, 188]);
+    for (const [i, a] of positions.entries()) for (const b of positions.slice(i + 1)) {
+      assert.ok(Math.hypot(a.displayX - b.displayX, a.displayY - b.displayY) >= 32, '密集头像及簇不可重叠');
+    }
+  }
+});
+
+test('评论输入框遵守 Enter 提交、Shift+Enter 换行、空白禁发及中文选词防误发', async () => {
+  const { handleCommentTextareaKeyDown } = await loadBundledModule('src/review/annotation-input.jsx');
+
+  let submitted = 0;
+  let dismissed = 0;
+  const makeEvent = (key, extra = {}) => {
+    let prevented = false;
+    let stopped = false;
+    return {
+      key,
+      shiftKey: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      keyCode: key === 'Enter' ? 13 : 27,
+      nativeEvent: { isComposing: false },
+      target: { tagName: 'TEXTAREA' },
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+      get prevented() { return prevented; },
+      get stopped() { return stopped; },
+      ...extra,
+    };
+  };
+
+  // IME 选词期间绝不误提交或收起
+  assert.equal(
+    handleCommentTextareaKeyDown(
+      makeEvent('Enter', { nativeEvent: { isComposing: true } }),
+      { onSubmit: () => { submitted += 1; } },
+    ),
+    false,
+  );
+  assert.equal(
+    handleCommentTextareaKeyDown(
+      makeEvent('Enter', { keyCode: 229 }),
+      { onSubmit: () => { submitted += 1; } },
+    ),
+    false,
+  );
+  assert.equal(submitted, 0);
+
+  // Shift+Enter 换行不触发提交
+  const shiftEnter = makeEvent('Enter', { shiftKey: true });
+  assert.equal(
+    handleCommentTextareaKeyDown(shiftEnter, { onSubmit: () => { submitted += 1; } }),
+    false,
+  );
+  assert.equal(shiftEnter.prevented, false);
+  assert.equal(submitted, 0);
+
+  // 空白禁止发送（但阻止默认提交换行）
+  const blankEnter = makeEvent('Enter');
+  assert.equal(
+    handleCommentTextareaKeyDown(blankEnter, { canSubmit: false, onSubmit: () => { submitted += 1; } }),
+    false,
+  );
+  assert.equal(submitted, 0);
+
+  // 非空白 Enter 提交
+  const validEnter = makeEvent('Enter');
+  assert.equal(
+    handleCommentTextareaKeyDown(validEnter, { canSubmit: true, onSubmit: () => { submitted += 1; } }),
+    true,
+  );
+  assert.equal(validEnter.prevented, true);
+  assert.equal(submitted, 1);
+
+  // Escape 就地收起
+  const esc = makeEvent('Escape');
+  assert.equal(
+    handleCommentTextareaKeyDown(esc, { onDismiss: () => { dismissed += 1; } }),
+    true,
+  );
+  assert.equal(esc.prevented, true);
+  assert.equal(esc.stopped, true);
+  assert.equal(dismissed, 1);
+});
+
+test('独立就地评论层渲染落点输入条（无新建标注标题/关闭栏）与原地展开讨论卡片', async () => {
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx');
+
+  const authorProfile = { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } };
+  const bounds = { left: 0, top: 0, right: 1024, bottom: 720 };
+
+  // 1. 落点输入态：展示圆形头像落点与磨砂圆角输入条，去掉「新建标注」与关闭栏，并可在零修改时打开作者设置
+  const addMarkup = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    pointer: { x: 180, y: 120 },
+    draft: { type: 'add', id: 'd-1', text: '' },
+    draftPoint: { x: 300, y: 260 },
+    bounds,
+    authorProfile,
+    onChangeAuthorName: () => {},
+  }));
+  assert.match(addMarkup, /data-testid="inline-draft-pin"/);
+  assert.match(addMarkup, /data-testid="inline-comment-composer"/);
+  assert.match(addMarkup, /设置评论头像与昵称/);
+  assert.doesNotMatch(addMarkup, /新建标注/);
+  assert.doesNotMatch(addMarkup, /关闭标注/);
+
+  // 2. 提交后原地展开讨论卡片：姓名、头像、时间、原文、连续回复、编辑删除与可选标记已验证
+  const note = {
+    id: 'a-1',
+    scene: 'cart',
+    text: '按钮后面加上选中件数',
+    author: '阿杰',
+    'x-author-avatar': { kind: 'preset', id: 'miyoo-1' },
+    createdAt: '2026-12-11T10:00:00.000Z',
+    'x-replies': [
+      {
+        id: 'r-1',
+        author: '阿杰',
+        text: '选了两件，仍然没显示件数。',
+        createdAt: '2026-12-11T10:05:00.000Z',
+      },
+    ],
+  };
+  const bubbleMarkup = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
+    itemsById: new Map([['a-1', note]]),
+    activeNote: note, replying: true,
+    activePoint: { x: 300, y: 260 },
+    bounds,
+    authorProfile,
+    canVerify: true,
+    replyDraft: { text: '', attachments: [], waiting: 0, error: '' },
+  }));
+  assert.match(bubbleMarkup, /data-testid="inline-comment-bubble"/);
+  assert.match(bubbleMarkup, /按钮后面加上选中件数/);
+  assert.match(bubbleMarkup, /选了两件，仍然没显示件数。/);
+  assert.match(bubbleMarkup, /阿杰/);
+  assert.match(bubbleMarkup, /标记已验证/);
+  const reading = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true, pins: [], itemsById: new Map([[note.id, note]]), activeNote: note,
+    activePoint: { x: 300, y: 260 }, bounds, authorProfile,
+  }));
+  assert.match(reading, /选了两件，仍然没显示件数/);
+  assert.doesNotMatch(reading, /inline-reply-form|textarea/);
+  assert.match(bubbleMarkup, /继续回复/);
+  assert.match(bubbleMarkup, /更多操作/);
+
+  // 3. overlays===false（showPassivePins=false）时隐藏被动图钉，保留评论模式作者设置芯片与指针头像
+  const hiddenPassiveMarkup = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    showPassivePins: false,
+    commentMode: true,
+    pointer: { x: 240, y: 180 },
+    pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
+    parked: [{ id: 'p-1', scene: 'cart', x: 120, y: 120 }],
+    itemsById: new Map([['a-1', note]]),
+    bounds,
+    authorProfile,
+    onChangeAuthorName: () => {},
+  }));
+  assert.match(hiddenPassiveMarkup, /data-testid="comment-author-chip"/);
+  assert.match(hiddenPassiveMarkup, /data-testid="comment-pointer-avatar"/);
+  assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-screen-pin"/);
+  assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
+});
+
+test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {
+  const bounds = { left: 200, top: 50, right: 1200, bottom: 850 };
+  const shift = (x, y) => markerCameraShift({ x, y }, bounds);
+  assert.deepEqual(shift(700, 450), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(400, 330), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(399, 329), { dx: 301, dy: 121 });
+  assert.deepEqual(shift(848, 570), { dx: 0, dy: 0 });
+  assert.deepEqual(shift(849, 571), { dx: -149, dy: -121 });
+  assert.deepEqual(shift(1190, 450), { dx: -490, dy: 0 });
+  const narrow = { ...bounds, left: 0, right: 310 };
+  assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 22 - 180);
+});

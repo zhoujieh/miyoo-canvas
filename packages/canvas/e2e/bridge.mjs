@@ -1,7 +1,8 @@
+import { projectIdFor } from '../../server/project-location.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -113,11 +114,11 @@ try {
   upstream.listen(0, '127.0.0.1');
   await once(upstream, 'listening');
   const origin = 'http://127.0.0.1:' + upstream.address().port;
+  await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
   const config = {
-    schema: 'miyoo/0', id: 'review', services: [{ id: 'site-web', origin, themeVia: 'query', themeParam: 'mode' }],
+    schema: 'miyoo/0', id: projectIdFor(await realpath(project)), services: [{ id: 'site-web', origin, themeVia: 'query', themeParam: 'mode' }],
     policy: { liveBudget: { areaRatio: 0.9, maxFrames: 2 } },
   };
-  await Promise.all([cp(fixture, project, { recursive: true }), mkdir(profile)]);
   const scenes = [
     ['long-board', '滚动评审', '/long#start'],
     ['nonce-board', 'CSP 与 nonce', '/nonce'],
@@ -141,7 +142,7 @@ try {
     writeFile(annotationFile, JSON.stringify({ schema: 'miyoo/0', items: [] })),
   ]);
   app = await start({ project, profile, port: 0 });
-  const proxyOrigin = app.origin.replace('miyoo.localhost', 'site-web--review.miyoo.localhost');
+  const proxyOrigin = app.origin.replace('miyoo.localhost', 'site-web--' + config.id + '.miyoo.localhost');
 
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {
@@ -321,7 +322,7 @@ try {
     const atClick = await waitState('long-board', state => state.scrollY >= 300, '真实页滚动');
     await mode('c', 'comment');
     await clickContent('long-board', 0.31, 0.48);
-    const composer = '.canvas-annotation-overlay textarea';
+    const composer = '.canvas-inline-composer textarea';
     await b.wait(composer);
     await b.fill(composer, comment);
     await b.key('Enter');
@@ -334,8 +335,8 @@ try {
     console.log('实测 标注写盘', JSON.stringify({ point: saved.point, scrollY: saved.scrollY, route: saved.route, device: saved.device, sceneTitle: saved.sceneTitle }));
     await shot('scrolled-comment');
 
-    await b.click('button[aria-label="关闭标注"]');
-    await waitFor(async () => !(await b.query('[aria-label="标注详情"]')), '关闭标注详情');
+    await b.click('button[aria-label="收起讨论"]');
+    await waitFor(async () => !(await b.query('.canvas-inline-card')), '关闭标注详情');
     await mode('z', 'preview');
     const pin = '.canvas-screen-pin[data-annotation-pin-id]';
     const pinBefore = await b.point(pin);
@@ -345,24 +346,24 @@ try {
     await waitFor(async () => {
       const pinAfter = await b.point(pin);
       return Math.abs(pinAfter[1] - pinBefore[1] + (moved.scrollY - saved.scrollY) * zoom) < 2;
-    }, "滚动过渡后水滴钉跟随真实内容坐标");
+    }, "滚动过渡后头像跟随真实内容坐标");
     await command('long-board', 'scrollTo', { x: 0, y: moved.scrollY + 700 });
     await waitFor(async () => !(await b.query(pin)), '钉子滚出内容区后隐藏');
     await mode('c', 'comment');
-    await b.click('button[aria-label="查看评审"]');
-    await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
+    await b.click('[data-testid="change-sheet-trigger"]');
+    await b.click('[data-annotation-id="' + saved.id + '"] .change-sheet-row-button');
     await waitState('long-board', state => state.scrollY === saved.scrollY, '检查器自动滚回');
-    await b.wait('[aria-label="标注详情"]');
+    await b.wait('.canvas-inline-card');
     await b.wait(pin);
     await reloadCanvas();
     assert.deepEqual((await getJson(annotationFile)).items[0], saved);
     await mode('c', 'comment');
-    await b.click('button[aria-label="查看评审"]');
-    await b.click('.workspace-inspector [data-annotation-id="' + saved.id + '"] button:not([aria-label])');
-    await b.wait('[aria-label="标注详情"]');
+    await b.click('[data-testid="change-sheet-trigger"]');
+    await b.click('[data-annotation-id="' + saved.id + '"] .change-sheet-row-button');
+    await b.wait('.canvas-inline-card');
     assert.ok(saved['x-anchor']);
     assert.equal((await state('long-board')).route, saved.route, '锚点定位恢复原页面路由');
-    assert.doesNotMatch(await b.text('[aria-label="标注详情"]'), /标注可能已漂移/);
+    assert.doesNotMatch(await b.text('.canvas-inline-card'), /位置可能有偏移/);
 
     config.policy.liveBudget = { areaRatio: 0.01, maxFrames: 4 };
     await writeFile(profileFile, JSON.stringify(config));

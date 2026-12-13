@@ -1,18 +1,22 @@
-import { Crossfade, MotionList, Presence } from '../ui/motion';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Glyph } from '../ui/icons';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { DropdownMenu, HStack, IconButton, KbdCombo, Popover, Text, TextInput, Theme, VStack, neutralTheme } from '../ui/controls';
-import { EmptyState, PanelAlertDialog, PanelHeader, Segmented } from '../ui';
-import { AnnotationInput } from './annotation-input';
-import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
+import { Theme, neutralTheme } from '../ui/controls';
+import { themeStore } from '../workspace/theme.mjs';
 import { writeMessage } from '../canvas/canvas-data';
-import { AnnotationOverlay, CanvasPins, contentSize, useReviewProjection } from './review-position';
-import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog, submitAttachments, useReplyDrafts } from './review-attachments';
-import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { agentDisplayColor } from '../agents/agent-palette.mjs';
+import { contentSize, useReviewProjection } from './review-position';
+import { attachmentsOf, submitAttachments, useReplyDrafts } from './review-attachments';
+import { markerCameraShift } from './review-geometry.mjs';
+import { InlineReviewOverlay } from './inline-review';
+import {
+  loadAuthorProfile,
+  normalizeAuthorName,
+  prepareUploadedAvatar,
+  saveAuthorProfile,
+  serializeAvatarExtension,
+} from './review-author.mjs';
+import { DEFAULT_PORTRAIT_ID } from './review-portraits.mjs';
+import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 
-const authorKey = 'miyoo-canvas-annotation-author';
 const newId = () => 'a-' + crypto.randomUUID();
 const timestamp = () => new Date().toISOString();
 const emptyItems = [];
@@ -20,10 +24,10 @@ const repliesOf = note => Array.isArray(note?.['x-replies'])
   ? note['x-replies'].filter(reply => typeof reply?.id === 'string' && typeof reply.text === 'string')
   : emptyItems;
 
-function waitForFrame(bridges, scene, route) {
+export function waitForFrame(bridges, scene, route, previousKey) {
   function ready() {
     const frame = bridges.get(scene);
-    return frame?.ready && (!route || frame.state.route === route) ? frame : null;
+    return frame?.ready && (!previousKey || previousKey !== frame.documentKey) && (!route || frame.state.route === route) ? frame : null;
   }
   const frame = ready();
   if (frame) return Promise.resolve(frame);
@@ -41,13 +45,33 @@ function waitForFrame(bridges, scene, route) {
   });
 }
 
-export function useCanvasReview({ data, storage, patchDocument, selectBoard, boards, bridges, mode, selected }) {
+export function useCanvasReview({
+  data,
+  storage,
+  patchDocument,
+  selectBoard,
+  boards,
+  bridges,
+  mode,
+  selected,
+  changeItemsByAnnotationId = null,
+  onOpenHistory,
+}) {
   const stored = data.annotations?.items ?? emptyItems;
-  const items = useMemo(() => stored.filter(item => item.status !== 'resolved'), [stored]);
-  const replies = useReplyDrafts(items);
-  const [author, setAuthor] = useState(() => {
-    try { return storage?.getItem(authorKey) ?? '我'; } catch { return '我'; }
-  });
+  const items = useMemo(() => stored.filter(item => {
+    const sheetItem = changeItemsByAnnotationId?.get(item.id);
+    if (sheetItem) {
+      if (sheetItem.status === 'verified' || sheetItem.removedFromSource) return false;
+      if (sheetItem.legacyResolved) return false;
+      return true;
+    }
+    return item.status !== 'resolved';
+  }), [stored, changeItemsByAnnotationId]);
+  const replies = useReplyDrafts(stored);
+  const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage));
+  const [pinHighlight, setPinHighlight] = useState(null);
+  const [rowHighlight, setRowHighlight] = useState(null);
+  const [replying, setReplying] = useState(false);
   const [active, setActive] = useState(null);
   const [savedId, setSavedId] = useState(null);
   const [draft, setDraft] = useState(null);
@@ -56,24 +80,21 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [inspectorMessage, setInspectorMessage] = useState('');
-  const [rowPointer, setRowPointer] = useState(null);
-  const [rowFocus, setRowFocus] = useState(null);
-  const [pinPointer, setPinPointer] = useState(null);
-  const [pinFocus, setPinFocus] = useState(null);
   const busy = useRef(false);
   const frame = bridges.get(selected);
   const documentKey = frame?.documentKey;
-  const note = stored.find(item => item.id === active);
-  const identity = author.trim() || '我';
+  const note = stored.find(item => item.id === active) ?? null;
+  const identity = normalizeAuthorName(authorProfile?.name);
   const noteMissing = Boolean(active && (!note || !boards.has(note.scene)));
   const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !repliesOf(note).some(reply => reply.id === draft.replyId));
 
-  useEffect(() => {
-    if (savedId && items.some(item => item.id === savedId)) {
-      setActive(savedId);
-      setSavedId(null);
-    }
-  }, [savedId, items]);
+  // 等回执和本地数据都到齐，再一次提交正文，避免先卸载输入条造成空帧。
+  if (savedId && stored.some(item => item.id === savedId)) {
+    setDraft(null);
+    setReplying(false);
+    setActive(savedId);
+    setSavedId(null);
+  }
 
   useEffect(() => {
     if (noteMissing) {
@@ -86,10 +107,57 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     }
   }, [noteMissing, editedReplyMissing]);
 
-  function changeAuthor(value) {
-    setAuthor(value);
-    try { storage?.setItem(authorKey, value); } catch { /* 本机偏好不可写时保留会话值。 */ }
-  }
+  const persistProfile = useCallback((next, rawName = undefined) => {
+    const normalized = {
+      version: 1,
+      name: normalizeAuthorName(next.name),
+      avatar: next.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+    };
+    saveAuthorProfile(storage, normalized);
+    setAuthorProfile({
+      ...normalized,
+      ...(rawName !== undefined ? { rawName } : {}),
+    });
+  }, [storage]);
+
+  const changeAuthorName = useCallback(rawValue => {
+    const raw = typeof rawValue === 'string' ? rawValue : '';
+    setAuthorProfile(prev => {
+      const normalizedName = normalizeAuthorName(raw);
+      const next = {
+        version: 1,
+        name: normalizedName,
+        avatar: prev?.avatar ?? { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+      };
+      saveAuthorProfile(storage, next);
+      return { ...next, rawName: raw };
+    });
+  }, [storage]);
+
+  const selectAuthorPreset = useCallback(presetId => {
+    setAuthorProfile(prev => {
+      const next = {
+        version: 1,
+        name: normalizeAuthorName(prev?.name),
+        avatar: { kind: 'preset', id: presetId },
+        ...(prev?.rawName !== undefined ? { rawName: prev.rawName } : {}),
+      };
+      saveAuthorProfile(storage, next);
+      return next;
+    });
+  }, [storage]);
+
+  const uploadAuthorAvatar = useCallback(async file => {
+    const avatar = await prepareUploadedAvatar(file);
+    persistProfile({ name: authorProfile?.name, avatar }, authorProfile?.rawName);
+  }, [authorProfile?.name, authorProfile?.rawName, persistProfile]);
+
+  const resetAuthorAvatar = useCallback(() => {
+    persistProfile({
+      name: authorProfile?.name,
+      avatar: { kind: 'preset', id: DEFAULT_PORTRAIT_ID },
+    }, authorProfile?.rawName);
+  }, [authorProfile?.name, authorProfile?.rawName, persistProfile]);
 
   function closeDraft() {
     if (draft?.type === 'add' && draft.text.trim()) setParked(previous => [...previous, draft]);
@@ -103,30 +171,23 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     setActive(null);
     setMessage('');
     setInspectorMessage('');
-    setPinPointer(null);
-    setPinFocus(null);
-    setRowPointer(null);
-    setRowFocus(null);
   }
 
-  async function open(item, scroll = false) {
-    if (busy.current) return;
+  async function open(item, scroll = false, focusBoard = selectBoard, reply = true) {
+    if (!item || busy.current) return { ok: false, located: false };
     closeDraft();
     setSavedId(null);
-    selectBoard(item.scene);
+    focusBoard(item.scene);
     setMessage('');
     setInspectorMessage('');
-    const frame = bridges.get(item.scene);
-    if (!scroll) {
-      setActive(item.id);
-      return;
-    }
-    if (item['x-anchor'] || frame?.ready && item.scrollY !== undefined) {
+    const targetFrame = bridges.get(item.scene);
+    let located = true;
+    if (scroll && (item['x-anchor'] || (targetFrame?.ready && item.scrollY !== undefined))) {
       setActive(null);
       busy.current = true;
+      located = false;
       try {
-        let target = frame;
-        let located = false;
+        let target = targetFrame;
         if (item['x-anchor']) {
           target = await waitForFrame(bridges, item.scene);
           if (target?.ready) {
@@ -138,7 +199,9 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
                   const after = await target.request('focusAnchor', { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
                   located = after?.located === true;
                 }
-              } else located = result?.located === true;
+              } else {
+                located = result?.located === true;
+              }
             } catch (error) {
               setInspectorMessage(error.message);
             }
@@ -146,6 +209,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
         }
         if (!located && target?.ready && item.scrollY !== undefined) {
           await target.request('scrollTo', { x: target.state.scrollX, y: item.scrollY });
+          if (!item['x-anchor']) located = true;
         }
       } catch {
         setInspectorMessage('无法滚动到标注位置。');
@@ -153,7 +217,9 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
         busy.current = false;
       }
     }
+    setReplying(reply);
     setActive(item.id);
+    return { ok: true, located };
   }
 
   function add(board, point, domAnchor) {
@@ -165,14 +231,20 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     setInspectorMessage('');
     setActive(null);
     const state = bridges.get(board.id)?.state;
-    const anchor = { scene: board.id, point, device: state?.viewport ?? contentSize(board),
-      scrollY: Math.max(0, state?.scrollY ?? 0), sceneTitle: board.title, ...(state && { route: state.route }) };
+    const anchor = {
+      scene: board.id,
+      point,
+      device: state?.viewport ?? contentSize(board),
+      scrollY: Math.max(0, state?.scrollY ?? 0),
+      sceneTitle: board.title,
+      ...(state && { route: state.route }),
+    };
     if (domAnchor) anchor['x-anchor'] = domAnchor;
     const id = newId();
     setDraft({ type: 'add', id, anchor, text: '' });
-    const frame = bridges.get(board.id);
-    if (!domAnchor && frame?.ready) {
-      void frame.request('captureAnchor', { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then(result => {
+    const targetFrame = bridges.get(board.id);
+    if (!domAnchor && targetFrame?.ready) {
+      void targetFrame.request('captureAnchor', { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then(result => {
         if (result) setDraft(previous => previous?.id === id
           ? { ...previous, anchor: { ...previous.anchor, 'x-anchor': result } } : previous);
       }).catch(() => {});
@@ -183,17 +255,68 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   addFromFrame.current = add;
   useEffect(() => {
     if (!documentKey || mode !== 'comment') return;
-    return frame.subscribeInspection(message => {
-      const { point, anchor } = message;
+    // 镜头跳变或浮层退场时，按下可能命中父文档的 iframe 元素，
+    // 而释放落在子文档。只接续父页实际收到的手势，子文档事件不会冒泡到这里。
+    let press;
+    function cancelPress() { press = null; }
+    function hitsFrame(target, x, y) {
+      return target.matches?.('iframe.board-live-frame[data-interactive="true"]') &&
+        target.closest('.canvas-plane[data-mode="comment"]') &&
+        !target.closest('[inert], [data-space-pan]') && target.closest('[data-board]')?.dataset.board === selected &&
+        bridges.get(selected) === frame && frame.documentKey === documentKey &&
+        document.elementFromPoint(x, y) === target;
+    }
+    function onFrameDown(event) {
+      cancelPress();
+      if (event.isTrusted && event.isPrimary && event.button === 0 && !event.defaultPrevented &&
+          event.pointerType === 'mouse' && hitsFrame(event.target, event.clientX, event.clientY)) {
+        press = { target: event.target, x: event.clientX, y: event.clientY };
+      }
+    }
+    function onFrameMove(event) {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 4) cancelPress();
+    }
+    function finishPress(clientX, clientY) {
+      const start = press;
+      cancelPress();
+      if (!start || Math.hypot(clientX - start.x, clientY - start.y) >= 4 ||
+          !hitsFrame(start.target, clientX, clientY)) return;
+      const box = start.target.getBoundingClientRect();
+      const x = (clientX - box.left) / box.width;
+      const y = (clientY - box.top) / box.height;
       const board = boards.get(selected);
-      if (message.type === 'annotation-add' && board && point?.width > 0 && point?.height > 0) {
-        addFromFrame.current(board, { x: point.x / point.width, y: point.y / point.height }, anchor);
+      if (board && x >= 0 && x < 1 && y >= 0 && y < 1) addFromFrame.current(board, { x, y });
+    }
+    function onFrameClick(event) {
+      if (event.isTrusted && event.button === 0 && event.detail && !event.defaultPrevented &&
+          event.target === press?.target) finishPress(event.clientX, event.clientY);
+      else cancelPress();
+    }
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    document.addEventListener('pointerdown', onFrameDown, options);
+    document.addEventListener('pointermove', onFrameMove, options);
+    document.addEventListener('click', onFrameClick, options);
+    for (const type of ['pointercancel', 'keydown', 'wheel', 'visibilitychange']) {
+      document.addEventListener(type, cancelPress, options);
+    }
+    const unsubscribe = frame.subscribeInspection(message => {
+      const { point, anchor } = message;
+      if (message.type === 'comment-pointer-release' && point) finishPress(point.x, point.y);
+      const targetBoard = boards.get(selected);
+      if (message.type === 'annotation-add' && targetBoard && point?.width > 0 && point?.height > 0) {
+        cancelPress();
+        addFromFrame.current(targetBoard, { x: point.x / point.width, y: point.y / point.height }, anchor);
       }
     });
-  }, [frame, documentKey, mode, selected, boards]);
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, [frame, documentKey, mode, selected, boards, bridges]);
 
   function resume(parkedDraft) {
-    if (busy.current) return;
+    if (!parkedDraft || busy.current) return;
     closeDraft();
     setSavedId(null);
     selectBoard(parkedDraft.anchor.scene);
@@ -206,7 +329,7 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
   function dismissExpanded() {
     if (!remove && !draft && !active && !savedId) return false;
     if (busy.current) return true;
-    if (!remove && (!draft || draft.type === 'add') && document.activeElement?.closest('.canvas-annotation-overlay')) {
+    if (!remove && (!draft || draft.type === 'add') && document.activeElement?.closest('.canvas-inline-stage')) {
       document.querySelector('#workspace-panel-canvas .canvas-plane')?.focus({ preventScroll: true });
     }
     if (remove) setRemove(null);
@@ -239,19 +362,38 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
 
   function edit(item, reply) {
     setMessage('');
-    setDraft({ type: 'edit', id: item.id, replyId: reply?.id, text: (reply ?? item).text, baseText: (reply ?? item).text,
-      etag: data.etags.annotations });
+    setDraft({
+      type: 'edit',
+      id: item.id,
+      replyId: reply?.id,
+      text: (reply ?? item).text,
+      baseText: (reply ?? item).text,
+      etag: data.etags.annotations,
+    });
   }
 
-  function submit(event) {
-    event.preventDefault();
-    const text = draft.text.trim();
+  function submit(textOrEvent) {
+    if (typeof textOrEvent?.preventDefault === 'function') {
+      textOrEvent.preventDefault();
+    }
+    if (!draft) return;
+    const rawText = typeof textOrEvent === 'string' ? textOrEvent : draft.text;
+    const text = String(rawText ?? '').trim();
     const editingReply = draft.replyId && repliesOf(note).find(reply => reply.id === draft.replyId);
     if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return;
     const { id, replyId } = draft;
     const adding = draft.type === 'add';
     const body = adding ? {
-      op: 'add', item: { id, ...draft.anchor, text, author: identity, createdAt: timestamp(), status: 'open' },
+      op: 'add',
+      item: {
+        id,
+        ...draft.anchor,
+        text,
+        author: identity,
+        'x-author-avatar': serializeAvatarExtension(authorProfile?.avatar),
+        createdAt: timestamp(),
+        status: 'open',
+      },
     } : replyId ? { op: 'editReply', id, replyId, text } : { op: 'update', id, changes: { text } };
 
     function replay(result, final) {
@@ -268,18 +410,27 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     void update(body, adding ? data.etags.annotations : draft.etag, {
       replay,
       saved() {
-        setDraft(null);
         if (adding) setSavedId(id);
+        else setDraft(null);
       },
     });
   }
 
   function sendReply(event) {
-    event.preventDefault();
+    if (typeof event?.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    if (!note) return;
     const id = note.id;
     const { text, attachments, waiting } = replies.get(id);
     if (waiting || (!text.trim() && !attachments.length) || text.length > 2000) return;
-    const reply = { id: newId(), text: text.trim(), author: identity, createdAt: timestamp() };
+    const reply = {
+      id: newId(),
+      text: text.trim(),
+      author: identity,
+      'x-author-avatar': authorProfile.avatar,
+      createdAt: timestamp(),
+    };
     void update(async () => {
       if (attachments.length) reply['x-attachments'] = await submitAttachments(attachments);
       return { op: 'reply', id, reply };
@@ -289,266 +440,173 @@ export function useCanvasReview({ data, storage, patchDocument, selectBoard, boa
     });
   }
 
-  return {
-    items, stored, active, note, draft, parked, remove, pending, message, inspectorMessage, author, replies,
-    rowHighlight: rowPointer ?? rowFocus, pinHighlight: pinPointer ?? pinFocus,
-    setRowPointer, setRowFocus, setPinPointer, setPinFocus,
-    changeAuthor, add, open, leave, resume, dismissExpanded, submit, sendReply, edit,
-    setContent: text => setDraft(previous => previous && { ...previous, text }),
-    toggleStatus: (item, inInspector) => update({
-      op: 'update', id: item.id, changes: { status: 'resolved' },
-    }, data.etags.annotations, {
-      messageTo: inInspector ? setInspectorMessage : setMessage,
+  function resolveComment(id) {
+    const item = changeItemsByAnnotationId?.get(id);
+    if (!item || item.status !== 'pending' || item.activeBatchId || item.deliveredRevision) return;
+    return update({ op: 'update', id, changes: { status: 'resolved' } }, data.etags.annotations, {
       saved() {
-        if (item.id === active) {
-          setActive(null);
-          setDraft(null);
-        }
+        if (active === id) { setDraft(null); setActive(null); }
       },
-    }),
+      messageTo: active === id ? setMessage : setInspectorMessage,
+    });
+  }
+
+  return {
+    items,
+    stored,
+    onOpenHistory,
+    pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
+    active,
+    replying,
+    note,
+    draft,
+    parked,
+    remove,
+    pending,
+    message,
+    inspectorMessage,
+    author: identity,
+    authorProfile,
+    replies,
+    changeAuthor: changeAuthorName,
+    changeAuthorName,
+    selectAuthorPreset,
+    uploadAuthorAvatar,
+    resetAuthorAvatar,
+    add,
+    open,
+    leave,
+    resume,
+    dismissExpanded,
+    submit,
+    sendReply,
+    edit,
+    cancelEdit: () => setDraft(null),
+    setContent: text => setDraft(previous => previous && previous.id === draft?.id ? { ...previous, text } : previous),
     requestDelete: (item, reply) => { setMessage(''); setRemove({ id: item.id, replyId: reply?.id }); },
+    cancelDelete: () => setRemove(null),
     confirmDelete: () => {
       const { id, replyId } = remove;
       const body = replyId ? { op: 'deleteReply', id, replyId } : { op: 'delete', id };
-      return update(body, data.etags.annotations, { saved() {
-        if (!replyId && active === id) setActive(null);
-        setRemove(null);
-      } });
+      return update(body, data.etags.annotations, {
+        saved() {
+          if (!replyId && active === id) setActive(null);
+          setRemove(null);
+        },
+      });
+    },
+    closeActive: () => {
+      setActive(null);
+      setDraft(null);
     },
   };
 }
 
-function onTextareaKey(submit, dismiss) {
-  return event => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.target.tagName !== 'TEXTAREA') return;
-    if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && dismiss) {
-      event.preventDefault();
-      event.stopPropagation();
-      dismiss();
-      return;
-    }
-    if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) submit(event);
-  };
-}
-
-function Composer({ review, allowEmpty = false }) {
-  const { draft, pending } = review;
-  const adding = draft.type === "add";
-  const label = adding ? "标注内容" : draft.replyId ? "编辑回复内容" : "编辑标注内容";
-  const submit = adding ? "保存标注" : "保存修改";
-  return <form className={"canvas-comment-composer" + (adding ? "" : " canvas-reply-composer annotation-edit-form")}
-    onSubmit={review.submit} onKeyDown={onTextareaKey(review.submit, review.dismissExpanded)}>
-    <div className="canvas-comment-control">
-      <AnnotationInput label={label} placeholder={adding ? "添加标注" : undefined} value={draft.text}
-        hasAutoFocus isDisabled={pending} onChange={review.setContent} />
-      <HStack className="canvas-comment-actions" gap={1} justify="end" align="center">
-        <IconButton size="sm" variant="primary" type="submit" label={submit} tooltip={submit} icon={<Glyph name="ArrowUp" />}
-          isLoading={pending} isDisabled={(!draft.text.trim() && !allowEmpty) || pending} />
-      </HStack>
-    </div>
-  </form>;
-}
-
-function ReplyComposer({ review, onPreview }) {
-  const fileInput = useRef(null);
-  const id = review.note.id;
-  const { text, attachments, waiting, error } = review.replies.get(id);
-  return <form className="canvas-comment-composer canvas-reply-composer" onSubmit={review.sendReply}
-    onKeyDown={onTextareaKey(review.sendReply)}>
-    <AttachmentChips attachments={attachments} onPreview={onPreview} disabled={review.pending}
-      onRemove={attachmentId => review.replies.remove(id, attachmentId)} />
-    <div className="canvas-comment-control">
-      <AnnotationInput label="回复内容" placeholder="请输入标注内容" value={text}
-        isDisabled={review.pending} onChange={next => review.replies.text(id, next)} onPaste={event => {
-          const images = [...event.clipboardData.files].filter(file => ["image/png", "image/jpeg"].includes(file.type));
-          if (images.length) {
-            event.preventDefault();
-            review.replies.enqueue(id, images);
-          }
-        }} />
-      <HStack className="canvas-comment-actions" gap={1} justify="end" align="center">
-        <IconButton size="sm" variant="secondary" label="添加图片或视频" tooltip="添加图片或视频" icon={<Glyph name="ImagePlus" />}
-          isDisabled={review.pending} onClick={() => fileInput.current?.click()} />
-        <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复" icon={<Glyph name="ArrowUp" />}
-          isDisabled={review.pending || Boolean(waiting) || (!text.trim() && !attachments.length)} />
-      </HStack>
-    </div>
-    <input ref={fileInput} type="file" accept={attachmentAccept} multiple hidden onChange={event => {
-      review.replies.enqueue(id, [...event.currentTarget.files]);
-      event.currentTarget.value = "";
-    }} />
-    {error && <Text role="status" type="caption">{error}</Text>}
-  </form>;
-}
-
-function metadata(item, number) {
-  const time = typeof item.createdAt === 'string' ? formatAnnotationTime(item.createdAt) : '';
-  return [number && '#' + number, item.author, time].filter(Boolean).join(' · ');
-}
-
-function StatusAction({ item, review, inInspector = false }) {
-  if (item.status === 'orphaned' || item.status === 'resolved') return null;
-  const label = "标记已处理";
-  return <IconButton size="sm" variant="ghost" label={label} tooltip={label}
-    icon={<Glyph name="Check" />} data-annotation-status-action={label}
-    isDisabled={review.pending} onClick={event => { event.stopPropagation(); review.toggleStatus(item, inInspector); }} />;
-}
-
-function AnnotationMoreMenu({ label, onEdit, onDelete, disabled }) {
-  return <DropdownMenu placement="below" alignment="end" presentation="popover" menuWidth={112}
-    renderTrigger={trigger => <IconButton {...trigger} label={label} tooltip={label} size="sm" variant="ghost"
-      icon={<Glyph name="Ellipsis" />} isDisabled={disabled} />}
-    items={[{ label: '编辑', onClick: onEdit }, { label: '删除', variant: 'destructive', onClick: onDelete }]} />;
-}
-
-function AnnotationDetail({ review, board, state }) {
-  const { note, draft } = review;
-  const [preview, setPreview] = useState(null);
-  const current = state?.viewport ?? contentSize(board);
-  const changed = (note.sceneTitle !== undefined && note.sceneTitle !== board.title) ||
-    (note.device && (note.device.w !== current.w || note.device.h !== current.h)) ||
-    (note.route !== undefined && state && note.route !== state.route);
-  const menu = reply => draft?.type === 'edit' && draft.replyId === reply?.id ? null : <AnnotationMoreMenu label={reply ? '回复操作' : '标注操作'}
-    onEdit={() => review.edit(note, reply)} onDelete={() => review.requestDelete(note, reply)} disabled={review.pending} />;
-  return <VStack gap={2}>
-    <HStack align="start" justify="between" gap={1}>
-      <div className="annotation-content">
-        {draft?.type === 'edit' && !draft.replyId ? <Composer review={review} />
-          : <Text type="body" weight="medium" className="canvas-annotation-message">{note.text}</Text>}
-      </div>
-      {menu()}
-    </HStack>
-    <AttachmentChips attachments={attachmentsOf(note)} onPreview={setPreview} />
-    {changed && <Text type="caption" color="secondary">页面路由、内容区尺寸或画板标题已变化，标注可能已漂移。</Text>}
-    {repliesOf(note).map(reply => {
-      const attachments = attachmentsOf(reply);
-      return <VStack key={reply.id} gap={1} className="canvas-annotation-reply" data-reply-id={reply.id}>
-        <Text type="supporting" color="secondary">{metadata(reply)}</Text>
-        <HStack align="start" justify="between" gap={1}>
-          <div className="annotation-content">
-            {draft?.replyId === reply.id ? <Composer review={review} allowEmpty={Boolean(attachments.length)} />
-              : reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>}
-          </div>
-          {menu(reply)}
-        </HStack>
-        <AttachmentChips attachments={attachments} onPreview={setPreview} />
-      </VStack>;
-    })}
-    <ReplyComposer review={review} onPreview={setPreview} />
-    <AttachmentDialog attachment={preview} onClose={() => setPreview(null)} />
-  </VStack>;
-}
-
-export function CanvasAnnotations({ scene, review, bridges, area, visible, onZoomCluster }) {
+export function CanvasAnnotations({
+  scene,
+  review,
+  bridges,
+  area,
+  visible,
+  overlays = true,
+  mode = 'preview',
+  pointer = null,
+  changeItemsByAnnotationId = null,
+  onMarkVerified,
+  onZoomCluster,
+  onPositionMarker,
+}) {
   const projection = useReviewProjection({ scene, review, bridges, area, visible });
-  const target = review.draft?.type === 'add' ? review.draft.anchor : review.note;
-  const board = scene.boards.find(entry => entry.id === target?.scene);
-  const reply = Boolean(review.remove?.replyId);
-  return createPortal(<Theme theme={neutralTheme} mode="light">
-    {visible && projection && <>
-      <CanvasPins projection={projection} review={review} onZoomCluster={onZoomCluster} />
-      <Presence show={Boolean(board && projection.anchor)} className="ui-annotation-presence" motion="anchor"
-        style={projection.anchor && { '--annotation-origin': projection.anchor.x + 'px ' + projection.anchor.y + 'px' }}>
-      {board && projection.anchor && <AnnotationOverlay point={projection.anchor} bounds={projection.bounds}
-        label={review.draft?.type === 'add' ? '新建标注' : '标注详情'}
-        header={<PanelHeader title={review.draft?.type === 'add' ? '新建标注' : '标注详情'} onClose={null}
-          subtitle={review.draft?.type === 'add' ? undefined : metadata(review.note, review.items.indexOf(review.note) + 1)}
-          actions={<>
-            {review.note && review.draft?.type !== 'add' && <StatusAction item={review.note} review={review} />}
-            <ShortcutTooltip label="关闭标注" shortcut={['⎋']}>
-              <IconButton size="sm" variant="ghost" label="关闭标注" icon={<Glyph name="X" />} onClick={review.dismissExpanded} />
-            </ShortcutTooltip>
-          </>} />}>
-        {review.draft?.type === 'add' ? <Composer key={review.draft.id} review={review} />
-          : <AnnotationDetail key={review.note.id} review={review} board={board} state={bridges.get(board.id)?.state} />}
-        {review.message && !review.remove && <Text role="status" type="caption">{review.message}</Text>}
-      </AnnotationOverlay>}
-      </Presence>
-    </>}
-    {review.remove && <PanelAlertDialog isOpen onOpenChange={open => { if (!open) review.dismissExpanded(); }}
-      title={reply ? '删除回复？' : '删除标注？'} description={review.message || (reply ? '这条回复将被删除。' : '这条标注及其回复将被删除。')}
-      actionLabel="删除" isActionLoading={review.pending} onAction={review.confirmDelete} />}
+  const itemsById = useMemo(
+    () => new Map(review.stored.map(item => [item.id, item])),
+    [review.stored],
+  );
+  const isAdding = review.draft?.type === 'add';
+  const positioned = useRef(null);
+  useLayoutEffect(() => {
+    if (!isAdding) { positioned.current = null; return; }
+    const id = review.draft.id;
+    if (positioned.current === id || projection?.anchorId !== id || !projection.anchor) return;
+    positioned.current = id;
+    const { dx, dy } = markerCameraShift(projection.anchor, projection.bounds);
+    onPositionMarker(dx, dy);
+  }, [isAdding, review.draft?.id, projection, onPositionMarker]);
+  const activeNote = isAdding ? null : review.note;
+  const displayed = activeNote ?? itemsById.get(review.pinHighlight);
+  const activeBoard = displayed ? scene.boards.find(entry => entry.id === displayed.scene) : null;
+  const activeState = activeBoard ? bridges.get(activeBoard.id)?.state : null;
+  const drifted = Boolean(displayed && activeBoard && activeState && (
+    (displayed.route !== undefined && activeState.route !== displayed.route)
+    || (displayed.device && (activeState.viewport.w !== displayed.device.w || activeState.viewport.h !== displayed.device.h))
+    || (displayed.sceneTitle !== undefined && activeBoard.title !== displayed.sceneTitle)
+  ));
+  // 保存后的首帧可能还没有新钉子的列表投影，沿用同一标记的落点。
+  const pins = projection?.pins ?? emptyItems;
+  const anchoredPins = activeNote && projection?.adding && projection.anchorId === activeNote.id && projection.anchor &&
+    review.items.some(item => item.id === activeNote.id) && !pins.some(pin => pin.id === activeNote.id)
+    ? [...pins, { ...projection.anchor, id: activeNote.id }] : pins;
+  const activeChangeItem = displayed ? changeItemsByAnnotationId?.get(displayed.id) : null;
+  const canVerify = Boolean(activeChangeItem && canVerifyItem(activeChangeItem));
+  const replyDraft = activeNote ? review.replies.get(activeNote.id) : undefined;
+
+  const themeSnapshot = useSyncExternalStore(
+    themeStore ? themeStore.subscribe : () => () => {},
+    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
+    () => ({ mode: 'light' }),
+  );
+  const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
+
+  return createPortal(<Theme theme={neutralTheme} mode={themeMode}>
+    <InlineReviewOverlay
+      visible={Boolean(visible)}
+      onOpenHistory={review.onOpenHistory}
+      onHoverChange={review.setPinHighlight}
+      rowHighlight={review.rowHighlight}
+      onResolve={activeChangeItem?.status === 'pending' && !activeChangeItem.legacyResolved &&
+        !activeChangeItem.activeBatchId && !activeChangeItem.deliveredRevision ? review.resolveComment : undefined}
+      showPassivePins={overlays}
+      commentMode={mode === 'comment'}
+      pointer={pointer}
+      pins={anchoredPins}
+      itemsById={itemsById}
+      activeNote={activeNote} replying={review.replying}
+      activePoint={!isAdding && activeNote ? projection?.anchor : null}
+      draft={review.draft}
+      draftPoint={isAdding ? projection?.anchor : null} moving={projection?.moving}
+      parked={projection?.parked ?? []}
+      bounds={projection?.bounds}
+      zoom={projection?.zoom ?? 1}
+      authorProfile={review.authorProfile}
+      replyDraft={replyDraft}
+      pending={review.pending}
+      message={review.message}
+      drifted={drifted}
+      canVerify={canVerify}
+      removeTarget={review.remove}
+      onOpen={(item, reply = true) => void review.open(item, false, undefined, reply)}
+      onResumeDraft={entry => {
+        const parkedDraft = review.parked.find(item => item.id === entry?.id);
+        if (parkedDraft) review.resume(parkedDraft);
+      }}
+      onZoomCluster={onZoomCluster}
+      onChangeDraftText={review.setContent}
+      onSubmitDraft={review.submit}
+      onStartEdit={review.edit}
+      onSaveEdit={text => review.submit(text)}
+      onCancelEdit={review.cancelEdit}
+      onRequestDelete={review.requestDelete}
+      onConfirmDelete={review.confirmDelete}
+      onCancelDelete={review.cancelDelete}
+      onChangeReplyText={review.replies.text}
+      onEnqueueReplyFiles={review.replies.enqueue}
+      onRemoveReplyAttachment={review.replies.remove}
+      onSendReply={() => review.sendReply()}
+      onMarkVerified={note => onMarkVerified?.(note)}
+      onDismiss={review.dismissExpanded}
+      onChangeAuthorName={review.changeAuthorName}
+      onSelectAuthorPreset={review.selectAuthorPreset}
+      onUploadAuthorAvatar={review.uploadAuthorAvatar}
+      onResetAuthorAvatar={review.resetAuthorAvatar}
+    />
   </Theme>, document.body);
-}
-
-function ReviewRow({ item, review, showStatus, number }) {
-  const id = item.id;
-  const status = item.status === 'resolved' ? '已处理' : '未处理';
-  const count = attachmentsOf(item).length + (item['x-replies'] ?? []).reduce((total, reply) => total + attachmentsOf(reply).length, 0);
-  const author = item.author || '未署名';
-  const resolved = item.status === 'resolved';
-  const selected = review.active === id;
-  return <div className="review-row" data-annotation-id={id} data-selected={selected || undefined}
-    data-resolved={resolved || undefined} data-review-highlighted={review.pinHighlight === id || review.rowHighlight === id}
-    onMouseEnter={() => review.setRowPointer(id)} onMouseLeave={() => review.setRowPointer(null)}
-    onFocus={() => review.setRowFocus(id)} onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) review.setRowFocus(null);
-    }}>
-    <button type="button" className="ui-list-row review-row-main" onClick={() => review.open(item, true)}
-      aria-current={selected || undefined} title={[item.text, metadata(item, number), showStatus && status].filter(Boolean).join(' · ')}>
-      <span className="review-avatar" aria-hidden="true" style={{ '--review-avatar-color': agentDisplayColor({ name: author }) }}>
-        {Array.from(author)[0]}
-        {showStatus && resolved && <span className="review-avatar-status"><Glyph name="Check" size={12} /></span>}
-      </span>
-      <span className="review-row-content">
-        <span className="review-row-heading">
-          <span className="review-row-author">{author}</span>
-          <span className="review-row-time">{relativeAnnotationTime(item.createdAt)}</span>
-          <span className="review-row-meta">
-            {count > 0 && <span className="ui-review-attachments" aria-label={count + ' 个附件'}><Glyph name="Paperclip" size={16} />{count}</span>}
-            <span>#{number}</span>
-          </span>
-        </span>
-        <span className="ui-list-text review-row-text">{item.text}</span>
-      </span>
-    </button>
-    <HStack gap={0.5} className="review-row-actions">
-      <StatusAction item={item} review={review} inInspector />
-      <IconButton size="sm" variant="ghost" label="删除标注" tooltip="删除标注" icon={<Glyph name="Trash2" />}
-        isDisabled={review.pending} onClick={() => review.requestDelete(item)} />
-    </HStack>
-  </div>;
-}
-
-export function ReviewAuthor({ review }) {
-  const [open, setOpen] = useState(false);
-  return <Popover label="设置评论作者" placement="below" alignment="end" width={200} isOpen={open} onOpenChange={setOpen}
-    content={open && <TextInput size="sm" label="评论作者" value={review.author} onChange={review.changeAuthor} placeholder="我" />}>
-    <IconButton size="sm" variant="ghost" label="设置评论作者" tooltip="设置评论作者" icon={<Glyph name="Pencil" />} />
-  </Popover>;
-}
-
-export function ReviewInspector({ review, selected, boards }) {
-  const [filter, setFilter] = useState('open');
-  const all = review.stored.filter(item => item.scene === selected && item.status !== 'orphaned');
-  const resolved = all.filter(item => item.status === 'resolved');
-  const open = all.filter(item => item.status !== 'resolved');
-  const notes = { all, open, resolved }[filter];
-  const order = new Map([...review.items, ...review.stored.filter(item => item.status === 'resolved')]
-    .map((item, index) => [item.id, index + 1]));
-  const orphaned = review.items.filter(item => !boards.has(item.scene) || item.status === 'orphaned');
-  return <VStack gap={1} className="review-inspector">
-    <Segmented label="筛选评审" layout="fill" value={filter} onChange={setFilter}
-      options={[{ value: 'all', label: '全部 ' + all.length }, { value: 'open', label: '未处理 ' + open.length },
-        { value: 'resolved', label: '已处理 ' + resolved.length }]} />
-    <div className="review-scroll" onScroll={event => {
-      const scroll = event.currentTarget;
-      scroll.toggleAttribute('data-list-scrolled', scroll.scrollTop > 0);
-      scroll.closest('.ui-panel').toggleAttribute('data-panel-scrolled', scroll.scrollTop > 0);
-    }}>
-      {notes.length ? <Crossfade key={filter} className="review-sidebar-list" aria-label="标注">
-        <MotionList items={notes} itemKey={item => item.id} renderItem={item =>
-          <ReviewRow item={item} review={review} showStatus={filter === 'all'} number={order.get(item.id)} />} />
-      </Crossfade> : <EmptyState title="暂无标注" hint={filter === 'open' ? <>按 <KbdCombo keys={['C']} /> 后点击画板添加。</> : undefined} />}
-      {!!orphaned.length && <VStack gap={1}>
-        <Text type="caption" weight="semibold">孤立标注（{orphaned.length}）</Text>
-        {orphaned.map(item => <Text key={item.id} type="caption" color="secondary">
-          {item.sceneTitle || item.scene} · {item.text}
-        </Text>)}
-      </VStack>}
-      {review.inspectorMessage && <Text role="status" type="caption">{review.inspectorMessage}</Text>}
-      {review.message && !review.remove && (!review.note || !boards.has(review.note.scene)) &&
-        <Text role="status" type="caption">{review.message}</Text>}
-    </div>
-  </VStack>;
 }

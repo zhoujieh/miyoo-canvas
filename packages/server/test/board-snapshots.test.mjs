@@ -43,10 +43,14 @@ test('快照使用配置的来源、尺寸和主题，合并并发并按版本�
   const get = (query, version = 'v1') => boardSnapshot(request, endpoint('demo', query), origin,
     () => ({ ...data, etags: { canvas: version } }), snapshots);
   try {
+    assert.equal((await get('&cached=1')).status, 204);
+    assert.equal(calls, 0, '方向预读未命中时不渲染');
     const replies = await Promise.all([get('&url=http://example.com/'), get(''), get('')]);
     assert.deepEqual(replies.map(({ status, body }) => [status, body.toString()]), [[200, '1'], [200, '1'], [200, '1']]);
     assert.deepEqual(captured, [{ url: 'http://site--test.' + host + '/order?mode=dark', width: 380,
       height: 640, theme: 'dark', themeVia: 'query' }]);
+    assert.equal((await get('&cached=1')).body.toString(), '1');
+    assert.equal((await get('&cached=1', 'v2')).status, 204);
     assert.equal((await get('')).body.toString(), '1');
     assert.equal((await get('', 'v2')).body.toString(), '2');
     assert.equal((await get('&refresh=1')).body.toString(), '3');
@@ -82,5 +86,32 @@ test('过期快照立即返回旧图，同键后台刷新只渲染一次', async
   } finally {
     finishRefresh?.(Buffer.from('新图'));
     await cache.close();
+  }
+});
+
+test('App 入口快照使用全屏设备和已登记服务，配置不同不能命中同一个缓存', async () => {
+  const renders = [];
+  const snapshots = createBoardSnapshots({ render: async input => {
+    renders.push(input);
+    return Buffer.from('image');
+  } });
+  const get = (version, query = '') => boardSnapshot(request, endpoint('demo', query), origin, () => ({
+    ...data,
+    canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
+    layout: {},
+    routing: proxyRuntime({ id: 'test', services: [{ id: 'site', origin: 'http://localhost:3000',
+      container: { kind: 'app', defaults: { version }, query: { version: '${version}' } } }] }, host),
+  }), snapshots);
+  try {
+    assert.equal((await get('1', '&url=http://example.com/&route=/elsewhere')).status, 200);
+    assert.deepEqual(renders[0], {
+      url: 'http://site--test.' + host + '/order', width: 390, height: 844, theme: 'dark', themeVia: null,
+      app: { id: 'demo', origin, bridgeOrigin: 'http://site--test.' + host, params: ['version'] },
+    });
+    assert.equal((await get('1', '&cached=1')).status, 200);
+    assert.equal((await get('2', '&cached=1')).status, 204);
+    assert.equal(renders.length, 1);
+  } finally {
+    await snapshots.close();
   }
 });

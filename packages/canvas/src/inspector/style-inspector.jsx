@@ -8,7 +8,7 @@ import { InspectorPanel } from './inspector-panel';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
 import { usePanelState } from '../ui/use-panel-state';
-import { Field, Segmented, EmptyState } from '../ui';
+import { Field, Segmented } from '../ui';
 
 const weights = ['100','200','300','400','500','600','700','800','900'];
 const fontSizePresets = ['10', '11', '12', '13', '14', '15', '16', '18', '20', '24', '28', '32', '36', '48', '64'];
@@ -205,7 +205,7 @@ const columnPairs = {
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
 };
 
-export function StyleSections({ css, onlyChanges, element, targetKey, changes, disabled, onChange, onRestore, fontFamilyRow = null }) {
+export function StyleSections({ css, element, targetKey, changes, disabled, onChange, onRestore, fontFamilyRow = null }) {
   const [expanded, setExpanded] = usePanelState('miyoo-inspector-groups', defaultInspectorGroups);
   const getValue = property => {
     const style = element.styles[property];
@@ -215,16 +215,14 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
   const bind = (property, token) => onChange(property, tokenReference(token));
 
   return <VStack gap={0} data-testid="selected-element">
-    {onlyChanges && !changes.length && <EmptyState title="暂无已改动字段" />}
     {styleGroups.map(([title, props]) => {
       const available = Object.keys(props).filter(name => element.styles?.[name]);
       if (!available.length) return null;
       const groups = tokenGroups(element.tokens ?? [], props);
       const changed = changedFields(changes, props);
-      if (onlyChanges && !changed.size) return null;
-      const open = css || onlyChanges || expanded.includes(title);
+      const open = css || expanded.includes(title);
       function field(property, { leadingField = null, singleColumn = false } = {}) {
-        if (!element.styles?.[property] || (onlyChanges && !changed.has(property))) return null;
+        if (!element.styles?.[property]) return null;
         const style = element.styles[property];
         const value = getValue(property);
         const label = props[property];
@@ -267,14 +265,13 @@ export function StyleSections({ css, onlyChanges, element, targetKey, changes, d
         groups.find(candidate => candidate.property === 'borderRadius')?.tokens
           .find(token => tokenReference(token) === getValue('borderRadius'));
       const pairAppearance = title === '外观' && !css && !borderRadiusToken &&
-        Boolean(element.styles?.borderRadius) && Boolean(parseFourSides(getValue('borderRadius'))) &&
-        (!onlyChanges || changed.has('borderRadius'));
+        Boolean(element.styles?.borderRadius) && Boolean(parseFourSides(getValue('borderRadius')));
       const pairs = title === '外观' ? (css ? [['opacity', 'borderRadius']] : []) : (columnPairs[title] ?? []);
       const paired = [...pairs.flat(), ...(pairAppearance ? ['opacity'] : [])];
       // 排版首行为字体族预留坑位（fontFamilyRow 默认 null，本期不渲染）。
       const reservedFontFamily = title === '排版' ? fontFamilyRow : null;
       return <InspectorSection key={title} title={title} count={changed.size ? '已改 ' + changed.size : undefined}
-        expanded={open} onToggle={css || onlyChanges ? undefined : () => setExpanded(open ? expanded.filter(item => item !== title) : [...expanded, title])}
+        expanded={open} onToggle={css ? undefined : () => setExpanded(open ? expanded.filter(item => item !== title) : [...expanded, title])}
         action={!disabled && <TokenPicker title={title} groups={groups} getValue={getValue} onSelect={bind} />}>
         {reservedFontFamily}
         {pairs.map(pair => {
@@ -298,9 +295,8 @@ export function DraftRefresh({ styles }) {
 
 export function StyleInspector({ styles, notice }) {
   const [css, setCss] = useState(false);
-  const [onlyChanges, setOnlyChanges] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
-  const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector);
+  const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
@@ -309,11 +305,7 @@ export function StyleInspector({ styles, notice }) {
   }>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
-      <div className="ui-change-filter">
-        <Segmented label="字段筛选" value={onlyChanges ? 'changed' : 'all'} onChange={value => setOnlyChanges(value === 'changed')}
-          options={[{ value: 'all', label: '全部字段' }, { value: 'changed', label: '仅看已改动' }]} />
-      </div>
-      <StyleSections css={css} element={element} targetKey={frame.documentKey + ':' + element.selector} onlyChanges={onlyChanges}
+      <StyleSections css={css} element={element} targetKey={frame.documentKey + ':' + element.selector}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
     </VStack>

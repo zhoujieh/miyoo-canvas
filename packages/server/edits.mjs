@@ -2,6 +2,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
+import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
 import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
@@ -365,9 +366,32 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
       }
       const targets = name === 'canvas' && body.scene ? [body.scene]
         : name === 'layout' ? Object.keys(body.nodes).filter(id => body.nodes[id] !== null) : undefined;
-      return { status: 200, body: { data: result.data, etag: result.etag, diagnostics }, targets };
+      const deletedNote = name === 'annotations' && body.op === 'delete'
+        ? previous?.items?.find(entry => entry?.id === body.id) ?? null
+        : null;
+      const statusEdit = name === 'annotations' && body.op === 'update' && ['open', 'resolved'].includes(body.changes.status);
+      const changesMutated = statusEdit && await syncAnnotationStatusEdit(projectDir, {
+        id: body.id, status: body.changes.status, etag: result.etag,
+        previousStatus: previous.items?.find(item => item.id === body.id)?.status,
+      });
+      return {
+        status: 200,
+        body: { data: result.data, etag: result.etag, diagnostics },
+        changesMutated,
+        targets,
+        deletedNote,
+      };
     }
-    return await (name === 'annotations' ? media.transaction(save) : save());
+    const saved = await (name === 'annotations' ? media.transaction(save) : save());
+    if (saved.status === 200 && name === 'annotations' && body.op === 'delete') {
+      const removal = await markAnnotationRemovedInChanges({
+        projectDir,
+        annotationId: body.id,
+        noteText: saved.deletedNote?.text,
+      }).catch(() => ({ changed: false }));
+      if (removal.changed) saved.changesMutated = true;
+    }
+    return saved;
   } catch (error) {
     if (error instanceof EditError) {
       const { status, code, diagnostics } = error;

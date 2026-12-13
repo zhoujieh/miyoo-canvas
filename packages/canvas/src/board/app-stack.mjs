@@ -11,6 +11,16 @@ export function isAppHost(host) {
   return host === 'app-ios' || host === 'app-android';
 }
 
+// 服务的容器适配器声明了「App」时，画板就是一个 App 容器（不需要再逐板写 context.host）；画板上显式写 host: browser 可关闭。
+export function isAdapterApp(board, source) {
+  return Boolean(source?.container?.kind === 'app' && board?.context?.host !== 'browser');
+}
+
+// App 容器默认全屏，状态栏与底部横条透明叠在页面上；显式设置 context.host: browser 可关闭。
+export function isAdapterDriven(board, source) {
+  return Boolean(isAdapterApp(board, source) && isAppDevice(board?.device));
+}
+
 export function isAppDevice(device) {
   return Boolean(device && !device.isPc && (device.kind === 'phone' || device.kind === 'tablet'));
 }
@@ -70,7 +80,7 @@ export function normalizeTabBar(rawTabBar) {
 
 export function isAppTabBarActive(board, source) {
   return Boolean(
-    isAppHost(board?.context?.host) &&
+    (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
     isAppDevice(board?.device) &&
     source && !source.offline && source.url &&
     normalizeTabBar(board?.context?.tabBar)
@@ -79,7 +89,7 @@ export function isAppTabBarActive(board, source) {
 
 export function isStackActive(board, source) {
   return Boolean(
-    isAppHost(board?.context?.host) &&
+    (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
     isAppDevice(board?.device) &&
     source && !source.offline && source.url &&
     board?.context?.navigation !== 'single'
@@ -174,14 +184,14 @@ export function syncStackConfig(state, { baseUrl, tabBar, stackActive }) {
   };
 }
 
-export function pushStackLayer(state, { url, route = null, source = null, maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
+export function pushStackLayer(state, { url, route = null, source = null, presentation = 'push', maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
   if (!state || !state.stackActive || typeof url !== 'string' || !url) return state;
   if (state.layers.length >= maxDepth) {
     if (state.stackNotice === '已达栈深上限，已拒绝压栈') return state;
     return { ...state, stackNotice: '已达栈深上限，已拒绝压栈' };
   }
   const resolvedUrl = source ? (applySourceTheme(url, source) ?? url) : url;
-  const nextLayers = [...state.layers, { id: createLayerId(), url: resolvedUrl, route, animateEnter: true }];
+  const nextLayers = [...state.layers, { id: createLayerId(), url: resolvedUrl, route, animateEnter: true, presentation: presentation === 'present' ? 'present' : 'push' }];
   return {
     ...state,
     layers: nextLayers,

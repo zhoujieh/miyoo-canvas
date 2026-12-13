@@ -8,7 +8,8 @@ import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosit
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, editingEvent } from '../review/review-tools';
-import { capacity, liveFrames, liveSource, liveZoom, observeFrameBudget } from '../board/live-budget.mjs';
+import { createLiveScheduler } from '../board/live-scheduler.mjs';
+import { capacity, liveSource, liveZoom, observeFrameBudget } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer } from '../agents/agent-cursors';
@@ -52,8 +53,9 @@ function fit(view, entries, ceiling) {
 }
 
 export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
-  mode, onMode, review, bridges, runtime, previews = [], mobile, inspectorOpen, onToggleInspector, onOpenReview, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards }) {
+  mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
+  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards,
+  cameraControlRef, changeItemsByAnnotationId, onMarkVerified }) {
   const sceneAgents = useMemo(() => {
     const visible = agents.filter(agent => agentInScene(agent, scene));
     return visible.length ? visible : noAgents;
@@ -61,6 +63,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   const area = useRef(null);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
+  const [pointer, setPointer] = useState(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
   const stopCamera = useCallback(() => {
@@ -106,23 +109,37 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   const limit = useRef(ceiling);
   const demand = useRef(0);
   const [live, setLive] = useState(() => new Map());
+  const scheduler = useRef(null);
+  const wake = useRef(null);
+  const updateLiveRef = useRef(null);
+  const drafts = styleHistory?.drafts;
   const updateLive = useCallback(() => {
+    clearTimeout(wake.current);
     if (!active || !sources.size) {
+      scheduler.current = null;
       demand.current = 0;
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
+    scheduler.current ??= createLiveScheduler();
     const { local, full } = measureViewport(area.current);
-    setLive(previous => {
-      const next = liveFrames(scene.boards, sources, full, camera.current, selected,
-        { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) }, previous, local);
-      return previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display) ? previous : next;
-    });
-  }, [active, ceiling, policy?.areaRatio, scene, selected, sources]);
-  useLayoutEffect(() => { demand.current = live.size; }, [live]);
-  useLayoutEffect(updateLive, [updateLive]);
-  const updateLiveRef = useRef(updateLive);
-  useLayoutEffect(() => { updateLiveRef.current = updateLive; }, [updateLive]);
+    const now = performance.now();
+    const { displays: next, wake: deadline } = scheduler.current({
+      boards: scene.boards, sources, full, local, view: camera.current, selection: selected, drafts,
+      budget: { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) },
+    }, now);
+    if (Number.isFinite(deadline)) {
+      wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
+    }
+    demand.current = next.size;
+    setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display)
+      ? previous : next);
+  }, [active, ceiling, policy?.areaRatio, scene, selected, sources, drafts]);
+  useLayoutEffect(() => {
+    updateLiveRef.current = updateLive;
+    updateLive();
+    return () => clearTimeout(wake.current);
+  }, [updateLive]);
   useEffect(() => {
     limit.current = ceiling;
     updateLiveRef.current();
@@ -234,7 +251,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     else if (action === 'zoom-in') zoomAroundCenter(previous => previous * zoomStep);
   }, [fitView, zoomAroundCenter]);
 
-  const selectedFrame = bridges.get(selected);
+  const selectedFrame = live.get(selected) === 'live' ? bridges.get(selected) : null;
   const selectedDocument = selectedFrame?.documentKey;
   useEffect(() => {
     if (!active || !selectedDocument) return;
@@ -261,12 +278,53 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     }
   }, [boardFocus, follow, scene]);
 
+  const markerDraft = review.draft?.type === 'add' ? review.draft.id : null;
+  const previousMarker = useRef(null);
+  useLayoutEffect(() => {
+    if (previousMarker.current && !markerDraft && previousMarker.current !== review.active) stopCamera();
+    previousMarker.current = markerDraft;
+    setPointer(null);
+  }, [markerDraft, review.active, stopCamera]);
+
+  const positionMarker = useCallback((dx, dy) => {
+    stopCamera();
+    behavior.current = 'free';
+    if (!dx && !dy) return;
+    const { x, y, s } = adapter.getCamera();
+    animateCamera(adapter, { x: x - dx / s, y: y - dy / s, s }, clusterZoom, area.current);
+  }, [adapter, stopCamera]);
+
   const pan = useCallback((dx, dy) => {
     stopCamera();
     behavior.current = 'free';
     const previous = adapter.getCamera();
     adapter.setCamera({ ...previous, x: previous.x - dx / previous.s, y: previous.y - dy / previous.s });
   }, [adapter]);
+
+  useLayoutEffect(() => {
+    setPointer(null);
+    if (!active || mode !== 'comment') return;
+    const clear = () => setPointer(null);
+    window.addEventListener('blur', clear);
+    const unsubscribe = selectedDocument && selectedFrame.subscribeInspection(message => {
+      if (message.type !== 'comment-pointer' || bridges.get(selected) !== selectedFrame ||
+          selectedFrame.documentKey !== selectedDocument || (message.point && area.current?.hasAttribute('data-space-pan'))) return;
+      if (message.point) setPointer({ ...message.point, frame: selectedDocument });
+      else setPointer(previous => previous?.frame === selectedDocument ? null : previous);
+    });
+    return () => {
+      window.removeEventListener('blur', clear);
+      unsubscribe?.();
+    };
+  }, [active, mode, selectedFrame, selectedDocument, selected, bridges]);
+
+  useEffect(() => {
+    if (!cameraControlRef) return;
+    cameraControlRef.current = { pan };
+    return () => {
+      if (cameraControlRef.current?.pan === pan) cameraControlRef.current = null;
+    };
+  }, [cameraControlRef, pan]);
 
   useEffect(() => {
     if (!active) return;
@@ -298,6 +356,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
           (!viewport.matches(':hover') && !viewport.contains(event.target)) ||
           event.target.closest?.('button,a,[role="button"]')) return;
       event.preventDefault();
+      setPointer(null);
       viewport.setAttribute('data-space-pan', '');
     }, options);
     window.addEventListener('keyup', event => { if (isSpaceKey(event)) releaseSpace(); }, options);
@@ -450,6 +509,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
         (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
     if (space) event.preventDefault();
+    if (review.draft?.type === 'add') stopCamera();
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, blank: !space };
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
@@ -484,9 +544,21 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
 
   return <>
     <section ref={area} className="canvas-plane" tabIndex={-1} aria-label={title + ' · 场景画布'} data-mode={mode}
+      data-marker-cursor={Boolean(active && mode === 'comment' && pointer && !pointer.frame) || undefined}
       data-density={canvasDensity(zoom)}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
-      onPointerDown={beginPan} onPointerMove={event => { moveBoardDrag(event); guides.move(event); movePan(event); }}
+      onPointerDown={beginPan} onPointerMove={event => {
+        moveBoardDrag(event);
+        guides.move(event);
+        movePan(event);
+        if (mode === 'comment') {
+          if (event.target.closest?.('.board-hit-target') && !event.buttons &&
+              event.pointerType !== 'touch' && !area.current.hasAttribute('data-space-pan')) {
+            setPointer({ x: event.clientX, y: event.clientY });
+          } else setPointer(null);
+        }
+      }}
+      onPointerLeave={() => { if (mode === 'comment') setPointer(null); }}
       onPointerUp={event => { void dropBoard(event); guides.end(event); endPan(event); }}
       onPointerCancel={event => { if (boardGesture.current?.id === event.pointerId) stopBoardDrag(); }}
       onClickCapture={event => {
@@ -518,12 +590,15 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => board.id === selected)?.id ?? scene.boards[0].id) : undefined}
-        mode={mode} onMode={onMode} mobile={mobile} inspectorOpen={inspectorOpen}
-        onToggleInspector={onToggleInspector} onOpenReview={onOpenReview}
+        mode={mode} onMode={onMode} mobile={mobile}
         overlays={overlays} onToggleOverlays={onToggleOverlays} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
-      visible={active && overlays && mode !== 'edit'} onZoomCluster={expandCluster} />
+      visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
+      overlays={overlays} mode={mode} pointer={pointer}
+      changeItemsByAnnotationId={changeItemsByAnnotationId}
+      onMarkVerified={onMarkVerified}
+      onPositionMarker={positionMarker} onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}
   </>;

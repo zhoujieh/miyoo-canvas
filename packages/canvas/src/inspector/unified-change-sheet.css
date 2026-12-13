@@ -1,0 +1,159 @@
+/* 统一修改单非模态浮层与左下角状态入口样式（严格遵守 tokens 与 ui-boundary 静态边界） */
+
+.change-sheet-trigger-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.change-sheet-popover {
+  position: fixed;
+  left: var(--workspace-gutter, 16px);
+  bottom: calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  z-index: 22;
+  pointer-events: auto;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(460px, calc(100dvh - 112px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (max-width: 600px) {
+  .change-sheet-popover {
+    left: var(--workspace-gutter, 16px);
+    right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
+    width: auto;
+    bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
+    max-height: min(50dvh, calc(100dvh - 156px - env(safe-area-inset-bottom)));
+  }
+}
+
+.change-sheet-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.change-sheet-author-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.change-sheet-banner {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  background: var(--fill-hover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-element-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding-top: var(--spacing-sm);
+}
+
+.change-sheet-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+}
+
+.change-sheet-row:not(.review-row)[data-selected="true"] {
+  background: var(--fill-selected);
+}
+
+.change-sheet-row[data-verified="true"] {
+  opacity: 0.72;
+}
+
+.change-sheet-row-button {
+  align-items: flex-start;
+  gap: var(--spacing-xs);
+  height: auto;
+  min-block-size: var(--list-row-height);
+  padding: var(--spacing-xs);
+}
+
+.change-sheet-kind-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-xs);
+  background: var(--fill-control);
+  color: var(--colors-text);
+  font: var(--typography-body-sm);
+}
+
+.change-sheet-row-body {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  padding-inline-start: var(--spacing-xl);
+}
+
+.change-sheet-reply-box {
+  display: flex;
+  gap: var(--spacing-xs);
+  align-items: center;
+  padding-inline-start: var(--spacing-xl);
+}
+
+.change-sheet-footer {
+  flex: none;
+  padding-top: var(--spacing-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-footer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-status-error,
+.change-sheet-status-warning,
+.change-sheet-status-success {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text);
+}
+
+.change-sheet-popover .ui-segmented { flex: none; }
+.change-sheet-scroll > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
+.change-sheet-row { position: relative; overflow-wrap: anywhere; }
+.change-sheet-row-button { white-space: normal; text-align: start; }
+.change-sheet-row-button:not(.review-row-main) > :last-child { flex: none; }
+.change-sheet-row-body code { white-space: normal; overflow-wrap: anywhere; }
+.change-sheet-row.review-row { padding: 0; }
+.change-sheet-row.review-row[data-selected] .review-row-time { color: var(--colors-text); }
+.change-sheet-row.review-row .review-row-main { width: 100%; }
+.ui-draft-heading { display: flex; align-items: center; gap: var(--spacing-xs); }
+.ui-draft-heading > :not(:last-child) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-draft-heading > [data-draft-identifier] { color: var(--colors-text-secondary); }
+.change-sheet-popover .change-sheet-footer { background: var(--colors-surface); }
+.change-sheet-row .review-row-actions { display: flex; }

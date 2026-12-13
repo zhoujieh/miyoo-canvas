@@ -14,11 +14,12 @@ export function ConnectionStatus({ connected }) {
   return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}><span key={connection}>{connection}</span></Pill>;
 }
 
-export function StatusBar({ connected, registry, controlsRef, agents, message }) {
+export function StatusBar({ connected, registry, controlsRef, agents, message, changeSheetTrigger = null }) {
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
       <HStack align="center" gap={0.5}>
         <ConnectionStatus connected={connected} />
+        {changeSheetTrigger}
         <ThemeToggle />
       </HStack>
       <span role="status"><Presence show={Boolean(message)} as="span" motion="notice"><Pill className="workspace-pill">{message}</Pill></Presence></span>

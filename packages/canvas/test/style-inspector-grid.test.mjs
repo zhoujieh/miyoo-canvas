@@ -142,7 +142,6 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
       css: false,
       element: makeElement('12px', '8px'),
       targetKey: 'doc:#box-uniform',
-      onlyChanges: false,
       changes: [],
       disabled: false,
       onChange: () => {},
@@ -165,7 +164,6 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
       css: false,
       element: makeElement('10px 16px', '4px 8px 12px 16px'),
       targetKey: 'doc:#box-split',
-      onlyChanges: false,
       changes: [],
       disabled: false,
       onChange: () => {},
@@ -196,7 +194,6 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
       css: false,
       element: makeElement('12px', '50%'),
       targetKey: 'doc:#box-complex',
-      onlyChanges: false,
       changes: [],
       disabled: false,
       onChange: () => {},
@@ -210,14 +207,15 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
       css: false,
       element: makeElement('12px', '8px'),
       targetKey: 'doc:#box-only-radius',
-      onlyChanges: true,
       changes: [{ prop: 'borderRadius', value: '12px', before: '8px' }],
       disabled: false,
       onChange: () => {},
     }));
-    assert.ok(!onlyRadiusChanged.includes('不透明度'));
+    assert.match(onlyRadiusChanged, /data-four-side="borderRadius"[^]*不透明度[^]*分别设置圆角/);
+    assert.match(onlyRadiusChanged, /data-four-side="padding"/);
+    assert.doesNotMatch(onlyRadiusChanged, /字段筛选|仅看已改动|全部字段/);
     assert.ok(onlyRadiusChanged.includes('data-four-side="borderRadius"'));
-    assert.ok(onlyRadiusChanged.includes('ui-panel-grid-span-2'));
+    assert.doesNotMatch(onlyRadiusChanged.match(/data-four-side="borderRadius"[^]*?分别设置圆角/)[0], /ui-panel-grid-span-2/);
 
     const makeTokenElement = (opacity, borderRadius) => ({
       selector: '#box',
@@ -240,7 +238,6 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
         css: false,
         element: makeTokenElement('var(--opacity-muted)', radiusValue),
         targetKey: `doc:#box-token-${label}`,
-        onlyChanges: false,
         changes: [],
         disabled: false,
         onChange: () => {},
@@ -258,22 +255,26 @@ test('内边距与圆角按统一/四值自动决定折叠或展开，并使用�
         `${label}：首行须保持 不透明度 Token -> 圆角 -> 分别设置圆角 顺序`);
     }
 
-    for (const [caseName, elementArg, onlyChangesArg, changesArg] of [
+    for (const [caseName, elementArg, paired, changesArg] of [
       ['圆角同为 Token', makeTokenElement('var(--opacity-muted)', 'var(--radius-card)'), false, []],
       ['圆角为复杂值', makeTokenElement('var(--opacity-muted)', '50%'), false, []],
-      ['仅看已改不透明度', makeTokenElement('var(--opacity-muted)', '4px'), true, [{ prop: 'opacity', value: 'var(--opacity-muted)', before: '1' }]],
+      ['仅不透明度改动', makeTokenElement('var(--opacity-muted)', '4px'), true, [{ prop: 'opacity', value: 'var(--opacity-muted)', before: '1' }]],
     ]) {
       const standaloneMarkup = renderToStaticMarkup(React.createElement(StyleSections, {
         css: false,
         element: elementArg,
         targetKey: `doc:#box-standalone-${caseName}`,
-        onlyChanges: onlyChangesArg,
         changes: changesArg,
         disabled: false,
         onChange: () => {},
       }));
       const standaloneAppearance = standaloneMarkup.match(/<section aria-label="外观"[\s\S]*?<\/section>/)?.[0] ?? '';
       assert.ok(standaloneAppearance.includes('--opacity-muted'), `${caseName}：应渲染不透明度 Token`);
+      if (paired) {
+        assert.match(standaloneAppearance, /data-four-side="borderRadius"[^]*--opacity-muted[^]*分别设置圆角/);
+        assert.doesNotMatch(standaloneAppearance, /ui-panel-grid-span-2/);
+        continue;
+      }
       assert.ok(standaloneAppearance.includes('ui-panel-grid-span-2'), `${caseName}：独立行不透明度 Token 须保持占两列`);
       assert.ok(/>\s*不透明度\s*</.test(standaloneAppearance), `${caseName}：独立行不透明度 Token 须保留标题`);
     }
@@ -329,7 +330,6 @@ test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且�
       css: false,
       element,
       targetKey: 'doc:#demo',
-      onlyChanges: false,
       changes: [],
       disabled: false,
       onChange: () => {},
@@ -353,7 +353,6 @@ test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且�
       css: false,
       element,
       targetKey: 'doc:#demo',
-      onlyChanges: false,
       changes: [],
       disabled: false,
       onChange: () => {},
@@ -368,7 +367,6 @@ test('排版区按 字重|字号 -> 行高|字距 -> 对齐 顺序渲染，且�
       css: false,
       element,
       targetKey: 'doc:#demo',
-      onlyChanges: false,
       changes: [{ prop: 'fontSize', value: '18px', before: '16px' }],
       disabled: false,
       onChange: () => {},

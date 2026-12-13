@@ -18,7 +18,7 @@ function hasOpenPopup(panel) {
   return Boolean(panel.querySelector('dialog[open]'));
 }
 
-export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange) {
+export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange, sheetOpen) {
   const boardId = board?.id;
   const targetX = board && board.x + (elementRect ? elementRect.x + board.device.left : 0);
   const targetY = board && board.y + (elementRect ? elementRect.y + board.device.top : 0);
@@ -39,7 +39,9 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     const flow = plane.querySelector('.react-flow__viewport');
     const workspace = plane.closest('.workspace');
     const status = workspace.querySelector('.workspace-statusbar');
-    const obstacles = [...workspace.querySelectorAll(viewportObstacle)].filter(node => node !== panel && !status.contains(node));
+    // 修改单随开关挂载。只在开关变化时重新收集障碍，内容尺寸由 ResizeObserver 追踪。
+    const obstacles = [...workspace.querySelectorAll(viewportObstacle)]
+      .filter(node => node !== panel && !status.contains(node));
     const surface = panel.querySelector('.workspace-inspector');
     const width = 280;
     let frame, geometry, sizeDirty = true, alive = true;
@@ -105,6 +107,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     if (flow) cameraChanges.observe(flow, { attributes: true, attributeFilter: ['style'] });
     const observed = new Set();
     const layoutChanges = new ResizeObserver(invalidateSize);
+    const visibility = new MutationObserver(invalidateSize);
     function syncObserved() {
       const content = panel.querySelector('.inspector-content');
       const next = new Set([plane, status, surface, ...(content?.children ?? []), ...obstacles]);
@@ -126,7 +129,6 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       invalidateSize();
     });
     contentChanges.observe(surface, { childList: true, subtree: true });
-    const visibility = new MutationObserver(invalidateSize);
     syncObserved();
     for (const node of obstacles) visibility.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert'] });
     panel.addEventListener('focusin', schedule);
@@ -159,5 +161,5 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       panel.removeEventListener('click', schedule);
       document.removeEventListener('toggle', schedule, true);
     };
-  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion, onHiddenChange]);
+  }, [panelRef, enabled, boardId, targetX, targetY, targetWidth, targetHeight, motion, onHiddenChange, sheetOpen]);
 }

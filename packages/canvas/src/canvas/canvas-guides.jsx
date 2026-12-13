@@ -105,7 +105,7 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
     <div key={line.id} data-guide-id={line.id} data-guide-axis={line.axis} data-selected={selected === line.id} className="canvas-guide"
       onPointerDown={event => start(event, line)}><i /></div>
   )}<AlignmentLayer>
-    <MotionList as="g" motion="fast" items={alignment ?? []} itemKey={line => line.id} renderItem={line =>
+    <MotionList as="g" motion="guide" items={alignment ?? []} itemKey={line => line.id} renderItem={line =>
       <g data-alignment-id={line.id}>
         <line data-board-alignment="" vectorEffect="non-scaling-stroke" />
         <circle r={1.5} /><circle r={1.5} />
