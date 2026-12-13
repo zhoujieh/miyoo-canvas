@@ -9,7 +9,7 @@ import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, editingEvent } from '../review/review-tools';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
-import { capacity, liveSource, liveZoom, observeFrameBudget } from '../board/live-budget.mjs';
+import { capacity, liveSource } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer } from '../agents/agent-cursors';
@@ -106,8 +106,6 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   }, [scene, runtime, previews]);
   const policy = runtime?.policy.liveBudget;
   const ceiling = capacity(navigator, policy);
-  const limit = useRef(ceiling);
-  const demand = useRef(0);
   const [live, setLive] = useState(() => new Map());
   const scheduler = useRef(null);
   const wake = useRef(null);
@@ -117,7 +115,6 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     clearTimeout(wake.current);
     if (!active || !sources.size) {
       scheduler.current = null;
-      demand.current = 0;
       setLive(previous => previous.size ? new Map() : previous);
       return;
     }
@@ -126,12 +123,11 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     const now = performance.now();
     const { displays: next, wake: deadline } = scheduler.current({
       boards: scene.boards, sources, full, local, view: camera.current, selection: selected, drafts,
-      budget: { areaRatio: policy?.areaRatio, maxFrames: Math.min(limit.current, ceiling) },
+      budget: { areaRatio: policy?.areaRatio, maxFrames: ceiling },
     }, now);
     if (Number.isFinite(deadline)) {
       wake.current = setTimeout(() => updateLiveRef.current(), Math.ceil(deadline - now));
     }
-    demand.current = next.size;
     setLive(previous => previous.size === next.size && [...next].every(([id, display]) => previous.get(id) === display)
       ? previous : next);
   }, [active, ceiling, policy?.areaRatio, scene, selected, sources, drafts]);
@@ -140,15 +136,6 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     updateLive();
     return () => clearTimeout(wake.current);
   }, [updateLive]);
-  useEffect(() => {
-    limit.current = ceiling;
-    updateLiveRef.current();
-    if (!active || sources.size < 2 || ceiling < 2) return;
-    return observeFrameBudget(ceiling, () => demand.current > 1 && camera.current.zoom >= liveZoom, next => {
-      limit.current = next;
-      updateLiveRef.current();
-    });
-  }, [active, ceiling, sources.size]);
   const adapter = useFlowAdapter(initialCamera, viewport => {
     if (!area.current) return;
     camera.current = viewport;
@@ -579,7 +566,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
           selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}

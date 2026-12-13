@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { resumePage } from './route-recovery.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import {
@@ -36,6 +36,8 @@ export function useBoardBridges() {
     const stacks = new Map();
     const stackSnapshots = new WeakMap();
     const exitTimers = new Map();
+    const snapshots = new Map();
+    const loadedLive = new Set();
     const listeners = new Set();
     let version = 0;
     const changed = () => {
@@ -184,10 +186,46 @@ export function useBoardBridges() {
         clearExitTimer(id);
         if (stacks.delete(id)) changed();
       },
+      getSnapshot(key) {
+        const url = snapshots.get(key);
+        if (!url) return null;
+        snapshots.delete(key);
+        snapshots.set(key, url);
+        return url;
+      },
+      setSnapshot(key, url) {
+        const previous = snapshots.get(key);
+        if (previous && previous !== url) URL.revokeObjectURL(previous);
+        snapshots.delete(key);
+        snapshots.set(key, url);
+        while (snapshots.size > 96) {
+          const oldest = snapshots.keys().next().value;
+          URL.revokeObjectURL(snapshots.get(oldest));
+          snapshots.delete(oldest);
+        }
+      },
+      deleteSnapshot(key) {
+        const url = snapshots.get(key);
+        if (!url) return;
+        URL.revokeObjectURL(url);
+        snapshots.delete(key);
+      },
+      clearSnapshots() {
+        for (const url of snapshots.values()) URL.revokeObjectURL(url);
+        snapshots.clear();
+      },
+      hasLoadedLive: key => loadedLive.has(key),
+      markLoadedLive(key) {
+        loadedLive.add(key);
+      },
+      clearLoadedLive(key) {
+        loadedLive.delete(key);
+      },
       changed,
     };
     return api;
   });
+  useEffect(() => () => bridges.clearSnapshots(), [bridges]);
   return bridges;
 }
 

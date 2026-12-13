@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { boardSnapshot, createBoardSnapshots } from '../board-snapshots.mjs';
 import { proxyRuntime } from '../proxy.mjs';
 import { start } from '../server.mjs';
@@ -113,5 +113,22 @@ test('App 入口快照使用全屏设备和已登记服务，配置不同不能�
     assert.equal(renders.length, 1);
   } finally {
     await snapshots.close();
+  }
+});
+
+test('默认快照缓存不因超过 60 秒而静默在后台重加载，仅显式刷新时重渲染', async () => {
+  let calls = 0;
+  const cache = createBoardSnapshots({ render: async () => Buffer.from(String(++calls)) });
+  mock.timers.enable({ apis: ['Date'] });
+  try {
+    assert.equal((await cache.get('board', {})).toString(), '1');
+    mock.timers.tick(120_000);
+    assert.equal((await cache.get('board', {})).toString(), '1');
+    assert.equal(calls, 1);
+    assert.equal((await cache.get('board', {}, true)).toString(), '2');
+    assert.equal(calls, 2);
+  } finally {
+    mock.timers.reset();
+    await cache.close();
   }
 });

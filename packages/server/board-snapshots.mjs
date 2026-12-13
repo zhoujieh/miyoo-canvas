@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { deviceGeometry } from '../canvas/src/board/devices.mjs';
 import { liveSource } from '../canvas/src/board/live-budget.mjs';
 
-const cacheLifetime = 60_000;
+const cacheLifetime = Infinity;
 const browserIdle = 30_000;
 const pageDeadline = 15_000;
 const concurrency = 2;
