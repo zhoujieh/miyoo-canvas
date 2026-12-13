@@ -249,7 +249,7 @@ export async function initProject({
     serverResult = await ensureServer({
       projectDir: mainRoot,
       profileDir,
-      slug: initialSlug,
+      slug: args.slug,
       title,
       port,
       serverScript,
@@ -258,6 +258,10 @@ export async function initProject({
     });
   }
   const finalSlug = serverResult?.project?.slug ?? serverResult?.status?.slug ?? initialSlug;
+  if (finalSlug !== profileData.slug) {
+    const latestProfile = await read(profileFile);
+    await patch(profileFile, { slug: finalSlug }, { expectedEtag: latestProfile.etag });
+  }
 
   return {
     ok: true,

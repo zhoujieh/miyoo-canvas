@@ -70,7 +70,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   await painted(original);
   const shot = '[data-board="board-1"] img[data-content-state="snapshot"]';
   const snapshotRequests = () => b.networkRequests.filter(url =>
-    new URL(url).pathname === '/api/board-snapshot' && new URL(url).searchParams.get('id') === id).length;
+    new URL(url).pathname.endsWith('/api/board-snapshot') && new URL(url).searchParams.get('id') === id).length;
   let originalSnapshot, originalRequests;
   if (snapshot) {
     await b.wait(shot);
@@ -291,7 +291,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   await b.evaluate(() => {
     const fetch = window.fetch;
     window.fetch = async (target, options) => {
-      if (target !== '/api/layout' || options?.method !== 'PATCH') return fetch(target, options);
+      if (!String(target).endsWith('/api/layout') || options?.method !== 'PATCH') return fetch(target, options);
       await new Promise(resolve => { window.miyooResumeLayoutWrite = resolve; });
       window.fetch = fetch;
       const response = await fetch(target, options);
@@ -383,7 +383,7 @@ export async function verifyBoardRebounds(b, { file, inspect, capture }) {
       let patched = false;
       window.reboundRefreshProbe = { requests, fetch };
       window.fetch = async (url, options) => {
-        if (url === '/api/layout' && options?.method === 'PATCH') {
+        if (String(url).endsWith('/api/layout') && options?.method === 'PATCH') {
           const response = await fetch(url, options);
           patched = true;
           return response;

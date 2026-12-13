@@ -350,8 +350,8 @@ try {
 
     // 8. 切换设备方向：保留 8 层页面栈，按新设备重发安全区
     const editStatus = await b.evaluate(async () => {
-      const latestCanvas = await fetch(location.pathname.replace(//$/, '') + '/api/canvas').then(r => r.json());
-      const res = await fetch(location.pathname.replace(//$/, '') + '/api/canvas', {
+      const latestCanvas = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${latestCanvas.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-app', changes: { device: 'iphone-15-pro', context: { orientation: 'landscape' } } }),
@@ -390,8 +390,8 @@ try {
 
     // 10. 私有参数放行：切回竖屏并逐层返回第 1 层，再验证 tokenId 放行与 monkey 压栈
     const resetStatus = await b.evaluate(async () => {
-      const info = await fetch(location.pathname.replace(//$/, '') + '/api/canvas').then(r => r.json());
-      const res = await fetch(location.pathname.replace(//$/, '') + '/api/canvas', {
+      const info = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json());
+      const res = await fetch(location.pathname.replace(/\/$/, '') + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${info.etags.canvas}"` },
         body: JSON.stringify({ scene: 'b-app', changes: { device: 'iphone-14', context: { orientation: 'portrait' } } }),

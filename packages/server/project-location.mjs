@@ -36,7 +36,8 @@ export function truncateSlug(slug, maxLen = SLUG_MAX_LENGTH) {
   if (slug[maxLen] && slug[maxLen] !== '-') {
     const lastDash = slice.lastIndexOf('-');
     if (lastDash >= SLUG_MIN_LENGTH) {
-      return slice.slice(0, lastDash).replace(/^-+|-+$/g, '');
+      const boundary = slice.slice(0, lastDash).replace(/^-+|-+$/g, '');
+      if (boundary.length >= 5) return boundary;
     }
   }
   return slice.replace(/^-+|-+$/g, '');

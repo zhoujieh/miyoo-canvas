@@ -349,7 +349,7 @@ try {
     const uuid = saved['x-attachments'].find(item => item.kind === 'video').id;
     const { scope } = await (await fetch(app.origin + '/' + app.slug + '/api/canvas')).json();
     const media = path.join(runtime, 'review-media', scope);
-    const location = '/api/annotations/media?id=' + uuid;
+    const location = '/' + app.slug + '/api/annotations/media?id=' + uuid;
     assert.deepEqual(await readdir(media), [uuid + '.mp4']);
     assert.equal((await readdir(desc)).some(entry => entry.endsWith('.mp4')), false);
 

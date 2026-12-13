@@ -264,10 +264,10 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
       throw new Error(`运行时落盘校验失败，缺少或为空的文件: ${missing.join(', ')}`);
     }
 
-    // 所有文件写完并校验通过后，最后写入 version.json。
+    // 所有文件写完并校验通过后，最后写入 version.json（含 pluginRoot 供安装版运行时识别自带示例）。
     await writeFile(
       path.join(stagingDir, 'version.json'),
-      JSON.stringify({ version: targetVersion, release: releaseName }, null, 2) + '\n',
+      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path.resolve(pluginRoot) }, null, 2) + '\n',
       'utf8',
     );
 
@@ -462,7 +462,7 @@ export function createServerController({
 
   async function checkAndRestartIfNeeded() {
     const current = await fetchServerStatus(origin);
-    if (!current?.ok || current.port !== port || current.version !== expectedVersion) {
+    if (!current?.ok || current.port !== port || current.version !== expectedVersion || !Array.isArray(current.projects)) {
       return ensureServerRunning();
     }
     return { action: 'running', status: current, origin };

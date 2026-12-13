@@ -704,10 +704,10 @@ async function runDesignSession(output, inspect, selected, {
     blank = await start({ port: 0, project: empty });
     const tools = createCanvasTools({ project, server: app.origin });
     const apps = await Promise.all([app, blank].map(async server => {
-      const response = await fetch(server.origin + '/api/canvas');
+      const response = await fetch(server.origin + '/' + server.slug + '/api/canvas');
       const data = await response.json();
       assert.equal(response.status, 200, JSON.stringify(data.diagnostics));
-      return { origin: server.origin, scope: data.scope };
+      return { origin: server.origin + '/' + server.slug, scope: data.scope };
     }));
     await withBrowser(path.join(temporary, 'chrome'), async b => {
       await b.call('Network.enable');

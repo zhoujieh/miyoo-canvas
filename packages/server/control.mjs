@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -26,9 +26,16 @@ import { RUNTIME_VERSION } from './version.mjs';
 
 const RECENT_PROJECTS_VERSION = 1;
 const MAX_RECENT_PROJECTS = 20;
-const REGISTRY_LOCK_TIMEOUT_MS = 5000;
-const REGISTRY_LOCK_STALE_MS = 15000;
+const REGISTRY_LOCK_TIMEOUT_MS = 6000;
+const REGISTRY_LOCK_STALE_MS = 4000;
 let recentWriteQueue = Promise.resolve();
+
+class LockLostError extends Error {
+  constructor() {
+    super('登记表锁已被其他进程接管');
+    this.name = 'LockLostError';
+  }
+}
 
 function resolveRepoExampleDirs() {
   const candidates = [
@@ -415,11 +422,30 @@ export async function samePath(a, b) {
   }
 }
 
+let cachedInstalledPluginRoot;
+async function readInstalledPluginRoot() {
+  if (cachedInstalledPluginRoot !== undefined) return cachedInstalledPluginRoot;
+  for (const rel of ['./version.json', '../version.json']) {
+    try {
+      const parsed = JSON.parse(await readFile(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'));
+      if (typeof parsed?.pluginRoot === 'string' && parsed.pluginRoot.trim()) {
+        cachedInstalledPluginRoot = parsed.pluginRoot.trim();
+        return cachedInstalledPluginRoot;
+      }
+    } catch { /* ignore */ }
+  }
+  cachedInstalledPluginRoot = null;
+  return null;
+}
+
 export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   if (!projectDir || typeof projectDir !== 'string') return false;
   const candidates = [...resolveRepoExampleDirs()];
-  if (pluginRoot) {
-    candidates.push(path.join(pluginRoot, 'examples', 'schema-v0'));
+  const installedRoot = await readInstalledPluginRoot();
+  for (const root of [pluginRoot, installedRoot]) {
+    if (typeof root === 'string' && root.trim()) {
+      candidates.push(path.join(root.trim(), 'examples', 'schema-v0'));
+    }
   }
   for (const candidate of candidates) {
     if (await samePath(projectDir, candidate)) return true;
@@ -447,45 +473,103 @@ async function readCanvasTitle(projectDir) {
   }
 }
 
+async function tryAcquireLockFile(lockFile, owner) {
+  const candidate = `${lockFile}.${owner.token}.tmp`;
+  await writeFile(candidate, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
+  try {
+    await link(candidate, lockFile);
+    return true;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    return false;
+  } finally {
+    await unlink(candidate).catch(() => {});
+  }
+}
+
+async function readLockSnapshot(lockFile) {
+  const info = await lstat(lockFile).catch(() => null);
+  if (!info) return null;
+  const raw = await readFile(lockFile, 'utf8').catch(() => '');
+  let parsed = null;
+  try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
+  const staleByPid = Number.isSafeInteger(parsed?.pid) && !pidAlive(parsed.pid);
+  const staleByTime = Number.isFinite(parsed?.createdAt)
+    ? Date.now() - parsed.createdAt > REGISTRY_LOCK_STALE_MS
+    : Date.now() - info.mtimeMs > 2000;
+  return {
+    raw,
+    token: typeof parsed?.token === 'string' && parsed.token ? parsed.token : null,
+    stale: staleByPid || staleByTime,
+    guardKey: (typeof parsed?.token === 'string' && parsed.token) || `corrupt-${Math.floor(info.mtimeMs)}`,
+  };
+}
+
+async function reclaimStaleLock(lockFile) {
+  const snap = await readLockSnapshot(lockFile);
+  if (!snap || !snap.stale) return false;
+  const guard = `${lockFile}.reap.${snap.guardKey}`;
+  const reaper = { pid: process.pid, createdAt: Date.now(), token: randomBytes(12).toString('hex') };
+  if (!(await tryAcquireLockFile(guard, reaper))) {
+    // 另一个进程正在回收同一把旧锁；若回收者自身也已过期，允许回收 guard。
+    const guardSnap = await readLockSnapshot(guard);
+    if (guardSnap?.stale) {
+      await unlink(guard).catch(() => {});
+    }
+    return false;
+  }
+  try {
+    const current = await readLockSnapshot(lockFile);
+    if (!current || current.raw !== snap.raw || !current.stale) return false;
+    await unlink(lockFile).catch(() => {});
+    return true;
+  } finally {
+    await unlink(guard).catch(() => {});
+  }
+}
+
 export async function withRegistryLock(miyooHomeDir, fn) {
   const file = recentProjectsFilePath(miyooHomeDir);
   const dir = path.dirname(file);
   const lockFile = file + '.lock';
   await mkdir(dir, { recursive: true });
-  const token = randomBytes(12).toString('hex');
   const deadline = performance.now() + REGISTRY_LOCK_TIMEOUT_MS;
+
   while (true) {
-    try {
-      await writeFile(lockFile, JSON.stringify({ pid: process.pid, createdAt: Date.now(), token }), { flag: 'wx', mode: 0o600 });
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const info = await lstat(lockFile).catch(() => null);
-      if (info) {
-        const raw = await readFile(lockFile, 'utf8').catch(() => '');
-        let parsed = null;
-        try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
-        const staleByPid = Number.isSafeInteger(parsed?.pid) && !pidAlive(parsed.pid);
-        const staleByTime = Number.isFinite(parsed?.createdAt)
-          ? Date.now() - parsed.createdAt > REGISTRY_LOCK_STALE_MS
-          : Date.now() - info.mtimeMs > 2000;
-        if (staleByPid || staleByTime) {
-          await unlink(lockFile).catch(() => {});
-          continue;
-        }
+    const token = randomBytes(12).toString('hex');
+    let acquired = false;
+    while (!acquired) {
+      const owner = { pid: process.pid, createdAt: Date.now(), token };
+      if (await tryAcquireLockFile(lockFile, owner)) {
+        acquired = true;
+        break;
+      }
+      if (await reclaimStaleLock(lockFile)) {
+        continue;
       }
       if (performance.now() >= deadline) {
         throw new Error('等待项目登记表锁超时');
       }
       await delay(15 + Math.floor(Math.random() * 15));
     }
-  }
-  try {
-    return await fn();
-  } finally {
-    const held = await readFile(lockFile, 'utf8').then(JSON.parse).catch(() => null);
-    if (held?.token === token) {
-      await unlink(lockFile).catch(() => {});
+
+    const verifyLock = async () => {
+      const held = await readFile(lockFile, 'utf8').then(JSON.parse).catch(() => null);
+      return held?.token === token;
+    };
+
+    try {
+      return await fn({ verifyLock });
+    } catch (error) {
+      if (error instanceof LockLostError && performance.now() < deadline) {
+        await delay(10 + Math.floor(Math.random() * 15));
+        continue;
+      }
+      throw error;
+    } finally {
+      if (await verifyLock()) {
+        await unlink(lockFile).catch(() => {});
+      }
     }
   }
 }
@@ -496,7 +580,9 @@ export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, 
     const valid = deriveBaseSlug(projectDir, explicitSlug);
     if (taken.has(valid)) {
       const owner = existingEntries.find(item => item.slug === valid);
-      throw new Error(`项目短名「${valid}」已被其他项目（${owner?.projectDir ?? '未知路径'}）占用，请换一个 slug`);
+      const err = new Error(`项目短名「${valid}」已被其他项目（${owner?.projectDir ?? '未知路径'}）占用，请换一个 slug`);
+      err.code = 'SLUG_CONFLICT';
+      throw err;
     }
     return valid;
   }
@@ -577,7 +663,7 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
  * 将项目登记并置顶写入持久化多项目登记表（跨进程加锁读合并，跳过插件自带示例）。
  */
 export function recordRecentProject({ projectDir, profileDir = null, projectId, slug, title, miyooHomeDir, pluginRoot } = {}) {
-  const run = () => withRegistryLock(miyooHomeDir, async () => {
+  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
     if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return null;
     if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
 
@@ -593,13 +679,33 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
 
     const existing = await readRecentProjects({ miyooHomeDir });
     let matched = null;
-    const rest = [];
+    const restRaw = [];
     for (const item of existing.projects) {
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
         matched = item;
       } else {
-        rest.push(item);
+        restRaw.push(item);
       }
+    }
+
+    // 为 #40 遗留的无 slug 旧条目补全并固化短名，防止与服务端内存分配分叉。
+    const rest = [];
+    const allocatedOthers = restRaw.filter(item => item.slug);
+    for (const item of restRaw) {
+      if (item.slug) {
+        rest.push(item);
+        continue;
+      }
+      const itemProfileSlug = await readProfileSlug(item.profileDir);
+      let backfilledSlug = null;
+      try {
+        backfilledSlug = allocateSlugInList(item.projectDir, allocatedOthers, { profileSlug: itemProfileSlug });
+      } catch {
+        backfilledSlug = null;
+      }
+      const updatedItem = backfilledSlug ? { ...item, slug: backfilledSlug } : item;
+      if (backfilledSlug) allocatedOthers.push(updatedItem);
+      rest.push(updatedItem);
     }
 
     const profileSlug = await readProfileSlug(resolvedProfileDir);
@@ -632,6 +738,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     const tmpFile = path.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
     try {
       await writeFile(tmpFile, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+      if (!(await verifyLock())) throw new LockLostError();
       await rename(tmpFile, file);
     } catch (error) {
       await unlink(tmpFile).catch(() => {});
@@ -805,15 +912,22 @@ export async function ensureProjectServer({
   const origin = canvasOriginFor(port);
   const miyooHomeDir = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : undefined;
   let recordedEntry = null;
+  let registryWarning = null;
   if (trackRecent) {
-    recordedEntry = await recordRecentProject({
-      projectDir,
-      profileDir: profileDir ?? null,
-      slug,
-      title,
-      miyooHomeDir,
-      pluginRoot,
-    });
+    try {
+      recordedEntry = await recordRecentProject({
+        projectDir,
+        profileDir: profileDir ?? null,
+        slug,
+        title,
+        miyooHomeDir,
+        pluginRoot,
+      });
+    } catch (error) {
+      if (error?.code === 'SLUG_CONFLICT') throw error;
+      registryWarning = error?.message || String(error);
+      console.error(`[miyoo-control] 写入项目登记表失败，已降级为仅内存登记: ${registryWarning}`);
+    }
   }
 
   const [probe, lock, hasLockFile] = await Promise.all([
@@ -822,9 +936,11 @@ export async function ensureProjectServer({
     lockFileExists(port, miyooHomeDir),
   ]);
   const status = probe.status;
+  const supportsMultiProject = Array.isArray(status?.projects);
   if (status?.ok && !probe.viaLegacyHost &&
       statusMatchesTargetPort(status, port) &&
-      status.version === expectedVersion) {
+      status.version === expectedVersion &&
+      supportsMultiProject) {
     const regHeaders = lock?.token ? { 'X-Miyoo-Control-Token': lock.token } : {};
     const regRes = await localRequest(origin, '/api/projects/register', {
       method: 'POST',
@@ -837,12 +953,17 @@ export async function ensureProjectServer({
       },
       timeoutMs: 2500,
     });
+    if (!regRes || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
+      const reason = regRes?.json?.message || (regRes ? `HTTP ${regRes.status}` : '服务无响应');
+      throw new Error(`向画布服务登记项目失败：${reason}`);
+    }
     const updatedStatus = await fetchServerStatus(origin) ?? status;
     return {
       action: 'running',
       status: updatedStatus,
       origin,
-      ...(regRes?.json?.project && { project: regRes.json.project }),
+      project: regRes.json.project,
+      ...(registryWarning && { registryWarning }),
     };
   }
 
@@ -872,7 +993,12 @@ export async function ensureProjectServer({
   while (performance.now() < deadline) {
     const next = await fetchServerStatus(origin);
     if (next?.ok) {
-      return { action: hadRunningServer ? 'repointed' : 'started', status: next, origin };
+      return {
+        action: hadRunningServer ? 'repointed' : 'started',
+        status: next,
+        origin,
+        ...(registryWarning && { registryWarning }),
+      };
     }
     await delay(50);
   }

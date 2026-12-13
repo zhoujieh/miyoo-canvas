@@ -218,7 +218,7 @@ try {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'light' }],
     });
 
-    await openScene(b, origin + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
+    await openScene(b, origin + '/' + canvasServer.slug + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
     await b.wait('.canvas-board[data-board="src"] iframe[data-miyoo-bridge="ready"]');
     await b.wait('[data-link-lead="l-top"]');
     await b.wait('[data-link-lead="l-right"]');
@@ -401,7 +401,7 @@ try {
         });
         for (const zoom of [0.2, 0.25, 0.5, 1, 2, 4]) {
           intercept400 = zoom === 4;
-          await openScene(b, origin + '/?scene=g-main', scope, {
+          await openScene(b, origin + '/' + canvasServer.slug + '/?scene=g-main', scope, {
             sceneId: 'g-main',
             views: { 'g-main': { x: 400 - 240 * zoom, y: 450 - 700 * zoom, zoom } },
           });
@@ -434,7 +434,7 @@ try {
         }
         if (theme === 'dark') {
           intercept400 = false;
-          await openScene(b, origin + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
+          await openScene(b, origin + '/' + canvasServer.slug + '/?scene=g-main', scope, { sceneId: 'g-main', views: { 'g-main': { x: 60, y: -360, zoom: 1 } } });
           await b.wait('.canvas-board[data-board="src"] iframe[data-miyoo-bridge="ready"]');
           await b.wait('[data-board="src"] [data-link-lead="l-top"]');
           await b.click('[data-board="src"] .board-title');

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   canvasOriginFor,
+  ensureProjectServer,
   fetchServerStatus,
   isBuiltinExampleProject,
   pidAlive,
@@ -22,7 +24,9 @@ import {
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
+  truncateSlug,
 } from '../../server/project-location.mjs';
+import { RUNTIME_VERSION } from '../../server/version.mjs';
 import { start } from '../../server/server.mjs';
 import { createCanvasTools } from '../server.mjs';
 import { createServerController } from '../../../worker/main.mjs';
@@ -270,6 +274,25 @@ test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、�
     body: JSON.stringify({}),
   });
   assert.equal(crossWrite.status, 403);
+  const crossBody = await crossWrite.json();
+  assert.equal(crossBody.code, 'PAGE_TOKEN_INVALID');
+
+  // 同项目令牌 B->B 对照：可以通过令牌校验进入业务校验（非 403 PAGE_TOKEN_INVALID）。
+  const htmlB = await (await fetch(`${origin}/beta-admin/`)).text();
+  const tokenB = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(htmlB)?.[1];
+  assert.ok(tokenB);
+  const sameWrite = await fetch(`${origin}/beta-admin/api/changes/notify`, {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': tokenB },
+    body: JSON.stringify({}),
+  });
+  assert.notEqual(sameWrite.status, 403);
+
+  // S2: 旧版根路径 /api/* 返回带 LEGACY_CLIENT 的 JSON 提示。
+  const legacyApiRes = await fetch(`${origin}/api/canvas`);
+  assert.equal(legacyApiRes.status, 404);
+  const legacyApiJson = await legacyApiRes.json();
+  assert.equal(legacyApiJson.code, 'LEGACY_CLIENT');
 
   // 4) 强杀与锁文件丢失重启后，A、B 都按登记表恢复；且工作区切到 A 时心跳不顶掉已运行的 B。
   const controller = createServerController({
@@ -294,4 +317,185 @@ test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、�
   assert.equal(afterRestart.projects.length, 2);
   assert.equal((await fetch(`${origin}/alpha-shop/api/canvas`)).status, 200);
   assert.equal((await fetch(`${origin}/beta-admin/api/canvas`)).status, 200);
+});
+
+test('B1: 登记表预置陈旧死锁时，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-stale-lock-race-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const controlUrl = new URL('../../server/control.mjs', import.meta.url).href;
+
+  for (let round = 0; round < 8; round++) {
+    const miyooHome = path.join(tmp, `home-${round}`);
+    await mkdir(miyooHome, { recursive: true });
+    const regFile = recentProjectsFilePath(miyooHome);
+    await writeFile(
+      regFile + '.lock',
+      JSON.stringify({ pid: 999999, createdAt: Date.now() - 60000, token: `stale-${round}` }),
+    );
+    const dirs = await Promise.all(
+      Array.from({ length: 16 }, async (_, idx) => {
+        const dir = path.join(tmp, `r${round}-p${idx}`);
+        await mkdir(dir, { recursive: true });
+        return dir;
+      }),
+    );
+    const children = dirs.map(dir => spawn(process.execPath, [
+      '--input-type=module',
+      '-e',
+      `import { recordRecentProject } from ${JSON.stringify(controlUrl)}; await recordRecentProject({ projectDir: ${JSON.stringify(dir)}, miyooHomeDir: ${JSON.stringify(miyooHome)} });`,
+    ], { stdio: 'inherit' }));
+    const codes = await Promise.all(children.map(child => once(child, 'exit').then(([code]) => code)));
+    assert.deepEqual(codes, Array(16).fill(0), `round ${round} exit codes`);
+
+    const listed = await readRecentProjects({ miyooHomeDir: miyooHome });
+    assert.equal(listed.projects.length, 16, `round ${round} expected 16 projects, got ${listed.projects.length}`);
+  }
+});
+
+test('B2: 同版本但不支持多项目的旧服务被替换；登记失败时不返回假成功', { timeout: 25000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-b2-upgrade-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projDir = path.join(tmp, 'beta-upgrade');
+  await mkdir(miyooHome, { recursive: true });
+  await cp(exampleDir, projDir, { recursive: true });
+
+  const port = await getFreePort();
+  const origin = canvasOriginFor(port);
+  const token = 'legacy-test-token';
+  let shutdownCalled = false;
+
+  // 模拟旧版单项目服务：version 相同但 /api/status 无 projects 数组。
+  const legacyServer = http.createServer((req, res) => {
+    if (req.url === '/api/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, version: RUNTIME_VERSION, pid: process.pid, port, origin, projectDir: '/tmp/old' }));
+      return;
+    }
+    if (req.url === '/api/shutdown' && req.method === 'POST') {
+      shutdownCalled = true;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, pid: process.pid }));
+      res.once('finish', () => legacyServer.close());
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+  await new Promise(resolve => legacyServer.listen(port, '127.0.0.1', resolve));
+  t.after(async () => {
+    legacyServer.closeAllConnections?.();
+    legacyServer.close();
+    await stopRunningServer({ origin, port, miyooHomeDir: miyooHome }).catch(() => {});
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const lockPath = lockFilePath(port, miyooHome);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  await writeFile(lockPath, JSON.stringify({ pid: process.pid, port, token }));
+
+  const res = await ensureProjectServer({
+    projectDir: projDir,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+    trackRecent: false,
+  });
+  assert.equal(shutdownCalled, true);
+  assert.equal(res.action, 'repointed');
+  assert.equal(Array.isArray(res.status.projects), true);
+  assert.equal((await fetch(`${origin}/beta-upgrade/api/canvas`)).status, 200);
+
+  // 锁文件丢失时向运行中服务登记应明确报错，而不是返回假成功。
+  await rm(lockFilePath(port, miyooHome), { force: true });
+  const proj2 = path.join(tmp, 'gamma-fail');
+  await cp(exampleDir, proj2, { recursive: true });
+  await assert.rejects(
+    () => ensureProjectServer({
+      projectDir: proj2,
+      port,
+      serverScript,
+      canvasDist,
+      extraEnv: { MIYOO_HOME: miyooHome },
+      trackRecent: false,
+    }),
+    /向画布服务登记项目失败/,
+  );
+});
+
+test('S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#40 无 slug 旧条目补全', { timeout: 25000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-s124-'));
+  const miyooHome = path.join(tmp, 'home');
+  const releaseDir = path.join(miyooHome, 'runtime', 'releases', 'test-rel');
+  await mkdir(releaseDir, { recursive: true });
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  // S1: 模拟 ~/.miyoo/runtime/releases/<id>/mcp-stdio.mjs 安装布局，不依赖仓库路径。
+  const installedMcp = path.join(releaseDir, 'mcp-stdio.mjs');
+  await copyFile(bundledMcp, installedMcp);
+  await cp(path.join(repoRoot, 'packages', 'mcp', 'dist', 'schema'), path.join(releaseDir, 'schema'), { recursive: true });
+  await copyFile(path.join(repoRoot, 'packages', 'mcp', 'dist', 'guide.md'), path.join(releaseDir, 'guide.md'));
+  await writeFile(
+    path.join(releaseDir, 'version.json'),
+    JSON.stringify({ version: RUNTIME_VERSION, release: 'test-rel', pluginRoot: repoRoot }),
+  );
+
+  // 用安装路径下的 mcp-stdio.mjs 对自带示例调 miyoo_init_project(startServer=false)，不应写入登记表。
+  const child = spawn(process.execPath, [installedMcp, '--project', exampleDir, '--server', 'http://miyoo.localhost:49993'], {
+    env: { ...process.env, MIYOO_HOME: miyooHome },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  t.after(() => { if (!child.killed) child.kill(); });
+  let buf = '';
+  const pending = new Map();
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', chunk => {
+    buf += chunk;
+    const lines = buf.split('\n');
+    buf = lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      const resolver = pending.get(msg.id);
+      if (resolver) {
+        pending.delete(msg.id);
+        resolver(msg);
+      }
+    }
+  });
+  const callRpc = (id, method, params) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('MCP RPC timeout: ' + method)), 5000);
+    pending.set(id, msg => { clearTimeout(timer); resolve(msg); });
+    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  await callRpc(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  const initRes = await callRpc(2, 'tools/call', { name: 'miyoo_init_project', arguments: { startServer: false } });
+  assert.equal(initRes.result?.isError, undefined);
+  assert.equal((await readRecentProjects({ miyooHomeDir: miyooHome })).projects.length, 0);
+
+  // S4: 预置 #40 无 slug 旧条目 a/shop，再登记 b/shop，旧条目应补全为 shop，新条目分到 b-shop。
+  const shopA = path.join(tmp, 'a', 'shop');
+  const shopB = path.join(tmp, 'b', 'shop');
+  await mkdir(shopA, { recursive: true });
+  await mkdir(shopB, { recursive: true });
+  await writeFile(
+    recentProjectsFilePath(miyooHome),
+    JSON.stringify({ version: 1, projects: [{ projectDir: shopA, projectId: projectIdFor(shopA) }] }),
+  );
+  const entryB = await recordRecentProject({ projectDir: shopB, miyooHomeDir: miyooHome });
+  assert.equal(entryB.slug, 'b-shop');
+  const afterS4 = await readRecentProjects({ miyooHomeDir: miyooHome });
+  const entryA = afterS4.projects.find(item => item.projectDir === shopA);
+  assert.equal(entryA?.slug, 'shop');
+
+  // 建议 5: xn- 超长名截断保留至少 5 字符而非 p-xn。
+  assert.ok(truncateSlug('p-xn-abcdefghijklmnopqrstuvwxyzabc', 24).length >= 10);
+
+  // S2: 单项目时 GET /?scene=home 自动 302 重定向到 /<slug>/?scene=home。
+  const port = await getFreePort();
+  const app = await start({ projectDir: exampleDir, port, dist: canvasDist, miyooHome });
+  t.after(() => app.close());
+  const redirectRes = await fetch(`http://miyoo.localhost:${port}/?scene=home`, { redirect: 'manual' });
+  assert.equal(redirectRes.status, 302);
+  assert.equal(redirectRes.headers.get('location'), '/schema-v0/?scene=home');
 });

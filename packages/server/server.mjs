@@ -335,60 +335,66 @@ export async function start(options = {}) {
     }
   };
 
-  const registerMeta = async ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, isBuiltin, lastUsedAt } = {}) => {
-    const resolvedDir = await realpath(rawDir).catch(() => path.resolve(rawDir));
-    const projectId = projectIdFor(resolvedDir);
-    let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(rawProfileDir));
-    if (effectiveProfileDir === undefined) {
-      const candidate = profileDirFor(projectId, capturedMiyooHome);
-      try {
-        accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
-        effectiveProfileDir = candidate;
-      } catch { /* 未配置本机 profile 时保持 undefined。 */ }
-    }
-    const profileJson = effectiveProfileDir ? await readOptionalJson(path.join(effectiveProfileDir, 'profile.json')) : null;
-    const canvasJson = await readOptionalJson(path.join(resolvedDir, 'canvas', 'canvas.json'));
-    const profileSlug = isValidSlug(profileJson?.slug) ? profileJson.slug : null;
-    const resolvedTitle = (typeof explicitTitle === 'string' && explicitTitle.trim() ? explicitTitle.trim() : null)
-      ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
-      ?? path.basename(resolvedDir);
-
-    let existingMeta = null;
-    for (const candidate of projectsBySlug.values()) {
-      if (await samePath(candidate.projectDir, resolvedDir)) {
-        existingMeta = candidate;
-        break;
+  let registerQueue = Promise.resolve();
+  const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, isBuiltin, lastUsedAt } = {}) => {
+    const run = async () => {
+      const resolvedDir = await realpath(rawDir).catch(() => path.resolve(rawDir));
+      const projectId = projectIdFor(resolvedDir);
+      let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(rawProfileDir));
+      if (effectiveProfileDir === undefined) {
+        const candidate = profileDirFor(projectId, capturedMiyooHome);
+        try {
+          accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
+          effectiveProfileDir = candidate;
+        } catch { /* 未配置本机 profile 时保持 undefined。 */ }
       }
-    }
+      const profileJson = effectiveProfileDir ? await readOptionalJson(path.join(effectiveProfileDir, 'profile.json')) : null;
+      const canvasJson = await readOptionalJson(path.join(resolvedDir, 'canvas', 'canvas.json'));
+      const profileSlug = isValidSlug(profileJson?.slug) ? profileJson.slug : null;
+      const resolvedTitle = (typeof explicitTitle === 'string' && explicitTitle.trim() ? explicitTitle.trim() : null)
+        ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
+        ?? path.basename(resolvedDir);
 
-    const others = [...projectsBySlug.values()].filter(item => item !== existingMeta);
-    const resolvedSlug = allocateSlugInList(resolvedDir, others, {
-      explicitSlug,
-      profileSlug,
-      matchedSlug: existingMeta?.slug,
-    });
-
-    if (existingMeta && existingMeta.slug !== resolvedSlug) {
-      projectsBySlug.delete(existingMeta.slug);
-      const rt = runtimes.get(existingMeta.slug);
-      if (rt) {
-        runtimes.delete(existingMeta.slug);
-        runtimes.set(resolvedSlug, rt);
+      let existingMeta = null;
+      for (const candidate of projectsBySlug.values()) {
+        if (await samePath(candidate.projectDir, resolvedDir)) {
+          existingMeta = candidate;
+          break;
+        }
       }
-    }
 
-    const meta = {
-      slug: resolvedSlug,
-      projectId,
-      projectDir: resolvedDir,
-      profileDir: effectiveProfileDir ?? null,
-      title: resolvedTitle,
-      isBuiltin: isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir),
-      lastUsedAt: lastUsedAt ?? existingMeta?.lastUsedAt ?? null,
-      profileId: typeof profileJson?.id === 'string' ? profileJson.id : projectId,
+      const others = [...projectsBySlug.values()].filter(item => item !== existingMeta);
+      const resolvedSlug = allocateSlugInList(resolvedDir, others, {
+        explicitSlug,
+        profileSlug,
+        matchedSlug: existingMeta?.slug,
+      });
+
+      if (existingMeta && existingMeta.slug !== resolvedSlug) {
+        projectsBySlug.delete(existingMeta.slug);
+        const rt = runtimes.get(existingMeta.slug);
+        if (rt) {
+          runtimes.delete(existingMeta.slug);
+          runtimes.set(resolvedSlug, rt);
+        }
+      }
+
+      const meta = {
+        slug: resolvedSlug,
+        projectId,
+        projectDir: resolvedDir,
+        profileDir: effectiveProfileDir ?? null,
+        title: resolvedTitle,
+        isBuiltin: isBuiltin ?? existingMeta?.isBuiltin ?? await isBuiltinExampleProject(resolvedDir),
+        lastUsedAt: lastUsedAt ?? existingMeta?.lastUsedAt ?? null,
+        profileId: typeof profileJson?.id === 'string' ? profileJson.id : projectId,
+      };
+      projectsBySlug.set(resolvedSlug, meta);
+      return meta;
     };
-    projectsBySlug.set(resolvedSlug, meta);
-    return meta;
+    const task = registerQueue.then(run, run);
+    registerQueue = task.catch(() => {});
+    return task;
   };
 
   const syncRegistry = async () => {
@@ -664,7 +670,9 @@ export async function start(options = {}) {
       return send(response, 421, host ? `Host 不匹配，请使用 http://${host}` : 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
-    const [rawPath, rawSearch = ''] = request.url.split('?');
+    const qIdx = request.url.indexOf('?');
+    const rawPath = qIdx === -1 ? request.url : request.url.slice(0, qIdx);
+    const rawSearch = qIdx === -1 ? '' : request.url.slice(qIdx + 1);
     let pathname;
     try {
       pathname = decodeURIComponent(rawPath);
@@ -764,12 +772,20 @@ export async function start(options = {}) {
         if (!body?.projectDir || typeof body.projectDir !== 'string') {
           return json(response, 400, { message: '缺少 projectDir' });
         }
-        const meta = await registerMeta({
-          projectDir: body.projectDir,
-          profileDir: body.profileDir ?? null,
-          slug: body.slug,
-          title: body.title,
-        });
+        let meta;
+        try {
+          meta = await registerMeta({
+            projectDir: body.projectDir,
+            profileDir: body.profileDir ?? null,
+            slug: body.slug,
+            title: body.title,
+          });
+        } catch (error) {
+          if (error?.code === 'SLUG_CONFLICT') {
+            return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: error.message });
+          }
+          throw error;
+        }
         if (!reconciledProjects.has(meta.projectDir)) {
           reconciledProjects.add(meta.projectDir);
           await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
@@ -790,7 +806,22 @@ export async function start(options = {}) {
       lastActivity = Date.now();
       if (pathname === '/') {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
+        if (rawSearch && new URLSearchParams(rawSearch).get('scene')) {
+          if (projectsBySlug.size === 0) await syncRegistry();
+          if (projectsBySlug.size === 1) {
+            const [onlyMeta] = projectsBySlug.values();
+            response.writeHead(302, { Location: `/${onlyMeta.slug}/?${rawSearch}` });
+            return response.end();
+          }
+        }
         return await serveHtml(response);
+      }
+      if (pathname.startsWith('/api/')) {
+        return json(response, 404, {
+          ok: false,
+          code: 'LEGACY_CLIENT',
+          message: '画布已升级为多项目按短名分路径（/<slug>/api/...），请升级插件并刷新页面',
+        });
       }
       if (/^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });

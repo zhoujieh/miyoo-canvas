@@ -31,6 +31,11 @@ export function ProjectListPage() {
     </Center>;
   }
 
+  const search = typeof window !== 'undefined' ? window.location.search : '';
+  const targetUrl = project => (search && new URLSearchParams(search).has('scene'))
+    ? `${project.url}${search}`
+    : project.url;
+
   return <Center axis="both" minHeight="100dvh" padding={4}>
     <PanelShell className="project-list-panel" header={<PanelHeader title="项目" />}>
       {projects.length === 0
@@ -41,7 +46,7 @@ export function ProjectListPage() {
                 key={project.slug}
                 text={project.title || project.slug}
                 meta={`/${project.slug}/`}
-                onClick={() => window.location.assign(project.url)}
+                onClick={() => window.location.assign(targetUrl(project))}
               />
             ))}
           </nav>}
