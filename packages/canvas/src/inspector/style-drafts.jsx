@@ -261,7 +261,7 @@ export function useStyleDrafts({
         const unowned = !owners.current.has(pageKey) && !applied.current.has(pageKey);
         if (alreadyApplied || unowned) {
           await replay(sceneId, target);
-          displayed.current.set(sceneId, { key: target.documentKey, route: target.state.route, owner: target.pageOwner });
+          displayed.current.set(sceneId, { frame: target, key: target.documentKey, route: target.state.route, owner: target.pageOwner });
         }
       }
     });

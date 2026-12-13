@@ -207,14 +207,17 @@ export function nextPlayback(previous, id, frame, drafts, owners, applied) {
   const ownerMatches = !owner || owner === frame.pageOwner;
   // 刷新整页后由修改单水合的草稿尚未绑定页面宿主，首次进入对应路由（含新栈层）应自动重放。
   const unclaimed = Boolean(page && !owner && (!applied || !applied.has(pageKey)));
-  if (previous?.key === key && previous.route === route) {
-    if (unclaimed) return { current: { key, route, owner: frame.pageOwner }, replay: true };
+  const sameFrame = !previous?.frame || previous.frame === frame;
+  if (previous?.key === key && previous.route === route && sameFrame) {
+    if (unclaimed) return { current: { frame, key, route, owner: frame.pageOwner }, replay: true };
     return;
   }
-  const current = { key, route, owner: frame.pageOwner };
+  const current = { frame, key, route, owner: frame.pageOwner };
   const switched = previous?.owner === frame.pageOwner && previous?.route !== route;
   const rebuilt = frame.recoveredDocument === key || frame.resumedRoute === route;
-  return { current, replay: Boolean(page && ownerMatches && (unclaimed || switched || rebuilt)) };
+  // 切换场景 tab 或离屏卸载会销毁并重建 LiveFrame 实例，不能误判为同帧内的显式刷新。
+  const remounted = Boolean(previous?.frame && previous.frame !== frame);
+  return { current, replay: Boolean(page && ownerMatches && (unclaimed || switched || rebuilt || remounted)) };
 }
 
 // 刷新验收后只保留仍未发送的草稿。按 路由 + 选择器 + 属性 匹配，同一画板的其他页面互不影响。

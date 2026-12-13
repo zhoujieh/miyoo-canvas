@@ -259,3 +259,36 @@ test('水合草稿在首屏与跨路由（含新栈层）自动重放，绑定�
   frame.recoveredDocument = frame.documentKey = {};
   assert.equal(nextPlayback(detailFirst.current, id, frame, drafts, owners, applied).replay, false);
 });
+
+test('切换场景导致 LiveFrame 卸载重建后自动重放，同一帧显式刷新及异层宿主不自动重放', () => {
+  const id = 'shop';
+  const owners = new Map();
+  const applied = new Map();
+  const drafts = hydrateDraftsFromSheet([
+    { id: '1', kind: 'style', sceneId: id, route: '/entry', selector: '#title', prop: 'fontSize', before: '24px', after: '30px', status: 'pending' },
+  ]);
+  const owner = JSON.stringify(['http://127.0.0.1:3000', 'http://127.0.0.1:3000/entry', undefined]);
+  const pageKey = stylePageKey({ sceneId: id, route: '/entry' });
+
+  const frame1 = { ready: true, pageOwner: owner, documentKey: {}, state: { route: '/entry' } };
+  const first = nextPlayback(undefined, id, frame1, drafts, owners, applied);
+  assert.equal(first.replay, true);
+  owners.set(pageKey, owner);
+  applied.set(pageKey, frame1.documentKey);
+
+  // 切到其他场景后 LiveFrame 卸载（bridges.get 返回 undefined），随后切回并挂载全新 LiveFrame 实例。
+  assert.equal(nextPlayback(first.current, id, undefined, drafts, owners, applied), undefined);
+  const frame2 = { ready: true, pageOwner: owner, documentKey: {}, state: { route: '/entry' } };
+  const afterSceneSwitch = nextPlayback(first.current, id, frame2, drafts, owners, applied);
+  assert.equal(afterSceneSwitch.replay, true);
+  applied.set(pageKey, frame2.documentKey);
+
+  // 切回后的新 LiveFrame 若发生同一帧内显式刷新，仍保持 replay: false（提示页面已刷新）。
+  frame2.documentKey = {};
+  const explicitReload = nextPlayback(afterSceneSwitch.current, id, frame2, drafts, owners, applied);
+  assert.equal(explicitReload.replay, false);
+
+  // 若重建后宿主不匹配（例如错误栈层），不得跨层误重放。
+  const otherLayer = { ready: true, pageOwner: JSON.stringify(['http://127.0.0.1:3000', 'http://127.0.0.1:3000/entry', 'layer-other']), documentKey: {}, state: { route: '/entry' } };
+  assert.equal(nextPlayback(afterSceneSwitch.current, id, otherLayer, drafts, owners, applied).replay, false);
+});

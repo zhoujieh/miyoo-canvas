@@ -87,6 +87,11 @@ const upstream = http.createServer((request, response) => {
 <style>body{margin:0;font:16px system-ui}h1{font-size:${serverState.detailFontSize}px;margin:24px}nav a{display:inline-block;margin:0 24px;padding:8px}</style>
 <h1 id="title">详情标题</h1><nav><a id="back" href="/entry">回到入口</a></nav></html>`);
   }
+  if (request.url.startsWith('/checkout')) {
+    return response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>结账</title>
+<style>body{margin:0;font:16px system-ui}h1{font-size:20px;margin:24px}</style>
+<h1 id="title">结账标题</h1></html>`);
+  }
   response.end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>入口</title>
 <style>body{margin:0;font:16px system-ui}h1{font-size:24px;margin:24px}nav a{display:inline-block;margin:0 24px;padding:8px}</style>
 <h1 id="title">入口标题</h1><nav><a id="go" href="/detail">进入详情</a></nav></html>`);
@@ -128,16 +133,20 @@ try {
       schema: SCHEMA_VERSION,
       title: '刷新持久性专项',
       defaults: { device: { w: 390, h: 520 } },
-      groups: [{ id: 'flow', title: '主流程', kind: 'flow' }],
+      groups: [
+        { id: 'flow', title: '主流程', kind: 'flow' },
+        { id: 'other-flow', title: '副流程', kind: 'flow' },
+      ],
       scenes: [
         { id: 'home', title: '首页', parent: 'flow', source: { kind: 'url', service: 'web', path: '/home' } },
         { id: 'shop', title: '商城', parent: 'flow', source: { kind: 'url', service: 'web', path: '/entry' } },
+        { id: 'checkout', title: '结账', parent: 'other-flow', source: { kind: 'url', service: 'web', path: '/checkout' } },
       ],
     }, null, 2)),
     writeFile(path.join(project, 'canvas', 'layout.json'), JSON.stringify({
       schema: SCHEMA_VERSION,
       view: { focus: 'home' },
-      nodes: { home: { x: 0, y: 0 }, shop: { x: 460, y: 0 } },
+      nodes: { home: { x: 0, y: 0 }, shop: { x: 460, y: 0 }, checkout: { x: 0, y: 0 } },
     })),
     writeFile(path.join(project, 'canvas', 'annotations.json'), JSON.stringify({ schema: SCHEMA_VERSION, items: [] })),
   ]);
@@ -315,6 +324,13 @@ try {
       await b.clickAt(...((await locate()) ?? point));
     }
 
+    async function switchScene(groupId, readyBoards) {
+      await b.click(`[data-scene-order-id="${groupId}"] .scene-nav-item`);
+      for (const boardId of readyBoards) {
+        await b.wait(iframe(boardId) + '[data-miyoo-bridge="ready"]');
+      }
+    }
+
     // 1. 在两个画板与两个路由上修改属性（含 Token 与修改意图）
     await selectTitle('home', '/home');
     await setNumericInput('字号', '28');
@@ -346,6 +362,17 @@ try {
     }), '修改意图输入框');
     await b.fill(noteInput, '首页标题加大');
     await waitFor(async () => (await styleItems()).filter(item => item.sceneId === 'home' && item.note === '首页标题加大').length === 2, 'home 修改意图落盘');
+
+    // 1.5 切换场景 tab（flow -> other-flow -> flow）无需手动刷新，属性修改自动重放
+    await switchScene('other-flow', ['checkout']);
+    await switchScene('flow', ['home', 'shop']);
+    await waitFor(async () => {
+      const state = await titleState('/home').catch(() => null);
+      return state?.fontSize === '28px' && state?.color === 'rgb(176, 36, 67)';
+    }, '切换场景 tab 回主流程后无需刷新，home 自动保留 28px 与 Token 颜色', 8000);
+    await waitFor(async () => (await titleState('/entry').catch(() => null))?.fontSize === '32px',
+      '切换场景 tab 回主流程后无需刷新，shop(/entry) 自动保留 32px', 8000);
+    console.log('实测 pending 状态切换场景 tab 后无需手动刷新即恢复修改效果');
 
     // 2. 未交付（pending）状态整页刷新：两个画板 + 跨路由效果、Token 与修改意图均保留
     await b.call('Page.reload');
@@ -421,7 +448,11 @@ try {
     await b.call('Page.reload');
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
     await waitFor(async () => (await titleState('/home').catch(() => null))?.fontSize === '28px', 'acked 整页刷新后 home 保持 28px', 8000);
-    console.log('实测 notified 与 acked 状态整页刷新均保留效果');
+    await switchScene('other-flow', ['checkout']);
+    await switchScene('flow', ['home', 'shop']);
+    await waitFor(async () => (await titleState('/home').catch(() => null))?.fontSize === '28px',
+      'acked 状态切换场景 tab 回主流程后无需刷新，home 自动保留 28px', 8000);
+    console.log('实测 notified 与 acked 状态整页刷新及切换场景 tab 均保留效果');
 
     // 5. done（无返修新改看真实上游）与 hasUnverifiedFollowUp（返修编辑刷新保留）与 verified
     const delivered = await styleItems();
@@ -437,6 +468,12 @@ try {
       const state = await titleState('/home').catch(() => null);
       return state?.fontSize === '28px' && !state.inlineFontSize;
     }, 'done 状态整页刷新不叠加假草稿，显示上游真实 28px', 8000);
+    await switchScene('other-flow', ['checkout']);
+    await switchScene('flow', ['home', 'shop']);
+    await waitFor(async () => {
+      const state = await titleState('/home').catch(() => null);
+      return state?.fontSize === '28px' && !state.inlineFontSize;
+    }, 'done 状态切换场景 tab 回主流程不叠加假草稿', 8000);
 
     // 在 done 基础上追加未交付返修编辑（28px -> 30px），刷新后必须保留 30px
     await selectTitle('home', '/home');
