@@ -511,3 +511,14 @@ test('填充与描边按元素动态显示，三段颜色组与移除/分别设�
   assert.ok(svgRect.includes('data-style-property="stroke"'));
   assert.ok(!svgRect.includes('移除图形描边'));
 });
+
+test('颜色输入组内嵌文本输入清除重复底色与内阴影，且覆盖通用控件底色规则', async () => {
+  const shell = await readFile(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const genericRule = /:is\(\.workspace,\s*dialog\[open\],\s*\[popover\]:popover-open\)\s*:is\([^)]*\.astryx-text-input[^)]*\)\s*\{[^}]*background-color:\s*var\(--fill-control\)/;
+  const colorFieldReset = /\.ui-panel-grid\s+\.canvas-inspector-color-field\s+\.astryx-text-input\s*\{[^}]*background-color:\s*transparent;\s*box-shadow:\s*none;/;
+  const genericMatch = genericRule.exec(shell);
+  const resetMatch = colorFieldReset.exec(shell);
+  assert.ok(genericMatch, '应存在通用控件底色规则');
+  assert.ok(resetMatch, '颜色输入组内 .astryx-text-input 应声明 background-color: transparent 与 box-shadow: none');
+  assert.ok(resetMatch.index > genericMatch.index, '颜色输入组透明重置规则必须位于通用控件底色规则之后，避免同优先级被覆盖');
+});
