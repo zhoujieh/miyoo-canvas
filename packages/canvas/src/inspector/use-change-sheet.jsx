@@ -69,6 +69,7 @@ export function useChangeSheet({
   const [open, setOpen] = useState(false);
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [missingTargetIds, setMissingTargetIds] = useState(() => new Set());
   const [otherPageIds, setOtherPageIds] = useState(() => new Set());
   // 跨 ETag 重读保留本地输入，即使原行因另一端的验证或删除而卸载。
@@ -98,10 +99,17 @@ export function useChangeSheet({
   }, []);
 
   const fetchChanges = useCallback(async () => {
-    const response = await fetch('/api/changes');
-    const payload = await readJsonResponse(response);
-    applyServerPayload(payload);
-    return payload;
+    try {
+      const response = await fetch('/api/changes');
+      const payload = await readJsonResponse(response);
+      setLoadError('');
+      applyServerPayload(payload);
+      return payload;
+    } catch (err) {
+      console.error('[miyoo-canvas] 修改单加载失败:', err.message, err.code ? `(${err.code})` : '');
+      setLoadError(err.message || '修改单加载失败');
+      throw err;
+    }
   }, [applyServerPayload]);
 
   const enqueue = useCallback(task => {
@@ -489,6 +497,7 @@ export function useChangeSheet({
     setOpen,
     toggleOpen: () => setOpen(prev => !prev),
     error,
+    loadError,
     clearError: () => setError(''),
     missingTargetIds,
     otherPageIds,

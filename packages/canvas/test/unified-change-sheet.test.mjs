@@ -708,3 +708,32 @@ test('#28 定位样式条目前核对路由，其他页面提示先打开对应�
   assert.equal(html.match(/请先打开修改对应的页面/g)?.length, 1);
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state })), /请先打开修改对应的页面/);
 });
+
+test('#38 修改单加载失败时入口保持可见且记录控制台错误，一致且清零后消失', async t => {
+  const { ChangeSheetTriggerPill } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, loadError: false })), '');
+  const fallbackPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, loadError: true }));
+  assert.match(fallbackPill, /data-testid="change-sheet-trigger"/);
+  assert.match(fallbackPill, /修改单/);
+  assert.doesNotMatch(fallbackPill, /PROJECT_MISMATCH/);
+  const countPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, loadError: true }));
+  assert.match(countPill, /2 项修改/);
+
+  // useChangeSheet 在 /api/changes 失败时记录 console.error 并拒绝；恢复后正常返回。
+  const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
+  const consoleErrors = [];
+  t.mock.method(console, 'error', (...args) => { consoleErrors.push(args.join(' ')); });
+  let hook;
+  function Probe() {
+    hook = useChangeSheet({ projectIdHint: 'proj-mall', connected: false });
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+
+  t.mock.method(globalThis, 'fetch', async () => Response.json(
+    { code: 'PROJECT_MISMATCH', message: '本机 profile.json 的项目 ID 与工作区不匹配' },
+    { status: 403 },
+  ));
+  await assert.rejects(() => hook.refresh(), /本机 profile\.json 的项目 ID 与工作区不匹配/);
+  assert.ok(consoleErrors.some(line => line.includes('修改单加载失败') && line.includes('PROJECT_MISMATCH')));
+});
