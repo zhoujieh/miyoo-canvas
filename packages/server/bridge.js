@@ -667,9 +667,18 @@
     const computed = getComputedStyle(element);
     const text = element.getClientRects().length && computed.visibility === 'visible'
       ? (element.innerText ?? element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80) : '';
+    const hasDirectText = element.childNodes
+      ? [...element.childNodes].some(node => node.nodeType === 3 && /\S/.test(node.nodeValue ?? ''))
+        || (element.localName === 'textarea' && Boolean(element.value?.trim()))
+        || (element.localName === 'input' && !/^(hidden|checkbox|radio|range|color|file|image)$/i.test(element.type)
+          && Boolean((element.value || element.placeholder)?.trim()))
+      : Boolean(text);
+    const isSvg = element.namespaceURI === 'http://www.w3.org/2000/svg';
+    const isSvgGraphic = isSvg && (typeof SVGGraphicsElement === 'undefined'
+      ? element.localName !== 'defs' : element instanceof SVGGraphicsElement);
     return {
       selector, canSelectParent: Boolean(element.parentElement), tag: element.localName, id: element.id, classes: [...element.classList],
-      text,
+      text, hasDirectText, isSvg, isSvgGraphic,
       rect: { x, y, w, h },
       ...(includeTokens && { tokens: collectTokens(element, computed) }),
       styles: Object.fromEntries(Object.entries(properties).map(([prop, css]) => [prop, {

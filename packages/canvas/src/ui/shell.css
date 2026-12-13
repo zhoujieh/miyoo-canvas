@@ -173,7 +173,7 @@
 }
 .ui-panel-grid .canvas-inspector-color-field {
   padding-inline: var(--spacing-xs) var(--spacing-sm);
-  gap: var(--spacing-xs);
+  gap: 0;
 }
 .ui-panel-grid .canvas-inspector-color-field .canvas-inspector-swatch {
   inline-size: var(--grid-action);
@@ -183,10 +183,46 @@
   padding: 0;
 }
 .ui-panel-grid .canvas-inspector-color-field .astryx-text-input {
+  position: relative;
   flex: 1;
   min-inline-size: 0;
-  padding-inline: 0;
+  margin-inline-start: var(--spacing-xs);
+  padding-inline: 0 var(--spacing-xs);
   background-color: transparent;
+}
+.ui-panel-grid .canvas-inspector-color-field .astryx-text-input::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--spacing-xxs));
+  inline-size: 1px;
+  block-size: var(--spacing-md);
+  background: var(--edge-weak);
+}
+.ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha::before {
+  content: '';
+  inline-size: 1px;
+  block-size: var(--spacing-md);
+  background: var(--edge-weak);
+  flex: none;
+}
+.ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha {
+  display: flex;
+  align-items: center;
+  flex: none;
+  inline-size: 48px;
+  gap: var(--spacing-xs);
+}
+.ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha input {
+  flex: 1;
+  min-inline-size: 0;
+  text-align: end;
+  font: var(--typography-mono-sm);
+  font-variant-numeric: tabular-nums;
+}
+.ui-panel-grid .canvas-inspector-color-field .canvas-inspector-color-alpha .ui-field-unit {
+  flex: none;
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
 }
 .ui-panel-field-cell {
   position: relative;

@@ -3,7 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 
-import { AxisInput, CssInput, FourSideRow, InspectorField, InspectorSection, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
+import { AxisInput, ColorField, CssInput, FourSideRow, InspectorField, InspectorSection, isTransparentColor, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
 import { TokenPicker, tokenGroups, tokenReference } from './token-picker';
 import { changedFields, defaultInspectorGroups } from '../ui/panel-state.mjs';
@@ -53,6 +53,12 @@ const radiusSides = [
   { label: '右上圆角', icon: fieldMark('↗'), index: 1 },
   { label: '左下圆角', icon: fieldMark('↙'), index: 3 },
   { label: '右下圆角', icon: fieldMark('↘'), index: 2 },
+];
+const borderSides = [
+  { label: '上边框宽度', icon: fieldMark('上') },
+  { label: '右边框宽度', icon: fieldMark('右') },
+  { label: '下边框宽度', icon: fieldMark('下') },
+  { label: '左边框宽度', icon: fieldMark('左') },
 ];
 
 function WeightField({ item, onChange }) {
@@ -205,24 +211,51 @@ const columnPairs = {
   排版: [["fontWeight", "fontSize"], ["lineHeight", "letterSpacing"]],
 };
 
-export function StyleSections({ css, element, targetKey, changes, disabled, onChange, onRestore, fontFamilyRow = null }) {
+export function StyleSections({ css, element, targetKey, changes, disabled, onChange, onPatch, onRestore, fontFamilyRow = null }) {
   const [expanded, setExpanded] = usePanelState('miyoo-inspector-groups', defaultInspectorGroups);
   const getValue = property => {
     const style = element.styles[property];
     const authored = changes.find(change => change.prop === property)?.value ?? style.inline;
     return authored || style.computed;
   };
+  const applyPatch = onPatch ?? ((patch, group) => {
+    for (const [property, value] of Object.entries(patch)) onChange(property, value, group);
+  });
   const bind = (property, token) => onChange(property, tokenReference(token));
+  const isSvgElement = Boolean(element.isSvgGraphic ?? element.isSvg);
+  const hasDirectText = element.hasDirectText !== undefined
+    ? Boolean(element.hasDirectText)
+    : Boolean(element.text?.trim());
+  const hasVisibleBorder = () => {
+    if (isSvgElement) return false;
+    if (!element.styles?.borderWidth && !element.styles?.borderColor) return false;
+    if (element.styles?.border && getValue('border') === 'none') return false;
+    const widthValue = element.styles?.borderWidth ? getValue('borderWidth') : '';
+    const sides = parseFourSides(widthValue);
+    if (sides) return sides.some(side => side > 0);
+    return Boolean(widthValue && widthValue !== '0px');
+  };
+  const isPropertyVisible = property => {
+    if (!element.styles?.[property]) return false;
+    if (css) return true;
+    if (property === 'color') return hasDirectText;
+    if (property === 'backgroundColor') return !isTransparentColor(getValue('backgroundColor'));
+    if (property === 'fill') return isSvgElement && !isTransparentColor(getValue('fill'));
+    if (property === 'stroke') return isSvgElement && !isTransparentColor(getValue('stroke'));
+    if (property === 'borderColor' || property === 'borderWidth') return hasVisibleBorder();
+    return true;
+  };
 
   return <VStack gap={0} data-testid="selected-element">
     {styleGroups.map(([title, props]) => {
-      const available = Object.keys(props).filter(name => element.styles?.[name]);
+      const available = Object.keys(props).filter(isPropertyVisible);
       if (!available.length) return null;
-      const groups = tokenGroups(element.tokens ?? [], props);
-      const changed = changedFields(changes, props);
+      const visibleProps = Object.fromEntries(available.map(name => [name, props[name]]));
+      const groups = tokenGroups(element.tokens ?? [], visibleProps);
+      const changed = changedFields(changes, visibleProps);
       const open = css || expanded.includes(title);
       function field(property, { leadingField = null, singleColumn = false } = {}) {
-        if (!element.styles?.[property]) return null;
+        if (!isPropertyVisible(property)) return null;
         const style = element.styles[property];
         const value = getValue(property);
         const label = props[property];
@@ -242,17 +275,40 @@ export function StyleSections({ css, element, targetKey, changes, disabled, onCh
             unifiedIcon="Scan" sides={radiusSides} toggleLabel="分别设置圆角"
             leadingField={leadingField} keepUnified />;
         }
+        if (!css && !picker && property === 'borderWidth') {
+          const positionField = <div className="ui-panel-field-cell">
+            <Selector label="描边位置" isLabelHidden isDisabled={disabled} size="sm" width="100%" value="inside"
+              options={[{ value: 'inside', label: '内部' }]} onChange={() => {}} />
+          </div>;
+          return <FourSideRow key={property} item={item} onChange={update}
+            unifiedIcon="Square" sides={borderSides} toggleLabel="分别设置边框宽度"
+            leadingField={positionField} keepUnified />;
+        }
         const number = numbers[property];
         const color = colorProperties.has(property);
         const icon = number?.icon ?? fieldIcons[property];
+        const removeConfig = !css && (
+          property === 'backgroundColor' ? { label: '移除背景色', onClick: () => onChange('backgroundColor', 'transparent') }
+            : property === 'fill' ? { label: '移除图形填色', onClick: () => onChange('fill', 'none') }
+              : property === 'borderColor' ? { label: '移除边框', onClick: () => applyPatch({ border: 'none', borderColor: null, borderWidth: null }) }
+                : null
+        );
+        if (removeConfig) {
+          return <div key={property} className="canvas-inspector-field ui-panel-grid-row">
+            <div className="ui-panel-grid-span-2 ui-panel-field-cell">
+              {picker && color && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
+              {picker || <ColorField item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
+            </div>
+            <IconButton className="ui-panel-grid-action" size="sm" variant="ghost" isDisabled={disabled}
+              label={removeConfig.label} tooltip={removeConfig.label}
+              icon={<Glyph name="Minus" />} onClick={removeConfig.onClick} />
+          </div>;
+        }
         const span = !singleColumn && (span2Properties.has(property) || picker) ? 2 : undefined;
         return <InspectorField key={property} span={span} label={!singleColumn && (picker || !icon) ? label : undefined}>
           {!css && color && picker && <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />}
           {picker || (css ? <CssInput item={item} icon={icon} color={color} onChange={update} />
-            : color ? <Field className="canvas-inspector-color-field">
-                <Swatch item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />
-                <CssInput item={item} icon={undefined} color onChange={update} />
-              </Field>
+            : color ? <ColorField item={item} previewValue={style.computed} onChange={update} onRestore={onRestore} />
             : number ? <NumberField item={item} onChange={update} {...number} />
               : property === 'fontWeight' ? <WeightField item={item} onChange={update} />
                 : property === 'fontSize' ? <FontSizeField item={item} onChange={update} />
@@ -307,6 +363,7 @@ export function StyleInspector({ styles, notice }) {
       <DraftRefresh styles={styles} />
       <StyleSections css={css} element={element} targetKey={frame.documentKey + ':' + element.selector}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
+        onPatch={(patch, group) => styles.edit(selectedPage, element, patch, false, group)}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />
     </VStack>
   </InspectorPanel>;

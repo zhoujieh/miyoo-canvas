@@ -241,7 +241,7 @@ try {
       const node = document.querySelector(selector);
       return [getComputedStyle(node).getPropertyValue(css), node.style.getPropertyValue(css), node.style.getPropertyPriority(css)];
     }, css, selector);
-    const computed = (id, css, value) => waitFor(async () => (await style(id, css))[0] === value, css + ' = ' + value);
+    const computed = (id, css, value, selector) => waitFor(async () => (await style(id, css, selector))[0] === value, css + ' = ' + value);
     const labeledInput = name => waitFor(() => b.evaluate(name => {
       const active = document.querySelector('dialog:modal') ?? document;
       const input = [...active.querySelectorAll('input')].find(node => node.getClientRects().length &&
@@ -336,11 +336,12 @@ try {
     assert.ok(await highlight('checkout', 'selected'));
     assert.equal(await dom('checkout', () => document.querySelector('a').hasAttribute('data-click-dispatched')), false);
 
-    for (const title of ['位置', '布局', '外观', '排版', '填充', '描边']) {
+    for (const title of ['位置', '布局', '外观', '排版', '填充']) {
       await b.wait('.canvas-inspector-section[aria-label="' + title + '"]');
       const group = '.canvas-inspector-section[aria-label="' + title + '"] .ui-section-header';
       if (await b.query(group + '[aria-expanded="false"]')) await b.click(group);
     }
+    assert.equal(await b.query('.canvas-inspector-section[aria-label="描边"]'), false, '无边框非 SVG 元素不显示描边区');
     assert.equal(Object.keys(picked.data.element.styles).length, 22);
     const tokens = new Map(picked.data.element.tokens.map(({ name, value }) => [name, value]));
     assert.equal(tokens.get('--brand-primary'), '#b02443');
@@ -737,6 +738,57 @@ try {
     await computed('checkout', 'font-size', '22px');
     console.log('实测 点选、计算样式、三项实时覆写、非法 CSS 拒绝与样式撤销重做通过');
 
+    // #6 动态填充与描边：纯文字段落 / 纯容器 / 有背景有边框卡片（移除与四边展开）
+    await rawMode(false);
+    await command('checkout', 'selectElement', { selector: 'article:nth-of-type(1) > p' });
+    await b.wait('[data-style-property="color"]');
+    assert.equal(await b.query('[data-style-property="backgroundColor"]'), false, '无背景段落不显示背景色');
+    assert.equal(await b.query('[data-style-property="fill"]'), false, '非 SVG 段落不显示图形填色');
+    assert.equal(await b.query('button[aria-label="移除文字颜色"]'), false, '文字颜色不出移除按钮');
+    assert.equal(await b.query('.canvas-inspector-section[aria-label="描边"]'), false, '无边框段落不显示描边区');
+
+    await command('checkout', 'selectElement', { selector: 'main' });
+    await b.wait('.canvas-inspector-section[aria-label="布局"]');
+    assert.equal(await b.query('.canvas-inspector-section[aria-label="填充"]'), false, '无文字无背景纯容器不显示填充区');
+    assert.equal(await b.query('.canvas-inspector-section[aria-label="描边"]'), false, '无边框纯容器不显示描边区');
+
+    await command('checkout', 'selectElement', { selector: 'article:nth-of-type(1)' });
+    await b.wait('[data-style-property="backgroundColor"]');
+    assert.equal(await b.query('[data-style-property="color"]'), false, '无直接文字的卡片不显示文字颜色');
+    assert.equal(await b.query('[data-style-property="fill"]'), false, '非 SVG 卡片不显示图形填色');
+    const strokeGroup = '.canvas-inspector-section[aria-label="描边"] .ui-section-header';
+    if (await b.query(strokeGroup + '[aria-expanded="false"]')) await b.click(strokeGroup);
+    await b.wait('[data-style-property="borderColor"]');
+    await visibleText('.canvas-inspector-section[aria-label="描边"]', '内部');
+
+    const bgAlpha = await labeledInput('背景色不透明度');
+    await b.focus(bgAlpha);
+    await b.fill(bgAlpha, '50');
+    await b.key('Enter');
+    await computed('checkout', 'background-color', 'rgba(255, 255, 255, 0.5)', 'article:nth-of-type(1)');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'background-color', 'rgb(255, 255, 255)', 'article:nth-of-type(1)');
+
+    await b.click(button('分别设置边框宽度'));
+    await editNumber('上边框宽度', '3');
+    await computed('checkout', 'border-top-width', '3px', 'article:nth-of-type(1)');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-top-width', '1px', 'article:nth-of-type(1)');
+
+    await b.click(button('移除背景色'));
+    await computed('checkout', 'background-color', 'rgba(0, 0, 0, 0)', 'article:nth-of-type(1)');
+    await waitFor(async () => !(await b.query('.canvas-inspector-section[aria-label="填充"]')), '移除背景色后填充区消失');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'background-color', 'rgb(255, 255, 255)', 'article:nth-of-type(1)');
+    await b.wait('[data-style-property="backgroundColor"]');
+
+    await b.click(button('移除边框'));
+    await computed('checkout', 'border-top-width', '0px', 'article:nth-of-type(1)');
+    await waitFor(async () => !(await b.query('.canvas-inspector-section[aria-label="描边"]')), '移除边框后描边区消失');
+    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    await computed('checkout', 'border-top-width', '1px', 'article:nth-of-type(1)');
+    await b.wait('[data-style-property="borderColor"]');
+
     const viewport = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
     const savedCamera = await viewport();
     const webUrl = await b.evaluate(sel => {
@@ -988,7 +1040,8 @@ try {
         assert.equal(switched.collapseAnims, 0, '切换元素后无展开动画在跑：' + target);
         panelRootFlag = true;
       }
-      await waitFor(() => b.evaluate(() => {
+      const expectedSections = target === '[data-testid="pay"]' ? 6 : 5;
+      await waitFor(() => b.evaluate(expectedSections => {
         const content = document.querySelector('#canvas-inspector .inspector-content');
         const panel = document.querySelector('#canvas-inspector');
         if (!content || !panel) return false;
@@ -996,10 +1049,10 @@ try {
         const panelRect = panel.getBoundingClientRect();
         const lastRect = sections.at(-1)?.getBoundingClientRect();
         return content.scrollHeight <= content.clientHeight + 1 &&
-          sections.length === 6 &&
+          sections.length === expectedSections &&
           sections.every(section => section.getBoundingClientRect().height > 0) &&
           lastRect && lastRect.bottom <= panelRect.bottom + 1;
-      }), '面板内容完整可见无截断：' + target);
+      }, expectedSections), '面板内容完整可见无截断：' + target);
       if (index === 0) {
         await waitFor(() => b.evaluate(() => !document.querySelector('#canvas-inspector')?.getAnimations({ subtree: true })
           .some(a => a.playState === 'running' && a.effect?.target?.matches?.('[data-motion-collapse]'))), '首个元素初始展开完成');

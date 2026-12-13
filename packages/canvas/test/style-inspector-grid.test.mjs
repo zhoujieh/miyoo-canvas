@@ -411,3 +411,103 @@ test('SVG 根和子图形均保留可编辑填色输入框，交替选择不沿�
     assert.ok(input.toLowerCase().includes('value="' + computed + '"'), input);
   }
 });
+
+test('填充与描边按元素动态显示，三段颜色组与移除/分别设置行为一致', async t => {
+  for (const key of ['window', 'CSS', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => saved ? Object.defineProperty(globalThis, key, saved) : delete globalThis[key]);
+  }
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.CSS = { supports: () => true };
+  globalThis.window = {
+    localStorage: { getItem: () => '["填充","描边"]' },
+    document: { documentElement: { dataset: {} } },
+    matchMedia: () => ({ matches: false }),
+  };
+  const { StyleSections } = await loadBundledModule('src/inspector/style-inspector.jsx');
+  const { parseColorParts, isTransparentColor, formatColorWithAlpha } = await loadBundledModule('src/inspector/canvas-inspector-controls.jsx');
+
+  assert.deepEqual(parseColorParts('rgba(18, 52, 86, 0.5)'), { hex: '#123456', alpha: 50 });
+  assert.equal(isTransparentColor('rgba(0, 0, 0, 0)'), true);
+  assert.equal(isTransparentColor('transparent'), true);
+  assert.equal(isTransparentColor('rgb(255, 255, 255)'), false);
+  assert.equal(formatColorWithAlpha('#123456', 100), '#123456');
+  assert.equal(formatColorWithAlpha('#123456', 50), 'rgba(18, 52, 86, 0.5)');
+
+  const baseStyles = (overrides = {}) => ({
+    color: { inline: '', computed: 'rgb(18, 52, 86)' },
+    backgroundColor: { inline: '', computed: 'rgba(0, 0, 0, 0)' },
+    fill: { inline: '', computed: 'rgb(0, 0, 0)' },
+    borderColor: { inline: '', computed: 'rgb(0, 0, 0)' },
+    stroke: { inline: '', computed: 'none' },
+    borderWidth: { inline: '', computed: '0px' },
+    border: { inline: '', computed: '0px none rgb(0, 0, 0)' },
+    ...overrides,
+  });
+
+  // 1. 普通文字段落：只出现文字颜色（无移除按钮），不出现背景色、图形填色、描边
+  const textPara = renderToStaticMarkup(React.createElement(StyleSections, {
+    css: false,
+    element: { selector: 'p', tag: 'p', hasDirectText: true, isSvg: false, isSvgGraphic: false, tokens: [], styles: baseStyles() },
+    targetKey: 'doc:p', changes: [], disabled: false, onChange() {},
+  }));
+  assert.ok(textPara.includes('aria-label="填充"'));
+  assert.ok(textPara.includes('data-style-property="color"'));
+  assert.ok(textPara.includes('文字颜色不透明度'));
+  assert.ok(textPara.includes('canvas-inspector-color-alpha'));
+  assert.ok(!textPara.includes('data-style-property="backgroundColor"'));
+  assert.ok(!textPara.includes('data-style-property="fill"'));
+  assert.ok(!textPara.includes('移除文字颜色'));
+  assert.ok(!textPara.includes('aria-label="描边"'));
+
+  // 2. 有背景有边框但无直接文字的卡片：仅背景色与边框，支持移除与四边展开
+  const card = renderToStaticMarkup(React.createElement(StyleSections, {
+    css: false,
+    element: {
+      selector: 'article', tag: 'article', text: '内部子元素文字', hasDirectText: false,
+      isSvg: false, isSvgGraphic: false, tokens: [],
+      styles: baseStyles({
+        backgroundColor: { inline: '', computed: 'rgb(255, 255, 255)' },
+        borderColor: { inline: '', computed: 'rgb(215, 225, 233)' },
+        borderWidth: { inline: '', computed: '1px 2px 1px 2px' },
+        border: { inline: '', computed: '' },
+      }),
+    },
+    targetKey: 'doc:article', changes: [], disabled: false, onChange() {},
+  }));
+  assert.ok(!card.includes('data-style-property="color"'));
+  assert.ok(card.includes('data-style-property="backgroundColor"'));
+  assert.ok(card.includes('aria-label="移除背景色"'));
+  assert.ok(card.includes('aria-label="描边"'));
+  assert.ok(card.includes('data-style-property="borderColor"'));
+  assert.ok(card.includes('aria-label="移除边框"'));
+  assert.ok(card.includes('描边位置'));
+  assert.ok(card.includes('内部'));
+  assert.ok(card.includes('data-four-side="borderWidth"'));
+  assert.ok(card.includes('aria-label="分别设置边框宽度"'));
+  assert.ok(card.includes('上边框宽度') && card.includes('左边框宽度'));
+
+  // 3. 无文字无背景无边框的纯容器：填充与描边区均不显示
+  const emptyBox = renderToStaticMarkup(React.createElement(StyleSections, {
+    css: false,
+    element: { selector: 'div', tag: 'div', hasDirectText: false, isSvg: false, isSvgGraphic: false, tokens: [], styles: baseStyles() },
+    targetKey: 'doc:div', changes: [], disabled: false, onChange() {},
+  }));
+  assert.ok(!emptyBox.includes('aria-label="填充"'));
+  assert.ok(!emptyBox.includes('aria-label="描边"'));
+
+  // 4. SVG 图形元素：显示图形填色（带移除）与图形描边色（无移除）
+  const svgRect = renderToStaticMarkup(React.createElement(StyleSections, {
+    css: false,
+    element: {
+      selector: 'rect', tag: 'rect', hasDirectText: false, isSvg: true, isSvgGraphic: true, tokens: [],
+      styles: baseStyles({ fill: { inline: '', computed: 'rgb(34, 102, 170)' }, stroke: { inline: '', computed: 'rgb(17, 34, 51)' } }),
+    },
+    targetKey: 'doc:rect', changes: [], disabled: false, onChange() {},
+  }));
+  assert.ok(svgRect.includes('data-style-property="fill"'));
+  assert.ok(svgRect.includes('aria-label="移除图形填色"'));
+  assert.ok(svgRect.includes('data-style-property="stroke"'));
+  assert.ok(!svgRect.includes('移除图形描边'));
+});
