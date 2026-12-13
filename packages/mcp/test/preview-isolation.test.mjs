@@ -356,15 +356,12 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
   const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
   const prevHome = process.env.MIYOO_HOME;
-  const prevIdle = process.env.MIYOO_IDLE_MS;
   process.env.MIYOO_HOME = miyooHome;
 
   t.after(async () => {
     await stopRunningServer({ origin, port, miyooHomeDir: miyooHome }).catch(() => {});
     if (prevHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = prevHome;
-    if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
-    else process.env.MIYOO_IDLE_MS = prevIdle;
     await rm(tmp, { recursive: true, force: true });
   });
 
@@ -375,18 +372,26 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
     port,
     serverScript,
     canvasDist,
-    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '250' },
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '30000' },
+  });
+  const idleController = createServerController({
+    orca: createFakeOrca(() => activeWsPath),
+    pluginRoot,
+    port,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '400' },
   });
 
   // 1) 从未用过真实项目，当前工作区无画板时，首次启动打开插件自带示例，且不记录为真实项目。
   const firstStart = await controller.ensureServerRunning();
   assert.equal(firstStart.action, 'started');
   assert.equal(firstStart.status.projectDir, await realpath(pluginExample));
+  await waitForStatus(origin, s => Boolean(s?.ok && s.pid === firstStart.status.pid));
   await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
 
-  // 2) 通过 miyoo_init_project 在非 47631 临时端口初始化真实项目 A（同时模拟空闲退出阈值 MIYOO_IDLE_MS=250）：
-  //    非 47631 端口的 initProject 本身不得写入最近项目记录；随后由受管端口上的插件控制器识别并持久化 A。
-  process.env.MIYOO_IDLE_MS = '250';
+  // 2) 通过 miyoo_init_project 在非 47631 临时端口初始化真实项目 A：
+  //    服务已处于运行中时直接登记并返回 running；非 47631 端口不得写入最近项目记录。
   const initRes = await initProject({
     workspaceRoot: projA,
     serverOrigin: origin,
@@ -394,14 +399,16 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
     canvasDist,
     args: { serviceOrigin: 'http://127.0.0.1:5173' },
   });
-  process.env.MIYOO_IDLE_MS = prevIdle ?? '';
-  if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
 
   assert.equal(initRes.ok, true);
   assert.equal(initRes.server.action, 'running');
   const realProjA = await realpath(projA);
   const expectedProfileA = profileDirFor(projectIdFor(realProjA), miyooHome);
-  assert.ok(initRes.server.status.projects.some(item => item.projectDir === realProjA));
+  const statusAfterInit = await waitForStatus(
+    origin,
+    s => Boolean(s?.ok && Array.isArray(s.projects) && s.projects.some(item => item.projectDir === realProjA)),
+  );
+  assert.ok(statusAfterInit.projects.some(item => item.projectDir === realProjA));
   await assert.rejects(lstat(recentProjectsFilePath(miyooHome)), { code: 'ENOENT' });
 
   // 3a) 将真实项目登记到多项目列表后，三种异常重启都能按登记表恢复 A。
@@ -419,12 +426,18 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   assert.equal(await samePath(recorded.projects[0].profileDir, expectedProfileA), true);
 
   // 3b) 情况一：空闲退出（删掉锁文件），心跳重启后 /api/status 的项目仍是 A。
-  const pidBeforeIdle = initRes.server.status.pid;
+  await stopRunningServer({ origin, port, miyooHomeDir: miyooHome });
+  const idleStart = await idleController.ensureServerRunning();
+  assert.equal(idleStart.action, 'started');
+  const pidBeforeIdle = idleStart.status.pid;
   await waitForServerExit(origin, port, pidBeforeIdle, miyooHome);
   const afterIdle = await controller.checkAndRestartIfNeeded();
   assert.equal(afterIdle.action, 'started');
   assert.notEqual(afterIdle.status.pid, pidBeforeIdle);
-  const statusAfterIdle = await fetchServerStatus(origin);
+  const statusAfterIdle = await waitForStatus(
+    origin,
+    s => Boolean(s?.ok && s.pid === afterIdle.status.pid && s.projectDir === realProjA),
+  );
   assert.equal(statusAfterIdle?.projectDir, realProjA);
   assert.equal(await samePath(statusAfterIdle?.profileDir, expectedProfileA), true);
 
@@ -440,7 +453,10 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
   const afterKill = await controller.checkAndRestartIfNeeded();
   assert.equal(afterKill.action, 'started');
   assert.notEqual(afterKill.status.pid, pidBeforeKill);
-  const statusAfterKill = await fetchServerStatus(origin);
+  const statusAfterKill = await waitForStatus(
+    origin,
+    s => Boolean(s?.ok && s.pid === afterKill.status.pid && s.projectDir === realProjA),
+  );
   assert.equal(statusAfterKill?.projectDir, realProjA);
   assert.equal(await samePath(statusAfterKill?.profileDir, expectedProfileA), true);
 
@@ -456,7 +472,10 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
 
   const afterLockLoss = await controller.checkAndRestartIfNeeded();
   assert.equal(afterLockLoss.action, 'started');
-  const statusAfterLockLoss = await fetchServerStatus(origin);
+  const statusAfterLockLoss = await waitForStatus(
+    origin,
+    s => Boolean(s?.ok && s.pid === afterLockLoss.status.pid && s.projectDir === realProjA),
+  );
   assert.equal(statusAfterLockLoss?.projectDir, realProjA);
   assert.equal(await samePath(statusAfterLockLoss?.profileDir, expectedProfileA), true);
 });
