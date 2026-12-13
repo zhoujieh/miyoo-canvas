@@ -1,11 +1,11 @@
 import { projectIdFor } from '../packages/server/project-location.mjs';
-import { cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { startDemoFixtures } from '../examples/demo-acceptance/serve.mjs';
-import { prepareMergedDemo } from './demo-merge.mjs';
+import { startDemoFixtures } from '../examples/demo-shop/serve.mjs';
+import { prepareDemoProject } from './demo-project.mjs';
 import { start } from '../packages/server/server.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
@@ -86,27 +86,20 @@ async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
   };
 }
 
-async function startMergedDemo({ port, demoRoot, projectDir, profileDir, fixturePorts }) {
-  const denseDir = path.join(repo, 'examples/dense-v0');
-  const acceptanceDir = path.join(repo, 'examples/demo-acceptance');
-
-  const upstream = await startInspectUpstream(denseDir);
+async function startShopDemo({ port, demoRoot, projectDir, profileDir, fixturePorts }) {
   let fixtures;
   let app;
-  let merged;
+  let prepared;
   try {
     fixtures = await startDemoFixtures({
       ...fixturePorts,
       autoFallback: true,
     });
 
-    merged = await prepareMergedDemo({
-      denseDir,
-      acceptanceDir,
+    prepared = await prepareDemoProject({
       demoRoot,
       projectDir,
       profileDir,
-      upstreamOrigin: upstream.origin,
       webOrigin: fixtures.webOrigin,
       rawOrigin: fixtures.rawOrigin,
     });
@@ -117,20 +110,18 @@ async function startMergedDemo({ port, demoRoot, projectDir, profileDir, fixture
     await fixtures?.close().catch(() => {});
     app?.server?.closeAllConnections?.();
     await app?.close().catch(() => {});
-    await upstream.close().catch(() => {});
     await rm(demoRoot, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
 
   console.log('画板服务 ' + app.origin);
-  console.log('上游页面 ' + upstream.origin + '/inspect');
   console.log('静态服务：');
   console.log(`  demo-web:  ${fixtures.webOrigin}`);
   console.log(`  demo-raw:  ${fixtures.rawOrigin}`);
   console.log(`  preview-a: ${fixtures.previewAOrigin}`);
   console.log(`  preview-b: ${fixtures.previewBOrigin}`);
-  console.log('验收画板分组：');
-  for (const group of merged.acceptanceGroups) {
+  console.log('场景分组：');
+  for (const group of prepared.groups) {
     console.log(`  - ${group.id}: ${group.title}`);
   }
 
@@ -138,22 +129,36 @@ async function startMergedDemo({ port, demoRoot, projectDir, profileDir, fixture
     await fixtures.close().catch(() => {});
     app.server?.closeAllConnections?.();
     await app.close().catch(() => {});
-    await upstream.close().catch(() => {});
     await rm(demoRoot, { recursive: true, force: true }).catch(() => {});
   };
 }
 
-async function main() {
-  try {
-    await readFile(path.join(repo, 'packages/canvas/dist/index.html'));
-  } catch {
-    throw new Error('缺少画板构建产物 packages/canvas/dist/index.html，请先运行 npm run build');
+/**
+ * 只生成演示项目与本机配置，不启动任何服务、不清理。
+ * 已存在的目录可能含人工评论，默认拒绝覆盖，需要显式 --force。
+ */
+async function prepareOnly({ demoRoot, projectDir, profileDir, force, webPort, rawPort }) {
+  const existing = await access(demoRoot).then(() => true, () => false);
+  if (existing && !force) {
+    throw new Error(`${demoRoot} 已存在，为保护其中的评论与改动拒绝覆盖；换一个 --demo-dir，或确认无需保留后加 --force`);
   }
+  const origin = (port, fallback) => port === undefined ? fallback : `http://127.0.0.1:${port}`;
+  const prepared = await prepareDemoProject({
+    demoRoot, projectDir, profileDir,
+    ...(webPort === undefined ? {} : { webOrigin: origin(webPort) }),
+    ...(rawPort === undefined ? {} : { rawOrigin: origin(rawPort) }),
+  });
+  console.log(`已生成 ${prepared.boardCount} 块画板、${prepared.linkCount} 条连线`);
+  console.log(`启动：npm run preview -- --project ${path.relative(process.cwd(), projectDir) || projectDir} --profile ${path.relative(process.cwd(), profileDir) || profileDir}`);
+}
 
+async function main() {
   const { values } = parseArgs({
     options: {
       port: { type: 'string' },
       dense: { type: 'boolean', default: false },
+      prepare: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
       'demo-dir': { type: 'string' },
       'web-port': { type: 'string' },
       'raw-port': { type: 'string' },
@@ -170,9 +175,21 @@ async function main() {
   const projectDir = path.join(demoRoot, 'project');
   const profileDir = path.join(demoRoot, 'profile');
 
+  if (values.prepare) {
+    if (values.dense) throw new Error('--prepare 不支持 --dense');
+    await prepareOnly({ demoRoot, projectDir, profileDir, force: values.force, webPort: values['web-port'], rawPort: values['raw-port'] });
+    return;
+  }
+
+  try {
+    await readFile(path.join(repo, 'packages/canvas/dist/index.html'));
+  } catch {
+    throw new Error('缺少画板构建产物 packages/canvas/dist/index.html，请先运行 npm run build');
+  }
+
   const closeDemo = values.dense
     ? await startDenseDemo({ port, demoRoot, projectDir, profileDir })
-    : await startMergedDemo({
+    : await startShopDemo({
         port,
         demoRoot,
         projectDir,

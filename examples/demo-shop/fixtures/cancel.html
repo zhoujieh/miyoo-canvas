@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN" data-astryx-theme="stone">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>取消订单</title>
+  <link rel="stylesheet" href="/astryx/theme.css">
+  <link rel="stylesheet" href="/shop.css">
+  <script src="/shop.js"></script>
+</head>
+<body>
+<header class="bar">
+  <button class="back" type="button" data-back aria-label="返回">‹</button>
+  <h1>取消订单</h1>
+  
+</header>
+<main class="page narrow">
+  <section class="card">
+    <h2>取消原因</h2>
+    <label class="choice"><input type="radio" name="why" checked><span class="info"><b>不想要了</b></span></label>
+    <label class="choice"><input type="radio" name="why"><span class="info"><b>信息填写错误，重新下单</b></span></label>
+    <label class="choice"><input type="radio" name="why"><span class="info"><b>商品价格变化</b></span></label>
+    <label class="choice"><input type="radio" name="why"><span class="info"><b>其他原因</b></span></label>
+  </section>
+  <section class="card">
+    <div class="line">
+  <div class="thumb "></div>
+  <div class="info">
+    <div class="name">精装咖啡礼盒</div>
+    <div class="muted">深烘 · 8 袋装</div>
+    <div class="row between"><span class="price">128.00</span><span class="muted">× 1</span></div>
+  </div>
+</div>
+  </section>
+</main>
+<footer class="dock"><a class="btn ghost grow" href="/orders.html">再想想</a><a class="btn danger grow" href="/orders.html">确认取消</a></footer>
+</body>
+</html>
