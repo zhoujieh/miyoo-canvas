@@ -309,7 +309,23 @@ export async function start({
       return undefined;
     }
   };
-  const load = () => loadProject(projectDir, resolveEffectiveProfileDir(), undefined, host, events.previews.active());
+  let lastLoggedMismatch = null;
+  const logProfileDiagnostics = diagnostics => {
+    const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
+    if (mismatch) {
+      if (lastLoggedMismatch !== mismatch.message) {
+        lastLoggedMismatch = mismatch.message;
+        console.warn(`[miyoo-server] ${mismatch.message}`);
+      }
+    } else {
+      lastLoggedMismatch = null;
+    }
+  };
+  const load = async () => {
+    const data = await loadProject(projectDir, resolveEffectiveProfileDir(), undefined, host, events.previews.active());
+    logProfileDiagnostics(data.diagnostics);
+    return data;
+  };
   let close;
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');

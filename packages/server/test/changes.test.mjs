@@ -2245,3 +2245,57 @@ test('#28 非入口页的属性补评带路由时命中原页面条目，不覆�
     [detail.id, '/detail?id=1', '详情页标题\n再大一点'],
   ]);
 });
+
+test('#38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制台有记录，画布仍可加载', async t => {
+  const env = await setupIsolatedProject(t);
+  const other = await setupIsolatedProject(t, { projectName: 'other-status-proj' });
+  const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 })).get();
+  const profileFile = path.join(env.profileDir, 'profile.json');
+  const original = await readFile(profileFile);
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => { warnings.push(args.join(' ')); };
+  t.after(() => { console.warn = origWarn; });
+
+  // 一致时无 PROJECT_MISMATCH 诊断，/api/changes 正常返回 200
+  const okStatus = await httpJson(app.origin, '/api/status');
+  assert.equal(okStatus.status, 200);
+  assert.equal(okStatus.json.diagnostics.some(item => item.code === 'PROJECT_MISMATCH'), false);
+  const okChanges = await httpJson(app.origin, '/api/changes');
+  assert.equal(okChanges.status, 200);
+  assert.equal(warnings.length, 0);
+
+  // 替换为其他项目的 profile.json 后，/api/status 给出明确诊断且控制台有记录
+  await writeFile(profileFile, await readFile(path.join(other.profileDir, 'profile.json')));
+  const mismatchStatus = await httpJson(app.origin, '/api/status');
+  assert.equal(mismatchStatus.status, 200);
+  const mismatch = mismatchStatus.json.diagnostics.find(item => item.code === 'PROJECT_MISMATCH');
+  assert.ok(mismatch, 'diagnostics 应包含 PROJECT_MISMATCH');
+  assert.equal(mismatch.level, 'warning');
+  assert.equal(mismatch.path, '/profile.json/id');
+  assert.match(mismatch.message, new RegExp(other.projectId));
+  assert.match(mismatch.message, new RegExp(env.projectId));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], new RegExp(other.projectId));
+  assert.match(warnings[0], new RegExp(env.projectId));
+
+  // 重复轮询 /api/status 不刷屏控制台
+  await httpJson(app.origin, '/api/status');
+  assert.equal(warnings.length, 1);
+
+  // /api/changes 被拒绝，但 /api/canvas 仍返回 200 保持画布可见
+  const badChanges = await httpJson(app.origin, '/api/changes');
+  assert.equal(badChanges.status, 403);
+  assert.equal(badChanges.json.code, 'PROJECT_MISMATCH');
+  const canvasRes = await httpJson(app.origin, '/api/canvas');
+  assert.equal(canvasRes.status, 200);
+  assert.ok(canvasRes.json.canvas?.scenes?.length > 0);
+
+  // 恢复一致后诊断消失
+  await writeFile(profileFile, original);
+  const restoredStatus = await httpJson(app.origin, '/api/status');
+  assert.equal(restoredStatus.status, 200);
+  assert.equal(restoredStatus.json.diagnostics.some(item => item.code === 'PROJECT_MISMATCH'), false);
+  const restoredChanges = await httpJson(app.origin, '/api/changes');
+  assert.equal(restoredChanges.status, 200);
+});

@@ -502,7 +502,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       </Drawer>}
     </main>
     <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
-      changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} onToggle={changeSheet.toggleOpen} /> : null}
+      changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} loadError={Boolean(changeSheet.loadError)} onToggle={changeSheet.toggleOpen} /> : null}
       agents={<AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />} />
     {canvasActive && changeSheet.open && <UnifiedChangeSheet
       styles={styles} review={review} narrow={drawerLayout}

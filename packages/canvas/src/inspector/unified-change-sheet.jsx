@@ -32,14 +32,14 @@ const STATUS_LABELS = Object.freeze({
  * - 与「服务已连接」分离，为零时自动消失；
  * - 点击切换上方非模态修改单浮层显隐。
  */
-export function ChangeSheetTriggerPill({ count, open = false, onToggle }) {
-  if (!(count > 0)) return null;
+export function ChangeSheetTriggerPill({ count, open = false, loadError = false, onToggle }) {
+  if (!(count > 0) && !loadError) return null;
   return <Pill as="button" type="button" className="workspace-pill change-sheet-trigger"
     data-testid="change-sheet-trigger"
     aria-expanded={open}
     aria-controls="unified-change-sheet-popover"
     onClick={onToggle}>
-    <span className="change-sheet-trigger-count">{count} 项修改</span>
+    <span className="change-sheet-trigger-count">{count > 0 ? `${count} 项修改` : '修改单'}</span>
     <MorphGlyph kind="sheet" name={open ? 'ChevronDown' : 'ChevronRight'} size={16} />
   </Pill>;
 }

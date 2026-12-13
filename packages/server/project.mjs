@@ -3,7 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { applyOverrides, read, StoreError, validate } from '@miyoo/schema';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
-import { within } from './project-location.mjs';
+import { projectIdFor, within } from './project-location.mjs';
 export { within };
 
 export async function projectScope(descDir, profileDir) {
@@ -63,6 +63,15 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
     ];
     if (profile?.services && !diagnostics.some(item => item.level === 'error' && item.path.startsWith('/profile.json'))) {
       diagnostics.push(...serviceDiagnostics(profile.services));
+    }
+    const projectId = projectIdFor(projectDir);
+    if (profile?.id && profile.id !== projectId && !diagnostics.some(item => item.level === 'error' && item.path.startsWith('/profile.json'))) {
+      diagnostics.push({
+        level: 'warning',
+        path: '/profile.json/id',
+        code: 'PROJECT_MISMATCH',
+        message: `profile.json 的 id (${profile.id}) 与当前项目 ID (${projectId}) 不一致，修改单接口将被拒绝`,
+      });
     }
     return diagnostics;
   };
