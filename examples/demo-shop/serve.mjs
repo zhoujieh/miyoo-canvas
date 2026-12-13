@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const fixturesDir = path.join(root, 'fixtures');
+export const fixturesDir = path.join(root, 'fixtures');
+const stoneThemeCss = createRequire(import.meta.url).resolve('@astryxdesign/theme-stone/theme.css');
 
 const mimeTypes = {
   '.html': 'text/html; charset=utf-8',
@@ -16,25 +18,28 @@ const mimeTypes = {
   '.png': 'image/png',
 };
 
-function createFixtureServer(tag) {
+const defaultPromo = '满 199 减 20';
+
+function createFixtureServer(promo = defaultPromo) {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
+    if (url.pathname === '/astryx/theme.css') {
+      // 演示页面共用的 Astryx stone 主题令牌，直接取自已安装的主题包，不复制进仓库。
+      const themeCss = await readFile(stoneThemeCss, 'utf8');
+      res.writeHead(200, { 'Content-Type': mimeTypes['.css'] });
+      return res.end(themeCss);
+    }
 
-    const rel = url.pathname === '/' ? 'device-light.html' : url.pathname.replace(/^\/+/, '');
+    const rel = url.pathname === '/' ? 'home.html' : url.pathname.replace(/^\/+/, '');
     const filePath = path.resolve(fixturesDir, rel);
     if (!filePath.startsWith(fixturesDir + path.sep)) {
       return res.writeHead(403).end('Forbidden');
     }
     try {
       let content = await readFile(filePath, 'utf8');
-      if (tag && rel === 'preview.html') {
-        content = content.replace(
-          'id="preview-badge">多预览验证</span>',
-          `id="preview-badge">${tag}</span>`,
-        );
-      }
       const ext = path.extname(filePath);
+      if (ext === '.html') content = content.replaceAll('{{promo}}', promo);
       res.writeHead(200, { 'Content-Type': mimeTypes[ext] ?? 'application/octet-stream' });
       res.end(content);
     } catch {
@@ -63,11 +68,16 @@ function listenOnce(server, port) {
   });
 }
 
-async function listenWithOptions(server, { port, name, flag, autoFallback }) {
+async function listenWithOptions(server, { port, name, flag, autoFallback, keepBusy = false }) {
   try {
     return await listenOnce(server, port);
   } catch (error) {
     if (error?.code === 'EADDRINUSE') {
+      if (keepBusy && port !== 0) {
+        // 配置固定了该端口：不改端口也不中断启动，只提示该服务的画板可能显示占用方内容。
+        console.warn(`提示：端口 ${port}（${name}）已被占用，沿用占用方提供的内容`);
+        return `http://127.0.0.1:${port}`;
+      }
       if (autoFallback && port !== 0) {
         const origin = await listenOnce(server, 0);
         const actualPort = server.address().port;
@@ -112,11 +122,12 @@ export async function startDemoFixtures({
   previewBPort = 4176,
   canvasOrigin,
   autoFallback = false,
+  keepBusy = false,
 } = {}) {
   const webServer = createFixtureServer();
   const rawServer = createFixtureServer();
-  const previewAServer = createFixtureServer('预览分支 A · preview-a');
-  const previewBServer = createFixtureServer('预览分支 B · preview-b');
+  const previewAServer = createFixtureServer('满 199 减 30');
+  const previewBServer = createFixtureServer('满 299 减 50');
   const servers = [webServer, rawServer, previewAServer, previewBServer];
 
   let webOrigin;
@@ -131,12 +142,14 @@ export async function startDemoFixtures({
         name: 'demo-web',
         flag: '--web-port',
         autoFallback,
+        keepBusy,
       }),
       listenWithOptions(rawServer, {
         port: parsePort(rawPort, '--raw-port'),
         name: 'demo-raw',
         flag: '--raw-port',
         autoFallback,
+        keepBusy,
       }),
       listenWithOptions(previewAServer, {
         port: parsePort(previewAPort, '--preview-a-port'),
@@ -190,10 +203,10 @@ export async function startDemoFixtures({
     previewAOrigin,
     previewBOrigin,
     ports: {
-      web: webServer.address().port,
-      raw: rawServer.address().port,
-      previewA: previewAServer.address().port,
-      previewB: previewBServer.address().port,
+      web: Number(new URL(webOrigin).port),
+      raw: Number(new URL(rawOrigin).port),
+      previewA: Number(new URL(previewAOrigin).port),
+      previewB: Number(new URL(previewBOrigin).port),
     },
     startPreviewHeartbeat,
     close,

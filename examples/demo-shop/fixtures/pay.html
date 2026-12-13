@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN" data-astryx-theme="stone">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>选择支付</title>
+  <link rel="stylesheet" href="/astryx/theme.css">
+  <link rel="stylesheet" href="/shop.css">
+  <script src="/shop.js"></script>
+</head>
+<body>
+<header class="bar">
+  <button class="back" type="button" data-back aria-label="返回">‹</button>
+  <h1>选择支付</h1>
+  
+</header>
+<main class="page narrow">
+  <section class="card center">
+    <span class="muted">应付金额</span>
+    <div class="price" style="font-size:32px">168.00</div>
+  </section>
+  <section class="card">
+    <h2>支付方式</h2>
+    <label class="choice"><input type="radio" name="pay" checked><span class="info"><b>微信支付</b><span class="muted">推荐使用</span></span></label>
+    <label class="choice"><input type="radio" name="pay"><span class="info"><b>支付宝</b></span></label>
+    <label class="choice"><input type="radio" name="pay"><span class="info"><b>银行卡</b><span class="muted">尾号 8821</span></span></label>
+  </section>
+</main>
+<footer class="dock"><a class="btn block" href="/submitted.html">确认支付 ¥168.00</a></footer>
+</body>
+</html>
