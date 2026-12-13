@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { projectIdFor } from '../../server/project-location.mjs';
 import { start } from '../../server/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
@@ -78,7 +79,7 @@ async function fixture(heavy, maxFrames, check, stack = false, appMode = false) 
     }));
     const write = (dir, name, data) => writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
     const container = appMode && await (await import('../../../examples/safe-area-matrix/project.mjs')).loadDemoAppContainer();
-    await write(profile, 'profile', { id: 'live-test',
+    await write(profile, 'profile', { id: projectIdFor(await realpath(project)),
       services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true,
         ...(appMode && { container }) }],
       policy: { liveBudget: { maxFrames } } });
@@ -118,7 +119,7 @@ async function fixture(heavy, maxFrames, check, stack = false, appMode = false) 
       await b.key('z');
       await b.wait(plane + '[data-mode="preview"]');
       assert.equal(await b.evaluate(async () => (await (await fetch('/api/status')).json()).boardCount), scenes.length);
-      await check(b, requests);
+      await check(b, requests, project);
     });
   } finally {
     await app?.close();
@@ -475,7 +476,7 @@ async function recoverDetail(b, requests) {
   console.log('实测 App 同层详情保活、单席与缩放回收、冷/热缓存隔离、草稿与返回入口通过');
 }
 
-async function draftHistory(b, detailFirst) {
+async function draftHistory(b, detailFirst, project) {
   const current = expression => pageValue(b, '/page-0', expression);
   const title = ready(0);
   const size = () => current("getComputedStyle(document.querySelector('#title')).fontSize");
@@ -494,23 +495,22 @@ async function draftHistory(b, detailFirst) {
     await b.wait(plane + '[data-mode="preview"]');
   };
   const checkExport = async (firstOnly = false) => {
-    const trigger = 'button[aria-label="属性 / 修改单"]';
-    if (!await b.query(trigger + '[aria-expanded="true"]')) await b.click(trigger);
-    await b.wait('#canvas-inspector:not([inert]) [data-testid="change-sheet-sidebar"]');
-    const dialog = 'dialog[open][aria-label="样式修改单"]';
-    await b.evaluate(() => [...document.querySelectorAll('button')]
-      .find(button => button.textContent.includes('查看与导出') && !button.disabled)?.click());
-    await b.wait(dialog);
-    await b.click(dialog + ' button[role="radio"][data-value="json"]');
-    await b.wait(dialog + ' pre code');
-    const json = JSON.parse(await b.text(dialog + ' pre code'));
+    const trigger = '[data-testid="change-sheet-trigger"]';
+    const sheet = '#unified-change-sheet-popover';
+    if (!await b.query(sheet)) await b.click(trigger);
+    await b.wait(sheet + ' [data-change-item-id^="style:"]');
     const count = firstOnly ? 1 : 2;
-    assert.deepEqual(json.summary, { pages: count, elements: count, properties: count });
-    const rows = json.pages.map(page => {
-      const el = page.elements[0], change = el.changes[0];
-      return { key: 'style:' + page.sceneId + '::' + el.selector + '::' + change.prop,
-        route: page.route, before: change.before, after: change.after };
-    });
+    await waitFor(async () => (await b.evaluate(sel => document.querySelectorAll(sel).length,
+      sheet + ' [data-change-item-id^="style:"]')) === count, '修改单条目数 ' + count);
+    const items = await waitFor(async () => {
+      const data = JSON.parse(await readFile(path.join(project, 'canvas', 'changes.json'), 'utf8'));
+      const list = data.items.filter(item => item.kind === 'style' && item.status === 'pending');
+      return list.length === count && list;
+    }, '修改单持久化 ' + count + ' 项');
+    const rows = items.map(item => ({
+      key: 'style:' + item.sceneId + '::' + item.selector + '::' + item.prop,
+      route: item.route, before: item.before, after: item.after,
+    }));
     const entry = await current('location.pathname + location.search');
     const key = 'style:page-0::#title::fontSize';
     const expected = [
@@ -518,15 +518,15 @@ async function draftHistory(b, detailFirst) {
       { key, route: entry + '#detail', before: '16px', after: '22px' },
     ].filter(row => !firstOnly || row.route.endsWith('#detail') === detailFirst);
     assert.deepEqual(rows.toSorted((a, b) => a.route.length - b.route.length), expected);
-    const sidebar = await b.evaluate(() => [...document.querySelectorAll('[data-testid="change-sheet-sidebar"] .handoff-selector')]
-      .map(node => node.title).sort());
-    assert.deepEqual(sidebar, expected.map(row => row.route), '侧栏按路由各保留一条');
+    const sidebar = await b.evaluate(sel => [...document.querySelectorAll(sel + ' .change-sheet-list code')]
+      .filter(node => !node.closest('.change-sheet-row'))
+      .map(node => node.textContent.trim()).sort(), sheet);
+    assert.deepEqual(sidebar, expected.map(row => row.route), '修改单按路由各保留一条');
     const duplicateKeys = b.consoleIssues.filter(issue => /same key|unique.*key/i.test(issue.text));
     assert.deepEqual(duplicateKeys, []);
     console.log('实测 路由归属', JSON.stringify({ detailFirst, firstOnly, rows, sidebar, duplicateKeys }));
     await b.key('Escape');
-    await waitFor(() => b.evaluate(() => !document.querySelector('dialog[open]') &&
-      !document.getAnimations().some(a => a.effect?.target?.matches?.('dialog.ui-dialog'))), '导出窗口关闭');
+    await waitFor(async () => !await b.query(sheet), '修改单收起');
   };
   await b.wait(title + '[data-interactive="true"]');
   await edit(detailFirst);
@@ -592,13 +592,13 @@ async function draftHistory(b, detailFirst) {
   await checkExport();
 }
 
-async function restoreEntryDraft(b) {
+async function restoreEntryDraft(b, _requests, project) {
   const read = index => expr => pageValue(b, index ? '/page-detail' : '/page-0', expr);
   const top = index => board(0) + ' [data-stack-layer="' + index + '"][data-stack-top] iframe[data-miyoo-bridge="ready"]';
   const style = index => read(index)(`(() => {
     const el = document.querySelector('#target'), css = getComputedStyle(el);
     return [css.fontSize, el.style.fontSize, el.style.getPropertyPriority('font-size'),
-      css.color, el.style.color, el.style.getPropertyPriority('color')];
+      css.color, el.style.color === 'blue' ? 'rgb(0, 0, 255)' : el.style.color, el.style.getPropertyPriority('color')];
   })()`);
   const setup = async index => {
     await b.wait(top(index));
@@ -606,25 +606,26 @@ async function restoreEntryDraft(b) {
     await editTitle(b, top(index), read(index), index ? 24 : 22, !index);
     await b.wait(plane + '[data-mode="preview"]');
   };
+  const readItems = async () => JSON.parse(await readFile(path.join(project, 'canvas', 'changes.json'), 'utf8')).items
+    .filter(item => item.kind === 'style' && item.status === 'pending');
   const sheet = async () => {
-    const trigger = 'button[aria-label="属性 / 修改单"]';
-    if (!await b.query(trigger + '[aria-expanded="true"]')) await b.click(trigger);
-    await b.wait('#canvas-inspector:not([inert]) [data-testid="change-sheet-sidebar"]');
+    const trigger = '[data-testid="change-sheet-trigger"]';
+    const popover = '#unified-change-sheet-popover';
+    if (!await b.query(popover)) await b.click(trigger);
+    await b.wait(popover + ' [data-change-item-id^="style:"]');
   };
-  const exported = async () => {
+  const exported = async expectedCount => {
     await sheet();
-    const dialog = 'dialog[open][aria-label="样式修改单"]';
-    await b.evaluate(() => [...document.querySelectorAll('button')]
-      .find(button => button.textContent.includes('查看与导出') && !button.disabled).click());
-    await b.wait(dialog);
-    await b.click(dialog + ' button[role="radio"][data-value="json"]');
-    await b.wait(dialog + ' pre code');
-    const { pages } = JSON.parse(await b.text(dialog + ' pre code'));
-    await b.key('Escape');
-    await waitFor(() => b.evaluate(() => !document.querySelector('dialog[open]') &&
-      !document.getAnimations().some(a => a.effect?.target?.matches?.('dialog.ui-dialog'))), '导出窗口关闭');
-    return Object.fromEntries(pages.map(page => [page.route,
-      Object.fromEntries(page.elements[0].changes.map(change => [change.prop, change.after]))]));
+    const items = await waitFor(async () => {
+      const list = await readItems().catch(() => []);
+      return (expectedCount === undefined || list.length === expectedCount) && list;
+    }, '修改单落盘 ' + expectedCount);
+    const pages = {};
+    for (const item of items) {
+      pages[item.route] ??= {};
+      pages[item.route][item.prop] = item.after;
+    }
+    return pages;
   };
   await setup(0);
   const original = await read(0)('document.body.dataset.instance');
@@ -634,36 +635,36 @@ async function restoreEntryDraft(b) {
   await setup(1);
   const upper = await style(1);
   assert.deepEqual(upper, ['24px', '24px', 'important', 'rgb(255, 0, 0)', 'red', 'important']);
-  const blue = ['rgb(0, 0, 255)', 'blue', 'important'];
+  const blue = ['rgb(0, 0, 255)', 'rgb(0, 0, 255)', 'important'];
   const edited = ['22px', '22px', 'important', ...blue];
   const plain = ['16px', '', '', 'rgb(255, 0, 0)', 'red', 'important'];
   assert.deepEqual(await style(0), edited);
   for (const property of [true, false]) {
     await sheet();
-    const label = property ? '还原字号' : '还原元素';
-    await b.evaluate(label => {
-      const trigger = [...document.querySelectorAll('.handoff-selector')].find(node => node.title === '/page-0');
-      let panel = trigger;
-      while (panel && !panel.querySelector('.ui-draft-group')) panel = panel.parentElement;
-      panel.querySelector('button[aria-label="' + label + '"]').click();
-    }, label);
+    const label = property ? '删除字号' : '删除颜色';
+    const targetProp = property ? 'fontSize' : 'color';
+    const targetItem = await waitFor(async () => (await readItems()).find(item => item.route === '/page-0' && item.prop === targetProp), label);
+    await b.click(`[data-change-item-delete="${targetItem.id}"]`);
     const expected = property ? ['16px', '', '', ...blue] : plain;
     const check = async values => {
       await waitFor(async () => JSON.stringify(await style(0)) === JSON.stringify(values), label + '入口样式');
       assert.deepEqual(await style(1), upper);
     };
     await check(expected);
-    const pages = await exported();
+    const pages = await exported(property ? 2 : 1);
     assert.deepEqual(pages, {
       ...(property && { '/page-0': { color: blue[0] } }), '/page-detail': { fontSize: '24px' },
     });
     console.log('实测', label, JSON.stringify({ pages, entry: await style(0), detail: upper }));
     await selectTitle(b, top(1), read(1));
-    for (const redo of property ? [false, true, false] : [false, true]) {
-      await b.focus(plane);
-      await b.key('z', redo ? 12 : 4);
-      await check(redo ? expected : edited);
-    }
+    await b.focus(plane);
+    await b.key('z', 4);
+    await waitFor(async () => (await style(1))[0] === '16px', '撤销上层字号');
+    assert.deepEqual(await style(0), expected, '删除记录后撤销不影响已还原的入口层');
+    await b.focus(plane);
+    await b.key('z', 12);
+    await waitFor(async () => (await style(1))[0] === '24px', '重做上层字号');
+    assert.deepEqual(await style(0), expected, '重做上层不恢复已删除的入口层草稿');
     await b.focus(plane);
     await b.key('z');
     await b.wait(plane + '[data-mode="preview"]');
@@ -739,7 +740,7 @@ if (!baseline && !process.argv.includes('--perf')) {
   await fixture(false, 8, move);
   await fixture(false, 1, recoverDetail, false, true);
   for (const detailFirst of [true, false]) {
-    await fixture(false, 1, b => draftHistory(b, detailFirst), true, true);
+    await fixture(false, 1, (b, _req, project) => draftHistory(b, detailFirst, project), true, true);
   }
   await fixture(false, 1, stackScroll, true);
   await fixture(false, 2, restoreEntryDraft, true);

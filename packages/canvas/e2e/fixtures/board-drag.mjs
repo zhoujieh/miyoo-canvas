@@ -26,7 +26,17 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
     return { x: e, y: f };
   }, id);
   const painted = point => waitFor(async () => same(await position(), point), '画板显示在 ' + JSON.stringify(point));
-  const saved = async expected => {
+  const moveHistory = () => b.evaluate(() => Object.keys(sessionStorage)
+    .filter(name => name.startsWith('miyoo-board-moves:'))
+    .sort()
+    .map(name => `${name}=${sessionStorage.getItem(name)}`)
+    .join('\n'));
+  let lastHistory = await moveHistory();
+  const saved = async (expected, { history = true } = {}) => {
+    if (history) {
+      await waitFor(async () => (await moveHistory()) !== lastHistory, '移动历史已同步 ' + JSON.stringify(expected));
+      lastHistory = await moveHistory();
+    }
     await waitFor(async () => same(positionIn(await layout()), expected), '布局落盘 ' + JSON.stringify(expected));
     await painted(expected);
     await waitFor(async () => !await b.query(moving), '退出移动预览');
@@ -265,11 +275,14 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   });
   await b.key('Enter');
   const title = value => waitFor(async () => (await b.text(heading + ' .board-title-label')) === value, value);
+  const historyReady = label => waitFor(() => b.evaluate(label =>
+    document.querySelector(`button[aria-label="${label}"]`)?.disabled === false, label), label + ' 已就绪');
   await title(nextTitle);
   await waitFor(() => b.evaluate(selector => {
     const field = document.querySelector(selector);
     return field && !field.readOnly && !field.form.hasAttribute('data-board-dirty');
   }, input), '等待标题写入完成');
+  await historyReady('撤销属性修改');
   await b.focus(plane);
   assert.ok(await b.query(plane + '[data-board-move-enabled]'), '标题写入后仍在所属场景');
   const latest = await move(original, secondRow);
@@ -279,12 +292,15 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   assert.equal(await b.text(heading + ' .board-title-label'), nextTitle);
   await b.key('z', 4);
   await title(previousTitle);
+  await historyReady('重做属性修改');
   await b.key('z', 12);
   await title(nextTitle);
+  await historyReady('撤销属性修改');
   await redo(secondRow);
   await undo(original);
   await b.key('z', 4);
   await title(previousTitle);
+  await historyReady('重做属性修改');
   await b.key('z');
 
   // 让真实 PATCH 在外部写入后发出，固定复现 If-Match 冲突与界面回滚。
@@ -308,7 +324,7 @@ export async function verifyBoardDrag(b, { file, during, after, full = false, ca
   await writeFile(file + '.p16', JSON.stringify(changed));
   await rename(file + '.p16', file);
   await b.evaluate(() => window.miyooResumeLayoutWrite());
-  await saved(external);
+  await saved(external, { history: false });
   await b.wait('.board-move-notice[role="alert"]');
   assert.equal(await b.evaluate(() => window.miyooLayoutWriteStatus), 409);
   assert.match(await b.text('.board-move-notice'), /未保存.*文件已变化/);

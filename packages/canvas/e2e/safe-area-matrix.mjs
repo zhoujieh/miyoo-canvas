@@ -161,9 +161,12 @@ try {
     await b.call('Page.navigate', { url: app.origin });
     await b.wait('.canvas-plane');
 
-    const isReady = id => b.query(`[data-board="${id}"] iframe[data-miyoo-bridge="ready"]`);
+    const isReady = id => b.query(`[data-board="${id}"] .device-content:not([inert]) iframe[data-miyoo-bridge="ready"]`);
     const ensureLive = async id => {
-      if (await isReady(id)) return;
+      if (await isReady(id)) {
+        await b.wait('.canvas-plane:not([data-camera-moving])');
+        return;
+      }
       if (!await b.query(`[data-board="${id}"] .board-title`)) {
         await b.click('button[aria-label="显示全部"]');
         await waitFor(() => b.query(`[data-board="${id}"] .board-title`), id + ' 出现在画布上', 5000);
@@ -171,6 +174,7 @@ try {
       await b.evaluate(boardId => document.querySelector(`[data-board="${boardId}"] .board-title`)?.click(), id);
       await delay(100);
       if (!await isReady(id)) await b.click('button[aria-label="聚焦当前页面"]');
+      await b.wait('.canvas-plane:not([data-camera-moving])');
       await waitFor(() => isReady(id), id + ' 画板就绪', 30000);
     };
     const evalIn = async (match, expression) => {
@@ -517,6 +521,7 @@ try {
 
     // Rework #1 回归 2：同层 pushState 后，返回入口（appShare 29、标题栏返回箭头、history.back）均先消费层内历史再弹栈；67 直接弹栈。
     await ensureLive('g-titlebar');
+    await selectBoard('g-titlebar');
     await inFrame('/g-titlebar', `document.getElementById('to-full').click()`, 'g-titlebar');
     await layerIs('g-titlebar', { count: 2 }, '压入全屏第二层');
     await topReady('g-titlebar');

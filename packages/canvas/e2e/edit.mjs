@@ -370,6 +370,7 @@ try {
     await b.wait(commentRow(localNote.id) + '[data-resolved]');
     await b.mouse('mouseMoved', ...await b.point(commentRow(localNote.id)), 'none');
     await b.click(commentRow(localNote.id) + ' button[aria-label="转为待改"]');
+    await waitFor(async () => !(await b.query(commentRow(localNote.id) + '[data-resolved]')), '转为待改完成');
     await b.click(sheet + ' [data-value="open"]');
     await b.wait(statusForLocalNote('标记已处理'));
     assert.equal(await rawRead(annotations), openBytes);

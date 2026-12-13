@@ -59,21 +59,27 @@ try {
     assert.match(await b.text(cursor(reviewer)), /Claude.*核对结算/);
     assert.match(await b.text(board(local) + ' .agent-board-badge'), /Claude.*评审中/);
     assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').outlineStyle, board(local)), 'solid');
-    const paints = await b.evaluate((a, c, boardSelector) => {
-      const nodes = [document.querySelector(a), document.querySelector(c)];
-      const box = document.querySelector(boardSelector + ' [data-board-surface]').getBoundingClientRect();
-      const pointer = nodes[0].getBoundingClientRect();
-      return {
-        fills: nodes.map(node => getComputedStyle(node.querySelector('path')).fill),
-        labelDots: nodes.map(node => {
-          const dot = node.querySelector('.agent-status-dot');
-          return [getComputedStyle(dot).backgroundColor, dot.offsetWidth, dot.offsetHeight];
-        }),
-        pointerEvents: getComputedStyle(nodes[0]).pointerEvents,
-        skeleton: getComputedStyle(document.querySelector(boardSelector + ' .agent-board-skeleton')).display,
-        x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height,
-      };
-    }, cursor(local), cursor(reviewer), board(local));
+    const paints = await waitFor(async () => {
+      const state = await b.evaluate((a, c, boardSelector) => {
+        const nodes = [document.querySelector(a), document.querySelector(c)];
+        const boardEl = document.querySelector(boardSelector + ' [data-board-surface]');
+        if (!nodes[0] || !nodes[1] || !boardEl) return null;
+        const box = boardEl.getBoundingClientRect();
+        if (!box.width || !box.height) return null;
+        const pointer = nodes[0].getBoundingClientRect();
+        return {
+          fills: nodes.map(node => getComputedStyle(node.querySelector('path')).fill),
+          labelDots: nodes.map(node => {
+            const dot = node.querySelector('.agent-status-dot');
+            return [getComputedStyle(dot).backgroundColor, dot.offsetWidth, dot.offsetHeight];
+          }),
+          pointerEvents: getComputedStyle(nodes[0]).pointerEvents,
+          skeleton: getComputedStyle(document.querySelector(boardSelector + ' .agent-board-skeleton')).display,
+          x: (pointer.x - box.x) / box.width, y: (pointer.y - box.y) / box.height,
+        };
+      }, cursor(local), cursor(reviewer), board(local));
+      return state && Math.abs(state.x - 0.35) < 0.15 && Math.abs(state.y - 0.3) < 0.02 ? state : null;
+    }, '协作光标定位到目标坐标');
     assert.deepEqual(paints.fills, expectedColors);
     assert.deepEqual(paints.labelDots, expectedColors.map(color => [color, 6, 6]));
     assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {

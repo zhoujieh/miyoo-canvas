@@ -249,11 +249,27 @@ try {
       return input?.id && '#' + CSS.escape(input.id);
     }, name), name);
 
-    async function editNumber(label, value) {
-      const input = await labeledInput(label);
-      await b.point(input);
-      await b.fill(input, value);
+    async function fillAndEnter(selector, label, value) {
+      const text = String(value);
+      await b.point(selector);
+      await waitFor(async () => {
+        await b.focus(selector);
+        const ready = await b.evaluate(sel => {
+          const field = document.querySelector(sel);
+          if (!field || field.disabled || document.activeElement !== field) return false;
+          field.select();
+          return field.selectionStart === 0 && field.selectionEnd === field.value.length;
+        }, selector);
+        if (!ready) return false;
+        await b.insert(text);
+        return b.evaluate((sel, expected) => document.querySelector(sel)?.value === expected, selector, text);
+      }, label + ' = ' + text);
+      await b.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
       await b.key('Enter');
+    }
+
+    async function editNumber(label, value) {
+      await fillAndEnter(await labeledInput(label), label, value);
     }
 
     async function chooseOption(name) {
@@ -277,9 +293,7 @@ try {
     const field = prop => 'input[data-style-property="' + prop + '"]';
     async function edit(prop, value) {
       await b.wait(field(prop));
-      await b.point(field(prop));
-      await b.fill(field(prop), value);
-      await b.key('Enter');
+      await fillAndEnter(field(prop), prop, value);
     }
 
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
@@ -1063,14 +1077,18 @@ try {
 
     // 验证受视口高度限制时出现内部滚动，且切换元素后 scrollTop 不回顶
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 520, deviceScaleFactor: 2, mobile: false });
+    await b.wait('#canvas-inspector:not([data-floating-moving])');
     await waitFor(() => b.evaluate(() => {
       const content = document.querySelector('#canvas-inspector .inspector-content');
       return content && content.scrollHeight > content.clientHeight + 20;
     }), '窄高视口出现内部滚动');
+    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await b.wait('#canvas-inspector:not([data-floating-moving])');
     await b.evaluate(() => {
       document.querySelector('#canvas-inspector .inspector-content').scrollTop = 48;
     });
     const ptBeforeScroll = await hoverAt('checkout', 'article:nth-of-type(1) > h2');
+    await b.wait('#canvas-inspector:not([data-floating-moving])');
     await b.clickAt(...ptBeforeScroll);
     await waitFor(async () => (await b.text('.workspace-inspector .ui-panel-subtitle'))?.includes('h2'), '滚动后切换到 h2');
     const keptScroll = await b.evaluate(() => document.querySelector('#canvas-inspector .inspector-content')?.scrollTop);

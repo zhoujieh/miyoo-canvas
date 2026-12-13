@@ -238,12 +238,16 @@ try {
     const cursor = '[data-testid="comment-pointer-avatar"]';
     const cursorGone = () => waitFor(async () => !await b.query(cursor), '清除头像指针');
     async function movePointer(x, y) {
-      await b.mouse('mouseMoved', x, y, 'none');
-      await waitFor(() => b.evaluate((selector, x, y) => {
-        const rects = document.querySelectorAll(selector);
-        const rect = rects[0]?.getBoundingClientRect();
-        return rects.length === 1 && Math.hypot(rect.left - x, rect.bottom - y) < 2;
-      }, cursor, x, y), '唯一的头像尖角跟随实际命中点');
+      let shift = 0;
+      await waitFor(async () => {
+        const px = x + (shift++ % 2 ? 0.5 : 0);
+        await b.mouse('mouseMoved', px, y, 'none');
+        return b.evaluate((selector, px, y) => {
+          const rects = document.querySelectorAll(selector);
+          const rect = rects[0]?.getBoundingClientRect();
+          return rects.length === 1 && Math.hypot(rect.left - px, rect.bottom - y) < 2;
+        }, cursor, px, y);
+      }, '唯一的头像尖角跟随实际命中点');
     }
     async function checkPointer(selector, child = false) {
       for (const fraction of [.35, .65]) {
@@ -281,6 +285,13 @@ try {
       assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').cursor, plane), 'grab');
       await b.keyEvent(' ', 0, 'keyUp');
       await waitFor(async () => !await b.query(plane + '[data-space-pan]'), '释放平移');
+      await waitFor(() => b.evaluate(sel => {
+        const frame = document.querySelector(sel);
+        if (!frame || document.querySelector('.canvas-plane[data-space-pan]')) return false;
+        const rect = frame.getBoundingClientRect();
+        return getComputedStyle(frame).pointerEvents !== 'none' &&
+          document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === frame;
+      }, iframe), '画板恢复指针命中');
       await checkPointer('#cards');
 
       await dom(() => document.body.focus());
