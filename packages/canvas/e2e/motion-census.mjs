@@ -278,8 +278,8 @@ async function inspect(browser, { tools, project, width }, reduced) {
       await sample('对话框关闭', dialog, () => browser.key('Escape'), { duration: 120 });
     }
     if (want('悬停提示', '悬停提示退场')) {
-      await sample('悬停提示', '.ui-tool-tip', () => hover(action('编辑元素')), { duration: 120 });
-      await sample('悬停提示退场', '.ui-tool-tip', () => browser.mouse('mouseMoved', 700, 760, 'none'), { duration: 120 });
+      await sample('悬停提示', '[role="tooltip"]', () => hover(action('编辑元素')), { duration: 120 });
+      await sample('悬停提示退场', '[role="tooltip"]', () => browser.mouse('mouseMoved', 700, 760, 'none'), { duration: 120 });
     }
     const other = '[data-board="board-2"] .board-title';
     if (want('检查器展开', '检查器固定', '检查器取消固定', '跟随检查器换对象', '切换元素不重放展开动画', '选中框')) {

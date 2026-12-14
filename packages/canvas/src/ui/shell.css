@@ -468,15 +468,6 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   font: var(--typography-body-sm);
 }
 [role="tooltip"] > * { color: inherit; }
-.ui-tool-tip-trigger { display: inline-grid; }
-.ui-tool-tip {
-  position: fixed;
-  translate: -100% -50%;
-  z-index: 6;
-  padding: var(--spacing-xs) var(--spacing-sm);
-  pointer-events: none;
-  white-space: nowrap;
-}
 
 .ui-dialog > .ui-panel, .ui-drawer > .ui-panel { max-block-size: inherit; }
 /* Astryx 的抽屉滚动容器要透出外层玻璃面。 */

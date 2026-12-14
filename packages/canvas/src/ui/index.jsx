@@ -100,7 +100,7 @@ export function ToolButton({ label, icon, morph, size = 20, selected, className,
   const glyph = typeof icon === 'string'
     ? (morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />)
     : icon;
-  return <IconButton tool className={className} label={label} title={label} aria-pressed={selected}
+  return <IconButton tool className={className} label={label} aria-pressed={selected}
     icon={glyph} {...props} />;
 }
 

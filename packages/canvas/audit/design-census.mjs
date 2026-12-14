@@ -348,7 +348,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
     ['Top', 'Right', 'Bottom', 'Left'].map(side => property + side));
   const gaps = ['rowGap', 'columnGap'];
   const nonConforming = [];
-  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, .ui-tool-tip, .ui-tool-tip *, .canvas-inline-stage, .canvas-inline-stage *')]
+  const nodes = [...document.querySelectorAll('.workspace, .workspace *, dialog[open], dialog[open] *, [popover]:popover-open, [popover]:popover-open *, [role="tooltip"], [role="tooltip"] *, .canvas-inline-stage, .canvas-inline-stage *')]
     .filter(node => (!activeDialog || activeDialog.contains(node)) && visible(node));
   const icons = nodes.filter(node => node.matches('svg:is([data-glyph], .astryx-icon), :is([data-glyph], .astryx-icon) > svg'));
   for (const icon of icons) {
@@ -1114,7 +1114,7 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       issue('shortcutNotation', menu ?? root, commands.map(row => row.textContent));
     }
   }
-  if (state === 'S17' && variant === 'tool-tooltip' && !nodes.some(node => node.matches('.ui-tool-tip kbd'))) {
+  if (state === 'S17' && variant === 'tool-tooltip' && !nodes.some(node => node.matches('[role="tooltip"] kbd'))) {
     issue('shortcutNotation', root, '工具提示未渲染键帽');
   }
   for (const button of nodes.filter(node => node.matches('.ui-panel-actions :is(button, [role="button"]), .review-row-actions button'))) {
@@ -1594,7 +1594,7 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
   }, stateCounterexample.mutation);
   const data = layout ? [fixture[0], layout] : fixture;
   await browser.evaluate(async () => {
-    const roots = [...document.querySelectorAll('.review-row-actions, .review-row-meta, .ui-tool-tip')];
+    const roots = [...document.querySelectorAll('.review-row-actions, .review-row-meta, [role="tooltip"]')];
     await new Promise(requestAnimationFrame);
     const transitions = roots.flatMap(node => node.getAnimations()).filter(animation => animation.playState === 'running');
     await Promise.allSettled(transitions.map(animation => animation.finished));

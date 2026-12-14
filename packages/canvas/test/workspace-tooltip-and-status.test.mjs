@@ -86,26 +86,26 @@ test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tool
   assert.match(tooltipMatch[0], /\balignment="center"/);
 });
 
-test('右侧操作栏工具按钮包裹 FocusTooltip 且不保留重复原生 title', async () => {
-  const prevDocument = globalThis.document;
-  globalThis.document = { body: {} };
-  try {
-    const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
-    const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
-      onZoomCommand: () => {},
-      onFocus: () => {},
-      mode: 'preview',
-      onMode: () => {},
-      mobile: false,
-      overlays: true,
-      onToggleOverlays: () => {},
-    }));
-    assert.match(markup, /class="ui-tool-tip-trigger"/);
-    const editButton = markup.match(/<button[^>]*aria-label="编辑元素"[^>]*>/);
-    assert.ok(editButton, '应渲染「编辑元素」按钮');
-    assert.equal(/\btitle=/.test(editButton[0]), false, 'FocusTooltip 按钮不应保留原生 title');
-  } finally {
-    if (prevDocument === undefined) delete globalThis.document;
-    else globalThis.document = prevDocument;
+test('右侧操作栏所有工具按钮统一使用全局 Tooltip 且不保留重复原生 title', async () => {
+  const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
+  const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
+    onZoomCommand: () => {},
+    onFocus: () => {},
+    mode: 'preview',
+    onMode: () => {},
+    mobile: false,
+    overlays: true,
+    onToggleOverlays: () => {},
+  }));
+  assert.equal(/ui-tool-tip-trigger/.test(markup), false, '不应再使用自定义 FocusTooltip 包装');
+  const buttons = [...markup.matchAll(/<button\b[^>]*>/g)].map(match => match[0]);
+  assert.equal(buttons.length, 6, '右侧操作栏应渲染 6 个工具按钮');
+  for (const button of buttons) {
+    assert.equal(/\btitle=/.test(button), false, `工具按钮不应保留原生 title：${button}`);
   }
+  const source = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
+  assert.equal(/keepFocus/.test(source), false, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
+  assert.match(source, /<Tooltip\b[^>]*\bplacement="start"[^>]*\bcontent="聚焦当前页面"/);
+  const shortcutSource = readFileSync(path.join(canvasRoot, 'src/workspace/shortcut-tooltip.jsx'), 'utf8');
+  assert.equal(/FocusTooltip/.test(shortcutSource), false, 'ShortcutTooltip 应直接复用全局 Tooltip');
 });

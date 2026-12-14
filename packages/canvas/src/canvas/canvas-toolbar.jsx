@@ -1,6 +1,7 @@
 import React from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, DropdownMenu, KbdCombo } from '../ui/controls';
+import { Tooltip } from '../ui/controls';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { ToolButton, ToolCapsule } from '../ui';
 
@@ -28,7 +29,7 @@ export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
 }
 
 function ModeTool({ label, shortcut, selected, icon, onClick }) {
-  return <ShortcutTooltip label={label} shortcut={shortcut} keepFocus>
+  return <ShortcutTooltip label={label} shortcut={shortcut} placement="start">
     <ToolButton label={label} aria-keyshortcuts={shortcut} selected={selected} icon={icon} onClick={onClick} />
   </ShortcutTooltip>;
 }
@@ -46,11 +47,13 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, ov
         selected={mode === 'comment'} icon="MessageSquarePlus"
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} />
     </> }, { id: 'view', label: '视图', actions: <>
-      <ShortcutTooltip label="显示全部" shortcut={['⌘', '0']} keepFocus>
+      <ShortcutTooltip label="显示全部" shortcut={['⌘', '0']} placement="start">
         <ToolButton label="显示全部" aria-keyshortcuts="Meta+0" icon="Scan" onClick={() => onZoomCommand('zoom-fit')} />
       </ShortcutTooltip>
-      <ToolButton label="聚焦当前页面" icon="Focus" disabled={!onFocus} onClick={onFocus} />
-      <ShortcutTooltip label={overlaysLabel} shortcut={['⌘', '.']} keepFocus>
+      <Tooltip focusTrigger="always" hasHoverIndication={false} placement="start" content="聚焦当前页面">
+        <ToolButton label="聚焦当前页面" icon="Focus" disabled={!onFocus} onClick={onFocus} />
+      </Tooltip>
+      <ShortcutTooltip label={overlaysLabel} shortcut={['⌘', '.']} placement="start">
         <ToolButton label={overlaysLabel} aria-keyshortcuts="Meta+. Tab"
           icon={overlays ? 'Eye' : 'EyeOff'} selected={!overlays}
           onMouseDown={event => {

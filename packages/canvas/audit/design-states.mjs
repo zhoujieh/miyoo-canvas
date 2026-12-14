@@ -1012,7 +1012,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.key('Escape');
               const tool = action('编辑元素');
               await b.mouse('mouseMoved', ...await b.point(tool), 'none');
-              await waitFor(() => b.evaluate(() => [...document.querySelectorAll('.ui-tool-tip[role="tooltip"]')]
+              await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"][popover]:popover-open')]
                 .some(tip => !tip.closest('[inert]') && Number(getComputedStyle(tip).opacity) === 1)), '工具提示入场结束');
               await inspect(b, { ...context, variant: 'tool-tooltip' });
               if (!await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
