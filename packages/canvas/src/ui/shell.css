@@ -305,8 +305,8 @@
   background-color: var(--colors-primary);
   color: var(--colors-on-primary);
 }
-.ui-panel-actions :is(.ui-tool-button, .ui-icon-button),
-.ui-icon-button[aria-pressed] {
+.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"]),
+.ui-icon-button[aria-pressed]:not([aria-pressed="true"]) {
   color: var(--colors-text);
 }
 .ui-icon-button[aria-pressed="true"],
