@@ -200,6 +200,7 @@
 - `packages/canvas/src/flow/edge-routing.mjs`
 - `packages/canvas/src/flow/flow-layout.mjs`
 - `packages/canvas/src/board/board-status.mjs`
+- `packages/canvas/src/board/board-open-url.mjs`
 - `packages/canvas/src/board/app-stack.mjs`
 - `packages/canvas/src/board/app-tab-bar.jsx`
 - `packages/canvas/src/ui/icon-names.mjs`

@@ -5,8 +5,9 @@ import { ContextMenu } from '../ui/controls';
 import { contextKind } from '../canvas/canvas-guides.mjs';
 import { composingEvent } from '../review/review-tools';
 import { useBridgeUpdates } from './board-bridge';
+import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 
-export function BoardContext({ area, onFocusBoard, guides, bridges, children }) {
+export function BoardContext({ area, onFocusBoard, guides, bridges, sources, children }) {
   const [menu, setMenu] = useState(null);
   useBridgeUpdates(bridges);
   useEffect(() => {
@@ -57,6 +58,7 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
   const frame = bridges.get(menu?.boardId);
   const stack = bridges.getStack?.(menu?.boardId);
   const stackBackDisabled = stack?.stackActive ? stack.depth <= 1 && !frame?.resumedRoute : !frame?.ready;
+  const openUrl = menu?.boardId ? resolveBoardOpenUrl(sources?.get(menu.boardId), frame) : null;
   const navigate = action => {
     if (action === 'back') {
       bridges.back(menu.boardId);
@@ -72,6 +74,12 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, children }) 
     { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
     { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame, onClick: () => navigate('reload') },
     { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
+    {
+      label: '在新标签页打开页面',
+      icon: 'ExternalLink',
+      isDisabled: !openUrl,
+      onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
+    },
   );
   const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems].map(item =>
     typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);

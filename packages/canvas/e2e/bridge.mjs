@@ -247,6 +247,26 @@ try {
     await b.click(heading('direct-board'), 'right');
     assert.equal((await menuState('返回上一页')).disabled, true);
     assert.equal((await menuState('前进')).disabled, true);
+    assert.equal((await menuState('在新标签页打开页面')).disabled, false);
+    await b.evaluate(() => {
+      window.__miyooOpenedTabs = [];
+      window.__origOpen = window.open;
+      window.open = (url, target, features) => {
+        window.__miyooOpenedTabs.push({ url, target, features });
+        return null;
+      };
+    });
+    await choose('在新标签页打开页面');
+    const directOpened = await b.evaluate(() => {
+      const opened = window.__miyooOpenedTabs.slice();
+      window.open = window.__origOpen;
+      return opened;
+    });
+    assert.equal(directOpened.length, 1);
+    assert.equal(directOpened[0].target, '_blank');
+    assert.ok(directOpened[0].features.split(',').includes('noopener'));
+    assert.ok(directOpened[0].url.startsWith('http://'));
+    await b.click(heading('direct-board'), 'right');
     const directLoads = actual.directLoads;
     await choose('刷新当前画板');
     await waitFor(() => actual.directLoads > directLoads, '直连 iframe 刷新');
@@ -311,6 +331,28 @@ try {
     }, '子路由刷新后重新握手');
     assert.equal(afterRouteReload.data.frameId, beforeRouteReload.data.frameId);
     assert.equal(afterRouteReload.data.state.route, '/long/sub?tab=review#detail');
+    await b.evaluate(() => {
+      window.__miyooOpenedTabs = [];
+      window.__origOpen = window.open;
+      window.open = (url, target, features) => {
+        window.__miyooOpenedTabs.push({ url, target, features });
+        return null;
+      };
+    });
+    await clickContent('long-board', 0.6, 0.35, 'right');
+    assert.equal((await menuState('在新标签页打开页面')).disabled, false);
+    await choose('在新标签页打开页面');
+    const proxyOpened = await b.evaluate(() => {
+      const opened = window.__miyooOpenedTabs.slice();
+      window.open = window.__origOpen;
+      return opened;
+    });
+    assert.equal(proxyOpened.length, 1);
+    assert.equal(proxyOpened[0].target, '_blank');
+    assert.ok(proxyOpened[0].features.split(',').includes('noopener'));
+    const proxyTarget = new URL(proxyOpened[0].url);
+    assert.ok(proxyTarget.hostname.endsWith('.miyoo.localhost'), `期望代理域名，实际为 ${proxyTarget.hostname}`);
+    assert.equal(proxyTarget.pathname + proxyTarget.search + proxyTarget.hash, '/long/sub?tab=review#detail');
 
     async function scroll(deltaY) {
       const [x, y] = await pixel('long-board', 0.16, 0.82);
