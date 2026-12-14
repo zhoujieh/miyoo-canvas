@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   canvasOriginFor,
+  cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
   isBuiltinExampleProject,
@@ -349,6 +350,7 @@ async function readActiveWorkspace(orca) {
 }
 
 export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir) {
+  await cleanRecentProjects({ miyooHomeDir, pluginRoot });
   const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {
@@ -397,6 +399,11 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
     };
   }
 
+  const fallback = path.join(pluginRoot, 'examples', 'schema-v0');
+  if (await hasCanvasProject(fallback)) {
+    return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
+  }
+
   if (running?.ok && running.projectDir && await hasCanvasProject(running.projectDir)) {
     return {
       projectDir: running.projectDir,
@@ -415,10 +422,6 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
     };
   }
 
-  const fallback = path.join(pluginRoot, 'examples', 'schema-v0');
-  if (await hasCanvasProject(fallback)) {
-    return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
-  }
   return null;
 }
 

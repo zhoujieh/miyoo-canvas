@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
   isBuiltinExampleProject,
@@ -660,4 +661,115 @@ test('最近真实项目持久化列表去重置顶、跳过内置示例与损�
   await recordRecentProject({ projectDir: projA, profileDir: profileA, miyooHomeDir: miyooHome });
   assert.equal(await readFile(outsideTarget, 'utf8'), 'KEEP_SAFE');
   assert.equal((await lstat(recentProjectsFilePath(miyooHome))).isSymbolicLink(), false);
+});
+
+test('Issue #53: 跨版本插件示例识别、启动清理失效登记并保留真实项目与兜底示例', { timeout: 20000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-srv-'));
+  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas');
+  const oldPluginRoot = path.join(pluginsBase, 'cbc96d5c');
+  const newPluginRoot = path.join(pluginsBase, '8fe2029c');
+  const oldExample = path.join(oldPluginRoot, 'examples', 'schema-v0');
+  const newExample = path.join(newPluginRoot, 'examples', 'schema-v0');
+  const deletedOldExample = path.join(pluginsBase, '0000aaaa', 'examples', 'schema-v0');
+  const customOldRoot = path.join(tmp, 'custom-plugins', 'v1');
+  const customNewRoot = path.join(tmp, 'custom-plugins', 'v2');
+  const customOldExample = path.join(customOldRoot, 'examples', 'schema-v0');
+
+  const userExampleNamed = path.join(tmp, 'user-repo', 'examples', 'demo');
+  const otherPluginExample = path.join(tmp, 'plugins', 'other.plugin', 'v1', 'examples', 'demo');
+  const realProjA = path.join(tmp, 'real-alpha');
+  const realProjB = path.join(tmp, 'real-beta');
+  const missingProj = path.join(tmp, 'deleted-proj');
+
+  await Promise.all([
+    cp(fixture, oldExample, { recursive: true }),
+    cp(fixture, newExample, { recursive: true }),
+    cp(fixture, customOldExample, { recursive: true }),
+    cp(fixture, userExampleNamed, { recursive: true }),
+    cp(fixture, otherPluginExample, { recursive: true }),
+    cp(fixture, realProjA, { recursive: true }),
+    cp(fixture, realProjB, { recursive: true }),
+  ]);
+  await writeFile(path.join(customOldRoot, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }));
+
+  const miyooHomeA = path.join(tmp, 'home-a');
+  const miyooHomeB = path.join(tmp, 'home-b');
+  const miyooHomeEmpty = path.join(tmp, 'home-empty');
+  const apps = [];
+
+  t.after(async () => {
+    for (const app of apps) {
+      await app.close().catch(() => {});
+    }
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 跨版本哈希目录、已删除旧版本目录、含插件清单标记的自定义目录均识别为自带示例；用户同名目录不误判。
+  assert.equal(await isBuiltinExampleProject(oldExample, { pluginRoot: newPluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(deletedOldExample, { pluginRoot: newPluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(customOldExample, { pluginRoot: customNewRoot }), true);
+  assert.equal(await isBuiltinExampleProject(userExampleNamed, { pluginRoot: newPluginRoot }), false);
+  assert.equal(await isBuiltinExampleProject(otherPluginExample, { pluginRoot: newPluginRoot }), false);
+  assert.equal(await isBuiltinExampleProject(realProjA, { pluginRoot: newPluginRoot }), false);
+
+  // 2) recordRecentProject 拒绝写入旧版本插件示例；cleanRecentProjects 不凭空新建缺失的登记表。
+  assert.equal(
+    await recordRecentProject({ projectDir: oldExample, miyooHomeDir: miyooHomeEmpty, pluginRoot: newPluginRoot }),
+    null,
+  );
+  const emptyClean = await cleanRecentProjects({ miyooHomeDir: miyooHomeEmpty, pluginRoot: newPluginRoot });
+  assert.equal(emptyClean.cleaned, false);
+  await assert.rejects(lstat(recentProjectsFilePath(miyooHomeEmpty)), { code: 'ENOENT' });
+
+  // 3) 登记表含旧版本示例（存在/已删）、缺失目录与两个真实项目：启动清理仅删无效项，真实项目原样保留并恢复。
+  const realA = await realpath(realProjA);
+  const realB = await realpath(realProjB);
+  await mkdir(miyooHomeA, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeA), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null, title: '下单流程', lastUsedAt: '2026-12-13T00:00:00.000Z' },
+      { slug: 'deleted-old', projectId: projectIdFor(deletedOldExample), projectDir: deletedOldExample, profileDir: null, title: '旧示例', lastUsedAt: '2026-12-12T00:00:00.000Z' },
+      { slug: 'gone-app', projectId: projectIdFor(missingProj), projectDir: missingProj, profileDir: null, title: '已删项目', lastUsedAt: '2026-12-11T00:00:00.000Z' },
+      { slug: 'alpha-custom', projectId: projectIdFor(realA), projectDir: realA, profileDir: null, title: 'Alpha', lastUsedAt: '2026-12-10T00:00:00.000Z' },
+      { slug: 'beta-custom', projectId: projectIdFor(realB), projectDir: realB, profileDir: null, title: 'Beta', lastUsedAt: '2026-12-09T00:00:00.000Z' },
+    ],
+  }, null, 2));
+
+  const appA = await start({ port: 0, lock: false, miyooHome: miyooHomeA });
+  apps.push(appA);
+
+  const cleanedA = await readRecentProjects({ miyooHomeDir: miyooHomeA });
+  assert.deepEqual(cleanedA.projects.map(item => item.projectDir), [realA, realB]);
+  assert.equal(cleanedA.projects[0].slug, 'alpha-custom');
+  assert.equal(cleanedA.projects[0].title, 'Alpha');
+  assert.equal(cleanedA.projects[1].slug, 'beta-custom');
+  assert.equal(appA.projectDir, realA);
+
+  const listedA = await (await fetch(appA.origin + '/api/projects')).json();
+  assert.deepEqual(listedA.projects.map(item => item.projectDir), [realA, realB]);
+  assert.equal((await fetch(appA.origin + '/alpha-custom/api/canvas')).status, 200);
+  assert.equal((await fetch(appA.origin + '/beta-custom/api/canvas')).status, 200);
+
+  // 4) 仅剩失效/旧插件示例条目（无真实项目）时：启动清理登记表为空，仍可作为兜底打开自带示例且不写回登记表。
+  await mkdir(miyooHomeB, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeB), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null },
+      { slug: 'gone-app', projectId: projectIdFor(missingProj), projectDir: missingProj, profileDir: null },
+    ],
+  }, null, 2));
+
+  const appB = await start({ port: 0, lock: false, miyooHome: miyooHomeB });
+  apps.push(appB);
+
+  const cleanedB = await readRecentProjects({ miyooHomeDir: miyooHomeB });
+  assert.deepEqual(cleanedB.projects, []);
+  const statusB = await (await fetch(appB.origin + '/api/status')).json();
+  assert.equal(statusB.projects.length, 1);
+  assert.equal(statusB.projects[0].slug, 'schema-v0');
+  const redirectB = await fetch(appB.origin + '/?scene=home', { redirect: 'manual' });
+  assert.equal(redirectB.status, 302);
+  assert.equal(redirectB.headers.get('location'), '/schema-v0/?scene=home');
 });

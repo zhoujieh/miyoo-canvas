@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -21,6 +21,7 @@ import {
   projectIdFor,
   recentProjectsFilePath,
   truncateSlug,
+  within,
 } from './project-location.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
@@ -422,6 +423,8 @@ export async function samePath(a, b) {
   }
 }
 
+const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/(?:[a-z0-9._-]+\.)?miyoo-ux-canvas\/[^/]+\/examples(?:\/|$)/i;
+
 let cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
   if (cachedInstalledPluginRoot !== undefined) return cachedInstalledPluginRoot;
@@ -438,17 +441,73 @@ async function readInstalledPluginRoot() {
   return null;
 }
 
+async function isWithinExamplesDir(targetPath, rootDir) {
+  if (typeof rootDir !== 'string' || !rootDir.trim()) return false;
+  const examplesDir = path.join(rootDir.trim(), 'examples');
+  const resolvedExamples = path.resolve(examplesDir);
+  const resolvedTarget = path.resolve(targetPath);
+  if (resolvedTarget !== resolvedExamples && within(resolvedExamples, resolvedTarget)) {
+    return true;
+  }
+  const [realExamples, realTarget] = await Promise.all([
+    realpath(examplesDir).catch(() => null),
+    realpath(targetPath).catch(() => null),
+  ]);
+  return Boolean(realExamples && realTarget && realTarget !== realExamples && within(realExamples, realTarget));
+}
+
+async function hasPluginExamplesAncestor(targetPath) {
+  const resolvedTarget = path.resolve(targetPath);
+  let cursor = resolvedTarget;
+  while (true) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) return false;
+    if (cursor !== resolvedTarget && path.basename(cursor) === 'examples') {
+      try {
+        const parsed = JSON.parse(await readFile(path.join(parent, 'orca-plugin.json'), 'utf8'));
+        if (parsed?.id === 'miyoo-ux-canvas') return true;
+      } catch { /* ignore */ }
+    }
+    cursor = parent;
+  }
+}
+
+export async function directoryExists(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string' || !dirPath.trim()) return false;
+  try {
+    const info = await stat(dirPath);
+    return info.isDirectory();
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+    return true;
+  }
+}
+
 export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
-  if (!projectDir || typeof projectDir !== 'string') return false;
+  if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;
+  const rawResolved = path.resolve(projectDir);
+  const realResolved = await realpath(projectDir).catch(() => null);
+  const pathsToCheck = realResolved && realResolved !== rawResolved
+    ? [rawResolved, realResolved]
+    : [rawResolved];
+
+  for (const p of pathsToCheck) {
+    if (PLUGIN_EXAMPLE_PATH_RE.test(normalizeSlashes(p))) return true;
+  }
+
   const candidates = [...resolveRepoExampleDirs()];
   const installedRoot = await readInstalledPluginRoot();
   for (const root of [pluginRoot, installedRoot]) {
     if (typeof root === 'string' && root.trim()) {
       candidates.push(path.join(root.trim(), 'examples', 'schema-v0'));
+      if (await isWithinExamplesDir(rawResolved, root)) return true;
     }
   }
   for (const candidate of candidates) {
     if (await samePath(projectDir, candidate)) return true;
+  }
+  for (const p of pathsToCheck) {
+    if (await hasPluginExamplesAncestor(p)) return true;
   }
   return false;
 }
@@ -659,6 +718,70 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
   }
 }
 
+async function writeRecentProjectsAtomically(file, payload, verifyLock) {
+  const dir = path.dirname(file);
+  await mkdir(dir, { recursive: true });
+  const tmpFile = path.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  try {
+    await writeFile(tmpFile, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
+    if (!(await verifyLock())) throw new LockLostError();
+    await rename(tmpFile, file);
+  } catch (error) {
+    await unlink(tmpFile).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * 清理登记表中指向任意版本插件自带示例或已不存在目录的失效条目，保留全部有效真实项目。
+ */
+export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
+  const file = recentProjectsFilePath(miyooHomeDir);
+  const preInfo = await lstat(file).catch(() => null);
+  if (!preInfo || !preInfo.isFile() || preInfo.isSymbolicLink()) {
+    return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+  }
+
+  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
+    const info = await lstat(file).catch(() => null);
+    if (!info || !info.isFile() || info.isSymbolicLink()) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(await readFile(file, 'utf8'));
+    } catch {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.projects)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+
+    const existing = await readRecentProjects({ miyooHomeDir });
+    const kept = [];
+    const removed = [];
+    for (const item of existing.projects) {
+      const builtin = await isBuiltinExampleProject(item.projectDir, { pluginRoot });
+      const exists = !builtin && await directoryExists(item.projectDir);
+      if (builtin || !exists) {
+        removed.push(item);
+      } else {
+        kept.push(item);
+      }
+    }
+
+    if (removed.length === 0 && kept.length === parsed.projects.length) {
+      return { version: RECENT_PROJECTS_VERSION, projects: kept, removed: [], cleaned: false };
+    }
+
+    await writeRecentProjectsAtomically(file, { version: RECENT_PROJECTS_VERSION, projects: kept }, verifyLock);
+    return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
+  });
+  const task = recentWriteQueue.then(run, run);
+  recentWriteQueue = task.catch(() => {});
+  return task;
+}
+
 /**
  * 将项目登记并置顶写入持久化多项目登记表（跨进程加锁读合并，跳过插件自带示例）。
  */
@@ -683,7 +806,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     for (const item of existing.projects) {
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
         matched = item;
-      } else {
+      } else if (!(await isBuiltinExampleProject(item.projectDir, { pluginRoot })) && await directoryExists(item.projectDir)) {
         restRaw.push(item);
       }
     }
@@ -733,17 +856,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     };
 
     const file = recentProjectsFilePath(miyooHomeDir);
-    const dir = path.dirname(file);
-    await mkdir(dir, { recursive: true });
-    const tmpFile = path.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
-    try {
-      await writeFile(tmpFile, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      if (!(await verifyLock())) throw new LockLostError();
-      await rename(tmpFile, file);
-    } catch (error) {
-      await unlink(tmpFile).catch(() => {});
-      throw error;
-    }
+    await writeRecentProjectsAtomically(file, next, verifyLock);
     return entry;
   });
   const task = recentWriteQueue.then(run, run);

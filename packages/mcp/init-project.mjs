@@ -4,7 +4,9 @@ import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
 import {
   allocateSlugInList,
   canvasOriginFor,
+  directoryExists,
   ensureProjectServer,
+  isBuiltinExampleProject,
   readRecentProjects,
   samePath,
 } from '../server/control.mjs';
@@ -174,7 +176,7 @@ export async function initProject({
   for (const item of recent.projects) {
     if (!matchedRecent && await samePath(item.projectDir, mainRoot)) {
       matchedRecent = item;
-    } else {
+    } else if (!(await isBuiltinExampleProject(item.projectDir)) && await directoryExists(item.projectDir)) {
       otherRecent.push(item);
     }
   }
@@ -244,6 +246,7 @@ export async function initProject({
 
   const parsedOrigin = new URL(serverOrigin);
   const port = Number(parsedOrigin.port || process.env.MIYOO_PORT || DEFAULT_SERVER_PORT);
+  const isBuiltinExample = await isBuiltinExampleProject(mainRoot);
   let serverResult = null;
   if (args.startServer !== false) {
     serverResult = await ensureServer({
@@ -254,7 +257,7 @@ export async function initProject({
       port,
       serverScript,
       canvasDist,
-      trackRecent: port === DEFAULT_SERVER_PORT,
+      trackRecent: port === DEFAULT_SERVER_PORT && !isBuiltinExample,
     });
   }
   const finalSlug = serverResult?.project?.slug ?? serverResult?.status?.slug ?? initialSlug;
