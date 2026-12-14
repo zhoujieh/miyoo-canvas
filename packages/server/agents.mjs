@@ -1,5 +1,6 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ORCA_SESSION_ID_RE } from './host-wakeup.mjs';
-import { validAgentId } from './presence.mjs';
+import { sanitizeDisplayName, validAgentId } from './presence.mjs';
 
 export const AGENT_HEARTBEAT_INTERVAL_MS = 20_000;
 export const AGENT_DEFAULT_TTL_MS = 60_000;
@@ -17,6 +18,17 @@ class AgentRegistryError extends Error {
 
 function chars(value, min, max) {
   return typeof value === 'string' && [...value].length >= min && [...value].length <= max;
+}
+
+export function expectedOrcaAgentId(sessionId) {
+  return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
+}
+
+function validLeaseToken(provided, expected) {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided) return false;
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function pickColor(agentId) {
@@ -38,10 +50,12 @@ function validateAgentInput(input, expectedProjectId) {
   if (expectedProjectId && projectId !== undefined && projectId !== expectedProjectId) {
     throw new AgentRegistryError(403, 'Agent 所属项目与当前画布项目不一致');
   }
-  if (agentType !== undefined && (!chars(agentType, 1, 64) || !agentType.trim())) {
+  const cleanType = agentType === undefined ? null : sanitizeDisplayName(agentType, 64);
+  if (agentType !== undefined && (!chars(agentType, 1, 64) || !cleanType)) {
     throw new AgentRegistryError(422, 'Agent 类型无效');
   }
-  if (name !== undefined && (!chars(name, 1, 40) || !name.trim())) {
+  const cleanNameInput = name === undefined ? null : sanitizeDisplayName(name, 40);
+  if (name !== undefined && (!chars(name, 1, 40) || !cleanNameInput)) {
     throw new AgentRegistryError(422, 'Agent 名称无效');
   }
   if (sessionId !== undefined && sessionId !== null && (typeof sessionId !== 'string' || !ORCA_SESSION_ID_RE.test(sessionId))) {
@@ -50,8 +64,7 @@ function validateAgentInput(input, expectedProjectId) {
   if (!Number.isInteger(ttlMs) || ttlMs < 5000 || ttlMs > 120_000) {
     throw new AgentRegistryError(422, '心跳超时 TTL 无效');
   }
-  const cleanType = agentType?.trim() || null;
-  const cleanName = name?.trim() || cleanType || agentId.slice(0, 40);
+  const cleanName = cleanNameInput || cleanType || agentId.slice(0, 40);
   return {
     agentId,
     agentType: cleanType,
@@ -100,12 +113,78 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
     if (prune(Date.now())) broadcast(snapshot());
   }, 2000).unref();
 
+  function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false } = {}) {
+    const validated = validateAgentInput(input, expectedProjectId);
+    const now = Date.now();
+    const pruned = prune(now);
+    const fail = (status, message) => {
+      if (pruned) broadcast(snapshot());
+      throw new AgentRegistryError(status, message);
+    };
+
+    if (validated.sessionId) {
+      if (validated.agentId !== expectedOrcaAgentId(validated.sessionId) && !allowCustomSession) {
+        fail(403, '会话型 Agent ID 与 Orca 会话身份不匹配');
+      }
+      for (const [id, entry] of agents) {
+        if (id !== validated.agentId && entry.sessionId && entry.sessionId === validated.sessionId) {
+          fail(409, '该 Orca 会话已被其他 Agent 占用');
+        }
+      }
+    } else if (validated.agentId.startsWith('orca-')) {
+      fail(422, 'orca- 前缀的 Agent ID 必须提供对应的 Orca 会话 ID');
+    }
+
+    const existing = agents.get(validated.agentId);
+    if (existing) {
+      if (existing.sessionId !== validated.sessionId) {
+        fail(409, '已存在且未过期的 Agent 不允许更换 Orca 会话，请先注销或等待过期');
+      }
+      if ((requireLease || leaseToken !== null) && !validLeaseToken(leaseToken, existing.leaseToken)) {
+        fail(403, 'Agent 租约令牌缺失或无效');
+      }
+    } else if (agents.size >= MAX_AGENTS) {
+      fail(429, '已连接 Agent 已达上限');
+    }
+
+    const nextLeaseToken = existing?.leaseToken ?? randomBytes(24).toString('hex');
+    const next = {
+      agentId: validated.agentId,
+      agentType: validated.agentType ?? existing?.agentType ?? null,
+      name: validated.name,
+      color: existing?.color ?? pickColor(validated.agentId),
+      sessionId: validated.sessionId,
+      lastBoardId: existing?.lastBoardId ?? null,
+      lastSceneId: existing?.lastSceneId ?? null,
+      connectedAt: existing?.connectedAt ?? new Date(now).toISOString(),
+      expiresAt: now + validated.ttlMs,
+      leaseToken: nextLeaseToken,
+    };
+    agents.set(validated.agentId, next);
+    const changed = pruned
+      || !existing
+      || existing.name !== next.name
+      || existing.agentType !== next.agentType
+      || Boolean(existing.sessionId) !== Boolean(next.sessionId);
+    if (changed) broadcast(snapshot());
+    return { agent: toPublicAgent(next), leaseToken: nextLeaseToken };
+  }
+
   return {
     snapshot,
     prune,
     listRoutingCandidates() {
       const now = Date.now();
-      return [...agents.values()].filter(entry => entry.expiresAt > now);
+      return [...agents.values()].filter(entry => entry.expiresAt > now).map(entry => ({
+        agentId: entry.agentId,
+        agentType: entry.agentType,
+        name: entry.name,
+        color: entry.color,
+        sessionId: entry.sessionId,
+        lastBoardId: entry.lastBoardId ?? null,
+        lastSceneId: entry.lastSceneId ?? null,
+        connectedAt: entry.connectedAt,
+      }));
     },
     getRoutingCandidate(agentId) {
       const now = Date.now();
@@ -113,32 +192,19 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       if (!entry || entry.expiresAt <= now) return null;
       return entry;
     },
-    upsert(input) {
-      const validated = validateAgentInput(input, expectedProjectId);
+    getByLeaseToken(leaseToken) {
+      if (typeof leaseToken !== 'string' || !leaseToken) return null;
       const now = Date.now();
-      prune(now);
-      const existing = agents.get(validated.agentId);
-      if (!existing && agents.size >= MAX_AGENTS) {
-        throw new AgentRegistryError(429, '已连接 Agent 已达上限');
+      for (const entry of agents.values()) {
+        if (entry.expiresAt > now && validLeaseToken(leaseToken, entry.leaseToken)) {
+          return toPublicAgent(entry);
+        }
       }
-      const next = {
-        agentId: validated.agentId,
-        agentType: validated.agentType ?? existing?.agentType ?? null,
-        name: validated.name,
-        color: existing?.color ?? pickColor(validated.agentId),
-        sessionId: validated.sessionId ?? existing?.sessionId ?? null,
-        lastBoardId: existing?.lastBoardId ?? null,
-        lastSceneId: existing?.lastSceneId ?? null,
-        connectedAt: existing?.connectedAt ?? new Date(now).toISOString(),
-        expiresAt: now + validated.ttlMs,
-      };
-      agents.set(validated.agentId, next);
-      const changed = !existing
-        || existing.name !== next.name
-        || existing.agentType !== next.agentType
-        || Boolean(existing.sessionId) !== Boolean(next.sessionId);
-      if (changed) broadcast(snapshot());
-      return toPublicAgent(next);
+      return null;
+    },
+    register,
+    upsert(input, options) {
+      return register(input, options).agent;
     },
     recordActivity(agentId, { boardId = null, sceneId = null } = {}) {
       if (!agentId || (!boardId && !sceneId)) return false;
@@ -152,12 +218,22 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       broadcast(snapshot());
       return true;
     },
-    remove(id) {
+    remove(id, { leaseToken = null, requireLease = false } = {}) {
       if (!validAgentId(id)) {
         throw new AgentRegistryError(422, 'Agent ID 无效');
       }
+      const pruned = prune(Date.now());
+      const existing = agents.get(id);
+      if (!existing) {
+        if (pruned) broadcast(snapshot());
+        return false;
+      }
+      if ((requireLease || leaseToken !== null) && !validLeaseToken(leaseToken, existing.leaseToken)) {
+        if (pruned) broadcast(snapshot());
+        throw new AgentRegistryError(403, 'Agent 租约令牌缺失或无效');
+      }
       const existed = agents.delete(id);
-      if (existed) broadcast(snapshot());
+      if (existed || pruned) broadcast(snapshot());
       return existed;
     },
     close() {
@@ -187,7 +263,7 @@ async function readBody(request) {
   }
 }
 
-export async function handleAgents(registry, request, pathname, origin) {
+export async function handleAgents(registry, request, pathname, origin, { allowCustomSession = null } = {}) {
   const collection = pathname === '/api/agents';
   const allow = collection ? 'GET, POST' : 'DELETE';
   try {
@@ -200,9 +276,19 @@ export async function handleAgents(registry, request, pathname, origin) {
     if (request.headers.origin !== undefined && request.headers.origin !== origin) {
       throw new AgentRegistryError(403, 'Origin 不匹配');
     }
+    const rawToken = request.headers['x-miyoo-agent-token'];
+    const leaseToken = typeof rawToken === 'string' ? rawToken : null;
     if (collection) {
-      const agent = registry.upsert(await readBody(request));
-      return { status: 200, body: { ok: true, agent } };
+      const body = await readBody(request);
+      const allowed = body?.sessionId && typeof allowCustomSession === 'function'
+        ? Boolean(await allowCustomSession(body?.agentId, body?.sessionId))
+        : false;
+      const { agent, leaseToken: issuedToken } = registry.register(body, {
+        leaseToken,
+        requireLease: true,
+        allowCustomSession: allowed,
+      });
+      return { status: 200, body: { ok: true, agent, leaseToken: issuedToken } };
     }
     let rawId = pathname.slice('/api/agents/'.length);
     try {
@@ -210,7 +296,7 @@ export async function handleAgents(registry, request, pathname, origin) {
     } catch {
       throw new AgentRegistryError(422, 'Agent ID 编码无效');
     }
-    registry.remove(rawId);
+    registry.remove(rawId, { leaseToken, requireLease: true });
     return { status: 200, body: { ok: true } };
   } catch (error) {
     if (!(error instanceof AgentRegistryError)) throw error;

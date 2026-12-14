@@ -6,6 +6,13 @@ const fields = ['agentId', 'name', 'color', 'sceneId', 'boardId', 'x', 'y', 'act
 const chars = (value, min, max) => typeof value === 'string' && [...value].length >= min && [...value].length <= max;
 export const validAgentId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(value);
 
+export function sanitizeDisplayName(value, maxLen = 40) {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/\p{C}+/gu, ' ').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+  return [...cleaned].slice(0, maxLen).join('');
+}
+
 class PresenceError extends Error {
   constructor(status, message) {
     super(message);
@@ -19,7 +26,8 @@ function validate(input) {
   }
   const { agentId, name, color, sceneId, boardId, x, y, action = 'editing', label, ttlMs = 12000 } = input;
   const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
-  if (!validAgentId(agentId) || !chars(name, 1, 40) || !name.trim() ||
+  const cleanName = sanitizeDisplayName(name, 40);
+  if (!validAgentId(agentId) || !chars(name, 1, 40) || !cleanName ||
       (color !== undefined && (typeof color !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color))) ||
       (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
       !position(x) || !position(y) || !actions.includes(action) ||
@@ -28,7 +36,7 @@ function validate(input) {
   }
   let hash = 0;
   for (const char of agentId) hash = (Math.imul(31, hash) + char.charCodeAt(0)) >>> 0;
-  return { agentId, name, color: color ?? palette[hash % palette.length], sceneId, boardId, x, y, action, label, ttlMs };
+  return { agentId, name: cleanName, color: color ?? palette[hash % palette.length], sceneId, boardId, x, y, action, label, ttlMs };
 }
 
 export function createPresenceHub(broadcast = () => {}) {
@@ -85,7 +93,12 @@ async function readBody(request) {
   }
 }
 
-export async function handlePresence(hub, request, pathname, origin) {
+export async function handlePresence(hub, request, pathname, origin, {
+  overrideAgentId = null,
+  defaultName = null,
+  defaultColor = null,
+  isProtectedAgentId = null,
+} = {}) {
   const collection = pathname === '/api/presence';
   const allow = collection ? 'GET, POST' : 'DELETE';
   try {
@@ -96,8 +109,32 @@ export async function handlePresence(hub, request, pathname, origin) {
     if (request.headers.origin !== undefined && request.headers.origin !== origin) {
       throw new PresenceError(403, 'Origin 不匹配');
     }
-    if (collection) return { status: 200, body: { ok: true, agent: hub.upsert(await readBody(request)) } };
-    hub.remove(pathname.slice('/api/presence/'.length));
+    if (collection) {
+      const raw = await readBody(request);
+      if (overrideAgentId) {
+        const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+        const nextBody = {
+          ...base,
+          agentId: overrideAgentId,
+          ...(!(typeof base.name === 'string' && sanitizeDisplayName(base.name, 40)) && defaultName ? { name: defaultName } : {}),
+          ...(base.color === undefined && defaultColor ? { color: defaultColor } : {}),
+        };
+        return { status: 200, body: { ok: true, agent: hub.upsert(nextBody) } };
+      }
+      if (validAgentId(raw?.agentId) && isProtectedAgentId?.(raw.agentId)) {
+        throw new PresenceError(403, '已登记 Agent 的在场状态需要有效的租约令牌');
+      }
+      return { status: 200, body: { ok: true, agent: hub.upsert(raw) } };
+    }
+    const targetId = pathname.slice('/api/presence/'.length);
+    if (overrideAgentId) {
+      hub.remove(overrideAgentId);
+      return { status: 200, body: { ok: true } };
+    }
+    if (validAgentId(targetId) && isProtectedAgentId?.(targetId)) {
+      throw new PresenceError(403, '已登记 Agent 的在场状态需要有效的租约令牌');
+    }
+    hub.remove(targetId);
     return { status: 200, body: { ok: true } };
   } catch (error) {
     if (!(error instanceof PresenceError)) throw error;
@@ -106,8 +143,8 @@ export async function handlePresence(hub, request, pathname, origin) {
   }
 }
 
-export function announceWrite(hub, headers, boardId) {
-  const agentId = headers['x-miyoo-agent'];
+export function announceWrite(hub, headers, boardId, identityOverride = null) {
+  const agentId = identityOverride?.agentId ?? headers['x-miyoo-agent'];
   if (!validAgentId(agentId) || !boardId) return;
   const header = key => {
     const value = headers['x-miyoo-agent-' + key];
@@ -116,8 +153,17 @@ export function announceWrite(hub, headers, boardId) {
     try { return decodeURIComponent(value); } catch { return value; }
   };
   try {
-    hub.upsert({ agentId, name: header('name') ?? agentId.slice(0, 40), label: header('label'),
-      color: header('color'), action: header('action'), boardId, ttlMs: 6000 });
+    const cleanName = sanitizeDisplayName(header('name') ?? identityOverride?.name ?? agentId.slice(0, 40), 40)
+      ?? agentId.slice(0, 40);
+    hub.upsert({
+      agentId,
+      name: cleanName,
+      label: header('label'),
+      color: header('color') ?? identityOverride?.color,
+      action: header('action'),
+      boardId,
+      ttlMs: 6000,
+    });
   } catch (error) {
     if (!(error instanceof PresenceError)) throw error;
   }

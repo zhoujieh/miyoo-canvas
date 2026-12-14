@@ -226,8 +226,8 @@ test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、�
   });
 
   // 1) 初始化 A、B（临时端口，不重启不顶掉）。
-  const toolsA = createCanvasTools({ project: projA, server: origin });
-  const toolsB = createCanvasTools({ project: projB, server: origin });
+  const toolsA = createCanvasTools({ project: projA, server: origin, agentId: null, sessionId: null });
+  const toolsB = createCanvasTools({ project: projB, server: origin, agentId: null, sessionId: null });
   const initA = await toolsA('miyoo_init_project', { startServer: true, serviceOrigin: 'http://127.0.0.1:5173' });
   const pidA = initA.server.status.pid;
   const initB = await toolsB('miyoo_init_project', { startServer: true, serviceOrigin: 'http://127.0.0.1:5174' });

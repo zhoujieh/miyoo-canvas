@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   agentAvatarInitial,
+  formatAgentSessionLabels,
   formatChangeSheetCopyText,
   mergeConnectedAndPresence,
   selectChangeSheetTarget,
@@ -87,4 +88,40 @@ test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完�
   assert.match(text, /共有 2 项待修改/);
   assert.match(text, /背景色 #000 → #111/);
   assert.match(text, /圆角改大一点/);
+});
+
+test('建议2: formatAgentSessionLabels 区分同名多会话并附带当前与最近画板', () => {
+  const labeled = formatAgentSessionLabels([
+    { agentId: 'orca-1', name: 'Claude Code', boardTitle: '确认订单' },
+    { agentId: 'orca-2', name: 'Claude Code', lastBoardTitle: '购物车有商品' },
+    { agentId: 'orca-3', name: 'Gemini', lastSceneTitle: '支付页' },
+  ]);
+  assert.deepEqual(labeled.map(item => [item.displayName, item.sessionIndex, item.activeTarget, item.recentTarget]), [
+    ['Claude Code #1', 1, '确认订单', null],
+    ['Claude Code #2', 2, null, '购物车有商品'],
+    ['Gemini', null, null, '支付页'],
+  ]);
+});
+
+test('建议3: 显式手写画板/服务绑定优先于自动选人，defaultAgent 仅在无连接会话时回落', () => {
+  const dyn = { agentId: 'orca-dyn', name: 'Claude', canWake: true };
+  assert.equal(selectChangeSheetTarget({
+    agents: [dyn],
+    items: [{ sceneId: 'cart-ready' }],
+    bindingSummary: { bound: true, explicit: true, agentId: 'agent-cart' },
+  }).mode, 'legacy_binding');
+
+  assert.equal(selectChangeSheetTarget({
+    agents: [dyn],
+    items: [{ sceneId: 'cart-ready' }],
+    bindingSummary: { bound: false, explicit: false, explicitConflict: true },
+  }).mode, 'legacy_binding');
+
+  const autoRes = selectChangeSheetTarget({
+    agents: [dyn],
+    items: [{ sceneId: 'cart-empty' }],
+    bindingSummary: { bound: true, explicit: false, agentId: 'agent-default' },
+  });
+  assert.equal(autoRes.mode, 'auto');
+  assert.equal(autoRes.agentId, 'orca-dyn');
 });

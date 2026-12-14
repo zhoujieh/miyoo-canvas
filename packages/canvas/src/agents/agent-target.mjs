@@ -8,6 +8,12 @@ export function selectChangeSheetTarget({
   items = [],
   bindingSummary = null,
 } = {}) {
+  if (bindingSummary?.bound && bindingSummary?.explicit) {
+    return { mode: 'legacy_binding', agentId: bindingSummary.agentId ?? null, candidates: [] };
+  }
+  if (bindingSummary?.explicitConflict) {
+    return { mode: 'legacy_binding', agentId: null, candidates: [] };
+  }
   const wakeable = agents.filter(agent => agent && agent.canWake);
   if (!wakeable.length) {
     if (bindingSummary?.bound) {
@@ -62,6 +68,7 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
       agentId: conn.agentId,
       agentType: conn.agentType ?? live?.agentType ?? null,
       name: conn.name || live?.name || conn.agentId,
+      color: conn.color ?? live?.color,
       canWake: Boolean(conn.canWake),
       working: Boolean(live && live.action !== 'idle'),
     });
@@ -78,6 +85,34 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
   }
 
   return merged;
+}
+
+/**
+ * 为同名多会话 Agent 补充区分用序号与当前/最近处理目标。
+ */
+export function formatAgentSessionLabels(agents = []) {
+  const nameCounts = new Map();
+  for (const agent of agents) {
+    const base = agent?.name || agent?.agentId || 'Agent';
+    nameCounts.set(base, (nameCounts.get(base) ?? 0) + 1);
+  }
+  const seen = new Map();
+  return agents.map(agent => {
+    const base = agent?.name || agent?.agentId || 'Agent';
+    const count = nameCounts.get(base) ?? 0;
+    const nextIndex = (seen.get(base) ?? 0) + 1;
+    seen.set(base, nextIndex);
+    const displayName = count > 1 ? `${base} #${nextIndex}` : base;
+    const activeTarget = agent?.boardTitle || agent?.sceneTitle || null;
+    const recentTarget = agent?.lastBoardTitle || agent?.lastSceneTitle || null;
+    return {
+      ...agent,
+      displayName,
+      sessionIndex: count > 1 ? nextIndex : null,
+      activeTarget,
+      recentTarget,
+    };
+  });
 }
 
 /**

@@ -898,9 +898,12 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
   });
   const items = hydrateItemsForView(reconciled, annotations);
   const deliverable = selectDeliverableItems(items);
-  const binding = deliverable.length
-    ? resolveBatchBinding({ profile, projectId, items: deliverable })
-    : resolveBatchBinding({ profile, projectId, items: items.slice(0, 1) });
+  const targetItems = deliverable.length ? deliverable : items.slice(0, 1);
+  const explicitBinding = resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: false });
+  const binding = explicitBinding.ok
+    ? explicitBinding
+    : resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: true });
+  const explicitConflict = !explicitBinding.ok && explicitBinding.reason !== 'unbound' && explicitBinding.reason !== 'empty';
 
   return {
     projectId,
@@ -913,9 +916,13 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
       batches: reconciled.batches,
     },
     summary: summarizeView(items, reconciled.batches),
-    bindingSummary: binding.ok
-      ? { bound: true, agentId: binding.agentId, agentLabel: binding.agentLabel, host: binding.host }
-      : { bound: false, reason: binding.reason, message: binding.message },
+    bindingSummary: explicitBinding.ok
+      ? { bound: true, explicit: true, agentId: explicitBinding.agentId, agentLabel: explicitBinding.agentLabel, host: explicitBinding.host }
+      : explicitConflict
+        ? { bound: false, explicit: false, explicitConflict: true, reason: explicitBinding.reason, message: explicitBinding.message }
+        : binding.ok
+          ? { bound: true, explicit: false, agentId: binding.agentId, agentLabel: binding.agentLabel, host: binding.host }
+          : { bound: false, explicit: false, reason: binding.reason, message: binding.message },
   };
 }
 
@@ -1540,15 +1547,27 @@ function resolveDispatchRouting({
     if (bound.ok && bound.agentId === targetAgentId) return bound;
     return { ok: false, reason: 'unbound', message: `未找到已连接的 Agent (${targetAgentId})` };
   }
+  const explicitBound = resolveBatchBinding({ profile, projectId, items, serviceId, includeDefault: false });
+  if (explicitBound.ok) return explicitBound;
+  if (explicitBound.reason !== 'unbound' && explicitBound.reason !== 'empty') return explicitBound;
   if (connectedAgents.length > 0) {
     const wakeable = connectedAgents.filter(agent => agent.sessionId);
     if (wakeable.length === 1) return resolveConnectedTarget(wakeable[0]);
     if (wakeable.length > 1) {
-      const sceneIds = new Set(items.map(item => item.sceneId).filter(Boolean));
-      const sceneMatched = sceneIds.size === 1
-        ? wakeable.filter(agent => agent.lastSceneId && sceneIds.has(agent.lastSceneId))
-        : [];
-      if (sceneMatched.length === 1) return resolveConnectedTarget(sceneMatched[0]);
+      const itemBoardIds = new Set(items.map(item => item.boardId ?? item.sceneId).filter(Boolean));
+      const itemSceneIds = new Set(items.map(item => item.sceneId).filter(Boolean));
+      const workingMatch = wakeable.filter(agent =>
+        agent.working && (
+          (agent.workingBoardId && itemBoardIds.has(agent.workingBoardId))
+          || (agent.workingSceneId && itemSceneIds.has(agent.workingSceneId))
+        ),
+      );
+      if (workingMatch.length === 1) return resolveConnectedTarget(workingMatch[0]);
+      const lastMatch = wakeable.filter(agent =>
+        (agent.lastBoardId && itemBoardIds.has(agent.lastBoardId))
+        || (agent.lastSceneId && itemSceneIds.has(agent.lastSceneId)),
+      );
+      if (lastMatch.length === 1) return resolveConnectedTarget(lastMatch[0]);
       const bound = resolveBatchBinding({ profile, projectId, items, serviceId });
       if (bound.ok) return bound;
       return { ok: false, reason: 'ambiguous', message: '有多个已连接的 Agent，请点选左下角头像指定发送对象' };
@@ -1806,17 +1825,6 @@ export async function retryBatchDelivery({
     targetAgentId: batch.agentId ?? null,
     connectedAgents,
   });
-  if (!routing.ok && batch.agentId && batch.sessionId) {
-    routing = {
-      ok: true,
-      agentId: batch.agentId,
-      agentLabel: batch.agentLabel || batch.agentId,
-      host: 'orca',
-      sessionId: batch.sessionId,
-      environment: 'local',
-      now: false,
-    };
-  }
   if (!routing.ok) {
     reject(422, routing.reason.toUpperCase(), routing.message, { reason: routing.reason });
   }
@@ -2277,9 +2285,18 @@ async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, 
     : null;
   if (!Array.isArray(batches) || !batches.length) return null;
 
+  const activeStatuses = new Set([
+    BATCH_STATUS.SENDING,
+    BATCH_STATUS.NOTIFIED,
+    BATCH_STATUS.ACKED,
+    BATCH_STATUS.UNCONFIRMED,
+  ]);
   const candidates = batchId
     ? batches.filter(batch => batch?.batchId === batchId)
-    : batches.filter(batch => batch?.agentId);
+    : [
+      ...batches.filter(batch => batch?.agentId && activeStatuses.has(batch.status)).reverse(),
+      ...batches.filter(batch => batch?.agentId && !activeStatuses.has(batch.status)).reverse(),
+    ];
 
   for (const batch of candidates) {
     if (!batch?.agentId) continue;
@@ -2364,16 +2381,36 @@ function assertAuthorizedBoundAgent({ profile, projectId, requestedProjectId, ag
     }
   }
   if (!sessionMatches.length) {
+    if (dynamicMatch) {
+      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId) {
+        reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与受信任启动身份 (${dynamicMatch.agentId}) 不一致`);
+      }
+      return dynamicMatch;
+    }
     reject(403, 'AGENT_UNBOUND', `当前会话 (${trustedSessionId}) 未绑定为当前项目 (${projectId}) 的聊天 Agent`);
+  }
+  const requestedAgentId = agentId !== undefined && agentId !== null && String(agentId).trim()
+    ? String(agentId).trim()
+    : null;
+  if (requestedAgentId) {
+    if (dynamicMatch && requestedAgentId === dynamicMatch.agentId) {
+      return dynamicMatch;
+    }
+    const exact = sessionMatches.find(candidate => candidate.agentId === requestedAgentId);
+    if (exact) return exact;
+    const expectedIds = [
+      ...sessionMatches.map(candidate => candidate.agentId),
+      ...(dynamicMatch && !sessionMatches.some(c => c.agentId === dynamicMatch.agentId) ? [dynamicMatch.agentId] : []),
+    ];
+    reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与当前会话绑定身份 (${expectedIds.join(' / ')}) 不一致`);
+  }
+  if (dynamicMatch) {
+    return dynamicMatch;
   }
   if (sessionMatches.length > 1) {
     reject(403, 'AMBIGUOUS', '当前会话关联了多个不同 agentId，请在启动参数明确指定 agentId');
   }
-  const bound = sessionMatches[0];
-  if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== bound.agentId) {
-    reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与当前会话绑定身份 (${bound.agentId}) 不一致`);
-  }
-  return bound;
+  return sessionMatches[0];
 }
 
 /**

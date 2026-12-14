@@ -29,7 +29,7 @@ import {
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
-import { createOrcaHostAdapter } from './host-wakeup.mjs';
+import { collectBoundAgents, createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
@@ -645,7 +645,17 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
     if (subpath === '/api/presence' || subpath.startsWith('/api/presence/')) {
-      const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin);
+      const leaseToken = request.headers['x-miyoo-agent-token'];
+      const tokenAgent = leaseToken !== undefined ? rt.events.agents.getByLeaseToken(leaseToken) : null;
+      if (leaseToken !== undefined && !tokenAgent) {
+        return json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
+      }
+      const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin, {
+        overrideAgentId: tokenAgent?.agentId ?? null,
+        defaultName: tokenAgent?.name ?? null,
+        defaultColor: tokenAgent?.color ?? null,
+        isProtectedAgentId: id => Boolean(rt.events.agents.getRoutingCandidate(id)),
+      });
       if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
         rt.events.agents.recordActivity(body.agent.agentId, {
           boardId: body.agent.boardId ?? null,
@@ -655,7 +665,17 @@ export async function start(options = {}) {
       return json(response, status, body, headers);
     }
     if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
-      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin);
+      const profileDir = resolveEffectiveProfileDir(meta);
+      const allowCustomSession = async (agentId, sessionId) => {
+        if (!profileDir || !agentId || !sessionId) return false;
+        const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
+        if (!profile) return false;
+        const collected = collectBoundAgents({ profile, projectId: meta.projectId });
+        if (!collected.ok) return false;
+        const bound = collected.agents.get(agentId);
+        return Boolean(bound?.ok && bound.sessionId === sessionId);
+      };
+      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin, { allowCustomSession });
       return json(response, status, body, headers);
     }
     if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {
@@ -667,6 +687,16 @@ export async function start(options = {}) {
       return json(response, status, body, headers);
     }
     if (subpath === '/api/changes' || subpath.startsWith('/api/changes/')) {
+      const presenceById = new Map(rt.events.presence.snapshot().agents.map(agent => [agent.agentId, agent]));
+      const connectedAgents = rt.events.agents.listRoutingCandidates().map(entry => {
+        const live = presenceById.get(entry.agentId);
+        return {
+          ...entry,
+          working: Boolean(live && live.action !== 'idle'),
+          workingBoardId: live?.boardId ?? null,
+          workingSceneId: live?.sceneId ?? null,
+        };
+      });
       const { status, body, headers } = await handleChangesRequest(request, {
         pathname: subpath,
         origin,
@@ -676,12 +706,17 @@ export async function start(options = {}) {
         serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
-        connectedAgents: rt.events.agents.listRoutingCandidates(),
+        connectedAgents,
       });
       return json(response, status, body, headers);
     }
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
     if (request.method === 'PATCH') {
+      const leaseToken = request.headers['x-miyoo-agent-token'];
+      const tokenAgent = leaseToken !== undefined ? rt.events.agents.getByLeaseToken(leaseToken) : null;
+      if (leaseToken !== undefined && !tokenAgent) {
+        return json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
+      }
       const name = /^\/api\/(canvas|layout|annotations)$/.exec(subpath)?.[1];
       const { status, body, targets, changesMutated } = await editDocument(request, {
         projectDir: meta.projectDir,
@@ -691,11 +726,14 @@ export async function start(options = {}) {
         origin,
         media: rt.media,
       });
-      if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
+      const headerAgentId = request.headers['x-miyoo-agent'];
+      const registeredConflict = !tokenAgent && validAgentId(headerAgentId) && Boolean(rt.events.agents.getRoutingCandidate(headerAgentId));
+      const effectiveAgentId = tokenAgent?.agentId ?? (!registeredConflict && validAgentId(headerAgentId) ? headerAgentId : null);
+      if (targets?.length && effectiveAgentId) {
         const boards = name === 'layout' ? (await rt.load().catch(() => null))?.canvas?.scenes : body.data.scenes;
         const boardId = targets.find(id => boards?.some(board => board.id === id));
-        announceWrite(rt.events.presence, request.headers, boardId);
-        if (boardId) rt.events.agents.recordActivity(request.headers['x-miyoo-agent'], { boardId });
+        announceWrite(rt.events.presence, request.headers, boardId, tokenAgent);
+        if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
       }
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();

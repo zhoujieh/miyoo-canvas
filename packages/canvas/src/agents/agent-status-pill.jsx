@@ -3,15 +3,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../ui/controls';
 import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
-import { agentAvatarInitial } from './agent-target.mjs';
+import { agentAvatarInitial, formatAgentSessionLabels } from './agent-target.mjs';
 import '../ui/agent-presence.css';
 
 export const MAX_VISIBLE_AVATARS = 3;
 
 function agentTooltipText(agent) {
-  if (!agent.working) return agent.name;
-  const detail = [agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ');
-  return detail ? `${agent.name} · ${detail}` : agent.name;
+  const displayName = agent.displayName || agent.name;
+  if (!agent.working) {
+    return agent.recentTarget ? `${displayName} · 最近：${agent.recentTarget}` : displayName;
+  }
+  const detail = [agent.sceneTitle ?? agent.activeTarget, agentAction(agent)].filter(Boolean).join(' · ');
+  return detail ? `${displayName} · ${detail}` : displayName;
 }
 
 export function AgentStatusPill({
@@ -23,10 +26,11 @@ export function AgentStatusPill({
 }) {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const rootRef = useRef(null);
-  const visible = agents.slice(0, MAX_VISIBLE_AVATARS);
-  const overflow = agents.slice(MAX_VISIBLE_AVATARS);
+  const labeledAgents = formatAgentSessionLabels(agents);
+  const visible = labeledAgents.slice(0, MAX_VISIBLE_AVATARS);
+  const overflow = labeledAgents.slice(MAX_VISIBLE_AVATARS);
   const popoverOpen = pickingTarget || (overflowOpen && overflow.length > 0);
-  const popoverAgents = pickingTarget ? agents.filter(agent => agent.canWake) : agents;
+  const popoverAgents = pickingTarget ? labeledAgents.filter(agent => agent.canWake) : labeledAgents;
 
   useEffect(() => {
     if (!overflow.length && overflowOpen) setOverflowOpen(false);
@@ -84,7 +88,7 @@ export function AgentStatusPill({
           </Tooltip>;
         }} />
         {overflow.length > 0 && (
-          <Tooltip focusTrigger="always" content={overflow.map(a => a.name).join('、')}>
+          <Tooltip focusTrigger="always" content={overflow.map(a => a.displayName || a.name).join('、')}>
             <button type="button" className="agent-avatar-button agent-avatar-overflow"
               data-agent-overflow=""
               aria-expanded={popoverOpen}
@@ -100,7 +104,10 @@ export function AgentStatusPill({
         <div className="agent-avatar-popover-list">
           {popoverAgents.map(agent => {
             const color = agentDisplayColor(agent);
-            const detail = agent.working ? [agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ') : null;
+            const displayName = agent.displayName || agent.name;
+            const detail = agent.working
+              ? [agent.activeTarget ?? agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ')
+              : (agent.recentTarget ? `最近：${agent.recentTarget}` : null);
             return <button key={agent.agentId} type="button" role="menuitem" className="agent-avatar-popover-item"
               data-agent-pick={agent.agentId}
               style={{ '--agent-color': color }}
@@ -110,7 +117,7 @@ export function AgentStatusPill({
                 {agent.working && <span className="agent-avatar-activity" />}
               </span>
               <span className="agent-avatar-popover-meta">
-                <span className="agent-avatar-popover-name">{agent.name}</span>
+                <span className="agent-avatar-popover-name">{displayName}</span>
                 {detail && <span className="agent-avatar-popover-detail">{detail}</span>}
               </span>
             </button>;

@@ -559,10 +559,19 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
       changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} loadError={Boolean(changeSheet.loadError)} onToggle={changeSheet.toggleOpen} /> : null}
       agents={<AgentStatusPill
-        agents={mergedAgents.map(agent => ({
-          ...agent,
-          sceneTitle: (agentScene(agent) ?? (agent.lastSceneId ? model.scenes.find(item => item.id === agent.lastSceneId) : null))?.title,
-        }))}
+        agents={mergedAgents.map(agent => {
+          const activeScene = agentScene(agent);
+          const lastScene = agent.lastBoardId
+            ? entries.find(item => item.id === model.groupOf(agent.lastBoardId))
+            : (agent.lastSceneId ? model.scenes.find(item => item.id === agent.lastSceneId) : null);
+          return {
+            ...agent,
+            boardTitle: agent.boardId ? model.boards.get(agent.boardId)?.title : null,
+            sceneTitle: (activeScene ?? lastScene)?.title,
+            lastBoardTitle: agent.lastBoardId ? model.boards.get(agent.lastBoardId)?.title : null,
+            lastSceneTitle: lastScene?.title ?? null,
+          };
+        })}
         onFollow={locateAgent}
         pickingTarget={pickingAgent}
         onPickTarget={agent => {

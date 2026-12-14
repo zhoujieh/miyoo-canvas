@@ -10,6 +10,7 @@ import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '
 import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, readRecentProjects, samePath } from '../server/control.mjs';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '../server/changes.mjs';
 import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
+import { sanitizeDisplayName } from '../server/presence.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from './layout-helper.mjs';
@@ -1014,14 +1015,16 @@ function normalizeOrcaSessionId(raw) {
 }
 
 function resolveTrustedCaller({ agentId, sessionId } = {}) {
-  const resolvedAgentId = typeof (agentId ?? process.env.MIYOO_AGENT_ID) === 'string'
-    ? (agentId ?? process.env.MIYOO_AGENT_ID).trim() || null
+  const rawAgentId = agentId === undefined ? process.env.MIYOO_AGENT_ID : agentId;
+  const resolvedAgentId = typeof rawAgentId === 'string'
+    ? rawAgentId.trim() || null
     : null;
-  const rawSession = sessionId
-    ?? process.env.MIYOO_ORCA_SESSION_ID
-    ?? process.env.ORCA_AGENT_SESSION_ID
-    ?? process.env.ORCA_SESSION_ID
-    ?? null;
+  const rawSession = sessionId === undefined
+    ? (process.env.MIYOO_ORCA_SESSION_ID
+      ?? process.env.ORCA_AGENT_SESSION_ID
+      ?? process.env.ORCA_SESSION_ID
+      ?? null)
+    : sessionId;
   const resolvedSessionId = normalizeOrcaSessionId(rawSession);
   if (!resolvedAgentId && !resolvedSessionId) return null;
   return {
@@ -1037,6 +1040,15 @@ function resolveEffectiveProfileDir(projectRoot, profile) {
   return configured ? path.resolve(configured) : profileDirFor(projectIdFor(projectRoot));
 }
 
+function resolveRegisteredAgentId(trustedCaller) {
+  if (!trustedCaller) return null;
+  if (trustedCaller.agentId) return trustedCaller.agentId;
+  if (trustedCaller.sessionId) {
+    return 'orca-' + createHash('sha256').update(trustedCaller.sessionId).digest('hex').slice(0, 12);
+  }
+  return null;
+}
+
 export function createCanvasTools({
   project,
   server,
@@ -1045,23 +1057,47 @@ export function createCanvasTools({
   sessionId: trustedSessionId,
   serverScript = defaultServerScript(),
   canvasDist = defaultCanvasDist(),
+  getClientDisplayName = null,
+  getLeaseToken = null,
+  ensureRegistered = null,
 }) {
   let pendingWrite = Promise.resolve();
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
+  const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
   const origin = new URL(server);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
       !['localhost', CANVAS_HOSTNAME, '127.0.0.1', '[::1]'].includes(origin.hostname)) {
     throw new Error('画布服务必须使用无凭据的本机 HTTP(S) 地址');
   }
-  async function report(agent, remove = false) {
+  async function report(agent, remove = false, retried = false) {
+    if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) {
+      await ensureRegistered().catch(() => false);
+    }
+    const effectiveAgentId = registeredAgentId ?? agent.agentId;
+    const leaseToken = getLeaseToken?.() ?? null;
     const slug = await resolveBoundSlug({ project, origin, profile });
-    const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(agent.agentId) : '');
+    const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(effectiveAgentId) : '');
+    const payload = remove ? undefined : {
+      ...agent,
+      agentId: effectiveAgentId,
+      name: sanitizeDisplayName(agent.name, 40) ?? getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
+    };
+    const headers = {
+      ...(!remove && { 'Content-Type': 'application/json' }),
+      ...(leaseToken && { 'X-Miyoo-Agent-Token': leaseToken }),
+    };
     const response = await fetch(new URL(endpoint, origin), {
       method: remove ? 'DELETE' : 'POST',
-      ...(!remove && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(agent) }),
+      ...(Object.keys(headers).length && { headers }),
+      ...(payload !== undefined && { body: JSON.stringify(payload) }),
       redirect: 'error',
       signal: AbortSignal.timeout(2000),
     });
+    if (response.status === 403 && !retried && registeredAgentId && ensureRegistered) {
+      if (await ensureRegistered(true).catch(() => false)) {
+        return report(agent, remove, true);
+      }
+    }
     const result = await response.json();
     if (!response.ok) throw new Error(result.message ?? '光标服务返回 HTTP ' + response.status);
     return result;
@@ -1172,13 +1208,16 @@ export function createCanvasTools({
     });
     pendingWrite = writing.catch(() => {});
     const result = await writing;
-    if (toolName === 'miyoo_upsert_board' && args.agentId) {
+    if (toolName === 'miyoo_upsert_board' && (registeredAgentId || args.agentId)) {
+      const effectiveAgentId = registeredAgentId ?? args.agentId;
       await report({
-        agentId: args.agentId,
-        name: args.agentName ?? args.agentId.slice(0, 40),
+        agentId: effectiveAgentId,
+        name: sanitizeDisplayName(args.agentName, 40) ?? getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
         label: args.label,
         boardId: args.boardId,
-        action: args['x-agent-status'] === 'building' ? 'generating' : 'editing',
+        action: args['x-agent-status'] === 'building'
+          ? 'generating'
+          : (args['x-agent-status'] === 'ready' ? 'idle' : 'editing'),
       }).catch(() => {});
     }
     return result;
@@ -1191,19 +1230,7 @@ const AGENT_HEARTBEAT_MS = 20_000;
 const AGENT_TTL_MS = 60_000;
 
 function formatClientDisplayName(clientName) {
-  if (typeof clientName !== 'string') return null;
-  const trimmed = clientName.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, 40);
-}
-
-function resolveRegisteredAgentId(trustedCaller) {
-  if (!trustedCaller) return null;
-  if (trustedCaller.agentId) return trustedCaller.agentId;
-  if (trustedCaller.sessionId) {
-    return 'orca-' + createHash('sha256').update(trustedCaller.sessionId).digest('hex').slice(0, 12);
-  }
-  return null;
+  return sanitizeDisplayName(clientName, 40);
 }
 
 export function serve({
@@ -1220,21 +1247,20 @@ export function serve({
   heartbeatMs = AGENT_HEARTBEAT_MS,
   agentTtlMs = AGENT_TTL_MS,
 }) {
-  const call = createCanvasTools({
-    project,
-    server,
-    profile,
-    agentId: trustedAgentId,
-    sessionId: trustedSessionId,
-    serverScript,
-    canvasDist,
-  });
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const origin = new URL(server);
   let clientType = null;
   let heartbeatTimer = null;
   let closed = false;
   let registered = false;
+  let leaseToken = null;
+  let syncQueue = Promise.resolve();
+
+  function enqueueSync(task) {
+    const next = syncQueue.then(task, task);
+    syncQueue = next.catch(() => {});
+    return next;
+  }
 
   async function resolveRegistrationTarget() {
     const location = await resolveProjectLocation(project);
@@ -1245,10 +1271,13 @@ export function serve({
 
   async function syncAgentRegistration(remove = false) {
     if (!trustedCaller) return false;
+    if (!remove && closed) return false;
+    if (remove && !registered) return false;
     const regAgentId = resolveRegisteredAgentId(trustedCaller);
     if (!regAgentId) return false;
     try {
       const { slug, projectId } = await resolveRegistrationTarget();
+      if (!remove && closed) return false;
       const endpoint = '/' + encodeURIComponent(slug) + '/api/agents'
         + (remove ? '/' + encodeURIComponent(regAgentId) : '');
       const body = remove ? undefined : JSON.stringify({
@@ -1259,24 +1288,70 @@ export function serve({
         projectId,
         ttlMs: agentTtlMs,
       });
+      const headers = {
+        ...(!remove && { 'Content-Type': 'application/json' }),
+        ...(leaseToken && { 'X-Miyoo-Agent-Token': leaseToken }),
+      };
       const response = await fetch(new URL(endpoint, origin), {
         method: remove ? 'DELETE' : 'POST',
-        ...(!remove && { headers: { 'Content-Type': 'application/json' }, body }),
+        ...(Object.keys(headers).length && { headers }),
+        ...(body !== undefined && { body }),
         redirect: 'error',
         signal: AbortSignal.timeout(remove ? 1000 : 2000),
       });
-      if (response.ok && !remove) registered = true;
+      if (!remove) {
+        if (response.ok) {
+          const data = await response.json().catch(() => null);
+          if (typeof data?.leaseToken === 'string' && data.leaseToken) {
+            leaseToken = data.leaseToken;
+          }
+          registered = true;
+          return true;
+        }
+        if (response.status === 403 || response.status === 404) {
+          leaseToken = null;
+          registered = false;
+        }
+        return false;
+      }
+      registered = false;
+      if (response.ok) leaseToken = null;
       return response.ok;
     } catch {
       return false;
     }
   }
 
+  function ensureRegistered(force = false) {
+    if (!trustedCaller || closed) return Promise.resolve(false);
+    if (!force && registered && leaseToken) return Promise.resolve(true);
+    return enqueueSync(() => {
+      if (force) {
+        registered = false;
+        leaseToken = null;
+      }
+      return (!force && registered && leaseToken) ? true : syncAgentRegistration(false);
+    });
+  }
+
+  const call = createCanvasTools({
+    project,
+    server,
+    profile,
+    agentId: trustedAgentId,
+    sessionId: trustedSessionId,
+    serverScript,
+    canvasDist,
+    getClientDisplayName: () => formatClientDisplayName(clientType),
+    getLeaseToken: () => leaseToken,
+    ensureRegistered,
+  });
+
   function startHeartbeat() {
     if (!trustedCaller || heartbeatTimer || closed) return;
-    void syncAgentRegistration(false);
+    void enqueueSync(() => syncAgentRegistration(false));
     heartbeatTimer = setInterval(() => {
-      if (!closed) void syncAgentRegistration(false);
+      if (!closed) void enqueueSync(() => syncAgentRegistration(false));
     }, heartbeatMs);
     heartbeatTimer.unref?.();
   }
@@ -1286,9 +1361,8 @@ export function serve({
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
-    if (registered && trustedCaller) {
-      registered = false;
-      void syncAgentRegistration(true);
+    if (trustedCaller) {
+      void enqueueSync(() => syncAgentRegistration(true));
     }
   }
 
@@ -1308,8 +1382,8 @@ export function serve({
     if (id === undefined) return;
     switch (method) {
       case 'initialize':
-        if (typeof params?.clientInfo?.name === 'string' && params.clientInfo.name.trim()) {
-          clientType = params.clientInfo.name.trim().slice(0, 64);
+        if (typeof params?.clientInfo?.name === 'string') {
+          clientType = sanitizeDisplayName(params.clientInfo.name, 64);
         }
         startHeartbeat();
         return send({

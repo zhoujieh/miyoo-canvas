@@ -24,7 +24,7 @@ const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(pat
 
 try {
   app = await start({ project, port: 0 });
-  const tools = createCanvasTools({ project, server: app.origin });
+  const tools = createCanvasTools({ project, server: app.origin, agentId: null, sessionId: null });
   const set = (agent, patch = {}) => tools('miyoo_set_presence', { ...agent, ...patch });
   const clear = agent => tools('miyoo_clear_presence', { agentId: agent.agentId });
   await withBrowser(path.join(temporary, 'chrome'), async b => {
