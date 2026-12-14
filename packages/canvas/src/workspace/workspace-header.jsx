@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BrandMarkGlyph, PanelHeader, Pill, ToolButton, ToolCapsule } from '../ui';
+import { PanelHeader, Pill, ToolButton, ToolCapsule } from '../ui';
 import { Tooltip } from '../ui/controls';
 import { overviewId } from './scene-model.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -39,7 +39,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
     <ToolCapsule className="workspace-top-actions" groups={[{
       id: 'browser', label: '系统浏览器',
       actions: <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="在系统浏览器打开">
-        <ToolButton label="在系统浏览器打开" title={undefined} icon={<BrandMarkGlyph size={20} />} onClick={openExternal} disabled={opening} />
+        <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
       </Tooltip>,
     }]} />
   </>;

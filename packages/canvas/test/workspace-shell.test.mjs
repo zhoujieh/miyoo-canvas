@@ -81,7 +81,7 @@ test('场景导航模型不生成全部场景折叠入口，始终动态列出�
   ]);
 });
 
-test('插件图标、画布 Favicon 与右上角品牌入口按钮配置完整', () => {
+test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {
   const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
   const plugin = JSON.parse(readFileSync(path.join(repoRoot, 'orca-plugin.json'), 'utf8'));
   assert.equal(plugin.icon, 'assets/icon-512.png');
@@ -94,7 +94,7 @@ test('插件图标、画布 Favicon 与右上角品牌入口按钮配置完整',
   }
 
   const header = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-header.jsx'), 'utf8');
-  assert.ok(header.includes('<BrandMarkGlyph size={20} />'));
+  assert.ok(header.includes('icon="Globe"'));
   assert.ok(header.includes('placement="below" alignment="center" content="在系统浏览器打开"'));
 });
 
