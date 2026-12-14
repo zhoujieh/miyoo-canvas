@@ -231,7 +231,7 @@ export async function initProject({
     await write(profileFile, profileData, { expectedEtag: null });
     created.profile = true;
   } else if (profileRead.data.slug !== initialSlug) {
-    await patch(profileFile, { slug: initialSlug }, { expectedEtag: profileRead.etag });
+    await patch(profileFile, draft => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
   }
   if (!hasCanvas) {
     await write(canvasFile, canvasData, { expectedEtag: null });
@@ -260,7 +260,7 @@ export async function initProject({
   const finalSlug = serverResult?.project?.slug ?? serverResult?.status?.slug ?? initialSlug;
   if (finalSlug !== profileData.slug) {
     const latestProfile = await read(profileFile);
-    await patch(profileFile, { slug: finalSlug }, { expectedEtag: latestProfile.etag });
+    await patch(profileFile, draft => { draft.slug = finalSlug; }, { expectedEtag: latestProfile.etag });
   }
 
   return {

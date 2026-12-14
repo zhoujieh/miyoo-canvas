@@ -14,14 +14,14 @@ import { start } from '../server.mjs';
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-function reqJson(app, pathname, { method = 'GET', headers = {}, body } = {}) {
+function reqJson(app, pathname, { method = 'GET', headers = {}, body, rawPath = false } = {}) {
   const { port } = app.server.address();
   const host = new URL(app.origin).host;
   return new Promise((resolve, reject) => {
     const req = http.request({
       hostname: '127.0.0.1',
       port,
-      path: '/' + app.slug + pathname,
+      path: rawPath ? pathname : '/' + app.slug + pathname,
       method,
       headers: { Host: host, ...headers },
     }, async res => {
@@ -234,7 +234,7 @@ test('预览 HTTP/SSE、二级子域反代与写策略继承、拒绝回退主�
   const canvasHost = new URL(app.origin).host;
   const mainProxyHost = 'shop-web--demo.' + canvasHost;
   assert.equal((await reqJson(app, '/api/previews', { headers: { Host: 'localhost' } })).status, 421);
-  assert.equal((await reqJson(app, '/api/previews', { headers: { Host: mainProxyHost } })).status, 421);
+  assert.equal((await reqJson(app, '/api/previews', { headers: { Host: mainProxyHost }, rawPath: true })).status, 421);
   assert.equal((await reqJson(app, '/api/previews', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: 'http://outside.invalid' },

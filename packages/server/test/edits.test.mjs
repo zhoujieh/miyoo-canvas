@@ -34,8 +34,8 @@ async function fixture(t) {
     await rm(temp, { recursive: true, force: true });
   });
   const file = name => path.join(canvas, name + '.json');
-  function request(url, { method = 'GET', headers, body } = {}) {
-    const targetPath = url.startsWith('/ui/') ? url : '/' + app.slug + url;
+  function request(url, { method = 'GET', headers, body, rawPath = false } = {}) {
+    const targetPath = (rawPath || url.startsWith('/ui/')) ? url : '/' + app.slug + url;
     return new Promise((resolve, reject) => {
     const req = http.request({ host: address, port, path: targetPath, method,
       headers: Object.fromEntries(Object.entries({ Host: new URL(app.origin).host, ...headers }).filter(([, value]) => value !== undefined)),
@@ -395,15 +395,15 @@ test('MP4 同源上传、引用鉴权、范围流式播放、共享引用与孤�
   const id = randomUUID();
   const mp4 = minimalMP4();
   const url = '/api/annotations/media?id=' + id;
-  const upload = (body = mp4, headers, videoId = id) => request('/api/annotations/media?id=' + videoId, {
-    method: 'POST', headers: { Origin: origin, 'Content-Type': 'video/mp4', ...headers }, body,
+  const upload = (body = mp4, headers, videoId = id, extra = {}) => request('/api/annotations/media?id=' + videoId, {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'video/mp4', ...headers }, body, ...extra,
   });
   const { scope } = await get();
   const dir = path.join(runtime, 'review-media', scope);
   const file = path.join(dir, id + '.mp4');
   const projectFiles = await readdir(canvas);
   assert.equal((await upload(mp4, { Host: 'localhost' })).status, 421);
-  assert.equal((await upload(mp4, { Host: 'demo--web.' + new URL(origin).host })).status, 421);
+  assert.equal((await upload(mp4, { Host: 'demo--web.' + new URL(origin).host }, id, { rawPath: true })).status, 421);
   assert.equal((await upload(mp4, { Origin: undefined })).status, 403);
   assert.equal((await upload(mp4, { Origin: 'http://external.invalid' })).status, 403);
   assert.equal((await upload(mp4, { 'Content-Type': 'application/octet-stream' })).status, 415);

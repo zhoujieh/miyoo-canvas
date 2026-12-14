@@ -28,6 +28,7 @@ import {
 } from '../../server/project-location.mjs';
 import { RUNTIME_VERSION } from '../../server/version.mjs';
 import { start } from '../../server/server.mjs';
+import { initProject } from '../init-project.mjs';
 import { createCanvasTools } from '../server.mjs';
 import { createServerController } from '../../../worker/main.mjs';
 
@@ -498,4 +499,57 @@ test('S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#4
   const redirectRes = await fetch(`http://miyoo.localhost:${port}/?scene=home`, { redirect: 'manual' });
   assert.equal(redirectRes.status, 302);
   assert.equal(redirectRes.headers.get('location'), '/schema-v0/?scene=home');
+});
+
+test('Issue #55: 无 slug 的旧 profile.json 调用 initProject 成功并补上 slug', async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-old-profile-slug-'));
+  const miyooHome = path.join(tmp, 'home');
+  const projDir = path.join(tmp, 'album-app');
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  await cp(exampleDir, projDir, { recursive: true });
+  const realProjDir = await realpath(projDir);
+  const projectId = projectIdFor(realProjDir);
+  const profDir = profileDirFor(projectId, miyooHome);
+  await mkdir(profDir, { recursive: true });
+  const profileFile = path.join(profDir, 'profile.json');
+  await writeFile(profileFile, JSON.stringify({
+    schema: 'miyoo/0',
+    id: 'album-old',
+    codeRoot: realProjDir,
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173' }],
+  }, null, 2));
+
+  const res = await initProject({
+    workspaceRoot: projDir,
+    serverOrigin: 'http://miyoo.localhost:49994',
+    serverScript,
+    canvasDist,
+    args: { startServer: false },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.slug, 'album-app');
+
+  const saved = JSON.parse(await readFile(profileFile, 'utf8'));
+  assert.equal(saved.slug, 'album-app');
+  assert.equal(saved.id, 'album-old');
+  assert.deepEqual(saved.services, [{ id: 'web', origin: 'http://127.0.0.1:5173' }]);
+
+  const resRenamed = await initProject({
+    workspaceRoot: projDir,
+    serverOrigin: 'http://miyoo.localhost:49994',
+    serverScript,
+    canvasDist,
+    ensureServer: async () => ({ action: 'running', project: { slug: 'album-renamed' } }),
+  });
+  assert.equal(resRenamed.ok, true);
+  assert.equal(resRenamed.slug, 'album-renamed');
+  const savedRenamed = JSON.parse(await readFile(profileFile, 'utf8'));
+  assert.equal(savedRenamed.slug, 'album-renamed');
 });

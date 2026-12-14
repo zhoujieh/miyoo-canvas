@@ -623,3 +623,83 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
   assert.match(pcHtml, /data-miyoo-pc="true"/);
   assert.doesNotMatch(pcHtml, /viewport-fit=cover/);
 });
+
+test('Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转发不误拦 421，控制面路径仍受 Host 保护', async t => {
+  const seen = [];
+  const f = await fixture(t, (req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const payload = { method: req.method, url: req.url, body: Buffer.concat(chunks).toString('utf8') };
+      seen.push(payload);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(payload));
+    });
+  });
+
+  // 1) 服务反代子域：业务 /x/api/y、/album/api/... 以及与项目 slug 同名的 /<slug>/api/... 均原样转发上游。
+  for (const [method, url, body] of [
+    ['GET', '/x/api/y?k=1', undefined],
+    ['POST', '/album/api/v1/user/loginByCellphone', '{"phone":"13800138000"}'],
+    ['POST', `/${f.app.slug}/api/v1/items`, '{"ok":true}'],
+    ['GET', '/team/api', undefined],
+  ]) {
+    const headers = method === 'GET'
+      ? {}
+      : { Origin: f.proxyOrigin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' };
+    const res = await f.request(url, { method, headers, body });
+    assert.equal(res.status, 200, `${method} ${url} 应转发上游而非 421`);
+    assert.deepEqual(JSON.parse(res.body.toString('utf8')), { method, url, body: body ?? '' });
+  }
+
+  // 2) 预览子域同样转发业务 /<模块>/api/...。
+  const previewReg = await f.request(`/${f.app.slug}/api/previews`, {
+    method: 'POST',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ previewId: 'wt-api', serviceId: 'shop-web', origin: f.origin }),
+  });
+  assert.equal(previewReg.status, 200);
+  const previewHost = 'wt-api.' + f.host;
+  const previewRes = await f.request('/album/api/v1/user/loginByCellphone', {
+    method: 'POST',
+    headers: {
+      Host: previewHost,
+      Origin: 'http://' + previewHost,
+      'Sec-Fetch-Site': 'same-origin',
+      'Content-Type': 'application/json',
+    },
+    body: '{"code":"1234"}',
+  });
+  assert.equal(previewRes.status, 200);
+  assert.equal(seen.at(-1).url, '/album/api/v1/user/loginByCellphone');
+
+  // 3) 非主域（反代子域）仍拦截画布显式控制面路径为 421。
+  const upstreamCallsBeforeControl = seen.length;
+  for (const controlPath of [
+    '/api/status',
+    '/api/projects',
+    '/api/projects/register',
+    '/api/changes',
+    '/api/changes/notify',
+    '/api/previews',
+    '/api/previews/wt-api',
+    '/api/shutdown',
+    '/api/open-external',
+    '/api/board-snapshot',
+    '/api/annotations/media',
+    '/api/frame-context',
+  ]) {
+    const res = await f.request(controlPath, { headers: { Host: f.host } });
+    assert.equal(res.status, 421, `反代子域访问控制面 ${controlPath} 必须返回 421`);
+  }
+  assert.equal(seen.length, upstreamCallsBeforeControl);
+
+  // 4) 错误 Host（非主域且非合法反代子域）访问主域控制面（含 /<slug>/api/...）一律返回 421；合法主域正常放行。
+  for (const badHost of ['localhost:' + f.address.port, 'evil.example:' + f.address.port]) {
+    for (const pathOnMain of ['/api/status', '/api/projects', `/${f.app.slug}/api/canvas`, `/${f.app.slug}/api/changes`, `/${f.app.slug}/api/previews`]) {
+      const res = await f.request(pathOnMain, { headers: { Host: badHost } });
+      assert.equal(res.status, 421, `错误 Host=${badHost} 访问 ${pathOnMain} 必须返回 421`);
+    }
+  }
+  const mainOk = await f.request(`/${f.app.slug}/api/canvas`, { headers: { Host: f.canvasHost } });
+  assert.equal(mainOk.status, 200);
+});

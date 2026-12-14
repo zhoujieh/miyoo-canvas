@@ -689,8 +689,7 @@ export async function start(options = {}) {
           pathname === '/api/status' || pathname === '/api/shutdown' || pathname === '/api/projects' ||
           pathname.startsWith('/api/projects/') ||
           pathname === '/api/changes' || pathname.startsWith('/api/changes/') ||
-          pathname === '/api/previews' || pathname.startsWith('/api/previews/') ||
-          /^\/[^/]+\/api(?:\/|$)/.test(pathname)) {
+          pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
       proxyResponses.add(response);

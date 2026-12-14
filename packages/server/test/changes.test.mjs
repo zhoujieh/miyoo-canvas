@@ -276,10 +276,14 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
   const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
   const app = holder.get();
 
-  const proxyReq = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+  const proxyReq = await httpJson(app.origin, '/api/changes', {
     hostHeader: `shop-web--${env.projectId}.miyoo.localhost:${app.port}`,
   });
   assert.equal(proxyReq.status, 421);
+  const wrongHostReq = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    hostHeader: 'localhost',
+  });
+  assert.equal(wrongHostReq.status, 421);
 
   for (const forbidden of [
     { command: 'rm -rf /' },
@@ -1864,16 +1868,18 @@ test('#28 Stage B3：正式 agentBindings、禁止并存/命令字段、页面�
   const initChanges = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(JSON.stringify(initChanges.json).includes(pageToken), false);
 
-  // 2) 代理子域禁止访问 /api/changes/* 与读取页面 HTML
+  // 2) 代理子域禁止访问 /api/changes/* 与读取页面 HTML；错误 Host 访问 /<slug>/api/changes 同被拦截
   const proxyHost = `shop-web--${env.projectId}.${CANVAS_HOSTNAME}:${app.port}`;
-  const proxyGet = await httpJson(app.origin + '/' + app.slug, '/api/changes', { hostHeader: proxyHost });
+  const proxyGet = await httpJson(app.origin, '/api/changes', { hostHeader: proxyHost });
   assert.equal(proxyGet.status, 421);
-  const proxyNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+  const proxyNotify = await httpJson(app.origin, '/api/changes/notify', {
     method: 'POST',
     hostHeader: proxyHost,
     body: { serviceId: 'shop-web' },
   });
   assert.equal(proxyNotify.status, 421);
+  const badHostGet = await httpJson(app.origin + '/' + app.slug, '/api/changes', { hostHeader: 'localhost' });
+  assert.equal(badHostGet.status, 421);
 
   // 3) 浏览器来源请求若缺少或伪造 X-Miyoo-Page-Token，以及携带 x-miyoo-agent / x-miyoo-mcp，一律被拒绝
   const browserMissingToken = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
