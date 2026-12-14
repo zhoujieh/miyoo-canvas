@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isValidSemver, WORKSPACE_DIRS } from './release-bump.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
 const kebabFilePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:mjs|js|jsx|css|json|html|svg|mp4|woff2?|ttf|test\.mjs|schema\.json|d\.ts))?$/;
@@ -37,19 +38,59 @@ function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
+function extractBundledVersion(text, usageRegex) {
+  const usage = usageRegex.exec(text);
+  if (!usage) return null;
+  const ref = usage[1];
+  if (/^['"]/.test(ref)) return ref.slice(1, -1);
+  const escaped = ref.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const decl = new RegExp(`(?:\\b(?:var|const|let)\\s+|,)\\s*${escaped}\\s*=\\s*['"]([^'"]+)['"]`).exec(text);
+  return decl ? decl[1] : null;
+}
+
+function resolveExpectedVersion(entries, preferredVersion) {
+  if (!entries.length) return null;
+  const counts = new Map();
+  for (const { version } of entries) {
+    counts.set(version, (counts.get(version) ?? 0) + 1);
+  }
+  let bestCount = 0;
+  const tied = [];
+  for (const [version, count] of counts) {
+    if (count > bestCount) {
+      bestCount = count;
+      tied.length = 0;
+      tied.push(version);
+    } else if (count === bestCount) {
+      tied.push(version);
+    }
+  }
+  if (preferredVersion && tied.includes(preferredVersion)) return preferredVersion;
+  return tied[0];
+}
+
 /**
  * Check repository code, package, plugin, naming, and optional dist-parity conventions.
  */
 export function repoConventionViolations(rootDir = defaultRoot, { checkDist = false } = {}) {
   const errors = [];
 
+  const versionEntries = [];
+  const checkedWorkspaces = new Set();
+  let rootPkg = null;
   const rootPkgPath = path.join(rootDir, 'package.json');
   if (existsSync(rootPkgPath)) {
-    const rootPkg = readJson(rootPkgPath);
+    rootPkg = readJson(rootPkgPath);
     if (rootPkg.type !== 'module') errors.push('package.json 必须设置 "type": "module"');
     if (!rootPkg.engines?.node) errors.push('package.json 必须声明 engines.node');
+    if (typeof rootPkg.version === 'string' && rootPkg.version) {
+      versionEntries.push({ label: 'package.json version', version: rootPkg.version });
+    } else {
+      errors.push('package.json 缺少 version');
+    }
     for (const ws of rootPkg.workspaces ?? []) {
       const wsDir = ws.replace(/\/$/, '');
+      checkedWorkspaces.add(wsDir);
       const wsPkgPath = path.join(rootDir, wsDir, 'package.json');
       if (!existsSync(wsPkgPath)) {
         errors.push(`工作区缺少 package.json：${ws}`);
@@ -59,9 +100,35 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       const expectedName = '@miyoo/' + path.basename(wsDir);
       if (wsPkg.name !== expectedName) errors.push(`${wsDir}/package.json 包名必须为 ${expectedName}，实际为 ${wsPkg.name}`);
       if (wsPkg.type !== 'module') errors.push(`${wsDir}/package.json 必须设置 "type": "module"`);
-      if (rootPkg.version && wsPkg.version && wsPkg.version !== rootPkg.version) {
-        errors.push(`${wsDir}/package.json version (${wsPkg.version}) 与根 package.json (${rootPkg.version}) 不一致`);
+      if (typeof wsPkg.version === 'string' && wsPkg.version) {
+        versionEntries.push({ label: `${wsDir}/package.json version`, version: wsPkg.version });
+      } else {
+        errors.push(`${wsDir}/package.json 缺少 version`);
       }
+      if (wsPkg.dependencies && Object.hasOwn(wsPkg.dependencies, '@miyoo/schema')) {
+        versionEntries.push({
+          label: `${wsDir}/package.json dependencies["@miyoo/schema"]`,
+          version: wsPkg.dependencies['@miyoo/schema'],
+        });
+      }
+    }
+  }
+  for (const wsDir of WORKSPACE_DIRS) {
+    if (checkedWorkspaces.has(wsDir)) continue;
+    const wsPkgPath = path.join(rootDir, wsDir, 'package.json');
+    if (!existsSync(wsPkgPath)) continue;
+    checkedWorkspaces.add(wsDir);
+    const wsPkg = readJson(wsPkgPath);
+    if (typeof wsPkg.version === 'string' && wsPkg.version) {
+      versionEntries.push({ label: `${wsDir}/package.json version`, version: wsPkg.version });
+    } else {
+      errors.push(`${wsDir}/package.json 缺少 version`);
+    }
+    if (wsPkg.dependencies && Object.hasOwn(wsPkg.dependencies, '@miyoo/schema')) {
+      versionEntries.push({
+        label: `${wsDir}/package.json dependencies["@miyoo/schema"]`,
+        version: wsPkg.dependencies['@miyoo/schema'],
+      });
     }
   }
 
@@ -81,11 +148,10 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     const plugin = readJson(pluginPath);
     if (plugin.id !== 'miyoo-ux-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-ux-canvas，实际为 ${plugin.id}`);
     if (plugin.execution !== 'trusted-worker') errors.push(`orca-plugin.json execution 必须为 trusted-worker`);
-    if (existsSync(versionJsPath)) {
-      const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(versionJsPath, 'utf8'));
-      if (vMatch && plugin.version && vMatch[1] !== plugin.version) {
-        errors.push(`packages/server/version.mjs (${vMatch[1]}) 与 orca-plugin.json version (${plugin.version}) 不一致`);
-      }
+    if (typeof plugin.version === 'string' && plugin.version) {
+      versionEntries.push({ label: 'orca-plugin.json version', version: plugin.version });
+    } else {
+      errors.push('orca-plugin.json 缺少 version');
     }
     for (const cmd of plugin.contributes?.commands ?? []) {
       if (!/^miyoo\.[a-z]+\.[a-z][A-Za-z0-9]*$/.test(cmd.id) || cmd.id.includes('.probe.')) {
@@ -97,6 +163,49 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
     for (const srv of plugin.contributes?.mcpServers ?? []) {
       if (!/^miyoo-[a-z0-9-]+$/.test(srv.name)) errors.push(`orca-plugin.json MCP Server 名不符合规范：${srv.name}`);
+    }
+  }
+  if (existsSync(versionJsPath)) {
+    const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(versionJsPath, 'utf8'));
+    if (vMatch) {
+      versionEntries.push({ label: 'packages/server/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
+    } else {
+      errors.push('packages/server/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
+    }
+  }
+
+  const expectedVersion = resolveExpectedVersion(versionEntries, rootPkg?.version);
+  if (expectedVersion) {
+    const bumpHint = isValidSemver(expectedVersion) ? expectedVersion : '<x.y.z>';
+    if (!isValidSemver(expectedVersion)) {
+      errors.push(`源码版本号格式非法（${expectedVersion}），请运行 npm run release:bump -- <x.y.z>`);
+    }
+    for (const { label, version } of versionEntries) {
+      if (version !== expectedVersion) {
+        errors.push(`${label} (${version}) 与源码一致版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+      }
+    }
+    const lockPath = path.join(rootDir, 'package-lock.json');
+    if (existsSync(lockPath)) {
+      const lock = readJson(lockPath);
+      if (typeof lock.version === 'string' && lock.version !== expectedVersion) {
+        errors.push(`package-lock.json version (${lock.version}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+      }
+      if (lock.packages && typeof lock.packages === 'object') {
+        if (typeof lock.packages['']?.version === 'string' && lock.packages[''].version !== expectedVersion) {
+          errors.push(`package-lock.json packages[""].version (${lock.packages[''].version}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+        }
+        for (const wsDir of checkedWorkspaces) {
+          const lp = lock.packages[wsDir];
+          if (!lp || typeof lp !== 'object') continue;
+          if (typeof lp.version === 'string' && lp.version !== expectedVersion) {
+            errors.push(`package-lock.json packages["${wsDir}"].version (${lp.version}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+          }
+          if (lp.dependencies && Object.hasOwn(lp.dependencies, '@miyoo/schema') && lp.dependencies['@miyoo/schema'] !== expectedVersion) {
+            errors.push(`package-lock.json packages["${wsDir}"].dependencies["@miyoo/schema"] (${lp.dependencies['@miyoo/schema']}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+          }
+        }
+      }
     }
   }
 
@@ -189,6 +298,35 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           if (!existsSync(distSchema) || sha256File(distSchema) !== srcHash) {
             errors.push(`${target}/${entry} 与 packages/schema/schema/${entry} 不一致，请运行 npm run build`);
           }
+        }
+      }
+    }
+    if (expectedVersion) {
+      const manifestPath = path.join(rootDir, 'packages/mcp/dist/runtime-manifest.json');
+      if (existsSync(manifestPath)) {
+        const manifest = readJson(manifestPath);
+        if (typeof manifest.version === 'string' && manifest.version !== expectedVersion) {
+          errors.push(`packages/mcp/dist/runtime-manifest.json version (${manifest.version}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run build`);
+        }
+      }
+      const serverDistPath = path.join(rootDir, 'packages/server/dist/server.mjs');
+      if (existsSync(serverDistPath)) {
+        const bundled = extractBundledVersion(
+          readFileSync(serverDistPath, 'utf8'),
+          /\bok\s*:\s*(?:!0|true)\s*,\s*version\s*:\s*([A-Za-z_$][\w$]*|['"][^'"]+['"])/,
+        );
+        if (bundled && bundled !== expectedVersion) {
+          errors.push(`packages/server/dist/server.mjs 运行时版本 (${bundled}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run build`);
+        }
+      }
+      const mcpDistPath = path.join(rootDir, 'packages/mcp/dist/mcp-stdio.mjs');
+      if (existsSync(mcpDistPath)) {
+        const bundled = extractBundledVersion(
+          readFileSync(mcpDistPath, 'utf8'),
+          /\bserverInfo\s*:\s*\{\s*name\s*:\s*['"]miyoo-canvas['"]\s*,\s*version\s*:\s*([A-Za-z_$][\w$]*|['"][^'"]+['"])/,
+        );
+        if (bundled && bundled !== expectedVersion) {
+          errors.push(`packages/mcp/dist/mcp-stdio.mjs 运行时版本 (${bundled}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run build`);
         }
       }
     }

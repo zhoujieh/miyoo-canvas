@@ -29,7 +29,8 @@
     "check:provenance": "node packages/canvas/check-provenance.mjs",
     "lint": "npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && node scripts/mcp-guide.mjs",
     "workflow": "node scripts/workflow.mjs",
-    "generate:guide": "node scripts/mcp-guide.mjs --write"
+    "generate:guide": "node scripts/mcp-guide.mjs --write",
+    "release:bump": "node scripts/release-bump.mjs"
   },
   "devDependencies": {
     "@astryxdesign/theme-stone": "0.7.11"

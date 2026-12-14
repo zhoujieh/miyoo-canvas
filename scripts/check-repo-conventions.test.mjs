@@ -79,8 +79,8 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
 
   const fixed = await withTempRepo({
     '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\n',
-    'package.json': { name: 'miyoo-ux-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
-    'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.0.0', type: 'module' },
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
+    'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module' },
     'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
     'packages/server/good-api.mjs': "const r = '/api/board-snapshot';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-tmp-'));\n",
     'packages/mcp/server.mjs': "const tools = [tool('miyoo_status', 'x')];\nconst prompts = [{ name: 'init' }];\n",
