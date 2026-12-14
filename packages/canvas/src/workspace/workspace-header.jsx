@@ -53,7 +53,8 @@ export function sceneFromAddress() {
 
 export function ScenePanelHeader({ expanded, onToggle, narrow }) {
   return <PanelHeader className="workspace-scene-heading" title="场景" actions={<ToolButton
-      label={narrow ? '关闭场景菜单' : expanded ? '收起场景菜单' : '展开场景菜单'}
-      size={16} icon={narrow ? 'X' : expanded ? 'PanelLeftClose' : 'PanelLeftOpen'}
+      label={narrow ? '关闭场景菜单' : expanded ? '取消固定' : '固定到左侧'}
+      size={16} icon={narrow ? 'X' : expanded ? 'PinOff' : 'Pin'}
+      morph={narrow ? undefined : 'pin'}
       selected={narrow ? undefined : expanded} onClick={onToggle} />} />;
 }
