@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { link, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -422,6 +422,9 @@ export async function samePath(a, b) {
   }
 }
 
+const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/examples(?:\/|$)/i;
+const BUNDLED_EXAMPLE_SUBDIR = 'schema-v0';
+
 let cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
   if (cachedInstalledPluginRoot !== undefined) return cachedInstalledPluginRoot;
@@ -438,17 +441,62 @@ async function readInstalledPluginRoot() {
   return null;
 }
 
+async function hasBundledPluginExampleMarker(targetPath) {
+  const resolvedTarget = path.resolve(targetPath);
+  if (path.basename(resolvedTarget) !== BUNDLED_EXAMPLE_SUBDIR) return false;
+  const examplesDir = path.dirname(resolvedTarget);
+  if (path.basename(examplesDir) !== 'examples') return false;
+  const pluginDir = path.dirname(examplesDir);
+  if (pluginDir === examplesDir) return false;
+  // 排除源码仓库 checkout，避免用户在仓库 examples/ 下放置的自建项目被误判。
+  if (await lstat(path.join(pluginDir, '.git')).catch(() => null)) return false;
+  try {
+    const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
+    return parsed?.id === 'miyoo-ux-canvas';
+  } catch {
+    return false;
+  }
+}
+
+export async function directoryExists(dirPath) {
+  if (!dirPath || typeof dirPath !== 'string' || !dirPath.trim()) return false;
+  try {
+    const info = await stat(dirPath);
+    return info.isDirectory();
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+    return true;
+  }
+}
+
 export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
-  if (!projectDir || typeof projectDir !== 'string') return false;
+  if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;
+  const rawResolved = path.resolve(projectDir);
+  const realResolved = await realpath(projectDir).catch(() => null);
+  const linkResolved = realResolved
+    ? null
+    : await readlink(rawResolved).then(target => path.resolve(path.dirname(rawResolved), target)).catch(() => null);
+  const pathsToCheck = [rawResolved];
+  for (const resolved of [realResolved, linkResolved]) {
+    if (resolved && !pathsToCheck.includes(resolved)) pathsToCheck.push(resolved);
+  }
+
+  for (const p of pathsToCheck) {
+    if (PLUGIN_EXAMPLE_PATH_RE.test(normalizeSlashes(p))) return true;
+  }
+
   const candidates = [...resolveRepoExampleDirs()];
   const installedRoot = await readInstalledPluginRoot();
   for (const root of [pluginRoot, installedRoot]) {
     if (typeof root === 'string' && root.trim()) {
-      candidates.push(path.join(root.trim(), 'examples', 'schema-v0'));
+      candidates.push(path.join(root.trim(), 'examples', BUNDLED_EXAMPLE_SUBDIR));
     }
   }
   for (const candidate of candidates) {
     if (await samePath(projectDir, candidate)) return true;
+  }
+  for (const p of pathsToCheck) {
+    if (await hasBundledPluginExampleMarker(p)) return true;
   }
   return false;
 }
@@ -659,6 +707,68 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
   }
 }
 
+async function writeRecentProjectsAtomically(file, payload, verifyLock) {
+  const dir = path.dirname(file);
+  await mkdir(dir, { recursive: true });
+  const tmpFile = path.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  try {
+    await writeFile(tmpFile, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
+    if (!(await verifyLock())) throw new LockLostError();
+    await rename(tmpFile, file);
+  } catch (error) {
+    await unlink(tmpFile).catch(() => {});
+    throw error;
+  }
+}
+
+/**
+ * 清理登记表中指向任意版本插件自带示例的条目，保留真实项目（含暂时不可用的缺失目录，防止外接盘未挂载时丢失 slug/title）。
+ */
+export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
+  const file = recentProjectsFilePath(miyooHomeDir);
+  const preInfo = await lstat(file).catch(() => null);
+  if (!preInfo || !preInfo.isFile() || preInfo.isSymbolicLink()) {
+    return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+  }
+
+  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
+    const info = await lstat(file).catch(() => null);
+    if (!info || !info.isFile() || info.isSymbolicLink()) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(await readFile(file, 'utf8'));
+    } catch {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.projects)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+
+    const existing = await readRecentProjects({ miyooHomeDir });
+    const kept = [];
+    const removed = [];
+    for (const item of existing.projects) {
+      if (await isBuiltinExampleProject(item.projectDir, { pluginRoot })) {
+        removed.push(item);
+      } else {
+        kept.push(item);
+      }
+    }
+
+    if (removed.length === 0 && kept.length === parsed.projects.length) {
+      return { version: RECENT_PROJECTS_VERSION, projects: kept, removed: [], cleaned: false };
+    }
+
+    await writeRecentProjectsAtomically(file, { version: RECENT_PROJECTS_VERSION, projects: kept }, verifyLock);
+    return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
+  });
+  const task = recentWriteQueue.then(run, run);
+  recentWriteQueue = task.catch(() => {});
+  return task;
+}
+
 /**
  * 将项目登记并置顶写入持久化多项目登记表（跨进程加锁读合并，跳过插件自带示例）。
  */
@@ -683,7 +793,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     for (const item of existing.projects) {
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
         matched = item;
-      } else {
+      } else if (!(await isBuiltinExampleProject(item.projectDir, { pluginRoot }))) {
         restRaw.push(item);
       }
     }
@@ -733,17 +843,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     };
 
     const file = recentProjectsFilePath(miyooHomeDir);
-    const dir = path.dirname(file);
-    await mkdir(dir, { recursive: true });
-    const tmpFile = path.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
-    try {
-      await writeFile(tmpFile, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-      if (!(await verifyLock())) throw new LockLostError();
-      await rename(tmpFile, file);
-    } catch (error) {
-      await unlink(tmpFile).catch(() => {});
-      throw error;
-    }
+    await writeRecentProjectsAtomically(file, next, verifyLock);
     return entry;
   });
   const task = recentWriteQueue.then(run, run);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -646,4 +646,175 @@ test('Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目�
     { port: 47631, trackRecent: true },
     { port: tempPort, trackRecent: false },
   ]);
+});
+
+test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实项目时恢复真实项目，无真实项目时兜底新版示例', { timeout: 30000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-upgrade-'));
+  const miyooHomeReal = path.join(tmp, 'home-real');
+  const miyooHomeFallback = path.join(tmp, 'home-fallback');
+  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas');
+  const oldPluginRoot = path.join(pluginsBase, 'cbc96d5c');
+  const newPluginRoot = path.join(pluginsBase, '8fe2029c');
+  const oldExample = path.join(oldPluginRoot, 'examples', 'schema-v0');
+  const newExample = path.join(newPluginRoot, 'examples', 'schema-v0');
+  const plainWs = path.join(tmp, 'plain-ws');
+  const projA = path.join(tmp, 'proj-alpha');
+  const projB = path.join(tmp, 'proj-beta');
+  const missingDir = path.join(tmp, 'missing-proj');
+
+  await Promise.all([
+    mkdir(plainWs, { recursive: true }),
+    cp(fixture, oldExample, { recursive: true }),
+    cp(fixture, newExample, { recursive: true }),
+    cp(fixture, projA, { recursive: true }),
+    cp(fixture, projB, { recursive: true }),
+  ]);
+
+  const miyooHomeReadOnly = path.join(tmp, 'home-ro');
+  const portReal = await getFreePort();
+  const originReal = canvasOriginFor(portReal);
+  const portFallback = await getFreePort();
+  const originFallback = canvasOriginFor(portFallback);
+  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
+  const prevHome = process.env.MIYOO_HOME;
+  const children = [];
+
+  t.after(async () => {
+    await chmod(miyooHomeReadOnly, 0o700).catch(() => {});
+    await stopRunningServer({ origin: originReal, port: portReal, miyooHomeDir: miyooHomeReal }).catch(() => {});
+    await stopRunningServer({ origin: originFallback, port: portFallback, miyooHomeDir: miyooHomeFallback }).catch(() => {});
+    for (const proc of children) {
+      if (pidAlive(proc.pid)) {
+        try { proc.kill('SIGKILL'); } catch {}
+      }
+    }
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 场景 A：旧版 0.1.0 服务正运行旧目录示例，且登记表已被旧版污染（旧示例 + 失效目录 + 两个真实项目）。
+  process.env.MIYOO_HOME = miyooHomeReal;
+  await spawnStubRuntimeServer({
+    miyooHome: miyooHomeReal,
+    releaseTag: 'v0.1.0',
+    port: portReal,
+    version: '0.1.0',
+    projectDir: oldExample,
+    children,
+  });
+
+  const realA = await realpath(projA);
+  const realB = await realpath(projB);
+  await mkdir(miyooHomeReal, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeReal), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null, title: '下单流程' },
+      { slug: 'missing-app', projectId: projectIdFor(missingDir), projectDir: missingDir, profileDir: null, title: '不存在' },
+      { slug: 'alpha', projectId: projectIdFor(realA), projectDir: realA, profileDir: null, title: 'Alpha' },
+      { slug: 'beta', projectId: projectIdFor(realB), projectDir: realB, profileDir: null, title: 'Beta' },
+    ],
+  }, null, 2));
+
+  const controllerReal = createServerController({
+    orca: createFakeOrca(() => plainWs),
+    pluginRoot: newPluginRoot,
+    port: portReal,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHomeReal, MIYOO_IDLE_MS: '60000' },
+  });
+
+  const upgradedReal = await controllerReal.checkAndRestartIfNeeded();
+  assert.equal(upgradedReal.action, 'repointed');
+  assert.equal(upgradedReal.status.projectDir, realA, '升级后应恢复真实项目而非旧插件示例');
+  assert.deepEqual(upgradedReal.status.projects.map(item => item.projectDir), [realA, realB]);
+  assert.equal((await fetch(`${originReal}/alpha/api/canvas`)).status, 200);
+  assert.equal((await fetch(`${originReal}/beta/api/canvas`)).status, 200);
+
+  const cleanedReal = await readRecentProjects({ miyooHomeDir: miyooHomeReal });
+  assert.deepEqual(cleanedReal.projects.map(item => item.projectDir), [realA, missingDir, realB]);
+  assert.equal(cleanedReal.projects[1].slug, 'missing-app');
+  assert.equal(cleanedReal.projects[1].title, '不存在');
+
+  // 旧插件目录被删除且服务异常退出后重启，仍稳定恢复多真实项目。
+  await rm(oldPluginRoot, { recursive: true, force: true });
+  const pidBeforeCrash = upgradedReal.status.pid;
+  process.kill(pidBeforeCrash, 'SIGKILL');
+  while (pidAlive(pidBeforeCrash)) await new Promise(r => setTimeout(r, 30));
+  await rm(lockFilePath(portReal, miyooHomeReal), { force: true });
+
+  const restartedReal = await controllerReal.checkAndRestartIfNeeded();
+  assert.equal(restartedReal.action, 'started');
+  assert.equal(restartedReal.status.projectDir, realA);
+  assert.deepEqual(restartedReal.status.projects.map(item => item.projectDir), [realA, realB]);
+
+  // 场景 B：从未用过真实项目，旧版示例曾误登记；升级到新版后清理登记表并回退打开新版自带示例。
+  await cp(fixture, oldExample, { recursive: true });
+  process.env.MIYOO_HOME = miyooHomeFallback;
+  await spawnStubRuntimeServer({
+    miyooHome: miyooHomeFallback,
+    releaseTag: 'v0.1.0-fb',
+    port: portFallback,
+    version: '0.1.0',
+    projectDir: oldExample,
+    children,
+  });
+  await writeFile(recentProjectsFilePath(miyooHomeFallback), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null },
+      { slug: 'missing-app', projectId: projectIdFor(missingDir), projectDir: missingDir, profileDir: null },
+    ],
+  }, null, 2));
+
+  const controllerFallback = createServerController({
+    orca: createFakeOrca(() => plainWs),
+    pluginRoot: newPluginRoot,
+    port: portFallback,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHomeFallback, MIYOO_IDLE_MS: '60000' },
+  });
+
+  const resolvedFallback = await resolveInitialTarget(
+    createFakeOrca(() => plainWs),
+    newPluginRoot,
+    portFallback,
+    miyooHomeFallback,
+  );
+  assert.equal(resolvedFallback?.isExample, true);
+  assert.equal(await samePath(resolvedFallback?.projectDir, newExample), true);
+
+  const upgradedFallback = await controllerFallback.checkAndRestartIfNeeded();
+  assert.equal(upgradedFallback.action, 'repointed');
+  assert.equal(upgradedFallback.status.projectDir, await realpath(newExample));
+  assert.equal((await fetch(`${originFallback}/schema-v0/api/canvas`)).status, 200);
+
+  const cleanedFallback = await readRecentProjects({ miyooHomeDir: miyooHomeFallback });
+  assert.deepEqual(cleanedFallback.projects.map(item => item.projectDir), [missingDir]);
+  assert.equal(cleanedFallback.projects[0].slug, 'missing-app');
+
+  // 场景 C：只读 MIYOO_HOME（EACCES）下 worker resolveInitialTarget 告警跳过清理并正常恢复真实项目。
+  await mkdir(miyooHomeReadOnly, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeReadOnly), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null },
+      { slug: 'alpha', projectId: projectIdFor(realA), projectDir: realA, profileDir: null, title: 'Alpha' },
+    ],
+  }, null, 2));
+  await chmod(miyooHomeReadOnly, 0o500);
+  const logs = [];
+  const resolvedRo = await resolveInitialTarget(
+    { ...createFakeOrca(() => plainWs), log: msg => logs.push(msg) },
+    newPluginRoot,
+    portFallback,
+    miyooHomeReadOnly,
+  );
+  assert.equal(resolvedRo?.projectDir, realA);
+  assert.equal(resolvedRo?.isExample, false);
+  assert.ok(logs.some(msg => msg.includes('清理项目登记表失败')));
 });

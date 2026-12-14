@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
   isBuiltinExampleProject,
@@ -660,4 +661,179 @@ test('最近真实项目持久化列表去重置顶、跳过内置示例与损�
   await recordRecentProject({ projectDir: projA, profileDir: profileA, miyooHomeDir: miyooHome });
   assert.equal(await readFile(outsideTarget, 'utf8'), 'KEEP_SAFE');
   assert.equal((await lstat(recentProjectsFilePath(miyooHome))).isSymbolicLink(), false);
+});
+
+test('Issue #53: 跨版本插件示例识别、启动清理自带示例并保留缺失目录与真实项目', { timeout: 20000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue53-srv-'));
+  const pluginsBase = path.join(tmp, 'plugins', 'zhoujieh.miyoo-ux-canvas');
+  const oldPluginRoot = path.join(pluginsBase, 'cbc96d5c');
+  const newPluginRoot = path.join(pluginsBase, '8fe2029c');
+  const oldExample = path.join(oldPluginRoot, 'examples', 'schema-v0');
+  const newExample = path.join(newPluginRoot, 'examples', 'schema-v0');
+  const deletedOldExample = path.join(pluginsBase, '0000aaaa', 'examples', 'schema-v0');
+  const customOldRoot = path.join(tmp, 'custom-plugins', 'v1');
+  const customNewRoot = path.join(tmp, 'custom-plugins', 'v2');
+  const customOldExample = path.join(customOldRoot, 'examples', 'schema-v0');
+
+  const userExampleNamed = path.join(tmp, 'user-repo', 'examples', 'demo');
+  const userWithoutAuthor = path.join(tmp, 'plugins', 'miyoo-ux-canvas', 'v1', 'examples', 'my-app');
+  const userShortPluginPath = path.join(tmp, 'plugins', 'miyoo-ux-canvas', 'my-proj');
+  const otherPluginExample = path.join(tmp, 'plugins', 'other.plugin', 'v1', 'examples', 'demo');
+  const mockRepoCheckout = path.join(tmp, 'repo-checkout');
+  const userInRepoExamples = path.join(mockRepoCheckout, 'examples', 'user-in-repo');
+  const symlinkToPluginExample = path.join(tmp, 'alias-plugin-example');
+  const symlinkToCustomExample = path.join(tmp, 'alias-custom-example');
+  const symlinkToDeletedOld = path.join(tmp, 'alias-deleted-old');
+  const realProjA = path.join(tmp, 'real-alpha');
+  const realProjB = path.join(tmp, 'real-beta');
+  const missingProj = path.join(tmp, 'external-drive-proj');
+
+  await Promise.all([
+    cp(fixture, oldExample, { recursive: true }),
+    cp(fixture, newExample, { recursive: true }),
+    cp(fixture, customOldExample, { recursive: true }),
+    cp(fixture, userExampleNamed, { recursive: true }),
+    cp(fixture, userWithoutAuthor, { recursive: true }),
+    cp(fixture, userShortPluginPath, { recursive: true }),
+    cp(fixture, otherPluginExample, { recursive: true }),
+    cp(fixture, userInRepoExamples, { recursive: true }),
+    cp(fixture, realProjA, { recursive: true }),
+    cp(fixture, realProjB, { recursive: true }),
+    mkdir(path.join(mockRepoCheckout, '.git'), { recursive: true }),
+  ]);
+  await writeFile(path.join(customOldRoot, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }));
+  await writeFile(path.join(mockRepoCheckout, 'orca-plugin.json'), JSON.stringify({ id: 'miyoo-ux-canvas' }));
+  await symlink(oldExample, symlinkToPluginExample);
+  await symlink(customOldExample, symlinkToCustomExample);
+  await symlink(deletedOldExample, symlinkToDeletedOld);
+
+  const miyooHomeA = path.join(tmp, 'home-a');
+  const miyooHomeB = path.join(tmp, 'home-b');
+  const miyooHomeEmpty = path.join(tmp, 'home-empty');
+  const miyooHomeReadOnly = path.join(tmp, 'home-ro');
+  const apps = [];
+
+  t.after(async () => {
+    await chmod(miyooHomeReadOnly, 0o700).catch(() => {});
+    for (const app of apps) {
+      await app.close().catch(() => {});
+    }
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) 跨版本完整安装根、软链指向插件示例、含插件清单标记的示例目录均识别为自带示例；
+  // 缺少 zhoujieh. 前缀的 plugins/miyoo-ux-canvas 路径与仓库 checkout 下用户项目均不误判。
+  assert.equal(await isBuiltinExampleProject(oldExample, { pluginRoot: newPluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(deletedOldExample, { pluginRoot: newPluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(customOldExample, { pluginRoot: customNewRoot }), true);
+  assert.equal(await isBuiltinExampleProject(symlinkToPluginExample, { pluginRoot: newPluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(symlinkToCustomExample, { pluginRoot: customNewRoot }), true);
+  assert.equal(await isBuiltinExampleProject(symlinkToDeletedOld, { pluginRoot: newPluginRoot }), true);
+  assert.equal(await isBuiltinExampleProject(userExampleNamed, { pluginRoot: newPluginRoot }), false);
+  assert.equal(await isBuiltinExampleProject(userWithoutAuthor, { pluginRoot: newPluginRoot }), false);
+  assert.equal(await isBuiltinExampleProject(userShortPluginPath, { pluginRoot: newPluginRoot }), false);
+  assert.equal(await isBuiltinExampleProject(otherPluginExample, { pluginRoot: newPluginRoot }), false);
+  assert.equal(await isBuiltinExampleProject(userInRepoExamples, { pluginRoot: mockRepoCheckout }), false);
+  assert.equal(await isBuiltinExampleProject(realProjA, { pluginRoot: newPluginRoot }), false);
+
+  // 2) recordRecentProject 拒绝写入旧版本插件示例与软链指向示例；cleanRecentProjects 不凭空新建缺失的登记表。
+  assert.equal(
+    await recordRecentProject({ projectDir: oldExample, miyooHomeDir: miyooHomeEmpty, pluginRoot: newPluginRoot }),
+    null,
+  );
+  assert.equal(
+    await recordRecentProject({ projectDir: symlinkToPluginExample, miyooHomeDir: miyooHomeEmpty, pluginRoot: newPluginRoot }),
+    null,
+  );
+  const emptyClean = await cleanRecentProjects({ miyooHomeDir: miyooHomeEmpty, pluginRoot: newPluginRoot });
+  assert.equal(emptyClean.cleaned, false);
+  await assert.rejects(lstat(recentProjectsFilePath(miyooHomeEmpty)), { code: 'ENOENT' });
+
+  // 3) 登记表含旧版本示例（存在/已删/软链）、plugins/miyoo-ux-canvas 用户项目、暂时缺失目录与两个真实项目：
+  // 启动清理仅永久删除自带示例；缺失目录条目（含 slug/title）保留但在列表/恢复中隐藏；plugins/miyoo-ux-canvas 用户项目保留。
+  const realA = await realpath(realProjA);
+  const realB = await realpath(realProjB);
+  const userNoAuthorReal = await realpath(userWithoutAuthor);
+  await mkdir(miyooHomeA, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeA), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null, title: '下单流程', lastUsedAt: '2026-12-13T00:00:00.000Z' },
+      { slug: 'deleted-old', projectId: projectIdFor(deletedOldExample), projectDir: deletedOldExample, profileDir: null, title: '旧示例', lastUsedAt: '2026-12-12T00:00:00.000Z' },
+      { slug: 'alias-old', projectId: projectIdFor(symlinkToPluginExample), projectDir: symlinkToPluginExample, profileDir: null, title: '软链示例', lastUsedAt: '2026-12-11T12:00:00.000Z' },
+      { slug: 'gone-app', projectId: projectIdFor(missingProj), projectDir: missingProj, profileDir: null, title: '外接盘项目', lastUsedAt: '2026-12-11T00:00:00.000Z' },
+      { slug: 'alpha-custom', projectId: projectIdFor(realA), projectDir: realA, profileDir: null, title: 'Alpha', lastUsedAt: '2026-12-10T00:00:00.000Z' },
+      { slug: 'my-app', projectId: projectIdFor(userNoAuthorReal), projectDir: userNoAuthorReal, profileDir: null, title: 'UserPluginPath', lastUsedAt: '2026-12-09T12:00:00.000Z' },
+      { slug: 'beta-custom', projectId: projectIdFor(realB), projectDir: realB, profileDir: null, title: 'Beta', lastUsedAt: '2026-12-09T00:00:00.000Z' },
+    ],
+  }, null, 2));
+
+  const appA = await start({ port: 0, lock: false, miyooHome: miyooHomeA });
+  apps.push(appA);
+
+  const cleanedA = await readRecentProjects({ miyooHomeDir: miyooHomeA });
+  assert.deepEqual(cleanedA.projects.map(item => item.projectDir), [missingProj, realA, userNoAuthorReal, realB]);
+  assert.equal(cleanedA.projects[0].slug, 'gone-app');
+  assert.equal(cleanedA.projects[0].title, '外接盘项目');
+  assert.equal(cleanedA.projects[1].slug, 'alpha-custom');
+  assert.equal(appA.projectDir, realA);
+
+  // 缺失目录在列表与路由中隐藏；写入其他项目时亦不得把暂时缺失目录从登记表删掉。
+  const listedA = await (await fetch(appA.origin + '/api/projects')).json();
+  assert.deepEqual(listedA.projects.map(item => item.projectDir), [realA, userNoAuthorReal, realB]);
+  assert.equal((await fetch(appA.origin + '/alpha-custom/api/canvas')).status, 200);
+  assert.equal((await fetch(appA.origin + '/my-app/api/canvas')).status, 200);
+  assert.equal((await fetch(appA.origin + '/beta-custom/api/canvas')).status, 200);
+  await recordRecentProject({ projectDir: realB, miyooHomeDir: miyooHomeA, pluginRoot: newPluginRoot });
+  const afterRecordA = await readRecentProjects({ miyooHomeDir: miyooHomeA });
+  assert.ok(afterRecordA.projects.some(item => item.projectDir === missingProj && item.slug === 'gone-app'));
+
+  // 当暂时缺失的目录重新挂载可用后，列表自动按原 slug/title 出现。
+  await cp(fixture, missingProj, { recursive: true });
+  const listedRestored = await (await fetch(appA.origin + '/api/projects')).json();
+  const restoredEntry = listedRestored.projects.find(item => item.slug === 'gone-app');
+  assert.ok(restoredEntry, '恢复可用后的目录应自动重新出现在项目列表');
+  assert.equal(restoredEntry.title, '外接盘项目');
+  assert.equal((await fetch(appA.origin + '/gone-app/api/canvas')).status, 200);
+  await rm(missingProj, { recursive: true, force: true });
+
+  // 4) 仅剩旧插件示例与暂时缺失目录（无可用真实项目）时：清理示例并保留缺失目录条目，仍兜底打开自带示例。
+  await mkdir(miyooHomeB, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeB), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null },
+      { slug: 'gone-app', projectId: projectIdFor(missingProj), projectDir: missingProj, profileDir: null, title: '外接盘项目' },
+    ],
+  }, null, 2));
+
+  const appB = await start({ port: 0, lock: false, miyooHome: miyooHomeB });
+  apps.push(appB);
+
+  const cleanedB = await readRecentProjects({ miyooHomeDir: miyooHomeB });
+  assert.deepEqual(cleanedB.projects.map(item => item.projectDir), [missingProj]);
+  assert.equal(cleanedB.projects[0].slug, 'gone-app');
+  const statusB = await (await fetch(appB.origin + '/api/status')).json();
+  assert.equal(statusB.projects.length, 1);
+  assert.equal(statusB.projects[0].slug, 'schema-v0');
+  const redirectB = await fetch(appB.origin + '/?scene=home', { redirect: 'manual' });
+  assert.equal(redirectB.status, 302);
+  assert.equal(redirectB.headers.get('location'), '/schema-v0/?scene=home');
+
+  // 5) EACCES（只读 MIYOO_HOME）下 cleanRecentProjects 失败仅告警并继续启动，start() 不抛错。
+  await mkdir(miyooHomeReadOnly, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeReadOnly), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null },
+      { slug: 'alpha-ro', projectId: projectIdFor(realA), projectDir: realA, profileDir: null, title: 'AlphaRO' },
+    ],
+  }, null, 2));
+  await chmod(miyooHomeReadOnly, 0o500);
+
+  const appRo = await start({ port: 0, lock: false, miyooHome: miyooHomeReadOnly });
+  apps.push(appRo);
+  assert.equal(appRo.projectDir, realA);
+  const listedRo = await (await fetch(appRo.origin + '/api/projects')).json();
+  assert.deepEqual(listedRo.projects.map(item => item.projectDir), [realA]);
 });

@@ -10,6 +10,8 @@ import { pipeline } from 'node:stream/promises';
 import {
   CANVAS_HOSTNAME,
   allocateSlugInList,
+  cleanRecentProjects,
+  directoryExists,
   isBuiltinExampleProject,
   readRecentProjects,
   samePath,
@@ -88,8 +90,8 @@ const send = (response, status, body, headers = {}) => {
 const json = (response, status, body, headers) => send(response, status, JSON.stringify(body),
   { 'Content-Type': 'application/json; charset=utf-8', ...headers });
 
-export async function acquireLock(port, meta = {}) {
-  const lock = lockFilePath(port);
+export async function acquireLock(port, meta = {}, miyooHomeDir) {
+  const lock = lockFilePath(port, miyooHomeDir);
   await mkdir(path.dirname(lock), { recursive: true });
   const payload = JSON.stringify({ pid: process.pid, startedAt: Date.now(), port, ...meta });
   try {
@@ -306,8 +308,8 @@ export async function start(options = {}) {
     hostAdapter = createOrcaHostAdapter(),
   } = options;
   const explicitProjectProvided = options.project !== undefined;
-  const dist = resolveCanvasDist();
-  const capturedMiyooHome = miyooHome();
+  const dist = options.dist ?? resolveCanvasDist();
+  const capturedMiyooHome = miyooHome(options.miyooHome);
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
 
@@ -401,6 +403,8 @@ export async function start(options = {}) {
     const recent = await readRecentProjects({ miyooHomeDir: capturedMiyooHome });
     for (const item of recent.projects) {
       try {
+        if (await isBuiltinExampleProject(item.projectDir)) continue;
+        if (!(await directoryExists(item.projectDir))) continue;
         await registerMeta({
           projectDir: item.projectDir,
           profileDir: item.profileDir,
@@ -411,6 +415,15 @@ export async function start(options = {}) {
         });
       } catch { /* 跳过无效或已损坏的登记项。 */ }
     }
+  };
+
+  const getVisibleMetas = async () => {
+    const existingMetas = [];
+    for (const meta of projectsBySlug.values()) {
+      if (await directoryExists(meta.projectDir)) existingMetas.push(meta);
+    }
+    const hasRealProject = existingMetas.some(meta => !meta.isBuiltin);
+    return hasRealProject ? existingMetas.filter(meta => !meta.isBuiltin) : existingMetas;
   };
 
   const getOrLoadRuntime = async meta => {
@@ -505,6 +518,11 @@ export async function start(options = {}) {
     throw new Error('未找到代理域名对应的项目');
   };
 
+  try {
+    await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
+  } catch (error) {
+    console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`);
+  }
   await syncRegistry();
   let primaryMeta;
   if (explicitProjectProvided || projectsBySlug.size === 0) {
@@ -520,8 +538,9 @@ export async function start(options = {}) {
 
   const listProjectsPayload = async () => {
     await syncRegistry();
+    const visibleMetas = await getVisibleMetas();
     const list = [];
-    for (const meta of projectsBySlug.values()) {
+    for (const meta of visibleMetas) {
       const rt = runtimes.get(meta.slug);
       let boardCount = 0;
       if (rt) {
@@ -807,9 +826,9 @@ export async function start(options = {}) {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
         if (rawSearch && new URLSearchParams(rawSearch).get('scene')) {
           if (projectsBySlug.size === 0) await syncRegistry();
-          if (projectsBySlug.size === 1) {
-            const [onlyMeta] = projectsBySlug.values();
-            response.writeHead(302, { Location: `/${onlyMeta.slug}/?${rawSearch}` });
+          const visible = await getVisibleMetas();
+          if (visible.length === 1) {
+            response.writeHead(302, { Location: `/${visible[0].slug}/?${rawSearch}` });
             return response.end();
           }
         }
@@ -914,7 +933,7 @@ export async function start(options = {}) {
           projectId: primaryMeta?.projectId ?? null,
           slug: primaryMeta?.slug ?? null,
           token: controlToken,
-        })
+        }, capturedMiyooHome)
       : async () => {};
     // 监听或实例锁失败的进程不得参与项目批次恢复。
     for (const meta of projectsBySlug.values()) {

@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   canvasOriginFor,
+  cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
   isBuiltinExampleProject,
@@ -349,6 +350,13 @@ async function readActiveWorkspace(orca) {
 }
 
 export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir) {
+  try {
+    await cleanRecentProjects({ miyooHomeDir, pluginRoot });
+  } catch (error) {
+    const message = `清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`;
+    orca?.log?.(message);
+    console.warn(`[miyoo-worker] ${message}`);
+  }
   const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {
@@ -397,6 +405,11 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
     };
   }
 
+  const fallback = path.join(pluginRoot, 'examples', 'schema-v0');
+  if (await hasCanvasProject(fallback)) {
+    return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
+  }
+
   if (running?.ok && running.projectDir && await hasCanvasProject(running.projectDir)) {
     return {
       projectDir: running.projectDir,
@@ -415,10 +428,6 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
     };
   }
 
-  const fallback = path.join(pluginRoot, 'examples', 'schema-v0');
-  if (await hasCanvasProject(fallback)) {
-    return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
-  }
   return null;
 }
 

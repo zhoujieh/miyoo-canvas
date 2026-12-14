@@ -494,7 +494,8 @@ test('S1/S2/S4: 安装布局识别自带示例、?scene= 单项目重定向、#4
 
   // S2: 单项目时 GET /?scene=home 自动 302 重定向到 /<slug>/?scene=home。
   const port = await getFreePort();
-  const app = await start({ projectDir: exampleDir, port, dist: canvasDist, miyooHome });
+  const s2Home = path.join(tmp, 'home-s2');
+  const app = await start({ project: exampleDir, port, dist: canvasDist, miyooHome: s2Home });
   t.after(() => app.close());
   const redirectRes = await fetch(`http://miyoo.localhost:${port}/?scene=home`, { redirect: 'manual' });
   assert.equal(redirectRes.status, 302);
