@@ -803,7 +803,7 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
     const validPlacement = Boolean(tag && markers.length === 1 && (lines[0] === markers[0] ||
       (/^选用/.test(lines[0]) && lines.filter(l => l.trim())[1] === markers[0])));
     if (!r.historical) {
-      requireFact(!markers.length || (markers.length === 1 && tag),
+      requireFact(markers.length <= 1,
         label + '缺失或标记冲突；下一步：核对任务书 miyoo-role 标记，必要时按提示在原单补登或重派');
     } else {
       requireFact(!markers.length || validPlacement,
