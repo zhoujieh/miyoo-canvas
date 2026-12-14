@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useId, useRef } from 'react';
-import { BrandMarkGlyph, Glyph, MorphGlyph } from './icons';
+import { Glyph, MorphGlyph } from './icons';
 import { Button, Dialog, HStack, IconButton, Text, Tooltip } from './controls';
 import './primitives.css';
 
@@ -95,8 +95,6 @@ export function ToolCapsule({ className, groups }) {
     {groups.map(({ id, label, actions }) => <div key={id} role="group" aria-label={label}>{actions}</div>)}
   </div>;
 }
-
-export { BrandMarkGlyph };
 
 export function ToolButton({ label, icon, morph, size = 20, selected, className, ...props }) {
   const glyph = typeof icon === 'string'
