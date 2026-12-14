@@ -612,7 +612,7 @@ export async function start(options = {}) {
       });
     }
     if (subpath === '/api/board-snapshot') {
-      const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, rt.load, rt.snapshots);
+      const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, rt.load, rt.snapshots, { slug: meta.slug });
       return send(response, status, body, headers);
     }
     if (subpath === '/api/open-external') {
