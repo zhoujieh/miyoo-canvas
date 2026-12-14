@@ -15,7 +15,7 @@ const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const named = value => typeof value === 'string' && value.trim() !== '';
 
 // 消费一次采集的离线快照，不发起派工、推送、合入或删除。
-export function checkWorkflow({ issues, action, number, lockOwner, runId, manual, reviewer, warnings = [] }) {
+export function checkWorkflow({ issues, action, number, lockOwner, runId, manual, reviewer, warnings = [], extraSeats = 0 }) {
   const errors = [];
   const check = (ok, reason) => { if (!ok) errors.push(reason); };
   const seats = new Set(), reviews = new Set(), seen = new Set();
@@ -56,7 +56,9 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
       !(labels.includes('blocked') && (shared ? issue.pause?.valid === true : issue.waitingForUser === true) &&
         running === false && claimed === false)) || (!isTarget && flow.length > 1 && flow.some(l => activeStages.includes(l)))) seats.add(id);
   }
-  check(seats.size <= limits.seats, '执行超出四席；下一步：等待在途单停手释放或按无区暂停规则对账后重试');
+  check(Number.isSafeInteger(extraSeats) && extraSeats >= 0, '额外占席参数无效；下一步：重新采集工作区与执行者状态');
+  const occupied = seats.size + (Number.isSafeInteger(extraSeats) && extraSeats > 0 ? extraSeats : 0);
+  check(occupied <= limits.seats, '执行超出四席；下一步：等待在途单停手释放或按无区暂停规则对账后重试');
   if (action === 'audit' && number == null) return errors;
   const issue = issues.find(i => i.id === number);
   if (!issue) return [...errors, '目标 Issue 缺失；下一步：确认 Issue #' + number + ' 为开放状态并重新同步'];
@@ -77,7 +79,7 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
   if (starting) {
     check(named(runId) && lockOwner === runId, '未持有本轮认领锁；下一步：确认 miyoo-dispatch.lock/owner 与 --run 一致');
     check(!issue.closed && !labels.includes('blocked') && !issue.running && !issue.claimed, '目标已占用、关闭或阻塞；下一步：等待执行者停手或解除阻塞后再操作');
-    check(seats.has(number) || seats.size < limits.seats, '无可用席位；下一步：等待在途单停手释放空出四席后再认领');
+    check(seats.has(number) ? occupied <= limits.seats : occupied < limits.seats, '无可用席位；下一步：等待在途单停手释放空出四席后再认领');
     check(issue.dependenciesMet === true && issue.conflictFree === true, '前置或冲突待核；下一步：核对前置单据与冲突并在原单记录后重试');
     if (action === 'claim') {
       check(labels.includes('ready'), '不可认领；下一步：确认 Issue #' + number + ' 已标记 ready 后再认领');
@@ -96,7 +98,7 @@ export function checkWorkflow({ issues, action, number, lockOwner, runId, manual
     if (action === 'resume') return errors;
   }
   if (action === 'rework') {
-    check(seats.has(number) || seats.size < limits.seats, '退回开发无可用席位；下一步：等待空出四席后再执行 rework');
+    check(seats.has(number) ? occupied <= limits.seats : occupied < limits.seats, '退回开发无可用席位；下一步：等待空出四席后再执行 rework');
     check(!issue.closed && !fresh && !issue.running && !issue.claimed &&
       (labels.includes('code-review') || labels.includes('in-review')), '只有已停手的评审或待验单可退回开发；下一步：确认会话已停手且处于评审或待验阶段');
     return errors;

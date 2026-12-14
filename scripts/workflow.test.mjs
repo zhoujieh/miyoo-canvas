@@ -2496,3 +2496,104 @@ test('#48 现场6与现场7：分支任一提交含 Refs 即可、未释放 recl
     assert.throws(fn, /下一步：/);
   }
 });
+
+test('#48 补充验证：运行中评审可补登、错补登与未知派工防卡死、及三项反例边界', t => {
+  // (b) 评审派工仍在运行（live=true，completedAt=null，result=null）且首行格式错时，仓主按 dispatch+role+reason 补登后 code-review 可通过
+  const liveSample = gitFixture(t);
+  const { f } = liveSample;
+  f.plan();
+  f.specs.ctx_b = '背景说明\n' + f.specs.ctx_b.split('\n').find(l => l.startsWith('miyoo-review ')) + '\n请独立评审本轮改动';
+  f.pool.unshift({ ...worker('ctx_b'), state: 'ready', liveness: 'live', terminalState: 'active' });
+  const liveOrig = f.read;
+  f.read = (bin, args) => {
+    const raw = liveOrig(bin, args);
+    if (bin !== 'orca') return raw;
+    if (args[1] === 'worker-show' && args[args.indexOf('--dispatch') + 1] === 'ctx_b') {
+      const data = JSON.parse(raw);
+      data.result.worker.state = 'ready';
+      data.result.worker.stage = 'input_accepted';
+      data.result.dispatch.status = 'dispatched';
+      data.result.dispatch.completedAt = null;
+      return JSON.stringify(data);
+    }
+    if (args[1] === 'task-list') {
+      const data = JSON.parse(raw);
+      const taskB = data.result.tasks.find(item => item.id === 'task_b');
+      if (taskB) {
+        taskB.status = 'dispatched';
+        taskB.result = null;
+      }
+      return JSON.stringify(data);
+    }
+    return raw;
+  };
+  let liveTpl;
+  assert.throws(() => f.run('code-review'), e => {
+    liveTpl = JSON.parse(e.message.split('\nmiyoo-workflow ')[1]);
+    return liveTpl.action === 'role' && liveTpl.dispatch === 'ctx_b';
+  });
+  const liveRole = comment({ ...liveTpl, role: 'review', reason: '运行中补登独立评审角色' }, 105);
+  liveRole.created_at = liveRole.updated_at = '2026-12-10T10:01:15Z';
+  f.comments.push(liveRole);
+  assert.match(f.run('code-review'), /核对通过/);
+
+  // (c) 补登写错或指向未知派工时，报错包含「删除该评论或换新提交后重试」及具体评论 ID / 删除或新提交命令
+  const badSample = gitFixture(t);
+  badSample.f.specs.ctx_a = '缺少角色标记的任务书';
+  let badTpl;
+  assert.throws(() => badSample.f.run('deliver'), e => {
+    badTpl = JSON.parse(e.message.split('\nmiyoo-workflow ')[1]);
+    return badTpl.action === 'role' && badTpl.dispatch === 'ctx_a';
+  });
+  const wrongSup = comment({ ...badTpl, role: 'invalid_role', reason: '错填角色' }, 77);
+  wrongSup.created_at = wrongSup.updated_at = '2026-12-10T10:00:02Z';
+  badSample.f.extra = [wrongSup];
+  assert.throws(() => badSample.f.run('deliver'),
+    /删除该评论或换新提交后重试.*77.*gh api -X DELETE repos\/zhoujieh\/miyoo-ux-canvas\/issues\/comments\/77.*git commit --allow-empty/);
+  const straySup = comment({ ...badTpl, dispatch: 'ctx_typo', role: 'implement', reason: '手误写错派工' }, 88);
+  straySup.created_at = straySup.updated_at = '2026-12-10T10:00:02Z';
+  badSample.f.extra = [straySup];
+  assert.throws(() => badSample.f.run('deliver'),
+    /未知派工 ctx_typo.*删除该评论或换新提交后重试.*gh api -X DELETE repos\/zhoujieh\/miyoo-ux-canvas\/issues\/comments\/88.*git commit --allow-empty/);
+
+  // 反例1：已声明角色被补登覆盖被拒，且给出删评或换新提交修复命令
+  const declaredSample = gitFixture(t);
+  const overrideEntry = comment({ ...badTpl, role: 'review', reason: '试图覆盖已声明的 implement' }, 66);
+  overrideEntry.created_at = overrideEntry.updated_at = '2026-12-10T10:00:02Z';
+  declaredSample.f.extra = [overrideEntry];
+  assert.throws(() => declaredSample.f.run('deliver'),
+    /已声明职责，不得补证覆盖.*下一步：删除该评论或换新提交后重试.*gh api -X DELETE repos\/zhoujieh\/miyoo-ux-canvas\/issues\/comments\/66/);
+
+  // 反例2：同号未绑定工作区仍阻塞当前单
+  const sameUnbound = fixture();
+  sameUnbound.trees = [{ ...tree(7), linkedIssue: null }];
+  assert.throws(() => sameUnbound.run('audit'), /同编号工作区绑定不符；下一步：/);
+  sameUnbound.trees = [tree(7), { ...tree(7), id: 'repo::work-7-dup', path: 'work-7-dup',
+    linkedIssue: null, displayName: 'issue-7-副本', branch: 'refs/heads/issue-7-副本' }];
+  assert.throws(() => sameUnbound.run('audit'), /同编号工作区绑定不符；下一步：/);
+
+  // 反例3：他单未绑定工作区与无法定位执行者均计入占席（满员时阻塞认领/超席，未满时仅告警不阻塞当前单）
+  const seatCap = fixture();
+  seatCap.trees = [{ ...tree(33), linkedIssue: null, displayName: 'home-33', workspaceStatus: 'in-progress' }];
+  seatCap.pool = [{ workspace: 'repo::work-33', dispatchId: 'ctx_unbound', taskId: 'task_unbound',
+    state: 'ready', liveness: 'live', terminalState: 'active' }];
+  seatCap.rows = [row(7, 'ready', 'Ready'), row(1), row(2), row(3)];
+  const warnAudit = seatCap.run('audit');
+  assert.match(warnAudit, /三处状态一致/);
+  assert.match(warnAudit, /告警：[\s\S]*未绑定 Issue/);
+  seatCap.record('claim');
+  assert.throws(() => seatCap.run('claim'), /无可用席位；下一步：/);
+  seatCap.rows.push(row(4));
+  assert.throws(() => seatCap.run('audit'), /执行超出四席；下一步：/);
+
+  const unlocatedCap = fixture();
+  unlocatedCap.trees = [];
+  unlocatedCap.pool = [{ workspace: null, dispatchId: 'ctx_ghost', taskId: 'task_ghost',
+    state: 'ready', liveness: 'live', terminalState: 'active' }];
+  unlocatedCap.rows = [row(7, 'ready', 'Ready'), row(1), row(2), row(3)];
+  assert.match(unlocatedCap.run('audit'), /告警：[\s\S]*无法定位的执行者/);
+  unlocatedCap.record('claim');
+  assert.throws(() => unlocatedCap.run('claim'), /无可用席位；下一步：/);
+  unlocatedCap.rows.push(row(4));
+  assert.throws(() => unlocatedCap.run('audit'), /执行超出四席；下一步：/);
+});

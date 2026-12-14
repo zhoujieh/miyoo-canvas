@@ -357,17 +357,20 @@ function snapshot({ git, gh, orca }, number) {
     '主工作区应停在 main 和待办；下一步：将主工作区切回 refs/heads/main 并置为 todo');
   const pool = workers(orca);
   const { busy, extra } = occupancy(orca, pool, trees, main[0].repoId);
+  const extraSeats = new Set();
   for (const worker of busy) {
     // 旧版已完成且工作区已回收的记录没有进程字段，不据此推断仍在派工。
     if (worker.state === 'succeeded' && worker.liveness === 'unverifiable' &&
         !worker.terminalState && !trees.some(t => t.id === worker.workspace)) continue;
     if (typeof worker.workspace !== 'string' || !worker.workspace) {
       warnings.push('存在无法定位的执行者（' + (worker.dispatchId || '未知派工') + '），仅告警；下一步：核对并释放无归属派工');
+      extraSeats.add('unlocated:' + (worker.dispatchId || extraSeats.size));
       continue;
     }
     if (worker.workspace?.startsWith(main[0].repoId + '::')) {
       if (!trees.some(t => t.id === worker.workspace && t.linkedIssue)) {
         warnings.push('存在未绑定 Issue 的执行者（' + (worker.dispatchId || worker.workspace) + '），仅告警，不阻塞当前单；下一步：绑定对应 Issue 或确认停手');
+        extraSeats.add('workspace:' + worker.workspace);
       }
     }
   }
@@ -431,6 +434,7 @@ function snapshot({ git, gh, orca }, number) {
     if (extra.get(tree.id) || pool.some(w => w.workspace === tree.id && busy.has(w))) {
       if (!tree.linkedIssue) {
         warnings.push('工作区 ' + (tree.displayName || tree.id) + ' 未绑定 Issue（仅告警，不阻塞当前单）；下一步：为其绑定对应 Issue 或释放会话');
+        extraSeats.add('workspace:' + tree.id);
       } else {
         requireFact(issues.some(i => i.id === tree.linkedIssue),
           '执行者未绑定开放 Issue（#' + tree.linkedIssue + '）；下一步：确认该已关闭单的工作区会话停手或释放后再试');
@@ -486,7 +490,7 @@ function snapshot({ git, gh, orca }, number) {
     target.delivery = { branch: target.branch, sha: target.head, workspaceId: target.workspace.id };
   } else requireFact(!target.activeBranches.length && !checkouts.some(w =>
     w.branch?.startsWith('refs/heads/issue-' + number + '-')), '同编号分支未绑定工作区；下一步：为该分支绑定工作区或清理未认领残留分支');
-  return { issues, target, warnings };
+  return { issues, target, warnings, extraSeats: extraSeats.size };
 }
 
 // 仅失败历史需要回读同 Run 的完整资源记录。精简列表没有 endpointId，
@@ -727,8 +731,13 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
   const historyIds = new Set(issue.history.map(w => w.dispatchId));
   const strayRoles = entries.filter(e => e.data?.action === 'role' &&
     e.data.base === base && e.data.sha === issue.head && !historyIds.has(e.data.dispatch));
+  const strayHint = strayRoles.length
+    ? '（评论 ID：' + strayRoles.map(e => e.id).join(',') + '）；下一步：删除该评论或换新提交后重试（执行 gh api -X DELETE repos/' +
+      repo + '/issues/comments/' + strayRoles[0].id + '，或 git commit --allow-empty -m "chore: 刷新提交 Refs #' + issue.id +
+      '" && git push 后核对本工作区实际派工 ID 重新补登）'
+    : '';
   requireFact(!strayRoles.length, '待核实：原单存在指向未知派工 ' + strayRoles.map(e => e.data?.dispatch).join(',') +
-    ' 的角色补登记录；下一步：核对本工作区实际派工 ID 后重新补登');
+    ' 的角色补登记录' + strayHint);
   const runs = new Map();
   const seen = new Set();
   const start = inspect ? issue.history.findIndex(w => w.dispatchId === inspect) : 0;
@@ -864,7 +873,7 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
         break;
       }
     }
-    classified ??= classifyRole(git, tag, r, binding, entries, window, files, label, { validPlacement, legacy, issueId: issue.id });
+    classified ??= classifyRole(git, tag, r, binding, entries, window, files, label, { validPlacement, legacy, issueId: issue.id, live });
     const role = classified.role;
     if (failedExit) requireFact(role === 'review', label + '冲突：失败派工不是只读评审；下一步：核对失败派工职责或补登记录');
     const readOnly = role === 'review' || role === 'verify';
@@ -906,16 +915,24 @@ function dispatchRoles(source, issue, base, evidence, { starting, capture, inspe
   return roles;
 }
 
-function classifyRole(git, tag, r, binding, entries, window, files, label, { validPlacement, legacy, issueId } = {}) {
+function retryCommentHint(supplements, issueId) {
+  const ids = supplements.map(e => e.id).filter(Boolean);
+  const del = ids.length ? 'gh api -X DELETE repos/' + repo + '/issues/comments/' + ids[0] : '删除原单冲突的 action=role 评论';
+  return '删除该评论或换新提交后重试（评论 ID：' + (ids.join(',') || '无') +
+    '；执行 ' + del + '，或 git commit --allow-empty -m "chore: 刷新提交 Refs #' + issueId + '" && git push）';
+}
+
+function classifyRole(git, tag, r, binding, entries, window, files, label, { validPlacement, legacy, issueId, live } = {}) {
   const supplements = entries.filter(e => e.data?.action === 'role' && e.data.dispatch === r.dispatch &&
     e.data.base === binding.base && e.data.sha === binding.sha);
   const changes = window.length || files.length;
   if (r.neverStarted) {
-    requireFact(!changes && !r.message && !supplements.length, label + '未启动记录与实际活动冲突；下一步：核对派工是否实际执行并清理冲突补登');
+    requireFact(!changes && !r.message && !supplements.length, label + '未启动记录与实际活动冲突；下一步：' +
+      (supplements.length ? retryCommentHint(supplements, issueId) : '核对派工是否实际执行并清理冲突补登'));
     return { role: 'not-started', backRegistered: false };
   }
   if (tag && validPlacement) {
-    requireFact(!supplements.length, label + '已声明职责，不得补证覆盖；下一步：删除原单多余的 action=role 补登评论');
+    requireFact(!supplements.length, label + '已声明职责，不得补证覆盖；下一步：' + retryCommentHint(supplements, issueId));
     requireFact(tag === 'implement' || !changes, label + '冲突：提交或文件记录与只读职责不一致，须核实归属；下一步：核对变更归属并退回重做');
     return { role: tag, backRegistered: false };
   }
@@ -924,7 +941,8 @@ function classifyRole(git, tag, r, binding, entries, window, files, label, { val
     const record = supplements[0];
     const commit = window.find(c => c.sha === record?.data.commit);
     const example = { action: 'role', ...binding, role: 'implement', commit: '核实后填写派工期内的实际提交 SHA' };
-    const reason = label + '不足，待核实：请对照原始派工和 Git 差异核实提交归属；无同期证据不得追补只读。下一步：核实后在原单仓主评论补登' +
+    const reason = label + '不足，待核实：请对照原始派工和 Git 差异核实提交归属；无同期证据不得追补只读。下一步：' +
+      (supplements.length ? retryCommentHint(supplements, issueId) + '，并按以下模板重新补登' : '核实后在原单仓主评论补登') +
       (window.length ? '\n' + marker + JSON.stringify(example) : '（当前缺少可关联的提交，请人工对账或运行 legacy ' + issueId + ' --dispatch ' + r.dispatch + '）');
     requireFact(r.succeeded && r.endpoint && commit && supplements.length === 1 &&
       record.created === record.time && record.created >= r.completed &&
@@ -942,9 +960,12 @@ function classifyRole(git, tag, r, binding, entries, window, files, label, { val
     role: tag || 'implement',
     reason: '核实后填写补登理由（如：首行格式错误）',
   };
-  const reason = label + '缺失或首行格式不符，待核实：请在原单仓主评论补登该次派工的角色（写明 dispatch、role、reason）；' +
-    '只读角色仍须原有同期 files-before/after 证据，且不可将实现者补登为评审。\n' + marker + JSON.stringify(example);
-  const minTime = r.live ? r.started : r.completed;
+  const nextFix = supplements.length
+    ? '下一步：已存在无效、编辑或重复的补登评论，请' + retryCommentHint(supplements, issueId)
+    : '下一步：请在原单仓主评论补登该次派工的角色（写明 dispatch、role、reason）';
+  const reason = label + '缺失或首行格式不符，待核实：' + nextFix +
+    '；只读角色仍须原有同期 files-before/after 证据，且不可将实现者补登为评审。\n' + marker + JSON.stringify(example);
+  const minTime = live ? r.started : r.completed;
   const roleValue = record?.data?.role;
   const validRole = ['implement', 'review', 'verify'].includes(roleValue) && (!tag || roleValue === tag);
   const validReason = typeof record?.data?.reason === 'string' && record.data.reason.trim() &&
@@ -958,10 +979,11 @@ function classifyRole(git, tag, r, binding, entries, window, files, label, { val
     const commit = window.find(c => c.sha === record.data.commit);
     requireFact(r.succeeded && commit &&
       git('diff-tree', '--root', '--no-commit-id', '-r', '-m', '--raw', '-z', commit.sha).length > 0,
-    label + '补登记录的 commit 无效或无实际差异；下一步：核对派工期内真实非空提交 SHA 并重新补登');
+    label + '补登记录的 commit 无效或无实际差异；下一步：' + retryCommentHint(supplements, issueId) + '，核对派工期内真实非空提交 SHA 后重新补登');
   }
   requireFact(roleValue === 'implement' || !changes,
-    label + '冲突：该派工存在代码提交或文件变更，不能补登为只读角色（' + roleValue + '）；下一步：请补登为 implement 或退回重做');
+    label + '冲突：该派工存在代码提交或文件变更，不能补登为只读角色（' + roleValue + '）；下一步：' +
+    retryCommentHint(supplements, issueId) + '，改为补登 implement 或退回重做');
   return { role: roleValue, reconciled: record.created, backRegistered: true };
 }
 
@@ -1274,8 +1296,8 @@ export function workflow(argv, read = run, owner = lockOwner) {
     requireFact(held === runId, '认领锁不属于本轮；下一步：确认当前未有他人持锁，并写入本轮 --run ID 到 miyoo-dispatch.lock/owner');
   };
   checkLock();
-  const { issues, target, warnings } = snapshot(src, number);
-  const audit = checkWorkflow({ issues, action: 'audit', number, warnings });
+  const { issues, target, warnings, extraSeats } = snapshot(src, number);
+  const audit = checkWorkflow({ issues, action: 'audit', number, warnings, extraSeats });
   const unresolved = issues.filter(i => i.pause && !i.pause.valid);
   if (action === 'audit' && unresolved.length) {
     const hints = unresolved.map(i => i.running ? '#' + i.id + ' 共享主区仍有活动，不可释放；下一步：等待主区会话停手后再对账' :
@@ -1365,7 +1387,7 @@ export function workflow(argv, read = run, owner = lockOwner) {
   const decision = action === 'auto' ? 'claim' : action === 'in-review' ? 'merge' : action;
   const checkWarnings = [];
   const errors = checkWorkflow({ issues, action: decision, number,
-    manual: action === 'claim', reviewer, runId, lockOwner: runId, warnings: checkWarnings });
+    manual: action === 'claim', reviewer, runId, lockOwner: runId, warnings: checkWarnings, extraSeats });
   requireFact(!errors.length, errors.join('，'));
   checkLock();
   const binding = target.link ? '\n评审结束后、下一次派工前运行 npm run workflow -- files-after ' + number + ' 并将输出原样记录在原单。\n在评审任务书选用行后放入以下两行，正文明确只读评审\nmiyoo-role review\n' + target.link : '';
