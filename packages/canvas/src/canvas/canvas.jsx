@@ -584,7 +584,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
         guides.end(event);
         if (gesture.current?.id === event.pointerId) gesture.current = null;
       }}>
-      <BoardContext area={area} guides={guides} bridges={bridges} onFocusBoard={follow}>
+      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
           selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}

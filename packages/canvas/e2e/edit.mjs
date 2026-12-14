@@ -625,7 +625,7 @@ try {
     await shot('context-board');
     const disabled = await b.evaluate(sel => [...document.querySelector(sel).querySelectorAll('[role="menuitem"]')].filter(
       node => node.matches('[aria-disabled="true"], :disabled')).map(node => node.textContent.trim()), liveMenu);
-    assert.deepEqual(disabled, ['返回上一页', '前进', '刷新当前画板']);
+    assert.deepEqual(disabled, ['返回上一页', '前进', '刷新当前画板', '在新标签页打开页面']);
     const disabledCenters = await b.evaluate(sel => {
       const items = document.querySelector(sel).querySelectorAll('[role="menuitem"][aria-disabled="true"], [role="menuitem"]:disabled');
       return [...items].map(item => {
