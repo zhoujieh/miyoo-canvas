@@ -358,7 +358,7 @@ async function evict(b, requests) {
 async function move(b, requests) {
   // 预先生成唯一缓存，统计途经请求时单独排除这次明示的测试准备。
   assert.equal(await b.evaluate(async () =>
-    (await fetch(new URL('api/board-snapshot?id=page-11', location.href), { method: 'POST' })).status), 200);
+    (await fetch(location.pathname.replace(/\/$/, '') + '/api/board-snapshot?id=page-11', { method: 'POST' })).status), 200);
   assert.deepEqual(requests, ['/page-0', '/page-11']);
   for (let i = 0; i < 16; i++) await wheel(b, 1);
   for (let i = 0; i < 4; i++) await wheel(b, -1);
@@ -418,7 +418,7 @@ async function recoverDetail(b, requests) {
   for (const hot of [false, true]) {
     const before = await instance();
     if (hot) assert.equal(await b.evaluate(async () =>
-      (await fetch(new URL('api/board-snapshot?id=page-0', location.href), { method: 'POST' })).status), 200);
+      (await fetch(location.pathname.replace(/\/$/, '') + '/api/board-snapshot?id=page-0', { method: 'POST' })).status), 200);
     const n = requests.length;
     await wheel(b, 0, 0.24);
     await waitFor(async () => !(await b.query(root + ' iframe')), '实际卸载', 4000);
