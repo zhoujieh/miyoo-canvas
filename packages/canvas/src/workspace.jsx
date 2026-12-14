@@ -73,7 +73,7 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
     aria-label="打开场景菜单" aria-expanded={open} aria-controls="desktop-scenes"
     onFocus={onOpen} onClick={onOpen}
     onPointerEnter={event => { if (event.pointerType === 'mouse' && event.buttons === 0) onOpen(); }}>
-      <span className="scene-edge-mark" aria-hidden="true"><Glyph name="PanelLeft" size={16} /></span>
+      <span className="scene-edge-mark" aria-hidden="true"><Glyph name="ChevronRight" size={16} /></span>
   </button>;
 }
 

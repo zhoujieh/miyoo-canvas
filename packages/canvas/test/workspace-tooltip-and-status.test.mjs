@@ -77,6 +77,7 @@ test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tool
   const buttonMatch = markup.match(/<button[^>]*aria-label="在系统浏览器打开"[^>]*>/);
   assert.ok(buttonMatch, '应渲染「在系统浏览器打开」按钮');
   assert.equal(/\btitle=/.test(buttonMatch[0]), false, '使用 Tooltip 时不应再输出原生 title');
+  assert.match(markup, /data-glyph="Globe"/);
   const source = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
   const tooltipMatch = source.match(/<Tooltip\b[^>]*>/);
   assert.ok(tooltipMatch, '应使用 Tooltip 包裹「在系统浏览器打开」按钮');
