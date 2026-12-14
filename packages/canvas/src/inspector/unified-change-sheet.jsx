@@ -17,6 +17,7 @@ import {
   groupChangeItems,
 } from './change-sheet-model.mjs';
 import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
+import { formatChangeSheetCopyText } from '../agents/agent-target.mjs';
 import './unified-change-sheet.css';
 
 const STATUS_LABELS = Object.freeze({
@@ -247,6 +248,8 @@ export function UnifiedChangeSheet({
   state,
   styles, review, narrow,
   authorProfile,
+  projectName = '',
+  targetMode = 'legacy_binding',
   missingTargetIds = null,
   otherPageIds = null,
   onClose,
@@ -265,6 +268,7 @@ export function UnifiedChangeSheet({
   onResetAuthorAvatar,
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
+  const [copiedInstructions, setCopiedInstructions] = useState(false);
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
   const [filter, setFilter] = useState('open');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -287,14 +291,45 @@ export function UnifiedChangeSheet({
   const unconfirmedBatch = summary.unconfirmedBatch;
   const isUnconfirmed = delivery?.phase === DELIVERY_PHASE.UNCONFIRMED || Boolean(unconfirmedBatch);
 
+  async function handleCopyInstructions() {
+    const text = formatChangeSheetCopyText({
+      projectName,
+      projectId: state?.projectId ?? '',
+      items: state?.items ?? [],
+    });
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand?.('copy');
+      textarea.remove();
+    }
+    setCopiedInstructions(true);
+    setTimeout(() => setCopiedInstructions(false), 2000);
+  }
+
   function renderFooterAction() {
     switch (summary.primaryAction) {
       case 'notify_agent':
         return <div className="change-sheet-footer-actions">
-          <Button size="sm" variant="primary" width="100%"
-            label={hasError ? '重试通知 Agent 修改' : '通知 Agent 修改'}
-            isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
-            onClick={() => onNotifyAgent?.('initial')} />
+          {targetMode === 'copy' ? (
+            <Button size="sm" variant="primary" width="100%"
+              data-testid="copy-change-instructions"
+              icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
+              label={copiedInstructions ? '已复制修改说明' : '复制修改说明'}
+              onClick={handleCopyInstructions} />
+          ) : (
+            <Button size="sm" variant="primary" width="100%"
+              label={hasError ? '重试通知 Agent 修改' : '通知 Agent 修改'}
+              isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
+              onClick={() => onNotifyAgent?.('initial')} />
+          )}
           {summary.done > 0 && onRefreshCurrentPage && (
             <Button size="sm" variant="secondary" width="100%"
               label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
@@ -326,10 +361,18 @@ export function UnifiedChangeSheet({
           onClick={() => onRefreshCurrentPage?.()} />;
       case 'notify_rework':
         return <div className="change-sheet-footer-actions">
-          <Button size="sm" variant="primary" width="100%"
-            label="发送评论并通知 Agent 返修"
-            isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
-            onClick={() => onNotifyAgent?.('rework')} />
+          {targetMode === 'copy' ? (
+            <Button size="sm" variant="primary" width="100%"
+              data-testid="copy-change-instructions"
+              icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
+              label={copiedInstructions ? '已复制修改说明' : '复制修改说明'}
+              onClick={handleCopyInstructions} />
+          ) : (
+            <Button size="sm" variant="primary" width="100%"
+              label="发送评论并通知 Agent 返修"
+              isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
+              onClick={() => onNotifyAgent?.('rework')} />
+          )}
           {summary.done > 0 && onRefreshCurrentPage && (
             <Button size="sm" variant="secondary" width="100%"
               label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
@@ -368,7 +411,7 @@ export function UnifiedChangeSheet({
               placement="below" alignment="end" triggerLabel="设置评论作者与头像" />
           </div>
         )}
-        {bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
+        {targetMode === 'legacy_binding' && bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
           <div className="change-sheet-banner" role="status">
             <Text type="caption" className="change-sheet-status-warning">
               {bindingSummary.message || '尚未配置可用的 Agent 绑定，派单前请确认本地绑定设置'}

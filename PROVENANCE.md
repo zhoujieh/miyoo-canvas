@@ -205,6 +205,7 @@
 - `packages/canvas/src/board/app-tab-bar.jsx`
 - `packages/canvas/src/ui/icon-names.mjs`
 - `packages/canvas/src/agents/agent-palette.mjs`
+- `packages/canvas/src/agents/agent-target.mjs`
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
 

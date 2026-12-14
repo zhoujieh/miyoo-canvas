@@ -102,7 +102,7 @@ const noOversized = [];
 const previewSignature = list => JSON.stringify((list ?? []).map(({ expiresAt: _expiresAt, ...rest }) => rest));
 
 export function useCanvasData() {
-  const { agents, receivePresence, resetPresence } = useAgentPresence();
+  const { agents, connectedAgents, receivePresence, receiveAgents, resetPresence } = useAgentPresence();
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
@@ -168,6 +168,7 @@ export function useCanvasData() {
     const controller = new AbortController();
     const events = new EventSource(projectUrl('/api/events'));
     events.addEventListener('presence', receivePresence);
+    events.addEventListener('agents', receiveAgents);
     events.addEventListener('previews', receivePreviews);
     events.addEventListener('safe-area-status', receiveSafeAreaStatus);
     events.addEventListener('changes', receiveChanges);
@@ -187,7 +188,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [refresh, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
+  }, [refresh, receiveAgents, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
   async function patchDocument(name, body, etag) {
     const response = await fetch(projectUrl('/api/' + name), {
@@ -208,7 +209,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, agents, previews, oversizedServices, changesEventKey, patchDocument };
+  return { ...state, connected, agents, connectedAgents, previews, oversizedServices, changesEventKey, patchDocument };
 }
 
 export function writeMessage(result) {

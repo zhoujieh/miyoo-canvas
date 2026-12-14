@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -1186,6 +1187,25 @@ export function createCanvasTools({
 
 const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
+const AGENT_HEARTBEAT_MS = 20_000;
+const AGENT_TTL_MS = 60_000;
+
+function formatClientDisplayName(clientName) {
+  if (typeof clientName !== 'string') return null;
+  const trimmed = clientName.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, 40);
+}
+
+function resolveRegisteredAgentId(trustedCaller) {
+  if (!trustedCaller) return null;
+  if (trustedCaller.agentId) return trustedCaller.agentId;
+  if (trustedCaller.sessionId) {
+    return 'orca-' + createHash('sha256').update(trustedCaller.sessionId).digest('hex').slice(0, 12);
+  }
+  return null;
+}
+
 export function serve({
   input,
   output,
@@ -1197,6 +1217,8 @@ export function serve({
   serverScript,
   canvasDist,
   maxLineBytes = MAX_STDIN_LINE_BYTES,
+  heartbeatMs = AGENT_HEARTBEAT_MS,
+  agentTtlMs = AGENT_TTL_MS,
 }) {
   const call = createCanvasTools({
     project,
@@ -1207,6 +1229,69 @@ export function serve({
     serverScript,
     canvasDist,
   });
+  const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
+  const origin = new URL(server);
+  let clientType = null;
+  let heartbeatTimer = null;
+  let closed = false;
+  let registered = false;
+
+  async function resolveRegistrationTarget() {
+    const location = await resolveProjectLocation(project);
+    const projectId = projectIdFor(location.root);
+    const slug = await resolveBoundSlug({ project, origin, profile });
+    return { slug, projectId };
+  }
+
+  async function syncAgentRegistration(remove = false) {
+    if (!trustedCaller) return false;
+    const regAgentId = resolveRegisteredAgentId(trustedCaller);
+    if (!regAgentId) return false;
+    try {
+      const { slug, projectId } = await resolveRegistrationTarget();
+      const endpoint = '/' + encodeURIComponent(slug) + '/api/agents'
+        + (remove ? '/' + encodeURIComponent(regAgentId) : '');
+      const body = remove ? undefined : JSON.stringify({
+        agentId: regAgentId,
+        ...(clientType ? { agentType: clientType } : {}),
+        name: formatClientDisplayName(clientType) ?? regAgentId.slice(0, 40),
+        ...(trustedCaller.sessionId ? { sessionId: trustedCaller.sessionId } : {}),
+        projectId,
+        ttlMs: agentTtlMs,
+      });
+      const response = await fetch(new URL(endpoint, origin), {
+        method: remove ? 'DELETE' : 'POST',
+        ...(!remove && { headers: { 'Content-Type': 'application/json' }, body }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(remove ? 1000 : 2000),
+      });
+      if (response.ok && !remove) registered = true;
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function startHeartbeat() {
+    if (!trustedCaller || heartbeatTimer || closed) return;
+    void syncAgentRegistration(false);
+    heartbeatTimer = setInterval(() => {
+      if (!closed) void syncAgentRegistration(false);
+    }, heartbeatMs);
+    heartbeatTimer.unref?.();
+  }
+
+  function stopHeartbeatAndUnregister() {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (registered && trustedCaller) {
+      registered = false;
+      void syncAgentRegistration(true);
+    }
+  }
+
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const error = (id, code, message) => send({ id, error: { code, message } });
 
@@ -1223,6 +1308,10 @@ export function serve({
     if (id === undefined) return;
     switch (method) {
       case 'initialize':
+        if (typeof params?.clientInfo?.name === 'string' && params.clientInfo.name.trim()) {
+          clientType = params.clientInfo.name.trim().slice(0, 64);
+        }
+        startHeartbeat();
         return send({
           id,
           result: {
@@ -1314,12 +1403,16 @@ export function serve({
       lineBytes = 0;
       dropping = false;
     }
+    closed = true;
+    stopHeartbeatAndUnregister();
   };
 
   input.on('data', onData);
   input.on('end', onEnd);
   return {
     close() {
+      closed = true;
+      stopHeartbeatAndUnregister();
       input.off('data', onData);
       input.off('end', onEnd);
       chunks = [];

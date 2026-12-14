@@ -35,6 +35,7 @@ import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, res
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
+import { createAgentRegistry, handleAgents } from './agents.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -187,7 +188,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir) {
+function projectEvents(descDir, { projectId = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -195,10 +196,12 @@ function projectEvents(descDir) {
     }
   };
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
+  const agentsEvent = state => 'event: agents\ndata: ' + JSON.stringify(state) + '\n\n';
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
+  const agents = createAgentRegistry(state => broadcast(agentsEvent(state)), { expectedProjectId: projectId });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
@@ -244,6 +247,7 @@ function projectEvents(descDir) {
   const timer = setInterval(poll, 400).unref();
   return {
     presence,
+    agents,
     previews,
     oversizedServices: () => [...oversized],
     notifyChangesUpdated: () => { void poll(); },
@@ -257,6 +261,7 @@ function projectEvents(descDir) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
       response.write(presenceEvent(presence.snapshot()));
+      response.write(agentsEvent(agents.snapshot()));
       response.write(previewsEvent(previews.snapshot()));
       response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
@@ -266,6 +271,7 @@ function projectEvents(descDir) {
     close() {
       clearInterval(timer);
       presence.close();
+      agents.close();
       previews.close();
       for (const client of clients) client.end();
     },
@@ -450,7 +456,7 @@ export async function start(options = {}) {
       }
       return false;
     };
-    const events = projectEvents(descDir);
+    const events = projectEvents(descDir, { projectId: meta.projectId });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
       descDir,
@@ -640,6 +646,16 @@ export async function start(options = {}) {
     if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
     if (subpath === '/api/presence' || subpath.startsWith('/api/presence/')) {
       const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin);
+      if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
+        rt.events.agents.recordActivity(body.agent.agentId, {
+          boardId: body.agent.boardId ?? null,
+          sceneId: body.agent.sceneId ?? null,
+        });
+      }
+      return json(response, status, body, headers);
+    }
+    if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
+      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin);
       return json(response, status, body, headers);
     }
     if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {
@@ -660,6 +676,7 @@ export async function start(options = {}) {
         serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
+        connectedAgents: rt.events.agents.listRoutingCandidates(),
       });
       return json(response, status, body, headers);
     }
@@ -676,7 +693,9 @@ export async function start(options = {}) {
       });
       if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
         const boards = name === 'layout' ? (await rt.load().catch(() => null))?.canvas?.scenes : body.data.scenes;
-        announceWrite(rt.events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
+        const boardId = targets.find(id => boards?.some(board => board.id === id));
+        announceWrite(rt.events.presence, request.headers, boardId);
+        if (boardId) rt.events.agents.recordActivity(request.headers['x-miyoo-agent'], { boardId });
       }
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();

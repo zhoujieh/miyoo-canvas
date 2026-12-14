@@ -47,9 +47,9 @@ try {
       ]);
       await delay(65);
     }
-    const status = '[data-slot="status-agents"] [data-agent-status-pill]';
+    const status = '[data-slot="status-left"] [data-agent-avatar-stack]';
     for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
-    assert.match(await b.text(status), /3 位 Agent/);
+    assert.equal(await b.evaluate(sel => document.querySelectorAll(sel + ' [data-agent-follow]').length, status), 3);
     const expectedColors = [local, reviewer].map(agent =>
       'rgb(' + agentDisplayColor(agent).slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')');
     assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), pill(remote)), /异常与补充状态/);
@@ -86,9 +86,9 @@ try {
     assert.deepEqual(paints.fills, expectedColors);
     assert.deepEqual(paints.labelDots, expectedColors.map(color => [color, 6, 6]));
     assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {
-      const dot = document.querySelector(sel + ' .agent-status-dot');
-      return [getComputedStyle(dot).backgroundColor, dot.offsetWidth, dot.offsetHeight];
-    }), [pill(local), pill(reviewer)]), expectedColors.map(color => [color, 6, 6]));
+      const btn = document.querySelector(sel);
+      return [getComputedStyle(btn).backgroundColor, btn.getAttribute('data-working')];
+    }), [pill(local), pill(reviewer)]), expectedColors.map(color => [color, 'true']));
     assert.equal(paints.pointerEvents, 'none');
     assert.equal(paints.skeleton, 'flex');
     assert.ok(Math.abs(paints.x - 0.35) < 0.15 && Math.abs(paints.y - 0.3) < 0.02, JSON.stringify(paints));

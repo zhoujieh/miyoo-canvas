@@ -290,7 +290,7 @@ export function useChangeSheet({
     });
   }, []);
 
-  const notifyAgent = useCallback(async () => {
+  const notifyAgent = useCallback(async (targetAgentId = null) => {
     if (inFlightRef.current) return false;
     inFlightRef.current = true;
     setInFlight(true);
@@ -301,7 +301,10 @@ export function useChangeSheet({
         const response = await fetch(projectUrl('/api/changes/notify'), {
           method: 'POST',
           headers: writeAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ projectId: current.projectId }),
+          body: JSON.stringify({
+            projectId: current.projectId,
+            ...(typeof targetAgentId === 'string' && targetAgentId.trim() ? { targetAgentId: targetAgentId.trim() } : {}),
+          }),
         });
         const result = await readJsonResponse(response);
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
