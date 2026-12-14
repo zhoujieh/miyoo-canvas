@@ -170,6 +170,7 @@
 - `packages/canvas/assets/favicon.svg`
 - `packages/canvas/assets/icon-192.png`
 - `packages/canvas/assets/icon-512.png`
+- `assets/icon-512.png`
 - `packages/canvas/src/workspace/status-bar.jsx`
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`
