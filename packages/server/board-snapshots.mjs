@@ -15,9 +15,11 @@ const cacheBytes = 32 * 1024 * 1024;
 
 // 在隔离的画布源内只挂一块已登记的 App 入口。沿用正常宿主的来源、窗口、
 // 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
-function mountAppEntry({ origin, id, url, bridgeOrigin, width, height, theme, themeVia, params }) {
+function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params }) {
   const entry = new URL(url);
-  if (location.origin !== origin || entry.origin !== bridgeOrigin || !document.getElementById('workspace')) return false;
+  if (location.origin !== origin || (slug && location.pathname !== '/' + encodeURIComponent(slug) + '/') ||
+      entry.origin !== bridgeOrigin || !document.getElementById('workspace')) return false;
+  const frameContextPath = (slug ? '/' + encodeURIComponent(slug) : '') + '/api/frame-context';
   const frame = document.createElement('iframe');
   frame.style.cssText = 'border:0;position:fixed;inset:0;width:100%;height:100%';
   const channel = 'miyoo-bridge/1';
@@ -30,7 +32,7 @@ function mountAppEntry({ origin, id, url, bridgeOrigin, width, height, theme, th
       const nested = msg.type === 'nested-release';
       const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
       if (typeof msg.nonce !== 'string' || !format.test(msg.nonce)) return;
-      const reply = fetch('/api/frame-context', { method: 'POST', headers: {
+      const reply = fetch(frameContextPath, { method: 'POST', headers: {
         'X-Miyoo-Frame': msg.nonce, 'X-Miyoo-Origin': bridgeOrigin,
         'X-Miyoo-Board': nested ? '' : encodeURIComponent(id),
       } }).then(response => response.status === 204, () => false);
@@ -153,7 +155,8 @@ async function launchRenderer() {
         await page('Network.enable');
         const start = Date.now();
         if (app) await page('Network.setBlockedURLs', { urls: [app.origin + '/ui/*'] });
-        const navigation = await page('Page.navigate', { url: app?.origin ?? url });
+        const appUrl = app ? app.origin + (app.slug ? '/' + encodeURIComponent(app.slug) + '/' : '/') : url;
+        const navigation = await page('Page.navigate', { url: appUrl });
         let mounted = false;
         if (navigation.errorText || navigation.isDownload || !navigation.loaderId) throw new Error('页面无法打开');
         while (Date.now() - start < pageDeadline) {
@@ -299,7 +302,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
   };
 }
 
-export async function boardSnapshot(request, url, origin, load, snapshots) {
+export async function boardSnapshot(request, url, origin, load, snapshots, { slug } = {}) {
   if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' } };
   if (request.headers.origin !== origin || (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin')) {
     return { status: 403 };
@@ -334,7 +337,8 @@ export async function boardSnapshot(request, url, origin, load, snapshots) {
     : null;
   const service = [...routing.services.values()].find(item => item.id === board.source.service);
   const upstream = preview?.origin ?? service?.origin;
-  if (app) input.app = { origin, id, bridgeOrigin: source.bridgeOrigin,
+  const projectSlug = slug ?? (/^\/([^/]+)\/api\/board-snapshot$/.exec(url.pathname)?.[1] || undefined);
+  if (app) input.app = { origin, ...(projectSlug && { slug: projectSlug }), id, bridgeOrigin: source.bridgeOrigin,
     params: [...Object.keys(service?.container?.query ?? {}), source.container.fullscreenParam].filter(Boolean) };
   const context = app ? createHash('sha256').update(JSON.stringify([device, service?.container])).digest('hex') : null;
   const key = JSON.stringify([id, etags.canvas, upstream, input, context]);

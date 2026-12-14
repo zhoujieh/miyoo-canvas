@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { mock, test } from 'node:test';
 import { boardSnapshot, createBoardSnapshots } from '../board-snapshots.mjs';
+import { projectIdFor } from '../project-location.mjs';
 import { proxyRuntime } from '../proxy.mjs';
 import { start } from '../server.mjs';
 
@@ -95,23 +101,24 @@ test('App 入口快照使用全屏设备和已登记服务，配置不同不能�
     renders.push(input);
     return Buffer.from('image');
   } });
-  const get = (version, query = '') => boardSnapshot(request, endpoint('demo', query), origin, () => ({
+  const get = (version, query = '', slug) => boardSnapshot(request, endpoint('demo', query), origin, () => ({
     ...data,
     canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
     layout: {},
     routing: proxyRuntime({ id: 'test', services: [{ id: 'site', origin: 'http://localhost:3000',
       container: { kind: 'app', defaults: { version }, query: { version: '${version}' } } }] }, host),
-  }), snapshots);
+  }), snapshots, slug ? { slug } : undefined);
   try {
-    assert.equal((await get('1', '&url=http://example.com/&route=/elsewhere')).status, 200);
+    assert.equal((await get('1', '&url=http://example.com/&route=/elsewhere', 'app-a')).status, 200);
     assert.deepEqual(renders[0], {
       url: 'http://site--test.' + host + '/order', width: 390, height: 844, theme: 'dark', themeVia: null,
-      app: { id: 'demo', origin, bridgeOrigin: 'http://site--test.' + host, params: ['version'] },
+      app: { id: 'demo', origin, slug: 'app-a', bridgeOrigin: 'http://site--test.' + host, params: ['version'] },
     });
-    assert.equal((await get('1', '&cached=1')).status, 200);
-    assert.equal((await get('2', '&cached=1')).status, 204);
-    assert.equal((await get('1', '&invalidate=1')).status, 204);
-    assert.equal((await get('1', '&cached=1')).status, 204);
+    assert.equal((await get('1', '&cached=1', 'app-a')).status, 200);
+    assert.equal((await get('1', '&cached=1', 'app-b')).status, 204, '不同项目 slug 不共享 App 入口缓存键');
+    assert.equal((await get('2', '&cached=1', 'app-a')).status, 204);
+    assert.equal((await get('1', '&invalidate=1', 'app-a')).status, 204);
+    assert.equal((await get('1', '&cached=1', 'app-a')).status, 204);
     assert.equal(renders.length, 1);
   } finally {
     await snapshots.close();
@@ -157,5 +164,90 @@ test('默认快照缓存不因超过 60 秒而静默在后台重加载，仅显�
   } finally {
     mock.timers.reset();
     await cache.close();
+  }
+});
+
+test('多项目下 App 容器画板快照打开对应项目路径返回 200 实图，且根列表页保持 frame-src none', async () => {
+  const upstream = createServer((req, res) => {
+    const color = req.url.startsWith('/alpha') ? '#1d4ed8' : '#15803d';
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;background:${color};height:100vh"><h1>${req.url}</h1></body>`);
+  });
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-snap-multi-'));
+  const miyooHomeDir = path.join(tmp, 'home');
+  const writeJson = (file, value) => writeFile(file, JSON.stringify({ schema: 'miyoo/0', ...value }));
+  const makeProject = async (name, routePath) => {
+    const projectDir = path.join(tmp, name);
+    const profileDir = path.join(tmp, 'profiles', name);
+    await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+    await mkdir(profileDir, { recursive: true });
+    const id = projectIdFor(await realpath(projectDir));
+    await writeJson(path.join(profileDir, 'profile.json'), {
+      id,
+      slug: name,
+      services: [{
+        id: 'app-web',
+        origin: 'http://127.0.0.1:' + upstream.address().port,
+        container: { kind: 'app', defaults: { version: '100' }, query: { version: '${version}' } },
+      }],
+    });
+    await writeJson(path.join(projectDir, 'canvas', 'canvas.json'), {
+      title: name,
+      scenes: [{
+        id: 'app-home',
+        title: 'App 入口',
+        device: 'iphone-14',
+        source: { kind: 'url', service: 'app-web', path: routePath },
+      }],
+    });
+    await writeJson(path.join(projectDir, 'canvas', 'layout.json'), { nodes: { 'app-home': { x: 0, y: 0 } } });
+    return { projectDir, profileDir, id };
+  };
+
+  let app;
+  try {
+    upstream.listen(0, '127.0.0.1');
+    await once(upstream, 'listening');
+    const alpha = await makeProject('alpha', '/alpha');
+    const beta = await makeProject('beta', '/beta');
+    app = await start({ project: alpha.projectDir, profile: alpha.profileDir, port: 0, miyooHome: miyooHomeDir });
+
+    const regRes = await fetch(app.origin + '/api/projects/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectDir: beta.projectDir, profileDir: beta.profileDir, slug: 'beta' }),
+    });
+    assert.equal(regRes.status, 200);
+
+    const rootHtml = await fetch(app.origin + '/');
+    assert.equal(rootHtml.status, 200);
+    const rootCsp = rootHtml.headers.get('content-security-policy') ?? '';
+    assert.match(rootCsp, /\bframe-src 'none'(?:;|$)/, '根项目列表页 CSP 必须维持 frame-src none');
+
+    const canvasHost = new URL(app.origin).host;
+    const images = {};
+    for (const [slug, id] of [['alpha', alpha.id], ['beta', beta.id]]) {
+      const pageRes = await fetch(app.origin + '/' + slug + '/');
+      assert.equal(pageRes.status, 200);
+      const pageCsp = pageRes.headers.get('content-security-policy') ?? '';
+      assert.match(pageCsp, new RegExp(`frame-src http://app-web--${id}\\.${canvasHost.replace('.', '\\.')}`));
+
+      const snapRes = await fetch(app.origin + '/' + slug + '/api/board-snapshot?id=app-home', {
+        method: 'POST',
+        headers: { Origin: app.origin, 'Sec-Fetch-Site': 'same-origin' },
+      });
+      assert.equal(snapRes.status, 200, `${slug} 项目 App 容器快照应返回 200`);
+      assert.equal(snapRes.headers.get('content-type'), 'image/webp');
+      const bytes = Buffer.from(await snapRes.arrayBuffer());
+      assert.ok(bytes.length > 100 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        bytes.subarray(8, 12).toString('ascii') === 'WEBP', `${slug} 应返回真实 WebP 图片`);
+      images[slug] = bytes;
+    }
+    assert.notEqual(Buffer.compare(images.alpha, images.beta), 0, '两个项目应分别渲染各自页面');
+  } finally {
+    await app?.close();
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+    await rm(tmp, { recursive: true, force: true });
   }
 });
