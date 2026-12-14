@@ -4,7 +4,6 @@ import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
 import {
   allocateSlugInList,
   canvasOriginFor,
-  directoryExists,
   ensureProjectServer,
   isBuiltinExampleProject,
   readRecentProjects,
@@ -176,7 +175,7 @@ export async function initProject({
   for (const item of recent.projects) {
     if (!matchedRecent && await samePath(item.projectDir, mainRoot)) {
       matchedRecent = item;
-    } else if (!(await isBuiltinExampleProject(item.projectDir)) && await directoryExists(item.projectDir)) {
+    } else if (!(await isBuiltinExampleProject(item.projectDir))) {
       otherRecent.push(item);
     }
   }

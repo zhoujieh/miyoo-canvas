@@ -350,7 +350,13 @@ async function readActiveWorkspace(orca) {
 }
 
 export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir) {
-  await cleanRecentProjects({ miyooHomeDir, pluginRoot });
+  try {
+    await cleanRecentProjects({ miyooHomeDir, pluginRoot });
+  } catch (error) {
+    const message = `清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`;
+    orca?.log?.(message);
+    console.warn(`[miyoo-worker] ${message}`);
+  }
   const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {

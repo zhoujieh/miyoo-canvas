@@ -518,7 +518,11 @@ export async function start(options = {}) {
     throw new Error('未找到代理域名对应的项目');
   };
 
-  await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
+  try {
+    await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
+  } catch (error) {
+    console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`);
+  }
   await syncRegistry();
   let primaryMeta;
   if (explicitProjectProvided || projectsBySlug.size === 0) {

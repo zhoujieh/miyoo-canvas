@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
-import { link, lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -21,7 +21,6 @@ import {
   projectIdFor,
   recentProjectsFilePath,
   truncateSlug,
-  within,
 } from './project-location.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
 
@@ -423,7 +422,8 @@ export async function samePath(a, b) {
   }
 }
 
-const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/(?:[a-z0-9._-]+\.)?miyoo-ux-canvas\/[^/]+\/examples(?:\/|$)/i;
+const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/examples(?:\/|$)/i;
+const BUNDLED_EXAMPLE_SUBDIR = 'schema-v0';
 
 let cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
@@ -441,34 +441,20 @@ async function readInstalledPluginRoot() {
   return null;
 }
 
-async function isWithinExamplesDir(targetPath, rootDir) {
-  if (typeof rootDir !== 'string' || !rootDir.trim()) return false;
-  const examplesDir = path.join(rootDir.trim(), 'examples');
-  const resolvedExamples = path.resolve(examplesDir);
+async function hasBundledPluginExampleMarker(targetPath) {
   const resolvedTarget = path.resolve(targetPath);
-  if (resolvedTarget !== resolvedExamples && within(resolvedExamples, resolvedTarget)) {
-    return true;
-  }
-  const [realExamples, realTarget] = await Promise.all([
-    realpath(examplesDir).catch(() => null),
-    realpath(targetPath).catch(() => null),
-  ]);
-  return Boolean(realExamples && realTarget && realTarget !== realExamples && within(realExamples, realTarget));
-}
-
-async function hasPluginExamplesAncestor(targetPath) {
-  const resolvedTarget = path.resolve(targetPath);
-  let cursor = resolvedTarget;
-  while (true) {
-    const parent = path.dirname(cursor);
-    if (parent === cursor) return false;
-    if (cursor !== resolvedTarget && path.basename(cursor) === 'examples') {
-      try {
-        const parsed = JSON.parse(await readFile(path.join(parent, 'orca-plugin.json'), 'utf8'));
-        if (parsed?.id === 'miyoo-ux-canvas') return true;
-      } catch { /* ignore */ }
-    }
-    cursor = parent;
+  if (path.basename(resolvedTarget) !== BUNDLED_EXAMPLE_SUBDIR) return false;
+  const examplesDir = path.dirname(resolvedTarget);
+  if (path.basename(examplesDir) !== 'examples') return false;
+  const pluginDir = path.dirname(examplesDir);
+  if (pluginDir === examplesDir) return false;
+  // 排除源码仓库 checkout，避免用户在仓库 examples/ 下放置的自建项目被误判。
+  if (await lstat(path.join(pluginDir, '.git')).catch(() => null)) return false;
+  try {
+    const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
+    return parsed?.id === 'miyoo-ux-canvas';
+  } catch {
+    return false;
   }
 }
 
@@ -487,9 +473,13 @@ export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;
   const rawResolved = path.resolve(projectDir);
   const realResolved = await realpath(projectDir).catch(() => null);
-  const pathsToCheck = realResolved && realResolved !== rawResolved
-    ? [rawResolved, realResolved]
-    : [rawResolved];
+  const linkResolved = realResolved
+    ? null
+    : await readlink(rawResolved).then(target => path.resolve(path.dirname(rawResolved), target)).catch(() => null);
+  const pathsToCheck = [rawResolved];
+  for (const resolved of [realResolved, linkResolved]) {
+    if (resolved && !pathsToCheck.includes(resolved)) pathsToCheck.push(resolved);
+  }
 
   for (const p of pathsToCheck) {
     if (PLUGIN_EXAMPLE_PATH_RE.test(normalizeSlashes(p))) return true;
@@ -499,15 +489,14 @@ export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   const installedRoot = await readInstalledPluginRoot();
   for (const root of [pluginRoot, installedRoot]) {
     if (typeof root === 'string' && root.trim()) {
-      candidates.push(path.join(root.trim(), 'examples', 'schema-v0'));
-      if (await isWithinExamplesDir(rawResolved, root)) return true;
+      candidates.push(path.join(root.trim(), 'examples', BUNDLED_EXAMPLE_SUBDIR));
     }
   }
   for (const candidate of candidates) {
     if (await samePath(projectDir, candidate)) return true;
   }
   for (const p of pathsToCheck) {
-    if (await hasPluginExamplesAncestor(p)) return true;
+    if (await hasBundledPluginExampleMarker(p)) return true;
   }
   return false;
 }
@@ -733,7 +722,7 @@ async function writeRecentProjectsAtomically(file, payload, verifyLock) {
 }
 
 /**
- * 清理登记表中指向任意版本插件自带示例或已不存在目录的失效条目，保留全部有效真实项目。
+ * 清理登记表中指向任意版本插件自带示例的条目，保留真实项目（含暂时不可用的缺失目录，防止外接盘未挂载时丢失 slug/title）。
  */
 export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
   const file = recentProjectsFilePath(miyooHomeDir);
@@ -761,9 +750,7 @@ export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
     const kept = [];
     const removed = [];
     for (const item of existing.projects) {
-      const builtin = await isBuiltinExampleProject(item.projectDir, { pluginRoot });
-      const exists = !builtin && await directoryExists(item.projectDir);
-      if (builtin || !exists) {
+      if (await isBuiltinExampleProject(item.projectDir, { pluginRoot })) {
         removed.push(item);
       } else {
         kept.push(item);
@@ -806,7 +793,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     for (const item of existing.projects) {
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
         matched = item;
-      } else if (!(await isBuiltinExampleProject(item.projectDir, { pluginRoot })) && await directoryExists(item.projectDir)) {
+      } else if (!(await isBuiltinExampleProject(item.projectDir, { pluginRoot }))) {
         restRaw.push(item);
       }
     }

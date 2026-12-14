@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -670,6 +670,7 @@ test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实
     cp(fixture, projB, { recursive: true }),
   ]);
 
+  const miyooHomeReadOnly = path.join(tmp, 'home-ro');
   const portReal = await getFreePort();
   const originReal = canvasOriginFor(portReal);
   const portFallback = await getFreePort();
@@ -680,6 +681,7 @@ test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实
   const children = [];
 
   t.after(async () => {
+    await chmod(miyooHomeReadOnly, 0o700).catch(() => {});
     await stopRunningServer({ origin: originReal, port: portReal, miyooHomeDir: miyooHomeReal }).catch(() => {});
     await stopRunningServer({ origin: originFallback, port: portFallback, miyooHomeDir: miyooHomeFallback }).catch(() => {});
     for (const proc of children) {
@@ -733,7 +735,9 @@ test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实
   assert.equal((await fetch(`${originReal}/beta/api/canvas`)).status, 200);
 
   const cleanedReal = await readRecentProjects({ miyooHomeDir: miyooHomeReal });
-  assert.deepEqual(cleanedReal.projects.map(item => item.projectDir), [realA, realB]);
+  assert.deepEqual(cleanedReal.projects.map(item => item.projectDir), [realA, missingDir, realB]);
+  assert.equal(cleanedReal.projects[1].slug, 'missing-app');
+  assert.equal(cleanedReal.projects[1].title, '不存在');
 
   // 旧插件目录被删除且服务异常退出后重启，仍稳定恢复多真实项目。
   await rm(oldPluginRoot, { recursive: true, force: true });
@@ -790,5 +794,27 @@ test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实
   assert.equal((await fetch(`${originFallback}/schema-v0/api/canvas`)).status, 200);
 
   const cleanedFallback = await readRecentProjects({ miyooHomeDir: miyooHomeFallback });
-  assert.deepEqual(cleanedFallback.projects, []);
+  assert.deepEqual(cleanedFallback.projects.map(item => item.projectDir), [missingDir]);
+  assert.equal(cleanedFallback.projects[0].slug, 'missing-app');
+
+  // 场景 C：只读 MIYOO_HOME（EACCES）下 worker resolveInitialTarget 告警跳过清理并正常恢复真实项目。
+  await mkdir(miyooHomeReadOnly, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeReadOnly), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'schema-v0', projectId: projectIdFor(oldExample), projectDir: oldExample, profileDir: null },
+      { slug: 'alpha', projectId: projectIdFor(realA), projectDir: realA, profileDir: null, title: 'Alpha' },
+    ],
+  }, null, 2));
+  await chmod(miyooHomeReadOnly, 0o500);
+  const logs = [];
+  const resolvedRo = await resolveInitialTarget(
+    { ...createFakeOrca(() => plainWs), log: msg => logs.push(msg) },
+    newPluginRoot,
+    portFallback,
+    miyooHomeReadOnly,
+  );
+  assert.equal(resolvedRo?.projectDir, realA);
+  assert.equal(resolvedRo?.isExample, false);
+  assert.ok(logs.some(msg => msg.includes('清理项目登记表失败')));
 });
