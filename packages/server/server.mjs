@@ -841,7 +841,7 @@ export async function start(options = {}) {
           message: '画布已升级为多项目按短名分路径（/<slug>/api/...），请升级插件并刷新页面',
         });
       }
-      if (/^\/ui\/[\w.-]+\.(?:js|css|svg|woff2?|ttf)$/.test(pathname)) {
+      if (/^\/ui\/[\w.-]+\.(?:js|css|svg|png|woff2?|ttf)$/.test(pathname)) {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });
         const file = path.join(dist, pathname.slice(4));
         const body = await readFile(file);

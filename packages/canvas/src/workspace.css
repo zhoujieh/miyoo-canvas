@@ -329,10 +329,13 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .workspace-history { display: flex; }
 .workspace-zoom { font-variant-numeric: tabular-nums; }
 .workspace-connection {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-sm);
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
+  padding: 0 var(--spacing-sm);
   font: var(--typography-body-sm);
 }
 .workspace-connection[data-connected="true"]::before { background: var(--colors-success); }

@@ -166,6 +166,11 @@
 - `packages/canvas/assets/portraits/miyoo-4.png`
 - `packages/canvas/assets/portraits/miyoo-5.png`
 - `packages/canvas/assets/portraits/miyoo-6.png`
+- `packages/canvas/assets/apple-touch-icon.png`
+- `packages/canvas/assets/favicon.svg`
+- `packages/canvas/assets/icon-192.png`
+- `packages/canvas/assets/icon-512.png`
+- `assets/icon-512.png`
 - `packages/canvas/src/workspace/status-bar.jsx`
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`
