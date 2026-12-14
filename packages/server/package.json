@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/server",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@miyoo/schema": "0.2.1"
+    "@miyoo/schema": "0.2.2"
   }
 }
