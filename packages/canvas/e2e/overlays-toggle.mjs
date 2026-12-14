@@ -113,7 +113,7 @@ try {
     assert.equal(navCheck.dataDesktopScenes, false);
     assert.equal(navCheck.panelPosition, 'absolute');
 
-    await b.click('#desktop-scenes button[aria-label="收起场景菜单"]');
+    await b.click('#desktop-scenes button[aria-label="取消固定"]');
     await b.wait('#desktop-scenes[inert]');
     await b.wait('.scene-edge-trigger');
     const triggerCheck = await b.evaluate(() => ({
@@ -131,7 +131,7 @@ try {
 
     await b.click('.scene-edge-trigger');
     await b.wait('#desktop-scenes:not([inert])');
-    await b.click('#desktop-scenes button[aria-label="展开场景菜单"]');
+    await b.click('#desktop-scenes button[aria-label="固定到左侧"]');
     await waitFor(async () => (await b.evaluate(() => localStorage.getItem('miyoo-scene-panel-expanded'))) === 'true', '展开状态已持久化');
     await b.call('Page.reload', { ignoreCache: true });
     await b.wait('#desktop-scenes:not([inert])');
