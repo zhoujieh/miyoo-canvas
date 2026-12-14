@@ -14,6 +14,17 @@ const records = raw => raw.split('\0').filter(Boolean);
 const sorted = rows => rows.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 const valid = value => /^[0-9a-f]{40}$/.test(value);
 
+export function isAncestor(git, ancestor, descendant) {
+  if (!valid(ancestor) || !valid(descendant)) return false;
+  if (ancestor === descendant) return true;
+  try {
+    git('merge-base', '--is-ancestor', ancestor, descendant);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // v2 以物理目录为边界；忽略规则只影响 Git 展示，不影响采集。
 const version = 'wt2:';
 const supported = state => typeof state === 'string' && state.startsWith(version) &&
@@ -212,9 +223,12 @@ export function verifyFiles({ issue, receipt: r, base, records: rows, role, live
       data.round, data.auxiliary ? 'auxiliary' : 'independent'].join(' ')), reason);
   const binding = { ...scope(issue), phase: 'after', before: before.id, start: digest(data),
     dispatch: r.dispatch, receipt: identity(r), base: data.base, sha: data.sha };
+  const baselineError = '待核实：' + r.dispatch + ' 记录基线 ' + data.base + ' 不是当前主线 ' + base +
+    ' 的祖先（可能发生主线改写或基线不匹配）。请核对主线、送审快照和原单；若主线已改写，须同步分支后重新 deliver、review 并重派评审。';
   const next = issue.history[pos - 1];
   if (!next) {
-    requireFact(base === data.base && issue.head === data.sha, reason);
+    requireFact(issue.head === data.sha, reason);
+    requireFact(isAncestor(git, data.base, base), baselineError);
     const observed = current().state;
     requireFact(observed.split('.')[0] === data.state.split('.')[0],
       '已证实文件状态变化：' + r.dispatch + ' 前后文件、目录或暂存区状态不一致，需核对归属，禁止按只读放行');
@@ -228,8 +242,10 @@ export function verifyFiles({ issue, receipt: r, base, records: rows, role, live
       return { seal: { ...binding, state: observed } };
     }
   } else {
-    git('merge-base', '--is-ancestor', data.sha, issue.head);
-    git('merge-base', '--is-ancestor', data.base, base);
+    requireFact(isAncestor(git, data.sha, issue.head),
+      '待核实：' + r.dispatch + ' 记录提交 ' + data.sha + ' 不是当前分支提交 ' + issue.head +
+      ' 的祖先（分支历史可能已改写）。请核对原单提交历史；若分支已改写，须重新 deliver、review 并重派评审。');
+    requireFact(isAncestor(git, data.base, base), baselineError);
     const observed = current();
     // 同版不得退回只查 Git 树。跨版也必须能重现旧版索引、工作文件和额外文件摘要。
     if (data.sha === issue.head) requireFact(data.state === observed.state, reason);
