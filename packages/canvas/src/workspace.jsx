@@ -26,6 +26,7 @@ import { ChangeSheetTriggerPill, UnifiedChangeSheet } from './inspector/unified-
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
+import { Glyph } from './ui/icons';
 import { createPositionTransition, useSelectionMarker } from './ui/motion';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace/workspace-visibility.mjs';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
@@ -52,8 +53,19 @@ function useMediaQuery(query) {
   return matches;
 }
 
+const scenePanelExpandedKey = 'miyoo-scene-panel-expanded';
+
 function storage() {
   try { return window.localStorage; } catch { return undefined; }
+}
+
+function readScenePanelExpanded() {
+  try {
+    const raw = storage()?.getItem(scenePanelExpandedKey);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
 }
 
 function SceneEdgeTrigger({ open, onOpen, trigger }) {
@@ -61,16 +73,16 @@ function SceneEdgeTrigger({ open, onOpen, trigger }) {
     aria-label="打开场景菜单" aria-expanded={open} aria-controls="desktop-scenes"
     onFocus={onOpen} onClick={onOpen}
     onPointerEnter={event => { if (event.pointerType === 'mouse' && event.buttons === 0) onOpen(); }}>
-      <span className="scene-edge-mark">场景目录</span>
+      <span className="scene-edge-mark" aria-hidden="true"><Glyph name="PanelLeft" size={16} /></span>
   </button>;
 }
 
-function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header, empty, current, children }) {
+function DesktopScenePanel({ expanded, temporary, setTemporary, resizable, header, empty, current, children }) {
   const trigger = useRef(null);
   const region = useRef(null);
   useSelectionMarker(region, current);
   useEffect(() => {
-    if (pinned || !temporary) return;
+    if (expanded || !temporary) return;
     function escape(event) {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')) return;
       if (region.current?.contains(document.activeElement)) trigger.current?.focus();
@@ -79,14 +91,14 @@ function DesktopScenePanel({ pinned, temporary, setTemporary, resizable, header,
     }
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);
-  }, [pinned, temporary, setTemporary]);
-  const open = pinned || temporary;
+  }, [expanded, temporary, setTemporary]);
+  const open = expanded || temporary;
   return <div ref={region} className="scene-panel-region" onPointerLeave={event => {
     if (event.pointerType === 'mouse') setTemporary(false);
   }} onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setTemporary(false);
   }}>
-    {!pinned && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
+    {!expanded && <SceneEdgeTrigger trigger={trigger} open={open} onOpen={() => setTemporary(true)} />}
     <div id="desktop-scenes" className="desktop-panel desktop-panel--left" data-viewport-edge="left" inert={!open}
       data-compact-scene-panel="">
       <LayoutPanel padding={0} resizable={resizable} className="desktop-panel-scene-resizable">
@@ -108,12 +120,14 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     const requested = sceneFromAddress();
     return entries.some(entry => entry.id === requested) ? requested : cameraSession.initialScene ?? model.initialGroup;
   });
-  const current = entries.find(item => item.id === sceneId) ?? entries[0];
+  const current = entries.find(item => item.id === sceneId) ?? entries[0] ?? { id: overviewId, title: '全部场景' };
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const firstBoard = item => item.boards.some(board => board.id === data.layout?.view?.focus)
     ? data.layout.view.focus : item.boards[0]?.id;
   const [selected, setSelected] = useState(() => firstBoard(scene));
-  const [{ navigation: pinnedScenes, overlays }, dispatchVisibility] = useReducer(workspaceVisibility, initialWorkspaceVisibility);
+  const [{ overlays }, dispatchVisibility] = useReducer(workspaceVisibility, initialWorkspaceVisibility);
+  const [scenesExpanded, setScenesExpandedState] = useState(readScenePanelExpanded);
+  const desktopScenesOpen = scenesExpanded && overlays;
   const [mode, setMode] = useState('preview');
   const [navigation, setNavigation] = useState(false);
   const [temporaryScenes, setTemporaryScenes] = useState(false);
@@ -216,13 +230,23 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     setMode(next);
   }
 
+  function setSceneExpanded(next) {
+    setScenesExpandedState(next);
+    try { storage()?.setItem(scenePanelExpandedKey, String(next)); } catch { /* 本机存储不可写时沿用会话状态。 */ }
+  }
+
   function toggleScenePanel() {
     if (drawerLayout) {
       setInspectorOpen(false);
       setNavigation(open => !open);
     } else {
       setTemporaryScenes(false);
-      dispatchVisibility(temporaryScenes ? 'close-navigation' : 'toggle-navigation');
+      if (!overlays) {
+        dispatchVisibility('show-workspace');
+        setSceneExpanded(true);
+      } else {
+        setSceneExpanded(temporaryScenes ? false : !scenesExpanded);
+      }
     }
   }
 
@@ -431,8 +455,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   }
 
   const sceneNavProps = { scope: data.scope, current, onSwitch: chooseScene, order };
-  const overview = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id === overviewId)} total={entries.length - 1} />;
-  const scenes = <Scenes {...sceneNavProps} groups={model.navigation.filter(group => group.id !== overviewId)} />;
+  const scenes = <Scenes {...sceneNavProps} groups={model.navigation} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
     {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
@@ -446,19 +469,20 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
         oversizedServices={oversizedServices} />
     </InspectorPanel>;
-  const scenePanelHeader = <ScenePanelHeader pinned={pinnedScenes} onToggle={drawerLayout || pinnedScenes ? toggleScenePanel : () => {
+  const scenePanelHeader = <ScenePanelHeader expanded={desktopScenesOpen} onToggle={drawerLayout || desktopScenesOpen ? toggleScenePanel : () => {
     setTemporaryScenes(false);
-    dispatchVisibility('pin-navigation');
+    if (!overlays) dispatchVisibility('show-workspace');
+    setSceneExpanded(true);
   }} narrow={drawerLayout} />;
   const scenePanelContent = <>
-    <WorkspaceSlot name="left-entry" registry={slots}>{overview}</WorkspaceSlot>
+    <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
-      data-desktop-scenes={!drawerLayout && pinnedScenes || undefined} style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
-      <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : pinnedScenes || temporaryScenes}
+      style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
+      <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
         onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
@@ -494,11 +518,11 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       </section>
       <WorkspaceTabPanels registry={TabRegistry} tabs={tabs} />
       <RightDock open={rightDockOpen} registry={slots} />
-      {!drawerLayout && <DesktopScenePanel pinned={pinnedScenes} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
-        resizable={scenePanel} header={scenePanelHeader} current={current.id} empty={entries.length <= 1}>{scenePanelContent}</DesktopScenePanel>}
+      {!drawerLayout && <DesktopScenePanel expanded={desktopScenesOpen} temporary={temporaryScenes} setTemporary={setTemporaryScenes}
+        resizable={scenePanel} header={scenePanelHeader} current={current.id} empty={entries.length === 0}>{scenePanelContent}</DesktopScenePanel>}
       {drawerLayout && <Drawer isOpen={navigation} onOpenChange={setNavigation} side="start" label="场景" padding={0}
         className="workspace-glass workspace-drawer">
-        <PanelShell className="workspace-scene-drawer-content" header={scenePanelHeader} data-design-empty-state={entries.length <= 1 || undefined}>
+        <PanelShell className="workspace-scene-drawer-content" header={scenePanelHeader} data-design-empty-state={entries.length === 0 || undefined}>
           {scenePanelContent}
         </PanelShell>
       </Drawer>}

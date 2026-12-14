@@ -187,6 +187,7 @@ try {
     assert.equal(b3.position.x, 0);
     assert.equal(b3.position.y, 1188);
 
+    await b.click('button[aria-label="显示全部"]');
     await b.wait('[data-board="home"]');
     await b.wait('[data-board="catalog"]');
     await b.wait('[data-board="checkout"]');

@@ -88,7 +88,6 @@ export function createSceneModel(canvas, layout, devices) {
   graph.set(overviewId, overview);
   const navItem = group => ({ id: group.id, title: group.title, group: group.kind, navIcon: group.navIcon });
   const navigation = [
-    { id: overviewId, hidden: true, title: '全部场景', items: [{ id: overviewId, title: '全部场景' }] },
     { id: 'flow', title: '用户使用场景', items: topLevel.filter(group => group.kind === 'flow').map(navItem) },
     { id: 'state', title: '交互状态展示', items: topLevel.filter(group => group.kind === 'state').map(navItem) },
     { id: 'free', title: '场景分组', items: topLevel.filter(group => group.kind !== 'flow' && group.kind !== 'state').map(navItem) },
