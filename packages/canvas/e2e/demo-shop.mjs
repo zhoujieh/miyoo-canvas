@@ -173,6 +173,56 @@ try {
           '首页底部留白必须 >= 底部安全区: ' + JSON.stringify(homeSafeArea));
         assert.ok(homeSafeArea.barPaddingTop >= homeSafeArea.safeTop,
           '首页顶栏 padding-top 必须 >= 顶部安全区: ' + JSON.stringify(homeSafeArea));
+      } else if (group.id === 'g-nav-stack') {
+        const expected = [
+          { id: 'app-ios-stack', bottomInset: 34, screenH: 844 },
+          { id: 'app-android-stack', bottomInset: 24, screenH: 915 },
+          { id: 'app-single-control', bottomInset: 34, screenH: 844 },
+          { id: 'app-inner-back', bottomInset: 34, screenH: 844 },
+        ];
+        for (const spec of expected) {
+          const tabMetrics = await b.evaluate(bid => {
+            const root = document.querySelector(`[data-board="${bid}"]`);
+            const screen = root?.querySelector('.device-screen');
+            const body = root?.querySelector('.device-layer-body');
+            const tabbar = root?.querySelector('.device-tabbar');
+            const home = root?.querySelector('.device-home');
+            const tabs = [...(tabbar?.querySelectorAll('.device-tab') ?? [])];
+            if (!screen || !body || !tabbar || !home || !tabs.length) return null;
+            const sr = screen.getBoundingClientRect();
+            const br = body.getBoundingClientRect();
+            const tr = tabbar.getBoundingClientRect();
+            const hr = home.getBoundingClientRect();
+            const scale = sr.width / parseFloat(screen.style.width);
+            return {
+              scale,
+              screenBottom: sr.bottom,
+              bodyH: br.height / scale,
+              tabBarH: tr.height / scale,
+              tabBarBottom: tr.bottom,
+              homeTop: hr.top,
+              tabHeights: tabs.map(el => el.getBoundingClientRect().height / scale),
+              maxTabBottom: Math.max(...tabs.map(el => el.getBoundingClientRect().bottom)),
+            };
+          }, spec.id);
+          assert.ok(tabMetrics, `${spec.id} 必须渲染 .device-tabbar 与 .device-home`);
+          assert.ok(Math.abs(tabMetrics.tabBarH - (49 + spec.bottomInset)) < 0.5,
+            `${spec.id} tabBar 总高应为 49 + ${spec.bottomInset}: ${tabMetrics.tabBarH}`);
+          assert.ok(Math.abs(tabMetrics.bodyH - (spec.screenH - 49 - spec.bottomInset)) < 0.5,
+            `${spec.id} 内容区高度应扣除 tabBar 与安全区: ${tabMetrics.bodyH}`);
+          assert.ok(Math.abs(tabMetrics.tabBarBottom - tabMetrics.screenBottom) < 0.5,
+            `${spec.id} tabBar 背景应延伸至屏幕底边`);
+          for (const h of tabMetrics.tabHeights) {
+            assert.ok(Math.abs(h - 49) < 0.5, `${spec.id} 图标行高度应保持 49px: ${h}`);
+          }
+          assert.ok(tabMetrics.maxTabBottom <= tabMetrics.screenBottom - spec.bottomInset * tabMetrics.scale + 0.5,
+            `${spec.id} 图标行底边必须 <= 屏幕底边 - ${spec.bottomInset}px 安全区`);
+          assert.ok(tabMetrics.maxTabBottom <= tabMetrics.homeTop + 0.5,
+            `${spec.id} 图标行底边不能压入 Home 条区域`);
+          const innerH = await boardFrameDom(spec.id, () => window.innerHeight);
+          assert.equal(innerH, spec.screenH - 49 - spec.bottomInset,
+            `${spec.id} iframe 视口高度应同步缩小为 ${spec.screenH - 49 - spec.bottomInset}`);
+        }
       }
       loaded += ids.length;
       if (shots) await b.shot(path.join(shots, 'demo-shop-' + group.id + '.png'));

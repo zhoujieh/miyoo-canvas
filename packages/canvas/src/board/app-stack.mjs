@@ -4,6 +4,11 @@ export const MAX_STACK_DEPTH = 8;
 export const MAX_MOUNTED_LAYERS = 3;
 export const TAB_BAR_HEIGHT = 49;
 
+export function tabBarTotalHeight(device) {
+  const bottom = Number.isFinite(device?.bottom) && device.bottom > 0 ? device.bottom : 0;
+  return TAB_BAR_HEIGHT + bottom;
+}
+
 let nextLayerSeq = 1;
 const createLayerId = () => 'layer-' + (nextLayerSeq++);
 

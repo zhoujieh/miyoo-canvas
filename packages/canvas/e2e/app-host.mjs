@@ -86,6 +86,25 @@ try {
         device: 'iphone-14',
         source: { kind: 'url', service: 'app', path: '/detail.html' },
       },
+      {
+        id: 'b-android',
+        parent: 'g-app',
+        title: 'Android 栈首页',
+        device: 'pixel-8',
+        source: { kind: 'url', service: 'app', path: '/index.html' },
+        context: {
+          host: 'app-android',
+          navigation: 'stack',
+          tabBar: {
+            items: [
+              { id: 'home', label: '首页', icon: 'LayoutGrid', path: '/index.html' },
+              { id: 'bag', label: '购物袋', icon: 'ShoppingBag', path: '/bag.html' },
+              { id: 'me', label: '我的', icon: 'User' },
+            ],
+            active: 'home',
+          },
+        },
+      },
     ],
     links: [
       {
@@ -103,6 +122,7 @@ try {
     nodes: {
       'b-app': { x: 0, y: 0 },
       'b-detail': { x: 560, y: 0 },
+      'b-android': { x: 1120, y: 0 },
     },
   };
   await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify(canvasDoc, null, 2));
@@ -136,10 +156,10 @@ try {
       await b.wait(topFrameSelector + '[data-interactive="true"]');
     };
 
-    const evalTopFrame = async expression => {
+    const evalTopFrame = async (expression, frameSelector = topFrameSelector) => {
       const { root } = await b.call('DOM.getDocument', { depth: 0 });
-      const { nodeId } = await b.call('DOM.querySelector', { nodeId: root.nodeId, selector: topFrameSelector });
-      assert.ok(nodeId, '找不到顶层 iframe 节点: ' + topFrameSelector);
+      const { nodeId } = await b.call('DOM.querySelector', { nodeId: root.nodeId, selector: frameSelector });
+      assert.ok(nodeId, '找不到顶层 iframe 节点: ' + frameSelector);
       const { node } = await b.call('DOM.describeNode', { nodeId });
       const frameId = node.frameId;
       assert.ok(frameId, '找不到顶层 iframe frameId');
@@ -234,7 +254,55 @@ try {
 
     await selectAndOpenProperties();
 
-    // 1. 验证底部 Tab 栏尺寸、Layer 0 安全区与 P25 锚点坐标
+    const assertTabBarSafeArea = async (boardId, bottomInset, screenH) => {
+      const layout = await b.evaluate(bid => {
+        const boardEl = document.querySelector(`[data-board="${bid}"]`);
+        const screen = boardEl?.querySelector('.device-screen');
+        const body = boardEl?.querySelector('.device-layer-body');
+        const tabbar = boardEl?.querySelector('.device-tabbar');
+        const home = boardEl?.querySelector('.device-home');
+        const tabs = [...(tabbar?.querySelectorAll('.device-tab') ?? [])];
+        if (!screen || !body || !tabbar || !tabs.length) return null;
+        const sr = screen.getBoundingClientRect();
+        const br = body.getBoundingClientRect();
+        const tr = tabbar.getBoundingClientRect();
+        const hr = home?.getBoundingClientRect() ?? null;
+        const scale = sr.width / parseFloat(screen.style.width);
+        return {
+          scale,
+          screenBottom: sr.bottom,
+          bodyH: br.height / scale,
+          tabBarH: tr.height / scale,
+          tabBarBottom: tr.bottom,
+          tabBarBg: getComputedStyle(tabbar).backgroundColor,
+          homeH: hr ? hr.height / scale : 0,
+          homeTop: hr ? hr.top : null,
+          tabHeights: tabs.map(el => el.getBoundingClientRect().height / scale),
+          maxTabBottom: Math.max(...tabs.map(el => el.getBoundingClientRect().bottom)),
+        };
+      }, boardId);
+      assert.ok(layout, `${boardId} 必须渲染 .device-tabbar 与 .device-layer-body`);
+      assert.ok(Math.abs(layout.tabBarH - (49 + bottomInset)) < 0.5,
+        `${boardId} tabBar 总高应为 49 + ${bottomInset}: ${layout.tabBarH}`);
+      assert.ok(Math.abs(layout.bodyH - (screenH - 49 - bottomInset)) < 0.5,
+        `${boardId} device-layer-body 高度应扣减 tabBar 与底部安全区: ${layout.bodyH}`);
+      assert.ok(Math.abs(layout.tabBarBottom - layout.screenBottom) < 0.5,
+        `${boardId} tabBar 背景应延伸至屏幕底边`);
+      for (const h of layout.tabHeights) {
+        assert.ok(Math.abs(h - 49) < 0.5, `${boardId} 图标行高度应保持 49px: ${h}`);
+      }
+      assert.ok(layout.maxTabBottom <= layout.screenBottom - bottomInset * layout.scale + 0.5,
+        `${boardId} 图标行底边必须 <= 屏幕底边 - ${bottomInset}px 安全区`);
+      if (bottomInset > 0) {
+        assert.ok(Math.abs(layout.homeH - bottomInset) < 0.5, `${boardId} Home 条高度应为 ${bottomInset}: ${layout.homeH}`);
+        assert.ok(layout.maxTabBottom <= layout.homeTop + 0.5,
+          `${boardId} 图标行底边不能压入 Home 条区域`);
+        assert.notEqual(layout.tabBarBg, 'rgba(0, 0, 0, 0)', `${boardId} tabBar 应有实色背景延伸到底边`);
+      }
+      return layout;
+    };
+
+    // 1. 验证 iPhone 14 与 Pixel 8 底部 Tab 栏安全区适配、Layer 0 安全区与 P25 锚点坐标
     await b.wait(`${board('b-app')} [data-link-lead="l-anchor"] .flow-link-dot`);
     const layer0Info = await b.evaluate(() => {
       const boardEl = document.querySelector('[data-board="b-app"]');
@@ -249,17 +317,33 @@ try {
         stripBg: strip ? getComputedStyle(strip).backgroundColor : null,
       };
     });
-    assert.equal(layer0Info.tabHeight, 49);
+    assert.equal(layer0Info.tabHeight, 83);
     assert.equal(layer0Info.activeId, 'home');
     assert.equal(layer0Info.stripBg, 'rgb(18, 52, 86)', '主层应用宿主状态栏声明色 #123456');
-    assert.ok(layer0Info.leadCy !== null && layer0Info.leadCy > 650 && layer0Info.leadCy < 795,
+    assert.ok(layer0Info.leadCy !== null && layer0Info.leadCy > 650 && layer0Info.leadCy < 761,
       'P25 锚点位置应在内容区底部且不落入 Tab 栏: ' + layer0Info.leadCy);
+    await assertTabBarSafeArea('b-app', 34, 844);
     const frame0Safe = await evalTopFrame(`({
       bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
       innerH: window.innerHeight,
     })`);
     assert.equal(frame0Safe.bottom, '0px', '主 Tab 层 iframe bottom safeArea 置 0');
-    assert.equal(frame0Safe.innerH, 795, '主 Tab 层视口高度只扣除 Tab(49)=795，外壳状态栏与底栏不占高');
+    assert.equal(frame0Safe.innerH, 761, '主 Tab 层视口高度扣除 Tab(49) 与底部安全区(34)=761');
+
+    const androidFrameSelector = `${board('b-android')} .device-stack-layer[data-stack-top="true"] iframe`;
+    if (!(await b.query(androidFrameSelector + '[data-miyoo-bridge="ready"]'))) {
+      await b.evaluate(() => {
+        document.querySelector('[data-board="b-android"] .board-title')?.click();
+      });
+      await b.wait(androidFrameSelector + '[data-miyoo-bridge="ready"]');
+    }
+    await assertTabBarSafeArea('b-android', 24, 915);
+    const androidFrameSafe = await evalTopFrame(`({
+      bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
+      innerH: window.innerHeight,
+    })`, androidFrameSelector);
+    assert.equal(androidFrameSafe.bottom, '0px', 'Android 主 Tab 层 iframe bottom safeArea 置 0');
+    assert.equal(androidFrameSafe.innerH, 842, 'Android 主 Tab 层视口高度扣除 Tab(49) 与底部手势区(24)=842');
 
     // 2. 点击未配置页面的 Tab「我的」，属性面板显示诊断；点击「购物袋」切换并保持第 1 层
     await b.click(`${board('b-app')} .device-tab[data-tab-id="me"]`);

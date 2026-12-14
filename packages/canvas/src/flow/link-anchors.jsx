@@ -1,6 +1,6 @@
 import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { useViewportStore } from '@xyflow/react';
-import { TAB_BAR_HEIGHT } from '../board/app-stack.mjs';
+import { tabBarTotalHeight } from '../board/app-stack.mjs';
 import { useLinkAnchorUpdates } from '../board/board-bridge';
 import { LinkLeadLayer } from '../ui/icons';
 
@@ -86,8 +86,9 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
         const board = tabOnTop ? boardsById.get(edge.from) : null;
         if (tabOnTop && board) {
           const ch = Math.max(1, board.h);
-          if (ch > TAB_BAR_HEIGHT) {
-            viewport = { w: entry.viewport.w, h: entry.viewport.h * (ch / (ch - TAB_BAR_HEIGHT)) };
+          const tabHeight = tabBarTotalHeight(board.device);
+          if (ch > tabHeight) {
+            viewport = { w: entry.viewport.w, h: entry.viewport.h * (ch / (ch - tabHeight)) };
           }
         }
         resolved.set(edge.id, { ...entry, viewport });

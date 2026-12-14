@@ -150,7 +150,10 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .device-stack-layer[data-stack-parked="true"] { visibility: hidden; pointer-events: none; }
 .device-layer-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .device-tabbar {
-  flex: none; height: 49px; display: flex; align-items: stretch; justify-content: space-around;
+  flex: none; box-sizing: border-box;
+  height: calc(49px + var(--device-safe-bottom, 0px));
+  padding-bottom: var(--device-safe-bottom, 0px);
+  display: flex; align-items: stretch; justify-content: space-around;
   background: var(--colors-device-light); color: var(--colors-device-muted);
   box-shadow: inset 0 1px 0 var(--edge-weak);
 }

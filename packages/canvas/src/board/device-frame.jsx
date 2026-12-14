@@ -204,6 +204,7 @@ function LiveLayer({
           interactive={interactive && isTop}
           mode={mode}
           theme={board.theme}
+          bottomInset={deviceBottom}
           onSelectTab={onSelectTab}
         />
       )}
@@ -547,10 +548,10 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
     leftTone = appearance?.leftTone ?? defaultTone;
     rightTone = appearance?.rightTone ?? defaultTone;
   }
-  const bottomTone = appearance?.bottomTone ?? defaultTone;
+  const bottomTone = tabBar && activeLayerIndex === 0 ? defaultTone : (appearance?.bottomTone ?? defaultTone);
 
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
-    style={{ '--screen-width': w + 'px', width: w, height: h }}>
+    style={{ '--screen-width': w + 'px', '--device-safe-bottom': bottom + 'px', width: w, height: h }}>
     {statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>

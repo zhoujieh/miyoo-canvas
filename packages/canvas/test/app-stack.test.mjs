@@ -14,6 +14,8 @@ import {
   pushStackLayer,
   resolveTabUrl,
   switchStackTab,
+  TAB_BAR_HEIGHT,
+  tabBarTotalHeight,
 } from '../src/board/app-stack.mjs';
 
 test('normalizeTabBar 校验结构、重复 id、未知 icon 与路径', () => {
@@ -143,4 +145,13 @@ test('压栈保留转场方式：默认从右侧移入，弹出页从底部移�
   assert.equal(state.exitingLayer.presentation, 'present');
   state = pushStackLayer(state, { url: 'http://x/c', presentation: 'weird' });
   assert.equal(state.layers.at(-1).presentation, 'push');
+});
+
+test('tabBarTotalHeight 叠加设备底部安全区高度', () => {
+  assert.equal(TAB_BAR_HEIGHT, 49);
+  assert.equal(tabBarTotalHeight(null), 49);
+  assert.equal(tabBarTotalHeight({ bottom: 0 }), 49);
+  assert.equal(tabBarTotalHeight({ bottom: 34 }), 83);
+  assert.equal(tabBarTotalHeight({ bottom: 24 }), 73);
+  assert.equal(tabBarTotalHeight({ bottom: 21 }), 70);
 });

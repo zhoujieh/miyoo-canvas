@@ -1,15 +1,17 @@
 import React from 'react';
 import { Glyph } from '../ui/icons';
 
-export function AppTabBar({ tabBar, activeId, interactive, mode, theme, onSelectTab }) {
+export function AppTabBar({ tabBar, activeId, interactive, mode, theme, bottomInset = 0, onSelectTab }) {
   if (!tabBar?.items?.length) return null;
   const canInteract = Boolean(interactive && mode === 'preview');
+  const safeBottom = Number.isFinite(bottomInset) && bottomInset > 0 ? bottomInset : 0;
   return (
     <nav
       className="device-tabbar"
       aria-label="应用标签栏"
       data-board-theme={theme}
       data-interactive={canInteract}
+      style={safeBottom > 0 ? { '--device-safe-bottom': `${safeBottom}px` } : undefined}
     >
       {tabBar.items.map((item, index) => {
         const isActive = item.id === activeId;
