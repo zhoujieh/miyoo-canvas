@@ -600,3 +600,218 @@ test('M2 & 建议3 & 建议4: 手写绑定与动态会话并存、显式绑定�
     connectedAgents: [],
   }), /未找到已连接/);
 });
+
+test('二次返修1: 动态批次拒绝只带公开 agentId 无会话的读取、接单与回执', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-dyn-auth-'));
+  const oldHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = path.join(temp, 'home');
+  const proj = path.join(temp, 'proj');
+  const profileDir = path.join(temp, 'profile');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  t.after(async () => {
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const projectId = projectIdFor(await realpath(proj));
+  const sessionId = 'orca_session_id:abababab-1111-4222-8333-cdcdcdcdcdcd';
+  const dynAgentId = expectedOrcaAgentId(sessionId);
+
+  const draft = await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: null,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'checkout-flow',
+      route: '/checkout',
+      selector: '.pay-btn',
+      changes: [{ prop: 'color', before: '#000', after: '#222' }],
+    },
+  });
+  const item = draft.data.items.find(entry => entry.kind === 'style');
+  assert.ok(item);
+
+  const hostAdapter = {
+    async preflight() { return { ok: true }; },
+    async send() { return { ok: true, requestId: 'req-dyn-1' }; },
+  };
+  const notifyRes = await notifyChanges({
+    projectDir: proj,
+    profileDir,
+    body: { projectId, targetAgentId: dynAgentId },
+    hostAdapter,
+    connectedAgents: [{ agentId: dynAgentId, name: 'Claude', sessionId }],
+  });
+  assert.equal(notifyRes.statusCode, 200);
+  const batchId = notifyRes.batchId;
+
+  const sessionlessCaller = { agentId: dynAgentId };
+  const wrongSessionCaller = { agentId: dynAgentId, sessionId: 'orca_session_id:efefefef-4444-4555-8666-777777777777' };
+
+  await assert.rejects(() => agentGetChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: sessionlessCaller,
+    batchId,
+  }), err => err.status === 403);
+
+  await assert.rejects(() => agentGetChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: sessionlessCaller,
+  }), err => err.status === 403);
+
+  await assert.rejects(() => agentAckChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: sessionlessCaller,
+    batchId,
+  }), err => err.status === 403);
+
+  await assert.rejects(() => agentReportChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: sessionlessCaller,
+    batchId,
+    results: [{ id: item.id, revision: item.revision, summary: '越权回执' }],
+  }), err => err.status === 403);
+
+  // 错误会话同样被拒
+  await assert.rejects(() => agentGetChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: wrongSessionCaller,
+    batchId,
+  }), err => err.status === 403);
+
+  // 持有正确会话时可读可接单可回执；接单后只带公开 agentId 仍不可越权提交回执
+  const got = await agentGetChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: { sessionId },
+    batchId,
+  });
+  assert.equal(got.batch.batchId, batchId);
+
+  const ack = await agentAckChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: { sessionId },
+    batchId,
+  });
+  assert.equal(ack.ok, true);
+
+  await assert.rejects(() => agentReportChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: sessionlessCaller,
+    batchId,
+    results: [{ id: item.id, revision: item.revision, summary: '接单后越权回执' }],
+  }), err => err.status === 403);
+
+  const rep = await agentReportChanges({
+    projectDir: proj,
+    profileDir,
+    trustedCaller: { agentId: dynAgentId, sessionId },
+    batchId,
+    results: [{ id: item.id, revision: item.revision, summary: '合法回执' }],
+  });
+  assert.equal(rep.ok, true);
+});
+
+test('建议2: profile.json 已绑定 agentId 禁止无会话或错会话抢先登记；名额满时优先淘汰无会话条目', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-s2-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHomeDir = path.join(temp, 'home');
+  process.env.MIYOO_HOME = miyooHomeDir;
+  const proj = path.join(temp, 'proj');
+  const profileDir = path.join(temp, 'profile');
+  await mkdir(profileDir, { recursive: true });
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  const realProj = await realpath(proj);
+  const projectId = projectIdFor(realProj);
+
+  const boundSession = 'orca_session_id:77777777-1111-4111-8111-111111111111';
+  const otherSession = 'orca_session_id:88888888-2222-4222-8222-222222222222';
+  const victimSession = 'orca_session_id:99999999-3333-4333-8333-333333333333';
+
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: '建议2 登记保护测试',
+    'x-agent-bindings': {
+      defaultAgent: {
+        agentId: 'agent-manual',
+        label: '手写默认',
+        host: 'orca',
+        sessionId: boundSession,
+      },
+    },
+  }, null, 2));
+
+  const app = await start({ project: proj, profile: profileDir, port: 0, miyooHome: miyooHomeDir });
+  t.after(async () => {
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const postAgent = (body, headers = {}) => fetch(`${app.origin}/${app.slug}/api/agents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: app.origin, ...headers },
+    body: JSON.stringify(body),
+  });
+
+  // 1) 无会话或错会话抢先登记 profile.json 中绑定的 agentId 必须被拒
+  assert.equal((await postAgent({ agentId: 'agent-manual', name: 'Squatter', projectId })).status, 403);
+  assert.equal((await postAgent({ agentId: 'agent-manual', name: 'Wrong', sessionId: otherSession, projectId })).status, 403);
+
+  // 持有绑定会话可正常登记，且在场心跳受租约保护
+  const manualRes = await postAgent({ agentId: 'agent-manual', name: 'Manual', sessionId: boundSession, projectId });
+  assert.equal(manualRes.status, 200);
+  const manualToken = (await manualRes.json()).leaseToken;
+
+  // 2) 用 31 个无会话条目占满剩余 32 个名额后，第 33 个无会话登记 429，但合法会话型登记应淘汰无会话条目并成功
+  for (let i = 0; i < 31; i += 1) {
+    const r = await postAgent({ agentId: `anon-${i}`, name: `Anon ${i}`, projectId });
+    assert.equal(r.status, 200);
+  }
+  assert.equal((await postAgent({ agentId: 'anon-overflow', name: 'Anon Overflow', projectId })).status, 429);
+
+  const legitId = expectedOrcaAgentId(victimSession);
+  const legitRes = await postAgent({ agentId: legitId, name: 'Legit Session', sessionId: victimSession, projectId });
+  assert.equal(legitRes.status, 200);
+  const snapshot = await (await fetch(`${app.origin}/${app.slug}/api/agents`)).json();
+  assert.equal(snapshot.agents.length, 32);
+  assert.ok(snapshot.agents.some(a => a.agentId === legitId));
+  assert.ok(snapshot.agents.some(a => a.agentId === 'agent-manual'));
+
+  // 3) 当所有 32 个槽位都已有会话时，再登记新会话应返回 429
+  const reg = createAgentRegistry(() => {}, { expectedProjectId: 'proj-sess-cap' });
+  t.after(() => reg.close());
+  for (let i = 0; i < 32; i += 1) {
+    const sid = `orca_session_id:${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`;
+    reg.register({
+      agentId: expectedOrcaAgentId(sid),
+      name: `Session ${i}`,
+      sessionId: sid,
+      projectId: 'proj-sess-cap',
+    });
+  }
+  const extraSid = 'orca_session_id:ffffffff-0000-4000-8000-000000000000';
+  assert.throws(() => reg.register({
+    agentId: expectedOrcaAgentId(extraSid),
+    name: 'Extra',
+    sessionId: extraSid,
+    projectId: 'proj-sess-cap',
+  }), { status: 429 });
+
+  assert.equal((await fetch(`${app.origin}/${app.slug}/api/agents/${encodeURIComponent('agent-manual')}`, {
+    method: 'DELETE',
+    headers: { 'X-Miyoo-Agent-Token': manualToken },
+  })).status, 200);
+});

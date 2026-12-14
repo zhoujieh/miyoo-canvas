@@ -666,16 +666,15 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
       const profileDir = resolveEffectiveProfileDir(meta);
-      const allowCustomSession = async (agentId, sessionId) => {
-        if (!profileDir || !agentId || !sessionId) return false;
+      const resolveBoundAgent = async agentId => {
+        if (!profileDir || !agentId) return null;
         const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
-        if (!profile) return false;
+        if (!profile) return null;
         const collected = collectBoundAgents({ profile, projectId: meta.projectId });
-        if (!collected.ok) return false;
-        const bound = collected.agents.get(agentId);
-        return Boolean(bound?.ok && bound.sessionId === sessionId);
+        if (!collected.ok) return null;
+        return collected.agents.get(agentId) ?? null;
       };
-      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin, { allowCustomSession });
+      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin, { resolveBoundAgent });
       return json(response, status, body, headers);
     }
     if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {

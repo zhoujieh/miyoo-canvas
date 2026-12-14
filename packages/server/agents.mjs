@@ -113,7 +113,20 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
     if (prune(Date.now())) broadcast(snapshot());
   }, 2000).unref();
 
-  function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false } = {}) {
+  function evictSessionless() {
+    let victimId = null;
+    let earliestExpiry = Infinity;
+    for (const [id, entry] of agents) {
+      if (!entry.sessionId && entry.expiresAt < earliestExpiry) {
+        earliestExpiry = entry.expiresAt;
+        victimId = id;
+      }
+    }
+    if (!victimId) return false;
+    return agents.delete(victimId);
+  }
+
+  function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false, boundAgent = null } = {}) {
     const validated = validateAgentInput(input, expectedProjectId);
     const now = Date.now();
     const pruned = prune(now);
@@ -122,8 +135,21 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       throw new AgentRegistryError(status, message);
     };
 
+    let customSessionAllowed = Boolean(allowCustomSession);
+    if (boundAgent) {
+      if (!boundAgent.ok) {
+        fail(403, boundAgent.message || '该 Agent ID 在 profile.json 中的绑定无效，拒绝登记');
+      }
+      if (boundAgent.sessionId) {
+        if (validated.sessionId !== boundAgent.sessionId) {
+          fail(403, '已绑定在 profile.json 的 Agent ID 只能使用其绑定会话登记');
+        }
+        customSessionAllowed = true;
+      }
+    }
+
     if (validated.sessionId) {
-      if (validated.agentId !== expectedOrcaAgentId(validated.sessionId) && !allowCustomSession) {
+      if (validated.agentId !== expectedOrcaAgentId(validated.sessionId) && !customSessionAllowed) {
         fail(403, '会话型 Agent ID 与 Orca 会话身份不匹配');
       }
       for (const [id, entry] of agents) {
@@ -135,6 +161,7 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       fail(422, 'orca- 前缀的 Agent ID 必须提供对应的 Orca 会话 ID');
     }
 
+    let evicted = false;
     const existing = agents.get(validated.agentId);
     if (existing) {
       if (existing.sessionId !== validated.sessionId) {
@@ -144,7 +171,11 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
         fail(403, 'Agent 租约令牌缺失或无效');
       }
     } else if (agents.size >= MAX_AGENTS) {
-      fail(429, '已连接 Agent 已达上限');
+      if (validated.sessionId && evictSessionless()) {
+        evicted = true;
+      } else {
+        fail(429, '已连接 Agent 已达上限');
+      }
     }
 
     const nextLeaseToken = existing?.leaseToken ?? randomBytes(24).toString('hex');
@@ -162,6 +193,7 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
     };
     agents.set(validated.agentId, next);
     const changed = pruned
+      || evicted
       || !existing
       || existing.name !== next.name
       || existing.agentType !== next.agentType
@@ -263,7 +295,7 @@ async function readBody(request) {
   }
 }
 
-export async function handleAgents(registry, request, pathname, origin, { allowCustomSession = null } = {}) {
+export async function handleAgents(registry, request, pathname, origin, { allowCustomSession = null, resolveBoundAgent = null } = {}) {
   const collection = pathname === '/api/agents';
   const allow = collection ? 'GET, POST' : 'DELETE';
   try {
@@ -280,6 +312,9 @@ export async function handleAgents(registry, request, pathname, origin, { allowC
     const leaseToken = typeof rawToken === 'string' ? rawToken : null;
     if (collection) {
       const body = await readBody(request);
+      const boundAgent = typeof body?.agentId === 'string' && typeof resolveBoundAgent === 'function'
+        ? await resolveBoundAgent(body.agentId)
+        : null;
       const allowed = body?.sessionId && typeof allowCustomSession === 'function'
         ? Boolean(await allowCustomSession(body?.agentId, body?.sessionId))
         : false;
@@ -287,6 +322,7 @@ export async function handleAgents(registry, request, pathname, origin, { allowC
         leaseToken,
         requireLease: true,
         allowCustomSession: allowed,
+        boundAgent,
       });
       return { status: 200, body: { ok: true, agent, leaseToken: issuedToken } };
     }

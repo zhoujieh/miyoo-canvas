@@ -467,6 +467,15 @@ test('M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头�
   });
   assert.equal(setRes2.result.isError, undefined);
 
+  assert.ok(await waitUntil(async () => {
+    const [agentsData, presenceData] = await Promise.all([
+      fetch(`${app.origin}/${app.slug}/api/agents`).then(r => r.json()),
+      fetch(`${app.origin}/${app.slug}/api/presence`).then(r => r.json()),
+    ]);
+    const merged = mergeConnectedAndPresence(agentsData.agents, presenceData.agents);
+    const m1 = merged.find(a => a.agentId === id1);
+    return merged.length === 2 && m1?.working === true && m1?.boardId === 'cart-ready' && m1?.lastBoardId === 'cart-ready';
+  }));
   const [agentsData, presenceData] = await Promise.all([
     fetch(`${app.origin}/${app.slug}/api/agents`).then(r => r.json()),
     fetch(`${app.origin}/${app.slug}/api/presence`).then(r => r.json()),
@@ -489,6 +498,15 @@ test('M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头�
       arguments: { boardId: 'cart-ready', 'x-agent-status': 'ready' },
     },
   });
+  assert.ok(await waitUntil(async () => {
+    const [agentsAfterReady, presenceAfterReady] = await Promise.all([
+      fetch(`${app.origin}/${app.slug}/api/agents`).then(r => r.json()),
+      fetch(`${app.origin}/${app.slug}/api/presence`).then(r => r.json()),
+    ]);
+    const mergedReady = mergeConnectedAndPresence(agentsAfterReady.agents, presenceAfterReady.agents);
+    const m = mergedReady.find(a => a.agentId === id1);
+    return m && m.working === false && m.lastBoardId === 'cart-ready';
+  }));
   const [agentsAfterReady, presenceAfterReady] = await Promise.all([
     fetch(`${app.origin}/${app.slug}/api/agents`).then(r => r.json()),
     fetch(`${app.origin}/${app.slug}/api/presence`).then(r => r.json()),
@@ -551,4 +569,138 @@ test('M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头�
   const notifyData = await notifyRes.json();
   assert.equal(notifyData.batch.agentId, id2);
   assert.equal(delivered.at(-1).sessionId, s2);
+});
+
+test('建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍带租约令牌且失败不影响写入', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-async-presence-'));
+  const oldHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = path.join(temp, 'home');
+  const proj = path.join(temp, 'proj');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  const projectId = projectIdFor(await realpath(proj));
+
+  const sessionId = 'orca_session_id:abababab-8888-4888-8888-cdcdcdcdcdcd';
+  const expectedAgentId = 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
+  let failPresence = false;
+  let releaseFirstPresence = null;
+  let firstPresenceArrived = null;
+  const firstPresenceArrivedPromise = new Promise(resolve => { firstPresenceArrived = resolve; });
+  const firstPresenceGate = new Promise(resolve => { releaseFirstPresence = resolve; });
+  let inFlightPresence = 0;
+  let maxConcurrentPresence = 0;
+  const presenceEvents = [];
+
+  const mockServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', async () => {
+      if (req.url === '/api/projects' || req.url === '/api/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          projectDir: await realpath(proj),
+          projectId,
+          slug: 'demo',
+          projects: [{ projectId, slug: 'demo', projectDir: await realpath(proj) }],
+        }));
+        return;
+      }
+      if (req.url === '/demo/api/agents' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: true,
+          agent: { agentId: expectedAgentId },
+          leaseToken: 'lease-async-1',
+        }));
+        return;
+      }
+      if (req.url === '/demo/api/presence' && req.method === 'POST') {
+        inFlightPresence += 1;
+        maxConcurrentPresence = Math.max(maxConcurrentPresence, inFlightPresence);
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const token = req.headers['x-miyoo-agent-token'] ?? null;
+        if (presenceEvents.length === 0) {
+          firstPresenceArrived();
+          await firstPresenceGate;
+        }
+        inFlightPresence -= 1;
+        presenceEvents.push({
+          action: body.action,
+          boardId: body.boardId,
+          token,
+          failed: failPresence,
+        });
+        if (failPresence) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'presence boom' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, agent: body }));
+        return;
+      }
+      if (req.url?.startsWith('/demo/api/agents/') && req.method === 'DELETE') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise(resolve => mockServer.listen(0, '127.0.0.1', resolve));
+  const { port } = mockServer.address();
+  const origin = canvasOriginFor(port);
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const instance = serve({ input, output, project: proj, server: origin, sessionId, heartbeatMs: 60_000, agentTtlMs: 60_000 });
+  t.after(async () => {
+    releaseFirstPresence?.();
+    instance.close();
+    await new Promise(resolve => mockServer.close(resolve));
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  await sendRpc(input, output, { id: 1, method: 'initialize', params: { clientInfo: { name: 'antigravity' } } });
+
+  // 1) 首条 presence 请求被阻塞在闸门处时，连续两次 miyoo_upsert_board 仍立即返回，释放闸门后后台按顺序串行带令牌到达
+  const r1 = await sendRpc(input, output, {
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'cart-ready', 'x-agent-status': 'building' } },
+  });
+  const r2 = await sendRpc(input, output, {
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'cart-ready', 'x-agent-status': 'ready' } },
+  });
+  assert.equal(r1.result.isError, undefined);
+  assert.equal(r2.result.isError, undefined);
+  await firstPresenceArrivedPromise;
+  // 闸门未放行前，第 2 条 presence 必须仍在队列中等待，不会并发发出
+  await delay(50);
+  assert.equal(inFlightPresence, 1);
+  assert.equal(presenceEvents.length, 0);
+  releaseFirstPresence();
+
+  assert.ok(await waitUntil(() => presenceEvents.length === 2, 3000));
+  assert.equal(maxConcurrentPresence, 1);
+  assert.deepEqual(presenceEvents.map(e => ({ action: e.action, boardId: e.boardId, token: e.token })), [
+    { action: 'generating', boardId: 'cart-ready', token: 'lease-async-1' },
+    { action: 'idle', boardId: 'cart-ready', token: 'lease-async-1' },
+  ]);
+
+  // 2) 在场上报返回 500 时，miyoo_upsert_board 写入仍正常成功
+  failPresence = true;
+  const r3 = await sendRpc(input, output, {
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'cart-ready', title: '失败不影响写入' } },
+  });
+  assert.equal(r3.result.isError, undefined);
+  assert.ok(await waitUntil(() => presenceEvents.length === 3, 2000));
+  assert.equal(presenceEvents[2].action, 'editing');
+  assert.equal(presenceEvents[2].failed, true);
 });

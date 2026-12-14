@@ -1062,12 +1062,18 @@ export function createCanvasTools({
   ensureRegistered = null,
 }) {
   let pendingWrite = Promise.resolve();
+  let pendingPresence = Promise.resolve();
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
   const origin = new URL(server);
   if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
       !['localhost', CANVAS_HOSTNAME, '127.0.0.1', '[::1]'].includes(origin.hostname)) {
     throw new Error('画布服务必须使用无凭据的本机 HTTP(S) 地址');
+  }
+  function enqueuePresence(task) {
+    const next = pendingPresence.then(task, task);
+    pendingPresence = next.catch(() => {});
+    return next;
   }
   async function report(agent, remove = false, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) {
@@ -1117,8 +1123,8 @@ export function createCanvasTools({
     if (!spec) throw new Error('未知工具：' + toolName);
     checkArguments(spec.inputSchema, args);
     if (toolName === 'miyoo_guide') return loadGuideText();
-    if (toolName === 'miyoo_set_presence') return report(args);
-    if (toolName === 'miyoo_clear_presence') return report(args, true);
+    if (toolName === 'miyoo_set_presence') return enqueuePresence(() => report(args));
+    if (toolName === 'miyoo_clear_presence') return enqueuePresence(() => report(args, true));
     if (toolName === 'miyoo_register_preview') {
       const data = await requestPreviews('/api/previews', { method: 'POST', body: args, timeoutMs: 3000 });
       return {
@@ -1210,7 +1216,7 @@ export function createCanvasTools({
     const result = await writing;
     if (toolName === 'miyoo_upsert_board' && (registeredAgentId || args.agentId)) {
       const effectiveAgentId = registeredAgentId ?? args.agentId;
-      await report({
+      void enqueuePresence(() => report({
         agentId: effectiveAgentId,
         name: sanitizeDisplayName(args.agentName, 40) ?? getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
         label: args.label,
@@ -1218,7 +1224,7 @@ export function createCanvasTools({
         action: args['x-agent-status'] === 'building'
           ? 'generating'
           : (args['x-agent-status'] === 'ready' ? 'idle' : 'editing'),
-      }).catch(() => {});
+      })).catch(() => {});
     }
     return result;
   };

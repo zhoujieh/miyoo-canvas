@@ -2303,7 +2303,8 @@ async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, 
     if (trustedAgentId && batch.agentId !== trustedAgentId) continue;
     const receipt = await readDeliveryReceipt({ projectDir, profileDir, batchId: batch.batchId }).catch(() => null);
     if (trustedAgentId) {
-      if (trustedSessionId && receipt?.sessionId && receipt.sessionId !== trustedSessionId) continue;
+      if (receipt?.sessionId && receipt.sessionId !== trustedSessionId) continue;
+      if (!trustedSessionId && batch.agentId.startsWith('orca-')) continue;
       return {
         ok: true,
         agentId: batch.agentId,
