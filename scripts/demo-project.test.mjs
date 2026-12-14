@@ -174,9 +174,10 @@ test('预览命令自带上游服务，修改单接口返回 200，所有 url �
       assert.equal(changes.status, 200, '/api/changes 必须返回 200：' + changes.text);
       const profile = await readJson(path.join(profileDir, 'profile.json'));
       assert.equal(JSON.parse(changes.text).projectId, profile.id);
+      const slug = basePath.replace(/^\//, '');
       const canvas = await readJson(path.join(projectDir, 'canvas/canvas.json'));
       for (const scene of urlScenes(canvas)) {
-        const host = `${scene.source.service}--${profile.id}.${new URL(origin).host}`;
+        const host = `${scene.source.service}.${slug}.${parsedOrigin.host}`;
         const page = await request(host, scene.source.path);
         assert.equal(page.status, 200, `${scene.id} ${scene.source.path}`);
         assert.match(page.text, /__miyoo\/bridge\.js/, `${scene.id} 应注入页面桥`);

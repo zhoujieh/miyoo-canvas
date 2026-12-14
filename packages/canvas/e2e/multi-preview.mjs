@@ -131,10 +131,10 @@ try {
     ttlMs: 60_000,
   });
 
-  const projectId = initRes.projectId;
-  const mainProxyOrigin = `http://web--${projectId}.miyoo.localhost:${port}`;
-  assert.equal(regA.proxyOrigin, `http://wt-a.web--${projectId}.miyoo.localhost:${port}`);
-  assert.equal(regB.proxyOrigin, `http://wt-b.web--${projectId}.miyoo.localhost:${port}`);
+  const projectSlug = initRes.slug ?? new URL(initRes.url).pathname.replace(/^\/|\/$/g, '');
+  const mainProxyOrigin = `http://web.${projectSlug}.miyoo.localhost:${port}`;
+  assert.equal(regA.proxyOrigin, `http://wt-a.web.${projectSlug}.miyoo.localhost:${port}`);
+  assert.equal(regB.proxyOrigin, `http://wt-b.web.${projectSlug}.miyoo.localhost:${port}`);
 
   await tools('miyoo_upsert_board', {
     boardId: 'board-a',

@@ -137,6 +137,7 @@ test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪
   await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
     schema: 'miyoo/0',
     id: 'demo',
+    slug: 'demo',
     services: [{ id: 'shop-web', origin: upstreamOrigin }],
   }));
 
@@ -159,7 +160,7 @@ test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪
   app = await start({ project, profile: profileDir, port: 0 });
   const port = app.port;
   const validHost = `${CANVAS_HOSTNAME}:${port}`;
-  const validProxyHost = `shop-web--demo.${CANVAS_HOSTNAME}:${port}`;
+  const validProxyHost = `shop-web.demo.${CANVAS_HOSTNAME}:${port}`;
   assert.equal(app.origin, canvasOriginFor(port));
 
   // 注册一个 P23b 预览二级子域，验证新域名后缀下的预览路由。
@@ -177,26 +178,43 @@ test('服务端严格校验 miyoo.localhost 整串，拒绝旧域名与所有伪
   assert.equal((await rawRequest(port, '/', { headers: { Host: validProxyHost } })).status, 200);
   assert.equal((await rawRequest(port, '/', { headers: { Host: `wt-a.${validProxyHost}` } })).status, 200);
 
-  // 旧主机名（画布/主代理/二级子域）及各类伪造主机名必须全部返回 421，绝不重定向。
+  // 同域名下旧 `--` 代理地址 GET/HEAD 302 跳转到新三级/四级地址。
+  const legacyMain = await rawRequest(port, '/items?tab=hot', { headers: { Host: `shop-web--demo.${CANVAS_HOSTNAME}:${port}` } });
+  assert.equal(legacyMain.status, 302);
+  assert.equal(legacyMain.headers.location, `http://${validProxyHost}/items?tab=hot`);
+  const legacyPrev = await rawRequest(port, '/preview?v=2', {
+    method: 'HEAD',
+    headers: { Host: `wt-a.shop-web--demo.${CANVAS_HOSTNAME}:${port}` },
+  });
+  assert.equal(legacyPrev.status, 302);
+  assert.equal(legacyPrev.headers.location, `http://wt-a.${validProxyHost}/preview?v=2`);
+
+  // 旧主机名（画布/代理/子域）及各类伪造主机名必须全部返回 421，绝不重定向。
   const rejectedHosts = [
     `${LEGACY_CANVAS_HOSTNAME}:${port}`,
     LEGACY_CANVAS_HOSTNAME,
     `shop-web--demo.${LEGACY_CANVAS_HOSTNAME}:${port}`,
     `wt-a.shop-web--demo.${LEGACY_CANVAS_HOSTNAME}:${port}`,
+    `shop-web.demo.${LEGACY_CANVAS_HOSTNAME}:${port}`,
+    `wt-a.shop-web.demo.${LEGACY_CANVAS_HOSTNAME}:${port}`,
     `${CANVAS_HOSTNAME}.evil.com:${port}`,
     `${CANVAS_HOSTNAME}.evil.com`,
     `evil${CANVAS_HOSTNAME}:${port}`,
     `evil${CANVAS_HOSTNAME}`,
     CANVAS_HOSTNAME,
     `${CANVAS_HOSTNAME}:${port + 1}`,
+    `shop-web.demo.${CANVAS_HOSTNAME}`,
+    `shop-web.demo.${CANVAS_HOSTNAME}:${port + 1}`,
     `shop-web--demo.${CANVAS_HOSTNAME}`,
     `shop-web--demo.${CANVAS_HOSTNAME}:${port + 1}`,
     `x.${CANVAS_HOSTNAME}.evil.com:${port}`,
-    `shop-web--demo.${CANVAS_HOSTNAME}.evil.com:${port}`,
-    `shop-web--demo.${CANVAS_HOSTNAME.replace('.', 'x')}:${port}`,
+    `shop-web.demo.${CANVAS_HOSTNAME}.evil.com:${port}`,
+    `shop-web.demo.${CANVAS_HOSTNAME.replace('.', 'x')}:${port}`,
     `Miyoo.localhost:${port}`,
     `MIYOO.LOCALHOST:${port}`,
-    `shop-web--demo.Miyoo.localhost:${port}`,
+    `shop-web.demo.Miyoo.localhost:${port}`,
+    `Shop-web.demo.${CANVAS_HOSTNAME}:${port}`,
+    `Wt-a.shop-web.demo.${CANVAS_HOSTNAME}:${port}`,
     `Shop-web--demo.${CANVAS_HOSTNAME}:${port}`,
     `Wt-a.shop-web--demo.${CANVAS_HOSTNAME}:${port}`,
     `user@${CANVAS_HOSTNAME}:${port}`,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createLayerRecovery, matchesSnapshot, rememberPage, resumePage, trustedRoute } from '../src/board/route-recovery.mjs';
 
-const origin = 'http://app--demo.miyoo.localhost:45210';
+const origin = 'http://app.demo.miyoo.localhost:45210';
 const source = { bridgeOrigin: origin, url: origin + '/home' };
 const state = route => ({ route, url: origin + route, scrollX: 0, scrollY: 340 });
 const app = { ...source, container: { kind: 'app' } };

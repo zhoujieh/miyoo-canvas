@@ -79,7 +79,7 @@ try {
       for (const service of runtime.services) {
         const scene = doc.scenes.find(entry => entry.source?.service === service.id);
         const target = new URL(scene.source.path, service.proxyOrigin);
-        assert.equal(target.host, service.id + '--' + config.id + '.' + new URL(app.origin).host);
+        assert.equal(target.host, `${service.id}.${app.slug}.${new URL(app.origin).host}`);
         const page = await request(target);
         assert.equal(page.status, 200);
         assert.match(page.text, /__miyoo\/bridge\.js/);

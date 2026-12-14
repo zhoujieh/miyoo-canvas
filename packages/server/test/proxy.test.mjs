@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../server.mjs';
-import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, stripQueryParamRaw } from '../proxy.mjs';
+import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, rewriteSetCookie, stripQueryParamRaw } from '../proxy.mjs';
 
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -31,7 +31,7 @@ async function fixture(t, serve = (req, res) => res.end(req.url)) {
   const app = await start({ project, profile: profileDir, port: 0 });
   const address = app.server.address();
   const canvasHost = new URL(app.origin).host;
-  const host = 'shop-web--demo.' + canvasHost;
+  const host = `shop-web.${app.slug}.${canvasHost}`;
   const proxyOrigin = 'http://' + host;
 
   t.after(async () => {
@@ -76,8 +76,8 @@ test('代理 Host 精确匹配、请求头改写、响应错误与回环监听',
   assert.equal(headers.referer, f.origin + '/ref?q=2');
   assert.equal(headers['accept-encoding'], 'identity');
   assert.equal(url, '/items?q=1');
-  for (const host of ['localhost:' + f.address.port, f.host + '1', 'a.b.' + f.host, 'xn--bad.' + f.host, 'a--b.' + f.host, 'other--demo.' + f.canvasHost]) {
-    assert.equal((await f.request('/', { headers: { Host: host } })).status, 421);
+  for (const badHost of ['localhost:' + f.address.port, f.host + '1', 'a.b.' + f.host, 'xn--bad.' + f.host, 'a--b.' + f.host, `other.${f.app.slug}.` + f.canvasHost, `other--demo.` + f.canvasHost]) {
+    assert.equal((await f.request('/', { headers: { Host: badHost } })).status, 421);
   }
   assert.equal((await f.request('/', { headers: { Host: 'sub.' + f.host } })).status, 503);
   f.service.proxy = false;
@@ -120,7 +120,10 @@ test('多策略 CSP、隔离头、Cookie 与保留其余响应指令', async t =
   assert.equal(headers['x-frame-options'], undefined);
   assert.equal(headers['content-security-policy'], "script-src 'self'; sandbox allow-scripts, default-src 'none'; style-src 'self'");
   assert.equal(headers['origin-agent-cluster'], '?1');
-  assert.deepEqual(headers['set-cookie'], ['first=1; SameSite=Lax', 'second=2; Path=/; HttpOnly']);
+  assert.deepEqual(headers['set-cookie'], [
+    `first=1; Domain=${f.app.slug}.miyoo.localhost; SameSite=Lax`,
+    `second=2; Path=/; Domain=${f.app.slug}.miyoo.localhost; HttpOnly`,
+  ]);
   f.profile.policy = { stripFrameHeaders: false, stripCspSandbox: true };
   f.service.originAgentCluster = false;
   await f.configure();
@@ -379,7 +382,7 @@ test('画布仅放行登记代理与显式直连来源，摘要隐藏本机配�
   assert.equal(runtime.id, 'demo');
   assert.deepEqual(runtime.policy.liveBudget, {});
   assert.doesNotMatch(JSON.stringify(runtime), /codeRoot|local-only|private|aliases/);
-  assert.deepEqual(frameSources({ view: canvas }, proxyRuntime(f.profile, f.canvasHost)).split(' ').sort(),
+  assert.deepEqual(frameSources({ view: canvas }, proxyRuntime(f.profile, f.canvasHost, [], f.app.slug)).split(' ').sort(),
     [f.proxyOrigin, 'http://127.0.0.1:4321', 'https://example.invalid:443'].sort());
   assert.equal(frameSources({ view: { scenes: [] } }, proxyRuntime(undefined, f.canvasHost)), "'none'");
 });
@@ -824,9 +827,223 @@ test('Refs #57: 模拟开启 Host/Origin 校验的 WDS 经反代子域握手 soc
   const seenBeforeBadHost = seen.length;
   assert.equal((await f.request('/sockjs-node/info', { headers: { Host: f.canvasHost } })).status, 404);
   await assert.rejects(connectSockjsWs(f.canvasHost, f.proxyOrigin), { code: 'ECONNRESET' });
-  for (const badHost of ['other--demo.' + f.canvasHost, 'evil.example:' + f.address.port]) {
+  for (const badHost of [`other.${f.app.slug}.` + f.canvasHost, 'other--demo.' + f.canvasHost, 'evil.example:' + f.address.port]) {
     assert.equal((await f.request('/sockjs-node/info', { headers: { Host: badHost } })).status, 421);
     await assert.rejects(connectSockjsWs(badHost, f.proxyOrigin), { code: 'ECONNRESET' });
   }
   assert.equal(seen.length, seenBeforeBadHost, '错误 Host 或主域请求不得到达上游');
+});
+
+test('rewriteSetCookie 按项目域收窄、保留 Host-only、处理空 Domain 与 shareCookies 关闭', () => {
+  const projectDomain = 'shopa.miyoo.localhost';
+  assert.equal(
+    rewriteSetCookie('sid=abc; Path=/; HttpOnly', projectDomain),
+    'sid=abc; Path=/; HttpOnly',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; Domain=miyoo.localhost; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; Domain=localhost; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; Domain=.other.miyoo.localhost; Domain=evil.com; HttpOnly', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; HttpOnly',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; Domain=; Path=/', projectDomain),
+    'sid=abc; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('note=Domain=foo; Path=/', projectDomain),
+    'note=Domain=foo; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; Domain=shopa.miyoo.localhost; Path=/', null),
+    'sid=abc; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('__Host-sid=abc; Domain=miyoo.localhost; Secure; Path=/', projectDomain),
+    '__Host-sid=abc; Secure; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('__host-sid=abc; Domain=shopa.miyoo.localhost; Secure; Path=/', projectDomain),
+    '__host-sid=abc; Secure; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('__Host-sid=abc; Secure; Path=/', projectDomain),
+    '__Host-sid=abc; Secure; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; DOMAIN=.com; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; domain = "x.y"; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc;\tdomain\t=\texample.com ; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+});
+
+test('同项目 Cookie 共享策略、单服务关闭共享、跨项目隔离及旧 -- 地址 302 跳转', async t => {
+  const base = await mkdtemp(path.join(tmpdir(), 'miyoo-cookie-scope-'));
+  const miyooHome = path.join(base, 'miyoo-home');
+  const prevHome = process.env.MIYOO_HOME;
+  process.env.MIYOO_HOME = miyooHome;
+
+  const handleUpstream = (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/set-shared') {
+      res.writeHead(200, {
+        'Content-Type': 'text/plain',
+        'Set-Cookie': [
+          'project_sess=ok1; Domain=miyoo.localhost; Path=/',
+          'root_wide=ok2; Domain=localhost; Path=/',
+          'host_only=ok3; Path=/; HttpOnly',
+        ],
+      });
+      return res.end('ok');
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('normal');
+  };
+  const upServers = await Promise.all(['portal', 'app', 'isolated', 'direct', 'preview'].map(async () => {
+    const srv = http.createServer(handleUpstream);
+    await new Promise(resolve => srv.listen(0, '127.0.0.1', resolve));
+    return srv;
+  }));
+  const [upPortal, upApp, upIsolated, upDirect, upPreview] = upServers.map(s => `http://127.0.0.1:${s.address().port}`);
+
+  const projectA = path.join(base, 'shop-a');
+  const profileA = path.join(base, 'profile-a');
+  const projectB = path.join(base, 'shop-b');
+  const profileB = path.join(base, 'profile-b');
+  await Promise.all([
+    cp(example, path.join(projectA, 'canvas'), { recursive: true }),
+    cp(example, path.join(projectB, 'canvas'), { recursive: true }),
+    mkdir(profileA, { recursive: true }),
+    mkdir(profileB, { recursive: true }),
+  ]);
+  await writeFile(path.join(profileA, 'profile.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    id: 'legacy-a',
+    slug: 'shopa',
+    services: [
+      { id: 'portal', origin: upPortal },
+      { id: 'app', origin: upApp },
+      { id: 'isolated', origin: upIsolated, shareCookies: false },
+      { id: 'direct', proxy: false, origin: upDirect },
+    ],
+  }));
+  await writeFile(path.join(profileB, 'profile.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    id: 'legacy-b',
+    slug: 'shopb',
+    services: [{ id: 'portal', origin: upPortal }],
+  }));
+
+  let app = null;
+  t.after(async () => {
+    app?.server.closeAllConnections();
+    for (const srv of upServers) srv.closeAllConnections();
+    await Promise.all([
+      app?.close().catch(() => {}),
+      ...upServers.map(srv => new Promise(resolve => srv.close(resolve))),
+    ]);
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(base, { recursive: true, force: true });
+  });
+
+  app = await start({ project: projectA, profile: profileA, port: 0 });
+  const regB = await fetch(app.origin + '/api/projects/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectDir: projectB, profileDir: profileB, slug: 'shopb' }),
+  });
+  assert.equal(regB.status, 200);
+
+  const canvasHost = new URL(app.origin).host;
+  const reqRaw = (hostHeader, reqPath = '/set-shared', method = 'GET') => new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: app.port,
+      path: reqPath,
+      method,
+      headers: { Host: hostHeader },
+    }, async res => {
+      const chunks = [];
+      for await (const c of res) chunks.push(c);
+      resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
+  // 1) 同项目默认服务将 Domain=miyoo.localhost / Domain=localhost 收窄到 <slug>.miyoo.localhost，不带 Domain 保持 Host-only。
+  const resA = await reqRaw(`portal.shopa.${canvasHost}`);
+  assert.equal(resA.status, 200);
+  assert.deepEqual(resA.headers['set-cookie'], [
+    'project_sess=ok1; Domain=shopa.miyoo.localhost; Path=/',
+    'root_wide=ok2; Domain=shopa.miyoo.localhost; Path=/',
+    'host_only=ok3; Path=/; HttpOnly',
+  ]);
+
+  // 2) 同项目内子工作树预览服务继承共享域 <slug>.miyoo.localhost。
+  const prevReg = await fetch(app.origin + '/shopa/api/previews', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ previewId: 'wt-1', serviceId: 'app', origin: upPreview, agentName: 'Codex', label: 'wt-1' }),
+  });
+  assert.equal(prevReg.status, 200);
+  const resPrev = await reqRaw(`wt-1.app.shopa.${canvasHost}`);
+  assert.equal(resPrev.status, 200);
+  assert.deepEqual(resPrev.headers['set-cookie'], [
+    'project_sess=ok1; Domain=shopa.miyoo.localhost; Path=/',
+    'root_wide=ok2; Domain=shopa.miyoo.localhost; Path=/',
+    'host_only=ok3; Path=/; HttpOnly',
+  ]);
+
+  // 3) 单服务关闭共享 (shareCookies: false) 剥离所有 Domain，保持仅当前服务可用。
+  const resIso = await reqRaw(`isolated.shopa.${canvasHost}`);
+  assert.equal(resIso.status, 200);
+  assert.deepEqual(resIso.headers['set-cookie'], [
+    'project_sess=ok1; Path=/',
+    'root_wide=ok2; Path=/',
+    'host_only=ok3; Path=/; HttpOnly',
+  ]);
+
+  // 4) 另一个项目收到各自项目域 <slugB>.miyoo.localhost，互不串扰。
+  const resB = await reqRaw(`portal.shopb.${canvasHost}`);
+  assert.equal(resB.status, 200);
+  assert.deepEqual(resB.headers['set-cookie'], [
+    'project_sess=ok1; Domain=shopb.miyoo.localhost; Path=/',
+    'root_wide=ok2; Domain=shopb.miyoo.localhost; Path=/',
+    'host_only=ok3; Path=/; HttpOnly',
+  ]);
+
+  // 5) 已有仅存 service + path 的 canvas.json 无需改动即可匹配新地址；旧 `--` 地址返回 302 跳转并拒绝直连/非法路径。
+  const statusRes = await fetch(app.origin + '/shopa/api/canvas');
+  const statusJson = await statusRes.json();
+  assert.equal(statusJson.runtime.services.find(s => s.id === 'portal').proxyOrigin, `http://portal.shopa.${canvasHost}`);
+  assert.equal(statusJson.runtime.services.find(s => s.id === 'isolated').shareCookies, false);
+
+  const redirMain = await reqRaw(`portal--legacy-a.${canvasHost}`, '/items?q=1&tag=a');
+  assert.equal(redirMain.status, 302);
+  assert.equal(redirMain.headers.location, `http://portal.shopa.${canvasHost}/items?q=1&tag=a`);
+  const redirB = await reqRaw(`portal--legacy-b.${canvasHost}`, '/home', 'HEAD');
+  assert.equal(redirB.status, 302);
+  assert.equal(redirB.headers.location, `http://portal.shopb.${canvasHost}/home`);
+  const redirPrev = await reqRaw(`wt-1.app--legacy-a.${canvasHost}`, '/checkout');
+  assert.equal(redirPrev.status, 302);
+  assert.equal(redirPrev.headers.location, `http://wt-1.app.shopa.${canvasHost}/checkout`);
+  assert.equal((await reqRaw(`direct--legacy-a.${canvasHost}`, '/')).status, 421);
+  assert.equal((await reqRaw(`unknown--legacy-a.${canvasHost}`, '/')).status, 421);
+  assert.equal((await reqRaw(`portal--legacy-a.${canvasHost}`, '/', 'POST')).status, 421);
+  assert.equal((await reqRaw(`portal--legacy-a.${canvasHost}`, '//evil.invalid')).status, 400);
 });

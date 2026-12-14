@@ -127,7 +127,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 
 多个 Agent 在不同子工作树并行开发时，画布描述文件始终写回主检出目录 `canvas/`，本地服务通过独立「预览」隔离展示：
 
-1. **登记与续期预览**：调用 `miyoo_register_preview({ serviceId, origin, agentName, label, previewId?, ttlMs? })` 向画布服务登记纯内存预览（默认 TTL `60s`，支持 `5_000..300_000` ms 心跳续期）。返回 `previewId`、反代二级子域 `proxyOrigin`（`<previewId>.<service>--<project>.miyoo.localhost:<port>`）以及可用空闲端口建议 `suggestedPort`。
+1. **登记与续期预览**：调用 `miyoo_register_preview({ serviceId, origin, agentName, label, previewId?, ttlMs? })` 向画布服务登记纯内存预览（默认 TTL `60s`，支持 `5_000..300_000` ms 心跳续期）。返回 `previewId`、反代三级子域 `proxyOrigin`（`<previewId>.<service>.<slug>.miyoo.localhost:<port>`）以及可用空闲端口建议 `suggestedPort`。
 2. **绑定到画板**：调用 `miyoo_upsert_board` 时传 `preview: "<previewId>"` 写入 `board['x-preview']`；未绑定的画板继续使用主预览。
 3. **解绑回主预览**：合入主分支或改用主服务时，传 `preview: null` 移除 `x-preview`；省略 `preview` 参数则保持原有绑定不变。
 4. **掉线与恢复行为**：预览 TTL 过期或调用 `miyoo_unregister_preview` 下线后，绑定该预览的画板会明确显示「预览已下线」，**不会自动改绑回主预览或清理画板**；使用相同 `previewId` 重新登记后会自动恢复显示。

@@ -32,7 +32,7 @@ test('快照请求需要画布同源 POST，且只接受当前项目的 URL 画�
     .then(reply => assert.equal(reply.status, status));
   await fail({ method: 'GET', headers: request.headers }, 405);
   await fail({ method: 'POST', headers: {} }, 403);
-  await fail({ method: 'POST', headers: { origin: 'http://site--test.' + host } }, 403);
+  await fail({ method: 'POST', headers: { origin: 'http://site.test.' + host } }, 403);
   await fail({ ...request, headers: { origin, 'sec-fetch-site': 'same-site' } }, 403);
   for (const id of ['unknown', 'image']) {
     assert.equal((await boardSnapshot(request, endpoint(id), origin, () => data)).status, 404);
@@ -53,7 +53,7 @@ test('快照使用配置的来源、尺寸和主题，合并并发并按版本�
     assert.equal(calls, 0, '方向预读未命中时不渲染');
     const replies = await Promise.all([get('&url=http://example.com/'), get(''), get('')]);
     assert.deepEqual(replies.map(({ status, body }) => [status, body.toString()]), [[200, '1'], [200, '1'], [200, '1']]);
-    assert.deepEqual(captured, [{ url: 'http://site--test.' + host + '/order?mode=dark', width: 380,
+    assert.deepEqual(captured, [{ url: 'http://site.test.' + host + '/order?mode=dark', width: 380,
       height: 640, theme: 'dark', themeVia: 'query' }]);
     assert.equal((await get('&cached=1')).body.toString(), '1');
     assert.equal((await get('&cached=1', 'v2')).status, 204);
@@ -68,7 +68,7 @@ test('快照使用配置的来源、尺寸和主题，合并并发并按版本�
 test('代理 Host 无法调用画布快照接口', async () => {
   const app = await start({ port: 0 });
   try {
-    const proxy = app.origin.replace('miyoo.localhost', 'site--test.miyoo.localhost');
+    const proxy = app.origin.replace('miyoo.localhost', 'site.test.miyoo.localhost');
     const response = await fetch(proxy + '/api/board-snapshot?id=demo', { method: 'POST', headers: { Origin: app.origin } });
     assert.equal(response.status, 421);
   } finally {
@@ -111,8 +111,8 @@ test('App 入口快照使用全屏设备和已登记服务，配置不同不能�
   try {
     assert.equal((await get('1', '&url=http://example.com/&route=/elsewhere', 'app-a')).status, 200);
     assert.deepEqual(renders[0], {
-      url: 'http://site--test.' + host + '/order', width: 390, height: 844, theme: 'dark', themeVia: null,
-      app: { id: 'demo', origin, slug: 'app-a', bridgeOrigin: 'http://site--test.' + host, params: ['version'] },
+      url: 'http://site.test.' + host + '/order', width: 390, height: 844, theme: 'dark', themeVia: null,
+      app: { id: 'demo', origin, slug: 'app-a', bridgeOrigin: 'http://site.test.' + host, params: ['version'] },
     });
     assert.equal((await get('1', '&cached=1', 'app-a')).status, 200);
     assert.equal((await get('1', '&cached=1', 'app-b')).status, 204, '不同项目 slug 不共享 App 入口缓存键');
@@ -139,7 +139,7 @@ test('普通设备画板快照同样使用完整设备屏幕尺寸，不扣除�
     }), snapshots);
     assert.equal(reply.status, 200);
     assert.deepEqual(renders[0], {
-      url: 'http://site--test.' + host + '/order?mode=dark',
+      url: 'http://site.test.' + host + '/order?mode=dark',
       width: 390,
       height: 844,
       theme: 'dark',
@@ -226,11 +226,11 @@ test('多项目下 App 容器画板快照打开对应项目路径返回 200 实�
 
     const canvasHost = new URL(app.origin).host;
     const images = {};
-    for (const [slug, id] of [['alpha', alpha.id], ['beta', beta.id]]) {
+    for (const [slug] of [['alpha', alpha.id], ['beta', beta.id]]) {
       const pageRes = await fetch(app.origin + '/' + slug + '/');
       assert.equal(pageRes.status, 200);
       const pageCsp = pageRes.headers.get('content-security-policy') ?? '';
-      assert.match(pageCsp, new RegExp(`frame-src http://app-web--${id}\\.${canvasHost.replace('.', '\\.')}`));
+      assert.match(pageCsp, new RegExp(`frame-src http://app-web\\.${slug}\\.${canvasHost.replace('.', '\\.')}`));
 
       const snapRes = await fetch(app.origin + '/' + slug + '/api/board-snapshot?id=app-home', {
         method: 'POST',

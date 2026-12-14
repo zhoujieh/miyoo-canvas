@@ -397,11 +397,14 @@ test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解�
   const c1 = launch(t, ['--project', project, '--server', origin], env);
   const c2 = launch(t, ['--project', project, '--server', origin], env);
 
-  await c1.tool('miyoo_init_project', {
+  const initRes = await c1.tool('miyoo_init_project', {
     startServer: true,
-    serviceId: 'web',
-    serviceOrigin: 'http://127.0.0.1:5173',
+    services: [{ id: 'web', origin: 'http://127.0.0.1:5173', shareCookies: false }],
   });
+  const initCanvasRes = await fetch(new URL('api/canvas', initRes.url).href);
+  assert.equal(initCanvasRes.status, 200);
+  const initCanvas = await initCanvasRes.json();
+  assert.equal(initCanvas.runtime.services[0].shareCookies, false);
   t.after(async () => {
     await stopRunningServer({ origin }).catch(() => {});
     await rm(tmp, { recursive: true, force: true });
@@ -418,7 +421,7 @@ test('miyoo_register_preview / miyoo_unregister_preview、preview 绑定与解�
   });
   assert.equal(reg.ok, true);
   assert.equal(reg.previewId, 'feat-a');
-  assert.match(reg.proxyOrigin, new RegExp('^http://feat-a\\.web--[a-z0-9-]+\\.miyoo\\.localhost:' + port + '$'));
+  assert.match(reg.proxyOrigin, new RegExp('^http://feat-a\\.web\\.[a-z0-9-]+\\.miyoo\\.localhost:' + port + '$'));
   assert.ok(Number.isInteger(reg.suggestedPort) && reg.suggestedPort > 0);
   assert.ok(reg.expiresAt > Date.now());
 

@@ -59,11 +59,11 @@ function validate(input, context, existing, limits) {
   const { previewId: rawId, serviceId, origin, agentName, label, ttlMs = defaultTtlMs } = input;
   const host = context?.host;
   const summary = context?.routing?.summary;
-  const projectId = summary?.id;
+  const projectSlug = summary?.slug;
   const service = typeof serviceId === 'string'
     ? summary?.services?.find(item => item.id === serviceId)
     : undefined;
-  if (!host || !projectId || !service || service.proxy === false) {
+  if (!host || !projectSlug || !service || service.proxy === false) {
     throw new PreviewError(400, 'serviceId 未匹配已启用的代理服务');
   }
   if (!loopbackOrigin(origin)) {
@@ -84,7 +84,7 @@ function validate(input, context, existing, limits) {
   if (label !== undefined && !chars(label, 0, 80)) {
     throw new PreviewError(400, 'label 无效');
   }
-  const proxyOrigin = `http://${previewId}.${serviceId}--${projectId}.${host}`;
+  const proxyOrigin = `http://${previewId}.${serviceId}.${projectSlug}.${host}`;
   return {
     previewId,
     serviceId,

@@ -46,6 +46,7 @@ const FULL_SCRIPTS = [
   ['duo-status.mjs'],
   ['live-scheduler.mjs'],
   ['nested-loading.mjs'],
+  ['proxy-cookies.mjs'],
   ['unified-change-sheet-b2.mjs'],
 ];
 
