@@ -43,30 +43,62 @@ try {
 
     assert.equal(await b.query('[data-testid="change-sheet-trigger"]'), false, '干净起点：没有评论与属性修改时不显示修改单入口');
 
-    // 检查器：在购物流程的购物车画板选中底部结算栏并改字号。
     const sessions = new Map();
-    const frameDom = (id, fn, ...args) => waitFor(async () => {
+    const boardFrameDom = (boardId, fn, ...args) => waitFor(async () => {
+      const { root: doc } = await b.call('DOM.getDocument', { depth: 0 });
+      const { nodeId } = await b.call('DOM.querySelector', { nodeId: doc.nodeId, selector: iframe(boardId) });
+      if (!nodeId) return;
+      const { node } = await b.call('DOM.describeNode', { nodeId });
+      const frameId = node?.frameId;
+      if (!frameId) return;
       const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
-      const route = '/' + id + '.html';
-      const { frameTree } = await b.call('Page.getFrameTree');
-      const frame = frameTree.childFrames?.find(({ frame }) => new URL(frame.url).pathname === route)?.frame;
+      const { targetInfos } = await b.call('Target.getTargets');
+      const info = targetInfos.find(item => item.type === 'iframe' && item.targetId === frameId);
       let result;
-      if (frame) {
-        const { executionContextId: contextId } = await b.call('Page.createIsolatedWorld', { frameId: frame.id, worldName: 'miyoo-test' });
-        result = await b.call('Runtime.evaluate', { contextId, expression, returnByValue: true });
-      } else {
-        const { targetInfos } = await b.call('Target.getTargets');
-        const info = targetInfos.find(item => item.type === 'iframe' && new URL(item.url).pathname === route);
-        if (!info) return;
+      if (info) {
         if (!sessions.has(info.targetId)) {
           const { sessionId } = await b.call('Target.attachToTarget', { targetId: info.targetId, flatten: true });
           sessions.set(info.targetId, sessionId);
         }
         result = await b.call('Runtime.evaluate', { expression, returnByValue: true }, sessions.get(info.targetId));
+      } else {
+        const { executionContextId: contextId } = await b.call('Page.createIsolatedWorld', { frameId, worldName: 'miyoo-test' });
+        result = await b.call('Runtime.evaluate', { contextId, expression, returnByValue: true });
       }
       assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.exception?.description);
       return { value: result.result.value };
-    }, id).then(result => result.value);
+    }, boardId).then(result => result.value);
+
+    // 手机画板底栏安全区检查：注入的底部安全区必须生效，底栏内边距 >= 底部安全区高度，且内容不被 Home 条遮挡。
+    const cartSafeArea = await boardFrameDom('cart', () => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const safeBottom = Number.parseFloat(rootStyle.getPropertyValue('--miyoo-safe-bottom'));
+      const safeTop = Number.parseFloat(rootStyle.getPropertyValue('--miyoo-safe-top'));
+      const dock = document.querySelector('footer.dock');
+      const bar = document.querySelector('header.bar');
+      const btn = dock?.querySelector('.btn');
+      const dockPaddingBottom = dock ? Number.parseFloat(getComputedStyle(dock).paddingBottom) : NaN;
+      const barPaddingTop = bar ? Number.parseFloat(getComputedStyle(bar).paddingTop) : NaN;
+      return {
+        safeBottom,
+        safeTop,
+        dockPaddingBottom,
+        barPaddingTop,
+        innerHeight,
+        btnBottom: btn?.getBoundingClientRect().bottom ?? NaN,
+      };
+    });
+    assert.ok(cartSafeArea.safeBottom > 0, 'iphone-14 画板必须注入底部安全区: ' + JSON.stringify(cartSafeArea));
+    assert.ok(cartSafeArea.dockPaddingBottom >= cartSafeArea.safeBottom,
+      '购物车底栏 padding-bottom 必须 >= 底部安全区: ' + JSON.stringify(cartSafeArea));
+    assert.ok(cartSafeArea.btnBottom <= cartSafeArea.innerHeight - cartSafeArea.safeBottom,
+      '购物车底栏内容不能被底部 Home 条遮挡: ' + JSON.stringify(cartSafeArea));
+    assert.ok(cartSafeArea.barPaddingTop >= cartSafeArea.safeTop,
+      '购物车顶栏 padding-top 必须 >= 顶部安全区: ' + JSON.stringify(cartSafeArea));
+    console.log('实测 手机画板购物车底栏适配底部安全区', cartSafeArea.dockPaddingBottom, '>=', cartSafeArea.safeBottom);
+
+    // 检查器：在购物流程的购物车画板选中底部结算栏并改字号。
+    const frameDom = boardFrameDom;
     const target = 'footer.dock';
     const center = async () => {
       const [x, y, w, h] = await frameDom('cart', selector => {
@@ -123,6 +155,25 @@ try {
       const failed = await b.evaluate(() => [...document.querySelectorAll('[data-board]')]
         .filter(node => /加载失败|已下线/.test(node.textContent)).map(node => node.dataset.board));
       assert.deepEqual(failed, [], group.title + ' 存在加载失败的画板');
+      if (group.id === 'g-device') {
+        const homeSafeArea = await boardFrameDom('dc-phone-portrait-notch', () => {
+          const rootStyle = getComputedStyle(document.documentElement);
+          const safeBottom = Number.parseFloat(rootStyle.getPropertyValue('--miyoo-safe-bottom'));
+          const safeTop = Number.parseFloat(rootStyle.getPropertyValue('--miyoo-safe-top'));
+          const main = document.querySelector('main.page');
+          const bar = document.querySelector('header.bar');
+          return {
+            safeBottom,
+            safeTop,
+            mainPaddingBottom: main ? Number.parseFloat(getComputedStyle(main).paddingBottom) : NaN,
+            barPaddingTop: bar ? Number.parseFloat(getComputedStyle(bar).paddingTop) : NaN,
+          };
+        });
+        assert.ok(homeSafeArea.safeBottom > 0 && homeSafeArea.mainPaddingBottom >= homeSafeArea.safeBottom,
+          '首页底部留白必须 >= 底部安全区: ' + JSON.stringify(homeSafeArea));
+        assert.ok(homeSafeArea.barPaddingTop >= homeSafeArea.safeTop,
+          '首页顶栏 padding-top 必须 >= 顶部安全区: ' + JSON.stringify(homeSafeArea));
+      }
       loaded += ids.length;
       if (shots) await b.shot(path.join(shots, 'demo-shop-' + group.id + '.png'));
     }
