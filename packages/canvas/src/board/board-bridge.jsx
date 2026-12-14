@@ -233,25 +233,11 @@ export function useBridgeDocument(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.documentKey);
 }
 
-const defaultConsumed = Object.freeze({ top: false, right: false, bottom: false, left: false });
-const defaultShellSnapshot = Object.freeze({ consumed: defaultConsumed, statusAppearance: null, source: 'default', native: Object.freeze([]) });
-const safeAreaSources = ['override', 'declared', 'service', 'adapter', 'detected', 'cover', 'remembered', 'default'];
+const defaultShellSnapshot = Object.freeze({ statusAppearance: null, native: Object.freeze([]) });
 
 export function useBridgeShell(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
-
-function normalizeConsumed(value) {
-  if (!value || typeof value !== 'object') return null;
-  return {
-    top: Boolean(value.top),
-    right: Boolean(value.right),
-    bottom: Boolean(value.bottom),
-    left: Boolean(value.left),
-  };
-}
-
-const hasAnyConsumed = value => Boolean(value && (value.top || value.right || value.bottom || value.left));
 
 function validState(state, sandboxed) {
   return state && state.sandboxed === sandboxed && typeof state.route === 'string' &&
@@ -273,55 +259,29 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   let state;
   let appliedTheme;
   let anchorPoints = {}, linkAnchors = {};
-  let consumed = defaultConsumed;
   let statusAppearance = null;
   let shellSnapshot = defaultShellSnapshot;
-  let decisionSource = 'default';
   let nativeList = [];
   let desiredSafeArea = null;
   let appliedSafeAreaSig = '';
-  let pendingEarlyAck = null;
-  let pendingEarlySource = 'default';
-  let ackTimer = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
     space = active;
   }
 
-  function updateShell(nextConsumed, nextAppearance, nextSource = decisionSource) {
-    const cChanged = JSON.stringify(consumed) !== JSON.stringify(nextConsumed);
-    const aChanged = JSON.stringify(statusAppearance) !== JSON.stringify(nextAppearance);
-    const sChanged = decisionSource !== nextSource;
-    if (!cChanged && !aChanged && !sChanged) return false;
-    consumed = nextConsumed;
+  function updateShell(nextAppearance) {
+    if (JSON.stringify(statusAppearance) === JSON.stringify(nextAppearance)) return false;
     statusAppearance = nextAppearance;
-    decisionSource = nextSource;
-    shellSnapshot = { consumed, statusAppearance, source: decisionSource, native: nativeList };
+    shellSnapshot = { statusAppearance, native: nativeList };
     return true;
-  }
-
-  function clearAckTimer() {
-    if (ackTimer) {
-      clearTimeout(ackTimer);
-      ackTimer = null;
-    }
-  }
-
-  function scheduleAckFallback() {
-    clearAckTimer();
-    if (!hasAnyConsumed(consumed)) return;
-    ackTimer = setTimeout(() => {
-      ackTimer = null;
-      if (updateShell(defaultConsumed, statusAppearance, 'default')) changed();
-    }, 4500);
   }
 
   function send(data) {
     iframe.contentWindow.postMessage({ channel, frameId, token: binding.token, ...data }, binding.target);
   }
 
-  function reset(clearShell = false) {
+  function reset() {
     const hadLinks = Object.keys(linkAnchors).length > 0;
     binding = undefined;
     probingBinding = undefined;
@@ -331,13 +291,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     appliedSafeAreaSig = '';
     anchorPoints = {};
     linkAnchors = {};
-    if (clearShell) {
-      clearAckTimer();
-      pendingEarlyAck = null;
-      updateShell(defaultConsumed, null, 'default');
-    } else {
-      updateShell(consumed, null);
-    }
+    updateShell(null);
     setSpace(false);
     for (const request of pending.values()) {
       clearTimeout(request.timer);
@@ -347,7 +301,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   }
 
   function invalidate(notifyLoading = true) {
-    reset(false);
+    reset();
     iframe.dataset.miyooBridge = source.bridgeOrigin ? 'waiting' : 'disabled';
     if (notifyLoading) onStatus('loading');
     changed();
@@ -377,15 +331,11 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         if (probingBinding === current) probingBinding = undefined;
       }, () => {
         if (probingBinding === current) probingBinding = undefined;
-        if (binding === current) {
-          invalidate(false);
-          if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
-        }
+        if (binding === current) invalidate(false);
       });
       return;
     }
     invalidate(false);
-    if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
     if (!source.bridgeOrigin) onStatus('ready');
   }
 
@@ -428,7 +378,6 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       if (binding && binding === probingBinding) {
         probingBinding = undefined;
         invalidate(false);
-        if (hasAnyConsumed(consumed) && !ackTimer) scheduleAckFallback();
       }
       binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
       send({ type: 'init' });
@@ -436,41 +385,11 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
         send({ type: 'safeAreaUpdate', ...desiredSafeArea });
       }
-      if (pendingEarlyAck) {
-        clearAckTimer();
-        const next = pendingEarlyAck;
-        pendingEarlyAck = null;
-        updateShell(next, statusAppearance, pendingEarlySource);
-        changed();
-      }
-      return;
-    }
-    if (data.type === 'safeAreaAck') {
-      const hasIds = data.frameId !== undefined || data.token !== undefined;
-      if (hasIds) {
-        if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
-      } else if (binding) {
-        if (event.origin !== binding.origin) return;
-      } else if (event.origin !== 'null' && event.origin !== source.bridgeOrigin) {
-        return;
-      }
-      const nextConsumed = normalizeConsumed(data.consumed);
-      if (!nextConsumed) return;
-      const nextSource = safeAreaSources.includes(data.source) ? data.source : 'declared';
-      clearAckTimer();
-      if (!binding) {
-        pendingEarlyAck = nextConsumed;
-        pendingEarlySource = nextSource;
-        return;
-      }
-      if (updateShell(nextConsumed, statusAppearance, nextSource)) changed();
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
     if (data.type === 'pagehide') {
       resume = null;
-      pendingEarlyAck = null;
-      scheduleAckFallback();
       invalidate();
     } else if (data.type === 'nativeCalls' && Array.isArray(data.calls)) {
       nativeList = data.calls.filter(item => item && typeof item.name === 'string' && typeof item.channel === 'string')
@@ -484,10 +403,9 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         leftTone: validTone(a.leftTone) ? a.leftTone : 'dark',
         rightTone: validTone(a.rightTone) ? a.rightTone : 'dark',
         bottomTone: validTone(a.bottomTone) ? a.bottomTone : 'dark',
-        stripColor: typeof a.stripColor === 'string' && /^#[0-9a-f]{6}$/i.test(a.stripColor) ? a.stripColor : null,
         confidence: a.confidence === 'low' ? 'low' : 'high',
       };
-      if (updateShell(consumed, next)) changed();
+      if (updateShell(next)) changed();
     } else if (data.type === 'state' && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
         if (resume) { fallback(); return; }
@@ -601,8 +519,6 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     reload() {
       loaded = false;
       loadingNonce = undefined;
-      pendingEarlyAck = null;
-      scheduleAckFallback();
       invalidate();
       iframe.src = source.url;
     },
@@ -610,7 +526,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       iframe.removeEventListener('load', onLoad);
       iframe.removeEventListener('error', onError);
       window.removeEventListener('message', receive);
-      reset(true);
+      reset();
     },
   };
 }

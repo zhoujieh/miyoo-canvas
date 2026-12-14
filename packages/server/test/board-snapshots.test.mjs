@@ -118,6 +118,31 @@ test('App 入口快照使用全屏设备和已登记服务，配置不同不能�
   }
 });
 
+test('普通设备画板快照同样使用完整设备屏幕尺寸，不扣除安全区高度', async () => {
+  const renders = [];
+  const snapshots = createBoardSnapshots({ render: async input => {
+    renders.push(input);
+    return Buffer.from('image');
+  } });
+  try {
+    const reply = await boardSnapshot(request, endpoint('demo'), origin, () => ({
+      ...data,
+      canvas: { scenes: [{ ...data.canvas.scenes[0], device: 'iphone-14' }] },
+      layout: {},
+    }), snapshots);
+    assert.equal(reply.status, 200);
+    assert.deepEqual(renders[0], {
+      url: 'http://site--test.' + host + '/order?mode=dark',
+      width: 390,
+      height: 844,
+      theme: 'dark',
+      themeVia: 'query',
+    });
+  } finally {
+    await snapshots.close();
+  }
+});
+
 test('默认快照缓存不因超过 60 秒而静默在后台重加载，仅显式刷新时重渲染', async () => {
   let calls = 0;
   const cache = createBoardSnapshots({ render: async () => Buffer.from(String(++calls)) });

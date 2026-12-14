@@ -391,14 +391,6 @@ function viewportWithCover(html) {
   return { html: result, updated };
 }
 
-// 页面自己（注入前）是否声明了 viewport-fit=cover：声明了就是「全屏铺满、自己处理安全区」的页面。
-function declaresViewportCover(html) {
-  for (const tag of html.matchAll(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)) {
-    if (/\bname\s*=\s*(?:"viewport"|'viewport'|viewport\b)/i.test(tag[0]) && /\bviewport-fit\s*=\s*cover\b/i.test(tag[0])) return true;
-  }
-  return false;
-}
-
 // 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
 function containerPayload(service, context, isPc) {
   const config = service?.container;
@@ -427,7 +419,6 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
   const scriptNonce = nonce ?? (fromHtml?.[1] || fromHtml?.[2] || fromHtml?.[3]);
   const { nonce: styleNonce, inlineAllowed: styleInlineAllowed } = cspNonce(csp, ['style-src-elem', 'style-src', 'default-src']);
-  const coverAttr = !isPc && declaresViewportCover(html) ? ' data-miyoo-declared-cover="true"' : '';
   const themeParamAttr = themeParam ? ' data-miyoo-theme-param="' + escapeAttribute(themeParam) + '"' : '';
   const styleNonceAttr = styleNonce ? ' data-miyoo-style-nonce="' + escapeAttribute(styleNonce) + '"' : '';
   const trusted = policies(scriptPolicies).some(items => items.some(item => directive(item) === 'require-trusted-types-for'));
@@ -451,7 +442,7 @@ function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
       (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
       (bound?.container ? ' data-miyoo-container="' + escapeAttribute(JSON.stringify(bound.container)) + '"' : '') +
       (bound?.stack ? ' data-miyoo-stack="true"' : '') +
-      coverAttr + themeParamAttr + styleNonceAttr +
+      themeParamAttr + styleNonceAttr +
       (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '></script>';
   }
 

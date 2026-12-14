@@ -111,6 +111,8 @@ try {
           contentH: parseFloat(content.style.height),
           hasTopStatus: Boolean(topStatus),
           statusW: parseFloat(status.style.width),
+          statusOverlay: status.hasAttribute('data-overlay'),
+          statusBg: getComputedStyle(status).backgroundColor,
           statusRightAligned: Math.abs(statusRect.right - screenRect.right) < 1,
           statusTopAligned: Math.abs(statusRect.top - screenRect.top) < 1,
           statusBottomAligned: Math.abs(statusRect.bottom - screenRect.bottom) < 1,
@@ -121,6 +123,8 @@ try {
           iconCount: icons.length,
           iconWidths: icons.map(img => Math.round(img.getBoundingClientRect().width / scale)),
           homeH: home ? parseFloat(home.style.height) : 0,
+          homeOverlay: home?.hasAttribute('data-overlay') ?? false,
+          homeBg: home ? getComputedStyle(home).backgroundColor : null,
         };
       };
       return { outer: readBoard('duo-outer'), unfolded: readBoard('duo-unfolded') };
@@ -128,10 +132,12 @@ try {
 
     assert.equal(metrics.outer.screenW, 466);
     assert.equal(metrics.outer.screenH, 678);
-    assert.equal(metrics.outer.contentW, 382);
-    assert.equal(metrics.outer.contentH, 644);
+    assert.equal(metrics.outer.contentW, 466);
+    assert.equal(metrics.outer.contentH, 678);
     assert.equal(metrics.outer.hasTopStatus, false);
     assert.equal(metrics.outer.statusW, 84);
+    assert.equal(metrics.outer.statusOverlay, true);
+    assert.equal(metrics.outer.statusBg, 'rgba(0, 0, 0, 0)');
     assert.equal(metrics.outer.statusRightAligned, true);
     assert.equal(metrics.outer.statusTopAligned, true);
     assert.equal(metrics.outer.statusBottomAligned, true);
@@ -142,19 +148,25 @@ try {
     assert.equal(metrics.outer.iconCount, 3);
     assert.deepEqual(metrics.outer.iconWidths, [16, 16, 16]);
     assert.equal(metrics.outer.homeH, 34);
+    assert.equal(metrics.outer.homeOverlay, true);
+    assert.equal(metrics.outer.homeBg, 'rgba(0, 0, 0, 0)');
 
     assert.equal(metrics.unfolded.screenW, 951);
     assert.equal(metrics.unfolded.screenH, 669);
-    assert.equal(metrics.unfolded.contentW, 867);
-    assert.equal(metrics.unfolded.contentH, 635);
+    assert.equal(metrics.unfolded.contentW, 951);
+    assert.equal(metrics.unfolded.contentH, 669);
     assert.equal(metrics.unfolded.hasTopStatus, false);
     assert.equal(metrics.unfolded.statusW, 84);
+    assert.equal(metrics.unfolded.statusOverlay, true);
+    assert.equal(metrics.unfolded.statusBg, 'rgba(0, 0, 0, 0)');
     assert.equal(metrics.unfolded.statusRightAligned, true);
     assert.equal(metrics.unfolded.statusText, '9:41');
     assert.equal(metrics.unfolded.hasCamera, false);
     assert.equal(metrics.unfolded.iconCount, 3);
     assert.deepEqual(metrics.unfolded.iconWidths, [16, 16, 16]);
     assert.equal(metrics.unfolded.homeH, 34);
+    assert.equal(metrics.unfolded.homeOverlay, true);
+    assert.equal(metrics.unfolded.homeBg, 'rgba(0, 0, 0, 0)');
 
     if (screenshotDir) {
       await b.evaluate(() => {
@@ -193,6 +205,8 @@ try {
         contentH: parseFloat(content.style.height),
         hasTopStatus: Boolean(topStatus),
         statusW: parseFloat(status.style.width),
+        statusOverlay: status.hasAttribute('data-overlay'),
+        statusBg: getComputedStyle(status).backgroundColor,
         statusRightAligned: Math.abs(statusRect.right - screenRect.right) < 1,
         statusTopAligned: Math.abs(statusRect.top - screenRect.top) < 1,
         statusBottomAligned: Math.abs(statusRect.bottom - screenRect.bottom) < 1,
@@ -202,16 +216,20 @@ try {
         cameraH: camera ? Math.round(camera.getBoundingClientRect().height / scale) : 0,
         iconCount: icons.length,
         homeH: home ? parseFloat(home.style.height) : 0,
+        homeOverlay: home?.hasAttribute('data-overlay') ?? false,
+        homeBg: home ? getComputedStyle(home).backgroundColor : null,
       };
     }, id);
 
     const assertDuoLayout = (m, { w, h, hasCamera }) => {
       assert.equal(m.screenW, w);
       assert.equal(m.screenH, h);
-      assert.equal(m.contentW, w - 84);
-      assert.equal(m.contentH, h - 34);
+      assert.equal(m.contentW, w);
+      assert.equal(m.contentH, h);
       assert.equal(m.hasTopStatus, false);
       assert.equal(m.statusW, 84);
+      assert.equal(m.statusOverlay, true);
+      assert.equal(m.statusBg, 'rgba(0, 0, 0, 0)');
       assert.equal(m.statusRightAligned, true);
       assert.equal(m.statusTopAligned, true);
       assert.equal(m.statusBottomAligned, true);
@@ -223,6 +241,8 @@ try {
       }
       assert.equal(m.iconCount, 3);
       assert.equal(m.homeH, 34);
+      assert.equal(m.homeOverlay, true);
+      assert.equal(m.homeBg, 'rgba(0, 0, 0, 0)');
     };
 
     const clickOrientation = async label => {

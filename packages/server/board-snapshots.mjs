@@ -325,8 +325,8 @@ export async function boardSnapshot(request, url, origin, load, snapshots) {
   const device = deviceGeometry(board, layout?.nodes?.[id], defaults, devices);
   const app = source.bridgeOrigin && source.container?.kind === 'app' && board.context?.host !== 'browser' &&
     !device.isPc && ['phone', 'tablet'].includes(device.kind);
-  const width = Math.round(app ? device.w : device.w - device.left - device.right);
-  const height = Math.round(app ? device.h : device.h - device.top - device.bottom);
+  const width = Math.round(device.w);
+  const height = Math.round(device.h);
   if (width > 8192 || height > 8192) return { status: 422 };
   const input = { url: source.url, width, height, theme, themeVia: source.themeVia };
   const preview = board['x-preview']

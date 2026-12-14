@@ -194,38 +194,23 @@ test('标签从中点移到最近空隙，完全盖住时隐藏', () => {
     { rest: null, active: null });
 });
 
-test('boardElementRect 考虑设备安全区并裁剪到画板内', () => {
+test('boardElementRect 按全屏画板尺寸映射并裁剪到画板内', () => {
   const phone = { id: 'p', x: 0, y: 0, w: 390, h: 844, device: { left: 0, right: 0, top: 47, bottom: 34 } };
   const rect = boardElementRect(phone, {
     status: 'resolved',
     rect: { x: 39, y: 100, w: 195, h: 40 },
-    viewport: { w: 390, h: 763 },
-  });
-  assert.deepEqual(rect, { left: 39, top: 147, right: 234, bottom: 187, w: 195, h: 40 });
-  const immersive = boardElementRect(phone, {
-    status: 'resolved',
-    rect: { x: 39, y: 100, w: 195, h: 40 },
     viewport: { w: 390, h: 844 },
-    consumed: { top: true, right: false, bottom: true, left: false },
   });
-  assert.deepEqual(immersive, { left: 39, top: 100, right: 234, bottom: 140, w: 195, h: 40 });
+  assert.deepEqual(rect, { left: 39, top: 100, right: 234, bottom: 140, w: 195, h: 40 });
 
   const landscapePhone = { id: 'lp', x: 0, y: 0, w: 874, h: 402, device: { left: 62, right: 62, top: 0, bottom: 21 } };
-  const landscapeLegacy = boardElementRect(landscapePhone, {
-    status: 'resolved',
-    rect: { x: 100, y: 40, w: 150, h: 44 },
-    viewport: { w: 750, h: 381 },
-    consumed: { top: false, right: false, bottom: false, left: false },
-  });
-  assert.deepEqual(landscapeLegacy, { left: 162, top: 40, right: 312, bottom: 84, w: 150, h: 44 });
-  const landscapeConsumed = boardElementRect(landscapePhone, {
+  const landscapeRect = boardElementRect(landscapePhone, {
     status: 'resolved',
     rect: { x: 162, y: 40, w: 150, h: 44 },
     viewport: { w: 874, h: 402 },
-    consumed: { top: false, right: true, bottom: true, left: true },
   });
-  assert.deepEqual(landscapeConsumed, { left: 162, top: 40, right: 312, bottom: 84, w: 150, h: 44 });
-  assert.equal(boardElementRect(phone, { status: 'offscreen', rect: null, viewport: { w: 390, h: 763 } }), null);
+  assert.deepEqual(landscapeRect, { left: 162, top: 40, right: 312, bottom: 84, w: 150, h: 44 });
+  assert.equal(boardElementRect(phone, { status: 'offscreen', rect: null, viewport: { w: 390, h: 844 } }), null);
 });
 
 test('四向引线均从对应边中点垂直连出，不穿自身元素，不超出画板且水平穿出', () => {

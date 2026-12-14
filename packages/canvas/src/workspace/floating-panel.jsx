@@ -20,8 +20,8 @@ function hasOpenPopup(panel) {
 
 export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, onHiddenChange, sheetOpen) {
   const boardId = board?.id;
-  const targetX = board && board.x + (elementRect ? elementRect.x + board.device.left : 0);
-  const targetY = board && board.y + (elementRect ? elementRect.y + board.device.top : 0);
+  const targetX = board && board.x + (elementRect ? elementRect.x : 0);
+  const targetY = board && board.y + (elementRect ? elementRect.y : 0);
   const targetWidth = elementRect?.w ?? board?.w;
   const targetHeight = elementRect?.h ?? board?.h;
   useLayoutEffect(() => {

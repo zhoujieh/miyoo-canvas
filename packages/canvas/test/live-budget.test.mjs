@@ -11,6 +11,13 @@ test('右、上、下窄条中超出优先区的画板仍分配快照', () => {
   const sources = new Map(narrow.map(board => [board.id, true]));
   assert.deepEqual(Object.fromEntries(liveFrames(narrow, sources, full, { x: 0, y: 0, zoom: 1 }, undefined,
     { maxFrames: 3 }, new Map(), priority)), { right: 'snapshot', top: 'snapshot', bottom: 'snapshot' });
+
+  const insetTopOnly = [{ id: 'edge', x: 100, y: 270, w: 390, h: 844, device: { left: 0, right: 0, top: 47, bottom: 34 } }];
+  assert.deepEqual(
+    Object.fromEntries(liveFrames(insetTopOnly, new Set(['edge']), { left: 0, top: 0, right: 500, bottom: 300 },
+      { x: 0, y: 0, zoom: 1 }, undefined, { maxFrames: 1 }, new Map())),
+    { edge: 'live' },
+  );
 });
 
 const viewport = { left: 0, right: 500, top: 0, bottom: 300 };

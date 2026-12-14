@@ -82,19 +82,15 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
       if (entry?.status === 'resolved' && entry.rect) {
         const stack = bridges.getStack?.(edge.from);
         const tabOnTop = Boolean(stack?.hasTabBar && stack.activeLayerIndex === 0);
-        const rawConsumed = bridge.shellState?.consumed;
-        const consumed = tabOnTop ? { ...rawConsumed, bottom: false } : rawConsumed;
         let viewport = entry.viewport;
         const board = tabOnTop ? boardsById.get(edge.from) : null;
         if (tabOnTop && board) {
-          const dt = consumed?.top ? 0 : (board.device?.top ?? 0);
-          const db = consumed?.bottom ? 0 : (board.device?.bottom ?? 0);
-          const ch = Math.max(1, board.h - dt - db);
+          const ch = Math.max(1, board.h);
           if (ch > TAB_BAR_HEIGHT) {
             viewport = { w: entry.viewport.w, h: entry.viewport.h * (ch / (ch - TAB_BAR_HEIGHT)) };
           }
         }
-        resolved.set(edge.id, { ...entry, viewport, consumed });
+        resolved.set(edge.id, { ...entry, viewport });
       }
     }
     return resolved.size ? resolved : null;

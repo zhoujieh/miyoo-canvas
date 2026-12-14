@@ -122,43 +122,72 @@ try {
     };
     const shell = id => b.evaluate(selector => {
       const root = document.querySelector(selector);
+      const screen = root.querySelector('.device-screen');
+      const content = root.querySelector('.device-content');
+      const iframe = content?.querySelector('iframe.board-live-frame');
+      const status = root.querySelector('.device-status');
+      const home = root.querySelector('.device-home');
+      const sr = screen?.getBoundingClientRect();
+      const ir = iframe?.getBoundingClientRect();
+      const str = status?.getBoundingClientRect();
+      const hr = home?.getBoundingClientRect();
+      const eq = (a, b) => Boolean(a && b && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.right - b.right) < 0.5 && Math.abs(a.bottom - b.bottom) < 0.5);
+      const inside = (outer, inner) => Boolean(outer && inner && inner.left >= outer.left - 0.5 && inner.right <= outer.right + 0.5 && inner.top >= outer.top - 0.5 && inner.bottom <= outer.bottom + 0.5);
       return {
-        contentHeight: root.querySelector('.device-content').offsetHeight,
-        statusOverlay: root.querySelector('.device-status')?.hasAttribute('data-overlay') ?? null,
-        homeOverlay: root.querySelector('.device-home')?.hasAttribute('data-overlay') ?? null,
+        contentHeight: content.offsetHeight,
+        contentWidth: content.offsetWidth,
+        iframeMatchesScreen: eq(sr, ir) && iframe?.offsetWidth === screen?.offsetWidth && iframe?.offsetHeight === screen?.offsetHeight,
+        statusOverlay: status?.hasAttribute('data-overlay') ?? null,
+        statusOverlapsIframe: status ? inside(ir, str) && Math.abs(str.top - ir.top) < 0.5 && getComputedStyle(status).backgroundColor === 'rgba(0, 0, 0, 0)' : null,
+        homeOverlay: home?.hasAttribute('data-overlay') ?? null,
+        homeOverlapsIframe: home ? inside(ir, hr) && Math.abs(hr.bottom - ir.bottom) < 0.5 && getComputedStyle(home).backgroundColor === 'rgba(0, 0, 0, 0)' : null,
+        hasBottomInset: Boolean(root.querySelector('.device-bottom-inset')),
       };
     }, board(id));
 
     // iPhone 16 Pro：全屏 402×874，安全区 62 / 34。
-    // 1. 样式表 env() 且导航栏已渲染：顶部被接管，内容区只缩进底部一次；页面自己的内边距是 62px，宿主不再重复缩进。
+    // 1. 样式表 env() 且导航栏已渲染：全屏 402×874，状态栏与底部横条均浮盖在 iframe 上，页面自己按 62px 缩进且不重复留白。
     await ensureLive('b-style');
-    await waitFor(async () => (await shell('b-style')).statusOverlay === true, '样式表 env() 页面被识别为接管顶部');
+    await waitFor(async () => (await shell('b-style')).iframeMatchesScreen, '样式表 env() 页面全屏就绪');
     const style = await shell('b-style');
-    assert.equal(style.contentHeight, 874, '页面声明了 viewport-fit=cover：顶部（env 已渲染）与底部都由页面接管，内容区铺满');
-    assert.equal(style.homeOverlay, true, '底部横条改为叠加层，页面背景铺到底');
+    assert.equal(style.contentHeight, 874);
+    assert.equal(style.iframeMatchesScreen, true, 'b-style iframe 与设备屏幕完全重合');
+    assert.equal(style.statusOverlay, true);
+    assert.equal(style.statusOverlapsIframe, true, '顶部状态栏浮盖在 iframe 上方');
+    assert.equal(style.homeOverlay, true);
+    assert.equal(style.homeOverlapsIframe, true, '底部横条浮盖在 iframe 下方');
     const styleProbe = await evalFrame('/env-style', `({ pad: getComputedStyle(document.getElementById('nav')).paddingTop, top: document.getElementById('nav').getBoundingClientRect().top })`);
     assert.deepEqual(styleProbe, { pad: '62px', top: 0 }, '页面自己按 62px 缩进，导航栏紧贴内容区顶部');
 
-    // 2. React 式运行时内联样式、延后渲染：同样要识别。
+    // 2. React 式运行时内联样式、延后渲染：同样全屏浮盖。
     await ensureLive('b-inline');
-    await waitFor(async () => (await shell('b-inline')).statusOverlay === true, '运行时内联 env() 页面被识别为接管顶部');
-    assert.equal((await shell('b-inline')).contentHeight, 874);
+    await waitFor(async () => (await shell('b-inline')).iframeMatchesScreen, '运行时内联 env() 页面全屏就绪');
+    const inlineShell = await shell('b-inline');
+    assert.equal(inlineShell.contentHeight, 874);
+    assert.equal(inlineShell.statusOverlay, true);
+    assert.equal(inlineShell.statusOverlapsIframe, true);
 
-    // 3. env() 只命中未渲染元素：顶部不算接管，宿主缩进兜底；页面声明了 cover，底部仍由页面接管。
+    // 3. env() 只命中未渲染元素：画板依然全屏，状态栏浮盖不占位。
     await ensureLive('b-hidden');
-    await delay(1500);
+    await delay(400);
     const hidden = await shell('b-hidden');
-    assert.equal(hidden.statusOverlay, false);
-    assert.equal(hidden.contentHeight, 874 - 62);
+    assert.equal(hidden.statusOverlay, true);
+    assert.equal(hidden.statusOverlapsIframe, true);
+    assert.equal(hidden.contentHeight, 874);
+    assert.equal(hidden.iframeMatchesScreen, true);
     assert.equal(hidden.homeOverlay, true);
 
-    // 4. 没声明 cover 且没用安全区的老页面：上下都保持宿主缩进（与改动前一致）。
+    // 4. 没声明 cover 且没用安全区的普通页面：画板依然全屏 402×874，状态栏与底部横条透明浮盖。
     await ensureLive('b-plain');
-    await delay(1500);
+    await delay(400);
     const plain = await shell('b-plain');
-    assert.equal(plain.statusOverlay, false);
-    assert.equal(plain.contentHeight, 874 - 62 - 34);
-    console.log('实测 自动接管：样式表与运行时内联 env() 识别为接管，未渲染 / 未使用的页面保持宿主缩进');
+    assert.equal(plain.statusOverlay, true);
+    assert.equal(plain.statusOverlapsIframe, true);
+    assert.equal(plain.contentHeight, 874);
+    assert.equal(plain.iframeMatchesScreen, true);
+    assert.equal(plain.homeOverlay, true);
+    assert.equal(plain.homeOverlapsIframe, true);
+    console.log('实测 全屏设备画板与状态栏/底部横条浮盖（有 env / 动态 env / 未渲染 env / 无 env 均为全屏）');
 
     // 5. 手机：原生滚动条隐藏（视口宽度等于文档宽度），虚拟滚动条随滚动出现并渐隐。
     await ensureLive('b-plain');
@@ -194,12 +223,21 @@ try {
     assert.equal(Number(innerX), 20 + 300 - 5, '滑块贴容器右缘');
     assert.ok(Number(innerY) >= 100 && Number(innerY) + inner.height <= 400, '滑块落在容器范围内：' + inner.transform);
 
-    // 7. 平板同样处理（并接管顶部）；PC 保持原生滚动条，没有虚拟滚动条。
+    // 7. 平板同样全屏（状态栏浮盖、无底部缩进块）；PC 保持原生滚动条，没有虚拟滚动条与状态栏。
     await ensureLive('b-tablet');
-    await waitFor(async () => (await shell('b-tablet')).statusOverlay === true, '平板同样识别接管');
+    const tabletShell = await shell('b-tablet');
+    assert.equal(tabletShell.iframeMatchesScreen, true, '平板 iframe 与设备屏幕完全重合');
+    assert.equal(tabletShell.statusOverlay, true);
+    assert.equal(tabletShell.statusOverlapsIframe, true);
+    assert.equal(tabletShell.homeOverlay, null);
+    assert.equal(tabletShell.hasBottomInset, false);
     const tabletWidths = await evalFrame('/env-tablet', `({ inner: window.innerWidth, client: document.documentElement.clientWidth })`);
     assert.equal(tabletWidths.inner, tabletWidths.client, '平板画板同样隐藏原生滚动条');
     await ensureLive('b-pc');
+    const pcShell = await shell('b-pc');
+    assert.equal(pcShell.iframeMatchesScreen, true, 'PC iframe 与设备屏幕完全重合');
+    assert.equal(pcShell.statusOverlay, null);
+    assert.equal(pcShell.homeOverlay, null);
     const pc = await evalFrame('/plain-pc', `({
       hasVirtual: Boolean(document.querySelector('miyoo-virtual-scrollbar')),
       sheets: document.adoptedStyleSheets.length,

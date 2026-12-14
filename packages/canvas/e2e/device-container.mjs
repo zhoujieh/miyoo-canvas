@@ -295,21 +295,40 @@ try {
 
     await ensureLive('b-legacy');
     await waitFor(() => b.evaluate(sel => {
-      const el = document.querySelector(sel);
-      return el && el.offsetWidth === 402 && el.offsetHeight === (874 - 62 - 34);
-    }, content('b-legacy')), '未消费页面 b-legacy 缩进到安全区间内 (402×778)');
+      const root = document.querySelector(sel);
+      const screen = root?.querySelector('.device-screen');
+      const el = root?.querySelector('.device-content');
+      const ifr = el?.querySelector('iframe.board-live-frame');
+      const status = root?.querySelector('.device-status');
+      const home = root?.querySelector('.device-home');
+      if (!screen || !el || !ifr || !status || !home) return false;
+      const sr = screen.getBoundingClientRect(), ir = ifr.getBoundingClientRect();
+      const str = status.getBoundingClientRect(), hr = home.getBoundingClientRect();
+      const same = Math.abs(sr.left - ir.left) < 0.5 && Math.abs(sr.top - ir.top) < 0.5 &&
+        Math.abs(sr.right - ir.right) < 0.5 && Math.abs(sr.bottom - ir.bottom) < 0.5;
+      const topOverlap = str.top >= ir.top - 0.5 && str.bottom <= ir.bottom + 0.5 && str.height > 0;
+      const homeOverlap = hr.top >= ir.top - 0.5 && hr.bottom <= ir.bottom + 0.5 && hr.height > 0;
+      return el.offsetWidth === 402 && el.offsetHeight === 874 && same && topOverlap && homeOverlap;
+    }, board('b-legacy')), '普通页面 b-legacy 同样占满 402×874 全屏且状态栏/底栏浮盖');
 
     await ensureLive('b-tablet');
     const tabletShell = await b.evaluate(sel => {
       const el = document.querySelector(sel);
+      const contentEl = el.querySelector('.device-content');
+      const ifr = contentEl?.querySelector('iframe.board-live-frame');
+      const sr = el.getBoundingClientRect(), ir = ifr?.getBoundingClientRect();
       return {
         hasPhoneHome: Boolean(el.querySelector('.device-home')),
         hasBottomInset: Boolean(el.querySelector('.device-bottom-inset')),
-        w: el.offsetWidth, h: el.offsetHeight,
+        statusOverlay: el.querySelector('.device-status')?.hasAttribute('data-overlay') ?? false,
+        iframeMatchesScreen: Boolean(ir && Math.abs(sr.width - ir.width) < 0.5 && Math.abs(sr.height - ir.height) < 0.5),
+        w: contentEl.offsetWidth, h: contentEl.offsetHeight,
       };
     }, board('b-tablet') + ' .device-screen');
     assert.equal(tabletShell.hasPhoneHome, false, '平板画板不渲染手机式底部横条');
-    assert.equal(tabletShell.hasBottomInset, true, '平板未消费底部时保留空白缩进');
+    assert.equal(tabletShell.hasBottomInset, false, '平板画板不保留底部空白缩进');
+    assert.equal(tabletShell.statusOverlay, true, '平板状态栏浮盖在页面上方');
+    assert.equal(tabletShell.iframeMatchesScreen, true, '平板 iframe 与设备屏幕完全重合');
     assert.deepEqual([tabletShell.w, tabletShell.h], [1032, 1376]);
 
     // 3. 验证安全区关闭服务 (safeAreaRewrite: false) 保持 env() 原始文本而不触发 var() 替换
@@ -360,8 +379,8 @@ try {
     await waitFor(() => b.evaluate(sel => {
       const strip = document.querySelector(sel + ' .device-status');
       const tone = strip?.querySelector('[data-slot="left"]')?.dataset.tone;
-      return strip && strip.style.backgroundColor && tone === 'light';
-    }, board('b-legacy')), '宿主缩进条吸取顶边颜色 #14213d 并自动切浅色图标');
+      return strip && !strip.style.backgroundColor && getComputedStyle(strip).backgroundColor === 'rgba(0, 0, 0, 0)' && tone === 'light';
+    }, board('b-legacy')), '透明浮盖状态栏吸取顶边颜色 #14213d 并自动切浅色图标');
 
     // 将视口聚焦至 b-split 并做截图实测像素对比度
     await ensureLive('b-split');
@@ -584,25 +603,28 @@ try {
     });
     assert.equal(legacyLandscapePatch, 200);
     await waitFor(() => b.evaluate(sel => {
-      const el = document.querySelector(sel);
-      return el && el.offsetWidth === (874 - 62 - 62) && el.offsetHeight === (402 - 21);
-    }, content('b-legacy')), 'b-legacy 切横屏后缩进左右 62px 底 21px');
+      const root = document.querySelector(sel);
+      const el = root?.querySelector('.device-content');
+      const screen = root?.querySelector('.device-screen');
+      const ifr = el?.querySelector('iframe.board-live-frame');
+      const sr = screen?.getBoundingClientRect(), ir = ifr?.getBoundingClientRect();
+      return el && el.offsetWidth === 874 && el.offsetHeight === 402 &&
+        sr && ir && Math.abs(sr.width - ir.width) < 0.5 && Math.abs(sr.height - ir.height) < 0.5;
+    }, board('b-legacy')), 'b-legacy 切横屏后保持全屏 874×402');
     await delay(150);
     const legacyLandscapeErr = await measureLeadError('b-legacy', '/legacy', 'header', 'l-legacy-anchor', 'right');
-    assert.ok(legacyLandscapeErr <= 1, `未消费安全区横屏锚点起点误差需 <= 1px，实测 ${legacyLandscapeErr.toFixed(3)}px`);
+    assert.ok(legacyLandscapeErr <= 1, `横屏锚点起点误差需 <= 1px，实测 ${legacyLandscapeErr.toFixed(3)}px`);
     console.log('实测 连线元素锚点误差(px)', JSON.stringify({
       splitLandscape: Number(splitLandscapeErr.toFixed(3)),
       legacyPortrait: Number(legacyPortraitErr.toFixed(3)),
       legacyLandscape: Number(legacyLandscapeErr.toFixed(3)),
     }));
 
-    // 导航到无 safeAreaAck 页面验证 ~4.5s 超时回退
+    // 导航到普通页面后仍保持全屏，不会超时回退缩进
     await ensureLive('b-dark-img');
     await evalFrame('/hero?mode=dark-img', `location.assign('/unack')`);
-    await waitFor(() => b.evaluate(sel => {
-      const el = document.querySelector(sel);
-      return el && el.offsetHeight === (844 - 47 - 34);
-    }, content('b-dark-img')), '新页面未消费安全区时超时回退为宿主缩进', 7000);
+    await delay(4700);
+    assert.equal(await b.evaluate(sel => document.querySelector(sel)?.offsetHeight, content('b-dark-img')), 844, '导航到普通页面后仍保持全屏 844px');
 
     // 8. 验证低缩放(<25%)快照与恢复不抛异常
     await b.click('.workspace-zoom');

@@ -51,11 +51,10 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   for (const board of boards) {
     const source = typeof sources.get === 'function' ? sources.get(board.id) : sources.has(board.id);
     if (!source || source.offline) continue;
-    const device = board.device;
-    const left = x + (board.x + device.left) * zoom;
-    const top = y + (board.y + device.top) * zoom;
-    const w = (board.w - device.left - device.right) * zoom;
-    const h = (board.h - device.top - device.bottom) * zoom;
+    const left = x + board.x * zoom;
+    const top = y + board.y * zoom;
+    const w = board.w * zoom;
+    const h = board.h * zoom;
     const visibleW = Math.min(left + w, viewport.right) - Math.max(left, viewport.left);
     const visibleH = Math.min(top + h, viewport.bottom) - Math.max(top, viewport.top);
     const visible = visibleW > 0 && visibleH > 0;

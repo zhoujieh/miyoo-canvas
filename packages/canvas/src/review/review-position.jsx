@@ -3,8 +3,8 @@ import { measureViewport } from '../workspace/viewport-insets.mjs';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
 export const contentSize = ({ device }) => ({
-  w: device.w - device.left - device.right,
-  h: device.h - device.top - device.bottom,
+  w: device.w,
+  h: device.h,
 });
 
 export function useReviewProjection({ scene, review, bridges, area, visible }) {

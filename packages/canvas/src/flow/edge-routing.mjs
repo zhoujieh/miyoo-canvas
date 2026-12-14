@@ -107,17 +107,13 @@ const roundCoord = value => Math.round(value * 100) / 100;
 
 export function boardElementRect(board, measurement) {
   if (!board || !measurement || measurement.status !== 'resolved' || !measurement.rect || !measurement.viewport) return null;
-  const { rect, viewport, consumed } = measurement;
+  const { rect, viewport } = measurement;
   if (!(viewport.w > 0 && viewport.h > 0 && rect.w > 0 && rect.h > 0)) return null;
-  const dl = consumed?.left ? 0 : (board.device?.left ?? 0);
-  const dt = consumed?.top ? 0 : (board.device?.top ?? 0);
-  const dr = consumed?.right ? 0 : (board.device?.right ?? 0);
-  const db = consumed?.bottom ? 0 : (board.device?.bottom ?? 0);
-  const cw = Math.max(1, board.w - dl - dr), ch = Math.max(1, board.h - dt - db);
-  const left = clampValue(dl + (rect.x / viewport.w) * cw, 0, board.w);
-  const top = clampValue(dt + (rect.y / viewport.h) * ch, 0, board.h);
-  const right = clampValue(dl + ((rect.x + rect.w) / viewport.w) * cw, 0, board.w);
-  const bottom = clampValue(dt + ((rect.y + rect.h) / viewport.h) * ch, 0, board.h);
+  const cw = Math.max(1, board.w), ch = Math.max(1, board.h);
+  const left = clampValue((rect.x / viewport.w) * cw, 0, board.w);
+  const top = clampValue((rect.y / viewport.h) * ch, 0, board.h);
+  const right = clampValue(((rect.x + rect.w) / viewport.w) * cw, 0, board.w);
+  const bottom = clampValue(((rect.y + rect.h) / viewport.h) * ch, 0, board.h);
   if (right - left <= 0.5 || bottom - top <= 0.5) return null;
   return { left: roundCoord(left), top: roundCoord(top), right: roundCoord(right), bottom: roundCoord(bottom), w: roundCoord(right - left), h: roundCoord(bottom - top) };
 }

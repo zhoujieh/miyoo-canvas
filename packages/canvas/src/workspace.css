@@ -138,10 +138,10 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .device-screen {
   position: absolute; inset: 0 auto auto 0; transform-origin: top left;
-  display: flex; flex-direction: column; overflow: hidden;
+  overflow: hidden;
   background: var(--colors-device-light); color: var(--colors-device-dark);
 }
-.device-content { position: relative; flex: none; overflow: hidden; background: var(--colors-device-light); }
+.device-content { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--colors-device-light); }
 .device-stack { position: relative; width: 100%; height: 100%; overflow: hidden; }
 .device-stack-layer {
   position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden;
@@ -167,27 +167,21 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .board-live-frame[data-interactive="false"], .canvas-plane[data-space-pan] .board-live-frame { pointer-events: none; }
 .board-image { display: block; width: 100%; height: 100%; object-fit: contain; }
 .board-source { overflow-wrap: anywhere; }
-.device-status, .device-home, .device-bottom-inset { flex: none; }
 .device-status {
-  display: flex; position: relative; align-items: center; justify-content: space-between;
-  gap: 6px; padding-inline: min(20px, calc(var(--screen-width) / 20));
-  color: var(--colors-device-dark); font: 600 12px system-ui, sans-serif; white-space: nowrap;
-}
-.device-status[data-overlay="true"] {
   position: absolute; top: 0; left: 0; right: 0; z-index: 2;
-  background: transparent; pointer-events: none;
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 6px; padding-inline: min(20px, calc(var(--screen-width) / 20));
+  background: transparent; color: var(--colors-device-dark);
+  font: 600 12px system-ui, sans-serif; white-space: nowrap; pointer-events: none;
 }
 .device-status-slot { display: inline-flex; align-items: center; }
 .device-status-end { display: flex; align-items: center; gap: 6px; }
 .device-status-end img { height: 12px; width: auto; }
 .device-duo-status {
-  position: absolute; top: 0; bottom: 0; right: 0; width: 84px;
+  position: absolute; top: 0; bottom: 0; right: 0; z-index: 2; width: 84px;
   display: flex; flex-direction: column; align-items: center; gap: 16px; padding-top: 16px;
-  background: var(--colors-device-light); color: var(--colors-device-dark);
-  font: 600 12px system-ui, sans-serif; white-space: nowrap;
-}
-.device-duo-status[data-overlay="true"] {
-  z-index: 2; background: transparent; pointer-events: none;
+  background: transparent; color: var(--colors-device-dark);
+  font: 600 12px system-ui, sans-serif; white-space: nowrap; pointer-events: none;
 }
 .device-duo-camera {
   width: 20px; height: 20px; border-radius: 50%; flex: none;
@@ -198,8 +192,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 }
 .device-duo-icons img { width: 16px; height: auto; }
 .device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content,
-.device-screen[data-board-theme="dark"] .device-stack-layer, .device-screen[data-board-theme="dark"] .device-tabbar,
-.device-screen[data-board-theme="dark"] .device-duo-status { background: var(--colors-device-dark); }
+.device-screen[data-board-theme="dark"] .device-stack-layer, .device-screen[data-board-theme="dark"] .device-tabbar { background: var(--colors-device-dark); }
 .device-screen[data-board-theme="dark"] :is(.device-status, .device-duo-status, .pending-board, .pending-board .astryx-text) { color: var(--colors-device-light); }
 .device-screen[data-board-theme="dark"] :is(.device-status-end, .device-duo-icons) img { filter: brightness(0) invert(1); }
 .device-screen[data-board-theme="dark"] .device-home::before { background: var(--colors-device-light); }
@@ -211,9 +204,9 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
   width: min(94px, calc(var(--screen-width) / 4)); height: 24px; border-radius: 16px; background: var(--colors-device-cutout);
 }
-.device-home { display: grid; place-items: center; }
-.device-home[data-overlay="true"] {
+.device-home {
   position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
+  display: grid; place-items: center;
   background: transparent; pointer-events: none;
 }
 .device-home::before {

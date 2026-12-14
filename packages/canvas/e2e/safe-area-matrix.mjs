@@ -197,9 +197,13 @@ try {
     const inBoard = id => url => url.searchParams.get('b') === id;
     const shell = id => b.evaluate(selector => {
       const root = document.querySelector(selector);
+      const screen = root.querySelector('.device-screen');
       const content = root.querySelector('.device-content');
+      const iframe = content?.querySelector('iframe.board-live-frame');
+      const sr = screen?.getBoundingClientRect(), ir = iframe?.getBoundingClientRect();
       return {
         w: content.offsetWidth, h: content.offsetHeight,
+        iframeMatchesScreen: Boolean(sr && ir && Math.abs(sr.left - ir.left) < 0.5 && Math.abs(sr.top - ir.top) < 0.5 && Math.abs(sr.right - ir.right) < 0.5 && Math.abs(sr.bottom - ir.bottom) < 0.5),
         top: root.querySelector('.device-status')?.hasAttribute('data-overlay') ?? null,
         home: root.querySelector('.device-home')?.hasAttribute('data-overlay') ?? null,
       };
@@ -222,24 +226,24 @@ try {
     const probe = `(() => { const q = id => document.getElementById(id); const r = e => e && e.getBoundingClientRect();
       return { navTop: Math.round(r(q('nav')).top), padTop: getComputedStyle(q('nav')).paddingTop, sbh: q('nav').dataset.sbh ?? null, search: location.search, vw: innerWidth, vh: innerHeight }; })()`;
 
-    // A. 完全不处理安全区的普通网页：画布代垫（内容区缩进，上下各一次）。
+    // A. 普通网页同样全屏，状态栏与底部横条透明浮盖在页面上方。
     await ensureLive('a-plain');
-    await settled('a-plain', { top: false, home: false, h: 874 - 62 - 34 }, '普通网页由画布代垫');
+    await settled('a-plain', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '普通网页保持全屏浮盖');
 
-    // B. cover + env() / 旧写法 constant()：页面自理，只提供数值，不代垫。
+    // B. cover + env() / 旧写法 constant()：页面自理，画布只提供数值，全屏铺满。
     for (const id of ['b-env', 'b-constant']) {
       await ensureLive(id);
-      await settled(id, { top: true, home: true, h: 874 }, '页面自理，内容区铺满');
+      await settled(id, { top: true, home: true, h: 874, iframeMatchesScreen: true }, '页面自理，内容区铺满');
       const frame = await evalIn(inBoard(id), probe);
       assert.equal(frame.padTop, '62px', id + '：页面按画布给的 62px 缩进');
       assert.equal(frame.navTop, 0);
     }
 
-    // C. 写死高度：浏览器自动模式下无法识别由宿主代垫；App 容器默认全屏，状态栏与底部横条透明叠在页面上。
+    // C. 写死高度：画板同样保持全屏浮盖。
     await ensureLive('c-hardcoded');
-    await settled('c-hardcoded', { top: false, h: 874 - 62 }, '写死高度的页面自动模式下无法识别');
+    await settled('c-hardcoded', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '写死高度的页面保持全屏浮盖');
     await ensureLive('c-hardcoded-page');
-    await settled('c-hardcoded-page', { top: true, home: true, h: 874 }, 'App 容器默认全屏（不依赖 safeAreaMode）');
+    await settled('c-hardcoded-page', { top: true, home: true, h: 874, iframeMatchesScreen: true }, 'App 容器默认全屏（不依赖 safeAreaMode）');
 
     // C′. App 容器 + JSBridge：URL 带 App 标识、缓存预置、桥返回与设备框一致的数值，从第一帧起页面自理。
     await ensureLive('c-jsbridge');
@@ -264,26 +268,25 @@ try {
     };
     const click = (id, element) => evalIn(inBoard(id), `document.getElementById('${element}').click()`);
     await click('d-spa', 'go-list');
-    await settled('d-spa', { top: false, h: 874 - 62 }, '列表路由不用 env：撤销接管');
+    await settled('d-spa', { top: true, h: 874, iframeMatchesScreen: true }, '列表路由不用 env：画板仍保持全屏');
     await click('d-spa', 'go-home');
-    await settled('d-spa', { top: true, h: 874 }, '回到首页重新接管');
+    await settled('d-spa', { top: true, h: 874, iframeMatchesScreen: true }, '回到首页仍保持全屏');
     await click('d-spa', 'go-list');
-    await settled('d-spa', { top: false, h: 874 - 62 }, '再次进入列表');
+    await settled('d-spa', { top: true, h: 874, iframeMatchesScreen: true }, '再次进入列表仍保持全屏');
     const back = await flips('d-spa', () => click('d-spa', 'go-home'), 800);
-    assert.ok(back.at(-1).top && back.at(-1).h === 874, '回首页后铺满');
-    assert.ok(back.length <= 2 && (back[1]?.t ?? 0) < 600, '回到首页时完成接管，且只变化一次：' + JSON.stringify(back));
+    assert.ok(back.at(-1).top && back.at(-1).h === 874, '回首页后保持全屏');
+    assert.equal(back.length, 1, '路由切换期间外壳尺寸不跳变：' + JSON.stringify(back));
 
-    // E. 多页应用整页跳转：一级（普通，代垫）→ 二级（cover + env，页面自理）→ 返回（立即恢复代垫）。
+    // E. 多页应用整页跳转：全过程保持全屏浮盖不缩进。
     await ensureLive('e-mpa');
-    await settled('e-mpa', { top: false, home: false, h: 874 - 62 - 34 }, '一级页由画布代垫');
+    await settled('e-mpa', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '一级页保持全屏浮盖');
     await click('e-mpa', 'next');
-    await settled('e-mpa', { top: true, home: true, h: 874 }, '二级页自理');
-    const eBack = await flips('e-mpa', () => evalIn(url => url.pathname === '/e-mpa-2', `document.getElementById('back').click()`), 2500);
-    assert.deepEqual([eBack.at(-1).top, eBack.at(-1).h], [false, 874 - 62 - 34], '返回一级页后恢复代垫');
-    await settled('e-mpa', { top: false, home: false, h: 874 - 62 - 34 }, '返回后底部也恢复代垫');
-    // 再次进入二级页：该路由已被记住，整页载入的第一帧起就铺满。
+    await settled('e-mpa', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '二级页全屏');
+    const eBack = await flips('e-mpa', () => evalIn(url => url.pathname === '/e-mpa-2', `document.getElementById('back').click()`), 1200);
+    assert.deepEqual([eBack.at(-1).top, eBack.at(-1).h], [true, 874], '返回一级页后仍保持全屏');
+    await settled('e-mpa', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '返回后底部仍浮盖');
     await click('e-mpa', 'next');
-    const second = await settled('e-mpa', { top: true, home: true, h: 874 }, '再次进入二级页');
+    const second = await settled('e-mpa', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '再次进入二级页');
     assert.ok(second);
 
     // F. 安全区写在跨域样式里：桥读不到也改写不到，页面里的 env() 恒为 0。
@@ -293,15 +296,15 @@ try {
 
     // 底部横条 / 横屏左右 / 平板 / PC。
     await ensureLive('b-landscape');
-    const landscape = await settled('b-landscape', { w: 874, h: 402 }, '横屏 env 左右：内容区全宽');
+    const landscape = await settled('b-landscape', { w: 874, h: 402, iframeMatchesScreen: true }, '横屏 env 左右：内容区全宽');
     assert.equal(landscape.home, true);
     await ensureLive('b-tablet');
-    await settled('b-tablet', { top: true, h: 1180 }, '平板 env 页面自理');
+    await settled('b-tablet', { top: true, home: null, h: 1180, iframeMatchesScreen: true }, '平板 env 全屏浮盖');
     await ensureLive('a-tablet');
-    await settled('a-tablet', { top: false, h: 1180 - 24 - 20 }, '平板普通网页由画布代垫');
+    await settled('a-tablet', { top: true, home: null, h: 1180, iframeMatchesScreen: true }, '平板普通网页同样全屏浮盖');
     await ensureLive('a-pc');
     const pc = await shell('a-pc');
-    assert.deepEqual([pc.w, pc.h, pc.top, pc.home], [1440, 900, null, null], 'PC 没有安全区、状态栏和横条');
+    assert.deepEqual([pc.w, pc.h, pc.top, pc.home, pc.iframeMatchesScreen], [1440, 900, null, null, true], 'PC 没有安全区、状态栏和横条');
 
     // G. 老页面（App 里最常见的一类）：画板只做容器（不画导航栏），非全屏从状态栏下方开始，全屏叠在状态栏下。
     const layers = id => b.evaluate(selector => {
@@ -440,7 +443,7 @@ try {
     assert.equal((await layers('c-jsbridge')).spacer, false);
     assert.equal((await layers('c-jsbridge')).navbar, false);
     await ensureLive('g-browser-old');
-    await settled('g-browser-old', { top: false, home: false, h: 874 - 62 - 34 }, '浏览器模式老页面由画布代垫，与老画板一致');
+    await settled('g-browser-old', { top: true, home: true, h: 874, iframeMatchesScreen: true }, '浏览器模式老页面同样全屏浮盖');
     assert.equal((await layers('g-browser-old')).count, 0, '浏览器模式不压栈、没有标题栏');
 
     // S3～S16：App 容器始终保持全屏（不退回非全屏、不加占位块），页面自身未留高度时由页面负责。

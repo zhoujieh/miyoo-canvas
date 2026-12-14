@@ -5,7 +5,7 @@ import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { AppTabBar } from './app-tab-bar';
-import { isAdapterDriven, isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
+import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
 import { matchesSnapshot } from './route-recovery.mjs';
 import { PageRecovery, LiveFrame, useAppStackState, useBridgeShell, useBridgeUpdates } from './board-bridge';
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
@@ -122,7 +122,7 @@ function LayerCover({ ready, snapshot, failure, fallback, paused, board, poster,
 function LiveLayer({
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
   activeTabId, display, interactive, mode, bridges, snapshot, snapshotStatus, paused, poster,
-  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit, adapterDriven,
+  fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [status, liveStatus] = useLiveLoadStatus(true, liveAttempt);
@@ -211,7 +211,7 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive, adapterDriven }) {
+function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
@@ -472,7 +472,6 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
               fallback={fallback}
               onRetrySnapshot={retrySnapshot}
               onPosterError={() => setPosterBroken(true)}
-              adapterDriven={adapterDriven}
               onSelectTab={item => bridges.selectTab(board.id, item, source)}
               onClearExit={() => bridges.clearExit(board.id)}
             />
@@ -526,7 +525,6 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
   const stack = useAppStackState(bridges, board.id);
   const activeLayerIndex = stack ? stack.activeLayerIndex : 0;
   const activeLayerId = stack?.activeLayerId ?? ':single';
-  const activeLayerHasTab = Boolean(tabBar) && activeLayerIndex === 0;
   const shell = useBridgeShell(bridges, board.id);
   const appearanceByLayer = useRef(new Map());
   if (display === 'live' && shell.statusAppearance) {
@@ -534,48 +532,26 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
   }
   const cachedAppearance = appearanceByLayer.current.get(activeLayerId) ?? null;
   const appearance = display === 'live' ? (shell.statusAppearance ?? cachedAppearance) : cachedAppearance;
-  // 适配器声明为 App 容器时：画板就是全屏容器，状态栏、底部横条透明叠在页面上，不占位、不下移网页。
-  const adapterDriven = isAdapterDriven(board, source);
-  const consumed = adapterDriven
-    ? { top: true, right: true, bottom: true, left: true }
-    : display === 'live' ? shell.consumed : { top: false, right: false, bottom: false, left: false };
-  const consumedTop = Boolean(consumed.top);
-  const consumedRight = Boolean(consumed.right);
-  const consumedBottom = (activeLayerHasTab && !adapterDriven) ? false : Boolean(consumed.bottom);
-  const consumedLeft = Boolean(consumed.left);
-  const contentTop = consumedTop ? 0 : top;
-  const contentRight = consumedRight ? 0 : right;
-  const contentBottom = consumedBottom ? 0 : bottom;
-  const contentLeft = consumedLeft ? 0 : left;
 
-  const statusConsumed = statusPosition === 'right' ? consumedRight : consumedTop;
   const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
   const overrideColor = activeLayerIndex === 0 ? parseStatusBarColor(board.context?.statusBarColor) : null;
   let stripBg;
   let leftTone = defaultTone;
   let rightTone = defaultTone;
-  if (statusConsumed) {
-    leftTone = appearance?.leftTone ?? defaultTone;
-    rightTone = appearance?.rightTone ?? defaultTone;
-  } else if (overrideColor) {
+  if (overrideColor) {
     stripBg = overrideColor.hex;
     const tone = contrastTone(overrideColor.rgb);
     leftTone = tone;
     rightTone = tone;
-  } else if (appearance?.stripColor) {
-    const sampled = parseStatusBarColor(appearance.stripColor);
-    if (sampled) {
-      stripBg = sampled.hex;
-      const tone = contrastTone(sampled.rgb);
-      leftTone = tone;
-      rightTone = tone;
-    }
+  } else {
+    leftTone = appearance?.leftTone ?? defaultTone;
+    rightTone = appearance?.rightTone ?? defaultTone;
   }
-  const bottomTone = consumedBottom ? (appearance?.bottomTone ?? defaultTone) : defaultTone;
+  const bottomTone = appearance?.bottomTone ?? defaultTone;
 
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     style={{ '--screen-width': w + 'px', width: w, height: h }}>
-    {statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay={consumedTop || undefined}
+    {statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
         <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
@@ -585,8 +561,8 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
         </HStack>
       </>}
     </div>}
-    {statusPosition === 'right' && right > 0 && <div className="device-duo-status" data-overlay={consumedRight || undefined}
-      style={{ width: right, ...(stripBg && !consumedRight && { background: stripBg }) }} aria-hidden="true">
+    {statusPosition === 'right' && right > 0 && <div className="device-duo-status" data-overlay="true"
+      style={{ width: right, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       <span className="device-status-slot" data-slot="left" data-tone={leftTone}><Text>9:41</Text></span>
       {cameraCutout && <div className="device-duo-camera" />}
       <div className="device-duo-icons device-status-slot" data-slot="right" data-tone={rightTone}>
@@ -594,22 +570,16 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
       </div>
     </div>}
     {renderContent(state, enabled && !warm)}
-    {bottom > 0 && (kind === 'phone'
-      ? <div className="device-home" data-overlay={consumedBottom || undefined} data-tone={bottomTone}
-          style={{ height: bottom }} aria-hidden="true" />
-      : (!consumedBottom && <div className="device-bottom-inset" style={{ height: bottom }} aria-hidden="true" />))}
+    {bottom > 0 && kind === 'phone' && <div className="device-home" data-overlay="true" data-tone={bottomTone}
+      style={{ height: bottom }} aria-hidden="true" />}
   </div>;
 
   function renderContent(display, interactive) {
-    return <div className="device-content" ref={content} inert={warm} style={{
-      width: Math.max(0, w - contentLeft - contentRight),
-      marginLeft: contentLeft,
-      height: Math.max(0, h - contentTop - contentBottom),
-    }}>
+    return <div className="device-content" ref={content} inert={warm} style={{ width: w, height: h }}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          tabBar={tabBar} stackActive={stackActive} adapterDriven={adapterDriven} />
+          tabBar={tabBar} stackActive={stackActive} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>;

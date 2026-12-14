@@ -252,14 +252,14 @@ try {
     assert.equal(layer0Info.tabHeight, 49);
     assert.equal(layer0Info.activeId, 'home');
     assert.equal(layer0Info.stripBg, 'rgb(18, 52, 86)', '主层应用宿主状态栏声明色 #123456');
-    assert.ok(layer0Info.leadCy !== null && layer0Info.leadCy > 650 && layer0Info.leadCy < 762,
+    assert.ok(layer0Info.leadCy !== null && layer0Info.leadCy > 650 && layer0Info.leadCy < 795,
       'P25 锚点位置应在内容区底部且不落入 Tab 栏: ' + layer0Info.leadCy);
     const frame0Safe = await evalTopFrame(`({
       bottom: getComputedStyle(document.documentElement).getPropertyValue('--miyoo-safe-bottom').trim(),
       innerH: window.innerHeight,
     })`);
     assert.equal(frame0Safe.bottom, '0px', '主 Tab 层 iframe bottom safeArea 置 0');
-    assert.equal(frame0Safe.innerH, 714, '主 Tab 层视口高度扣除 top(47)+bottom(34)+Tab(49)=714');
+    assert.equal(frame0Safe.innerH, 795, '主 Tab 层视口高度只扣除 Tab(49)=795，外壳状态栏与底栏不占高');
 
     // 2. 点击未配置页面的 Tab「我的」，属性面板显示诊断；点击「购物袋」切换并保持第 1 层
     await b.click(`${board('b-app')} .device-tab[data-tab-id="me"]`);
@@ -359,7 +359,7 @@ try {
       return res.status;
     });
     assert.equal(editStatus, 200, '切换设备与横屏请求成功');
-    await waitTopFrameValue(`window.innerWidth`, 734, '切换为 iphone-15-pro 横屏后保留顶层并重算安全区');
+    await waitTopFrameValue(`window.innerWidth`, 852, '切换为 iphone-15-pro 横屏后保留顶层并重算安全区');
     assert.equal((await readPropertiesStatus()).depth, 8);
 
     // 9. live 预算卸载恢复：先缩放到 <0.25 卸载，再恢复缩放，仅挂载 1 层顶层 iframe 且只显示栈深
