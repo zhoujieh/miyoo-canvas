@@ -29,9 +29,9 @@ export function isAncestor(git, ancestor, descendant) {
 const version = 'wt2:';
 const supported = state => typeof state === 'string' && state.startsWith(version) &&
   /^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(state.slice(version.length));
-const incomplete = '待核实：无法完整、安全地采集工作树，未签发文件证据';
-const bounded = '待核实：工作树超出安全采集上限';
-const stable = '待核实：文件或目录在采集时变化';
+const incomplete = '待核实：无法完整、安全地采集工作树，未签发文件证据；下一步：核查工作区权限、符号链接和嵌套仓库后重新采集';
+const bounded = '待核实：工作树超出安全采集上限；下一步：清理多余大文件或深层目录后重新采集';
+const stable = '待核实：文件或目录在采集时变化；下一步：确认工作区停手后再重新采集';
 // Darwin 的 O_NOFOLLOW_ANY 覆盖所有路径分量，不能与 O_NOFOLLOW 同时使用。
 const noFollow = process.platform === 'darwin' ? 0x20000000 : constants.O_NOFOLLOW;
 const statOptions = { bigint: true };
@@ -59,7 +59,7 @@ function inventory(root) {
           const name = entry.name;
           if (!depth && name === '.git') continue;
           requireFact(!name.includes('\uFFFD'), incomplete);
-          requireFact(name.toLowerCase() !== '.git', '待核实：工作树内存在嵌套 Git 管理入口');
+          requireFact(name.toLowerCase() !== '.git', '待核实：工作树内存在嵌套 Git 管理入口；下一步：移除或迁移嵌套 .git 后重新采集');
           if (name === 'HEAD') head = true;
           if (name === 'objects') objects = true;
           if (['refs', 'packed-refs', 'reftable'].includes(name)) refs = true;
@@ -79,7 +79,7 @@ function inventory(root) {
             names += item.link.length;
             requireFact(names <= 24 * 1024 ** 2, bounded);
           } else {
-            requireFact(child.isFile(), '待核实：工作树含不支持的特殊文件');
+            requireFact(child.isFile(), '待核实：工作树含不支持的特殊文件；下一步：移除 FIFO 或设备等特殊文件后重新采集');
             size += child.size;
             requireFact(size <= 8n * 1024n ** 3n, bounded);
             if (child.nlink > 1n) {
@@ -89,12 +89,12 @@ function inventory(root) {
           }
         }
       } finally { stream.closeSync(); }
-      requireFact(!(head && objects && refs), '待核实：工作树含疑似嵌套裸仓库');
+      requireFact(!(head && objects && refs), '待核实：工作树含疑似嵌套裸仓库；下一步：清理工作树内裸仓库目录后重新采集');
       requireFact(stamp(lstatSync(full, statOptions)) === stamp(stat), stable);
     } finally { closeSync(fd); }
   }
   visit('', 0, root, stamp(lstatSync(root, statOptions)));
-  requireFact([...links.values()].every(left => left === 0n), '待核实：存在无法确认边界的硬链接');
+  requireFact([...links.values()].every(left => left === 0n), '待核实：存在无法确认边界的硬链接；下一步：将跨边界硬链接替换为普通文件后重新采集');
   return entries.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 }
 
@@ -130,7 +130,7 @@ function treeRows(raw, index) {
     const [mode, type, id] = line.slice(0, sep).split(' ');
     requireFact(sep > 0 && ['100644', '100755', '120000'].includes(mode) &&
       (index ? id === '0' && valid(type) : type === 'blob' && valid(id)),
-    '待核实：未合并索引、子模块或不支持的 Git 对象');
+    '待核实：未合并索引、子模块或不支持的 Git 对象；下一步：解决未合并索引或子模块状态后重试');
     return [line.slice(sep + 1), mode, index ? type : id];
   });
 }
@@ -152,7 +152,7 @@ export function fileSnapshot(git, issue) {
     const buffer = Buffer.allocUnsafe(128 * 1024);
     function sample() {
       requireFact(read('rev-parse', 'HEAD') === issue.head &&
-        read('symbolic-ref', 'HEAD') === 'refs/heads/' + issue.branch, '待核实：采集时检出版本变化');
+        read('symbolic-ref', 'HEAD') === 'refs/heads/' + issue.branch, '待核实：采集时检出版本变化；下一步：确认分支停手并固定在目标提交后重新采集');
       const index = sorted(treeRows(read('ls-files', '--stage', '-z'), true));
       const tracked = new Set(index.map(([name]) => name));
       // Git 树可还原受跟踪文件的父目录，除此之外的目录（含空目录）必须纳入额外摘要。
@@ -188,7 +188,7 @@ export function fileState(git, issue) {
 }
 
 export function commitState(git, sha, extras = createHash('sha256').digest('hex')) {
-  requireFact(valid(sha), '待核实：历史提交缺失');
+  requireFact(valid(sha), '待核实：历史提交缺失；下一步：fetch 完整分支历史后重试');
   const tree = sorted(treeRows(git('ls-tree', '-r', '-z', '--full-tree', sha), false));
   return contentId(sha, tree, tree, extras);
 }
@@ -199,7 +199,7 @@ export function scope(issue) {
 
 export function identity(r) {
   requireFact(r.sender && r.endpoint && r.run && r.task && Number.isFinite(r.started),
-    '待核实：缺派工、任务、会话或端点身份');
+    '待核实：缺派工、任务、会话或端点身份；下一步：用 worker-show 核对派工身份与终端记录');
   return digest([r.run, r.task, r.dispatch, r.sender, r.endpoint, r.agent, r.started, r.completed, r.message, r.succeeded, r.stopped, r.releaseProof]);
 }
 
@@ -231,8 +231,8 @@ export function verifyFiles({ issue, receipt: r, base, records: rows, role, live
     requireFact(isAncestor(git, data.base, base), baselineError);
     const observed = current().state;
     requireFact(observed.split('.')[0] === data.state.split('.')[0],
-      '已证实文件状态变化：' + r.dispatch + ' 前后文件、目录或暂存区状态不一致，需核对归属，禁止按只读放行');
-    requireFact(observed === data.state, '待核实：文件元数据或检出历史变化，不能确认只读');
+      '已证实文件状态变化：' + r.dispatch + ' 前后文件、目录或暂存区状态不一致，需核对归属，禁止按只读放行；下一步：核对工作区变更归属，若属实须退回开发 rework 并重提评审');
+    requireFact(observed === data.state, '待核实：文件元数据或检出历史变化，不能确认只读；下一步：核对是否执行过 checkout/reset，必要时重派只读评审并重新采集');
     if (live) {
       requireFact(!end.length && !capture, reason);
       return { proof: digest(data) };
@@ -255,6 +255,6 @@ export function verifyFiles({ issue, receipt: r, base, records: rows, role, live
   requireFact(end.length === 1 && immutable(seal) && same(seal.data, binding) &&
     seal.id > before.id && r.completed <= seal.created && (!next || seal.created < nextStart) &&
     rows.filter(e => e.data?.phase === 'after' && e.data.before === before.id).length === 1, reason);
-  requireFact(seal.data.state === data.state, '待核实：' + r.dispatch + ' 归档前后摘要不符，禁止按只读放行');
+  requireFact(seal.data.state === data.state, '待核实：' + r.dispatch + ' 归档前后摘要不符，禁止按只读放行；下一步：核对原单 files-before/files-after 证据并重派只读评审');
   return { proof: digest([before.id, data, seal.id, seal.data]) };
 }
