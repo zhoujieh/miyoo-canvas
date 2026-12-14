@@ -1732,20 +1732,30 @@ test('main 前进场景下，基线被改写、缺 files-before、评审期改�
   assert.throws(() => rewrittenSample.f.run('files-check', '--dispatch', 'ctx_b'), /待核实.*祖先/);
   assert.throws(() => rewrittenSample.f.run('merge'), /待核实.*祖先.*重新 deliver/);
 
-  // 2) 缺 files-before 仍拒绝（即使 main 前进）
-  const missingSample = gitFixture(t);
-  missingSample.f.plan();
-  missingSample.f.pool.unshift(worker('ctx_b'));
-  missingSample.f.main = moveMain(missingSample.git, missingSample.main, [missingSample.main], 'main forward');
-  missingSample.f.seal();
-  missingSample.f.phase('code-review', 'Code Review', '代码评审中');
-  missingSample.f.record('merge');
-  const planBody = JSON.parse(missingSample.f.comments[0].body.slice(15));
-  delete planBody.fileState;
-  missingSample.f.comments[0].body = 'miyoo-workflow ' + JSON.stringify(planBody);
-  missingSample.f.events = [];
-  assert.throws(() => missingSample.f.run('files-after'), /待核实.*files-after/);
-  assert.throws(() => missingSample.f.run('merge'), /待核实/);
+  const expectedConflictReason = /待核实：ctx_b 缺少匹配的同期文件记录或记录冲突。核对送审快照、派工和原单；若尚未续派且前置记录有效，用 files-after 采集，不能事后补造。/;
+
+  // 2) 单变量：仅缺 files-before（review.fileState 缺失，events 保持原样）在 files-after 与 merge 均按具体原因拒绝
+  const missingBeforeSeal = gitFixture(t);
+  missingBeforeSeal.f.plan();
+  missingBeforeSeal.f.pool.unshift(worker('ctx_b'));
+  missingBeforeSeal.f.main = moveMain(missingBeforeSeal.git, missingBeforeSeal.main, [missingBeforeSeal.main], 'main forward');
+  const beforeSealBody = JSON.parse(missingBeforeSeal.f.comments[0].body.slice(15));
+  delete beforeSealBody.fileState;
+  missingBeforeSeal.f.comments[0].body = 'miyoo-workflow ' + JSON.stringify(beforeSealBody);
+  assert.throws(() => missingBeforeSeal.f.run('files-after'), expectedConflictReason);
+
+  const missingBeforeMerge = gitFixture(t);
+  missingBeforeMerge.f.plan();
+  missingBeforeMerge.f.pool.unshift(worker('ctx_b'));
+  missingBeforeMerge.f.main = moveMain(missingBeforeMerge.git, missingBeforeMerge.main, [missingBeforeMerge.main], 'main forward');
+  missingBeforeMerge.f.seal();
+  missingBeforeMerge.f.phase('code-review', 'Code Review', '代码评审中');
+  missingBeforeMerge.f.record('merge');
+  const beforeMergeBody = JSON.parse(missingBeforeMerge.f.comments[0].body.slice(15));
+  delete beforeMergeBody.fileState;
+  missingBeforeMerge.f.comments[0].body = 'miyoo-workflow ' + JSON.stringify(beforeMergeBody);
+  assert.equal(missingBeforeMerge.f.events.length, 1);
+  assert.throws(() => missingBeforeMerge.f.run('merge'), expectedConflictReason);
 
   // 3) 评审期间文件被改仍拒绝（即使 main 前进）
   const dirtySealSample = gitFixture(t);
@@ -1753,7 +1763,7 @@ test('main 前进场景下，基线被改写、缺 files-before、评审期改�
   dirtySealSample.f.pool.unshift(worker('ctx_b'));
   dirtySealSample.f.main = moveMain(dirtySealSample.git, dirtySealSample.main, [dirtySealSample.main], 'main forward');
   dirtySealSample.write('tracked', 'modified during review');
-  assert.throws(() => dirtySealSample.f.run('files-after'), /已证实文件状态变化/);
+  assert.throws(() => dirtySealSample.f.run('files-after'), /已证实文件状态变化：ctx_b 前后文件、目录或暂存区状态不一致/);
 
   const dirtyMergeSample = gitFixture(t);
   dirtyMergeSample.f.plan();
@@ -1763,19 +1773,31 @@ test('main 前进场景下，基线被改写、缺 files-before、评审期改�
   dirtyMergeSample.f.phase('code-review', 'Code Review', '代码评审中');
   dirtyMergeSample.f.record('merge');
   dirtyMergeSample.write('tracked', 'modified before merge');
-  assert.throws(() => dirtyMergeSample.f.run('merge'), /已证实文件状态变化/);
+  assert.throws(() => dirtyMergeSample.f.run('merge'), /已证实文件状态变化：ctx_b 前后文件、目录或暂存区状态不一致/);
 
-  // 4) 同一 SHA 仅允许一次封存且禁止事后补造（main 前进时也不放松）
+  // 4) 同 SHA / 同 before 仅允许一次封存：CLI 二次 files-after（!end.length）与注入双 seal 均被拒
   const sealSample = gitFixture(t);
   sealSample.f.plan();
   sealSample.f.pool.unshift(worker('ctx_b'));
   sealSample.f.main = moveMain(sealSample.git, sealSample.main, [sealSample.main], 'main forward');
   sealSample.f.seal();
-  assert.throws(() => sealSample.f.run('files-after'), /待核实/);
+  assert.throws(() => sealSample.f.run('files-after'), expectedConflictReason);
   sealSample.f.phase('code-review', 'Code Review', '代码评审中');
   sealSample.f.record('merge');
+  assert.match(sealSample.f.run('merge'), /核对通过/);
+
+  // 注入第二条同 before、不同 dispatch 的 seal 评论：end.length === 1 仍成立，专门命中 rows.filter(...phase==='after' && data.before===before.id).length === 1
+  const firstSealData = JSON.parse(sealSample.f.events[0].body.slice('miyoo-files '.length));
+  sealSample.f.event('miyoo-files ' + JSON.stringify({ ...firstSealData, dispatch: 'ctx_other' }), '2026-12-10T10:01:46Z', 103);
+  assert.throws(() => sealSample.f.run('merge'), expectedConflictReason);
+  sealSample.f.events.pop();
+  assert.match(sealSample.f.run('merge'), /核对通过/);
+
+  // 5) 封存时间晚于评审完成（r.completed <= seal.created）单规则校验：早于完成时间时 merge 被拒
   sealSample.f.events[0].created_at = sealSample.f.events[0].updated_at = '2026-12-10T10:01:30Z';
-  assert.throws(() => sealSample.f.run('merge'), /待核实/);
+  assert.throws(() => sealSample.f.run('merge'), expectedConflictReason);
+  sealSample.f.events[0].created_at = sealSample.f.events[0].updated_at = '2026-12-10T10:01:45Z';
+  assert.match(sealSample.f.run('merge'), /核对通过/);
 });
 
 function sharedFixture(busy = 3) {
