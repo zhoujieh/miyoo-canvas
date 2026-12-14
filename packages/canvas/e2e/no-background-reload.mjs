@@ -81,8 +81,14 @@ try {
   });
   await write(canvas, 'canvas', {
     title: '不重复加载验证',
-    groups: [{ id: 'flow', title: '流程', kind: 'flow' }],
-    scenes,
+    groups: [
+      { id: 'flow', title: '流程', kind: 'flow' },
+      { id: 'extra', title: '附加', kind: 'flow' },
+    ],
+    scenes: [
+      ...scenes,
+      { id: 'extra-0', title: '附加页', parent: 'extra', device: 'iphone-14', source: { kind: 'url', service: 'fixture', path: '/extra-0' } },
+    ],
   });
   await write(canvas, 'layout', {
     view: { x: -550, y: -70, zoom: 1, focus: 'page-0' },
@@ -164,11 +170,9 @@ try {
     assert.equal(snapshotCalls('page-1'), beforePan);
     assert.equal(requests.filter(url => url === '/page-1').length, 1);
 
-    // 6. 切换到全览场景再切回：复用工作区客户端缓存且不后台重渲染已打开过的画板
-    await b.evaluate(() => document.querySelector('.scene-nav-overview-item').click());
-    await b.wait('.canvas-plane[aria-label="全部场景 · 场景画布"]');
-    await b.wait(board(0) + ' img[data-content-state="snapshot"]');
-    await b.wait(board(1) + ' img[data-content-state="snapshot"]');
+    // 6. 切换到其他场景再切回：复用工作区客户端缓存且不后台重渲染已打开过的画板
+    await b.evaluate(() => document.querySelector('[data-scene-order-id="extra"] .scene-nav-item').click());
+    await b.wait('.canvas-plane[aria-label="附加 · 场景画布"]');
     await delay(300);
     assert.equal(requests.filter(url => url === '/page-0').length, 2);
     assert.equal(requests.filter(url => url === '/page-1').length, 1);

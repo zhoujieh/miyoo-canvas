@@ -280,12 +280,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   overflow: auto;
   min-inline-size: 0;
 }
-.workspace-core[data-desktop-scenes] .workspace-tab-content {
-  inset-inline-start: calc(2 * var(--workspace-gutter) + min(var(--workspace-scene-width), var(--workspace-panel-max)));
-}
-@media (max-width: 1279px) {
-  .workspace-core[data-desktop-scenes] .workspace-tab-content { inset-inline-start: var(--workspace-gutter); }
-}
 .workspace-document { min-block-size: 100%; }
 .workspace-content-actions { margin-block-end: var(--spacing-3); }
 .workspace-content-actions > .astryx-text-input { flex: 1; }
@@ -396,7 +390,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .scene-nav-group-heading:hover { background-color: var(--fill-hover); }
 .workspace-drawer:not(.workspace-review-drawer) { block-size: fit-content; max-block-size: calc(100dvh - 2 * var(--workspace-gutter)); }
 .workspace-scene-heading { flex: none; }
-.workspace-scene-directory { margin-block-start: var(--spacing-md); }
+[data-slot="left-entry"]:not(:empty) + .workspace-scene-directory { margin-block-start: var(--spacing-md); }
 .workspace-scene-directory:not(:has(.scene-nav-group)) { display: none; }
 [data-slot="left-entry"] .ui-list-row:not(.scene-nav-overview-item) { font: var(--typography-body); }
 [data-slot="left-footer"] { flex: none; padding-block: var(--spacing-sm); }
@@ -642,9 +636,9 @@ html[data-input-modality="keyboard"] .astryx-context-menu[aria-label="画板操�
 .scene-edge-trigger[aria-expanded="true"] .scene-edge-mark { opacity: 0; }
 .scene-edge-trigger .scene-edge-mark {
   opacity: 0;
-  inline-size: max-content;
-  white-space: nowrap;
-  font: var(--typography-caption);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .scene-edge-trigger:hover .scene-edge-mark { opacity: 1; }
 .scene-edge-trigger:focus-visible .scene-edge-mark {

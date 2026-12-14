@@ -48,7 +48,9 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ pinned, onToggle, narrow }) {
-  return <PanelHeader className="workspace-scene-heading" title="场景" actions={<ToolButton label={narrow ? '关闭场景菜单' : pinned ? '取消固定场景菜单' : '固定场景菜单'}
-      size={16} icon={narrow ? 'X' : pinned ? 'PinOff' : 'Pin'} morph={narrow ? undefined : 'pin'} selected={narrow ? undefined : pinned} onClick={onToggle} />} />;
+export function ScenePanelHeader({ expanded, onToggle, narrow }) {
+  return <PanelHeader className="workspace-scene-heading" title="场景" actions={<ToolButton
+      label={narrow ? '关闭场景菜单' : expanded ? '收起场景菜单' : '展开场景菜单'}
+      size={16} icon={narrow ? 'X' : expanded ? 'PanelLeftClose' : 'PanelLeftOpen'}
+      selected={narrow ? undefined : expanded} onClick={onToggle} />} />;
 }
