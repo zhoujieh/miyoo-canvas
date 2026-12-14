@@ -703,3 +703,130 @@ test('Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转发不误�
   const mainOk = await f.request(`/${f.app.slug}/api/canvas`, { headers: { Host: f.canvasHost } });
   assert.equal(mainOk.status, 200);
 });
+
+test('Refs #57: 模拟开启 Host/Origin 校验的 WDS 经反代子域握手 sockjs-node 成功，外来与异常 Origin 仍被拦截', { timeout: 5000 }, async t => {
+  let expectedHost = '';
+  const seen = [];
+  const f = await fixture(t, (req, res) => {
+    seen.push({ type: 'http', method: req.method, url: req.url, host: req.headers.host, origin: req.headers.origin });
+    if (req.headers.host !== expectedHost || (req.headers.origin !== undefined && req.headers.origin !== f.origin)) {
+      return res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Invalid Host/Origin header');
+    }
+    if (req.url.startsWith('/sockjs-node/info')) {
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ websocket: true, origins: ['*:*'] }));
+    }
+    if (req.url === '/sockjs-node/123/abc/xhr') {
+      return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end('o\n');
+    }
+    res.writeHead(404).end();
+  });
+  expectedHost = new URL(f.origin).host;
+
+  const key = Buffer.alloc(16, 2).toString('base64');
+  const accept = createHash('sha1').update(key + protocolKey).digest('base64');
+  f.upstream.on('upgrade', (req, socket) => {
+    seen.push({ type: 'upgrade', url: req.url, host: req.headers.host, origin: req.headers.origin });
+    if (req.headers.host !== expectedHost || req.headers.origin !== f.origin) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 24\r\n\r\nInvalid Host/Origin header');
+      return;
+    }
+    socket.on('end', () => socket.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    socket.once('data', data => {
+      const mask = data.subarray(2, 6);
+      const echo = data.subarray(6).map((byte, index) => byte ^ mask[index % 4]);
+      socket.write(Buffer.concat([Buffer.from([0x81, echo.length]), echo]));
+    });
+  });
+
+  function connectSockjsWs(hostHeader, originHeader) {
+    return new Promise((resolve, reject) => {
+      const headers = {
+        Host: hostHeader,
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Key': key,
+        'Sec-WebSocket-Version': '13',
+      };
+      if (originHeader !== undefined) headers.Origin = originHeader;
+      const req = http.get({
+        hostname: f.address.address,
+        port: f.address.port,
+        path: '/sockjs-node/123/abc/websocket',
+        headers,
+      });
+      req.on('upgrade', (res, socket) => resolve({ res, socket }));
+      req.on('response', res => { res.resume(); reject(new Error('升级返回 ' + res.statusCode)); });
+      req.on('error', reject);
+    });
+  }
+
+  // 1) 主反代子域：sockjs /info、XHR POST 轮询及 WebSocket 升级均改写 Host/Origin 并握手成功。
+  const infoRes = await f.request('/sockjs-node/info?t=1', { headers: { Referer: f.proxyOrigin + '/' } });
+  assert.equal(infoRes.status, 200);
+  assert.equal(JSON.parse(infoRes.body.toString('utf8')).websocket, true);
+
+  const xhrRes = await f.request('/sockjs-node/123/abc/xhr', {
+    method: 'POST',
+    headers: { Origin: f.proxyOrigin, 'Sec-Fetch-Site': 'same-origin' },
+  });
+  assert.equal(xhrRes.status, 200);
+  assert.equal(xhrRes.body.toString('utf8'), 'o\n');
+
+  const mainWs = await connectSockjsWs(f.host, f.proxyOrigin);
+  try {
+    assert.equal(mainWs.res.statusCode, 101);
+    const mask = Buffer.from([5, 6, 7, 8]);
+    const payload = Buffer.from('wds');
+    const echo = once(mainWs.socket, 'data');
+    mainWs.socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, payload.map((b, i) => b ^ mask[i % 4])]));
+    assert.deepEqual((await echo)[0], Buffer.concat([Buffer.from([0x81, payload.length]), payload]));
+  } finally {
+    mainWs.socket.destroy();
+  }
+
+  // 2) 预览子域：同样将 Host/Origin 改写为上游地址并握手成功。
+  const previewReg = await f.request(`/${f.app.slug}/api/previews`, {
+    method: 'POST',
+    headers: { Host: f.canvasHost, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ previewId: 'wt-wds', serviceId: 'shop-web', origin: f.origin }),
+  });
+  assert.equal(previewReg.status, 200);
+  const previewHost = 'wt-wds.' + f.host;
+  const previewOrigin = 'http://' + previewHost;
+  const previewXhr = await f.request('/sockjs-node/123/abc/xhr', {
+    method: 'POST',
+    headers: { Host: previewHost, Origin: previewOrigin, 'Sec-Fetch-Site': 'same-origin' },
+  });
+  assert.equal(previewXhr.status, 200);
+  const previewWs = await connectSockjsWs(previewHost, previewOrigin);
+  assert.equal(previewWs.res.statusCode, 101);
+  previewWs.socket.destroy();
+
+  // 3) 安全边界负例：外来 Origin、画布主域、null、别名及错误 Host 仍按原规则拦截，且不改写为上游 Origin。
+  const seenBeforeForeignPost = seen.length;
+  for (const foreignOrigin of ['http://evil.invalid', f.app.origin, 'null', f.service.aliases[0]]) {
+    const blockedPost = await f.request('/sockjs-node/123/abc/xhr', {
+      method: 'POST',
+      headers: { Origin: foreignOrigin, 'Sec-Fetch-Site': 'same-origin' },
+    });
+    assert.equal(blockedPost.status, 403, `外来 Origin=${foreignOrigin} 写请求必须被画布侧拦截`);
+  }
+  assert.equal(seen.length, seenBeforeForeignPost, '被画布侧 403 拦截的请求不得到达上游');
+
+  for (const foreignOrigin of ['http://evil.invalid', f.app.origin, 'null', f.service.aliases[0]]) {
+    const rejectedGet = await f.request('/sockjs-node/info', { headers: { Origin: foreignOrigin } });
+    assert.equal(rejectedGet.status, 403, `外来 Origin=${foreignOrigin} 不得改写为上游 Origin`);
+    assert.equal(rejectedGet.body.toString('utf8'), 'Invalid Host/Origin header');
+    await assert.rejects(connectSockjsWs(f.host, foreignOrigin), /升级返回 403/);
+  }
+
+  const seenBeforeBadHost = seen.length;
+  assert.equal((await f.request('/sockjs-node/info', { headers: { Host: f.canvasHost } })).status, 404);
+  await assert.rejects(connectSockjsWs(f.canvasHost, f.proxyOrigin), { code: 'ECONNRESET' });
+  for (const badHost of ['other--demo.' + f.canvasHost, 'evil.example:' + f.address.port]) {
+    assert.equal((await f.request('/sockjs-node/info', { headers: { Host: badHost } })).status, 421);
+    await assert.rejects(connectSockjsWs(badHost, f.proxyOrigin), { code: 'ECONNRESET' });
+  }
+  assert.equal(seen.length, seenBeforeBadHost, '错误 Host 或主域请求不得到达上游');
+});
