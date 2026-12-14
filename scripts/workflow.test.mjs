@@ -2597,3 +2597,50 @@ test('#48 补充验证：运行中评审可补登、错补登与未知派工防�
   unlocatedCap.rows.push(row(4));
   assert.throws(() => unlocatedCap.run('audit'), /执行超出四席；下一步：/);
 });
+
+test('#64 单条格式错误的 miyoo-role 标记可走 action=role 补登通过，多条冲突仍拒绝', t => {
+  for (const spec of ['miyoo-role: implement\n实现功能', '选用：antigravity\nmiyoo-role: implement\n实现功能']) {
+    const sample = gitFixture(t);
+    const { f } = sample;
+    f.specs.ctx_a = spec;
+
+    // 1. 未补登时不再被 line 806 硬拒绝，而是进入 classifyRole 给出 action=role 补登模板提示
+    let template;
+    assert.throws(() => f.run('deliver'), e => {
+      assert.match(e.message, /缺失或首行格式不符/);
+      template = JSON.parse(e.message.split('\nmiyoo-workflow ')[1]);
+      return template.action === 'role' && template.dispatch === 'ctx_a' && template.role === 'implement';
+    });
+
+    const backReg = (fields, overrides = {}) => {
+      const entry = { ...comment({ ...template, ...fields }, 1), ...overrides };
+      entry.created_at = entry.updated_at = '2026-12-10T10:00:02Z';
+      return entry;
+    };
+
+    // 存在代码提交时不能补登为只读角色
+    f.extra = [backReg({ role: 'review', reason: '试图将格式错误的实现派工补登为只读' })];
+    assert.throws(() => f.run('deliver'), /不能补登为只读角色/);
+
+    // 2. 补登有效 action=role (implement) 后通过 deliver -> approve -> merge 校验
+    f.extra = [backReg({ role: 'implement', reason: '任务书 miyoo-role 误加冒号，核实为实现派工' })];
+    assert.deepEqual(f.record('deliver').implementations, ['ctx_a']);
+    const deliverEntry = f.comments.pop();
+    deliverEntry.id = 10;
+    deliverEntry.created_at = deliverEntry.updated_at = '2026-12-10T10:00:05Z';
+    f.extra.push(deliverEntry);
+    assert.match(f.run('deliver'), /核对通过/);
+    f.approve();
+    assert.match(f.run('merge'), /核对通过/);
+  }
+
+  // 3. 多条冲突 miyoo-role 行仍被拒绝（即使其中一条或全部格式有误）
+  for (const conflictSpec of [
+    'miyoo-role: implement\nmiyoo-role review',
+    'miyoo-role: implement\nmiyoo-role: review',
+  ]) {
+    const conflict = gitFixture(t);
+    conflict.f.specs.ctx_a = conflictSpec;
+    assert.throws(() => conflict.f.run('deliver'), /标记冲突/);
+  }
+});
