@@ -29,12 +29,13 @@ import {
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
-import { createOrcaHostAdapter } from './host-wakeup.mjs';
+import { collectBoundAgents, createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
+import { createAgentRegistry, handleAgents } from './agents.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -187,7 +188,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir) {
+function projectEvents(descDir, { projectId = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -195,10 +196,12 @@ function projectEvents(descDir) {
     }
   };
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
+  const agentsEvent = state => 'event: agents\ndata: ' + JSON.stringify(state) + '\n\n';
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
+  const agents = createAgentRegistry(state => broadcast(agentsEvent(state)), { expectedProjectId: projectId });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
@@ -244,6 +247,7 @@ function projectEvents(descDir) {
   const timer = setInterval(poll, 400).unref();
   return {
     presence,
+    agents,
     previews,
     oversizedServices: () => [...oversized],
     notifyChangesUpdated: () => { void poll(); },
@@ -257,6 +261,7 @@ function projectEvents(descDir) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
       response.write(presenceEvent(presence.snapshot()));
+      response.write(agentsEvent(agents.snapshot()));
       response.write(previewsEvent(previews.snapshot()));
       response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
@@ -266,6 +271,7 @@ function projectEvents(descDir) {
     close() {
       clearInterval(timer);
       presence.close();
+      agents.close();
       previews.close();
       for (const client of clients) client.end();
     },
@@ -450,7 +456,7 @@ export async function start(options = {}) {
       }
       return false;
     };
-    const events = projectEvents(descDir);
+    const events = projectEvents(descDir, { projectId: meta.projectId });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
       descDir,
@@ -639,7 +645,36 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
     if (subpath === '/api/presence' || subpath.startsWith('/api/presence/')) {
-      const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin);
+      const leaseToken = request.headers['x-miyoo-agent-token'];
+      const tokenAgent = leaseToken !== undefined ? rt.events.agents.getByLeaseToken(leaseToken) : null;
+      if (leaseToken !== undefined && !tokenAgent) {
+        return json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
+      }
+      const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin, {
+        overrideAgentId: tokenAgent?.agentId ?? null,
+        defaultName: tokenAgent?.name ?? null,
+        defaultColor: tokenAgent?.color ?? null,
+        isProtectedAgentId: id => Boolean(rt.events.agents.getRoutingCandidate(id)),
+      });
+      if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
+        rt.events.agents.recordActivity(body.agent.agentId, {
+          boardId: body.agent.boardId ?? null,
+          sceneId: body.agent.sceneId ?? null,
+        });
+      }
+      return json(response, status, body, headers);
+    }
+    if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
+      const profileDir = resolveEffectiveProfileDir(meta);
+      const resolveBoundAgent = async agentId => {
+        if (!profileDir || !agentId) return null;
+        const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
+        if (!profile) return null;
+        const collected = collectBoundAgents({ profile, projectId: meta.projectId });
+        if (!collected.ok) return null;
+        return collected.agents.get(agentId) ?? null;
+      };
+      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin, { resolveBoundAgent });
       return json(response, status, body, headers);
     }
     if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {
@@ -651,6 +686,16 @@ export async function start(options = {}) {
       return json(response, status, body, headers);
     }
     if (subpath === '/api/changes' || subpath.startsWith('/api/changes/')) {
+      const presenceById = new Map(rt.events.presence.snapshot().agents.map(agent => [agent.agentId, agent]));
+      const connectedAgents = rt.events.agents.listRoutingCandidates().map(entry => {
+        const live = presenceById.get(entry.agentId);
+        return {
+          ...entry,
+          working: Boolean(live && live.action !== 'idle'),
+          workingBoardId: live?.boardId ?? null,
+          workingSceneId: live?.sceneId ?? null,
+        };
+      });
       const { status, body, headers } = await handleChangesRequest(request, {
         pathname: subpath,
         origin,
@@ -660,11 +705,17 @@ export async function start(options = {}) {
         serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
+        connectedAgents,
       });
       return json(response, status, body, headers);
     }
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
     if (request.method === 'PATCH') {
+      const leaseToken = request.headers['x-miyoo-agent-token'];
+      const tokenAgent = leaseToken !== undefined ? rt.events.agents.getByLeaseToken(leaseToken) : null;
+      if (leaseToken !== undefined && !tokenAgent) {
+        return json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
+      }
       const name = /^\/api\/(canvas|layout|annotations)$/.exec(subpath)?.[1];
       const { status, body, targets, changesMutated } = await editDocument(request, {
         projectDir: meta.projectDir,
@@ -674,9 +725,14 @@ export async function start(options = {}) {
         origin,
         media: rt.media,
       });
-      if (targets?.length && validAgentId(request.headers['x-miyoo-agent'])) {
+      const headerAgentId = request.headers['x-miyoo-agent'];
+      const registeredConflict = !tokenAgent && validAgentId(headerAgentId) && Boolean(rt.events.agents.getRoutingCandidate(headerAgentId));
+      const effectiveAgentId = tokenAgent?.agentId ?? (!registeredConflict && validAgentId(headerAgentId) ? headerAgentId : null);
+      if (targets?.length && effectiveAgentId) {
         const boards = name === 'layout' ? (await rt.load().catch(() => null))?.canvas?.scenes : body.data.scenes;
-        announceWrite(rt.events.presence, request.headers, targets.find(id => boards?.some(board => board.id === id)));
+        const boardId = targets.find(id => boards?.some(board => board.id === id));
+        announceWrite(rt.events.presence, request.headers, boardId, tokenAgent);
+        if (boardId) rt.events.agents.recordActivity(effectiveAgentId, { boardId });
       }
       if (changesMutated) {
         rt.events.notifyChangesUpdated?.();

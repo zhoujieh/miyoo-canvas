@@ -102,45 +102,139 @@
 .agent-skeleton-preview { height: 19%; }
 .agent-skeleton-lines { width: 38%; height: 2%; }
 
-[data-agent-status-pill] {
-  position: absolute;
-  left: 50%;
-  bottom: calc(var(--spacing-4) + 3.25rem + env(safe-area-inset-bottom));
-  z-index: 4;
-  transform: translateX(-50%);
-  display: flex;
+[data-agent-avatar-stack] {
+  position: relative;
+  display: inline-flex;
   align-items: center;
-  gap: var(--spacing-1);
-  max-width: min(96%, 34rem);
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
+  flex: none;
+}
+.agent-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+}
+.agent-avatar-stack > :not(:first-child) {
+  margin-inline-start: -7px;
+}
+.agent-avatar-stack > [data-motion-presence] {
+  display: inline-flex;
+  align-items: center;
+}
+.agent-avatar-button {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--field-height);
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
+  padding: 0;
+  border: 2px solid var(--colors-surface);
+  border-radius: 50%;
+  background: var(--agent-color, var(--colors-surface-sunken));
+  color: #fff;
+  font: var(--typography-label);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--elevation-float);
+  transition: transform var(--motion-fast, 120ms) var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.agent-avatar-button:hover {
+  z-index: 2;
+  transform: translateY(-1px);
+}
+.agent-avatar-button:focus-visible {
+  z-index: 3;
+  outline: 2px solid var(--colors-focus, var(--canvas-highlight));
+  outline-offset: 2px;
+}
+.agent-avatar-button--sm {
+  inline-size: 22px;
+  block-size: 22px;
+  min-block-size: 22px;
+  border-width: 1.5px;
+  font-size: 11px;
+  box-shadow: none;
+}
+.agent-avatar-button[data-working="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent-color) 42%, transparent), var(--elevation-float);
+}
+.agent-avatar-initial {
+  user-select: none;
+  pointer-events: none;
+}
+.agent-avatar-activity {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--colors-surface);
+  background: var(--agent-color);
+  animation: agent-breathe 2s ease-in-out infinite;
+}
+.agent-avatar-overflow {
+  background: var(--colors-surface-sunken);
+  color: var(--colors-text);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.agent-avatar-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + var(--spacing-2));
+  z-index: 10;
+  min-inline-size: 180px;
+  max-inline-size: 260px;
   padding: var(--spacing-1);
-  border-radius: var(--rounded-full);
+  border-radius: var(--rounded-lg);
   background: var(--colors-surface);
   box-shadow: var(--elevation-float);
+  border: 1px solid var(--colors-border, rgba(0, 0, 0, 0.08));
 }
-[data-slot="status-agents"] [data-agent-status-pill] {
-  position: static;
-  transform: none;
-  max-width: min(56vw, 34rem);
-  padding: var(--spacing-xs);
-}
-.agent-status-count {
-  padding-inline: var(--spacing-2);
-  white-space: nowrap;
-  color: var(--color-text-secondary);
-  font: var(--typography-label);
-}
-.agent-status-list {
+.agent-avatar-popover-list {
   display: flex;
-  gap: var(--spacing-1);
-  min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  border-radius: var(--rounded-full);
+  flex-direction: column;
+  gap: 2px;
 }
-.agent-status-list .agent-status-button {
-  border-radius: var(--rounded-full);
-  flex-shrink: 0;
-  max-width: 11rem;
+.agent-avatar-popover-item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  inline-size: 100%;
+  padding: var(--spacing-1) var(--spacing-2);
+  border: 0;
+  border-radius: var(--rounded-md);
+  background: transparent;
+  color: var(--colors-text);
+  text-align: left;
+  cursor: pointer;
+}
+.agent-avatar-popover-item:hover {
+  background: var(--fill-hover);
+}
+.agent-avatar-popover-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.agent-avatar-popover-name {
+  font: var(--typography-body-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.agent-avatar-popover-detail {
+  font: var(--typography-caption, 11px/1.3 sans-serif);
+  color: var(--colors-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .agent-status-dot {
   display: inline-block;

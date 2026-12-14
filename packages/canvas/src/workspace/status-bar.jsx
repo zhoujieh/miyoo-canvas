@@ -20,11 +20,12 @@ export function StatusBar({ connected, registry, controlsRef, agents, message, c
       <HStack align="center" gap={0.5}>
         <ConnectionStatus connected={connected} />
         {changeSheetTrigger}
+        {agents}
         <ThemeToggle />
       </HStack>
       <span role="status"><Presence show={Boolean(message)} as="span" motion="notice"><Pill className="workspace-pill">{message}</Pill></Presence></span>
     </WorkspaceSlot>
-    <WorkspaceSlot name="status-agents" registry={registry}>{agents}</WorkspaceSlot>
+    <WorkspaceSlot name="status-agents" registry={registry} />
     <WorkspaceSlot name="status-right" registry={registry}>
       <div ref={controlsRef} className="workspace-status-controls" data-viewport-edge="bottom" />
     </WorkspaceSlot>

@@ -321,6 +321,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   padding-block-end: env(safe-area-inset-bottom);
 }
 .workspace-statusbar :is(button, a, [role="button"], [data-agent-status-pill]) { pointer-events: auto; }
+.workspace-statusbar [data-slot="status-left"] > .ui-stack { flex-wrap: nowrap; min-width: 0; }
 .workspace-statusbar [data-slot="status-agents"] { grid-column: 2; }
 .workspace-statusbar [data-slot="status-right"] { grid-column: 3; justify-self: end; }
 .workspace-status-controls { display: flex; align-items: center; gap: var(--spacing-1); }
@@ -423,7 +424,8 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   .workspace-connection,
   .change-sheet-trigger,
   .change-sheet-trigger-count,
-  .workspace-zoom {
+  .workspace-zoom,
+  [data-agent-avatar-stack] {
     white-space: nowrap;
     flex: none;
   }

@@ -118,6 +118,10 @@ await writeFile(path.join(projB, 'package.json'), JSON.stringify({
 }));
 
 const env = { ...process.env, MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' };
+delete env.MIYOO_AGENT_ID;
+delete env.MIYOO_ORCA_SESSION_ID;
+delete env.ORCA_AGENT_SESSION_ID;
+delete env.ORCA_SESSION_ID;
 const clients = [];
 
 try {
@@ -187,6 +191,16 @@ try {
     assert.equal(b3.position.x, 0);
     assert.equal(b3.position.y, 1188);
 
+    await b.wait('[data-board="home"]');
+    await b.wait('[data-board="catalog"]');
+    // 若首轮 400ms 轮询恰好落在写入间隙，checkout(y=1188) 可能被视口裁剪暂不挂载；等满两轮轮询后点「显示全部」即可将其框入视口。
+    await waitFor(
+      async () => (await b.query('[data-board="home"]'))
+        && (await b.query('[data-board="catalog"]'))
+        && (await b.query('[data-board="checkout"]')),
+      '三块画板进入 DOM',
+      850,
+    ).catch(() => false);
     await b.click('button[aria-label="显示全部"]');
     await b.wait('[data-board="home"]');
     await b.wait('[data-board="catalog"]');

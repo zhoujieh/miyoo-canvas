@@ -10,9 +10,14 @@ export const agentAction = agent => agent.label || actionText[agent.action] || a
 
 export function useAgentPresence() {
   const [agents, setAgents] = useState(noAgents);
+  const [connectedAgents, setConnectedAgents] = useState(noAgents);
   const receivePresence = useCallback(event => setAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
-  const resetPresence = useCallback(() => setAgents(noAgents), []);
-  return { agents, receivePresence, resetPresence };
+  const receiveAgents = useCallback(event => setConnectedAgents(previous => assignAgentColors(readPresence(event.data), previous)), []);
+  const resetPresence = useCallback(() => {
+    setAgents(noAgents);
+    setConnectedAgents(noAgents);
+  }, []);
+  return { agents, connectedAgents, receivePresence, receiveAgents, resetPresence };
 }
 
 export function readPresence(data) {

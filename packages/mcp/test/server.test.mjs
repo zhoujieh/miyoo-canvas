@@ -35,7 +35,16 @@ async function getFreePort() {
   });
 }
 
-function launch(t, cli, env = process.env) {
+function cleanAnonEnv() {
+  const next = { ...process.env };
+  delete next.MIYOO_AGENT_ID;
+  delete next.MIYOO_ORCA_SESSION_ID;
+  delete next.ORCA_AGENT_SESSION_ID;
+  delete next.ORCA_SESSION_ID;
+  return next;
+}
+
+function launch(t, cli, env = cleanAnonEnv()) {
   const child = spawn(process.execPath, [server, ...cli], { env, stdio: ['pipe', 'pipe', 'pipe'] });
   const exited = once(child, 'exit');
   const pending = new Map();

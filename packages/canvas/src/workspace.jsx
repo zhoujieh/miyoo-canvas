@@ -5,6 +5,7 @@ import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { AgentStatusPill } from './agents/agent-status-pill';
+import { mergeConnectedAndPresence, selectChangeSheetTarget } from './agents/agent-target.mjs';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { BoardProperties, usePropertyHistory } from './board/board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
@@ -111,7 +112,7 @@ function DesktopScenePanel({ expanded, temporary, setTemporary, resizable, heade
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError, connected, changesEventKey = 0, agents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
@@ -145,6 +146,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const [boardFocus, setBoardFocus] = useState(null);
   const [statusControls, setStatusControls] = useState(null);
   const [browserStatus, setBrowserStatus] = useState('');
+  const [pickingAgent, setPickingAgent] = useState(false);
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
   const drawerLayout = useMediaQuery(matchDrawerLayout);
@@ -355,8 +357,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   }
   const agentScene = agent => entries.find(item => item.id === (model.groupOf(agent.boardId) ?? agent.sceneId));
   function locateAgent(agent) {
-    if (locateBoard(agent.boardId, true)) return;
-    const next = agentScene(agent);
+    if (locateBoard(agent.boardId ?? agent.lastBoardId, true)) return;
+    const next = agentScene(agent) ?? (agent.lastSceneId ? model.scenes.find(item => item.id === agent.lastSceneId) : null);
     if (next) chooseScene(next);
   }
 
@@ -454,6 +456,29 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     }
   }
 
+  const mergedAgents = useMemo(() => mergeConnectedAndPresence(connectedAgents, agents), [connectedAgents, agents]);
+  const targetResolution = useMemo(() => selectChangeSheetTarget({
+    agents: mergedAgents,
+    items: (changeSheet.state?.items ?? []).filter(item => !item.removedFromSource && !item.legacyResolved && item.status !== 'verified'),
+    bindingSummary: changeSheet.state?.bindingSummary,
+  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary]);
+
+  function handleNotifyAgent() {
+    if (targetResolution.mode === 'auto' && targetResolution.agentId) {
+      setPickingAgent(false);
+      void changeSheet.notifyAgent(targetResolution.agentId);
+      return;
+    }
+    if (targetResolution.mode === 'legacy_binding') {
+      setPickingAgent(false);
+      void changeSheet.notifyAgent();
+      return;
+    }
+    if (targetResolution.mode === 'pick') {
+      setPickingAgent(true);
+    }
+  }
+
   const sceneNavProps = { scope: data.scope, current, onSwitch: chooseScene, order };
   const scenes = <Scenes {...sceneNavProps} groups={model.navigation} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
@@ -533,16 +558,39 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     </main>
     <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
       changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} loadError={Boolean(changeSheet.loadError)} onToggle={changeSheet.toggleOpen} /> : null}
-      agents={<AgentStatusPill agents={agents.map(agent => ({ ...agent, sceneTitle: agentScene(agent)?.title }))} onFollow={locateAgent} />} />
+      agents={<AgentStatusPill
+        agents={mergedAgents.map(agent => {
+          const activeScene = agentScene(agent);
+          const lastScene = agent.lastBoardId
+            ? entries.find(item => item.id === model.groupOf(agent.lastBoardId))
+            : (agent.lastSceneId ? model.scenes.find(item => item.id === agent.lastSceneId) : null);
+          return {
+            ...agent,
+            boardTitle: agent.boardId ? model.boards.get(agent.boardId)?.title : null,
+            sceneTitle: (activeScene ?? lastScene)?.title,
+            lastBoardTitle: agent.lastBoardId ? model.boards.get(agent.lastBoardId)?.title : null,
+            lastSceneTitle: lastScene?.title ?? null,
+          };
+        })}
+        onFollow={locateAgent}
+        pickingTarget={pickingAgent}
+        onPickTarget={agent => {
+          setPickingAgent(false);
+          void changeSheet.notifyAgent(agent.agentId);
+        }}
+        onCancelPick={() => setPickingAgent(false)}
+      />} />
     {canvasActive && changeSheet.open && <UnifiedChangeSheet
       styles={styles} review={review} narrow={drawerLayout}
       state={changeSheet.state}
       authorProfile={review.authorProfile}
+      projectName={title}
+      targetMode={targetResolution.mode}
       missingTargetIds={changeSheet.missingTargetIds}
       otherPageIds={changeSheet.otherPageIds}
-      onClose={() => changeSheet.setOpen(false)}
+      onClose={() => { setPickingAgent(false); changeSheet.setOpen(false); }}
       onLocateItem={item => void handleLocateChangeItem(item)}
-      onNotifyAgent={mode => void changeSheet.notifyAgent(mode)}
+      onNotifyAgent={handleNotifyAgent}
       onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
       onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
       onRefreshCurrentPage={handleRefreshCurrentPage}
@@ -561,7 +609,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
 function CanvasApp() {
   const state = useCanvasData();
-  return state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} previews={state.previews}
+  return state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
     oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
     connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
     <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>

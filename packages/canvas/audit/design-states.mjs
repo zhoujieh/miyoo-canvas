@@ -1169,10 +1169,9 @@ async function runDesignSession(output, inspect, selected, {
               await waitFor(() => b.evaluate(() => document.querySelectorAll('[data-agent-cursor]').length === 3), '三枚协作光标');
               await b.wait('[data-agent-status-pill]');
               await waitFor(() => b.evaluate(() => {
-                const statuses = [...document.querySelectorAll('.agent-status-button')];
-                const names = statuses.map(node => node.querySelector('.agent-status-name').textContent).join('、');
+                const statuses = [...document.querySelectorAll('.agent-avatar-button')];
                 const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(node => node.getBoundingClientRect());
-                return names === '设计、开发、评审' && statuses.every(node => node.querySelector('.agent-status-dot').offsetWidth === 6)
+                return statuses.length === 3 && statuses.every(node => node.getAttribute('data-working') === 'true')
                   && pins.length > 0 && [...document.querySelectorAll('.agent-cursor-title')].every(node => {
                   const label = node.getBoundingClientRect();
                   const cursor = node.previousElementSibling.getBoundingClientRect();

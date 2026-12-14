@@ -164,7 +164,7 @@ function validateBindingCandidate(candidate, fallbackAgentId = null) {
  * 从可信本机 profile.json 中按逻辑目标（sceneId > serviceId > defaultAgent）解析唯一权威 Agent 绑定。
  * 绝不从仓库 canvas/ 目录或画布请求载荷读取执行命令、外部地址、凭证或任意 sessionId。
  */
-export function resolveAuthoritativeBinding({ profile, projectId, serviceId = null, sceneId = null } = {}) {
+export function resolveAuthoritativeBinding({ profile, projectId, serviceId = null, sceneId = null, includeDefault = true } = {}) {
   const raw = getRawBindings(profile);
   if (!raw.ok) return raw;
   const bindings = raw.bindings;
@@ -181,7 +181,7 @@ export function resolveAuthoritativeBinding({ profile, projectId, serviceId = nu
     candidate = bindings.scenes[sceneId];
   } else if (serviceId && isObject(bindings.services) && Object.hasOwn(bindings.services, serviceId)) {
     candidate = bindings.services[serviceId];
-  } else if (Object.hasOwn(bindings, 'defaultAgent')) {
+  } else if (includeDefault && Object.hasOwn(bindings, 'defaultAgent')) {
     candidate = bindings.defaultAgent;
   }
 
@@ -194,7 +194,7 @@ export function resolveAuthoritativeBinding({ profile, projectId, serviceId = nu
 /**
  * 解析多个条目对应的唯一共同绑定目标；若同一批待通知条目跨越多个不同 Agent 或含冲突绑定，拒绝自动猜测。
  */
-export function resolveBatchBinding({ profile, projectId, items = [], serviceId = null } = {}) {
+export function resolveBatchBinding({ profile, projectId, items = [], serviceId = null, includeDefault = true } = {}) {
   if (!items.length) {
     return { ok: false, reason: 'empty', message: '当前没有可通知的待修改或返修条目' };
   }
@@ -205,6 +205,7 @@ export function resolveBatchBinding({ profile, projectId, items = [], serviceId 
       projectId,
       serviceId: serviceId ?? item.serviceId ?? null,
       sceneId: item.sceneId ?? null,
+      includeDefault,
     });
     if (!resolved.ok) return resolved;
     resolvedList.push(resolved);
