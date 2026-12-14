@@ -113,6 +113,9 @@
           "safeAreaRewrite": {
             "type": "boolean"
           },
+          "shareCookies": {
+            "type": "boolean"
+          },
           "themeVia": {
             "type": "string"
           },

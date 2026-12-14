@@ -85,6 +85,7 @@ function normalizeServices(args) {
       ...(svc.label !== undefined && { label: svc.label }),
       ...(svc.command !== undefined && { command: svc.command }),
       ...(svc.proxy !== undefined && { proxy: svc.proxy }),
+      ...(svc.shareCookies !== undefined && { shareCookies: svc.shareCookies }),
     }));
   }
   const singleOrigin = args.serviceOrigin ?? args.serviceUrl;

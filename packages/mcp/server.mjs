@@ -169,6 +169,7 @@ const tools = [
           label,
           command: { type: 'string', maxLength: 512 },
           proxy: boolean,
+          shareCookies: boolean,
         },
       },
     },

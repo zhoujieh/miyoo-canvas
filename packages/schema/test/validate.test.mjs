@@ -120,6 +120,20 @@ test('旧配置 services[].writes（mode/allow）兼容读取不报错', async (
   }
 });
 
+test('services[].shareCookies 仅接受布尔值', async () => {
+  for (const shareCookies of [true, false]) {
+    const issues = await validate({
+      profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', shareCookies }] },
+      canvas,
+    }, local);
+    assert.deepEqual(issues, [], JSON.stringify(shareCookies));
+  }
+  check(validateDocument('profile', {
+    ...profile,
+    services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173', shareCookies: 'no' }],
+  }), 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/shareCookies');
+});
+
 test('宿主 ID 接受自定义字符串，只检查字段类型', async () => {
   for (const host of ['browser', 'app-android', 'app-ios', 'custom-host']) {
     const custom = { ...canvas, scenes: [{ ...first, context: { host } }] };

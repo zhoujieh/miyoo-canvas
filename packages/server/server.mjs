@@ -316,6 +316,7 @@ export async function start(options = {}) {
   let release;
   let host;
   let proxyHost;
+  let legacyProxyHost;
   let lastActivity = Date.now();
   let closing = false;
   let idleTimer;
@@ -476,6 +477,7 @@ export async function start(options = {}) {
         undefined,
         host,
         events.previews.active(),
+        meta.slug,
       );
       logProfileDiagnostics(data.diagnostics);
       return data;
@@ -506,16 +508,32 @@ export async function start(options = {}) {
 
   const resolveRuntimeForProxyHost = async reqHost => {
     const match = proxyHost.exec(reqHost ?? '');
-    const hostProjectId = match?.groups?.projectId;
-    if (hostProjectId) {
-      let targetMeta = [...projectsBySlug.values()].find(item => item.projectId === hostProjectId || item.profileId === hostProjectId);
+    const hostSlug = match?.groups?.slug;
+    if (hostSlug && isValidSlug(hostSlug)) {
+      let targetMeta = projectsBySlug.get(hostSlug);
       if (!targetMeta) {
         await syncRegistry();
-        targetMeta = [...projectsBySlug.values()].find(item => item.projectId === hostProjectId || item.profileId === hostProjectId);
+        targetMeta = projectsBySlug.get(hostSlug);
       }
       if (targetMeta) return getOrLoadRuntime(targetMeta);
     }
-    throw new Error('未找到代理域名对应的项目');
+    return null;
+  };
+
+  const resolveRuntimeForLegacyHost = async hostProjectId => {
+    if (!hostProjectId) return null;
+    const findMeta = () => {
+      const list = [...projectsBySlug.values()];
+      return list.find(item => item.projectId === hostProjectId)
+        ?? list.find(item => item.profileId === hostProjectId)
+        ?? null;
+    };
+    let targetMeta = findMeta();
+    if (!targetMeta) {
+      await syncRegistry();
+      targetMeta = findMeta();
+    }
+    return targetMeta ? getOrLoadRuntime(targetMeta) : null;
   };
 
   try {
@@ -685,7 +703,11 @@ export async function start(options = {}) {
   const server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'no-store');
-    if (!host || (request.headers.host !== host && !proxyHost.test(request.headers.host ?? ''))) {
+    const reqHost = request.headers.host ?? '';
+    const isMainHost = Boolean(host && reqHost === host);
+    const isNewProxy = Boolean(host && !isMainHost && proxyHost.test(reqHost));
+    const legacyMatch = host && !isMainHost && !isNewProxy ? legacyProxyHost.exec(reqHost) : null;
+    if (!host || (!isMainHost && !isNewProxy && !legacyMatch)) {
       return send(response, 421, host ? `Host 不匹配，请使用 http://${host}` : 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
@@ -699,10 +721,10 @@ export async function start(options = {}) {
       return send(response, 400, '请求路径无效');
     }
     if (pathname === '/api/frame-context') {
-      if (request.headers.host !== host) return send(response, 421);
+      if (!isMainHost) return send(response, 421);
       return send(response, frames.bind(request, 'http://' + host));
     }
-    if (request.headers.host !== host) {
+    if (!isMainHost) {
       lastActivity = Date.now();
       if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
           pathname === '/api/status' || pathname === '/api/shutdown' || pathname === '/api/projects' ||
@@ -711,15 +733,45 @@ export async function start(options = {}) {
           pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
+      if (legacyMatch) {
+        if (!['GET', 'HEAD'].includes(request.method)) {
+          return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+        }
+        if (typeof request.url !== 'string' || !request.url.startsWith('/') || request.url.startsWith('//') || /[\\#\r\n]/.test(request.url)) {
+          return send(response, 400, '请求路径无效');
+        }
+        try {
+          const rt = await resolveRuntimeForLegacyHost(legacyMatch.groups.projectId);
+          if (!rt) return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+          rt.lastActivity = Date.now();
+          const loaded = await rt.load();
+          const serviceSummary = loaded.routing?.summary?.services?.find(
+            item => item.id === legacyMatch.groups.service && item.proxy !== false,
+          );
+          if (!serviceSummary?.proxyOrigin) {
+            return send(response, 421, `Host 不匹配，请使用 http://${host}`);
+          }
+          const targetOrigin = legacyMatch.groups.previewId
+            ? `http://${legacyMatch.groups.previewId}.${serviceSummary.id}.${rt.meta.slug}.${host}`
+            : serviceSummary.proxyOrigin;
+          response.writeHead(302, { Location: targetOrigin + request.url });
+          return response.end();
+        } catch {
+          if (response.headersSent) return response.destroy();
+          return send(response, 502, '无法加载代理服务');
+        }
+      }
       proxyResponses.add(response);
       response.once('close', () => proxyResponses.delete(response));
       try {
-        const rt = await resolveRuntimeForProxyHost(request.headers.host);
+        const rt = await resolveRuntimeForProxyHost(reqHost);
+        if (!rt) return send(response, 421, `Host 不匹配，请使用 http://${host}`);
         rt.lastActivity = Date.now();
         const loaded = await rt.load();
         const { routing } = loaded;
-        const resolved = resolveProxyTarget(routing, request.headers.host, rt.events.previews.active());
+        const resolved = resolveProxyTarget(routing, reqHost, rt.events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
+        if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 http://${host}`);
         const boardContext = {
           ...resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer),
           frames,
@@ -886,6 +938,7 @@ export async function start(options = {}) {
     socket.on('error', () => socket.destroy());
     try {
       const rt = await resolveRuntimeForProxyHost(request.headers.host);
+      if (!rt) return socket.destroy();
       rt.lastActivity = Date.now();
       const { routing } = await rt.load();
       const resolved = resolveProxyTarget(routing, request.headers.host, rt.events.previews.active());
@@ -921,9 +974,15 @@ export async function start(options = {}) {
     });
     const boundPort = server.address().port;
     host = CANVAS_HOSTNAME + ':' + boundPort;
+    const labelBase = '(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*';
+    const labelDotPattern = `(?=[a-z0-9-]{2,30}\\.)${labelBase}`;
+    const labelDashPattern = `(?=[a-z0-9-]{2,30}--)${labelBase}`;
+    const slugLabelPattern = `(?=[a-z0-9-]{2,24}\\.)${labelBase}`;
     proxyHost = new RegExp(
-      '^(?:(?=[a-z0-9-]{2,30}\\.)(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*\\.)?(?<service>[a-z0-9-]{2,30})--(?<projectId>[a-z0-9-]{2,30})\\.' +
-      escapedCanvasHostname + ':' + boundPort + '$',
+      `^(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDotPattern})\\.(?<slug>${slugLabelPattern})\\.${escapedCanvasHostname}:${boundPort}$`,
+    );
+    legacyProxyHost = new RegExp(
+      `^(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDashPattern})--(?<projectId>${labelDotPattern})\\.${escapedCanvasHostname}:${boundPort}$`,
     );
     release = lock
       ? await acquireLock(boundPort, {

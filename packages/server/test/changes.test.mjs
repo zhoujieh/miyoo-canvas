@@ -277,7 +277,7 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
   const app = holder.get();
 
   const proxyReq = await httpJson(app.origin, '/api/changes', {
-    hostHeader: `shop-web--${env.projectId}.miyoo.localhost:${app.port}`,
+    hostHeader: `shop-web.${app.slug}.miyoo.localhost:${app.port}`,
   });
   assert.equal(proxyReq.status, 421);
   const wrongHostReq = await httpJson(app.origin + '/' + app.slug, '/api/changes', {

@@ -9,6 +9,7 @@ import { isStackActive } from '../canvas/src/board/app-stack.mjs';
 import { deviceGeometry } from '../canvas/src/board/devices.mjs';
 import { startFrameLoader } from './frame-loader.mjs';
 import { validPreviewId } from './previews.mjs';
+import { isValidSlug } from './project-location.mjs';
 
 const maxRewriteBytes = 5 * 1024 * 1024;
 const safeAreaVars = {
@@ -69,25 +70,40 @@ export function serviceDiagnostics(services) {
   return diagnostics;
 }
 
-export function proxyRuntime(profile, host, previews = []) {
+export function proxyRuntime(profile, host, previews = [], projectSlug) {
   const services = new Map();
   const canvasOrigin = 'http://' + host;
+  const resolvedSlug = typeof projectSlug === 'string' && isValidSlug(projectSlug)
+    ? projectSlug
+    : (isValidSlug(profile?.slug) ? profile.slug : (isValidSlug(profile?.id) ? profile.id : null));
+  const canvasHostname = URL.parse('http://' + host)?.hostname ?? String(host ?? '').split(':')[0];
+  const projectCookieDomain = resolvedSlug && canvasHostname ? `${resolvedSlug}.${canvasHostname}` : null;
   for (const service of profile?.services ?? []) {
-    const proxyHost = service.id + '--' + profile.id + '.' + host;
-    services.set(proxyHost, { ...service, proxyOrigin: service.proxy === false ? null : 'http://' + proxyHost });
+    if (!resolvedSlug) continue;
+    const proxyHost = `${service.id}.${resolvedSlug}.${host}`;
+    const shareCookies = service.shareCookies !== false;
+    const cookieDomain = service.proxy === false || !shareCookies ? null : projectCookieDomain;
+    services.set(proxyHost, {
+      ...service,
+      shareCookies,
+      cookieDomain,
+      proxyOrigin: service.proxy === false ? null : 'http://' + proxyHost,
+    });
   }
   const policy = profile?.policy;
   const activePreviews = Array.isArray(previews) ? previews.map(preview => ({ ...preview })) : [];
   return {
-    services, policy, canvasOrigin,
+    services, policy, canvasOrigin, projectSlug: resolvedSlug, projectCookieDomain,
     previews: activePreviews,
     summary: {
       id: profile?.id ?? null,
+      slug: resolvedSlug,
       services: [...services.values()].map(service => ({
         id: service.id, proxy: service.proxy !== false, proxyOrigin: service.proxyOrigin,
         ...(service.proxy === false && { origin: service.origin }),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
+        shareCookies: service.shareCookies,
         container: service.container && typeof service.container === 'object'
           ? {
             kind: service.container.kind === 'app' ? 'app' : 'browser',
@@ -215,6 +231,33 @@ function policies(header) {
 
 const directive = value => value.split(/\s+/, 1)[0].toLowerCase();
 
+export function rewriteSetCookie(cookie, cookieDomain) {
+  if (typeof cookie !== 'string') return cookie;
+  const parts = cookie.split(';');
+  const nameValue = parts[0];
+  const kept = [];
+  let hasDomain = false;
+  let insertAt = -1;
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i];
+    const eq = part.indexOf('=');
+    const key = (eq >= 0 ? part.slice(0, eq) : part).trim().toLowerCase();
+    if (key === 'domain') {
+      const rawVal = eq >= 0 ? part.slice(eq + 1).trim().replace(/^"(.*)"$/, '$1').trim() : '';
+      if (rawVal) {
+        if (!hasDomain) insertAt = kept.length;
+        hasDomain = true;
+      }
+      continue;
+    }
+    kept.push(part);
+  }
+  if (hasDomain && cookieDomain) {
+    kept.splice(insertAt, 0, ' Domain=' + cookieDomain);
+  }
+  return [nameValue, ...kept].join(';');
+}
+
 function responseHeaders(response, target, path, service, policy) {
   const headers = cleanHeaders(response.headers);
   const removeFrame = policy?.stripFrameHeaders !== false;
@@ -237,8 +280,10 @@ function responseHeaders(response, target, path, service, policy) {
       headers.location = service.proxyOrigin + location.pathname + location.search + location.hash;
     }
   }
-  if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].map(cookie =>
-    cookie.replace(/;\s*domain\s*=[^;]*/gi, ''));
+  if (headers['set-cookie']) {
+    const cookies = Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [headers['set-cookie']];
+    headers['set-cookie'] = cookies.map(cookie => rewriteSetCookie(cookie, service.cookieDomain));
+  }
   return headers;
 }
 

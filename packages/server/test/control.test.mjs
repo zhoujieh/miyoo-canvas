@@ -89,7 +89,7 @@ test('GET /api/status 与受保护 POST /api/shutdown 安全校验及分端口�
   assert.equal((await fetch(app.origin + '/api/status', { headers: { 'Sec-Fetch-Site': 'same-site' } })).status, 403);
 
   assert.equal((await fetch(app.origin + '/api/status', { method: 'POST' })).status, 405);
-  assert.equal((await fetch(app.origin.replace('miyoo.localhost', 'site--test.miyoo.localhost') + '/api/status')).status, 421);
+  assert.equal((await fetch(app.origin.replace('miyoo.localhost', 'site.test.miyoo.localhost') + '/api/status')).status, 421);
 
   // /api/shutdown 安全护栏：拒绝 GET、错 token、带 Origin、以及任何带 Sec-Fetch-Site 的请求。
   assert.equal((await fetch(app.origin + '/api/shutdown')).status, 405);

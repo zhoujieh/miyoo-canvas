@@ -142,7 +142,7 @@ try {
     writeFile(annotationFile, JSON.stringify({ schema: 'miyoo/0', items: [] })),
   ]);
   app = await start({ project, profile, port: 0 });
-  const proxyOrigin = app.origin.replace('miyoo.localhost', 'site-web--' + config.id + '.miyoo.localhost');
+  const proxyOrigin = app.origin.replace('miyoo.localhost', `site-web.${app.slug}.miyoo.localhost`);
 
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Page.addScriptToEvaluateOnNewDocument', { source: '(' + function () {

@@ -27,7 +27,7 @@ npm run preview
 
 可用 `npm start -- --project <目录> --profile <本机配置目录>` 加载自己的描述文件。`--project` 指向包含 `canvas/` 的目录，本机覆盖层通过可选的 `--profile` 参数加载。把相对路径图片放在项目的 `canvas/assets/` 中。
 
-在本机 `profile.json` 的 `services` 中登记回环来源后，使用 `source.service` 和 `source.path` 将页面接入画布。代理页面使用 `<服务>--<项目>.miyoo.localhost:<端口>`。选择画板可直接与页面交互，右键菜单可以返回、前进和刷新。直连或关闭桥时可从画板标题的右键菜单刷新，页面会重新打开配置的地址。变更允许嵌入的来源后需要刷新画布。外部重定向沿用上游地址，目标仍受画布的嵌入白名单约束。
+在本机 `profile.json` 的 `services` 中登记回环来源后，使用 `source.service` 和 `source.path` 将页面接入画布。代理页面使用 `<服务>.<短名>.miyoo.localhost:<端口>`（子工作树预览使用 `<预览ID>.<服务>.<短名>.miyoo.localhost:<端口>`），旧 `<服务>--<项目>.miyoo.localhost:<端口>` 地址会自动跳转到新地址；同项目内上游 `Set-Cookie` 带 `Domain` 时默认收窄改写为 `<短名>.miyoo.localhost` 共享（可在单服务设 `"shareCookies": false` 关闭），不带 `Domain` 保持 Host-only。选择画板可直接与页面交互，右键菜单可以返回、前进和刷新。直连或关闭桥时可从画板标题的右键菜单刷新，页面会重新打开配置的地址。变更允许嵌入的来源后需要刷新画布。外部重定向沿用上游地址，目标仍受画布的嵌入白名单约束。
 
 代理默认放行来自该服务代理域的同源写请求（`POST`、`PUT`、`PATCH`、`DELETE` 等直接转发上游），并拒绝外站跨站写请求；旧配置 `services[].writes`（`mode`、`allow`）保留兼容读取，不再起拦截作用。`policy.liveBudget` 默认使用视口面积的 14% 并限制为 4 个实时页，选中的大画板可以单独使用超过面积预算的空间。
 
