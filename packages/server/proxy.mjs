@@ -235,6 +235,7 @@ export function rewriteSetCookie(cookie, cookieDomain) {
   if (typeof cookie !== 'string') return cookie;
   const parts = cookie.split(';');
   const nameValue = parts[0];
+  const isHostPrefix = /^__host-/i.test(nameValue.trimStart());
   const kept = [];
   let hasDomain = false;
   let insertAt = -1;
@@ -252,7 +253,7 @@ export function rewriteSetCookie(cookie, cookieDomain) {
     }
     kept.push(part);
   }
-  if (hasDomain && cookieDomain) {
+  if (hasDomain && cookieDomain && !isHostPrefix) {
     kept.splice(insertAt, 0, ' Domain=' + cookieDomain);
   }
   return [nameValue, ...kept].join(';');

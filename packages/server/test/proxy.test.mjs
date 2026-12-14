@@ -864,6 +864,30 @@ test('rewriteSetCookie 按项目域收窄、保留 Host-only、处理空 Domain 
     rewriteSetCookie('sid=abc; Domain=shopa.miyoo.localhost; Path=/', null),
     'sid=abc; Path=/',
   );
+  assert.equal(
+    rewriteSetCookie('__Host-sid=abc; Domain=miyoo.localhost; Secure; Path=/', projectDomain),
+    '__Host-sid=abc; Secure; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('__host-sid=abc; Domain=shopa.miyoo.localhost; Secure; Path=/', projectDomain),
+    '__host-sid=abc; Secure; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('__Host-sid=abc; Secure; Path=/', projectDomain),
+    '__Host-sid=abc; Secure; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; DOMAIN=.com; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc; domain = "x.y"; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
+  assert.equal(
+    rewriteSetCookie('sid=abc;\tdomain\t=\texample.com ; Path=/', projectDomain),
+    'sid=abc; Domain=shopa.miyoo.localhost; Path=/',
+  );
 });
 
 test('同项目 Cookie 共享策略、单服务关闭共享、跨项目隔离及旧 -- 地址 302 跳转', async t => {
