@@ -41,11 +41,13 @@ test('isValidSemver 校验标准 semver 并拒绝非法版本号', () => {
 
 test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspace，不改第三方依赖并保留格式', async () => {
   await withRepoCopy(async dir => {
+    const beforePkg = await readJson(path.join(dir, 'package.json'));
+    const targetVersion = beforePkg.version === '9.9.9' ? '9.9.10' : '9.9.9';
     const beforeLock = await readJson(path.join(dir, 'package-lock.json'));
     const styleqBefore = beforeLock.packages['node_modules/styleq'];
 
-    const stdout = execFileSync(process.execPath, [bumpScript, '0.2.2', '--root', dir], { encoding: 'utf8' });
-    assert.match(stdout, /0\.2\.2/);
+    const stdout = execFileSync(process.execPath, [bumpScript, targetVersion, '--root', dir], { encoding: 'utf8' });
+    assert.ok(stdout.includes(targetVersion));
 
     const rootPkg = await readJson(path.join(dir, 'package.json'));
     const schemaPkg = await readJson(path.join(dir, 'packages/schema/package.json'));
@@ -56,23 +58,23 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     const versionJs = await readFile(path.join(dir, 'packages/server/version.mjs'), 'utf8');
     const afterLock = await readJson(path.join(dir, 'package-lock.json'));
 
-    assert.equal(rootPkg.version, '0.2.2');
-    assert.equal(schemaPkg.version, '0.2.2');
-    assert.equal(canvasPkg.version, '0.2.2');
-    assert.equal(serverPkg.version, '0.2.2');
-    assert.equal(serverPkg.dependencies['@miyoo/schema'], '0.2.2');
-    assert.equal(mcpPkg.version, '0.2.2');
-    assert.equal(mcpPkg.dependencies['@miyoo/schema'], '0.2.2');
-    assert.equal(plugin.version, '0.2.2');
-    assert.match(versionJs, /RUNTIME_VERSION\s*=\s*'0\.2\.2'/);
+    assert.equal(rootPkg.version, targetVersion);
+    assert.equal(schemaPkg.version, targetVersion);
+    assert.equal(canvasPkg.version, targetVersion);
+    assert.equal(serverPkg.version, targetVersion);
+    assert.equal(serverPkg.dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(mcpPkg.version, targetVersion);
+    assert.equal(mcpPkg.dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(plugin.version, targetVersion);
+    assert.ok(versionJs.includes(`RUNTIME_VERSION = '${targetVersion}'`));
 
-    assert.equal(afterLock.version, '0.2.2');
-    assert.equal(afterLock.packages[''].version, '0.2.2');
+    assert.equal(afterLock.version, targetVersion);
+    assert.equal(afterLock.packages[''].version, targetVersion);
     for (const ws of ['packages/schema', 'packages/canvas', 'packages/server', 'packages/mcp']) {
-      assert.equal(afterLock.packages[ws].version, '0.2.2');
+      assert.equal(afterLock.packages[ws].version, targetVersion);
     }
-    assert.equal(afterLock.packages['packages/server'].dependencies['@miyoo/schema'], '0.2.2');
-    assert.equal(afterLock.packages['packages/mcp'].dependencies['@miyoo/schema'], '0.2.2');
+    assert.equal(afterLock.packages['packages/server'].dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(afterLock.packages['packages/mcp'].dependencies['@miyoo/schema'], targetVersion);
     // 第三方依赖版本号碰巧与当前版本相同时，绝不能被误改。
     assert.deepEqual(afterLock.packages['node_modules/styleq'], styleqBefore);
 

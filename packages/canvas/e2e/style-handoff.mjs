@@ -298,7 +298,7 @@ try {
 
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await ready('checkout');
     await b.click(focus);
     await b.wait(plane + ':not([data-camera-moving])');
@@ -1162,7 +1162,7 @@ try {
       return rect.width < innerWidth && rect.left > 0 && rect.right < innerWidth && rect.height < innerHeight;
     }, summary));
     console.log('实测 460px 窄屏修改单弹窗位于视口内');
-    const expectedConflict = entry => entry.source === 'network' && entry.url === app.origin + '/api/canvas' &&
+    const expectedConflict = entry => entry.source === 'network' && entry.url === app.origin + '/' + app.slug + '/api/canvas' &&
       entry.text.includes('409 (Conflict)');
     assert.equal(b.consoleIssues.filter(expectedConflict).length, 1, '预期的 If-Match 409');
     assert.deepEqual(b.consoleIssues.filter(entry => !expectedConflict(entry)), [], '浏览器控制台无其他警告及错误');
