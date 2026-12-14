@@ -228,7 +228,7 @@ try {
     assert.deepEqual(frameCsp.sort(), [proxyOrigin, origin].sort());
     const first = await waitState('long-board', state => state.title === '可滚动订单页面', '正常页面标题');
     assert.equal(first.route, '/long?mode=dark#start');
-    assert.deepEqual(first.viewport, { w: 338, h: 584 });
+    assert.deepEqual(first.viewport, { w: 360, h: 640 });
     await waitFor(() => actual.cookie === '1' && actual.ws === 'canvas', 'SameSite=Lax Cookie 与 WebSocket 回声');
     await waitFor(async () => await count() === 2, 'maxFrames 限制为 2');
     const mounted = () => b.evaluate(() => [...document.querySelectorAll('.board-live-frame')]
@@ -330,7 +330,7 @@ try {
     assert.equal(saved.scrollY, atClick.scrollY);
     assert.equal(saved.route, '/long/sub?tab=review#detail');
     assert.equal(saved.sceneTitle, '滚动评审');
-    assert.deepEqual(saved.device, { w: 338, h: 584 });
+    assert.deepEqual(saved.device, { w: 360, h: 640 });
     assert.ok(Math.abs(saved.point.x - 0.31) < 0.01 && Math.abs(saved.point.y - 0.48) < 0.01);
     console.log('实测 标注写盘', JSON.stringify({ point: saved.point, scrollY: saved.scrollY, route: saved.route, device: saved.device, sceneTitle: saved.sceneTitle }));
     await shot('scrolled-comment');
@@ -342,7 +342,7 @@ try {
     const pinBefore = await b.point(pin);
     const movedBy = await command('long-board', 'scrollTo', { x: 0, y: saved.scrollY + 100 });
     const moved = await waitState('long-board', state => state.scrollY === movedBy.scrollY, '钉子随滚动');
-    const zoom = await b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().height / 584, content('long-board'));
+    const zoom = await b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().height / 640, content('long-board'));
     await waitFor(async () => {
       const pinAfter = await b.point(pin);
       return Math.abs(pinAfter[1] - pinBefore[1] + (moved.scrollY - saved.scrollY) * zoom) < 2;

@@ -60,7 +60,7 @@ try {
         if (event.data?.channel === 'miyoo-bridge/1') window.miyooInspectMessages.push({ origin: event.origin, ...event.data });
       });
     } + ')();' });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(iframe + '[data-miyoo-bridge="ready"]');
     const { targetInfos } = await b.call('Target.getTargets');
     const target = targetInfos.find(info => info.type === 'iframe' && new URL(info.url).pathname === '/inspect');

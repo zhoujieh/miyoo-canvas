@@ -158,7 +158,7 @@ try {
       source: `if (window === window.top) localStorage.setItem(${JSON.stringify('miyoo-canvas-view:' + app.projectId)}, ${JSON.stringify(JSON.stringify({
         sceneId: ':overview', views: { ':overview': { x: 40, y: 40, zoom: 0.36 } } }))});`,
     });
-    await b.call('Page.navigate', { url: app.origin });
+    await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait('.canvas-plane');
 
     const isReady = id => b.query(`[data-board="${id}"] .device-content:not([inert]) iframe[data-miyoo-bridge="ready"]`);
@@ -213,14 +213,14 @@ try {
       return Object.entries(expected).every(([key, value]) => state[key] === value) && state;
     }, `${id}：${label}`, 8000);
     const patch = async (scene, context) => {
-      const status = await b.evaluate(async (scene, context) => {
-        const current = await fetch('/api/canvas').then(r => r.json());
-        const response = await fetch('/api/canvas', {
+      const status = await b.evaluate(async (slug, scene, context) => {
+        const current = await fetch('/' + slug + '/api/canvas').then(r => r.json());
+        const response = await fetch('/' + slug + '/api/canvas', {
           method: 'PATCH', headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
           body: JSON.stringify({ scene, changes: { context } }),
         });
         return response.status;
-      }, scene, context);
+      }, app.slug, scene, context);
       assert.equal(status, 200, '画板属性写入成功');
     };
     const probe = `(() => { const q = id => document.getElementById(id); const r = e => e && e.getBoundingClientRect();
@@ -568,15 +568,15 @@ try {
 
     // Rework #1 回归 3：设备切换同步更新 env()、桥 get_status_bar_height 与 localStorage。
     await ensureLive('c-jsbridge');
-    const switchStatus = await b.evaluate(async () => {
-      const current = await fetch('/api/canvas').then(r => r.json());
-      const response = await fetch('/api/canvas', {
+    const switchStatus = await b.evaluate(async slug => {
+      const current = await fetch('/' + slug + '/api/canvas').then(r => r.json());
+      const response = await fetch('/' + slug + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
         body: JSON.stringify({ scene: 'c-jsbridge', changes: { device: 'ipad-air-11' } }),
       });
       return response.status;
-    });
+    }, app.slug);
     assert.equal(switchStatus, 200, '切换 c-jsbridge 为 iPad 成功');
     const afterSwitch = await waitFor(async () => {
       const val = await evalIn(inBoard('c-jsbridge'), `(async () => {
@@ -598,9 +598,9 @@ try {
     });
 
     // Rework #2 回归：单页模式 + Tab 在 App 适配器下切换设备，安全区与底边同步更新。
-    const tabSwitchStatus = await b.evaluate(async () => {
-      const current = await fetch('/api/canvas').then(r => r.json());
-      const response = await fetch('/api/canvas', {
+    const tabSwitchStatus = await b.evaluate(async slug => {
+      const current = await fetch('/' + slug + '/api/canvas').then(r => r.json());
+      const response = await fetch('/' + slug + '/api/canvas', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${current.etags.canvas}"` },
         body: JSON.stringify({
@@ -615,7 +615,7 @@ try {
         }),
       });
       return response.status;
-    });
+    }, app.slug);
     assert.equal(tabSwitchStatus, 200, '单页模式 + Tab 切回 iPhone 成功');
     const afterSingleTab = await waitFor(async () => {
       const val = await evalIn(inBoard('c-jsbridge'), `({
@@ -702,7 +702,7 @@ try {
       });
       await b.call('Network.enable');
       await b.call('Network.setCacheDisabled', { cacheDisabled: false });
-      await b.call('Page.navigate', { url: r3App.origin });
+      await b.call('Page.navigate', { url: r3App.origin + '/' + r3App.slug + '/' });
       await b.wait('.canvas-plane');
 
       const ensureProbeReady = id => waitFor(() => b.query(`[data-board="${id}"] iframe[data-miyoo-bridge="ready"]`), id + ' 画板就绪', 15000);
@@ -980,7 +980,7 @@ try {
         await ensureProbeReady(id);
       }
       assert.equal(probeRequests.length, ordinaryCount + 3, '并发刷新每板只请求一次');
-      const bindCount = () => b.networkRequests.filter(url => url === r3App.origin + '/api/frame-context').length;
+      const bindCount = () => b.networkRequests.filter(url => url === r3App.origin + '/' + r3App.slug + '/api/frame-context').length;
       const bound = bindCount();
       const releases = await b.evaluate(() => window.releases);
       assert.deepEqual(releases, Array(2 + 6 + 8 + 6 + 8).fill('r3-phone'), '同源子页经实际父桥放行');
