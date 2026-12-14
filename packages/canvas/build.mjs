@@ -13,3 +13,6 @@ await build({
 });
 
 await copyFile(new URL('index.html', import.meta.url), new URL('dist/index.html', import.meta.url));
+for (const asset of ['favicon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) {
+  await copyFile(new URL(`assets/${asset}`, import.meta.url), new URL(`dist/${asset}`, import.meta.url));
+}

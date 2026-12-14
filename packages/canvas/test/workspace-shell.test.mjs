@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace/workspace-registry.mjs';
 import { visibleViewport } from '../src/workspace/viewport-insets.mjs';
 
@@ -59,4 +62,21 @@ test('视口结合四边多个浮层，忽略零面积和视口外元素，且�
   assert.deepEqual(visibleViewport(plane, obstacles, screen), expected);
   assert.deepEqual(visibleViewport(plane, obstacles.reverse(), screen), expected);
   assert.deepEqual(visibleViewport(plane, [], screen), screen);
+});
+
+test('插件图标、画布 Favicon 与右上角品牌入口按钮配置完整', () => {
+  const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
+  const plugin = JSON.parse(readFileSync(path.join(repoRoot, 'orca-plugin.json'), 'utf8'));
+  assert.equal(plugin.icon, 'assets/icon-512.png');
+  assert.ok(existsSync(path.join(repoRoot, plugin.icon)));
+
+  const html = readFileSync(path.join(repoRoot, 'packages/canvas/index.html'), 'utf8');
+  for (const href of ['/ui/favicon.svg', '/ui/icon-192.png', '/ui/apple-touch-icon.png']) {
+    assert.ok(html.includes(href), href);
+    assert.ok(existsSync(path.join(repoRoot, 'packages/canvas/assets', path.basename(href))));
+  }
+
+  const header = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-header.jsx'), 'utf8');
+  assert.ok(header.includes('<BrandMarkGlyph size={20} />'));
+  assert.ok(header.includes('placement="below" alignment="center" content="在系统浏览器打开"'));
 });

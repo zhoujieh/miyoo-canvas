@@ -78,7 +78,11 @@ test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tool
   assert.ok(buttonMatch, '应渲染「在系统浏览器打开」按钮');
   assert.equal(/\btitle=/.test(buttonMatch[0]), false, '使用 Tooltip 时不应再输出原生 title');
   const source = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
-  assert.match(source, /<Tooltip[^>]*content="在系统浏览器打开"[^>]*placement="below"[^>]*alignment="center"/);
+  const tooltipMatch = source.match(/<Tooltip\b[^>]*>/);
+  assert.ok(tooltipMatch, '应使用 Tooltip 包裹「在系统浏览器打开」按钮');
+  assert.match(tooltipMatch[0], /\bcontent="在系统浏览器打开"/);
+  assert.match(tooltipMatch[0], /\bplacement="below"/);
+  assert.match(tooltipMatch[0], /\balignment="center"/);
 });
 
 test('右侧操作栏工具按钮包裹 FocusTooltip 且不保留重复原生 title', async () => {
