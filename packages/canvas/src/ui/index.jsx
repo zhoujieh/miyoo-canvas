@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useId, useRef } from 'react';
-import { Glyph, MorphGlyph } from './icons';
+import { BrandMarkGlyph, Glyph, MorphGlyph } from './icons';
 import { Button, Dialog, HStack, IconButton, Text, Tooltip } from './controls';
 import './primitives.css';
 
@@ -96,9 +96,14 @@ export function ToolCapsule({ className, groups }) {
   </div>;
 }
 
+export { BrandMarkGlyph };
+
 export function ToolButton({ label, icon, morph, size = 20, selected, className, ...props }) {
+  const glyph = typeof icon === 'string'
+    ? (morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />)
+    : icon;
   return <IconButton tool className={className} label={label} title={label} aria-pressed={selected}
-    icon={morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />} {...props} />;
+    icon={glyph} {...props} />;
 }
 
 export function Segmented({ label, options, value, onChange, isDisabled, layout, className }) {

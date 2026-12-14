@@ -75,7 +75,7 @@ for (const [filePath, label] of coreChecks) {
 const canvasAssetRefs = new Set();
 for (const entry of ['index.html', 'workspace.js', 'workspace.css']) {
   const text = await readFile(path.join(canvasDist, entry), 'utf8');
-  for (const match of text.matchAll(/\/ui\/([A-Za-z0-9_.-]+\.(?:js|css|svg|woff2?|ttf))/g)) {
+  for (const match of text.matchAll(/\/ui\/([A-Za-z0-9_.-]+\.(?:js|css|svg|png|woff2?|ttf))/g)) {
     canvasAssetRefs.add(match[1]);
   }
 }
