@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { PanelHeader, Pill, ToolButton, ToolCapsule } from '../ui';
+import { Tooltip } from '../ui/controls';
 import { overviewId } from './scene-model.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 
@@ -37,7 +38,9 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
     </Pill>
     <ToolCapsule className="workspace-top-actions" groups={[{
       id: 'browser', label: '系统浏览器',
-      actions: <ToolButton label="在系统浏览器打开" icon="ExternalLink" onClick={openExternal} disabled={opening} />,
+      actions: <Tooltip content="在系统浏览器打开" placement="below" alignment="center" hasHoverIndication={false}>
+        <ToolButton label="在系统浏览器打开" title={undefined} icon="ExternalLink" onClick={openExternal} disabled={opening} />
+      </Tooltip>,
     }]} />
   </>;
 }
