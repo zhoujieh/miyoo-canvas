@@ -1143,7 +1143,7 @@ try {
     await waitFor(async () => !(await b.query('.workspace-inspector')), '进入窄屏抽屉布局');
     await b.click('.workspace-scene-trigger');
     const sceneDrawer = 'dialog[open][aria-label="场景"]';
-    await b.wait(sceneDrawer + ' [data-slot="left-entry"]');
+    await b.wait(sceneDrawer + ' .workspace-scene-directory');
     const drawerScene = sceneDrawer + ' [data-scene-order-id="sandbox-flow"] .scene-nav-item';
     await waitFor(() => b.evaluate(selector => {
       const element = document.querySelector(selector);

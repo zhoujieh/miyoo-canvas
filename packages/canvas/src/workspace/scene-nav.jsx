@@ -27,7 +27,7 @@ function SceneEntry({ scene, selected, onSwitch, canSort, onKeyDown }) {
       onKeyDown={onKeyDown} {...listeners}>
       <ListRow className="scene-nav-item" text={label} selected={selected}
         tooltip={canSort ? label + ' · Alt+↑ / Alt+↓ 排序' : label}
-        icon={<Glyph name={sceneNavGlyph(kind, scene.navIcon)} />}
+        icon={<Glyph name={sceneNavGlyph(kind, scene.navIcon, scene)} />}
         aria-keyshortcuts={canSort ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         onClick={() => onSwitch(scene)} />
     </div>;
@@ -76,15 +76,8 @@ function SceneGroup({ title, items, current, onSwitch, onReorder, expanded, onTo
   </section>;
 }
 
-export function Scenes({ scope, groups, current, onSwitch, order, total }) {
+export function Scenes({ scope, groups, current, onSwitch, order }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
-  if (groups[0]?.hidden) {
-    const [overview] = groups[0].items;
-    return <nav className="scene-nav scene-nav-overview" aria-label="场景入口">
-      <ListRow className="scene-nav-item scene-nav-overview-item" text={overview.title} meta={total}
-        selected={overview.id === current?.id} onClick={() => onSwitch(overview)} />
-    </nav>;
-  }
   return <nav className="scene-nav" aria-label="场景列表">
     {groups.filter(group => group.items.length).map(({ id, items, ...group }) =>
       <SceneGroup key={id} {...group} items={restoreSceneOrder(items, order.groups[id])}

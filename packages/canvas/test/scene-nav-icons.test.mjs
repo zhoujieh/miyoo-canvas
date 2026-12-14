@@ -27,3 +27,22 @@ test('默认类型图标区分流程、页面和分组', () => {
     }
   }
 });
+
+test('未显式配置图标时按场景语义自动匹配图标，显式配置仍优先', () => {
+  const cases = [
+    [{ id: 'shopping', title: '购物主流程' }, 'ShoppingBag'],
+    [{ id: 'orders', title: '订单管理' }, 'ClipboardCheck'],
+    [{ id: 'edge-cases', title: '异常与边界' }, 'Activity'],
+    [{ id: 'containers', title: '容器与设备' }, 'Monitor'],
+    [{ id: 'nav-stack', title: '导航与栈' }, 'Navigation'],
+    [{ id: 'multi-preview', title: '连线与多预览' }, 'Link'],
+    [{ id: 'auth', title: 'User Login' }, 'User'],
+    [{ id: 'search', title: 'Search Catalog' }, 'Search'],
+  ];
+  for (const [scene, expected] of cases) {
+    assert.ok(lucide[expected], expected);
+    assert.equal(sceneNavGlyph('flow', undefined, scene), expected);
+  }
+  assert.equal(sceneNavGlyph('flow', 'icon-ren', { id: 'shopping', title: '购物主流程' }), 'User');
+  assert.equal(sceneNavGlyph('flow', undefined, { id: 'unmatched-id', title: '未匹配名称' }), 'Workflow');
+});

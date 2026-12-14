@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../src/workspace/workspace-registry.mjs';
+import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 import { visibleViewport } from '../src/workspace/viewport-insets.mjs';
 
 test('标签页注册、不可关闭的画布和关闭后的相邻标签', () => {
@@ -64,7 +65,23 @@ test('视口结合四边多个浮层，忽略零面积和视口外元素，且�
   assert.deepEqual(visibleViewport(plane, [], screen), screen);
 });
 
-test('插件图标、画布 Favicon 与右上角品牌入口按钮配置完整', () => {
+test('场景导航模型不生成全部场景折叠入口，始终动态列出具体场景分组', () => {
+  const empty = createSceneModel({ groups: [], pages: [], scenes: [] }, {}, {});
+  assert.equal(empty.navigation.some(group => group.id === overviewId), false);
+  assert.deepEqual(empty.navigation.flatMap(group => group.items), []);
+
+  const single = createSceneModel({
+    groups: [{ id: 'checkout', kind: 'flow', title: '结账流程' }],
+    pages: [],
+    scenes: [{ id: 'cart', parent: 'checkout', title: '购物车', device: 'iphone' }],
+  }, {}, { iphone: { w: 390, h: 844 } });
+  assert.equal(single.navigation.some(group => group.id === overviewId), false);
+  assert.deepEqual(single.navigation.flatMap(group => group.items), [
+    { id: 'checkout', title: '结账流程', group: 'flow', navIcon: undefined },
+  ]);
+});
+
+test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {
   const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
   const plugin = JSON.parse(readFileSync(path.join(repoRoot, 'orca-plugin.json'), 'utf8'));
   assert.equal(plugin.icon, 'assets/icon-512.png');
@@ -77,6 +94,6 @@ test('插件图标、画布 Favicon 与右上角品牌入口按钮配置完整',
   }
 
   const header = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-header.jsx'), 'utf8');
-  assert.ok(header.includes('<BrandMarkGlyph size={20} />'));
+  assert.ok(header.includes('icon="Globe"'));
   assert.ok(header.includes('placement="below" alignment="center" content="在系统浏览器打开"'));
 });

@@ -27,7 +27,7 @@ try {
     const mobShowBtn = '.canvas-controls button[aria-label="显示连线和标注气泡"]';
 
     const state = () => b.evaluate(() => ({
-      sidebar: Boolean(document.querySelector('.workspace-core[data-desktop-scenes]')),
+      sidebar: Boolean(document.querySelector('#desktop-scenes:not([inert])')),
       edges: document.querySelectorAll('.react-flow__edge').length,
       pins: [...document.querySelectorAll('.canvas-screen-pin')].filter(el => {
         const s = getComputedStyle(el);
@@ -98,6 +98,43 @@ try {
 
     await b.click(mobShowBtn);
     await b.wait(mobHideBtn);
+
+    // 5. Refs #61: 动态场景列表无“全部场景”、纯图标触发器、展开/收起持久化与悬浮不挤占画布
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await b.wait('#desktop-scenes:not([inert])');
+    const navCheck = await b.evaluate(() => ({
+      hasOverview: Boolean(document.querySelector('.scene-nav-overview-item')),
+      items: [...document.querySelectorAll('#desktop-scenes .scene-nav-item')].map(el => el.textContent.trim()),
+      dataDesktopScenes: document.querySelector('.workspace-core')?.hasAttribute('data-desktop-scenes'),
+      panelPosition: getComputedStyle(document.querySelector('#desktop-scenes')).position,
+    }));
+    assert.equal(navCheck.hasOverview, false);
+    assert.ok(navCheck.items.length > 0 && !navCheck.items.includes('全部场景'));
+    assert.equal(navCheck.dataDesktopScenes, false);
+    assert.equal(navCheck.panelPosition, 'absolute');
+
+    await b.click('#desktop-scenes button[aria-label="收起场景菜单"]');
+    await b.wait('#desktop-scenes[inert]');
+    await b.wait('.scene-edge-trigger');
+    const triggerCheck = await b.evaluate(() => ({
+      text: document.querySelector('.scene-edge-trigger')?.textContent.trim(),
+      hasSvg: Boolean(document.querySelector('.scene-edge-trigger svg')),
+      persisted: localStorage.getItem('miyoo-scene-panel-expanded'),
+    }));
+    assert.equal(triggerCheck.text, '');
+    assert.equal(triggerCheck.hasSvg, true);
+    assert.equal(triggerCheck.persisted, 'false');
+
+    await b.call('Page.reload', { ignoreCache: true });
+    await b.wait('.scene-edge-trigger');
+    assert.equal(await b.query('#desktop-scenes[inert]'), true);
+
+    await b.click('.scene-edge-trigger');
+    await b.wait('#desktop-scenes:not([inert])');
+    await b.click('#desktop-scenes button[aria-label="展开场景菜单"]');
+    await waitFor(async () => (await b.evaluate(() => localStorage.getItem('miyoo-scene-panel-expanded'))) === 'true', '展开状态已持久化');
+    await b.call('Page.reload', { ignoreCache: true });
+    await b.wait('#desktop-scenes:not([inert])');
     await waitFor(async () => (await state()).edges > 0 && (await state()).pins > 0, '等待窄屏连线与标注钉恢复');
     const mobRestored = await state();
     assert.ok(mobRestored.edges > 0);
