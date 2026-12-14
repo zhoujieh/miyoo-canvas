@@ -1642,6 +1642,164 @@ test('跨提交复核只重建旧跟踪部分，现存忽略目录必须仍能�
   assert.throws(() => f.run('files-check', '--dispatch', 'ctx_d'), /待核实/);
 });
 
+function moveMain(git, shaForTree, parents, message) {
+  const treeId = git('rev-parse', shaForTree + '^{tree}');
+  const args = ['commit-tree', treeId, ...parents.flatMap(p => ['-p', p]), '-m', message];
+  const next = git(...args);
+  git('update-ref', 'refs/heads/main', next);
+  return next;
+}
+
+test('评审期间 main 仅往前推进时，files-after、code-review、files-check、merge 与合入后 in-review 均正常通过', t => {
+  const sample = gitFixture(t);
+  const { f, git, main, head } = sample;
+  f.plan();
+  f.pool.unshift({ ...worker('ctx_b'), state: 'ready', liveness: 'live', terminalState: 'active' });
+  const read = f.read;
+  f.read = (bin, args) => {
+    const reply = read(bin, args);
+    if (bin !== 'orca' || f.pool[0].state !== 'ready') return reply;
+    const value = JSON.parse(reply);
+    if (args[1] === 'worker-show' && args.includes('ctx_b')) {
+      Object.assign(value.result.worker, { stage: 'input_accepted', state: 'ready' });
+      Object.assign(value.result.dispatch, { status: 'dispatched', completedAt: null });
+    }
+    if (args[1] === 'task-list') Object.assign(value.result.tasks[0], { status: 'dispatched', result: null });
+    return JSON.stringify(value);
+  };
+  const advanced = moveMain(git, main, [main], 'other PR merged');
+  f.main = advanced;
+  assert.match(f.run('code-review'), /核对通过/);
+  f.pool[0] = worker('ctx_b');
+  f.seal();
+  assert.match(f.run('code-review'), /核对通过/);
+  assert.match(f.run('files-check', '--dispatch', 'ctx_b'), /仅核对/);
+  f.phase('code-review', 'Code Review', '代码评审中');
+  f.record('merge');
+  assert.match(f.run('merge'), /核对通过/);
+  const merged = moveMain(git, head, [advanced, head], 'merge #7');
+  f.main = merged;
+  f.record('in-review');
+  assert.match(f.run('in-review'), /核对通过/);
+});
+
+test('只读核验与失败评审期间 main 前进时，files-after 与 deliver 均正常封存并通过', t => {
+  // 1) 最新派工为只读（verify），期间 main 推进后 files-after 与 deliver 仍可通过
+  const sample = gitFixture(t);
+  const { f, git, main } = sample;
+  const open = f.run('files-before', '--agent', 'claude', '--role', 'verify');
+  f.pool.unshift(worker('ctx_d'));
+  f.specs.ctx_d = 'miyoo-role verify\n仅核验实现与测试，不修改文件';
+  f.times = { ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:30:00Z'],
+    ctx_d: ['2026-12-10 10:00:01', '2026-12-10T10:00:03Z'] };
+  f.event(open, '2026-12-10T10:00:00Z', 5);
+  f.main = moveMain(git, main, [main], 'other PR merged during verify');
+  f.seal('2026-12-10T10:00:04Z', 6);
+  f.record('deliver');
+  assert.match(f.run('deliver'), /核对通过/);
+
+  // 2) 失败只读评审期间 main 前进，files-after 封存后返修提交再 deliver 仍可通过
+  const failed = gitFixture(t, { failed: true });
+  const prior = failed.f.pool.shift();
+  const before = failed.f.run('files-before', '--agent', 'claude', '--role', 'review');
+  failed.f.pool.unshift(prior);
+  failed.f.event(before, '2026-12-10T09:12:00Z', 5);
+  failed.f.main = moveMain(failed.git, failed.main, [failed.main], 'other PR merged during failed review');
+  failed.f.seal('2026-12-10T09:25:10Z', 6);
+  failed.f.pool.unshift(worker('ctx_c'));
+  failed.write('tracked', 'reworked');
+  failed.git('commit', '-qam', '返修 Refs #7');
+  const latest = failed.git('rev-parse', 'HEAD');
+  failed.f.trees[0].head = failed.f.trees[0].git.head = latest;
+  const read = failed.f.read;
+  failed.f.read = (bin, args) => {
+    const res = read(bin, args);
+    return bin === 'git' && ['for-each-ref', 'ls-remote'].includes(args[0]) ? res.replaceAll(failed.head, latest) : res;
+  };
+  failed.f.record('deliver');
+  assert.match(failed.f.run('deliver'), /核对通过/);
+});
+
+test('main 前进场景下，基线被改写、缺 files-before、评审期改文件及重复封存均仍拒绝且附修复提示', t => {
+  // 1) 基线被改写（非祖先）拒绝
+  const rewrittenSample = gitFixture(t);
+  rewrittenSample.f.plan();
+  rewrittenSample.f.pool.unshift(worker('ctx_b'));
+  const rewritten = moveMain(rewrittenSample.git, rewrittenSample.main, [], 'rewritten main');
+  rewrittenSample.f.main = rewritten;
+  assert.throws(() => rewrittenSample.f.run('files-after'), /待核实.*祖先.*重新 deliver/);
+  assert.throws(() => rewrittenSample.f.run('code-review'), /送审.*重新 deliver/);
+  assert.throws(() => rewrittenSample.f.run('files-check', '--dispatch', 'ctx_b'), /待核实.*祖先/);
+  assert.throws(() => rewrittenSample.f.run('merge'), /待核实.*祖先.*重新 deliver/);
+
+  const expectedConflictReason = /待核实：ctx_b 缺少匹配的同期文件记录或记录冲突。核对送审快照、派工和原单；若尚未续派且前置记录有效，用 files-after 采集，不能事后补造。/;
+
+  // 2) 单变量：仅缺 files-before（review.fileState 缺失，events 保持原样）在 files-after 与 merge 均按具体原因拒绝
+  const missingBeforeSeal = gitFixture(t);
+  missingBeforeSeal.f.plan();
+  missingBeforeSeal.f.pool.unshift(worker('ctx_b'));
+  missingBeforeSeal.f.main = moveMain(missingBeforeSeal.git, missingBeforeSeal.main, [missingBeforeSeal.main], 'main forward');
+  const beforeSealBody = JSON.parse(missingBeforeSeal.f.comments[0].body.slice(15));
+  delete beforeSealBody.fileState;
+  missingBeforeSeal.f.comments[0].body = 'miyoo-workflow ' + JSON.stringify(beforeSealBody);
+  assert.throws(() => missingBeforeSeal.f.run('files-after'), expectedConflictReason);
+
+  const missingBeforeMerge = gitFixture(t);
+  missingBeforeMerge.f.plan();
+  missingBeforeMerge.f.pool.unshift(worker('ctx_b'));
+  missingBeforeMerge.f.main = moveMain(missingBeforeMerge.git, missingBeforeMerge.main, [missingBeforeMerge.main], 'main forward');
+  missingBeforeMerge.f.seal();
+  missingBeforeMerge.f.phase('code-review', 'Code Review', '代码评审中');
+  missingBeforeMerge.f.record('merge');
+  const beforeMergeBody = JSON.parse(missingBeforeMerge.f.comments[0].body.slice(15));
+  delete beforeMergeBody.fileState;
+  missingBeforeMerge.f.comments[0].body = 'miyoo-workflow ' + JSON.stringify(beforeMergeBody);
+  assert.equal(missingBeforeMerge.f.events.length, 1);
+  assert.throws(() => missingBeforeMerge.f.run('merge'), expectedConflictReason);
+
+  // 3) 评审期间文件被改仍拒绝（即使 main 前进）
+  const dirtySealSample = gitFixture(t);
+  dirtySealSample.f.plan();
+  dirtySealSample.f.pool.unshift(worker('ctx_b'));
+  dirtySealSample.f.main = moveMain(dirtySealSample.git, dirtySealSample.main, [dirtySealSample.main], 'main forward');
+  dirtySealSample.write('tracked', 'modified during review');
+  assert.throws(() => dirtySealSample.f.run('files-after'), /已证实文件状态变化：ctx_b 前后文件、目录或暂存区状态不一致/);
+
+  const dirtyMergeSample = gitFixture(t);
+  dirtyMergeSample.f.plan();
+  dirtyMergeSample.f.pool.unshift(worker('ctx_b'));
+  dirtyMergeSample.f.main = moveMain(dirtyMergeSample.git, dirtyMergeSample.main, [dirtyMergeSample.main], 'main forward');
+  dirtyMergeSample.f.seal();
+  dirtyMergeSample.f.phase('code-review', 'Code Review', '代码评审中');
+  dirtyMergeSample.f.record('merge');
+  dirtyMergeSample.write('tracked', 'modified before merge');
+  assert.throws(() => dirtyMergeSample.f.run('merge'), /已证实文件状态变化：ctx_b 前后文件、目录或暂存区状态不一致/);
+
+  // 4) 同 SHA / 同 before 仅允许一次封存：CLI 二次 files-after（!end.length）与注入双 seal 均被拒
+  const sealSample = gitFixture(t);
+  sealSample.f.plan();
+  sealSample.f.pool.unshift(worker('ctx_b'));
+  sealSample.f.main = moveMain(sealSample.git, sealSample.main, [sealSample.main], 'main forward');
+  sealSample.f.seal();
+  assert.throws(() => sealSample.f.run('files-after'), expectedConflictReason);
+  sealSample.f.phase('code-review', 'Code Review', '代码评审中');
+  sealSample.f.record('merge');
+  assert.match(sealSample.f.run('merge'), /核对通过/);
+
+  // 注入第二条同 before、不同 dispatch 的 seal 评论：end.length === 1 仍成立，专门命中 rows.filter(...phase==='after' && data.before===before.id).length === 1
+  const firstSealData = JSON.parse(sealSample.f.events[0].body.slice('miyoo-files '.length));
+  sealSample.f.event('miyoo-files ' + JSON.stringify({ ...firstSealData, dispatch: 'ctx_other' }), '2026-12-10T10:01:46Z', 103);
+  assert.throws(() => sealSample.f.run('merge'), expectedConflictReason);
+  sealSample.f.events.pop();
+  assert.match(sealSample.f.run('merge'), /核对通过/);
+
+  // 5) 封存时间晚于评审完成（r.completed <= seal.created）单规则校验：早于完成时间时 merge 被拒
+  sealSample.f.events[0].created_at = sealSample.f.events[0].updated_at = '2026-12-10T10:01:30Z';
+  assert.throws(() => sealSample.f.run('merge'), expectedConflictReason);
+  sealSample.f.events[0].created_at = sealSample.f.events[0].updated_at = '2026-12-10T10:01:45Z';
+  assert.match(sealSample.f.run('merge'), /核对通过/);
+});
+
 function sharedFixture(busy = 3) {
   const f = fixture();
   f.trees[0].workspaceStatus = 'todo';

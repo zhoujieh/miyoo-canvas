@@ -1,4 +1,4 @@
-import { digest, scope, fileState, fileSnapshot, verifyFiles, Refusal, requireFact } from './workflow-files.mjs';
+import { digest, scope, fileState, fileSnapshot, verifyFiles, Refusal, requireFact, isAncestor } from './workflow-files.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
@@ -825,9 +825,9 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   const { id, after, head, main } = issue;
   if (action === 'code-review') {
     requireFact(!issue.manual && !issue.pending.some(w => w !== issue.history[0]), '原区还有未确认退出的执行者');
-    requireFact(data?.action === 'review' && data.base === main && data.sha === head,
-      '缺少本轮送审计划或基线、提交已变化');
-    const roles = dispatchRoles(source, issue, main, archive, { starting: true });
+    requireFact(data?.action === 'review' && data.sha === head && isAncestor(source.git, data.base, main),
+      '缺少本轮送审计划或基线、提交已变化；请核对原单送审记录，若提交变更或主线已改写，请先同步分支后重新 deliver、review 并重派评审');
+    const roles = dispatchRoles(source, issue, data.base, archive, { starting: true });
     return validateReview(source, issue, data, last, entries.slice(0, -1), '', roles, true);
   }
   const launching = dispatchActions.includes(action);
@@ -855,10 +855,24 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
     testsPassed: true, reviewPassed: true, readOnly: true, previousPreviewVerified: true,
   });
   if (action === 'in-review') Object.assign(required, { previewVerified: true, previewPort: 47632, sceneVerified: true });
+  const prior = entries.slice(0, -1);
   const merging = action === 'merge' || action === 'in-review';
   const bound = merging || action === 'review' || action === 'deliver';
-  const roles = bound ? dispatchRoles(source, issue,
-    action === 'in-review' ? entries.at(-2)?.data?.base : main, archive) : [];
+  let roleBase = main;
+  if (action === 'merge') {
+    const reviewEntry = data?.action === 'merge' ? prior.at(-1) : entries.findLast(e => e.data?.action === 'review');
+    if (reviewEntry?.data?.action === 'review') {
+      requireFact(isAncestor(source.git, reviewEntry.data.base, main),
+        '待核实：送审基线 ' + reviewEntry.data.base + ' 不是当前主线 ' + main +
+        ' 的祖先（主线可能已改写）；请先同步分支后重新 deliver、review 并重派评审');
+    }
+    if (/^[a-f0-9]{40}$/.test(reviewEntry?.data?.base)) roleBase = reviewEntry.data.base;
+  } else if (action === 'in-review') {
+    const reviewEntry = data?.action === 'in-review' ? entries.at(-3) : entries.at(-2);
+    const gateEntry = data?.action === 'in-review' ? entries.at(-2) : entries.at(-1);
+    roleBase = reviewEntry?.data?.action === 'review' ? reviewEntry.data.base : gateEntry?.data?.base;
+  }
+  const roles = bound ? dispatchRoles(source, issue, roleBase, archive) : [];
   if (bound) Object.assign(required, { issue: id, roster: roster(roles) });
   const example = { ...required };
   if (action === 'in-review') example.scene = '填写已实测的场景和结果';
@@ -894,7 +908,6 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   }
   if (required.earlierChecked) requireFact(issue.earlier.every(i => ['依赖', '冲突'].includes(data.skipped?.[i])),
     '须核实编号更小的 Ready；每单只能填「依赖」或「冲突」' + hint);
-  const prior = entries.slice(0, -1);
   if (launching) requireFact(!prior.some(e => e.data?.round === required.round && e.data.after !== after),
     '本轮已有后续派工，禁止重复启动');
   const conflict = prior.findLast(e => e.data?.action === action &&
@@ -980,7 +993,8 @@ function validateReview(source, issue, data, last, prior, hint, roles, starting 
   const ids = data.implementations;
   requireFact(Array.isArray(ids) && ids.length && new Set(ids).size === ids.length, '缺少唯一实现派工清单' + hint);
   requireFact(record && Number.isSafeInteger(record.id) && record.time === record.created &&
-    same(plan, { action: 'review', issue: id, base: data.base, sha: issue.head, context: reviewContext(issue, plan?.from),
+    /^[a-f0-9]{40}$/.test(plan?.base) &&
+    same(plan, { action: 'review', issue: id, sha: issue.head, context: reviewContext(issue, plan?.from),
       publishable: true, dependenciesMet: true, conflictFree: true, testsPassed: true }) &&
     /^[0-9a-f]{20}$/.test(plan.round) && Number.isSafeInteger(plan.passedTests) && plan.passedTests > 0 &&
     ['in-progress', 'code-review'].includes(plan.from) && typeof plan.auxiliary === 'boolean' &&
@@ -988,8 +1002,11 @@ function validateReview(source, issue, data, last, prior, hint, roles, starting 
     plan.after === history[dispatched ? 1 : 0]?.dispatchId && plan.after &&
     JSON.stringify(plan.implementations) === JSON.stringify(ids),
     '缺少本轮同版本、同工作区及相同实现清单的有效送审和验收记录' + hint);
+  requireFact(merging ? isAncestor(source.git, plan.base, data.base) : plan.base === data.base,
+    '待核实：送审基线 ' + plan.base + ' 不是合入目标基线 ' + data.base +
+    ' 的祖先（主线可能已改写或送审基线无效）；请核对主线与原单基线，若主线已改写须同步分支后重新 deliver、review 并重派评审' + hint);
   const planned = dispatched ? roles.slice(1) : roles;
-  const delivery = deliveryEvidence(prior, issue, data.base, planned);
+  const delivery = deliveryEvidence(prior, issue, plan.base, planned);
   requireFact(plan.roster === roster(planned) && delivery.created <= record.created && delivery.id < record.id &&
     planned.every(r => r.completed <= record.created), '角色记录与交付或送审不一致');
   const implementers = roles.filter(r => r.role === 'implement');
@@ -1095,11 +1112,16 @@ export function workflow(argv, read = run, owner = lockOwner) {
   }
   Object.assign(target, evidence(src, target, action, runId, reviewer, values.auxiliary));
   const actualMain = target.main;
-  if (action === 'in-review') {
-    // 合入后 main 已推进，复核原来通过时的基线和同一评审回执。
+  if (['merge', 'in-review'].includes(action)) {
+    // 评审期间或合入后 main 可能已推进，复核送审时的基线和同一评审回执。
     target.main = target.review.base;
+    try {
+      src.git('merge-base', '--is-ancestor', target.main, target.head);
+    } catch {
+      throw new Refusal('待核实：主线不包含送审基线 ' + target.main + '（分支提交 ' + target.head +
+        ' 未包含该基线）；请先同步分支后重新 deliver、review 并重派评审');
+    }
   }
-  if (['merge', 'in-review'].includes(action)) src.git('merge-base', '--is-ancestor', target.main, target.head);
   const decision = action === 'auto' ? 'claim' : action === 'in-review' ? 'merge' : action;
   const errors = checkWorkflow({ issues, action: decision, number,
     manual: action === 'claim', reviewer, runId, lockOwner: runId });
