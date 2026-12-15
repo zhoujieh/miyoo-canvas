@@ -196,8 +196,15 @@ try {
     await visibleText(sheet, '孤立标注（1）');
     assert.equal(await b.query(sheet + ' input[placeholder="我"]'), false);
     await b.click('[data-testid="comment-author-chip"] .review-author-trigger');
-    await b.click('[data-testid="global-settings-profile-toggle"]');
-    await b.fill('input[placeholder="我"]', "本机作者");
+    await waitFor(async () => b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some(el => el.textContent?.trim() === '个人信息' && el.getBoundingClientRect().width > 0)), '展开全局设置菜单');
+    const profileMenuPt = await b.evaluate(() => {
+      const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === '个人信息' && node.getBoundingClientRect().width > 0);
+      const r = el.getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    });
+    await b.clickAt(...profileMenuPt);
+    await b.wait('[data-testid="global-settings-profile-panel"] input[placeholder="我"]');
+    await b.fill('[data-testid="global-settings-profile-panel"] input[placeholder="我"]', "本机作者");
     await b.key("Escape");
     await b.click(trigger);
     await b.click(hit);
