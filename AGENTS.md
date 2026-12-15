@@ -17,10 +17,11 @@
   - 体验类脚本（如 `motion-census`）文件保留但不进两档，不为体验指标反复调阈值。
 
 ## 3. 分支、提交与交付
-- 在独立任务分支开发并及时推送上游，禁止强推（`--force`）；提交信息须包含对应 Issue 编号（`Refs #<n>`）。
+- 日常按版本工作区/分支（如 `version/v0.x.y`、热修 `hotfix/v0.x.y`）持续推进并及时推送上游，禁止强推（`--force`）；每完成一个小改动打清晰 commit（关联 Issue 时包含 `Refs #<n>`，交互 UI 快改可不建单）。
 - 新增或变更面向用户的画布功能/场景时，同步在演示项目（`examples/demo-shop`）补充对应画板。
 - 发版、版本号同步与变更日志登记统一遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)。
 
-## 4. 本仓 Orca 自动化协作入口
-- 本仓维护者使用 Orca Worker 与 [`scripts/workflow.mjs`](scripts/workflow.mjs)（`npm run workflow -- <动作> <单号>`）执行并发认领（最多 4 席、认领锁 `miyoo-dispatch.lock`）、角色协议（`miyoo-role implement|review|verify`）与只读评审校验；具体参数、补登路径与修复命令以脚本输出为准。
-- Worker 仅在受阻需拍板或最终交付时汇报，结果写回对应 GitHub Issue；测试与构建输出只取尾部摘要，上下文涨至约 15 万或跨阶段时换新会话续做。
+## 4. 本仓 Orca 协作入口
+- 日常按**版本工作区**推进：交互 UI 微调与当前版本内问题直接排入对应版本工作区改完构建刷新预览，不再对日常改动强制走 [`scripts/workflow.mjs`](scripts/workflow.mjs) 重门禁（仅保留为存量单可选工具）。
+- 涉及多项目/路由、持久化、MCP 协议、并发与状态隔离、安全边界的**高风险改动**，合入 `main` 发版前须完成独立只读评审。
+- 编码 Worker 仅在受阻需拍板或最终交付时汇报；测试与构建输出只取尾部摘要，上下文涨至约 15 万或跨阶段时换新会话续做。
