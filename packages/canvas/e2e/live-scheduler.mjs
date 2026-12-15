@@ -116,7 +116,7 @@ async function fixture(heavy, maxFrames, check, stack = false, appMode = false) 
       await b.wait(plane);
       await b.wait(ready(0));
       await b.focus(plane);
-      await b.key('z');
+      if (await b.query(plane + ':not([data-mode="preview"])')) await b.key('v');
       await b.wait(plane + '[data-mode="preview"]');
       assert.equal(await b.evaluate(async () => (await (await fetch('/api/status')).json()).boardCount), scenes.length);
       await check(b, requests, project);
@@ -236,7 +236,7 @@ async function pageValue(b, route, expression, frameId) {
 
 async function selectTitle(b, top, detail) {
   await b.focus(plane);
-  await b.key('v');
+  if (!await b.query(plane + '[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
   await b.wait(plane + '[data-mode="edit"]');
   await waitFor(() => detail("document.documentElement.dataset.miyooCanvasTool === 'edit'"), '编辑工具就绪');
   const [x, y] = await waitFor(() => b.evaluate(sel => {
@@ -271,7 +271,8 @@ async function editTitle(b, top, detail, size = 22, blue = false) {
     await waitFor(() => detail("document.querySelector('a').style.color === 'blue'"), '入口蓝色草稿');
   }
   await b.focus(plane);
-  await b.key('z');
+  await b.key('v');
+  await b.wait(plane + '[data-mode="preview"]');
 }
 
 async function compare(b, requests) {
@@ -542,7 +543,7 @@ async function draftHistory(b, detailFirst, project) {
   };
   const preview = async () => {
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(plane + '[data-mode="preview"]');
   };
   await history(false);
@@ -682,7 +683,7 @@ async function restoreEntryDraft(b, _requests, project) {
     await waitFor(async () => (await style(1))[0] === '24px', '重做上层字号');
     assert.deepEqual(await style(0), expected, '重做上层不恢复已删除的入口层草稿');
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(plane + '[data-mode="preview"]');
   }
   await b.click(board(0) + ' [data-testid="board-title-back"]');

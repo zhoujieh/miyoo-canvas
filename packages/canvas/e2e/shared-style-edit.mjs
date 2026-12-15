@@ -96,7 +96,6 @@ try {
   const readStyleItems = async () => JSON.parse(await readFile(changesFile, 'utf8').catch(() => '{"items":[]}')).items.filter(i => i.kind === 'style');
 
   await withBrowser(path.join(temporary, 'chrome'), async b => {
-    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
@@ -147,7 +146,7 @@ try {
 
     async function selectElement(boardId, route, selector) {
       await b.focus(plane);
-      await b.key('v');
+      if (!await b.query(plane + '[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
       await b.wait(plane + '[data-mode="edit"]');
       await b.wait(iframe(boardId) + '[data-interactive="true"]');
       await delay(150);

@@ -246,13 +246,13 @@ try {
     };
 
     const clickOrientation = async label => {
-      const clicked = await b.evaluate(target => {
-        const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
-        const radio = radios.find(el => el.textContent.trim() === target);
-        if (!radio) return false;
-        radio.click();
+      const expectedAria = label === '横屏' ? '切换为横屏' : '切换为竖屏';
+      const clicked = await b.evaluate(expected => {
+        const btn = document.querySelector('.ui-board-properties .ui-board-orientation-btn');
+        if (!btn || btn.getAttribute('aria-label') !== expected) return false;
+        btn.click();
         return true;
-      }, label);
+      }, expectedAria);
       assert.equal(clicked, true, `未找到方向按钮: ${label}`);
     };
 
@@ -263,9 +263,9 @@ try {
           () => b.evaluate(([id, w, orientation]) => {
             const boardSelected = document.querySelector(`[data-board="${id}"]`)?.hasAttribute('data-board-selected');
             const widthInput = document.querySelector('input[aria-label="画板宽度"]');
-            const radios = [...document.querySelectorAll('[aria-label="屏幕方向"] [role="radio"]')];
-            const active = radios.find(el => el.getAttribute('aria-checked') === 'true')?.dataset.value;
-            const enabled = radios.length === 2 && radios.every(el => el.getAttribute('aria-disabled') !== 'true' && !el.hasAttribute('disabled') && el.dataset.disabled !== 'true');
+            const btn = document.querySelector('.ui-board-properties .ui-board-orientation-btn');
+            const active = btn?.dataset.orientation;
+            const enabled = Boolean(btn) && btn.getAttribute('aria-disabled') !== 'true' && !btn.hasAttribute('disabled') && btn.dataset.disabled !== 'true';
             return boardSelected && widthInput?.value === String(w) && active === orientation && enabled;
           }, [boardId, expectedW, expectedOrientation]),
           label,
@@ -299,7 +299,7 @@ try {
       );
       assertDuoLayout(await readBoardMetrics(boardId), { ...toggledSize, hasCamera });
 
-      await b.key('v');
+      if (!await b.query('.canvas-plane[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
       await b.wait('#canvas-inspector:not([inert])');
       await selectAndWaitInspector(toggledSize.w, toggledOrientation, `${boardId} 刷新后方向控件同步`);
 
@@ -324,13 +324,13 @@ try {
       );
       assertDuoLayout(await readBoardMetrics(boardId), { ...defaultSize, hasCamera });
 
-      await b.key('v');
+      if (!await b.query('.canvas-plane[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
       await b.wait('#canvas-inspector:not([inert])');
       await selectAndWaitInspector(defaultSize.w, defaultOrientation, `${boardId} 切回后方向控件同步`);
     };
 
     // 进入编辑模式并验证外屏与内屏均可切换横竖屏、刷新后保持且两侧状态栏/安全区一致
-    await b.key('v');
+    if (!await b.query('.canvas-plane[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
     await b.wait('#canvas-inspector:not([inert])');
     await verifyOrientationToggle({
       boardId: 'duo-outer',

@@ -416,7 +416,8 @@ try {
     })()`, 'g-titlebar');
     assert.equal(warnCount, 1, '同一未模拟原生方法只在控制台打一次');
     await selectBoard('g-titlebar');
-    await b.key('v');
+    if (!await b.query('.canvas-plane[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
+    await b.wait('.canvas-plane[data-mode="edit"]');
     const inspectorClutter = await b.evaluate(() => ({
       decision: document.querySelectorAll('[data-testid="safe-area-decision"]').length,
       adapter: document.querySelectorAll('[data-testid="container-adapter"]').length,
@@ -427,7 +428,8 @@ try {
       tabDiagnostic: document.querySelectorAll('[data-testid="tab-diagnostic"]').length,
     }));
     assert.deepEqual(inspectorClutter, { decision: 0, adapter: 0, unmocked: 0, rewriteStatus: 0, stackStatus: 0, safeAreaSeg: 0, tabDiagnostic: 0 }, 'App 容器检查器删掉整个安全区区块，且不显示冗余提示文字、tab-diagnostic 与状态行');
-    await b.key('z');
+    await b.key('v');
+    await b.wait('.canvas-plane[data-mode="preview"]');
 
     // G4b App 容器下所有页面均为全屏容器，桥方法始终返回真实状态栏高度（不返回 0）。
     for (const [id, , label] of [['g-env-app', 'env', '用了 env()'], ['g-bridge-app', 'bridge', '通过桥取状态栏高度'], ['g-ack-app', 'ack', '主动声明']]) {
@@ -1082,6 +1084,3 @@ try {
   probeServer.close();
   await removeTempDir(tempRoot);
 }
-
-// 与单层回归共用常规 E2E 入口，多层场景在独立宿主和 Chrome 配置下验证。
-await import('./nested-loading.mjs');

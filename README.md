@@ -36,7 +36,7 @@ npm run preview
 - 悬停或聚焦评注钉可预览摘要，点击聚合钉可放大。评论写到一半时按 `Esc` 可停泊，点击「…」可继续撰写。
 - 每条回复可以选取最多 4 个附件。PNG/JPEG 支持粘贴，单张不超过 1 MiB 且宽高均不超过 1920px。MP4 单段不超过 25 MiB，存于本机的 `${MIYOO_HOME:-~/.miyoo}/review-media/<scope>/`。点击已发送附件可预览，删除最后一条视频引用时会清理对应文件。
 - 要试改示例，可以先把 `examples/schema-v0` 复制到临时目录，再用 `--project` 打开副本。
-- `npm run test:e2e` 使用 Chrome、临时示例副本和临时端口测试属性编辑、实时页面桥接、样式交接、评注钉和评论附件。需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
+- E2E 测试通过 [`packages/canvas/e2e/runner.mjs`](packages/canvas/e2e/runner.mjs) 统一调度并自动分配/清理独立临时 `MIYOO_HOME` 与超时回收（180s/项）。日常使用 `npm run test:e2e:quick`（8 个核心冒烟脚本，≤ 3 分钟）、`npm run test:e2e:only -- <脚本名>`（精准运行，不带 `.mjs`）或 `npm run test:e2e:tier -- <tier>`（专项 tier，如 `canvas`、`style`、`presence`、`container`、`bridge-proxy`、`scheduler`、`experience`）；`npm run test:e2e`（等同 `npm run test:e2e:full`）为全量功能回归。可用 `node packages/canvas/e2e/runner.mjs --list` 查看完整清单；需要指定浏览器时，可设置 `MIYOO_CHROME` 为 Chrome 或 Chromium 的可执行文件路径。
 
 解耦检查使用 `MIYOO_DECOUPLE_WORDLIST=/path/to/wordlist.txt npm run check:decoupled`，也可将词表放在被 Git 忽略的 `docs/local/decouple-words.txt` 后直接运行。词表每行一个词。
 

@@ -433,7 +433,7 @@ try {
     }, '接单后修改单进入处理中，画板标注图钉继续保持彻底隐藏');
 
     await b.focus(plane);
-    await b.key('v');
+    if (!await b.query(`${plane}[data-mode="edit"]`)) await b.click('button[aria-label="属性编辑"]');
     await b.wait(`${plane}[data-mode="edit"]`);
     await b.wait(`${iframe('cart')}[data-interactive="true"]`);
     await stable();
@@ -476,7 +476,7 @@ try {
     assert.equal(report1.pendingBatchCount, 1);
     assert.deepEqual(report1.nextBatchIds, [batch2]);
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
     await waitFor(async () => {
       const sheetNow = await readSheet();
@@ -539,7 +539,8 @@ try {
     await b.key('Escape');
 
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
+    await b.wait(`${plane}[data-mode="preview"]`);
     await b.click(triggerPill);
     await b.wait(sheetPopover);
     await waitFor(() => b.query(`${sheetPopover} button[data-target-agent-brand="codex"] .agent-brand-svg`),

@@ -173,6 +173,7 @@ try {
       const next = await readJson(layoutFile);
       return next.nodes.b1.x !== layoutBeforeDrag.nodes.b1.x && next.nodes.b2.x !== layoutBeforeDrag.nodes.b2.x;
     }, '多选拖动同步落盘 b1 与 b2');
+    await b.wait('[data-batch-arrange="top"]:not(:disabled):not([aria-disabled="true"])');
     const layoutAfterDrag = await readJson(layoutFile);
     assert.equal(
       layoutAfterDrag.nodes.b2.x - layoutAfterDrag.nodes.b1.x,
@@ -200,6 +201,7 @@ try {
       const l = await readJson(layoutFile);
       return l.nodes.b1.y === l.nodes.b2.y && l.nodes.b2.y === l.nodes.b3.y;
     }, '批量顶对齐生效');
+    await b.wait('[data-batch-arrange="horizontal"]:not(:disabled):not([aria-disabled="true"])');
     await b.click('[data-batch-arrange="horizontal"]');
     await waitFor(async () => {
       const l = await readJson(layoutFile);
@@ -222,6 +224,7 @@ try {
       const s2 = c.scenes.find(s => s.id === 'b2');
       return s1?.device?.w === 700 && s2?.device?.w === 700 && l.nodes.b2.x >= l.nodes.b1.x + 700 + 48 && l.nodes.b3.x >= l.nodes.b2.x + 700 + 48;
     }, '批量改宽触发多画板与邻居局部避让无重叠');
+    await b.wait('[data-batch-delete]:not([disabled]):not([aria-disabled="true"])');
 
     await b.focus(plane);
     await b.key('z', mod);
@@ -229,6 +232,7 @@ try {
       const c = await readJson(canvasFile);
       return c.scenes.find(s => s.id === 'b1')?.device === 'phone' && c.scenes.find(s => s.id === 'b2')?.device === 'phone';
     }, 'Cmd/Ctrl+Z 撤销批量设备尺寸修改');
+    await b.wait('[data-batch-delete]:not([disabled]):not([aria-disabled="true"])');
 
     // 6. 输入框聚焦不触发 Delete/Backspace 删除；画布聚焦按 Delete 批量删除 + Cmd/Ctrl+Z 恢复画板与连线
     await b.focus(widthSel);
@@ -239,7 +243,7 @@ try {
     await b.key('Delete');
     await waitFor(async () => {
       const c = await readJson(canvasFile);
-      return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0;
+      return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0 && !(await b.query('[data-batch-delete]'));
     }, 'Delete 批量删除 b1/b2 并清理关联连线');
 
     await b.focus(plane);

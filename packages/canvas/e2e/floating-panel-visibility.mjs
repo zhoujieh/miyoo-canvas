@@ -149,7 +149,7 @@ try {
     await b.key('Enter');
     await b.wait('[data-testid="inline-comment-bubble"]');
     await b.key('Escape');
-    await b.key('z');
+    await b.key('v');
     await b.wait(plane + '[data-mode="preview"]');
 
     await b.wait('[data-testid="change-sheet-trigger"]');
@@ -366,7 +366,7 @@ try {
     // 12. 选中元素（edit 模式）：画板边缘出视口但元素可见时不隐藏。
     await b.call('Emulation.setEmulatedMedia', { features: [] });
     await b.focus(plane);
-    await b.key('v');
+    if (!await b.query(plane + '[data-mode="edit"]')) await b.click(action('属性编辑'));
     await b.wait(plane + '[data-mode="edit"]');
     await b.click(action('聚焦当前页面'));
     await b.wait(frame + '[data-interactive="true"]');

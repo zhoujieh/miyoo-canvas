@@ -105,7 +105,7 @@ export function useStyleDrafts({
     setLocation(null);
     setSharedCount(1);
     if (resume.current) resume.current.selector = undefined;
-    if (!location && frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
+    if (frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
   }
 
   function dismissSelection() {
@@ -175,10 +175,7 @@ export function useStyleDrafts({
       if (found && wantsInspect) shortcuts.current.onPick();
       if (!found) setNotice('当前页面找不到该元素');
     }).catch(error => { if (active) setNotice(error.message); });
-    return () => {
-      active = false;
-      if (frame.documentKey === key) void frame.request('clearSelection').catch(() => {});
-    };
+    return () => { active = false; };
   }, [location, boardId, frame, key, wantsInspect]);
 
   function updateSelection(documentKey, target, targetFrame) {

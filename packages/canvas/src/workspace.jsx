@@ -362,7 +362,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       setShowingBoard(false);
       setInspectorOpen(!drawerLayout || !styles.frame?.ready);
       const editPrompt = board ? buildDirectConnectPrompt(board, runtimeServices, 'edit') : null;
-      setDirectPrompt(prev => (prev?.boardId === board?.id && prev.busy ? prev : editPrompt));
+      setDirectPrompt(prev => (prev?.boardId && prev.boardId === board?.id && prev.busy ? prev : editPrompt));
     } else {
       setShowingBoard(false);
       setInspectorOpen(false);
@@ -501,7 +501,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       const prompt = buildDirectConnectPrompt(board, runtimeServices, 'v-key');
       if (!prompt) return;
       event.preventDefault();
-      setDirectPrompt(prev => (prev?.boardId === board.id && prev.busy ? prev : prompt));
+      setDirectPrompt(prev => (prev?.boardId === board.id && prev?.busy ? prev : prompt));
     }
     window.addEventListener('keydown', onKeydown);
     return () => window.removeEventListener('keydown', onKeydown);

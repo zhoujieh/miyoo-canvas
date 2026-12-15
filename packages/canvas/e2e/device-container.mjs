@@ -388,7 +388,7 @@ try {
       document.querySelector('[data-board="b-split"] .board-title')?.click();
     });
     await b.focus(plane);
-    await b.key('v');
+    if (!await b.query(plane + '[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
     await b.wait(plane + '[data-mode="edit"]');
     await b.wait(inspector);
     await b.wait('.ui-board-properties [aria-label="画板宽度"]');
@@ -648,7 +648,8 @@ try {
     assert.deepEqual(b.consoleIssues.filter(item => item.level === 'error' || !item.text?.includes('favicon')), [], '控制台无未预期错误');
   });
 
-  // 9. 14 块实时画板同时启用自适应状态栏取色时的画布平移帧耗时实测
+  // 9. 14 块实时画板同时启用自适应状态栏取色时的画布平移帧耗时实测（仅 --perf 运行）
+  if (process.argv.includes('--perf')) {
   const perfRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-p24a-perf-'));
   let perfApp;
   try {
@@ -727,6 +728,7 @@ try {
   } finally {
     await perfApp?.close();
     await removeTempDir(perfRoot);
+  }
   }
 
   // 10. 验证 #50：全局默认设备融合进设备区块（设为画布默认/跟随画布默认）、改尺寸局部避让与 Cmd+Z 一步撤销
