@@ -1559,4 +1559,13 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   }));
   assert.match(copyModeHtml, /复制给Agent/);
   assert.doesNotMatch(copyModeHtml, /复制说明/);
+
+  // 未连接 Agent 时默认展开连接引导，且 workspace 点击打开修改单时自动展开引导
+  const defaultGuideHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({ projectId: 'proj-mall', items: [] }),
+    open: true,
+    agents: [],
+  }));
+  assert.match(defaultGuideHtml, /data-testid="agent-connect-guide"/);
+  assert.match(workspaceSrc, /if \(!changeSheet\.open && mergedAgents\.length === 0\) \{\s*setConnectGuideOpen\(true\);/);
 });

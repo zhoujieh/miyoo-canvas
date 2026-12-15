@@ -843,7 +843,11 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
           if (!canvasActive) {
             tabs.activate(canvasTabId);
             changeSheet.setOpen(true);
+            if (mergedAgents.length === 0) setConnectGuideOpen(true);
             return;
+          }
+          if (!changeSheet.open && mergedAgents.length === 0) {
+            setConnectGuideOpen(true);
           }
           changeSheet.toggleOpen();
         }}
