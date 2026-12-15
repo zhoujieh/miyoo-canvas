@@ -11,6 +11,7 @@ import {
   formatWakeupBatchMessage,
   hashDeliveryPayload,
   hashDeliveryText,
+  markDeliveryBatchesRead,
   readAllDeliveryReceipts,
   readDeliveryReceipt,
   resolveBatchBinding,
@@ -23,6 +24,22 @@ export const CHANGE_STATUS = Object.freeze({
   ACKED: 'acked',
   DONE: 'done',
   VERIFIED: 'verified',
+});
+
+export const UNIFIED_CHANGE_STATE = Object.freeze({
+  PENDING: 'pending',
+  QUEUED: 'queued',
+  PROCESSING: 'processing',
+  AWAITING_VERIFY: 'awaiting_verify',
+  VERIFIED: 'verified',
+});
+
+const UNIFIED_STATE_LABELS = Object.freeze({
+  [UNIFIED_CHANGE_STATE.PENDING]: '待发送',
+  [UNIFIED_CHANGE_STATE.QUEUED]: '排队中',
+  [UNIFIED_CHANGE_STATE.PROCESSING]: '处理中',
+  [UNIFIED_CHANGE_STATE.AWAITING_VERIFY]: '待验证',
+  [UNIFIED_CHANGE_STATE.VERIFIED]: '已验证',
 });
 
 export const BATCH_STATUS = Object.freeze({
@@ -38,7 +55,10 @@ export const BATCH_STATUS = Object.freeze({
 
 const MiB = 1024 ** 2;
 const DEFAULT_INFLIGHT_LEASE_MS = 30000;
+const DEFAULT_MERGE_MAX_AGE_MS = 10 * 60 * 1000;
 const activeInFlightDeliveries = new Set();
+const readBatchTimestamps = new Map();
+const readBatchKey = (projectId, batchId) => `${projectId}:${batchId}`;
 const sceneIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const forbiddenCanvasKeys = new Set([
@@ -497,28 +517,151 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
   };
 }
 
-function hydrateItemsForView(doc, annotations) {
-  const noteById = new Map((annotations?.items ?? []).map(note => [note.id, note]));
-  return (doc.items ?? []).map(item => {
-    if (item.kind !== 'comment') return { ...item };
-    const note = noteById.get(item.annotationId);
-    if (!note) {
-      return {
-        ...item,
-        text: item.textSnapshot ?? '',
-        author: null,
-        attachments: [],
-        replies: [],
-      };
+const AGENT_BRAND_PATTERNS = [
+  { brand: 'claude', pattern: /claude|anthropic/i },
+  { brand: 'antigravity', pattern: /antigravity|\bagy\b/i },
+  { brand: 'codex', pattern: /codex|openai/i },
+  { brand: 'cursor', pattern: /cursor/i },
+  { brand: 'copilot', pattern: /copilot/i },
+];
+
+function inferAgentBrand(agent) {
+  const candidates = [agent?.clientInfo?.name, agent?.agentType, agent?.name]
+    .filter(v => typeof v === 'string' && v.trim());
+  for (const text of candidates) {
+    const matched = AGENT_BRAND_PATTERNS.find(entry => entry.pattern.test(text));
+    if (matched) return matched.brand;
+  }
+  return null;
+}
+
+export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBatchByItemId = null, agentsById = null } = {}) {
+  if (!item || typeof item !== 'object') return null;
+  const activeBatch = item.activeBatchId && batchesById ? (batchesById.get(item.activeBatchId) ?? null) : null;
+  const lastBatch = activeBatch ?? (lastBatchByItemId ? (lastBatchByItemId.get(item.id) ?? null) : null);
+
+  let unifiedState = UNIFIED_CHANGE_STATE.PENDING;
+  if (item.status === CHANGE_STATUS.VERIFIED) {
+    unifiedState = UNIFIED_CHANGE_STATE.VERIFIED;
+  } else if (item.status === CHANGE_STATUS.DONE) {
+    const upToDate = !item.hasUnverifiedFollowUp && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
+    if (upToDate) {
+      unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
+    } else if (activeBatch?.status === BATCH_STATUS.ACKED) {
+      unifiedState = UNIFIED_CHANGE_STATE.PROCESSING;
+    } else if (item.activeBatchId) {
+      unifiedState = UNIFIED_CHANGE_STATE.QUEUED;
+    } else {
+      unifiedState = UNIFIED_CHANGE_STATE.PENDING;
     }
+  } else if (item.status === CHANGE_STATUS.ACKED) {
+    unifiedState = activeBatch?.status === BATCH_STATUS.DONE
+      ? UNIFIED_CHANGE_STATE.AWAITING_VERIFY
+      : UNIFIED_CHANGE_STATE.PROCESSING;
+  } else if (item.status === CHANGE_STATUS.NOTIFIED) {
+    if (activeBatch?.status === BATCH_STATUS.ACKED) {
+      unifiedState = UNIFIED_CHANGE_STATE.PROCESSING;
+    } else if (activeBatch?.status === BATCH_STATUS.DONE) {
+      unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
+    } else {
+      unifiedState = UNIFIED_CHANGE_STATE.QUEUED;
+    }
+  } else if (item.activeBatchId) {
+    unifiedState = activeBatch?.status === BATCH_STATUS.ACKED
+      ? UNIFIED_CHANGE_STATE.PROCESSING
+      : UNIFIED_CHANGE_STATE.QUEUED;
+  }
+
+  const resolvedAgentId = activeBatch?.agentId || item.handledBy || lastBatch?.agentId || null;
+  const connected = resolvedAgentId && agentsById ? (agentsById.get(resolvedAgentId) ?? null) : null;
+  const resolvedAgentLabel = connected?.name || activeBatch?.agentLabel || lastBatch?.agentLabel || resolvedAgentId;
+  const brand = connected ? inferAgentBrand(connected) : (resolvedAgentLabel ? inferAgentBrand({ name: resolvedAgentLabel }) : null);
+  const boardId = item.boardId ?? item.sceneId ?? null;
+
+  return {
+    unifiedState,
+    unifiedLabel: UNIFIED_STATE_LABELS[unifiedState] ?? '待发送',
+    boardId,
+    anchorInfo: {
+      boardId,
+      sceneId: item.sceneId ?? null,
+      route: item.route ?? '/',
+      selector: item.selector || null,
+      elementText: item.elementText || null,
+      elementKey: item.elementKey || null,
+      point: item.point ?? null,
+      anchor: item.anchor ?? null,
+      anchorState: item.anchorState ?? 'located',
+    },
+    batch: activeBatch
+      ? {
+          batchId: activeBatch.batchId,
+          status: activeBatch.status,
+          frozenAt: activeBatch.frozenAt ?? null,
+          ackedAt: activeBatch.ackedAt ?? null,
+          reportedAt: activeBatch.reportedAt ?? null,
+          recallable: item.status === CHANGE_STATUS.NOTIFIED && activeBatch.status === BATCH_STATUS.NOTIFIED,
+        }
+      : (lastBatch
+          ? {
+              batchId: lastBatch.batchId,
+              status: lastBatch.status,
+              frozenAt: lastBatch.frozenAt ?? null,
+              ackedAt: lastBatch.ackedAt ?? null,
+              reportedAt: lastBatch.reportedAt ?? null,
+              recallable: false,
+            }
+          : null),
+    agent: resolvedAgentId
+      ? {
+          agentId: resolvedAgentId,
+          agentLabel: resolvedAgentLabel,
+          agentType: connected?.agentType ?? null,
+          brand,
+          color: connected?.color ?? null,
+        }
+      : null,
+  };
+}
+
+function hydrateItemsForView(doc, annotations, { connectedAgents = [] } = {}) {
+  const noteById = new Map((annotations?.items ?? []).map(note => [note.id, note]));
+  const batches = Array.isArray(doc?.batches) ? doc.batches : [];
+  const batchesById = new Map(batches.map(b => [b.batchId, b]));
+  const lastBatchByItemId = new Map();
+  for (const batch of batches) {
+    if (!batch || batch.status === BATCH_STATUS.DELIVERY_FAILED || batch.status === BATCH_STATUS.SUPERSEDED) continue;
+    for (const fi of batch.frozenItems ?? []) {
+      if (fi?.id) lastBatchByItemId.set(fi.id, batch);
+    }
+  }
+  const agentsById = new Map((connectedAgents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a]));
+
+  return (doc.items ?? []).map(item => {
+    const note = item.kind === 'comment' ? noteById.get(item.annotationId) : null;
+    const base = item.kind !== 'comment'
+      ? { ...item }
+      : (!note
+          ? {
+              ...item,
+              text: item.textSnapshot ?? '',
+              author: null,
+              attachments: [],
+              replies: [],
+            }
+          : {
+              ...item,
+              text: note.text,
+              author: note.author ?? '未署名',
+              authorAvatar: note['x-author-avatar'] ?? null,
+              attachments: Array.isArray(note['x-attachments']) ? note['x-attachments'] : [],
+              replies: Array.isArray(note['x-replies']) ? note['x-replies'] : [],
+              legacyStatus: note.status ?? item.legacyStatus ?? 'open',
+            });
+    const unified = resolveUnifiedChangeItemState(base, { batchesById, lastBatchByItemId, agentsById });
     return {
-      ...item,
-      text: note.text,
-      author: note.author ?? '未署名',
-      authorAvatar: note['x-author-avatar'] ?? null,
-      attachments: Array.isArray(note['x-attachments']) ? note['x-attachments'] : [],
-      replies: Array.isArray(note['x-replies']) ? note['x-replies'] : [],
-      legacyStatus: note.status ?? item.legacyStatus ?? 'open',
+      ...base,
+      ...unified,
     };
   });
 }
@@ -545,6 +688,18 @@ function selectDeliverableItems(items = []) {
   });
 }
 
+function pickEffectiveLatestBatch(batches = []) {
+  for (let idx = batches.length - 1; idx >= 0; idx -= 1) {
+    const batch = batches[idx];
+    if (!batch) continue;
+    if (batch.status === BATCH_STATUS.SUPERSEDED && batch.errorReason === 'recalled_by_user') {
+      continue;
+    }
+    return batch;
+  }
+  return null;
+}
+
 function summarizeView(items = [], batches = []) {
   const isOrphanedPending = item => item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING;
   const active = items.filter(item => !item.legacyResolved && !item.removedFromSource && !isOrphanedPending(item));
@@ -567,16 +722,29 @@ function summarizeView(items = [], batches = []) {
     missing: missingCount,
     removed: removedCount,
   };
+  const unifiedCounts = {
+    pending: 0,
+    queued: 0,
+    processing: 0,
+    awaiting_verify: 0,
+    verified: verifiedCount,
+  };
   for (const item of open) {
     if (item.status === CHANGE_STATUS.PENDING) counts.pending += 1;
     else if (item.status === CHANGE_STATUS.NOTIFIED) counts.notified += 1;
     else if (item.status === CHANGE_STATUS.ACKED) counts.acked += 1;
     else if (item.status === CHANGE_STATUS.DONE) counts.done += 1;
+
+    if (item.unifiedState === UNIFIED_CHANGE_STATE.QUEUED) unifiedCounts.queued += 1;
+    else if (item.unifiedState === UNIFIED_CHANGE_STATE.PROCESSING) unifiedCounts.processing += 1;
+    else if (item.unifiedState === UNIFIED_CHANGE_STATE.AWAITING_VERIFY) unifiedCounts.awaiting_verify += 1;
+    else unifiedCounts.pending += 1;
   }
   const deliverable = selectDeliverableItems(items);
-  const latestBatch = batches.at(-1) ?? null;
+  const latestBatch = pickEffectiveLatestBatch(batches);
   return {
     ...counts,
+    unifiedCounts,
     deliverableCount: deliverable.length,
     latestBatch: latestBatch
       ? {
@@ -700,7 +868,7 @@ export async function markAnnotationRemovedInChanges({
     return { changed: false };
   }
   let updated = false;
-  await retryAtomicChanges({
+  const savedReport = await retryAtomicChanges({
     changesFile,
     projectId,
     mutator: current => {
@@ -948,7 +1116,7 @@ export async function readPersistedBoardOwners({ projectDir, profileDir } = {}) 
   return derivePersistedBoardOwners({ doc: changesRes.data, deliveries });
 }
 
-export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null } = {}) {
+export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [] } = {}) {
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   let changesRes = await readOptionalDoc(changesFile);
   if (changesRes?.data) {
@@ -986,7 +1154,7 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
     annotations,
     now: new Date().toISOString(),
   });
-  const items = hydrateItemsForView(reconciled, annotations);
+  const items = hydrateItemsForView(reconciled, annotations, { connectedAgents });
   const deliverable = selectDeliverableItems(items);
   const targetItems = deliverable.length ? deliverable : items.slice(0, 1);
   const explicitBinding = resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: false });
@@ -1208,7 +1376,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
  * 画布端修改单草稿更新（需要匹配的 Origin 与 If-Match ETag）。
  * 绝不允许通过草稿接口伪造 verified/acked/done 或篡改交付批次。
  */
-export async function mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body, now = new Date().toISOString() }) {
+export async function mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body, connectedAgents = [], now = new Date().toISOString() }) {
   assertNoForbiddenCanvasFields(body);
   if (Object.hasOwn(body, 'status') || Object.hasOwn(body, 'batches') || Object.hasOwn(body, 'deliveredRevision')) {
     reject(403, 'STATUS_FORBIDDEN', '草稿接口禁止直接修改核验或交付状态');
@@ -1234,7 +1402,7 @@ export async function mutateChangeSheetDrafts({ projectDir, profileDir, expected
     },
   });
 
-  const hydratedItems = hydrateItemsForView(result.data, annotations);
+  const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
   return {
     projectId,
     etag: result.etag,
@@ -1296,10 +1464,20 @@ async function executeHostDeliveryAndSettle({
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
   replayMode = false,
+  precomputedPreflight = null,
+  connectedAgents = [],
 }) {
   let hostResult = null;
   try {
-    if (runPreflight && typeof hostAdapter.inspectSession === 'function') {
+    if (runPreflight && precomputedPreflight) {
+      if (!precomputedPreflight.ok) {
+        hostResult = {
+          ...precomputedPreflight,
+          definiteNotSent: precomputedPreflight.definiteNotSent !== false,
+          unconfirmed: false,
+        };
+      }
+    } else if (runPreflight && typeof hostAdapter.inspectSession === 'function') {
       let preflight;
       try {
         preflight = await hostAdapter.inspectSession({
@@ -1570,7 +1748,7 @@ async function executeHostDeliveryAndSettle({
     });
 
     const annotationsRes = await readOptionalDoc(annotationsFile);
-    const hydratedItems = hydrateItemsForView(finalSaved.data, annotationsRes?.data ?? null);
+    const hydratedItems = hydrateItemsForView(finalSaved.data, annotationsRes?.data ?? null, { connectedAgents });
     const finalBatch = finalSaved.data.batches.find(b => b.batchId === batchId);
     const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
     const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries });
@@ -1714,6 +1892,7 @@ export async function notifyChanges({
   caller = 'miyoo-server',
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
+  mergeMaxAgeMs = DEFAULT_MERGE_MAX_AGE_MS,
   now = new Date().toISOString(),
   connectedAgents = [],
 } = {}) {
@@ -1733,25 +1912,37 @@ export async function notifyChanges({
   if (body.sceneIds !== undefined && (!Array.isArray(body.sceneIds) || body.sceneIds.some(id => typeof id !== 'string' || !sceneIdPattern.test(id)))) {
     reject(422, 'PATCH_INVALID', 'sceneIds 格式无效');
   }
-  if (body.itemIds !== undefined && (!Array.isArray(body.itemIds) || body.itemIds.some(id => typeof id !== 'string' || !id.length))) {
-    reject(422, 'PATCH_INVALID', 'itemIds 格式无效');
+  if (body.itemIds !== undefined) {
+    if (!Array.isArray(body.itemIds) || body.itemIds.some(id => typeof id !== 'string' || !id.length)) {
+      reject(422, 'PATCH_INVALID', 'itemIds 格式无效');
+    }
+    if (body.itemIds.length === 0) {
+      reject(422, 'PATCH_INVALID', 'itemIds 不能为空数组');
+    }
   }
 
   let preparedBatch = null;
+  let mergedResult = null;
   let routing = null;
   let messageText = '';
   let textHash = '';
   const batchId = `batch-${randomUUID().slice(0, 12)}`;
+  const preflightCache = new Map();
 
-  await lockBatchInFlightMutation({
+  const lockResult = await lockBatchInFlightMutation({
     changesFile,
     annotationsFile,
     projectId,
     batchId,
     mutator: async current => {
-      const [annotationsRes, canvasRes] = await Promise.all([
+      mergedResult = null;
+      preparedBatch = null;
+      const [annotationsRes, canvasRes, latestDeliveries] = await Promise.all([
         readOptionalDoc(annotationsFile),
         readOptionalDoc(canvasFile),
+        profileDir
+          ? readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries)
+          : Promise.resolve(deliveries),
       ]);
       const canvas = canvasRes?.data ?? null;
       const annotations = annotationsRes?.data ?? null;
@@ -1794,7 +1985,7 @@ export async function notifyChanges({
         serviceId: body.serviceId ?? null,
         targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
         connectedAgents,
-        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries }),
+        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries: latestDeliveries }),
       });
       if (!routing.ok) {
         reject(422, routing.reason.toUpperCase(), routing.message, {
@@ -1803,6 +1994,133 @@ export async function notifyChanges({
         });
       }
       assertHostAdapterSupported(routing, hostAdapter);
+
+      const isBatchRead = targetBatchId => (
+        Boolean(latestDeliveries?.[targetBatchId]?.readAt)
+        || readBatchTimestamps.has(readBatchKey(projectId, targetBatchId))
+      );
+
+      // 若同一目标会话已有正在处理中的 acked 批次或已被 Agent 读走的 notified 批次，
+      // 新直发作为下一批排队且绝不传 --now 打断当前轮工作。
+      if (synced.batches.some(batch => (
+        batch.agentId === routing.agentId
+        && (
+          batch.status === BATCH_STATUS.ACKED
+          || (batch.status === BATCH_STATUS.NOTIFIED && isBatchRead(batch.batchId))
+        )
+      ))) {
+        routing = { ...routing, now: false };
+      }
+
+      const nowMs = Date.parse(now) || Date.now();
+      const isBatchExpired = candidate => {
+        if (!Number.isFinite(mergeMaxAgeMs)) return false;
+        const refTs = Date.parse(candidate.frozenAt ?? candidate.updatedAt ?? '');
+        if (!Number.isFinite(refTs)) return false;
+        return mergeMaxAgeMs <= 0 ? (nowMs - refTs) >= 0 : (nowMs - refTs) > mergeMaxAgeMs;
+      };
+
+      // 若同一目标会话已有尚未被 Agent 读走且未 ack、未超龄的 notified 批次（且宿主已受理回执），
+      // 在确认目标会话仍存活后合并进该排队批次且不重复唤醒。
+      const rawMergeCandidate = (() => {
+        for (let idx = synced.batches.length - 1; idx >= 0; idx -= 1) {
+          const candidate = synced.batches[idx];
+          if (!candidate || candidate.status !== BATCH_STATUS.NOTIFIED) continue;
+          if (!candidate.hasHostReceipt) continue;
+          if (candidate.agentId !== routing.agentId) continue;
+          if ((candidate.dispatchOptions?.host ?? 'orca') !== routing.host) continue;
+          if ((candidate.dispatchOptions?.environment ?? null) !== (routing.environment ?? null)) continue;
+          if (body.serviceId && candidate.serviceId && candidate.serviceId !== body.serviceId) continue;
+          if (isBatchRead(candidate.batchId)) continue;
+          if (isBatchExpired(candidate)) continue;
+          const receipt = latestDeliveries?.[candidate.batchId] ?? null;
+          if (profileDir && routing.sessionId) {
+            if (!receipt || receipt.sessionId !== routing.sessionId) continue;
+            if (['acked', 'done', 'superseded'].includes(receipt.state)) continue;
+          }
+          return candidate;
+        }
+        return null;
+      })();
+
+      let mergeCandidate = rawMergeCandidate;
+      if (mergeCandidate && routing.sessionId && typeof hostAdapter?.inspectSession === 'function') {
+        const cacheKey = `${routing.sessionId}:${routing.environment ?? ''}`;
+        let preflight = preflightCache.get(cacheKey);
+        if (!preflight) {
+          try {
+            preflight = await hostAdapter.inspectSession({
+              sessionId: routing.sessionId,
+              environment: routing.environment,
+            });
+          } catch (err) {
+            preflight = {
+              ok: false,
+              definiteNotSent: true,
+              unconfirmed: false,
+              reason: 'preflight_failed',
+              message: err?.message || '宿主会话预检异常，消息尚未发出',
+            };
+          }
+          if (preflight && !preflight.ok) {
+            preflight = {
+              ...preflight,
+              definiteNotSent: preflight.definiteNotSent !== false,
+              unconfirmed: false,
+            };
+          }
+          preflightCache.set(cacheKey, preflight);
+        }
+        if (preflight && !preflight.ok) {
+          mergeCandidate = null;
+        }
+      }
+
+      if (mergeCandidate) {
+        const nextSnapById = new Map(deliverable.map(item => [item.id, makeFrozenSnapshotItem(item, noteById)]));
+        const seenMerged = new Set();
+        const nextFrozenItems = (mergeCandidate.frozenItems ?? []).map(fi => {
+          if (nextSnapById.has(fi.id)) {
+            seenMerged.add(fi.id);
+            return nextSnapById.get(fi.id);
+          }
+          return fi;
+        });
+        for (const [id, snap] of nextSnapById.entries()) {
+          if (!seenMerged.has(id)) nextFrozenItems.push(snap);
+        }
+        const mergedSceneIds = Array.from(new Set(nextFrozenItems.map(fi => fi.sceneId)));
+        const mergedPayloadHash = hashDeliveryPayload({
+          projectId,
+          agentId: routing.agentId,
+          frozenItems: nextFrozenItems,
+        });
+        const mergedBatch = {
+          ...mergeCandidate,
+          sceneIds: mergedSceneIds,
+          payloadHash: mergedPayloadHash,
+          frozenItems: nextFrozenItems,
+          updatedAt: now,
+        };
+        const targetIds = new Set(deliverable.map(item => item.id));
+        mergedResult = { batch: mergedBatch, annotations };
+        return {
+          ...synced,
+          items: synced.items.map(item => (
+            targetIds.has(item.id)
+              ? {
+                  ...item,
+                  status: CHANGE_STATUS.NOTIFIED,
+                  activeBatchId: mergedBatch.batchId,
+                  pendingDeliveredRevision: item.revision ?? 1,
+                  hasUnverifiedFollowUp: false,
+                  updatedAt: now,
+                }
+              : item
+          )),
+          batches: synced.batches.map(b => (b.batchId === mergedBatch.batchId ? mergedBatch : b)),
+        };
+      }
 
       const frozenItems = deliverable.map(item => makeFrozenSnapshotItem(item, noteById));
       const payloadHash = hashDeliveryPayload({
@@ -1872,6 +2190,44 @@ export async function notifyChanges({
     },
   });
 
+  if (mergedResult) {
+    activeInFlightDeliveries.delete(batchId);
+    const mergedBatch = mergedResult.batch;
+    const existingReceipt = deliveries?.[mergedBatch.batchId]
+      ?? await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: mergedBatch.batchId }).catch(() => null);
+    if (existingReceipt) {
+      await saveDeliveryReceipt({
+        projectDir: projectReal,
+        profileDir,
+        projectId,
+        receipt: {
+          ...existingReceipt,
+          payloadHash: mergedBatch.payloadHash,
+          updatedAt: now,
+        },
+      }).catch(() => {});
+    }
+    const hydratedItems = hydrateItemsForView(lockResult.data, mergedResult.annotations, { connectedAgents });
+    const updatedDeliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries);
+    const boardOwners = derivePersistedBoardOwners({ doc: lockResult.data, deliveries: updatedDeliveries });
+    return {
+      ok: true,
+      statusCode: 200,
+      merged: true,
+      wakeupSkipped: true,
+      projectId,
+      batchId: mergedBatch.batchId,
+      deliveryState: mergedBatch.deliveryState ?? 'notified',
+      reason: null,
+      message: `已合并入 ${routing.agentLabel} 的待接单队列`,
+      etag: lockResult.etag,
+      batch: mergedBatch,
+      boardOwners,
+      data: { ...lockResult.data, items: hydratedItems },
+      summary: summarizeView(hydratedItems, lockResult.data.batches),
+    };
+  }
+
   return executeHostDeliveryAndSettle({
     projectReal,
     profileDir,
@@ -1892,6 +2248,10 @@ export async function notifyChanges({
     serverInstanceId,
     leaseMs,
     replayMode: false,
+    precomputedPreflight: routing.sessionId
+      ? (preflightCache.get(`${routing.sessionId}:${routing.environment ?? ''}`) ?? null)
+      : null,
+    connectedAgents,
   });
 }
 
@@ -2183,6 +2543,7 @@ export async function retryBatchDelivery({
     serverInstanceId,
     leaseMs,
     replayMode: batch.status === BATCH_STATUS.UNCONFIRMED,
+    connectedAgents,
   });
 }
 
@@ -2202,6 +2563,7 @@ export async function supersedeUnconfirmedBatch({
   caller = 'miyoo-server',
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
+  connectedAgents = [],
   now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
@@ -2312,6 +2674,7 @@ export async function supersedeUnconfirmedBatch({
       caller,
       serverInstanceId,
       leaseMs,
+      connectedAgents,
       now: new Date().toISOString(),
     });
     return {
@@ -2320,7 +2683,7 @@ export async function supersedeUnconfirmedBatch({
     };
   }
 
-  const hydratedItems = hydrateItemsForView(result.data, annotations);
+  const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
   return {
     ok: true,
     statusCode: 200,
@@ -2341,6 +2704,7 @@ export async function verifyChangeItems({
   profileDir,
   expectedEtag,
   body = {},
+  connectedAgents = [],
   now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
@@ -2394,11 +2758,176 @@ export async function verifyChangeItems({
     },
   });
 
-  const hydratedItems = hydrateItemsForView(result.data, annotations);
+  const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
   return {
     projectId,
     verifiedIds,
     etag: result.etag,
+    data: { ...result.data, items: hydratedItems },
+    summary: summarizeView(hydratedItems, result.data.batches),
+  };
+}
+
+/**
+ * 撤回尚处于排队中（notified、未 ack）的直发或批量修改条目：
+ * - 仅允许在 Agent 未接单前撤回，已 acked / done / verified 或 sending / unconfirmed 均拒绝；
+ * - 若原批次仍有其余未接单条目，仅从 frozenItems 中安全摘除并重算 payloadHash；
+ * - 若原批次已被全部撤空，将该批次标为 superseded（recalled_by_user）并同步本机账本。
+ */
+export async function recallChangeItems({
+  projectDir,
+  profileDir,
+  expectedEtag,
+  body = {},
+  serverInstanceId = null,
+  connectedAgents = [],
+  now = new Date().toISOString(),
+} = {}) {
+  assertNoForbiddenCanvasFields(body);
+  const { projectId: reqProjectId, itemIds } = body;
+  if (!Array.isArray(itemIds) || !itemIds.length || itemIds.some(id => typeof id !== 'string' || !id)) {
+    reject(422, 'PATCH_INVALID', 'recall 需要非空 itemIds 数组');
+  }
+  const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
+  assertProjectMatches(reqProjectId, projectId);
+  await readSafeProfile({ projectReal, profileDir, projectId });
+
+  const [annotationsRes, canvasRes] = await Promise.all([
+    readOptionalDoc(annotationsFile),
+    readOptionalDoc(canvasFile),
+  ]);
+  const annotations = annotationsRes?.data ?? null;
+  const canvas = canvasRes?.data ?? null;
+  const targetSet = new Set(itemIds);
+  const recalledIds = [];
+  let touchedBatches = [];
+
+  const result = await saveChangesWithEtag({
+    changesFile,
+    projectId,
+    expectedEtag,
+    mutator: current => {
+      recalledIds.length = 0;
+      touchedBatches = [];
+      const recovered = reconcileInFlightDoc(current, { serverInstanceId, now }).doc;
+      const synced = syncDocumentWithAnnotations(recovered, { projectId, canvas, annotations, now });
+      const byId = new Map(synced.items.map(item => [item.id, item]));
+      const batchesById = new Map((synced.batches ?? []).map(batch => [batch.batchId, batch]));
+      const recalledByBatch = new Map();
+
+      for (const id of targetSet) {
+        const item = byId.get(id);
+        if (!item) reject(404, 'ITEM_NOT_FOUND', `找不到待撤回条目：${id}`);
+        if ([CHANGE_STATUS.ACKED, CHANGE_STATUS.DONE, CHANGE_STATUS.VERIFIED].includes(item.status)) {
+          reject(409, 'ITEM_ALREADY_ACKED', `条目 ${id} 已进入处理或完成阶段，无法撤回`);
+        }
+        if (item.status !== CHANGE_STATUS.NOTIFIED || !item.activeBatchId) {
+          reject(409, 'ITEM_NOT_QUEUED', `条目 ${id} 当前不在排队状态，无需撤回`);
+        }
+        const batch = batchesById.get(item.activeBatchId);
+        if (!batch) {
+          reject(409, 'ITEM_NOT_QUEUED', `条目 ${id} 未关联可撤回的排队批次`);
+        }
+        if ([BATCH_STATUS.PREPARING, BATCH_STATUS.SENDING].includes(batch.status)) {
+          reject(409, 'IN_FLIGHT', '批次仍在投递中，请稍后再试');
+        }
+        if (batch.status === BATCH_STATUS.UNCONFIRMED) {
+          reject(409, 'UNCONFIRMED_BATCH_PENDING', '未确认批次需先核对或废止，不能直接撤回');
+        }
+        if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(batch.status)) {
+          reject(409, 'ITEM_ALREADY_ACKED', 'Agent 已接单或完成处理，无法撤回');
+        }
+        if (batch.status !== BATCH_STATUS.NOTIFIED) {
+          reject(409, 'BATCH_NOT_RECALLABLE', `批次 ${batch.batchId} 当前状态 (${batch.status}) 不支持撤回`);
+        }
+        recalledIds.push(id);
+        const list = recalledByBatch.get(batch.batchId) ?? new Set();
+        list.add(id);
+        recalledByBatch.set(batch.batchId, list);
+      }
+
+      const nextItems = synced.items.map(item => (
+        targetSet.has(item.id) ? restoreItemFromNotSentBatch(item, now) : item
+      ));
+
+      const nextBatches = (synced.batches ?? []).map(batch => {
+        const removedSet = recalledByBatch.get(batch.batchId);
+        if (!removedSet) return batch;
+        const remainingFrozen = (batch.frozenItems ?? []).filter(fi => !removedSet.has(fi.id));
+        if (!remainingFrozen.length) {
+          const updated = {
+            ...batch,
+            status: BATCH_STATUS.SUPERSEDED,
+            deliveryState: 'superseded',
+            sceneIds: [],
+            frozenItems: [],
+            payloadHash: hashDeliveryPayload({
+              projectId,
+              agentId: batch.agentId ?? null,
+              frozenItems: [],
+            }),
+            supersededAt: now,
+            errorReason: 'recalled_by_user',
+            errorMessage: '用户已撤回排队条目，该批次已取消',
+            updatedAt: now,
+          };
+          touchedBatches.push({ batch: updated, emptied: true });
+          return updated;
+        }
+        const nextSceneIds = Array.from(new Set(remainingFrozen.map(fi => fi.sceneId)));
+        const nextPayloadHash = hashDeliveryPayload({
+          projectId,
+          agentId: batch.agentId ?? null,
+          frozenItems: remainingFrozen,
+        });
+        const updated = {
+          ...batch,
+          sceneIds: nextSceneIds,
+          payloadHash: nextPayloadHash,
+          frozenItems: remainingFrozen,
+          updatedAt: now,
+        };
+        touchedBatches.push({ batch: updated, emptied: false });
+        return updated;
+      });
+
+      return { ...synced, items: nextItems, batches: nextBatches };
+    },
+  });
+
+  for (const { batch, emptied } of touchedBatches) {
+    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId }).catch(() => null);
+    if (!existingReceipt) continue;
+    if (['acked', 'done', 'superseded'].includes(existingReceipt.state)) continue;
+    await saveDeliveryReceipt({
+      projectDir: projectReal,
+      profileDir,
+      projectId,
+      receipt: emptied
+        ? {
+            ...existingReceipt,
+            state: 'superseded',
+            payloadHash: batch.payloadHash,
+            errorReason: 'recalled_by_user',
+            updatedAt: now,
+          }
+        : {
+            ...existingReceipt,
+            payloadHash: batch.payloadHash,
+            updatedAt: now,
+          },
+    }).catch(() => {});
+  }
+
+  const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
+  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+  return {
+    ok: true,
+    statusCode: 200,
+    projectId,
+    recalledIds,
+    etag: result.etag,
+    boardOwners: derivePersistedBoardOwners({ doc: result.data, deliveries }),
     data: { ...result.data, items: hydratedItems },
     summary: summarizeView(hydratedItems, result.data.batches),
   };
@@ -2558,6 +3087,7 @@ export async function agentGetChanges({
   trustedCaller = null,
   projectId: reqProjectId,
   batchId,
+  now = new Date().toISOString(),
 } = {}) {
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
@@ -2575,6 +3105,26 @@ export async function agentGetChanges({
   if (doc.projectId !== projectId) {
     reject(403, 'PROJECT_MISMATCH', '修改单 projectId 与当前工作区不一致');
   }
+
+  const recordNotifiedRead = async batches => {
+    const notified = (batches ?? []).filter(entry => entry && entry.status === BATCH_STATUS.NOTIFIED);
+    if (!notified.length) return;
+    for (const entry of notified) {
+      const key = readBatchKey(projectId, entry.batchId);
+      if (!readBatchTimestamps.has(key)) {
+        readBatchTimestamps.set(key, now);
+      }
+    }
+    if (profileDir) {
+      await markDeliveryBatchesRead({
+        projectDir: projectReal,
+        profileDir,
+        projectId,
+        batches: notified,
+        readAt: now,
+      });
+    }
+  };
 
   const readableStatuses = new Set([
     BATCH_STATUS.SENDING,
@@ -2597,6 +3147,7 @@ export async function agentGetChanges({
     if (!readableStatuses.has(batch.status)) {
       reject(409, 'BATCH_NOT_DISPATCHED', `批次 ${batchId} 状态为 ${batch.status}，未开始投递或已取消`);
     }
+    await recordNotifiedRead([batch]);
     return {
       projectId,
       agentId: bound.agentId,
@@ -2618,8 +3169,10 @@ export async function agentGetChanges({
     BATCH_STATUS.ACKED,
     BATCH_STATUS.UNCONFIRMED,
   ]);
-  const matching = (doc.batches ?? [])
-    .filter(batch => batch.agentId === bound.agentId && activeStatuses.has(batch.status))
+  const matchingBatches = (doc.batches ?? [])
+    .filter(batch => batch.agentId === bound.agentId && activeStatuses.has(batch.status));
+  await recordNotifiedRead(matchingBatches);
+  const matching = matchingBatches
     .map(batch => ({
       batchId: batch.batchId,
       status: batch.status,
@@ -2648,6 +3201,7 @@ export async function agentAckChanges({
   trustedCaller = null,
   projectId: reqProjectId,
   batchId,
+  payloadHash,
   note = '',
   now = new Date().toISOString(),
 } = {}) {
@@ -2688,6 +3242,15 @@ export async function agentAckChanges({
       }
       if (![BATCH_STATUS.SENDING, BATCH_STATUS.NOTIFIED, BATCH_STATUS.UNCONFIRMED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(batch.status)) {
         reject(409, 'BATCH_NOT_DISPATCHED', `批次 ${batchId} 当前状态 (${batch.status}) 不允许接单`);
+      }
+      if (payloadHash !== undefined) {
+        if (typeof payloadHash !== 'string' || !payloadHash || payloadHash !== batch.payloadHash) {
+          reject(409, 'BATCH_PAYLOAD_CHANGED', '批次内容已在接单前变更，请重新调用 miyoo_get_changes 核对最新 items 与 payloadHash 后再接单', {
+            batchId: batch.batchId,
+            payloadHash: batch.payloadHash,
+            items: structuredClone(batch.frozenItems ?? []),
+          });
+        }
       }
       if (batch.status === BATCH_STATUS.DONE) {
         idempotent = true;
@@ -2743,6 +3306,8 @@ export async function agentAckChanges({
     }
   }
 
+  const ackedBatch = (saved.data.batches ?? []).find(entry => entry.batchId === batchId);
+
   return {
     ok: true,
     idempotent,
@@ -2751,6 +3316,7 @@ export async function agentAckChanges({
     agentId: bound.agentId,
     ackedCount,
     status: 'acked',
+    items: structuredClone(ackedBatch?.frozenItems ?? []),
   };
 }
 
@@ -2791,7 +3357,7 @@ export async function agentReportChanges({
   const applied = [];
   const ignored = [];
 
-  await retryAtomicChanges({
+  const savedReport = await retryAtomicChanges({
     changesFile,
     projectId,
     mutator: async current => {
@@ -2915,6 +3481,11 @@ export async function agentReportChanges({
     },
   });
 
+  const pendingBatches = (savedReport.data.batches ?? []).filter(entry => (
+    entry.agentId === bound.agentId
+    && [BATCH_STATUS.NOTIFIED, BATCH_STATUS.SENDING, BATCH_STATUS.UNCONFIRMED].includes(entry.status)
+  ));
+
   return {
     ok: applied.length > 0,
     projectId,
@@ -2923,6 +3494,8 @@ export async function agentReportChanges({
     applied,
     ignored,
     nextStatus: applied.length > 0 ? CHANGE_STATUS.DONE : null,
+    pendingBatchCount: pendingBatches.length,
+    nextBatchIds: pendingBatches.map(entry => entry.batchId),
   };
 }
 
@@ -3029,7 +3602,7 @@ export async function handleChangesRequest(request, {
       if (!isValidSameOriginReferer(request.headers.referer, origin)) {
         reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
       }
-      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId });
+      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents });
       return { status: 200, body: data };
     }
 
@@ -3037,7 +3610,7 @@ export async function handleChangesRequest(request, {
       assertBrowserWriteAuthorized(request, origin, { verifyPageToken, requirePageToken });
       const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
       const body = await readChangesJsonBody(request);
-      const result = await mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body });
+      const result = await mutateChangeSheetDrafts({ projectDir, profileDir, expectedEtag, body, connectedAgents });
       onMutated?.();
       return { status: 200, body: result };
     }
@@ -3069,6 +3642,23 @@ export async function handleChangesRequest(request, {
         body,
         hostAdapter,
         serverInstanceId,
+        connectedAgents,
+      });
+      onMutated?.();
+      return { status: result.statusCode, body: result };
+    }
+
+    if (pathname === '/api/changes/recall' && request.method === 'POST') {
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+      const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
+      const body = await readChangesJsonBody(request);
+      const result = await recallChangeItems({
+        projectDir,
+        profileDir,
+        expectedEtag,
+        body,
+        serverInstanceId,
+        connectedAgents,
       });
       onMutated?.();
       return { status: result.statusCode, body: result };
@@ -3078,7 +3668,7 @@ export async function handleChangesRequest(request, {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
       const body = await readChangesJsonBody(request);
-      const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body });
+      const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, connectedAgents });
       onMutated?.();
       return { status: 200, body: result };
     }
@@ -3086,7 +3676,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes') {
       return { status: 405, headers: { Allow: 'GET, PATCH' }, body: { message: '请求方法不受支持' } };
     }
-    if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/verify'].includes(pathname)) {
+    if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/recall', '/api/changes/verify'].includes(pathname)) {
       return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
     }
     return { status: 404, body: { message: '修改单路径不存在' } };
@@ -3101,12 +3691,14 @@ export async function handleChangesRequest(request, {
           ...(error.reason !== undefined && { reason: error.reason }),
           ...(error.deliveryState !== undefined && { deliveryState: error.deliveryState }),
           ...(error.batchId !== undefined && { batchId: error.batchId }),
+          ...(error.payloadHash !== undefined && { payloadHash: error.payloadHash }),
+          ...(error.items !== undefined && { items: error.items }),
           ...(error.diagnostics !== undefined && { diagnostics: error.diagnostics }),
         },
       };
     }
     if (error instanceof StoreError && error.code === 'ETAG_CONFLICT') {
-      const latest = await loadChangeSheet({ projectDir, profileDir }).catch(() => null);
+      const latest = await loadChangeSheet({ projectDir, profileDir, connectedAgents }).catch(() => null);
       return {
         status: 409,
         body: {

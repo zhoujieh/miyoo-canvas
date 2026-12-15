@@ -29,6 +29,7 @@ import {
 } from './change-sheet-model.mjs';
 import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
 import { formatChangeSheetCopyText } from '../agents/agent-target.mjs';
+import { UnifiedStateBadge } from './change-state-badge';
 import './unified-change-sheet.css';
 
 const STATUS_META = Object.freeze({
@@ -118,6 +119,7 @@ function ChangeItemRow({
   onVerify,
   onAddReply,
   onDeleteStyleItem,
+  onRecall,
   styleReply,
   editStyleReply,
   onRestoreLegacy,
@@ -161,6 +163,10 @@ function ChangeItemRow({
     && !(item.deliveredRevision > 0)
     && !item.activeBatchId
     && !item.removedFromSource;
+  const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource && !legacyResolved);
+  const statusBadge = !item.removedFromSource && !legacyResolved
+    ? <UnifiedStateBadge item={item} className="ui-change-state-badge" size={12} />
+    : null;
   const rawTarget = elementLabel || item.elementText || '';
   const targetSummary = rawTarget && rawTarget !== '页面标注' && rawTarget !== '页面元素' ? rawTarget : '';
   const commentIdentity = comment
@@ -179,6 +185,7 @@ function ChangeItemRow({
     data-change-item-id={item.id}
     data-annotation-id={item.annotationId}
     data-resolved={legacyResolved || undefined}
+    data-unified-state={item.unifiedState || undefined}
     data-review-highlighted={comment && review?.pinHighlight === item.annotationId || undefined}
     onPointerEnter={() => review?.setRowHighlight(item.annotationId)}
     onPointerLeave={() => review?.setRowHighlight(null)}
@@ -217,7 +224,13 @@ function ChangeItemRow({
         )}
       </div>
       <div className="change-sheet-item-top-right">
+        {statusBadge}
         <Badge variant={statusMeta.variant} label={statusMeta.label} />
+        {recallable && (
+          <IconButton size="sm" variant="ghost" label="撤回" tooltip="撤回"
+            data-change-item-recall={item.id}
+            icon={<Glyph name="Undo2" size={14} />} onClick={() => onRecall(item.id)} />
+        )}
         {deletableStyle && (
           <IconButton size="sm" variant="ghost" label="删除" tooltip="删除"
             data-change-item-delete={item.id}
@@ -317,6 +330,7 @@ export function UnifiedChangeSheet({
   onClose,
   onLocateItem,
   onNotifyAgent,
+  onRecallItems,
   onRetryBatch,
   onSupersedeBatch,
   onRefreshCurrentPage,
@@ -561,6 +575,7 @@ export function UnifiedChangeSheet({
                         onVerify={onVerifyItem}
                         onAddReply={onAddFollowUpReply}
                         onDeleteStyleItem={onDeleteStyleItem}
+                        onRecall={onRecallItems}
                         onRestoreLegacy={onRestoreLegacyItem}
                       />
                     ))}
