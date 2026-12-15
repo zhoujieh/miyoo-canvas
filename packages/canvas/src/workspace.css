@@ -387,7 +387,7 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) .workspace-file:fo
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-sm);
-  max-inline-size: min(440px, calc(100vw - 2 * var(--workspace-gutter)));
+  max-inline-size: min(560px, calc(100vw - 2 * var(--workspace-gutter)));
   padding: 6px 14px;
   font: var(--typography-body-sm);
 }
@@ -404,6 +404,14 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) .workspace-file:fo
   padding: 0 var(--spacing-xs);
   font: var(--typography-label);
   white-space: nowrap;
+}
+.workspace-toast-close.ui-icon-button {
+  flex: none;
+  block-size: 20px;
+  min-block-size: 20px;
+  inline-size: 20px;
+  min-inline-size: 20px;
+  padding: 0;
 }
 
 .scene-nav-item .ui-list-icon { color: var(--colors-text-secondary); }

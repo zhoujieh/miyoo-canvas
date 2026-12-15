@@ -377,24 +377,38 @@ export async function validate(project, {
     if (source.kind === 'image') asset(source.src, at + '/src', imageBase, true);
     if (source.kind !== 'url') return;
     if (source.url !== undefined) {
+      const parsedUrl = httpUrl(source.url);
       if (source.service !== undefined || source.path !== undefined) {
         error(at, 'SOURCE_BOTH_FORMS', '服务路径与绝对 URL 只能填一种');
-      } else if (origins.has(httpUrl(source.url).origin)) {
+      } else if (parsedUrl && origins.has(parsedUrl.origin)) {
         warning(at + '/url', 'SOURCE_URL_MATCHES_SERVICE', '来源已登记，请改用 service 和 path');
       } else {
         warning(at + '/url', 'SOURCE_DIRECT_URL', '绝对 URL 使用无桥直连');
+        if (parsedUrl && (!loopback.has(parsedUrl.hostname) || parsedUrl.protocol !== 'http:')) {
+          warning(at + '/url', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连受第三方 Cookie 隔离限制，可能无法携带 SameSite=Lax Cookie');
+        }
       }
     } else if (profile && !services.has(source.service)) {
       warning(at + '/service', 'SERVICE_UNREGISTERED', '服务未登记，场景按占位处理');
     }
   }
 
-  function mockBridge(scene, at) {
-    if (scene.data?.mode !== 'mock') return;
+  function isDirectOrUnbridgedUrl(scene) {
     const source = scene.source;
     const service = sourceIsRelativeUrl(source) ? services.get(source.service) : undefined;
-    if (scene.embed?.bridge === false || !sourceIsRelativeUrl(source) || (profile && (!service || service.proxy === false))) {
+    return scene.embed?.bridge === false || !sourceIsRelativeUrl(source) || (profile && (!service || service.proxy === false));
+  }
+
+  function mockBridge(scene, at) {
+    if (scene.data?.mode === 'mock' && isDirectOrUnbridgedUrl(scene)) {
       warning(at + '/data/mode', 'MOCK_WITHOUT_BRIDGE', '模拟状态需要桥，当前回退为真实渲染');
+    }
+  }
+
+  function checkAppHostBridge(scene, at) {
+    const host = scene.context?.host;
+    if (typeof host === 'string' && host.startsWith('app-') && scene.source?.kind === 'url' && isDirectOrUnbridgedUrl(scene)) {
+      warning(at + '/context/host', 'APP_HOST_WITHOUT_BRIDGE', 'App 宿主上下文（app-*）需要画布代理注入桥，直连或无桥模式无法向页面注入原生容器与安全区能力');
     }
   }
 
@@ -422,6 +436,7 @@ export async function validate(project, {
       checkContext(scene.context, at + '/context');
       checkSource(scene.source, at + '/source');
       mockBridge(scene, at);
+      checkAppHostBridge(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
       (scene.code ?? []).forEach((location, number) => {
         asset(location.path, at + '/code/' + number + '/path', codeBase, false, Boolean(profile));
@@ -501,9 +516,12 @@ export async function validate(project, {
     if (overlay.source) {
       checkFields(overlay.source, schemas.canvas.$defs.source, schemas.canvas, at + '/source', report);
     }
-    if (overlay.source && ids.get(id) === 'scenes') {
+    if ((overlay.source || overlay.context) && ids.get(id) === 'scenes') {
       const scene = canvas.scenes.find(item => item.id === id);
-      mockBridge({ ...scene, source: overlay.source }, at);
+      const mergedContext = overlay.context ? { ...scene.context, ...overlay.context } : scene.context;
+      const merged = { ...scene, ...(overlay.source && { source: overlay.source }), context: mergedContext };
+      if (overlay.source) mockBridge(merged, at);
+      checkAppHostBridge(merged, at);
     }
   }
 

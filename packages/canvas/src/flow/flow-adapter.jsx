@@ -82,7 +82,7 @@ const toIdSet = value => (
 );
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
   const pressed = selectedSet.has(id);
@@ -95,7 +95,9 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const source = sources.get(id);
   const liveSurface = display === 'live' && Boolean(source) && !source.offline;
   const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
-  const directInteractive = liveSurface && (mode === 'preview' || mode === 'edit');
+  const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
+  const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
+  const directInteractive = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
@@ -136,8 +138,14 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           onAnnotate(board, point);
         }} />}
       </DeviceFrame>
-      {!pressed && !onAnnotate && !directInteractive && <button className="board-hit-target" type="button"
-        aria-label={'选中 ' + board.title} onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
+      {((!pressed && !onAnnotate && !directInteractive) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
+        data-unbridged-pick={unbridgedElementAttempt || undefined}
+        aria-label={'选中 ' + board.title} onClick={event => {
+          onSelect(id, true, { shiftKey: event.shiftKey });
+          if (unbridgedElementAttempt || (unbridgedDirect && mode === 'preview' && (event.metaKey || event.ctrlKey))) {
+            onUnbridgedEditAttempt?.(id, mode === 'preview' ? 'host-pick' : 'edit');
+          }
+        }} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
     <span className="ui-board-selection" aria-hidden="true" />
@@ -263,7 +271,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
@@ -272,8 +280,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
   const selectedSet = useMemo(() => toIdSet(selected), [selected]);
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

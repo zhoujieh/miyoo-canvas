@@ -14,7 +14,15 @@ import {
   selectSingleBoard,
   toggleBoardSelection,
 } from './canvas/board-selection.mjs';
-import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
+import { ShortcutGuide, composingEvent, editingEvent, useReviewShortcuts } from './review/review-tools';
+import {
+  buildDirectConnectPrompt,
+  classifyUnbridgedDirectBoard,
+  connectBoardProxy,
+  consumeConnectProxyResume,
+  directPromptToToast,
+  saveConnectProxyResume,
+} from './board/direct-board-connect.mjs';
 import { createCameraSession } from './canvas/camera-session.mjs';
 import { inspectorPinKey, useFloatingPanel } from './workspace/floating-panel';
 import {
@@ -81,6 +89,10 @@ function storage() {
   try { return window.localStorage; } catch { return undefined; }
 }
 
+function sessionStorageSafe() {
+  try { return window.sessionStorage; } catch { return undefined; }
+}
+
 function readScenePanelExpanded() {
   try {
     const raw = storage()?.getItem(scenePanelExpandedKey);
@@ -133,26 +145,36 @@ function DesktopScenePanel({ expanded, temporary, setTemporary, resizable, heade
   </div>;
 }
 
-function Workspace({ data, patchDocument, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
+function Workspace({ data, patchDocument, refreshData, fileError, connected, changesEventKey = 0, agents = [], connectedAgents = [], previews = [], oversizedServices = [], slots = workspaceSlots, rightDockOpen = false }) {
   const title = data.view.title ?? 'MiYoo 画布';
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
   const [cameraSession] = useState(() => createCameraSession(data.scope, entries, storage()));
+  const [connectResume] = useState(() => consumeConnectProxyResume(sessionStorageSafe(), data.scope));
+  const resumeBoardId = connectResume?.boardId && model.boards.has(connectResume.boardId) ? connectResume.boardId : null;
+  const resumeEdit = Boolean(resumeBoardId && connectResume?.mode === 'edit');
   const [sceneId, setSceneId] = useState(() => {
     const requested = sceneFromAddress();
-    return entries.some(entry => entry.id === requested) ? requested : cameraSession.initialScene ?? model.initialGroup;
+    if (entries.some(entry => entry.id === requested)) return requested;
+    if (resumeBoardId) {
+      const savedScene = cameraSession.initialScene;
+      if (savedScene && model.scene(savedScene)?.boards?.some(item => item.id === resumeBoardId)) return savedScene;
+      const groupId = model.groupOf(resumeBoardId);
+      if (groupId && entries.some(entry => entry.id === groupId)) return groupId;
+    }
+    return cameraSession.initialScene ?? model.initialGroup;
   });
   const current = entries.find(item => item.id === sceneId) ?? entries[0] ?? { id: overviewId, title: '全部场景' };
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const firstBoard = item => item.boards.some(board => board.id === data.layout?.view?.focus)
     ? data.layout.view.focus : item.boards[0]?.id;
-  const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(firstBoard(scene)));
+  const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(resumeBoardId ?? firstBoard(scene)));
   const selectedList = useMemo(() => selectedIds.filter(id => model.boards.has(id)), [selectedIds, model.boards]);
   const selected = selectedList.length === 1 ? selectedList[0] : null;
   const [{ overlays }, dispatchVisibility] = useReducer(workspaceVisibility, initialWorkspaceVisibility);
   const [scenesExpanded, setScenesExpandedState] = useState(readScenePanelExpanded);
   const desktopScenesOpen = scenesExpanded && overlays;
-  const [mode, setMode] = useState('preview');
+  const [mode, setMode] = useState(() => (resumeEdit ? 'edit' : 'preview'));
   const [navigation, setNavigation] = useState(false);
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -160,8 +182,12 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const [inspectorPinned, setInspectorPinned] = useState(() => {
     try { return storage()?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
   });
-  const [inspectorOpen, setInspectorOpen] = useState(() => initialInspectorState({ pinned: inspectorPinned, hasBoard: Boolean(selected) }).open);
-  const [showingBoard, setShowingBoard] = useState(() => initialInspectorState({ pinned: inspectorPinned, hasBoard: Boolean(selected) }).showingBoard);
+  const [inspectorOpen, setInspectorOpen] = useState(() => (
+    resumeEdit ? true : initialInspectorState({ pinned: inspectorPinned, hasBoard: Boolean(selected) }).open
+  ));
+  const [showingBoard, setShowingBoard] = useState(() => (
+    resumeEdit ? false : initialInspectorState({ pinned: inspectorPinned, hasBoard: Boolean(selected) }).showingBoard
+  ));
   const inspectorRef = useRef(null);
   const cameraControlRef = useRef(null);
   const [inspectorMotion] = useState(createPositionTransition);
@@ -172,6 +198,16 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const [pendingTargetPick, setPendingTargetPick] = useState(null);
   const [selectedTargetAgentId, setSelectedTargetAgentId] = useState(null);
   const [connectGuideOpen, setConnectGuideOpen] = useState(false);
+  const [directPrompt, setDirectPrompt] = useState(null);
+  const runtimeServices = useMemo(
+    () => new Map((data.runtime?.services ?? []).map(service => [service.id, service])),
+    [data.runtime?.services],
+  );
+  const [initialCspFrameOrigins] = useState(() => new Set(
+    (data.runtime?.services ?? [])
+      .filter(service => service.proxy && service.proxyOrigin)
+      .map(service => service.proxyOrigin),
+  ));
   const statusTimerRef = useRef(null);
   useEffect(() => () => clearTimeout(statusTimerRef.current), []);
   const showTransientStatus = useCallback((message, durationMs = 3000) => {
@@ -325,9 +361,12 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (next === 'edit') {
       setShowingBoard(false);
       setInspectorOpen(!drawerLayout || !styles.frame?.ready);
+      const editPrompt = board ? buildDirectConnectPrompt(board, runtimeServices, 'edit') : null;
+      setDirectPrompt(prev => (prev?.boardId === board?.id && prev.busy ? prev : editPrompt));
     } else {
       setShowingBoard(false);
       setInspectorOpen(false);
+      setDirectPrompt(null);
     }
     setMode(next);
   }
@@ -448,6 +487,40 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     dismissExpanded: () => clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded(),
     restore: restoreCanvas,
   });
+
+  useEffect(() => {
+    if (!canvasActive || mode !== 'preview') return;
+    const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
+    function onKeydown(event) {
+      if (event.defaultPrevented || composingEvent(event) || event.repeat) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'v') return;
+      if (helpOpen || editingEvent(event)) return;
+      if (document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role)) return;
+      if (!board) return;
+      const prompt = buildDirectConnectPrompt(board, runtimeServices, 'v-key');
+      if (!prompt) return;
+      event.preventDefault();
+      setDirectPrompt(prev => (prev?.boardId === board.id && prev.busy ? prev : prompt));
+    }
+    window.addEventListener('keydown', onKeydown);
+    return () => window.removeEventListener('keydown', onKeydown);
+  }, [board, canvasActive, helpOpen, mode, runtimeServices]);
+
+  useEffect(() => {
+    if (!directPrompt) return;
+    const target = model.boards.get(directPrompt.boardId);
+    if (!target || !scene.boards.some(item => item.id === directPrompt.boardId)) {
+      setDirectPrompt(null);
+      return;
+    }
+    if (directPrompt.busy) return;
+    const nextInfo = classifyUnbridgedDirectBoard(target, runtimeServices);
+    const frame = bridges.get(directPrompt.boardId);
+    if (!nextInfo || frame?.ready) {
+      setDirectPrompt(null);
+    }
+  }, [directPrompt, model.boards, scene.boards, runtimeServices, bridges]);
 
   useEffect(() => {
     document.title = title;
@@ -870,8 +943,15 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
         : selectSingleBoard(nextOrId);
     setSelectedIds(nextIds);
     setBoardFocus(null);
+    const singleId = nextIds.length === 1 ? nextIds[0] : null;
+    if (mode === 'edit') {
+      const nextBoard = singleId ? model.boards.get(singleId) : null;
+      const nextPrompt = nextBoard ? buildDirectConnectPrompt(nextBoard, runtimeServices, 'edit') : null;
+      setDirectPrompt(prev => (prev?.boardId === singleId && prev.busy ? prev : nextPrompt));
+    } else if (singleId !== directPrompt?.boardId) {
+      setDirectPrompt(null);
+    }
     if (mode === 'preview') {
-      const singleId = nextIds.length === 1 ? nextIds[0] : null;
       const next = selectBoardInspectorState(
         { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
         { id: singleId, count: nextIds.length, mode, user },
@@ -880,6 +960,60 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       setInspectorOpen(next.open);
     }
   }
+
+  const handleUnbridgedEditAttempt = useCallback((targetBoardId, trigger = 'edit') => {
+    const targetBoard = model.boards.get(targetBoardId);
+    if (!targetBoard) return;
+    const prompt = buildDirectConnectPrompt(targetBoard, runtimeServices, trigger);
+    if (!prompt) return;
+    setDirectPrompt(prev => (prev?.boardId === targetBoardId && prev.busy ? prev : prompt));
+  }, [model.boards, runtimeServices]);
+
+  const handleConnectDirectBoard = useCallback(async prompt => {
+    if (!prompt?.boardId || !prompt?.origin) return;
+    setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: true } : prev));
+    try {
+      const result = await connectBoardProxy({
+        boardId: prompt.boardId,
+        origin: prompt.origin,
+      });
+      if (!result?.ok) {
+        setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
+        showTransientStatus(result?.message || result?.error || '接入画布代理失败，请检查本机服务后重试', 4000);
+        return;
+      }
+      const proxyOrigin = result.service?.proxyOrigin;
+      const needsCspReload = !proxyOrigin || !initialCspFrameOrigins.has(proxyOrigin);
+      if (needsCspReload) {
+        saveConnectProxyResume(sessionStorageSafe(), data.scope, {
+          boardId: prompt.boardId,
+          mode: 'edit',
+        });
+        cameraSession.flush();
+        window.location.reload();
+        return;
+      }
+      await refreshData?.();
+      setDirectPrompt(null);
+      setSelectedIds(selectSingleBoard(prompt.boardId));
+      setShowingBoard(false);
+      setMode('edit');
+      setInspectorOpen(true);
+    } catch {
+      setDirectPrompt(prev => (prev && prev.boardId === prompt.boardId ? { ...prev, busy: false } : prev));
+      showTransientStatus('接入画布代理失败，请检查画板服务连接', 4000);
+    }
+  }, [cameraSession, data.scope, initialCspFrameOrigins, refreshData, showTransientStatus]);
+
+  const directPromptToast = useMemo(() => (
+    directPrompt
+      ? directPromptToToast(directPrompt, {
+          onConnect: handleConnectDirectBoard,
+          onClose: () => setDirectPrompt(null),
+        })
+      : null
+  ), [directPrompt, handleConnectDirectBoard]);
+  const statusToast = browserStatus || directPromptToast;
 
   async function handleDeleteSelectedBoards() {
     if (selectedList.length < 2 || history.pending) return;
@@ -977,6 +1111,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
             inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? (selectedList.length >= 2 ? selectedList : selected) : null}
             onSelect={handleSelectBoard}
+            onUnbridgedEditAttempt={handleUnbridgedEditAttempt}
             onDeleteSelected={handleDeleteSelectedBoards}
             onInspectBoard={id => {
               if (mode === 'comment') changeMode('preview');
@@ -1028,7 +1163,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
         <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
       </Drawer>}
     </main>
-    <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={browserStatus}
+    <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={statusToast}
       changeSheetTrigger={<ChangeSheetTriggerPill
         connected={connected}
         agents={mergedAgents}
@@ -1156,7 +1291,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
 function CanvasApp() {
   const state = useCanvasData();
-  return state.data ? <Workspace key={state.data.scope} data={state.data} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
+  return state.data ? <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews}
     oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error}
     connected={state.connected} changesEventKey={state.changesEventKey} /> : <Center axis="both" minHeight="100dvh" padding={4}>
     <Text role="status">{state.error ? '无法打开画板：' + state.error : '正在读取场景…'}</Text>

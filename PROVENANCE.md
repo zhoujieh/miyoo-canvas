@@ -208,6 +208,7 @@
 - `packages/canvas/src/board/board-open-url.mjs`
 - `packages/canvas/src/board/app-stack.mjs`
 - `packages/canvas/src/board/app-tab-bar.jsx`
+- `packages/canvas/src/board/direct-board-connect.mjs`
 - `packages/canvas/src/ui/icon-names.mjs`
 - `packages/canvas/src/agents/agent-palette.mjs`
 - `packages/canvas/src/agents/agent-target.mjs`

@@ -23,6 +23,7 @@ const QUICK_SCRIPTS = [
   ['inline-direct-dispatch.mjs'],
   ['shared-style-edit.mjs'],
   ['board-selection.mjs'],
+  ['direct-url-connect.mjs'],
 ];
 
 const FULL_SCRIPTS = [
@@ -56,6 +57,7 @@ const FULL_SCRIPTS = [
   ['inline-direct-dispatch.mjs'],
   ['shared-style-edit.mjs'],
   ['board-selection.mjs'],
+  ['direct-url-connect.mjs'],
 ];
 
 function checkNodeVersion() {

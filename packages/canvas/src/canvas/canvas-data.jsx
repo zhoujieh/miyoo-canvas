@@ -260,7 +260,7 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, agents, connectedAgents, previews, oversizedServices, changesEventKey, patchDocument };
+  return { ...state, connected, agents, connectedAgents, previews, oversizedServices, changesEventKey, patchDocument, refresh };
 }
 
 export function writeMessage(result) {

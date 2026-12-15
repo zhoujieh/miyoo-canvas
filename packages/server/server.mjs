@@ -29,6 +29,7 @@ import {
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
+import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { collectBoundAgents, createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
@@ -714,6 +715,19 @@ export async function start(options = {}) {
       });
       return json(response, status, body, headers);
     }
+    if (matchConnectProxyRoute(subpath)) {
+      const result = await handleConnectProxyRequest(request, {
+        subpath,
+        origin,
+        meta,
+        profileDir: resolveEffectiveProfileDir(meta),
+        miyooHomeDir: capturedMiyooHome,
+        verifyPageToken: rt.verifyPageToken,
+        loadRuntime: rt.load,
+        onMutated: rt.events.notifyChangesUpdated,
+      });
+      if (result) return json(response, result.status, result.body, result.headers);
+    }
     if (!['GET', 'PATCH'].includes(request.method)) return send(response, 405, '请求方法不受支持', { Allow: 'GET, PATCH' });
     if (request.method === 'PATCH') {
       const leaseToken = request.headers['x-miyoo-agent-token'];
@@ -791,7 +805,9 @@ export async function start(options = {}) {
           pathname === '/api/status' || pathname === '/api/shutdown' || pathname === '/api/projects' ||
           pathname.startsWith('/api/projects/') ||
           pathname === '/api/changes' || pathname.startsWith('/api/changes/') ||
-          pathname === '/api/previews' || pathname.startsWith('/api/previews/')) {
+          pathname === '/api/previews' || pathname.startsWith('/api/previews/') ||
+          pathname === '/api/boards' || pathname.startsWith('/api/boards/') ||
+          /^\/[a-z0-9-]+\/api\/boards\//.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
       if (legacyMatch) {

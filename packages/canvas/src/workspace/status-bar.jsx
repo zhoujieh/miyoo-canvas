@@ -47,14 +47,23 @@ export function StatusBar({ connected, hasAgents = false, registry, controlsRef,
     <div className="workspace-toast-anchor" role="status" aria-live="polite" data-testid="workspace-toast-region">
       <Presence show={Boolean(toast)} as="div" motion="notice">
         {toast && (
-          <Pill className="workspace-pill workspace-toast" data-testid="workspace-toast">
+          <Pill className="workspace-pill workspace-toast" data-testid="workspace-toast"
+            data-toast-kind={toast.kind || undefined}>
             <span className="workspace-toast-text">{toast.text}</span>
             {toast.action && (
               <Button size="sm" variant="ghost" className="workspace-toast-action"
                 data-testid="workspace-toast-action"
+                disabled={Boolean(toast.action.disabled)}
                 onClick={toast.action.onClick}>
                 {toast.action.label}
               </Button>
+            )}
+            {toast.onClose && (
+              <IconButton size="sm" variant="ghost" className="workspace-toast-close"
+                data-testid="workspace-toast-close"
+                label="关闭提示"
+                icon={<Glyph name="X" size={14} />}
+                onClick={toast.onClose} />
             )}
           </Pill>
         )}

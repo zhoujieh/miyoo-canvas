@@ -72,7 +72,7 @@ function fit(view, entries, ceiling) {
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectBoard, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
+export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
@@ -105,6 +105,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   const clusterZoom = useRef(0);
   const spacePanRef = useRef(false);
   const hostPickRef = useRef(false);
+  const [hostPick, setHostPickState] = useState(false);
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(clusterZoom.current);
     area.current?.removeAttribute('data-camera-moving');
@@ -132,6 +133,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     const activePick = Boolean(next);
     if (hostPickRef.current === activePick) return;
     hostPickRef.current = activePick;
+    setHostPickState(activePick);
     broadcastBridgeCommand(bridges, 'canvas-pick', { active: activePick });
   }, [bridges]);
   useEffect(() => {
@@ -859,8 +861,8 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined}
-          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
-          onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
+          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
+          onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"

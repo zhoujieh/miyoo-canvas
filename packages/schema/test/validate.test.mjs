@@ -532,3 +532,45 @@ test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () 
     check(issues, 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/container/bridge/legacy/calls/openLogin/url');
   }
 });
+
+test('跨站外部 source.url 与 app-* 宿主上下文输出 Cookie 隔离与无桥诊断告警', async () => {
+  const externalIssues = await validate({
+    profile,
+    canvas: urlScene({ url: 'https://example.invalid/checkout' }, { context: { host: 'app-ios' } }),
+  }, local);
+  assert.deepEqual(errors(externalIssues), []);
+  check(externalIssues, 'SOURCE_DIRECT_URL', 'warning', '/canvas.json/scenes/0/source/url');
+  check(externalIssues, 'DIRECT_LOSES_LAX_COOKIES', 'warning', '/canvas.json/scenes/0/source/url');
+  check(externalIssues, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/canvas.json/scenes/0/context/host');
+
+  const loopbackIssues = await validate({
+    profile,
+    canvas: urlScene({ url: 'http://127.0.0.1:5173/checkout' }, { context: { host: 'app-android' } }),
+  }, local);
+  assert.deepEqual(errors(loopbackIssues), []);
+  check(loopbackIssues, 'SOURCE_DIRECT_URL', 'warning', '/canvas.json/scenes/0/source/url');
+  assert.ok(!loopbackIssues.some(item => item.code === 'DIRECT_LOSES_LAX_COOKIES'), JSON.stringify(loopbackIssues));
+  check(loopbackIssues, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/canvas.json/scenes/0/context/host');
+
+  const proxiedIssues = await validate({
+    profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173' }] },
+    canvas: urlScene({ service: 'sample-web', path: '/checkout' }, { context: { host: 'app-ios' } }),
+  }, local);
+  assert.deepEqual(proxiedIssues, []);
+
+  const unbridgedOverride = await validate({
+    profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173' }] },
+    canvas: urlScene({ service: 'sample-web', path: '/checkout' }),
+    overrides: {
+      ...header,
+      scenes: {
+        [first.id]: {
+          source: { kind: 'url', url: 'https://example.invalid/override' },
+          context: { host: 'app-ios' },
+        },
+      },
+    },
+  }, local);
+  check(unbridgedOverride, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/overrides.json/scenes/scene-one/context/host');
+  check(unbridgedOverride, 'DIRECT_LOSES_LAX_COOKIES', 'warning', '/overrides.json/scenes/scene-one/source/url');
+});
