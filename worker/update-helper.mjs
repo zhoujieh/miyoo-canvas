@@ -4,6 +4,8 @@ export const DEFAULT_PLUGIN_KEY = 'zhoujieh.miyoo-ux-canvas';
 export const PLUGIN_ID = 'miyoo-ux-canvas';
 export const REMOTE_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000;
 export const REMOTE_CHECK_TIMEOUT_MS = 8000;
+export const RECEIPT_RUNNING_TIMEOUT_MS = 3 * 60 * 1000;
+export const RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const SEMVER_RE = /^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/;
 
@@ -259,20 +261,84 @@ export function formatStatusBarState({
 }
 
 /**
- * 从 `orca plugin list --json` 输出中提取目标插件条目。
+ * 从 `orca plugin list --json` 输出中提取目标插件条目；优先匹配 `preferredKey`。
  */
-export function parseOrcaPluginList(stdout, pluginId = PLUGIN_ID) {
+export function parseOrcaPluginList(stdout, options = {}) {
   if (typeof stdout !== 'string' || !stdout.trim()) return null;
+  const {
+    preferredKey = null,
+    pluginId = PLUGIN_ID,
+  } = typeof options === 'string' ? { pluginId: options } : (options ?? {});
   try {
     const parsed = JSON.parse(stdout);
     const plugins = parsed?.result?.plugins ?? parsed?.plugins;
     if (!Array.isArray(plugins)) return null;
+    const trimmedPreferred = typeof preferredKey === 'string' ? preferredKey.trim() : '';
+    if (trimmedPreferred) {
+      const preferred = plugins.find(item => item?.pluginKey === trimmedPreferred);
+      if (preferred) return preferred;
+    }
     const exact = plugins.find(item => item?.pluginKey === DEFAULT_PLUGIN_KEY);
     if (exact) return exact;
     return plugins.find(item => typeof item?.pluginKey === 'string' && item.pluginKey.endsWith(`.${pluginId}`)) ?? null;
   } catch {
     return null;
   }
+}
+
+/**
+ * 收敛并过滤更新回执：超时运行态转为失败，过期或已被更新版本覆盖的历史回执自动隐藏。
+ */
+export function normalizeUpdateReceipt(
+  receipt,
+  {
+    currentVersion = null,
+    hasUpdate = false,
+    now = Date.now(),
+    runningTimeoutMs = RECEIPT_RUNNING_TIMEOUT_MS,
+    maxAgeMs = RECEIPT_MAX_AGE_MS,
+  } = {},
+) {
+  if (!receipt || typeof receipt !== 'object') return null;
+  if (receipt.status === 'running') {
+    if (typeof receipt.startedAt === 'number' && now - receipt.startedAt > runningTimeoutMs) {
+      return {
+        ...receipt,
+        status: 'failed',
+        code: 'timeout',
+        message: '上次更新进程超时或已中断，请重试。',
+      };
+    }
+    return receipt;
+  }
+
+  const ts = typeof receipt.finishedAt === 'number'
+    ? receipt.finishedAt
+    : (typeof receipt.startedAt === 'number' ? receipt.startedAt : null);
+  if (typeof ts === 'number' && now - ts > maxAgeMs) {
+    return null;
+  }
+
+  if (
+    receipt.status === 'succeeded' &&
+    currentVersion &&
+    receipt.fromVersion &&
+    currentVersion !== receipt.fromVersion &&
+    hasUpdate
+  ) {
+    return null;
+  }
+
+  if (
+    receipt.status === 'approval_required' &&
+    currentVersion &&
+    receipt.targetVersion &&
+    !isNewerVersion(receipt.targetVersion, currentVersion)
+  ) {
+    return null;
+  }
+
+  return receipt;
 }
 
 /**

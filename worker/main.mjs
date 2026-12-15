@@ -35,6 +35,7 @@ import {
   checkRemoteLatestVersion,
   DEFAULT_PLUGIN_KEY,
   formatStatusBarState,
+  normalizeUpdateReceipt,
   parseOrcaPluginList,
   REMOTE_CHECK_INTERVAL_MS,
 } from './update-helper.mjs';
@@ -45,16 +46,20 @@ const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(HERE, '..');
 
-function runExec(cmd, args, opts = {}) {
+export function runExec(cmd, args, opts = {}) {
+  const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, ...execOpts } = opts;
+  const sliceOutput = (text) => (maxOutputBytes === null || maxOutputBytes === Infinity
+    ? String(text)
+    : String(text).slice(0, maxOutputBytes));
   return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 15000, ...opts }, (err, stdout, stderr) => {
+    execFile(cmd, args, { timeout: 15000, maxBuffer, ...execOpts }, (err, stdout, stderr) => {
       resolve({
         cmd,
         args,
         ok: !err,
         code: err?.code ?? 0,
-        stdout: String(stdout).slice(0, 2000),
-        stderr: String(stderr).slice(0, 2000),
+        stdout: sliceOutput(stdout),
+        stderr: sliceOutput(stderr),
       });
     });
   });
@@ -522,10 +527,11 @@ export function createServerController({
 
 const activeTimers = new Set();
 
-async function runOrcaCli(args, opts = {}) {
+export async function runOrcaCli(args, opts = {}) {
+  const cliOpts = { maxOutputBytes: null, maxBuffer: 2 * 1024 * 1024, ...opts };
   const attempts = [];
   for (const cmd of ['orca', ORCA_FALLBACK]) {
-    const result = await runExec(cmd, args, opts);
+    const result = await runExec(cmd, args, cliOpts);
     attempts.push(result);
     if (result.ok || result.code !== 'ENOENT') {
       return { ...result, attempts };
@@ -535,33 +541,30 @@ async function runOrcaCli(args, opts = {}) {
   return { ...last, attempts };
 }
 
-async function resolveInstalledPluginInfo() {
+async function resolveInstalledPluginInfo(preferredKey = process.env.ORCA_PLUGIN_KEY?.trim() || null) {
   const res = await runOrcaCli(['plugin', 'list', '--json']);
   if (!res.ok) return null;
-  return parseOrcaPluginList(res.stdout);
+  return parseOrcaPluginList(res.stdout, { preferredKey });
 }
 
 async function resolvePluginKey() {
   const fromEnv = process.env.ORCA_PLUGIN_KEY?.trim();
   if (fromEnv) {
-    return { pluginKey: fromEnv, fromEnv: true, info: null };
+    const info = await resolveInstalledPluginInfo(fromEnv);
+    return { pluginKey: fromEnv, fromEnv: true, info };
   }
-  const info = await resolveInstalledPluginInfo();
+  const info = await resolveInstalledPluginInfo(null);
   if (info?.pluginKey) {
     return { pluginKey: info.pluginKey, fromEnv: false, info };
   }
   return { pluginKey: DEFAULT_PLUGIN_KEY, fromEnv: false, info: null };
 }
 
-async function readUpdateReceipt(receiptPath) {
+async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION, hasUpdate = false } = {}) {
   try {
     const raw = await readFile(receiptPath, 'utf8');
     const data = JSON.parse(raw);
-    if (!data || typeof data !== 'object') return null;
-    if (data.status === 'running' && typeof data.startedAt === 'number' && Date.now() - data.startedAt > 3 * 60 * 1000) {
-      return { ...data, status: 'failed', code: 'timeout', message: '上次更新进程超时或已中断，请重试。' };
-    }
-    return data;
+    return normalizeUpdateReceipt(data, { currentVersion, hasUpdate });
   } catch {
     return null;
   }
@@ -603,7 +606,10 @@ export default async function activate(orca) {
     if (!pluginInfoCache) {
       pluginInfoCache = await resolveInstalledPluginInfo().catch(() => null);
     }
-    const receipt = await readUpdateReceipt(receiptPath);
+    const receipt = await readUpdateReceipt(receiptPath, {
+      currentVersion: RUNTIME_VERSION,
+      hasUpdate: Boolean(remoteState.hasUpdate),
+    });
     const activeUpdating = updateInFlight || receipt?.status === 'running';
     return {
       currentVersion: RUNTIME_VERSION,
@@ -642,7 +648,7 @@ export default async function activate(orca) {
       try {
         const res = await checkRemoteLatestVersion({
           currentVersion: RUNTIME_VERSION,
-          execImpl: runExec,
+          execImpl: (cmd, args, opts) => runExec(cmd, args, { maxOutputBytes: null, ...opts }),
         });
         remoteState.checkedAt = res.checkedAt ?? Date.now();
         if (res.ok) {
@@ -801,7 +807,10 @@ export default async function activate(orca) {
       if (updateInFlight) {
         return { ok: false, status: 'in_progress', message: '正在更新中，请勿重复操作。' };
       }
-      const existingReceipt = await readUpdateReceipt(receiptPath);
+      const existingReceipt = await readUpdateReceipt(receiptPath, {
+        currentVersion: RUNTIME_VERSION,
+        hasUpdate: Boolean(remoteState.hasUpdate),
+      });
       if (existingReceipt?.status === 'running') {
         return { ok: false, status: 'in_progress', message: '后台更新任务正在运行中，请稍候。', receipt: existingReceipt };
       }
@@ -856,12 +865,18 @@ export default async function activate(orca) {
         const deadline = Date.now() + 20000;
         while (Date.now() < deadline) {
           await new Promise(resolve => setTimeout(resolve, 250));
-          const current = await readUpdateReceipt(receiptPath);
+          const current = await readUpdateReceipt(receiptPath, {
+            currentVersion: RUNTIME_VERSION,
+            hasUpdate: Boolean(remoteState.hasUpdate),
+          });
           if (current && current.status !== 'running') {
             return current;
           }
         }
-        return await readUpdateReceipt(receiptPath) ?? initialReceipt;
+        return await readUpdateReceipt(receiptPath, {
+          currentVersion: RUNTIME_VERSION,
+          hasUpdate: Boolean(remoteState.hasUpdate),
+        }) ?? initialReceipt;
       } finally {
         updateInFlight = false;
         await notifyPanelState();

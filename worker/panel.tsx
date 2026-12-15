@@ -75,6 +75,9 @@ const localReceiptAtom = atom<UpdateReceipt | null>(null);
 async function refreshState() {
   const next = (await plugin.request('miyoo.getState')) as PanelState;
   set(stateAtom, next);
+  if (next && typeof next === 'object') {
+    set(localReceiptAtom, null);
+  }
   set(errorAtom, null);
   return next;
 }
@@ -82,7 +85,11 @@ async function refreshState() {
 export function setup(ctx: PanelContext) {
   const sub = plugin.on('miyoo.stateChanged', (payload) => {
     if (payload && typeof payload === 'object') {
-      set(stateAtom, payload as PanelState);
+      const next = payload as PanelState;
+      set(stateAtom, next);
+      if (next.receipt || !next.updating) {
+        set(localReceiptAtom, null);
+      }
       set(loadingAtom, false);
     }
   });
@@ -185,11 +192,35 @@ export default function MiyooStatusPanel() {
                 icon="download"
                 disabled={busy || state.updating || state.isDev}
                 onPress={() => void runAction(async () => {
-                  const res = (await plugin.request('miyoo.runUpdate', {
-                    targetVersion: remote.latestVersion,
-                  })) as UpdateReceipt;
-                  set(localReceiptAtom, res);
-                  await refreshState();
+                  try {
+                    const res = (await plugin.request('miyoo.runUpdate', {
+                      targetVersion: remote.latestVersion,
+                    })) as UpdateReceipt;
+                    set(localReceiptAtom, res);
+                    await refreshState();
+                  } catch (err) {
+                    let recovered = false;
+                    for (let attempt = 0; attempt < 3; attempt++) {
+                      await new Promise(resolve => setTimeout(resolve, 1500));
+                      try {
+                        const next = await refreshState();
+                        if (
+                          next?.receipt?.status === 'succeeded' ||
+                          next?.receipt?.status === 'running' ||
+                          next?.updating ||
+                          next?.receipt
+                        ) {
+                          recovered = true;
+                          break;
+                        }
+                      } catch {
+                        // Worker may still be restarting
+                      }
+                    }
+                    if (!recovered) {
+                      throw err;
+                    }
+                  }
                 })}
               >
                 {`更新到 v${remote.latestVersion}`}

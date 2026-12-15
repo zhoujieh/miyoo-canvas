@@ -11,12 +11,14 @@ import {
   compareSemver,
   formatStatusBarState,
   isNewerVersion,
+  normalizeUpdateReceipt,
   parseGithubReleasePayload,
   parseLsRemoteTags,
   parseOrcaPluginList,
   parseOrcaUpdateOutput,
   parseSemver,
 } from '../worker/update-helper.mjs';
+import { runExec } from '../worker/main.mjs';
 
 const runnerScript = fileURLToPath(new URL('../worker/update-runner.mjs', import.meta.url));
 
@@ -243,4 +245,79 @@ exit 0
   const data2 = JSON.parse(await readFile(receiptApproval, 'utf8'));
   assert.equal(data2.status, 'approval_required');
   assert.equal(data2.approval.fingerprint, 'ap1-test');
+});
+
+test('长输出 (>5000 字符) 不被截断且双插件并存时优先匹配 ORCA_PLUGIN_KEY', async t => {
+  const padding = 'x'.repeat(5500);
+  const longListJson = JSON.stringify({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'stablyai.long-plugin', description: padding, isDev: false },
+        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: false, version: '0.2.2' },
+        { pluginKey: 'local.miyoo-ux-canvas', isDev: true, version: '0.2.2' },
+      ],
+    },
+  });
+  assert.ok(longListJson.length > 5000);
+
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-long-exec-'));
+  t.after(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+  const jsonFile = path.join(tmp, 'list.json');
+  await writeFile(jsonFile, longListJson, 'utf8');
+
+  const res = await runExec(process.execPath, ['-e', `console.log(require('fs').readFileSync(${JSON.stringify(jsonFile)}, 'utf8'))`], {
+    maxOutputBytes: null,
+  });
+  assert.equal(res.ok, true);
+  assert.ok(res.stdout.length > 5000);
+
+  const devMatched = parseOrcaPluginList(res.stdout, { preferredKey: 'local.miyoo-ux-canvas' });
+  assert.equal(devMatched?.pluginKey, 'local.miyoo-ux-canvas');
+  assert.equal(devMatched?.isDev, true);
+
+  const defaultMatched = parseOrcaPluginList(res.stdout);
+  assert.equal(defaultMatched?.pluginKey, 'zhoujieh.miyoo-ux-canvas');
+  assert.equal(defaultMatched?.isDev, false);
+});
+
+test('normalizeUpdateReceipt 正确收敛刚重启成功态、过期回执与超时运行态', () => {
+  const now = 1_700_000_000_000;
+  // 1) 刚重启完成的新版本保留 succeeded 回执
+  const freshSuccess = normalizeUpdateReceipt(
+    { status: 'succeeded', fromVersion: '0.2.2', targetVersion: '0.2.3', finishedAt: now - 5000 },
+    { currentVersion: '0.2.3', hasUpdate: false, now },
+  );
+  assert.equal(freshSuccess?.status, 'succeeded');
+
+  // 2) 超过 24 小时的历史回执自动收敛隐藏
+  const expiredSuccess = normalizeUpdateReceipt(
+    { status: 'succeeded', fromVersion: '0.2.2', targetVersion: '0.2.3', finishedAt: now - 25 * 60 * 60 * 1000 },
+    { currentVersion: '0.2.3', hasUpdate: false, now },
+  );
+  assert.equal(expiredSuccess, null);
+
+  // 3) 已升级过且后续又发现更新版本时，隐藏旧的成功回执
+  const supersededSuccess = normalizeUpdateReceipt(
+    { status: 'succeeded', fromVersion: '0.2.2', targetVersion: '0.2.3', finishedAt: now - 1000 },
+    { currentVersion: '0.2.3', hasUpdate: true, now },
+  );
+  assert.equal(supersededSuccess, null);
+
+  // 4) 运行中超过 3 分钟转为超时失败
+  const timedOut = normalizeUpdateReceipt(
+    { status: 'running', startedAt: now - 4 * 60 * 1000 },
+    { currentVersion: '0.2.2', now },
+  );
+  assert.equal(timedOut?.status, 'failed');
+  assert.equal(timedOut?.code, 'timeout');
+
+  // 5) 授权后已升级到目标版本，隐藏旧 approval_required
+  const resolvedApproval = normalizeUpdateReceipt(
+    { status: 'approval_required', targetVersion: '0.2.3', finishedAt: now - 1000 },
+    { currentVersion: '0.2.3', now },
+  );
+  assert.equal(resolvedApproval, null);
 });
