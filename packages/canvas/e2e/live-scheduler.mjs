@@ -262,7 +262,8 @@ async function editTitle(b, top, detail, size = 22, blue = false) {
   await b.key('Enter');
   await waitFor(async () => await detail("getComputedStyle(document.querySelector('a')).fontSize") === size + 'px', '样式草稿');
   if (blue) {
-    await b.click('button[aria-label="编辑 CSS 值"]');
+    const fill = '.canvas-inspector-section[aria-label="填充"] .ui-section-header[aria-expanded="false"]';
+    if (await b.query(fill)) await b.click(fill);
     const color = 'input[data-style-property="color"]';
     await b.wait(color);
     await b.fill(color, 'blue');

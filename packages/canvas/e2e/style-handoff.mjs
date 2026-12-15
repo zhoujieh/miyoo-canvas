@@ -284,12 +284,6 @@ try {
       await b.clickAt(...point);
     }
 
-    const cssMode = button('编辑 CSS 值');
-    async function rawMode(enabled) {
-      await b.click(cssMode);
-      await b.wait(cssMode + '[aria-pressed="' + enabled + '"]');
-    }
-
     const field = prop => 'input[data-style-property="' + prop + '"]';
     async function edit(prop, value) {
       await b.wait(field(prop));
@@ -630,13 +624,15 @@ try {
     await computed('checkout', 'opacity', '1');
 
     // 小数精度保留：改左下 18 时其余未编辑角保持 4.25px / 8.25px / 12.25px
-    await rawMode(true);
-    await edit('borderRadius', '4.25px 8.25px 12.25px 16.25px');
-    await rawMode(false);
+    await b.click(button('分别设置圆角'));
+    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '小数验证前展开圆角');
+    await editNumber('左上圆角', '4.25');
+    await editNumber('右上圆角', '8.25');
+    await editNumber('右下圆角', '12.25');
+    await editNumber('左下圆角', '16.25');
     await editNumber('左下圆角', '18');
     await waitFor(async () => (await style('checkout', 'border-radius'))[1] === '4.25px 8.25px 12.25px 18px', '改单角保留其余小数精度');
-    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
-    await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    for (let i = 0; i < 5; i++) await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'border-radius', '4px');
     assert.equal((await style('checkout', 'border-radius'))[1], '');
     if (await b.query('button[aria-label="分别设置圆角"][aria-pressed="true"]')) {
@@ -658,15 +654,6 @@ try {
     await computed('checkout', 'padding', '14px 20px 14px 24px');
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'padding', '14px 20px');
-    await rawMode(true);
-    assert.equal(await b.evaluate(() => {
-      const toggle = document.querySelector('button[aria-label="编辑 CSS 值"]');
-      const sibling = [...document.querySelectorAll('.canvas-style-inspector .ui-panel-actions button')]
-        .find(node => node !== toggle);
-      return toggle?.getAttribute('aria-pressed') === 'true' && sibling &&
-        getComputedStyle(toggle).color === getComputedStyle(sibling).color;
-    }), true);
-    assert.equal(await b.evaluate(() => document.querySelectorAll('input[data-style-property]').length), 20);
     await edit('color', 'rgb(160, 35, 70)');
     await computed('checkout', 'color', 'rgb(160, 35, 70)');
     await edit('color', '#b02346');
@@ -676,7 +663,6 @@ try {
     await computed('checkout', 'color', 'rgb(18, 52, 86)');
     await waitFor(() => b.evaluate(selector => document.querySelector(selector).value === '#123456', field('color')),
       '撤销后颜色框显示十六进制');
-    await rawMode(false);
 
     await openTokenPicker('为布局选择 Token');
     await b.click('[popover]:popover-open button[role="combobox"]');
@@ -720,8 +706,7 @@ try {
     await b.wait(selected);
     await visibleText(panelTitle, '查看配送方式');
     await visibleText('.workspace-inspector .ui-panel-subtitle', 'a · #checkout-link');
-    await rawMode(true);
-    console.log('实测 六组双列检查器、HSV 拖动一次撤销、字号步进、透明度、内边距、CSS 模式、Token 键盘绑定和空白清除通过');
+    console.log('实测 六组双列检查器、HSV 拖动一次撤销、字号步进、透明度、内边距、Token 键盘绑定和空白清除通过');
 
     const rejected = await command('checkout', 'applyStyles', { selector: '#checkout-link', patch: { color: 'url(/blocked)' } });
     assert.equal(rejected.ok, false);
@@ -734,17 +719,20 @@ try {
       assert.equal((await command('checkout', 'applyStyles', { selector: '#checkout-link', patch: { [prop]: value } })).ok, false);
     }
 
-    await edit('fontSize', '');
+    await editNumber('字号', '16');
     await computed('checkout', 'font-size', '16px');
-    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
+    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '16px', '']);
     await b.focus(plane);
     await b.key('z', 4);
     await computed('checkout', 'font-size', '22px');
     await b.key('z', 12);
     await computed('checkout', 'font-size', '16px');
-    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
-    await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.value === '16px', field('fontSize')), '重做已同步到表单');
-    await edit('fontSize', '22px');
+    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '16px', '']);
+    await waitFor(async () => {
+      const selector = await labeledInput('字号');
+      return b.evaluate(sel => document.querySelector(sel)?.value === '16', selector);
+    }, '重做已同步到表单');
+    await editNumber('字号', '22');
     await computed('checkout', 'font-size', '22px');
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'font-size', '16px');
@@ -753,7 +741,6 @@ try {
     console.log('实测 点选、计算样式、三项实时覆写、非法 CSS 拒绝与样式撤销重做通过');
 
     // #6 动态填充与描边：纯文字段落 / 纯容器 / 有背景有边框卡片（移除与四边展开）
-    await rawMode(false);
     await command('checkout', 'selectElement', { selector: 'article:nth-of-type(1) > p' });
     await b.wait('[data-style-property="color"]');
     assert.equal(await b.query('[data-style-property="backgroundColor"]'), false, '无背景段落不显示背景色');
