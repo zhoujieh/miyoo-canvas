@@ -59,13 +59,14 @@ function resolveItemStatusMeta(item, { isUnconfirmedItem = false } = {}) {
 /**
  * 左下角状态合并入口胶囊：
  * - 有待处理修改或读取失败时显示「N 项修改」/「修改单」；
- * - 无待处理修改但存在历史记录时切换为「查看历史」；
+ * - 无待处理修改但存在历史记录时切换为「历史修改单」（纯文字，无图标/角标）；
  * - 均为空时自动隐藏；点击切换上方非模态修改单浮层显隐。
  */
 export function ChangeSheetTriggerPill({ count, open = false, loadError = false, hasHistory = false, onToggle }) {
   if (!(count > 0) && !loadError && !hasHistory) return null;
   const mode = count > 0 ? 'changes' : loadError ? 'error' : 'history';
-  const label = mode === 'changes' ? `${count} 项修改` : mode === 'error' ? '修改单' : '查看历史';
+  const isHistory = mode === 'history';
+  const label = mode === 'changes' ? `${count} 项修改` : mode === 'error' ? '修改单' : '历史修改单';
   return <Pill as="button" type="button" className="workspace-pill change-sheet-trigger"
     data-testid="change-sheet-trigger"
     data-mode={mode}
@@ -73,7 +74,7 @@ export function ChangeSheetTriggerPill({ count, open = false, loadError = false,
     aria-controls="unified-change-sheet-popover"
     onClick={onToggle}>
     <span className="change-sheet-trigger-count">{label}</span>
-    <MorphGlyph kind="sheet" name={open ? 'ChevronDown' : 'ChevronRight'} size={16} />
+    {!isHistory && <MorphGlyph kind="sheet" name={open ? 'ChevronDown' : 'ChevronRight'} size={16} />}
   </Pill>;
 }
 

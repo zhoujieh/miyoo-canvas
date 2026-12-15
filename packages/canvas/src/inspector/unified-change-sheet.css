@@ -1,10 +1,27 @@
 /* 统一修改单非模态浮层与左下角状态入口样式（严格遵守 tokens 与 ui-boundary 静态边界） */
 
+.workspace .change-sheet-trigger {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
+  padding: 0 var(--spacing-sm);
+  font: var(--typography-body-sm);
+  color: var(--colors-text);
+}
+
+.workspace .change-sheet-trigger[data-mode="history"] {
+  gap: 0;
+}
+
 .change-sheet-trigger-count {
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xs);
   color: var(--colors-text);
+  font: inherit;
   font-variant-numeric: tabular-nums;
 }
 

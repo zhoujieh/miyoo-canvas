@@ -178,7 +178,7 @@ test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 I
   }
 });
 
-test('左下角状态栏根据状态切换显示修改单与查看历史入口', async () => {
+test('左下角状态栏根据状态切换显示修改单与历史修改单入口，且历史入口纯文字与连接胶囊一致', async () => {
   const { ConnectionStatus } = await loadComponent('src/workspace/status-bar.jsx');
   const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
   const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
@@ -192,7 +192,18 @@ test('左下角状态栏根据状态切换显示修改单与查看历史入口',
   ));
   assert.match(historyMarkup, /data-testid="change-sheet-trigger"/);
   assert.match(historyMarkup, /data-mode="history"/);
-  assert.match(historyMarkup, /查看历史/);
+  assert.match(historyMarkup, /历史修改单/);
+  assert.equal(/data-mode="history"[\s\S]*<svg/.test(historyMarkup), false, '历史修改单入口不应包含左右多余图标');
+
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const connection = blockFor(workspaceCss, '.workspace-connection');
+  const trigger = blockFor(sheetCss, '.workspace .change-sheet-trigger');
+  assert.equal(trigger.get('block-size'), connection.get('block-size'));
+  assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
+  assert.equal(trigger.get('font'), connection.get('font'));
+  assert.equal(blockFor(shellCss, '.change-sheet-trigger[data-mode="history"] .change-sheet-trigger-count::before').get('content'), 'none');
 
   const activeMarkup = renderToStaticMarkup(React.createElement(
     React.Fragment,
@@ -202,4 +213,25 @@ test('左下角状态栏根据状态切换显示修改单与查看历史入口',
   ));
   assert.match(activeMarkup, /data-mode="changes"/);
   assert.match(activeMarkup, /3 项修改/);
+});
+
+test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与地球图标同行对齐', async () => {
+  const { WorkspaceHeader } = await loadComponent('src/workspace/workspace-header.jsx');
+  const { GlobalSettingsMenu } = await loadComponent('src/workspace/global-settings-menu.jsx');
+  const markup = renderToStaticMarkup(React.createElement(WorkspaceHeader, {
+    title: '测试场景',
+    onToggleScenes: () => {},
+    scenesOpen: false,
+    narrow: false,
+    sceneId: 'main',
+    onStatus: () => {},
+    globalSettings: React.createElement(
+      'div',
+      { className: 'workspace-top-action-chip', 'data-testid': 'comment-author-chip' },
+      React.createElement(GlobalSettingsMenu, {
+        profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+      }),
+    ),
+  }));
+  assert.match(markup, /class="ui-tool-capsule workspace-top-actions"[\s\S]*data-glyph="Globe"[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 });

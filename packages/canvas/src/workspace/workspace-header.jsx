@@ -4,7 +4,7 @@ import { Tooltip } from '../ui/controls';
 import { overviewId } from './scene-model.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 
-export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus }) {
+export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sceneId, onStatus, globalSettings = null }) {
   const [opening, setOpening] = useState(false);
 
   async function openExternal() {
@@ -36,12 +36,15 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
         aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
       <h1 className="workspace-title" title={title}>{title}</h1>
     </Pill>
-    <ToolCapsule className="workspace-top-actions" groups={[{
-      id: 'browser', label: '系统浏览器',
-      actions: <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="在系统浏览器打开">
-        <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
-      </Tooltip>,
-    }]} />
+    <ToolCapsule className="workspace-top-actions" groups={[
+      {
+        id: 'browser', label: '系统浏览器',
+        actions: <Tooltip focusTrigger="always" hasHoverIndication={false} placement="below" alignment="center" content="在系统浏览器打开">
+          <ToolButton label="在系统浏览器打开" title={undefined} icon="Globe" onClick={openExternal} disabled={opening} />
+        </Tooltip>,
+      },
+      ...(globalSettings ? [{ id: 'settings', label: '全局设置', actions: globalSettings }] : []),
+    ]} />
   </>;
 }
 

@@ -510,7 +510,14 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
-        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} />
+        onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus}
+        globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip"
+          onClick={event => event.stopPropagation()}>
+          <GlobalSettingsMenu profile={review.authorProfile}
+            onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
+            onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
+            placement="below" alignment="end" />
+        </div>} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
@@ -606,13 +613,6 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       onResetAuthorAvatar={review.resetAuthorAvatar}
     />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
-    <div className="canvas-inline-author-chip ui-pill ui-glass" data-testid="comment-author-chip"
-      onClick={event => event.stopPropagation()}>
-      <GlobalSettingsMenu profile={review.authorProfile}
-        onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
-        onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
-        placement="below" alignment="end" />
-    </div>
   </div>;
 }
 

@@ -236,7 +236,22 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .canvas-controls button[aria-disabled="true"], .canvas-inspector-actions button[aria-disabled="true"] { opacity: .45; }
 
 .workspace-topbar, .workspace-tabs, .workspace-top-actions { position: absolute; z-index: 5; top: var(--workspace-gutter); }
-.workspace-top-actions { inset-inline-end: var(--workspace-gutter); }
+.workspace-top-actions {
+  inset-inline-end: var(--workspace-gutter);
+  grid-auto-flow: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+.workspace-top-action-chip {
+  display: inline-flex;
+  align-items: center;
+}
+.workspace-top-actions .global-settings-trigger {
+  inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  min-inline-size: var(--tool-button-size);
+  min-block-size: var(--tool-button-size);
+}
 .workspace-topbar {
   left: var(--workspace-gutter);
   display: flex;
@@ -311,7 +326,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
 .workspace-statusbar {
   position: absolute;
   inset: auto 0 var(--workspace-gutter);
-  z-index: 3;
+  z-index: 5;
   pointer-events: none;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -403,9 +418,9 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   .workspace-topbar { max-inline-size: 36%; }
   .workspace-tabs {
     left: auto;
-    right: calc(var(--workspace-gutter) + var(--workspace-toolbar-width) + var(--spacing-sm));
+    right: calc(var(--workspace-gutter) + var(--workspace-toolbar-width) + var(--tool-button-size) + var(--spacing-sm));
     translate: none;
-    max-inline-size: calc(57% - var(--workspace-toolbar-width) - var(--spacing-sm));
+    max-inline-size: calc(54% - var(--workspace-toolbar-width) - var(--spacing-sm));
   }
   .workspace-tab { max-inline-size: 104px; }
   .workspace-document, .workspace-webpage { padding: var(--spacing-3); }
