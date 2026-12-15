@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { serve } from '../server.mjs';
+import { expectedOrcaAgentId } from '../../server/agents.mjs';
+import { start } from '../../server/server.mjs';
+import { hashDeliveryPayload } from '../../server/host-wakeup.mjs';
+import { profileDirFor, projectIdFor } from '../../server/project-location.mjs';
+
+async function sendRpc(input, output, message) {
+  return new Promise(resolve => {
+    let buffer = '';
+    const onData = chunk => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const parsed = JSON.parse(line);
+        if (parsed.id === message.id) {
+          output.off('data', onData);
+          resolve(parsed);
+          return;
+        }
+      }
+    };
+    output.on('data', onData);
+    input.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+  });
+}
+
+async function fetchPresence(app) {
+  const res = await fetch(new URL('/' + app.slug + '/api/presence', app.origin));
+  assert.equal(res.status, 200);
+  return (await res.json()).agents;
+}
+
+test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动光标，会话断开立即清理', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-presence-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHome = path.join(temp, 'home');
+  process.env.MIYOO_HOME = miyooHome;
+  const projRaw = path.join(temp, 'proj');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), projRaw, { recursive: true });
+  const proj = await realpath(projRaw);
+
+  const sessionId = 'orca_session_id:aaaa1111-2222-4333-8444-555566667777';
+  const agentId = expectedOrcaAgentId(sessionId);
+  const projectId = projectIdFor(proj);
+  const profileDir = profileDirFor(projectId, miyooHome);
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    id: projectId,
+    name: '测试项目',
+    agentBindings: {
+      projectId,
+      defaultAgent: {
+        agentId,
+        agentType: 'claude',
+        sessionId,
+        host: 'orca',
+        environment: 'local',
+        label: 'Claude',
+      },
+    },
+  }, null, 2));
+
+  const item1 = {
+    id: 'style:cart-ready::.btn-pay::color',
+    kind: 'style',
+    projectId,
+    revision: 1,
+    sceneId: 'cart-ready',
+    sceneTitle: '购物车',
+    route: '/cart',
+    selector: '.btn-pay',
+    prop: 'color',
+    label: '文字颜色',
+    before: '#111111',
+    after: '#ffffff',
+    status: 'notified',
+    activeBatchId: 'batch-69',
+    handledBy: agentId,
+  };
+  const item2 = {
+    id: 'style:cart-ready::.cart-title::fontSize',
+    kind: 'style',
+    projectId,
+    revision: 1,
+    sceneId: 'cart-ready',
+    sceneTitle: '购物车',
+    route: '/cart',
+    selector: '.cart-title',
+    prop: 'fontSize',
+    label: '字号',
+    before: '16px',
+    after: '18px',
+    status: 'notified',
+    activeBatchId: 'batch-69',
+    handledBy: agentId,
+  };
+  const frozenItems = [item1, item2].map(it => ({
+    id: it.id,
+    kind: it.kind,
+    revision: it.revision,
+    sceneId: it.sceneId,
+    sceneTitle: it.sceneTitle,
+    route: it.route,
+    serviceId: null,
+    selector: it.selector,
+    elementText: null,
+    point: null,
+    anchor: null,
+    prop: it.prop,
+    label: it.label,
+    before: it.before,
+    after: it.after,
+    token: null,
+    note: '',
+  }));
+  const payloadHash = hashDeliveryPayload({ projectId, agentId, frozenItems });
+  await writeFile(path.join(proj, 'canvas', 'changes.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    projectId,
+    items: [item1, item2],
+    batches: [{
+      batchId: 'batch-69',
+      projectId,
+      agentId,
+      agentLabel: 'Claude',
+      status: 'notified',
+      deliveryState: 'notified',
+      frozenAt: '2026-12-15T00:00:00.000Z',
+      payloadHash,
+      frozenItems,
+      createdAt: '2026-12-15T00:00:00.000Z',
+      updatedAt: '2026-12-15T00:00:00.000Z',
+    }],
+  }, null, 2));
+
+  const app = await start({ project: proj, port: 0, miyooHomeDir: miyooHome });
+  t.after(async () => {
+    app.server.closeAllConnections?.();
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const instance = serve({
+    input,
+    output,
+    project: proj,
+    server: app.origin,
+    miyooHomeDir: miyooHome,
+    sessionId,
+  });
+  t.after(() => instance.close());
+
+  await sendRpc(input, output, {
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      clientInfo: { name: 'Claude Code', version: '1.0.0' },
+    },
+  });
+
+  // 1. guide 包含自动协作光标与元素流光说明
+  const guideRes = await sendRpc(input, output, {
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'miyoo_guide', arguments: {} },
+  });
+  assert.match(guideRes.result.content[0].text, /无需 Agent 手动调用/);
+
+  // 2. 只读 miyoo_get_changes 不触发光标
+  await sendRpc(input, output, {
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'miyoo_get_changes', arguments: {} },
+  });
+  assert.deepEqual(await fetchPresence(app), []);
+
+  // 3. 接单 miyoo_ack_changes 自动亮起第 1 条目的光标
+  const ackRes = await sendRpc(input, output, {
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'miyoo_ack_changes', arguments: { batchId: 'batch-69', payloadHash } },
+  });
+  assert.equal(ackRes.result.isError, undefined, JSON.stringify(ackRes.result));
+  let agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].agentId, agentId);
+  assert.equal(agents[0].boardId, 'cart-ready');
+  assert.equal(agents[0].selector, '.btn-pay');
+  assert.equal(agents[0].action, 'editing');
+
+  // 4. 回执第 1 项后自动切换到第 2 项
+  await sendRpc(input, output, {
+    id: 5,
+    method: 'tools/call',
+    params: {
+      name: 'miyoo_report_changes',
+      arguments: { batchId: 'batch-69', results: [{ id: item1.id, revision: 1 }] },
+    },
+  });
+  agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].selector, '.cart-title');
+  assert.equal(agents[0].itemId, item2.id);
+
+  // 5. 回执第 2 项（全部完成）进入 done 短暂停留
+  await sendRpc(input, output, {
+    id: 6,
+    method: 'tools/call',
+    params: {
+      name: 'miyoo_report_changes',
+      arguments: { batchId: 'batch-69', results: [{ id: item2.id, revision: 1 }] },
+    },
+  });
+  agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].action, 'done');
+
+  // 6. 重新接单/保持亮起后，MCP 会话断开立即清理光标
+  await sendRpc(input, output, {
+    id: 7,
+    method: 'tools/call',
+    params: { name: 'miyoo_set_presence', arguments: { agentId: 'forged-id', name: 'Ignored', boardId: 'cart-ready' } },
+  });
+  agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].agentId, agentId);
+
+  input.end();
+  await delay(150);
+  assert.deepEqual(await fetchPresence(app), []);
+});

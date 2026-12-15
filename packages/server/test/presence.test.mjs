@@ -3,7 +3,15 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { start } from '../server.mjs';
-import { createPresenceHub } from '../presence.mjs';
+import {
+  ANNOUNCE_WRITE_TTL_MS,
+  PRESENCE_MAX_TTL_MS,
+  announceWrite,
+  applyBatchPresence,
+  createPresenceHub,
+  deriveBatchPresence,
+} from '../presence.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../agents.mjs';
 
 const update = { agentId: 'codex:1', name: 'Codex · 首页', boardId: 'review-order', x: 0.4, y: 0 };
 const originMismatch = 'http://outside.invalid';
@@ -19,7 +27,7 @@ test('Presence 校验、确定性配色、更新容量与清除', t => {
   for (const bad of [
     { agentId: '' }, { agentId: 'a b' }, { agentId: 'a'.repeat(65) }, { name: ' ' }, { name: '某'.repeat(41) },
     { color: '#xyq' }, { sceneId: 1 }, { boardId: null }, { x: -0.1 }, { y: 1.1 }, { x: Infinity },
-    { label: 'x'.repeat(81) }, { action: 'invalid' }, { ttlMs: 999 }, { ttlMs: 60001 }, { ttlMs: 1000.1 },
+    { label: 'x'.repeat(81) }, { action: 'invalid' }, { ttlMs: 999 }, { ttlMs: 600001 }, { ttlMs: 1000.1 },
   ]) assert.throws(() => hub.upsert({ ...update, ...bad }), { status: 422 });
   const world = hub.upsert({ ...update, boardId: undefined, x: -100, y: 80 });
   assert.equal(world.color, first.color);
@@ -107,4 +115,91 @@ test('Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t
   assert.equal((await json(app, '/api/presence/codex%3A1', { method: 'DELETE' })).status, 200);
   assert.deepEqual(await nextPresence(), []);
   assert.deepEqual(await readFile(file), before);
+});
+
+test('Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂停留并清除、多 Agent 隔离与 30s announceWrite', t => {
+  const updates = [];
+  const hub = createPresenceHub(state => updates.push(state));
+  t.after(() => hub.close());
+
+  const items = [
+    { id: 'item-1', status: 'acked', boardId: 'board-a', sceneId: 'scene-1', selector: '.btn-primary', route: '/home' },
+    { id: 'item-2', status: 'acked', boardId: 'board-b', sceneId: 'scene-1', selector: '.card-title', route: '/detail' },
+  ];
+
+  const acked = applyBatchPresence(hub, {
+    agentId: 'orca-claude-1',
+    name: 'Claude',
+    agentType: 'claude',
+    batchId: 'batch-1',
+    items,
+  });
+  assert.equal(acked.mode, 'active');
+  assert.equal(acked.agent.boardId, 'board-a');
+  assert.equal(acked.agent.selector, '.btn-primary');
+  assert.equal(acked.agent.itemId, 'item-1');
+  assert.equal(acked.agent.action, 'editing');
+  assert.equal(acked.agent.ttlMs, PRESENCE_MAX_TTL_MS);
+
+  // 第二个 Agent 并行处理另一画板，互不干扰
+  const parallel = applyBatchPresence(hub, {
+    agentId: 'orca-codex-2',
+    name: 'Codex',
+    agentType: 'codex',
+    batchId: 'batch-2',
+    items: [{ id: 'item-3', status: 'acked', boardId: 'board-c', sceneId: 'scene-1', selector: '.nav-bar' }],
+  });
+  assert.equal(parallel.mode, 'active');
+  assert.equal(hub.snapshot().agents.length, 2);
+
+  // item-1 完成后自动切换到 item-2
+  const stepped = applyBatchPresence(hub, {
+    agentId: 'orca-claude-1',
+    name: 'Claude',
+    agentType: 'claude',
+    batchId: 'batch-1',
+    items: [{ ...items[0], status: 'done' }, items[1]],
+  });
+  assert.equal(stepped.mode, 'active');
+  assert.equal(stepped.agent.boardId, 'board-b');
+  assert.equal(stepped.agent.selector, '.card-title');
+  assert.equal(stepped.agent.itemId, 'item-2');
+
+  // 全部完成后进入 done 短暂停留（2.5s TTL），另一个并行 Agent 仍在
+  const finished = applyBatchPresence(hub, {
+    agentId: 'orca-claude-1',
+    name: 'Claude',
+    agentType: 'claude',
+    batchId: 'batch-1',
+    items: items.map(item => ({ ...item, status: 'done' })),
+  });
+  assert.equal(finished.mode, 'done');
+  assert.equal(finished.agent.action, 'done');
+  assert.ok(finished.agent.ttlMs <= 3000);
+  assert.equal(hub.snapshot().agents.length, 2);
+
+  // announceWrite 使用 30s TTL
+  announceWrite(hub, { 'x-miyoo-agent': 'orca-writer' }, 'board-z', {
+    agentId: 'orca-writer',
+    name: 'Antigravity',
+    agentType: 'antigravity',
+    color: '#435AA8',
+  });
+  const writer = hub.snapshot().agents.find(a => a.agentId === 'orca-writer');
+  assert.equal(writer.ttlMs, ANNOUNCE_WRITE_TTL_MS);
+  assert.equal(ANNOUNCE_WRITE_TTL_MS, 30_000);
+
+  // 会话断开 / 租约过期自动清理残留光标
+  const sessionId = 'orca_session_id:11111111-1111-4111-8111-111111111111';
+  const orcaId = expectedOrcaAgentId(sessionId);
+  hub.upsert({ agentId: orcaId, name: 'Claude', boardId: 'board-a', action: 'editing' });
+  const registry = createAgentRegistry(() => {}, { onRemove: id => hub.removeIfPresent(id) });
+  t.after(() => registry.close());
+  const reg = registry.register({ agentId: orcaId, agentType: 'claude', name: 'Claude', sessionId });
+  registry.remove(orcaId, { leaseToken: reg.leaseToken, requireLease: true });
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === orcaId), false);
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === 'orca-codex-2'), true);
+
+  // deriveBatchPresence 无有效画板时返回 clear
+  assert.equal(deriveBatchPresence({ agentId: 'orca-x', items: [{ id: '1', status: 'done' }] }).mode, 'clear');
 });

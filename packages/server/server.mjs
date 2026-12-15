@@ -201,7 +201,10 @@ function projectEvents(descDir, { projectId = null } = {}) {
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
-  const agents = createAgentRegistry(state => broadcast(agentsEvent(state)), { expectedProjectId: projectId });
+  const agents = createAgentRegistry(state => broadcast(agentsEvent(state)), {
+    expectedProjectId: projectId,
+    onRemove: id => presence.removeIfPresent(id),
+  });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
@@ -654,6 +657,7 @@ export async function start(options = {}) {
         overrideAgentId: tokenAgent?.agentId ?? null,
         defaultName: tokenAgent?.name ?? null,
         defaultColor: tokenAgent?.color ?? null,
+        defaultAgentType: tokenAgent?.agentType ?? null,
         isProtectedAgentId: id => Boolean(rt.events.agents.getRoutingCandidate(id)),
       });
       if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
