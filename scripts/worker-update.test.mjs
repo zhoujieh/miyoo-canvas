@@ -321,3 +321,73 @@ test('normalizeUpdateReceipt 正确收敛刚重启成功态、过期回执与超
   );
   assert.equal(resolvedApproval, null);
 });
+
+function computeSubpathSignedArea(subpath) {
+  const tokens = subpath.match(/[MCZ]|-?\d+(?:\.\d+)?/g) ?? [];
+  const evalCubic = (p0, p1, p2, p3, t) => {
+    const mt = 1 - t;
+    return [
+      mt * mt * mt * p0[0] + 3 * mt * mt * t * p1[0] + 3 * mt * t * t * p2[0] + t * t * t * p3[0],
+      mt * mt * mt * p0[1] + 3 * mt * mt * t * p1[1] + 3 * mt * t * t * p2[1] + t * t * t * p3[1],
+    ];
+  };
+  let idx = 0;
+  let cur = [0, 0];
+  const pts = [];
+  while (idx < tokens.length) {
+    const t = tokens[idx++];
+    if (t === 'M') {
+      cur = [Number(tokens[idx++]), Number(tokens[idx++])];
+      pts.push(cur);
+    } else if (t === 'C') {
+      const c1 = [Number(tokens[idx++]), Number(tokens[idx++])];
+      const c2 = [Number(tokens[idx++]), Number(tokens[idx++])];
+      const p3 = [Number(tokens[idx++]), Number(tokens[idx++])];
+      for (let k = 1; k <= 8; k++) pts.push(evalCubic(cur, c1, c2, p3, k / 8));
+      cur = p3;
+    }
+  }
+  let area = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    area += x1 * y2 - x2 * y1;
+  }
+  return area / 2;
+}
+
+test('orca-plugin.json 图标配置符合规范且品牌 SVG 绕向支持 nonzero 镂空', async () => {
+  const manifestPath = fileURLToPath(new URL('../orca-plugin.json', import.meta.url));
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+
+  assert.equal(manifest.icon, 'assets/icon-512.png');
+  assert.equal(manifest.contributes?.statusBarItems?.[0]?.icon, 'edit');
+
+  const panelIcon = manifest.contributes?.panels?.[0]?.icon;
+  assert.equal(typeof panelIcon, 'object');
+  assert.equal(panelIcon.viewBox, '0 0 24 24');
+  assert.equal(panelIcon.mode, 'fill');
+  assert.equal(typeof panelIcon.path, 'string');
+  assert.ok(panelIcon.path.startsWith('M'), 'path 必须以 M 开头');
+  assert.ok(panelIcon.path.length <= 4096, `path 长度 (${panelIcon.path.length}) 不能超过 4096`);
+
+  const subpaths = panelIcon.path.split(/(?=M)/).map(s => s.trim()).filter(Boolean);
+  assert.equal(subpaths.length, 4, '应包含外轮廓、两个内孔与右上斜笔共 4 条子路径');
+  const areas = subpaths.map(computeSubpathSignedArea);
+  assert.ok(areas[0] > 0, '外轮廓应为正有向面积');
+  assert.ok(areas[1] < 0, '左内孔应与外轮廓绕向相反');
+  assert.ok(areas[2] < 0, '右内孔应与外轮廓绕向相反');
+  assert.ok(areas[3] > 0, '右上斜笔应与外轮廓绕向一致');
+
+  for (const state of [
+    formatStatusBarState({ status: { ok: true, version: '0.2.2' }, port: 47631, currentVersion: '0.2.2' }),
+    formatStatusBarState({ status: { ok: true, version: '0.2.2' }, port: 47631, currentVersion: '0.2.2', latestVersion: '0.2.3', hasUpdate: true }),
+    formatStatusBarState({ status: { ok: false }, port: 47631, currentVersion: '0.2.2' }),
+  ]) {
+    assert.equal('icon' in state, false, 'formatStatusBarState 不应覆盖底栏 edit 图标');
+  }
+
+  const panelPath = fileURLToPath(new URL('../worker/panel.tsx', import.meta.url));
+  const panelSource = await readFile(panelPath, 'utf8');
+  assert.match(panelSource, /<Image\s+src="assets\/icon-512\.png"\s+alt="MiYoo"\s+size="xs"\s+fit="contain"\s+rounded\s*\/>/);
+});
