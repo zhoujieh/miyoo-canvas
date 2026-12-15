@@ -478,7 +478,8 @@ try {
       return;
     }
 
-    // 2. 评论作者设置 + C 模式添加评论（0 -> 1）
+    // 2. 零评论且未进入评论模式时，右上角头像全局设置入口也始终可见；随后进入 C 模式添加评论（0 -> 1）
+    await b.wait(commentAuthorChip);
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
     await b.wait(commentAuthorChip);
