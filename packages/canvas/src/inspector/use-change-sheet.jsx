@@ -262,9 +262,6 @@ export function useChangeSheet({
     if (!page?.sceneId || !element?.selector) return null;
     const changes = buildStyleDiffChanges(beforeDraft, afterDraft);
     if (!changes.length) return null;
-    const sharedNote = sharedMeta
-      ? `改共享源头（组件/样式类/设计变量，勿硬写元素）；命中规则：${sharedMeta.ruleSelector || '同类降级匹配'}；受影响个数：${sharedMeta.affectedCount ?? 1}；涉及画板：${(sharedMeta.affectedScenes ?? [page.sceneId]).join('、')}`
-      : null;
     return mutateDraftWithRetry(current => ({
       op: 'upsertStyle',
       sceneId: page.sceneId,
@@ -284,14 +281,14 @@ export function useChangeSheet({
         affectedScenes: sharedMeta.affectedScenes ?? [page.sceneId],
       } : {}),
       // 交付后的意见归修改单所有。普通属性编辑只提交值，不覆盖其他端的补评。
-      ...((afterDraft?.note || sharedNote) && !current.data.items.some(item => {
+      ...(afterDraft?.note && !current.data.items.some(item => {
         if (item.kind !== 'style' || !changes.some(change => change.prop === item.prop)) return false;
         if (sharedMeta && (item.serviceId ?? null) === (page.serviceId ?? null)) {
           if (sharedMeta.ruleSelector && item.ruleSelector === sharedMeta.ruleSelector) return true;
           if (sharedMeta.fallbackSignature && item.fallbackSignature === sharedMeta.fallbackSignature) return true;
         }
         return item.sceneId === page.sceneId && item.selector === element.selector && sameStyleRoute(item, page.route);
-      }) ? { note: afterDraft?.note || sharedNote } : {}),
+      }) ? { note: afterDraft.note } : {}),
     }));
   }, [mutateDraftWithRetry]);
 

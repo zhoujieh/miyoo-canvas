@@ -28,12 +28,20 @@ const renderPage = (name) => `<!doctype html><html lang="zh-CN"><meta charset="u
   .card { border-radius: ${cardRadius}; background: #ffffff; border: 1px solid #cbd5e1; padding: 16px; }
   .p-4 { padding: 16px; }
   .pill { margin-top: 8px; background: #e2e8f0; }
+  .rounded-\\[4px\\] { border-radius: 4px; }
+  .w-1\\/2 { width: 50%; }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .border-card { border-radius: 10px; border: 1px solid #94a3b8; }
 </style>
 <div class="grid">
   <div id="${name}-c1" class="card">${name}卡片一</div>
   <div id="${name}-c2" class="card">${name}卡片二</div>
   <div id="${name}-u1" class="p-4 pill">${name}工具类一</div>
   <div id="${name}-u2" class="p-4 pill">${name}工具类二</div>
+  <div id="${name}-tw1" class="rounded-[4px] pill">${name}转义圆角一</div>
+  <div id="${name}-tw2" class="rounded-[4px] pill">${name}转义圆角二</div>
+  <div id="${name}-bc1" class="border-card">${name}语义边框卡一</div>
+  <div id="${name}-bc2" class="border-card">${name}语义边框卡二</div>
 </div>
 </html>`;
 
@@ -172,19 +180,28 @@ try {
       await b.key('Enter');
     }
 
-    // 1. 改卡片圆角：同规则多画板同步 + 淡色轮廓与个数 + 规则级修改单条目
-    console.log('步骤 1：改卡片圆角同规则多画板同步');
+    // 1. 连续两次改卡片圆角（16px -> 24px）：同规则多画板同步 + 淡色轮廓与个数 + 规则级修改单条目
+    console.log('步骤 1：连续两次改卡片圆角同规则多画板同步');
     await selectElement('home', '/entry', '#home-c1');
-    console.log('已选中 #home-c1，开始修改 borderRadius');
+    console.log('已选中 #home-c1，开始修改 borderRadius=16px');
     await editProp('borderRadius', '16px');
-    console.log('已提交 borderRadius=16px');
     await waitFor(async () => {
       const rHome1 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-c1')).borderRadius);
       const rHome2 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-c2')).borderRadius);
       const rDetail1 = await dom('/detail', () => getComputedStyle(document.querySelector('#detail-c1')).borderRadius);
       const rDetail2 = await dom('/detail', () => getComputedStyle(document.querySelector('#detail-c2')).borderRadius);
       return rHome1 === '16px' && rHome2 === '16px' && rDetail1 === '16px' && rDetail2 === '16px';
-    }, '同规则 .card 在 home 与 detail 同步为 16px', 8000);
+    }, '首次编辑同规则 .card 在 home 与 detail 同步为 16px', 8000);
+
+    console.log('二次连续编辑 borderRadius=24px');
+    await editProp('borderRadius', '24px');
+    await waitFor(async () => {
+      const rHome1 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-c1')).borderRadius);
+      const rHome2 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-c2')).borderRadius);
+      const rDetail1 = await dom('/detail', () => getComputedStyle(document.querySelector('#detail-c1')).borderRadius);
+      const rDetail2 = await dom('/detail', () => getComputedStyle(document.querySelector('#detail-c2')).borderRadius);
+      return rHome1 === '24px' && rHome2 === '24px' && rDetail1 === '24px' && rDetail2 === '24px';
+    }, '二次编辑同规则 .card 在 home 与 detail 仍同步为 24px', 8000);
 
     const outlineCount = await dom('/entry', () => {
       const layer = document.querySelector('[data-miyoo-overlay="shared-outlines"]');
@@ -194,12 +211,13 @@ try {
 
     await waitFor(async () => {
       const items = await readStyleItems();
-      return items.length === 1 && items[0].scopeMode === 'rule' && items[0].ruleSelector === '.card';
-    }, 'changes.json 持久化 1 条规则级条目', 6000);
+      return items.length === 1 && items[0].scopeMode === 'rule' && items[0].ruleSelector === '.card' && items[0].after === '24px';
+    }, 'changes.json 持久化 1 条规则级条目且终值为 24px', 6000);
 
     const [savedItem] = await readStyleItems();
     assert.equal(savedItem.affectedCount, 4);
     assert.deepEqual(savedItem.affectedScenes, ['home', 'detail']);
+    assert.equal(savedItem.note ?? '', '', '规则说明不应写入用户可编辑的 note 字段');
 
     // 2. 撤销一次全部还原
     console.log('步骤 2：撤销一次全部还原');
@@ -284,6 +302,25 @@ try {
       return layer?.shadowRoot?.querySelectorAll('.shared-outline').length ?? 0;
     });
     assert.equal(utilOutlines, 0, '工具类防护时不应渲染共享轮廓');
+
+    // 5. Tailwind 转义类（.rounded-[4px]）退回单元素，多声明语义类（.border-card）正常同步
+    console.log('步骤 5：Tailwind 转义类退回单元素与多声明语义类不误杀');
+    await selectElement('home', '/entry', '#home-tw1');
+    await editProp('borderRadius', '12px');
+    await waitFor(async () => {
+      const r1 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-tw1')).borderRadius);
+      const r2 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-tw2')).borderRadius);
+      return r1 === '12px' && r2 === '4px';
+    }, 'Tailwind 转义类 .rounded-[4px] 只改自身，不影响兄弟元素', 6000);
+
+    await selectElement('home', '/entry', '#home-bc1');
+    await editProp('borderRadius', '18px');
+    await waitFor(async () => {
+      const b1 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-bc1')).borderRadius);
+      const b2 = await dom('/entry', () => getComputedStyle(document.querySelector('#home-bc2')).borderRadius);
+      const bd1 = await dom('/detail', () => getComputedStyle(document.querySelector('#detail-bc1')).borderRadius);
+      return b1 === '18px' && b2 === '18px' && bd1 === '18px';
+    }, '多声明语义类 .border-card 同步到同规则所有画板', 8000);
   });
   console.log('E2E 共享样式同步改动全场景验证通过');
 } finally {

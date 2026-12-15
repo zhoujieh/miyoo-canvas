@@ -178,11 +178,28 @@ export function diffDrafts(prevDrafts, nextDrafts) {
     for (const [route, prevPage] of prevRoutes) {
       const nextPage = nextDrafts?.get(sceneId)?.get(route);
       const removedSelectors = new Map();
+      const removedGroups = [];
       for (const prevEl of prevPage.elements ?? []) {
         const nextEl = nextPage?.elements?.find(entry => entry.selector === prevEl.selector);
         const nextProps = new Set((nextEl?.changes ?? []).map(change => change.prop));
-        const removedProps = (prevEl.changes ?? []).map(change => change.prop).filter(prop => !nextProps.has(prop));
-        if (removedProps.length) removedSelectors.set(prevEl.selector, removedProps);
+        const removedChanges = (prevEl.changes ?? []).filter(change => !nextProps.has(change.prop));
+        if (removedChanges.length) {
+          removedSelectors.set(prevEl.selector, removedChanges.map(change => change.prop));
+          const groups = new Map();
+          for (const change of removedChanges) {
+            const key = `${change.ruleSelector ?? ''}\0${change.fallbackSignature ?? ''}`;
+            if (!groups.has(key)) {
+              groups.set(key, {
+                selector: prevEl.selector,
+                ruleSelector: change.ruleSelector ?? null,
+                fallbackSignature: change.fallbackSignature ?? null,
+                props: [],
+              });
+            }
+            groups.get(key).props.push(change.prop);
+          }
+          removedGroups.push(...groups.values());
+        }
       }
       if (removedSelectors.size > 0 || !nextPage) {
         changed = true;
@@ -190,6 +207,7 @@ export function diffDrafts(prevDrafts, nextDrafts) {
           page: prevPage,
           pageKey: stylePageKey(prevPage),
           removedSelectors,
+          removedGroups,
           pageRemoved: !nextPage,
         });
       }

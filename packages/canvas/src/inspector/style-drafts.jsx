@@ -103,6 +103,7 @@ export function useStyleDrafts({
   function clearSelection() {
     setSelection(null);
     setLocation(null);
+    setSharedCount(1);
     if (resume.current) resume.current.selector = undefined;
     if (!location && frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
   }
@@ -116,7 +117,12 @@ export function useStyleDrafts({
   useLayoutEffect(() => {
     setSelection(null);
     setLocation(previous => previous?.boardId === boardId ? previous : null);
+    setSharedCount(1);
   }, [boardId]);
+
+  useEffect(() => {
+    setSharedCount(1);
+  }, [boardId, key, element?.selector]);
 
   const shortcuts = useRef(null);
   shortcuts.current = { onPick };
@@ -193,7 +199,7 @@ export function useStyleDrafts({
           route: page.route,
           ...(group.ruleSelector ? { ruleSelector: group.ruleSelector } : {}),
           ...(group.fallbackSignature ? { fallbackSignature: group.fallbackSignature } : {}),
-          ...(targetFrame.resumedRoute && { expected: { route: page.route, tag: target.tag, text: target.text } }),
+          ...(targetFrame.resumedRoute && !group.ruleSelector && !group.fallbackSignature && { expected: { route: page.route, tag: target.tag, text: target.text } }),
         });
         if (!result) {
           if (targetFrame.resumedRoute && targetFrame.documentKey === documentKey) targetFrame.returnToEntry();
@@ -236,15 +242,40 @@ export function useStyleDrafts({
       const diff = diffDrafts(saved.current, nextDrafts);
       if (!diff.changed) return;
 
-      for (const { page, pageKey, removedSelectors, pageRemoved } of diff.removedByPage) {
+      for (const { page, pageKey, removedSelectors, removedGroups, pageRemoved } of diff.removedByPage) {
         const appliedKey = applied.current.get(pageKey);
         if (appliedKey) {
+          const groups = removedGroups?.length
+            ? removedGroups
+            : [...removedSelectors].map(([selector, props]) => ({ selector, props, ruleSelector: null, fallbackSignature: null }));
           for (const frame of mountedFrames(bridges, page.sceneId)) {
             if (frame.state?.route !== page.route || frame.documentKey !== appliedKey) continue;
-            for (const [selector, props] of removedSelectors) {
-              const patch = Object.fromEntries(props.map(prop => [prop, null]));
-              const result = await frame.request('applyStyles', { selector, patch, route: page.route }).catch(() => null);
+            for (const group of groups) {
+              const patch = Object.fromEntries(group.props.map(prop => [prop, null]));
+              const isShared = Boolean(group.ruleSelector || group.fallbackSignature);
+              const result = await frame.request('applyStyles', {
+                selector: group.selector,
+                patch,
+                route: page.route,
+                ...(group.ruleSelector ? { ruleSelector: group.ruleSelector } : {}),
+                ...(group.fallbackSignature ? { fallbackSignature: group.fallbackSignature } : {}),
+              }).catch(() => null);
               if (result?.element) updateSelection(frame.documentKey, result.element, frame);
+              if (isShared) {
+                for (const [bId, bFrame] of bridges.entries()) {
+                  if (bId === page.sceneId || !bFrame?.ready) continue;
+                  const bBoard = lookupBoard(boards, bId);
+                  if ((bBoard?.source?.service ?? null) !== (page.serviceId ?? null)) continue;
+                  await bFrame.request('applyStyles', {
+                    selector: group.selector,
+                    patch,
+                    route: bFrame.state.route,
+                    ...(group.ruleSelector ? { ruleSelector: group.ruleSelector } : {}),
+                    ...(group.fallbackSignature ? { fallbackSignature: group.fallbackSignature } : {}),
+                    highlightShared: false,
+                  }).catch(() => null);
+                }
+              }
             }
           }
           appliedSig.current.delete(pageKey);
@@ -379,6 +410,7 @@ export function useStyleDrafts({
         if (isShared) {
           let totalCount = result.affectedCount ?? sharedInfo.count ?? 1;
           const affectedScenes = [sceneId];
+          const openedZeroBoards = new Set();
           for (const [bId, bFrame] of bridges.entries()) {
             if (bId === sceneId || !bFrame?.ready) continue;
             const bBoard = lookupBoard(boards, bId);
@@ -395,11 +427,13 @@ export function useStyleDrafts({
             if (bRes?.affectedCount > 0) {
               totalCount += bRes.affectedCount;
               affectedScenes.push(bId);
+            } else {
+              openedZeroBoards.add(bId);
             }
           }
           // Include unopened same-service boards for delayed playback & Agent refresh
           for (const b of listBoards(boards)) {
-            if (!affectedScenes.includes(b.id) && (b.source?.service ?? null) === page.serviceId) {
+            if (!affectedScenes.includes(b.id) && !openedZeroBoards.has(b.id) && (b.source?.service ?? null) === page.serviceId) {
               affectedScenes.push(b.id);
             }
           }
@@ -415,8 +449,25 @@ export function useStyleDrafts({
         } else {
           setSharedCount(1);
         }
+        const editedProps = new Set(Object.keys(patch));
+        const priorByProp = new Map((before?.changes ?? []).map(change => [change.prop, change]));
+        const nextChanges = (result.changes ?? []).map(change => {
+          if (editedProps.has(change.prop)) {
+            return isShared ? {
+              ...change,
+              ...(sharedInfo.ruleSelector ? { ruleSelector: sharedInfo.ruleSelector } : {}),
+              ...(sharedInfo.fallbackSignature ? { fallbackSignature: sharedInfo.fallbackSignature } : {}),
+            } : change;
+          }
+          const prior = priorByProp.get(change.prop);
+          return prior ? {
+            ...change,
+            ...(prior.ruleSelector ? { ruleSelector: prior.ruleSelector } : {}),
+            ...(prior.fallbackSignature ? { fallbackSignature: prior.fallbackSignature } : {}),
+          } : change;
+        });
         owners.current.set(pageKey, targetFrame.pageOwner);
-        save(replaceDraft(saved.current, page, result.element ?? target, result.changes ?? []));
+        save(replaceDraft(saved.current, page, result.element ?? target, nextChanges));
         applied.current.set(pageKey, documentKey);
         appliedSig.current.delete(pageKey);
         if (result.element) updateSelection(documentKey, result.element, targetFrame);
@@ -494,7 +545,18 @@ export function useStyleDrafts({
             }).catch(() => null);
           }
         }
-        changes = result.changes ?? changes;
+        const valueByProp = new Map((value?.changes ?? []).map(change => [change.prop, change]));
+        changes = (result.changes ?? changes).map(change => {
+          const prev = valueByProp.get(change.prop);
+          const ruleSelector = prev?.ruleSelector ?? sharedMeta?.ruleSelector;
+          const fallbackSignature = prev?.fallbackSignature ?? sharedMeta?.fallbackSignature;
+          return {
+            ...change,
+            ...(ruleSelector ? { ruleSelector } : {}),
+            ...(fallbackSignature ? { fallbackSignature } : {}),
+          };
+        });
+        setSharedCount(changes.length && sharedMeta ? (result.affectedCount ?? 1) : 1);
         nextTarget = result.element ?? target;
         applied.current.set(pageKey, documentKey);
         appliedSig.current.delete(pageKey);

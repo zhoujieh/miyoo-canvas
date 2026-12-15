@@ -294,8 +294,8 @@ export function formatChangeSheetCopyText({
       if (item.kind === 'style') {
         const tokenPart = item.token ? ` [token: ${item.token.reference ?? item.token}]` : '';
         const isShared = item.scopeMode === 'rule' || item.scopeMode === 'fallback';
-        const sharedPart = isShared && !String(item.note || '').includes('改共享源头')
-          ? `；改共享源头（组件/样式类/设计变量，勿硬写元素），命中规则：${item.ruleSelector || '同类降级匹配'}，受影响个数：${item.affectedCount ?? 1}，涉及画板：${(item.affectedScenes ?? [item.sceneId]).join('、')}`
+        const sharedPart = isShared
+          ? `；改共享源头（组件/样式类/设计变量，勿硬写元素；若备注/说明要求只改这一个，以说明为准），命中规则：${item.ruleSelector || '同类降级匹配'}，受影响个数：${item.affectedCount ?? 1}，涉及画板：${(item.affectedScenes ?? [item.sceneId]).join('、')}`
           : '';
         const notePart = item.note ? `；说明：${item.note}` : '';
         lines.push(`${index + 1}. [样式] ${target} (${item.selector || '-'})：${item.label || item.prop} ${item.before ?? '—'} → ${item.after ?? '—'}${tokenPart}${sharedPart}${notePart}`);

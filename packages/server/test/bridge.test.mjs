@@ -1122,7 +1122,9 @@ test('resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签
   const rpc = async (cmd, payload) => {
     const id = String(replies.length);
     await send({ id, type: 'request', cmd, payload });
-    return replies.find(r => r.id === id).result;
+    const reply = replies.find(r => r.id === id);
+    if (reply?.error) throw new Error(reply.error);
+    return reply.result;
   };
 
   // 1. 语义类规则：命中 .card（3 个元素）
@@ -1162,4 +1164,161 @@ test('resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签
   assert.equal(fallback.mode, 'fallback');
   assert.equal(typeof fallback.fallbackSignature, 'string');
   assert.equal(fallback.count, 3);
+});
+
+test('连续二次编辑同一属性仍保持共享规则且一次撤销全还原、不误伤非目标元素、Tailwind 转义类与多声明语义类精确区分', async () => {
+  const source = await readFile(new URL('../bridge.js', import.meta.url), 'utf8');
+  const origin = 'http://localhost:4321';
+  const listeners = new Map();
+  const replies = [];
+  const parent = { postMessage: data => replies.push(data) };
+
+  const makeStyle = (init = {}) => {
+    const map = new Map(Object.entries(init).map(([k, v]) => [k, { value: String(v), priority: '' }]));
+    return {
+      get length() { return map.size; },
+      item: i => [...map.keys()][i] ?? '',
+      getPropertyValue: name => map.get(name)?.value || '',
+      getPropertyPriority: name => map.get(name)?.priority || '',
+      setProperty: (name, value, priority = '') => map.set(name, { value: String(value), priority }),
+      removeProperty: name => map.delete(name),
+    };
+  };
+  const makeEl = (id, classes, tag = 'div', initInline = {}) => {
+    const classSet = new Set(classes);
+    const el = {
+      nodeType: 1,
+      localName: tag,
+      tagName: tag.toUpperCase(),
+      id,
+      isConnected: true,
+      classList: classSet,
+      style: makeStyle(initInline),
+      getAttribute: name => (name === 'id' ? id : name === 'style' ? '' : null),
+      getBoundingClientRect: () => ({ left: 10, top: 10, width: 100, height: 40 }),
+      getClientRects: () => [1],
+      closest: () => null,
+      parentElement: null,
+      matches: sel => {
+        if (sel === `#${id}`) return true;
+        if (sel === '*') return true;
+        if (sel === '.list > div') return tag === 'div' && el.parentElement?.classList?.has('list');
+        if (sel === '.a *') return Boolean(el.parentElement?.classList?.has('a'));
+        if (sel.startsWith('.')) {
+          const raw = sel.slice(1).replace(/\\(.)/g, '$1');
+          return classSet.has(raw);
+        }
+        return false;
+      },
+    };
+    return el;
+  };
+
+  const listParent = makeEl('list-wrap', ['list']);
+  const aParent = makeEl('a-wrap', ['a']);
+  const c1 = makeEl('c1', ['card']);
+  const c2 = makeEl('c2', ['card']);
+  const foreignAtSameSelector = makeEl('foreign', ['other']);
+  const twArbitrary = makeEl('tw1', ['rounded-[4px]']);
+  const twFraction = makeEl('tw2', ['w-1/2']);
+  const twTruncate = makeEl('tw3', ['truncate']);
+  const borderCard = makeEl('bc1', ['border-card']);
+  const borderCard2 = makeEl('bc2', ['border-card']);
+  const listDiv = makeEl('ld1', []);
+  listDiv.parentElement = listParent;
+  const aChild = makeEl('ac1', ['inner']);
+  aChild.parentElement = aParent;
+  const noClassEl = makeEl('nc1', []);
+
+  const allEls = [c1, c2, foreignAtSameSelector, twArbitrary, twFraction, twTruncate, borderCard, borderCard2, listDiv, aChild, noClassEl];
+  const bySelector = Object.fromEntries(allEls.map(el => [`#${el.id}`, el]));
+  // 模拟跨画板复用同一位置选择器，但目标元素并不匹配 .card
+  bySelector['#same-pos-non-card'] = foreignAtSameSelector;
+
+  const makeRule = (selectorText, decls) => ({
+    type: 1,
+    selectorText,
+    style: makeStyle(decls),
+  });
+  let sheets = [
+    { get cssRules() { throw new Error('SecurityError'); } }, // 跨域字体表在前，不应阻塞后续可读表
+    {
+      cssRules: [
+        makeRule('.card', { 'border-radius': '8px', padding: '12px' }),
+        makeRule('.rounded-\\[4px\\]', { 'border-radius': '4px' }),
+        makeRule('.w-1\\/2', { width: '50%' }),
+        makeRule('.truncate', { overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }),
+        makeRule('.border-card', { 'border-radius': '10px', 'border-color': '#cbd5e1' }),
+        makeRule('.list > div', { margin: '4px' }),
+        makeRule('.a *', { color: 'rgb(1, 2, 3)' }),
+      ],
+    },
+  ];
+  const document = {
+    documentElement: { scrollWidth: 390, scrollHeight: 844, clientWidth: 390, clientHeight: 844, hasAttribute: () => false, setAttribute() {}, getAttribute: () => null, append() {}, style: {} },
+    currentScript: { dataset: { miyooCanvasOrigin: origin } },
+    querySelector: sel => bySelector[sel] || null,
+    querySelectorAll: sel => allEls.filter(el => el.matches(sel)),
+    addEventListener() {},
+    createElement: () => ({ setAttribute() {}, style: {}, remove() {}, attachShadow: () => ({ append() {} }) }),
+    get styleSheets() { return sheets; },
+  };
+  const location = { href: origin + '/', pathname: '/', search: '', hash: '' };
+  const window = { parent, addEventListener: (name, fn) => listeners.set(name, fn) };
+  runInNewContext(source, {
+    window, document, MutationObserver: class { observe() {} }, requestAnimationFrame() {}, location,
+    history: { pushState() {} }, devicePixelRatio: 1,
+    CSS: { supports: () => true },
+    getComputedStyle: el => ({ getPropertyValue: prop => el?.style?.getPropertyValue(prop) || '8px' }),
+  });
+
+  const send = data => listeners.get('message')({ source: parent, origin, data: {
+    channel: 'miyoo-bridge/1', frameId: 'frame', token: 'secret', ...data,
+  } });
+  await send({ type: 'init' });
+  const rpc = async (cmd, payload) => {
+    const id = String(replies.length);
+    await send({ id, type: 'request', cmd, payload });
+    const reply = replies.find(r => r.id === id);
+    if (reply?.error) throw new Error(reply.error);
+    return reply.result;
+  };
+
+  // 1. 连续二次编辑同一元素同一属性：首次编辑后再次 resolveSharedStyle 仍应命中 .card 规则，而非误判 single/inline
+  assert.equal((await rpc('resolveSharedStyle', { selector: '#c1', prop: 'borderRadius' })).mode, 'rule');
+  await rpc('applyStyles', { selector: '#c1', patch: { borderRadius: '16px' }, ruleSelector: '.card' });
+  const secondResolve = await rpc('resolveSharedStyle', { selector: '#c1', prop: 'borderRadius' });
+  assert.equal(secondResolve.mode, 'rule');
+  assert.equal(secondResolve.ruleSelector, '.card');
+  await rpc('applyStyles', { selector: '#c1', patch: { borderRadius: '24px' }, ruleSelector: '.card' });
+  assert.equal(c1.style.getPropertyValue('border-radius'), '24px');
+  assert.equal(c2.style.getPropertyValue('border-radius'), '24px');
+  // 一次撤销全部还原
+  await rpc('applyStyles', { selector: '#c1', patch: { borderRadius: null }, ruleSelector: '.card' });
+  assert.equal(c1.style.getPropertyValue('border-radius'), '');
+  assert.equal(c2.style.getPropertyValue('border-radius'), '');
+
+  // 2. 非 targets 元素即使匹配 patch.selector 也不得被误改
+  const nonTargetRes = await rpc('applyStyles', {
+    selector: '#same-pos-non-card',
+    patch: { borderRadius: '30px' },
+    ruleSelector: '.card',
+  });
+  assert.equal(foreignAtSameSelector.style.getPropertyValue('border-radius'), '');
+  assert.equal(nonTargetRes.affectedCount, 2);
+
+  // 3. Tailwind 转义类、atomic 工具类与组合末段通配/裸标签退回 single，多声明语义类 .border-card 保持 rule
+  assert.equal((await rpc('resolveSharedStyle', { selector: '#tw1', prop: 'borderRadius' })).reason, 'utility-class');
+  assert.equal((await rpc('resolveSharedStyle', { selector: '#tw2', prop: 'width' })).reason, 'utility-class');
+  assert.equal((await rpc('resolveSharedStyle', { selector: '#tw3', prop: 'overflow' })).reason, 'utility-class');
+  assert.equal((await rpc('resolveSharedStyle', { selector: '#ld1', prop: 'margin' })).reason, 'bare-tag');
+  assert.equal((await rpc('resolveSharedStyle', { selector: '#ac1', prop: 'color' })).reason, 'wildcard');
+  const borderCardRes = await rpc('resolveSharedStyle', { selector: '#bc1', prop: 'borderRadius' });
+  assert.equal(borderCardRes.mode, 'rule');
+  assert.equal(borderCardRes.ruleSelector, '.border-card');
+
+  // 4. 跨域表存在且无可读规则命中时，无类名元素不降级为全裸标签匹配
+  const noClassRes = await rpc('resolveSharedStyle', { selector: '#nc1', prop: 'borderRadius' });
+  assert.equal(noClassRes.mode, 'single');
+  assert.equal(noClassRes.reason, 'no-classes');
 });

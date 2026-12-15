@@ -197,12 +197,12 @@ test('水合仅保留未验证或待返修的样式项，支持多路由与 Toke
 
 test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备注更新', () => {
   const prev = hydrateDraftsFromSheet([
-    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', status: 'pending' },
+    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', scopeMode: 'rule', ruleSelector: '.title', status: 'pending' },
     { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', status: 'pending' },
     { id: '3', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#price', prop: 'fontSize', before: '14px', after: '18px', status: 'pending' },
   ]);
   const noteOnly = hydrateDraftsFromSheet([
-    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', note: '加大标题', status: 'pending' },
+    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', scopeMode: 'rule', ruleSelector: '.title', note: '加大标题', status: 'pending' },
     { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', note: '加大标题', status: 'pending' },
     { id: '3', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#price', prop: 'fontSize', before: '14px', after: '18px', status: 'pending' },
   ]);
@@ -220,6 +220,7 @@ test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备
   const homeRemoved = delDiff.removedByPage.find(entry => entry.page.sceneId === 'home');
   assert.equal(homeRemoved.pageRemoved, false);
   assert.deepEqual([...homeRemoved.removedSelectors.entries()], [['#title', ['fontSize']]]);
+  assert.deepEqual(homeRemoved.removedGroups, [{ selector: '#title', ruleSelector: '.title', fallbackSignature: null, props: ['fontSize'] }]);
   const shopRemoved = delDiff.removedByPage.find(entry => entry.page.sceneId === 'shop');
   assert.equal(shopRemoved.pageRemoved, true);
 });

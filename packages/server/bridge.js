@@ -1053,11 +1053,14 @@
   }
 
   const DYNAMIC_PSEUDO_RE = /:(?:hover|active|focus|focus-visible|focus-within|visited|target)\b|::/;
-  const UTILITY_CLASS_RE = /^\.(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|w|h|min-w|max-w|min-h|max-h|text|bg|border|rounded|flex|grid|gap|items|justify|font|leading|tracking|opacity|shadow|z|top|right|bottom|left|inset|overflow|block|inline|hidden|relative|absolute|fixed|sticky|cursor|select|pointer-events|transition|duration|ease)(?:-|$)/i;
+  const SINGLE_CLASS_RE = /^\.(?:\\.|[^\s>+~,:.[\]#])+$/;
+  const SEMANTIC_COMPONENT_RE = /(?:^|[-_])(?:card|btn|button|title|header|footer|panel|modal|dialog|item|nav|menu|tab|badge|tag|chip|alert|toast|input|field|list|table|row|cell|avatar|icon|logo|hero|section|container|wrapper|box|layout)(?:$|[-_])/i;
+  const UTILITY_CLASS_RE = /^\.(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|w|h|min-w|max-w|min-h|max-h|text|bg|border|rounded|flex|grid|gap|items|justify|font|leading|tracking|opacity|shadow|z|top|right|bottom|left|inset|overflow|block|inline|hidden|relative|absolute|fixed|sticky|cursor|select|pointer-events|transition|duration|ease|truncate|size|space-x|space-y)(?:-|$)/i;
 
   function computeFallbackSignature(el) {
     if (!el || el.nodeType !== 1) return null;
     const classes = [...el.classList].sort();
+    if (!classes.length) return null;
     const parent = el.parentElement;
     return JSON.stringify({
       tag: el.localName,
@@ -1072,8 +1075,8 @@
     if (typeof rawSig === 'string') {
       try { sig = JSON.parse(rawSig); } catch { return []; }
     }
-    if (!sig?.tag) return [];
-    const clsKey = (sig.classes || []).join(' ');
+    if (!sig?.tag || !sig.classes?.length) return [];
+    const clsKey = sig.classes.join(' ');
     const parentClsKey = (sig.parentClasses || []).join(' ');
     const out = [];
     for (const el of document.querySelectorAll(sig.tag)) {
@@ -1090,22 +1093,46 @@
 
   function isGuardedSelector(selector, rule) {
     const trimmed = (selector || '').trim();
-    if (!trimmed || trimmed === '*' || /^\*(?:\s|$)/.test(trimmed)) return 'wildcard';
-    if (/^[a-z][a-z0-9-]*$/i.test(trimmed)) return 'bare-tag';
-    if (rule?.style?.length <= 4 && /^\.[a-z0-9_-]+$/i.test(trimmed) && UTILITY_CLASS_RE.test(trimmed)) {
-      return 'utility-class';
+    if (!trimmed || trimmed === '*' || /(?:^|[\s>+~])\*$/.test(trimmed)) return 'wildcard';
+    if (/^[a-z][a-z0-9-]*$/i.test(trimmed) || /(?:^|[\s>+~])[a-z][a-z0-9-]*$/i.test(trimmed)) return 'bare-tag';
+    if (SINGLE_CLASS_RE.test(trimmed)) {
+      if (trimmed.includes('\\')) return 'utility-class';
+      const name = trimmed.slice(1);
+      const declCount = rule?.style?.length ?? 0;
+      if (!SEMANTIC_COMPONENT_RE.test(name) && (declCount === 1 || (declCount <= 4 && UTILITY_CLASS_RE.test(trimmed)))) {
+        return 'utility-class';
+      }
     }
     return null;
+  }
+
+  function readOriginalInline(el, prop, cssProp) {
+    const orig = originals.get(el);
+    const family = styleFamily(prop);
+    if (orig && (orig.tracked.has(prop) || orig.inline.has(family))) {
+      const decls = orig.inline.get(family)?.declarations ?? [];
+      const direct = decls.find(([name]) => name === cssProp);
+      if (direct) return { value: direct[1]?.trim() ?? '', important: direct[2] === 'important' };
+      const parts = shorthandParts[prop] || [];
+      const matched = decls.filter(([name, value]) => value?.trim() && (parts.includes(name) || relatedShorthands[family]?.includes(name)));
+      if (matched.length) {
+        return { value: matched[0][1].trim(), important: matched.some(([, , priority]) => priority === 'important') };
+      }
+      return { value: '', important: false };
+    }
+    return {
+      value: el.style?.getPropertyValue(cssProp)?.trim() ?? '',
+      important: el.style?.getPropertyPriority(cssProp) === 'important',
+    };
   }
 
   function resolveEffectiveRule(el, prop) {
     if (!el || el.nodeType !== 1) return { mode: 'single', reason: 'no-element', count: 1 };
     const cssProp = properties[prop] || prop;
-    const inlineVal = el.style?.getPropertyValue(cssProp)?.trim() ?? '';
-    const inlineImportant = el.style?.getPropertyPriority(cssProp) === 'important';
+    const { value: inlineVal, important: inlineImportant } = readOriginalInline(el, prop, cssProp);
     if (inlineVal && inlineImportant) return { mode: 'single', reason: 'inline', count: 1 };
 
-    let bestImp = null, bestNorm = null, order = 0;
+    let bestImp = null, bestNorm = null, order = 0, hasUnreadableSheet = false;
     const visited = new Set();
     function record(selector, priority, specificity, rule) {
       const candidate = { selector, specificity, order, rule };
@@ -1132,34 +1159,37 @@
             }
           }
         } else if (rule.type === 3 && rule.styleSheet) {
-          if (!scanSheet(rule.styleSheet)) return false;
+          scanSheet(rule.styleSheet);
         } else if (rule.type === 4) {
           const cond = rule.conditionText || rule.media?.mediaText;
-          if (!cond || matchMedia(cond).matches) { if (!scanRules(rule.cssRules)) return false; }
+          if (!cond || matchMedia(cond).matches) scanRules(rule.cssRules);
         } else if (rule.type === 12) {
-          if (rule.conditionText && CSS.supports(rule.conditionText)) { if (!scanRules(rule.cssRules)) return false; }
+          if (rule.conditionText && CSS.supports(rule.conditionText)) scanRules(rule.cssRules);
         } else if (rule.cssRules) {
-          if (!scanRules(rule.cssRules)) return false;
+          scanRules(rule.cssRules);
         }
       }
-      return true;
     }
     function scanSheet(sheet) {
-      if (!sheet || sheet.disabled || visited.has(sheet)) return true;
+      if (!sheet || sheet.disabled || visited.has(sheet)) return;
       visited.add(sheet);
       let rules;
-      try { rules = sheet.cssRules; } catch { return false; }
-      return scanRules(rules);
+      try { rules = sheet.cssRules; } catch { hasUnreadableSheet = true; return; }
+      scanRules(rules);
     }
     for (const sheet of document.styleSheets) {
-      if (!scanSheet(sheet)) {
-        const sig = computeFallbackSignature(el);
-        return { mode: 'fallback', fallbackSignature: sig, count: matchFallbackSignature(sig).length || 1 };
-      }
+      scanSheet(sheet);
     }
     if (inlineVal && !bestImp) return { mode: 'single', reason: 'inline', count: 1 };
     const winner = bestImp || bestNorm;
-    if (!winner) return { mode: 'single', reason: 'no-rule', count: 1 };
+    if (!winner) {
+      if (hasUnreadableSheet) {
+        const sig = computeFallbackSignature(el);
+        if (!sig) return { mode: 'single', reason: 'no-classes', count: 1 };
+        return { mode: 'fallback', fallbackSignature: sig, count: matchFallbackSignature(sig).length || 1 };
+      }
+      return { mode: 'single', reason: 'no-rule', count: 1 };
+    }
     const guard = isGuardedSelector(winner.selector, winner.rule);
     if (guard) return { mode: 'single', reason: guard, ruleSelector: winner.selector, count: 1 };
     let count = 1;
@@ -2136,9 +2166,10 @@
       }
       const { route, ruleSelector, fallbackSignature, highlightShared, ...patch } = payload;
       if (ruleSelector || fallbackSignature) {
-        const primaryEl = find(patch.selector);
-        const primaryResult = primaryEl ? applyStyles(patch, primaryEl) : null;
         const targets = findSharedTargets({ selector: patch.selector, ruleSelector, fallbackSignature });
+        const foundPrimary = find(patch.selector);
+        const primaryEl = foundPrimary && targets.includes(foundPrimary) ? foundPrimary : null;
+        const primaryResult = primaryEl ? applyStyles(patch, primaryEl) : null;
         for (const el of targets) {
           if (el !== primaryEl) applyStyles(patch, el, true);
         }
