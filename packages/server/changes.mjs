@@ -124,7 +124,7 @@ function reconcileInFlightDoc(doc, { serverInstanceId = null, now = new Date().t
       status: BATCH_STATUS.UNCONFIRMED,
       deliveryState: 'notified_unconfirmed',
       errorReason: 'interrupted_during_send',
-      errorMessage: '服务在宿主投递过程中断，无法确认是否已受理，请先核对状态或确认废止后再重发',
+      errorMessage: '发送过程中服务中断，暂无法确认对方是否收到，请先重新确认或放弃重发',
       updatedAt: now,
     };
   });
@@ -1162,7 +1162,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
         reject(409, 'IN_FLIGHT', '条目所属批次正在投递中，请等待结算后再重新打开');
       }
       if (oldBatch && oldBatch.status === BATCH_STATUS.UNCONFIRMED) {
-        reject(409, 'UNCONFIRMED_BATCH_PENDING', '条目所属批次处于未确认状态，请先确认废止该批次后再重新打开');
+        reject(409, 'UNCONFIRMED_BATCH_PENDING', '该修改所属批次尚未确认是否送达，请先重新确认或放弃重发后再重新打开');
       }
     }
     const hadDelivery = (target.deliveredRevision ?? 0) > 0 || Boolean(oldBatchId);
@@ -1780,7 +1780,7 @@ export async function notifyChanges({
       if (!deliverable.length) {
         const pendingUnconfirmed = synced.batches.find(batch => batch.status === BATCH_STATUS.UNCONFIRMED);
         if (pendingUnconfirmed) {
-          reject(409, 'UNCONFIRMED_BATCH_PENDING', '存在未确认回执的派单批次，请重试或显式确认废止后再重新通知', {
+          reject(409, 'UNCONFIRMED_BATCH_PENDING', '上一批消息暂未收到确认回执，请先重新确认或放弃重发后再通知', {
             batchId: pendingUnconfirmed.batchId,
           });
         }
@@ -1999,7 +1999,7 @@ export async function retryBatchDelivery({
       const reason = receipt?.state === 'receipt_expired'
         ? 'receipt_expired'
         : (receipt?.requestId ? 'replay_mismatch' : 'receipt_missing');
-      reject(409, reason.toUpperCase(), '缺少同调用方/同目标/同命令参数的有效宿主 requestId 回执，已阻止盲重发第二条消息', {
+      reject(409, reason.toUpperCase(), '缺少与当前发送一致的有效确认回执，为避免重复发送已拦截本次重发', {
         reason,
         deliveryState: 'notified_unconfirmed',
         batchId,

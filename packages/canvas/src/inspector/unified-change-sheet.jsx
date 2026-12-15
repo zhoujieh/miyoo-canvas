@@ -276,7 +276,7 @@ function ChangeItemRow({
       </Text>
     )}
 
-    {!isHistory && !isInFlight && (verifiable || canReply) && (
+    {!isHistory && (verifiable || canReply) && (
       <div className="change-sheet-row-actions">
         {verifiable && (
           <Button size="sm" variant="secondary" className="ui-verify-button" label="标记已验证"

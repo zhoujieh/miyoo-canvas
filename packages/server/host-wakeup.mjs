@@ -353,7 +353,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false } = {}) {
       definiteNotSent: false,
       unconfirmed: true,
       reason: 'timeout',
-      message: '宿主唤醒超时，无法确认消息是否已受理，请先核对状态再重放或确认废止',
+      message: '发送超时，暂无法确认对方是否收到，请先重新确认或放弃重发',
     };
   }
   if (isReplay && /receipt|expired|unknown request|not found/i.test(combined)) {
@@ -363,7 +363,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false } = {}) {
       unconfirmed: true,
       receiptExpired: true,
       reason: 'receipt_expired',
-      message: '宿主未保留该 requestId 的重放回执（可能已过期），已拒绝盲发第二条消息',
+      message: '原消息的确认回执已失效或过期，为避免重复发送已拦截本次重发',
     };
   }
   if (/terminal/i.test(combined)) {

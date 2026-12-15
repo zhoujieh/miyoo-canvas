@@ -861,3 +861,55 @@ test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽
   assert.match(html, /ui-verify-button/);
   assert.match(html, /change-sheet-panel-body/);
 });
+
+test('#76 NOTIFIED 与 ACKED 条目保留「评论」追加入口且不显示「标记已验证」', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const state = createChangeSheetState({
+    projectId: 'proj-mall',
+    items: [
+      {
+        id: 'style:detail::#buy::color',
+        kind: 'style',
+        sceneId: 'detail',
+        sceneTitle: '商品详情页',
+        route: '/detail',
+        selector: '#buy',
+        elementText: '立即购买',
+        prop: 'color',
+        label: '文字颜色',
+        before: '#111',
+        after: '#222',
+        status: 'notified',
+        revision: 1,
+        deliveredRevision: 1,
+      },
+      {
+        id: 'comment:c-acked',
+        kind: 'comment',
+        annotationId: 'c-acked',
+        sceneId: 'detail',
+        sceneTitle: '商品详情页',
+        route: '/detail',
+        elementText: '价格区',
+        text: '调整字号层级',
+        author: 'Jee',
+        status: 'acked',
+        revision: 1,
+        deliveredRevision: 1,
+      },
+    ],
+  });
+
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    authorProfile: { name: 'Jee' },
+    onChangeAuthorName: () => {},
+  }));
+
+  const actionContainers = html.match(/<div class="change-sheet-row-actions">[\s\S]*?<\/div>/g) ?? [];
+  assert.equal(actionContainers.length, 2, 'NOTIFIED 和 ACKED 条目均应渲染操作区');
+  assert.ok(actionContainers.every(block => block.includes('评论') && block.includes('<button')),
+    'NOTIFIED 和 ACKED 条目操作区均应包含「评论」按钮');
+  assert.doesNotMatch(html, /ui-verify-button/);
+});
