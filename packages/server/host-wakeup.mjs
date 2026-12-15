@@ -398,7 +398,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false } = {}) {
     definiteNotSent: false,
     unconfirmed: true,
     reason: 'delivery_unconfirmed',
-    message: combined.trim().split('\n')[0] || '宿主投递返回异常状态，无法确认是否已送达，已进入未确认保护状态',
+    message: combined.trim().split('\n')[0] || '发送过程出现异常，暂无法确认是否已送达',
   };
 }
 
@@ -497,7 +497,7 @@ export function createOrcaHostAdapter({
             reason: typeof sendResult?.reason === 'string' && sendResult.reason.trim()
               ? sendResult.reason.trim()
               : (requestId ? 'delivery_unconfirmed' : 'receipt_missing'),
-            message: sendResult?.message || '宿主已返回但未确认受理完成，已进入未确认保护状态',
+            message: sendResult?.message || '对方已收到请求，但暂未确认开始处理',
           };
         }
         if (!parsed || !requestId) {
@@ -507,7 +507,7 @@ export function createOrcaHostAdapter({
             unconfirmed: true,
             requestId: null,
             reason: 'receipt_missing',
-            message: '宿主已响应但未返回有效 requestId，已进入未确认保护状态',
+            message: '消息已发出，但暂未收到对方的确认回执',
           };
         }
         return {

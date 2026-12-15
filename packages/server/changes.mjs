@@ -1353,7 +1353,7 @@ async function executeHostDeliveryAndSettle({
           unconfirmed: true,
           requestId: null,
           reason: 'empty_host_result',
-          message: '宿主适配器未返回有效结果，已进入未确认保护状态',
+          message: '发送后暂未收到有效回执，无法确认是否已送达',
         };
       }
       return result;

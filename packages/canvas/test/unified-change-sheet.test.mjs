@@ -454,8 +454,9 @@ test('canVerifyItem 与服务端水合严格校验可验证态并支持超时未
   }));
   assert.match(html, /未找到 cart-web Agent 绑定/);
   assert.match(html, /当前页面未找到目标元素/);
-  assert.match(html, /校验回执并安全重试/);
-  assert.match(html, /确认重复风险并废止重发/);
+  assert.match(html, /重新确认/);
+  assert.match(html, /放弃重发/);
+  assert.doesNotMatch(html, /requestId|未确认保护状态/);
   assert.doesNotMatch(html, /标记已验证/);
 });
 
@@ -800,4 +801,63 @@ test('#39 仅未发送的样式草稿行提供单条删除按钮，且 deleteSty
     { op: 'deleteStyleDraft', id: pendingStyle.id, projectId: 'proj-mall' },
     { op: 'deleteStyleDraft', id: pendingStyle.id, projectId: 'proj-mall' },
   ]);
+});
+
+test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽标、类型标签与统一验证按钮', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const encodedRoute = '/%E9%A1%B5%E9%9D%A2/%E8%AF%A6%E6%83%85?tab=%E8%A7%84%E6%A0%BC';
+  const state = createChangeSheetState({
+    projectId: 'proj-mall',
+    items: [
+      {
+        id: 'style:detail::#buy::color',
+        kind: 'style',
+        sceneId: 'detail',
+        sceneTitle: '商品详情页超长画板标题测试单行省略展示',
+        route: encodedRoute,
+        device: { w: 390, h: 844 },
+        selector: '#buy',
+        elementText: '立即购买',
+        prop: 'color',
+        label: '文字颜色',
+        before: '#111',
+        after: '#222',
+        status: 'done',
+        revision: 1,
+        deliveredRevision: 1,
+      },
+      {
+        id: 'comment:c-1',
+        kind: 'comment',
+        annotationId: 'c-1',
+        sceneId: 'detail',
+        sceneTitle: '商品详情页超长画板标题测试单行省略展示',
+        route: encodedRoute,
+        device: { w: 390, h: 844 },
+        elementText: '价格区',
+        text: '调整字号层级',
+        author: 'Jee',
+        status: 'pending',
+        revision: 1,
+        deliveredRevision: 0,
+      },
+    ],
+  });
+
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    authorProfile: { name: 'Jee' },
+    onChangeAuthorName: () => {},
+  }));
+
+  assert.doesNotMatch(html, /评论身份/);
+  assert.match(html, /2 待办/);
+  assert.match(html, /390×844/);
+  assert.match(html, /\/页面\/详情\?tab=规格/);
+  assert.doesNotMatch(html, /%E9%A1%B5%E9%9D%A2/);
+  assert.match(html, /属性/);
+  assert.match(html, /评论/);
+  assert.match(html, /ui-verify-button/);
+  assert.match(html, /change-sheet-panel-body/);
 });

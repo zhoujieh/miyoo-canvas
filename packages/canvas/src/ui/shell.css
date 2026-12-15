@@ -736,3 +736,18 @@ html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-toke
   background: color-mix(in srgb, var(--colors-primary) 94%, var(--colors-on-primary));
   color: var(--colors-on-primary);
 }
+.ui-button.ui-verify-button {
+  min-block-size: var(--grid-action);
+  block-size: var(--grid-action);
+  padding-inline: var(--spacing-sm);
+  gap: var(--spacing-xs);
+  font: var(--typography-label);
+  color: var(--colors-success);
+  background-color: color-mix(in srgb, var(--colors-success) 12%, transparent);
+  flex: none;
+  white-space: nowrap;
+}
+.ui-button.ui-verify-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
+  color: var(--colors-success);
+}
