@@ -15,6 +15,7 @@ const EXPERIENCE_ONLY = new Set(['icon-motion.mjs', 'live-boards-perf.mjs', 'mar
 const QUICK_SCRIPTS = [
   ['cross-page-drafts.mjs'],
   ['agent-presence.mjs'],
+  ['auto-presence-glow.mjs'],
   ['safe-area-auto-ack.mjs'],
   ['overlays-toggle.mjs'],
   ['onboarding.mjs'],
@@ -32,6 +33,7 @@ const FULL_SCRIPTS = [
   ['overlays-toggle.mjs'],
   ['inspect-bridge.mjs'],
   ['agent-presence.mjs'],
+  ['auto-presence-glow.mjs'],
   ['drag-boards.mjs'],
   ['onboarding.mjs'],
   ['multi-preview.mjs'],

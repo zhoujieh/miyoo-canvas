@@ -784,7 +784,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
-        <Canvas key={scene.id} scene={scene} agents={agents} selected={selected} onSelect={(id, user = true) => {
+        <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
+            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selected} onSelect={(id, user = true) => {
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
             if (user && mode === 'preview') {

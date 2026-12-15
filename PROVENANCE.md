@@ -179,6 +179,7 @@
 - `packages/canvas/src/workspace/workspace-slots.jsx`
 - `packages/canvas/src/workspace/workspace-tabs.jsx`
 - `packages/canvas/src/agents/agent-cursors.jsx`
+- `packages/canvas/src/agents/agent-element-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
 - `packages/canvas/src/agents/agent-presence.jsx`
 - `packages/canvas/src/agents/agent-status-pill.jsx`

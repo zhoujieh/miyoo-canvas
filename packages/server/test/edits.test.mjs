@@ -82,7 +82,7 @@ test('成功的画板和布局 PATCH 合成光标，失败的写入不广播', a
   assert.equal((await send('canvas', etags.canvas, { scene, changes: { 'x-agent-status': 'building' } }, headers)).status, 200);
   const [agent] = await agents();
   assert.deepEqual({ ...agent, expiresAt: undefined }, {
-    agentId: 'agent:edit', name: 'Codex · 首页', color: '#345abc', boardId: scene, action: 'generating', ttlMs: 6000,
+    agentId: 'agent:edit', name: 'Codex · 首页', color: '#345abc', boardId: scene, action: 'generating', ttlMs: 30000,
     expiresAt: undefined,
   });
   assert.equal((await send('layout', etags.layout, {

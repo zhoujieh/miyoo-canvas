@@ -1,8 +1,15 @@
+export const PRESENCE_MAX_TTL_MS = 600_000;
+export const ANNOUNCE_WRITE_TTL_MS = 30_000;
+export const DONE_LINGER_TTL_MS = 2_500;
 const maxAgents = 32;
 const maxBytes = 16 * 1024;
 const palette = ['#7c3aed', '#0369a1', '#047857', '#be185d', '#b45309', '#4338ca', '#b91c1c', '#0e7490'];
-const actions = ['thinking', 'generating', 'editing', 'reviewing', 'idle'];
-const fields = ['agentId', 'name', 'color', 'sceneId', 'boardId', 'x', 'y', 'action', 'label', 'ttlMs'];
+const actions = ['thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'];
+const fields = [
+  'agentId', 'name', 'color', 'agentType', 'sceneId', 'boardId',
+  'x', 'y', 'action', 'label', 'ttlMs',
+  'selector', 'itemId', 'batchId', 'route', 'anchor',
+];
 const chars = (value, min, max) => typeof value === 'string' && [...value].length >= min && [...value].length <= max;
 export const validAgentId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(value);
 
@@ -24,19 +31,49 @@ function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
     throw new PresenceError(422, '光标状态字段无效');
   }
-  const { agentId, name, color, sceneId, boardId, x, y, action = 'editing', label, ttlMs = 12000 } = input;
+  const {
+    agentId, name, color, agentType, sceneId, boardId, x, y,
+    action = 'editing', label, ttlMs = 12000,
+    selector, itemId, batchId, route, anchor,
+  } = input;
   const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
+  const validAnchor = anchor === undefined || (
+    Boolean(anchor) && typeof anchor === 'object' && !Array.isArray(anchor)
+    && Number.isFinite(anchor.x) && anchor.x >= 0 && anchor.x <= 1
+    && Number.isFinite(anchor.y) && anchor.y >= 0 && anchor.y <= 1
+  );
   const cleanName = sanitizeDisplayName(name, 40);
+  const cleanType = agentType === undefined || agentType === null ? undefined : sanitizeDisplayName(agentType, 64);
   if (!validAgentId(agentId) || !chars(name, 1, 40) || !cleanName ||
+      (agentType !== undefined && agentType !== null && (!chars(agentType, 1, 64) || !cleanType)) ||
       (color !== undefined && (typeof color !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color))) ||
       (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
-      !position(x) || !position(y) || !actions.includes(action) ||
-      (label !== undefined && !chars(label, 0, 80)) || !Number.isInteger(ttlMs) || ttlMs < 1000 || ttlMs > 60000) {
+      (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, 128)) ||
+      (batchId !== undefined && !chars(batchId, 1, 128)) || (route !== undefined && !chars(route, 1, 256)) ||
+      !validAnchor || !position(x) || !position(y) || !actions.includes(action) ||
+      (label !== undefined && !chars(label, 0, 80)) || !Number.isInteger(ttlMs) || ttlMs < 1000 || ttlMs > PRESENCE_MAX_TTL_MS) {
     throw new PresenceError(422, '光标状态值无效');
   }
   let hash = 0;
   for (const char of agentId) hash = (Math.imul(31, hash) + char.charCodeAt(0)) >>> 0;
-  return { agentId, name: cleanName, color: color ?? palette[hash % palette.length], sceneId, boardId, x, y, action, label, ttlMs };
+  return {
+    agentId,
+    name: cleanName,
+    color: color ?? palette[hash % palette.length],
+    ...(cleanType ? { agentType: cleanType } : {}),
+    sceneId,
+    boardId,
+    x,
+    y,
+    action,
+    label,
+    ttlMs,
+    ...(selector !== undefined ? { selector } : {}),
+    ...(itemId !== undefined ? { itemId } : {}),
+    ...(batchId !== undefined ? { batchId } : {}),
+    ...(route !== undefined ? { route } : {}),
+    ...(anchor !== undefined ? { anchor: { x: anchor.x, y: anchor.y } } : {}),
+  };
 }
 
 export function createPresenceHub(broadcast = () => {}) {
@@ -58,8 +95,36 @@ export function createPresenceHub(broadcast = () => {}) {
       const state = validate(input);
       const now = Date.now();
       prune(now);
-      if (!agents.has(state.agentId) && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
-      const agent = { ...state, expiresAt: now + state.ttlMs };
+      const existing = agents.get(state.agentId);
+      if (!existing && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
+      const preserveChangeContext = Boolean(
+        existing
+        && existing.expiresAt > now
+        && existing.action !== 'done'
+        && (existing.batchId || existing.itemId || existing.selector)
+        && !state.batchId
+        && !state.itemId
+        && !state.selector
+        && state.action !== 'done',
+      );
+      const remaining = preserveChangeContext ? existing.expiresAt - now : 0;
+      const effectiveTtlMs = preserveChangeContext
+        ? Math.min(PRESENCE_MAX_TTL_MS, Math.max(remaining, state.ttlMs))
+        : state.ttlMs;
+      const agent = preserveChangeContext
+        ? {
+            ...state,
+            ...(existing.boardId && !state.boardId ? { boardId: existing.boardId } : {}),
+            ...(existing.sceneId && !state.sceneId ? { sceneId: existing.sceneId } : {}),
+            ...(existing.batchId ? { batchId: existing.batchId } : {}),
+            ...(existing.itemId ? { itemId: existing.itemId } : {}),
+            ...(existing.selector ? { selector: existing.selector } : {}),
+            ...(state.anchor ?? existing.anchor ? { anchor: state.anchor ?? existing.anchor } : {}),
+            ...(state.route ?? existing.route ? { route: state.route ?? existing.route } : {}),
+            ttlMs: Math.ceil(effectiveTtlMs),
+            expiresAt: now + effectiveTtlMs,
+          }
+        : { ...state, expiresAt: now + state.ttlMs };
       agents.set(agent.agentId, agent);
       broadcast(snapshot());
       return agent;
@@ -68,6 +133,12 @@ export function createPresenceHub(broadcast = () => {}) {
       if (!validAgentId(id)) throw new PresenceError(422, 'Agent ID 无效');
       agents.delete(id);
       broadcast(snapshot());
+    },
+    removeIfPresent(id) {
+      if (!validAgentId(id) || !agents.has(id)) return false;
+      agents.delete(id);
+      broadcast(snapshot());
+      return true;
     },
     close() { clearInterval(timer); agents.clear(); },
   };
@@ -97,6 +168,7 @@ export async function handlePresence(hub, request, pathname, origin, {
   overrideAgentId = null,
   defaultName = null,
   defaultColor = null,
+  defaultAgentType = null,
   isProtectedAgentId = null,
 } = {}) {
   const collection = pathname === '/api/presence';
@@ -118,6 +190,7 @@ export async function handlePresence(hub, request, pathname, origin, {
           agentId: overrideAgentId,
           ...(!(typeof base.name === 'string' && sanitizeDisplayName(base.name, 40)) && defaultName ? { name: defaultName } : {}),
           ...(base.color === undefined && defaultColor ? { color: defaultColor } : {}),
+          ...(base.agentType === undefined && defaultAgentType ? { agentType: defaultAgentType } : {}),
         };
         return { status: 200, body: { ok: true, agent: hub.upsert(nextBody) } };
       }
@@ -160,11 +233,95 @@ export function announceWrite(hub, headers, boardId, identityOverride = null) {
       name: cleanName,
       label: header('label'),
       color: header('color') ?? identityOverride?.color,
+      ...(identityOverride?.agentType ? { agentType: identityOverride.agentType } : {}),
       action: header('action'),
       boardId,
-      ttlMs: 6000,
+      ttlMs: ANNOUNCE_WRITE_TTL_MS,
     });
   } catch (error) {
     if (!(error instanceof PresenceError)) throw error;
   }
+}
+
+function normalizeAnchorPoint(item) {
+  const candidate = item?.point && typeof item.point === 'object' ? item.point : item?.anchor;
+  if (!candidate || !Number.isFinite(candidate.x) || !Number.isFinite(candidate.y)) return undefined;
+  return {
+    x: Math.max(0, Math.min(1, candidate.x)),
+    y: Math.max(0, Math.min(1, candidate.y)),
+  };
+}
+
+function resolveItemSelector(item) {
+  if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim().slice(0, 512);
+  if (typeof item?.anchor?.target === 'string' && item.anchor.target.trim()) return item.anchor.target.trim().slice(0, 512);
+  return undefined;
+}
+
+export function deriveBatchPresence({
+  agentId,
+  name,
+  color,
+  agentType,
+  batchId,
+  items = [],
+  ttlMs = PRESENCE_MAX_TTL_MS,
+  doneTtlMs = DONE_LINGER_TTL_MS,
+} = {}) {
+  if (!validAgentId(agentId)) return { mode: 'clear' };
+  const safeName = sanitizeDisplayName(name, 40) ?? agentId.slice(0, 40);
+  const safeType = agentType ? sanitizeDisplayName(agentType, 64) : undefined;
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const nextItem = list.find(item => item.status !== 'done' && item.status !== 'verified' && !item.legacyResolved);
+  if (nextItem) {
+    const boardId = nextItem.boardId ?? nextItem.sceneId;
+    const selector = resolveItemSelector(nextItem);
+    const anchor = normalizeAnchorPoint(nextItem);
+    const route = typeof nextItem.route === 'string' && nextItem.route ? nextItem.route.slice(0, 256) : undefined;
+    return {
+      mode: 'active',
+      payload: {
+        agentId,
+        name: safeName,
+        ...(color ? { color } : {}),
+        ...(safeType ? { agentType: safeType } : {}),
+        ...(boardId ? { boardId } : {}),
+        ...(nextItem.sceneId ? { sceneId: nextItem.sceneId } : {}),
+        ...(nextItem.id ? { itemId: nextItem.id } : {}),
+        ...(batchId ? { batchId } : {}),
+        ...(selector ? { selector } : {}),
+        ...(anchor ? { anchor, x: anchor.x, y: anchor.y } : {}),
+        ...(route ? { route } : {}),
+        action: 'editing',
+        ttlMs,
+      },
+    };
+  }
+  const lastItem = [...list].reverse().find(item => item.boardId ?? item.sceneId);
+  const boardId = lastItem?.boardId ?? lastItem?.sceneId;
+  if (!boardId) return { mode: 'clear' };
+  return {
+    mode: 'done',
+    payload: {
+      agentId,
+      name: safeName,
+      ...(color ? { color } : {}),
+      ...(safeType ? { agentType: safeType } : {}),
+      boardId,
+      ...(lastItem?.sceneId ? { sceneId: lastItem.sceneId } : {}),
+      ...(batchId ? { batchId } : {}),
+      action: 'done',
+      ttlMs: doneTtlMs,
+    },
+  };
+}
+
+export function applyBatchPresence(hub, options) {
+  if (!hub) return null;
+  const derived = deriveBatchPresence(options);
+  if (derived.mode === 'clear') {
+    if (validAgentId(options?.agentId)) hub.removeIfPresent?.(options.agentId);
+    return derived;
+  }
+  return { ...derived, agent: hub.upsert(derived.payload) };
 }

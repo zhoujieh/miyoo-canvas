@@ -1,11 +1,16 @@
-import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
-import { Glyph } from '../ui/icons';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { PerfectCursor } from 'perfect-cursors';
-import { agentAction, cursorWorldPoint } from './agent-presence';
+import {
+  agentAction,
+  resolveAgentCursorPosition,
+  resolveElementWorldBox,
+} from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
+import { resolveAgentBrand } from './agent-target.mjs';
 import '../ui/agent-presence.css';
 
-const AgentCursor = memo(function AgentCursor({ id, name, color, action, label, x, y }) {
+const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, label, x, y }) {
   const element = useRef(null);
   const pointer = useRef(null);
   const title = useRef(null);
@@ -75,19 +80,151 @@ const AgentCursor = memo(function AgentCursor({ id, name, color, action, label, 
 
   useLayoutEffect(() => { smoothing.current([x, y]); }, [x, y]);
 
-  return <div ref={element} className="agent-cursor" data-agent-cursor={id} data-action={action} style={{ '--agent-color': color }}>
+  return <div ref={element} className="agent-cursor" data-agent-cursor={id} data-action={action}
+    data-agent-brand={brand || 'fallback'} style={{ '--agent-color': color }}>
     <Glyph name="MousePointer2" size={20} ref={pointer} className="agent-pointer" />
-    <span className="agent-cursor-title" ref={title}><i className="agent-status-dot" /><strong>{name}</strong><span>{agentAction({ action, label })}</span></span>
+    <span className="agent-cursor-title" ref={title}>
+      {brand
+        ? <span className="agent-cursor-brand" aria-hidden="true"><AgentBrandGlyph brand={brand} size={13} /></span>
+        : <i className="agent-status-dot" />}
+      <strong>{name}</strong>
+      <span>{agentAction({ action, label })}</span>
+    </span>
   </div>;
 });
 
-export function AgentCursorsLayer({ agents, scene }) {
+function boxesEqual(prev, next) {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const id of nextKeys) {
+    const a = prev[id];
+    const b = next[id];
+    if (!a || !b) return false;
+    if (
+      a.active !== b.active
+      || a.color !== b.color
+      || a.boardId !== b.boardId
+      || a.itemId !== b.itemId
+      || a.selector !== b.selector
+      || a.box?.x !== b.box?.x
+      || a.box?.y !== b.box?.y
+      || a.box?.w !== b.box?.w
+      || a.box?.h !== b.box?.h
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) {
+  const [boxes, setBoxes] = useState({});
+  const boards = useMemo(() => new Map((scene?.boards ?? []).map(board => [board.id, board])), [scene?.boards]);
+  const [bridgeTick, setBridgeTick] = useState(0);
+
+  useEffect(() => {
+    if (!bridges?.subscribe) return;
+    return bridges.subscribe(() => setBridgeTick(v => v + 1));
+  }, [bridges]);
+
+  const activeTargets = useMemo(() => (agents ?? []).filter(agent =>
+    agent?.agentId && agent.boardId && agent.selector && agent.action !== 'done' && agent.action !== 'idle' && boards.has(agent.boardId)),
+    [agents, boards]);
+
+  useEffect(() => {
+    if (!activeTargets.length || !bridges) {
+      setBoxes(prev => {
+        const keys = Object.keys(prev);
+        if (!keys.length || keys.every(k => !prev[k].active)) return prev;
+        const next = {};
+        for (const k of keys) next[k] = { ...prev[k], active: false };
+        return next;
+      });
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    async function measureAll() {
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      try {
+        const entries = await Promise.all(activeTargets.map(async agent => {
+          const frame = bridges.get?.(agent.boardId);
+          const board = boards.get(agent.boardId);
+          if (!frame?.ready || !board) return [agent.agentId, null];
+          const measured = await frame.request('measureElement', {
+            selector: agent.selector,
+            ...(agent.route ? { route: agent.route } : {}),
+          }).catch(() => null);
+          if (!measured?.rect || !measured?.viewport) return [agent.agentId, null];
+          const plane = planeRef?.current ?? null;
+          const contentNode = plane?.querySelector?.(`[data-board="${CSS.escape(agent.boardId)}"] .device-content`) ?? null;
+          const box = resolveElementWorldBox({
+            rect: measured.rect,
+            viewport: measured.viewport,
+            board,
+            plane,
+            contentNode,
+          });
+          return [agent.agentId, box ? {
+            agentId: agent.agentId,
+            color: agentDisplayColor(agent),
+            boardId: agent.boardId,
+            itemId: agent.itemId,
+            selector: agent.selector,
+            box,
+            active: true,
+          } : null];
+        }));
+        if (cancelled) return;
+        setBoxes(prev => {
+          const next = {};
+          const activeIds = new Set();
+          for (const [id, value] of entries) {
+            if (value) {
+              next[id] = value;
+              activeIds.add(id);
+            }
+          }
+          for (const [id, old] of Object.entries(prev)) {
+            if (!activeIds.has(id) && old?.box) {
+              next[id] = { ...old, active: false };
+            }
+          }
+          return boxesEqual(prev, next) ? prev : next;
+        });
+      } finally {
+        inFlight = false;
+      }
+    }
+    void measureAll();
+    const timer = setInterval(() => { void measureAll(); }, 280);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeTargets, bridges, boards, planeRef, bridgeTick]);
+
+  return boxes;
+}
+
+export function AgentCursorsLayer({ agents, scene, elementBoxes = {} }) {
   const boards = useMemo(() => new Map(scene.boards.map(board => [board.id, board])), [scene.boards]);
   if (!agents.length) return null;
   return <div className="agent-cursors-layer" aria-hidden="true">
     {agents.map(agent => {
-      const point = cursorWorldPoint(agent, scene, boards.get(agent.boardId));
-      return point && <AgentCursor key={agent.agentId} id={agent.agentId} name={agent.name} color={agentDisplayColor(agent)}
+      const boxEntry = elementBoxes?.[agent.agentId] ?? null;
+      const point = resolveAgentCursorPosition({
+        agent,
+        scene,
+        board: boards.get(agent.boardId),
+        elementBox: boxEntry?.box ?? null,
+      });
+      const brand = agent.brand ?? resolveAgentBrand(agent).brand;
+      const displayName = agent.displayName || agent.brandLabel || agent.name;
+      return point && <AgentCursor key={agent.agentId} id={agent.agentId} name={displayName}
+        brand={brand} color={agentDisplayColor(agent)}
         action={agent.action} label={agent.label} x={point[0]} y={point[1]} />;
     })}
   </div>;

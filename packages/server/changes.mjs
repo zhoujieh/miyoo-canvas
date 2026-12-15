@@ -4,6 +4,7 @@ import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
 import { projectIdFor, within } from './project-location.mjs';
 import { expectedOrcaAgentId } from './agents.mjs';
+import { applyBatchPresence } from './presence.mjs';
 import {
   canReplayHostDelivery,
   collectBoundAgents,
@@ -3238,6 +3239,8 @@ export async function agentAckChanges({
   payloadHash,
   note = '',
   now = new Date().toISOString(),
+  presenceHub = null,
+  onPresence = null,
 } = {}) {
   if (typeof batchId !== 'string' || !batchId.trim()) {
     reject(422, 'PATCH_INVALID', 'miyoo_ack_changes 必须提供 batchId');
@@ -3341,6 +3344,28 @@ export async function agentAckChanges({
   }
 
   const ackedBatch = (saved.data.batches ?? []).find(entry => entry.batchId === batchId);
+  if (ackedBatch && ackedBatch.status !== BATCH_STATUS.DONE && (presenceHub || onPresence)) {
+    const liveById = new Map((saved.data.items ?? []).map(item => [item.id, item]));
+    const batchItems = (ackedBatch.frozenItems ?? []).map(fi => {
+      const live = liveById.get(fi.id);
+      return {
+        ...fi,
+        status: live?.status ?? CHANGE_STATUS.ACKED,
+        legacyResolved: Boolean(live?.legacyResolved),
+      };
+    });
+    const presenceInfo = {
+      agentId: bound.agentId,
+      name: bound.agentLabel || ackedBatch.agentLabel || bound.agentId,
+      agentType: bound.agentType,
+      batchId,
+      items: batchItems,
+    };
+    try {
+      if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+    } catch {}
+    if (onPresence) await onPresence(presenceInfo);
+  }
 
   return {
     ok: true,
@@ -3368,6 +3393,8 @@ export async function agentReportChanges({
   batchId,
   results = [],
   now = new Date().toISOString(),
+  presenceHub = null,
+  onPresence = null,
 } = {}) {
   if (typeof batchId !== 'string' || !batchId.trim()) {
     reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供 batchId');
@@ -3519,6 +3546,32 @@ export async function agentReportChanges({
     entry.agentId === bound.agentId
     && [BATCH_STATUS.NOTIFIED, BATCH_STATUS.SENDING, BATCH_STATUS.UNCONFIRMED].includes(entry.status)
   ));
+
+  if (presenceHub || onPresence) {
+    const reportedBatch = (savedReport.data.batches ?? []).find(entry => entry.batchId === batchId);
+    if (reportedBatch) {
+      const liveById = new Map((savedReport.data.items ?? []).map(item => [item.id, item]));
+      const batchItems = (reportedBatch.frozenItems ?? []).map(fi => {
+        const live = liveById.get(fi.id);
+        return {
+          ...fi,
+          status: live?.status ?? (reportedBatch.status === BATCH_STATUS.DONE ? CHANGE_STATUS.DONE : CHANGE_STATUS.ACKED),
+          legacyResolved: Boolean(live?.legacyResolved),
+        };
+      });
+      const presenceInfo = {
+        agentId: bound.agentId,
+        name: bound.agentLabel || reportedBatch.agentLabel || bound.agentId,
+        agentType: bound.agentType,
+        batchId,
+        items: batchItems,
+      };
+      try {
+        if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+      } catch {}
+      if (onPresence) await onPresence(presenceInfo);
+    }
+  }
 
   return {
     ok: applied.length > 0,
