@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useBridgeUpdates } from '../board/board-bridge';
-import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
+import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, listBoards, lookupBoard, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
 const emptyHistory = () => ({ undo: [], redo: [] });
@@ -179,15 +179,28 @@ export function useStyleDrafts({
     if (applied.current.get(pageKey) === documentKey && appliedSig.current.get(pageKey) === signature) return;
     for (const target of page.elements) {
       if (targetFrame.documentKey !== documentKey || bridges.get(sceneId) !== targetFrame || targetFrame.state.route !== page.route) return;
-      const result = await targetFrame.request('applyStyles', {
-        selector: target.selector, patch: draftPatch(target), route: page.route,
-        ...(targetFrame.resumedRoute && { expected: { route: page.route, tag: target.tag, text: target.text } }),
-      });
-      if (!result) {
-        if (targetFrame.resumedRoute && targetFrame.documentKey === documentKey) targetFrame.returnToEntry();
-        throw new Error('当前页面找不到元素：' + target.selector);
+      const groups = new Map();
+      for (const change of target.changes ?? []) {
+        const key = `${change.ruleSelector ?? ''}\0${change.fallbackSignature ?? ''}`;
+        if (!groups.has(key)) groups.set(key, { ruleSelector: change.ruleSelector, fallbackSignature: change.fallbackSignature, patch: {} });
+        groups.get(key).patch[change.prop] = change.value;
       }
-      updateSelection(documentKey, result.element, targetFrame);
+      if (!groups.size) groups.set('', { patch: draftPatch(target) });
+      for (const group of groups.values()) {
+        const result = await targetFrame.request('applyStyles', {
+          selector: target.selector,
+          patch: group.patch,
+          route: page.route,
+          ...(group.ruleSelector ? { ruleSelector: group.ruleSelector } : {}),
+          ...(group.fallbackSignature ? { fallbackSignature: group.fallbackSignature } : {}),
+          ...(targetFrame.resumedRoute && { expected: { route: page.route, tag: target.tag, text: target.text } }),
+        });
+        if (!result) {
+          if (targetFrame.resumedRoute && targetFrame.documentKey === documentKey) targetFrame.returnToEntry();
+          throw new Error('当前页面找不到元素：' + target.selector);
+        }
+        if (result.element) updateSelection(documentKey, result.element, targetFrame);
+      }
     }
     if (!existingOwner) owners.current.set(pageKey, targetFrame.pageOwner);
     applied.current.set(pageKey, documentKey);
@@ -368,7 +381,7 @@ export function useStyleDrafts({
           const affectedScenes = [sceneId];
           for (const [bId, bFrame] of bridges.entries()) {
             if (bId === sceneId || !bFrame?.ready) continue;
-            const bBoard = boards?.find(b => b.id === bId);
+            const bBoard = lookupBoard(boards, bId);
             if ((bBoard?.source?.service ?? null) !== page.serviceId) continue;
             const bRes = await bFrame.request('applyStyles', {
               selector: target.selector,
@@ -385,7 +398,7 @@ export function useStyleDrafts({
             }
           }
           // Include unopened same-service boards for delayed playback & Agent refresh
-          for (const b of boards ?? []) {
+          for (const b of listBoards(boards)) {
             if (!affectedScenes.includes(b.id) && (b.source?.service ?? null) === page.serviceId) {
               affectedScenes.push(b.id);
             }
@@ -469,7 +482,7 @@ export function useStyleDrafts({
         if (sharedMeta) {
           for (const [bId, bFrame] of bridges.entries()) {
             if (bId === page.sceneId || !bFrame?.ready) continue;
-            const bBoard = boards?.find(b => b.id === bId);
+            const bBoard = lookupBoard(boards, bId);
             if ((bBoard?.source?.service ?? null) !== sharedMeta.serviceId) continue;
             await bFrame.request('applyStyles', {
               selector: target.selector,

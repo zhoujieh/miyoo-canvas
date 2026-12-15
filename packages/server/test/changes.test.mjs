@@ -2897,7 +2897,7 @@ test('返修 #3：评论验证通过后同步将 annotations.json 标为 resolve
   const item = initial.data.items.find(entry => entry.annotationId === 'c-verify');
   const notifyRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
-    headers: { 'If-Match': `"${initial.etag}"` },
+    headers: { 'If-Match': initial.etag ? `"${initial.etag}"` : '"missing"' },
     body: { itemIds: [item.id] },
   });
   assert.equal(notifyRes.status, 200);
@@ -2931,4 +2931,77 @@ test('返修 #3：评论验证通过后同步将 annotations.json 标为 resolve
   assert.equal(reloadedItem.status, 'verified');
   assert.equal(reloadedItem.unifiedState, 'verified');
   assert.equal(reloadedItem.legacyResolved, false);
+});
+
+test('upsertStyle 持久化规则级字段并按 serviceId + ruleSelector/fallbackSignature + prop 去重与撤销删除', async t => {
+  const env = await setupIsolatedProject(t);
+  const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 })).get();
+  const initial = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+
+  // 1. 首次在 home 画板编辑 .card:nth-child(1) 的 borderRadius（规则级 .card）
+  const firstRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': initial.etag ? `"${initial.etag}"` : '"missing"' },
+    body: {
+      op: 'upsertStyle',
+      sceneId: 'home',
+      route: '/',
+      serviceId: 'store-web',
+      selector: '.card:nth-child(1)',
+      scopeMode: 'rule',
+      ruleSelector: '.card',
+      affectedCount: 5,
+      affectedScenes: ['home', 'detail'],
+      changes: [{ prop: 'borderRadius', label: '圆角', before: '8px', after: '16px' }],
+      note: '改共享源头（组件/样式类/设计变量，勿硬写元素）；命中规则：.card；受影响个数：5；涉及画板：home、detail',
+    },
+  });
+  assert.equal(firstRes.status, 200);
+  const firstItems = firstRes.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(firstItems.length, 1);
+  assert.equal(firstItems[0].scopeMode, 'rule');
+  assert.equal(firstItems[0].ruleSelector, '.card');
+  assert.equal(firstItems[0].affectedCount, 5);
+  assert.deepEqual(firstItems[0].affectedScenes, ['home', 'detail']);
+
+  // 2. 在另一张画板 detail 选中另一张同规则卡片 .card:nth-child(2) 再次修改 borderRadius -> 必须复用同一条规则级条目
+  const secondRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${firstRes.json.etag}"` },
+    body: {
+      op: 'upsertStyle',
+      sceneId: 'detail',
+      route: '/detail',
+      serviceId: 'store-web',
+      selector: '.card:nth-child(2)',
+      scopeMode: 'rule',
+      ruleSelector: '.card',
+      affectedCount: 5,
+      affectedScenes: ['detail', 'home'],
+      changes: [{ prop: 'borderRadius', label: '圆角', before: '8px', after: '20px' }],
+    },
+  });
+  assert.equal(secondRes.status, 200);
+  const secondItems = secondRes.json.data.items.filter(item => item.kind === 'style');
+  assert.equal(secondItems.length, 1);
+  assert.equal(secondItems[0].id, firstItems[0].id);
+  assert.equal(secondItems[0].after, '20px');
+
+  // 3. 撤销还原到原始值（after === before）时，删除该规则级条目
+  const revertRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${secondRes.json.etag}"` },
+    body: {
+      op: 'upsertStyle',
+      sceneId: 'detail',
+      route: '/detail',
+      serviceId: 'store-web',
+      selector: '.card:nth-child(2)',
+      scopeMode: 'rule',
+      ruleSelector: '.card',
+      changes: [{ prop: 'borderRadius', label: '圆角', before: '8px', after: '8px' }],
+    },
+  });
+  assert.equal(revertRes.status, 200);
+  assert.equal(revertRes.json.data.items.filter(item => item.kind === 'style').length, 0);
 });

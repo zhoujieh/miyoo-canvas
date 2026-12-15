@@ -284,9 +284,14 @@ export function useChangeSheet({
         affectedScenes: sharedMeta.affectedScenes ?? [page.sceneId],
       } : {}),
       // 交付后的意见归修改单所有。普通属性编辑只提交值，不覆盖其他端的补评。
-      ...((afterDraft?.note || sharedNote) && !current.data.items.some(item => item.kind === 'style'
-        && item.sceneId === page.sceneId && item.selector === element.selector && sameStyleRoute(item, page.route)
-        && changes.some(change => change.prop === item.prop)) ? { note: afterDraft?.note || sharedNote } : {}),
+      ...((afterDraft?.note || sharedNote) && !current.data.items.some(item => {
+        if (item.kind !== 'style' || !changes.some(change => change.prop === item.prop)) return false;
+        if (sharedMeta && (item.serviceId ?? null) === (page.serviceId ?? null)) {
+          if (sharedMeta.ruleSelector && item.ruleSelector === sharedMeta.ruleSelector) return true;
+          if (sharedMeta.fallbackSignature && item.fallbackSignature === sharedMeta.fallbackSignature) return true;
+        }
+        return item.sceneId === page.sceneId && item.selector === element.selector && sameStyleRoute(item, page.route);
+      }) ? { note: afterDraft?.note || sharedNote } : {}),
     }));
   }, [mutateDraftWithRetry]);
 

@@ -293,8 +293,12 @@ export function formatChangeSheetCopyText({
       const target = item.elementText || item.selector || '页面元素';
       if (item.kind === 'style') {
         const tokenPart = item.token ? ` [token: ${item.token.reference ?? item.token}]` : '';
+        const isShared = item.scopeMode === 'rule' || item.scopeMode === 'fallback';
+        const sharedPart = isShared && !String(item.note || '').includes('改共享源头')
+          ? `；改共享源头（组件/样式类/设计变量，勿硬写元素），命中规则：${item.ruleSelector || '同类降级匹配'}，受影响个数：${item.affectedCount ?? 1}，涉及画板：${(item.affectedScenes ?? [item.sceneId]).join('、')}`
+          : '';
         const notePart = item.note ? `；说明：${item.note}` : '';
-        lines.push(`${index + 1}. [样式] ${target} (${item.selector || '-'})：${item.label || item.prop} ${item.before ?? '—'} → ${item.after ?? '—'}${tokenPart}${notePart}`);
+        lines.push(`${index + 1}. [样式] ${target} (${item.selector || '-'})：${item.label || item.prop} ${item.before ?? '—'} → ${item.after ?? '—'}${tokenPart}${sharedPart}${notePart}`);
       } else if (item.kind === 'comment') {
         const replies = (item.replies ?? []).map(r => r.text).filter(Boolean);
         const replyPart = replies.length ? `（补充：${replies.join(' / ')}）` : '';

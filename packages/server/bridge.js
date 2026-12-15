@@ -962,6 +962,7 @@
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = null;
     editHit = null;
+    clearSharedOutlines();
     renderMeasurement();
     setCanvasHover(null);
     clearCommentPointer();
@@ -995,6 +996,7 @@
 
   function selectForEdit(el, selector, locating = false) {
     if (!el?.style) return null;
+    clearSharedOutlines();
     activeNested=null;
     for (const record of nestedFrames.values()) nestedPost(record,'clearSelection');
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
@@ -1057,15 +1059,19 @@
     if (!el || el.nodeType !== 1) return null;
     const classes = [...el.classList].sort();
     const parent = el.parentElement;
-    return {
+    return JSON.stringify({
       tag: el.localName,
       classes,
       parentTag: parent?.localName || '',
       parentClasses: parent ? [...parent.classList].sort() : [],
-    };
+    });
   }
 
-  function matchFallbackSignature(sig) {
+  function matchFallbackSignature(rawSig) {
+    let sig = rawSig;
+    if (typeof rawSig === 'string') {
+      try { sig = JSON.parse(rawSig); } catch { return []; }
+    }
     if (!sig?.tag) return [];
     const clsKey = (sig.classes || []).join(' ');
     const parentClsKey = (sig.parentClasses || []).join(' ');
@@ -1086,7 +1092,7 @@
     const trimmed = (selector || '').trim();
     if (!trimmed || trimmed === '*' || /^\*(?:\s|$)/.test(trimmed)) return 'wildcard';
     if (/^[a-z][a-z0-9-]*$/i.test(trimmed)) return 'bare-tag';
-    if (rule?.style?.length <= 2 && /^\.[a-z0-9_-]+$/i.test(trimmed) && UTILITY_CLASS_RE.test(trimmed)) {
+    if (rule?.style?.length <= 4 && /^\.[a-z0-9_-]+$/i.test(trimmed) && UTILITY_CLASS_RE.test(trimmed)) {
       return 'utility-class';
     }
     return null;
@@ -1162,14 +1168,21 @@
   }
 
   let sharedOutlineLayer = null;
+  let sharedOutlineTargets = null;
+  let sharedOutlinePrimary = null;
   function clearSharedOutlines() {
+    sharedOutlineTargets = null;
+    sharedOutlinePrimary = null;
     if (sharedOutlineLayer) { sharedOutlineLayer.remove(); sharedOutlineLayer = null; }
   }
   function renderSharedOutlines(targets, primaryEl) {
     clearSharedOutlines();
-    if (!targets || targets.length <= 1 || typeof document === 'undefined') return;
+    const connected = (targets || []).filter(el => el?.isConnected);
+    if (connected.length <= 1 || typeof document === 'undefined') return;
     const host = document.documentElement;
     if (!host) return;
+    sharedOutlineTargets = connected;
+    sharedOutlinePrimary = primaryEl;
     sharedOutlineLayer = document.createElement('div');
     sharedOutlineLayer.setAttribute('data-miyoo-overlay', 'shared-outlines');
     sharedOutlineLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483645;';
@@ -1177,7 +1190,7 @@
     const style = document.createElement('style');
     style.textContent = '.shared-outline{position:fixed;border:1px dashed rgba(99,102,241,0.5);border-radius:2px;box-sizing:border-box;pointer-events:none;}';
     shadow.append(style);
-    for (const el of targets) {
+    for (const el of connected) {
       if (el === primaryEl) continue;
       const r = el.getBoundingClientRect?.();
       if (!r || r.width <= 0 || r.height <= 0) continue;
@@ -1190,6 +1203,30 @@
       shadow.append(box);
     }
     host.append(sharedOutlineLayer);
+  }
+  function repositionSharedOutlines() {
+    if (!sharedOutlineLayer || !sharedOutlineTargets) return;
+    const shadow = sharedOutlineLayer.shadowRoot;
+    if (!shadow) return;
+    const connected = sharedOutlineTargets.filter(el => el?.isConnected);
+    if (connected.length <= 1) { clearSharedOutlines(); return; }
+    const boxes = [...shadow.querySelectorAll('.shared-outline')];
+    let idx = 0;
+    for (const el of connected) {
+      if (el === sharedOutlinePrimary) continue;
+      const r = el.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      const box = boxes[idx++] || document.createElement('div');
+      if (!box.parentNode) {
+        box.className = 'shared-outline';
+        shadow.append(box);
+      }
+      box.style.left = `${r.left}px`;
+      box.style.top = `${r.top}px`;
+      box.style.width = `${r.width}px`;
+      box.style.height = `${r.height}px`;
+    }
+    while (idx < boxes.length) boxes[idx++].remove();
   }
 
   function findSharedTargets({ selector, ruleSelector, fallbackSignature }) {
@@ -1452,6 +1489,7 @@
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = editHit = null;
     locatingElement = false;
+    clearSharedOutlines();
     for (const record of nestedFrames.values()) nestedPost(record,'clearSelection');
     activeNested = null;
     renderOverlay();
@@ -1724,6 +1762,7 @@
     }
     modified.clear();
     styleEntries.clear();
+    clearSharedOutlines();
     for (const record of nestedFrames.values()) nestedPost(record,'resetAllStyles');
     renderOverlay();
   }
@@ -2097,10 +2136,15 @@
       }
       const { route, ruleSelector, fallbackSignature, highlightShared, ...patch } = payload;
       if (ruleSelector || fallbackSignature) {
+        const primaryEl = find(patch.selector);
+        const primaryResult = primaryEl ? applyStyles(patch, primaryEl) : null;
         const targets = findSharedTargets({ selector: patch.selector, ruleSelector, fallbackSignature });
-        for (const el of targets) applyStyles(patch, el);
-        if (highlightShared) renderSharedOutlines(targets, find(patch.selector));
-        return { applied: true, affectedCount: targets.length };
+        for (const el of targets) {
+          if (el !== primaryEl) applyStyles(patch, el, true);
+        }
+        if (highlightShared) renderSharedOutlines(targets, primaryEl);
+        else if (highlightShared === false) clearSharedOutlines();
+        return { ...(primaryResult || {}), applied: true, affectedCount: targets.length };
       }
       if (highlightShared === false) clearSharedOutlines();
       return viaNested('applyStyles', patch, applyStyles);
@@ -2812,6 +2856,7 @@
     publish();
     publishNavigationState();
     renderOverlay();
+    if (sharedOutlineLayer && sharedOutlineTargets) repositionSharedOutlines();
     scheduleStatusSample();
     if (styleEntries.size) scheduleStyles();
     if (linkAnchorEntries.length || linkAnchorSignature) scheduleLinkAnchors();

@@ -292,3 +292,36 @@ test('切换场景导致 LiveFrame 卸载重建后自动重放，同一帧显式
   const otherLayer = { ready: true, pageOwner: JSON.stringify(['http://127.0.0.1:3000', 'http://127.0.0.1:3000/entry', 'layer-other']), documentKey: {}, state: { route: '/entry' } };
   assert.equal(nextPlayback(afterSceneSwitch.current, id, otherLayer, drafts, owners, applied).replay, false);
 });
+
+test('hydrateDraftsFromSheet 为同服务下未打开画板生成共享样式延后回放项，跨服务不误生成', () => {
+  const boards = [
+    { id: 'home', title: '首页', w: 390, h: 844, source: { service: 'store-web', path: '/entry' } },
+    { id: 'detail', title: '详情', w: 390, h: 844, source: { service: 'store-web', path: '/detail' } },
+    { id: 'admin', title: '后台', w: 1280, h: 800, source: { service: 'admin-web', path: '/dashboard' } },
+  ];
+  const items = [
+    {
+      id: 'style:home::.card:nth-child(1)::borderRadius',
+      kind: 'style',
+      sceneId: 'home',
+      route: '/entry',
+      serviceId: 'store-web',
+      selector: '.card:nth-child(1)',
+      prop: 'borderRadius',
+      before: '8px',
+      after: '16px',
+      scopeMode: 'rule',
+      ruleSelector: '.card',
+      affectedCount: 4,
+      affectedScenes: ['home', 'detail'],
+      status: 'pending',
+    },
+  ];
+  const drafts = hydrateDraftsFromSheet(items, boards);
+  assert.ok(drafts.get('home')?.get('/entry'));
+  const detailPage = drafts.get('detail')?.get('/detail');
+  assert.ok(detailPage);
+  assert.equal(detailPage.elements[0].changes[0].ruleSelector, '.card');
+  assert.equal(detailPage.elements[0].changes[0].value, '16px');
+  assert.equal(drafts.has('admin'), false);
+});

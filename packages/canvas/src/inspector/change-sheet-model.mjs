@@ -189,7 +189,26 @@ export function styleItemOnOtherPage(item, frameRoute) {
   return item?.kind === 'style' && Boolean(item.route) && Boolean(frameRoute) && item.route !== frameRoute;
 }
 
-export function resolveStyleItemId(items, { sceneId, selector, prop, route }) {
+export function resolveStyleItemId(items, {
+  sceneId,
+  selector,
+  prop,
+  route,
+  serviceId = null,
+  scopeMode = null,
+  ruleSelector = null,
+  fallbackSignature = null,
+}) {
+  if (scopeMode === 'rule' || scopeMode === 'fallback' || ruleSelector || fallbackSignature) {
+    const sharedIdx = items.findIndex(item => {
+      if (item?.kind !== 'style' || item.prop !== prop) return false;
+      if ((item.serviceId ?? null) !== (serviceId ?? null)) return false;
+      if (ruleSelector) return item.ruleSelector === ruleSelector;
+      if (fallbackSignature) return item.fallbackSignature === fallbackSignature;
+      return false;
+    });
+    if (sharedIdx >= 0) return { id: items[sharedIdx].id, index: sharedIdx };
+  }
   const base = styleItemKey(sceneId, selector, prop);
   const wanted = itemRoute(route);
   const legacy = items.findIndex(item => item.id === base);
@@ -267,15 +286,30 @@ export function upsertStyleChanges(state, {
   element,
   changes = [],
   note = '',
+  sharedMeta = null,
   now = new Date().toISOString(),
 }) {
   if (!page?.sceneId || !element?.selector) return state;
   const nextItems = [...state.items];
+  const scopeMode = sharedMeta?.scopeMode;
+  const ruleSelector = sharedMeta?.ruleSelector;
+  const fallbackSignature = sharedMeta?.fallbackSignature;
+  const affectedCount = sharedMeta?.affectedCount;
+  const affectedScenes = Array.isArray(sharedMeta?.affectedScenes)
+    ? [...new Set(sharedMeta.affectedScenes)]
+    : sharedMeta?.affectedScenes;
 
   for (const change of changes) {
     if (!change?.prop) continue;
     const { id, index } = resolveStyleItemId(nextItems, {
-      sceneId: page.sceneId, selector: element.selector, prop: change.prop, route: page.route,
+      sceneId: page.sceneId,
+      selector: element.selector,
+      prop: change.prop,
+      route: page.route,
+      serviceId: page.serviceId ?? null,
+      scopeMode: scopeMode ?? null,
+      ruleSelector: ruleSelector ?? null,
+      fallbackSignature: fallbackSignature ?? null,
     });
     const existingIndex = index >= 0 ? index : undefined;
     const existing = existingIndex !== undefined ? nextItems[existingIndex] : null;
@@ -305,6 +339,11 @@ export function upsertStyleChanges(state, {
         after: change.after,
         token: change.token ?? null,
         note: note !== undefined ? note : existing.note,
+        ...(scopeMode !== undefined ? { scopeMode } : {}),
+        ...(ruleSelector !== undefined ? { ruleSelector } : {}),
+        ...(fallbackSignature !== undefined ? { fallbackSignature } : {}),
+        ...(affectedCount !== undefined ? { affectedCount } : {}),
+        ...(affectedScenes !== undefined ? { affectedScenes } : {}),
         status: nextStatus,
         revision: nextRevision,
         hasUnverifiedFollowUp: valueChanged && (existing.deliveredRevision ?? 0) > 0
@@ -336,6 +375,11 @@ export function upsertStyleChanges(state, {
       after: change.after,
       token: change.token ?? null,
       note: note || '',
+      ...(scopeMode !== undefined && { scopeMode }),
+      ...(ruleSelector !== undefined && { ruleSelector }),
+      ...(fallbackSignature !== undefined && { fallbackSignature }),
+      ...(affectedCount !== undefined && { affectedCount }),
+      ...(affectedScenes !== undefined && { affectedScenes }),
       replies: [],
       status: CHANGE_STATUS.PENDING,
       legacyResolved: false,
@@ -607,6 +651,11 @@ export function buildAgentDeliveryPayload(state, { batchId, generatedAt = new Da
             after: item.after,
             token: item.token ?? null,
             note: item.note || '',
+            ...(item.scopeMode != null && { scopeMode: item.scopeMode }),
+            ...(item.ruleSelector != null && { ruleSelector: item.ruleSelector }),
+            ...(item.fallbackSignature != null && { fallbackSignature: item.fallbackSignature }),
+            ...(item.affectedCount != null && { affectedCount: item.affectedCount }),
+            ...(item.affectedScenes != null && { affectedScenes: item.affectedScenes }),
           }
         : {
             text: item.text ?? item.summary ?? '',

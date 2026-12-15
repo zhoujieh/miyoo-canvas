@@ -44,36 +44,38 @@ export function styleItemDraftKey(item) {
   return JSON.stringify([item.sceneId, item.route || '/', item.selector, item.prop]);
 }
 
+export function listBoards(boards) {
+  if (!boards) return [];
+  if (Array.isArray(boards)) return boards;
+  if (boards instanceof Map) return [...boards.values()];
+  return Object.values(boards);
+}
+
+export function lookupBoard(boards, sceneId) {
+  if (!boards || !sceneId) return null;
+  if (Array.isArray(boards)) return boards.find(b => b?.id === sceneId) ?? null;
+  if (boards instanceof Map) return boards.get(sceneId) ?? null;
+  return boards[sceneId] ?? null;
+}
+
 export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = null) {
   const drafts = new Map();
   const noteTimes = new WeakMap();
-  for (const item of items ?? []) {
-    if (!isOverlayableStyleItem(item)) continue;
-    const key = styleItemDraftKey(item);
-    const sup = suppressed?.get?.(key);
-    if (sup) {
-      const revision = item.revision ?? 1;
-      const resumed = (item.status === 'pending' || item.hasUnverifiedFollowUp) && revision > sup.revision;
-      if (!resumed) continue;
-      suppressed.delete(key);
-    }
-    const tokenRef = typeof item.token === 'string' ? item.token : (item.token?.reference ?? null);
-    const value = tokenRef || item.after;
-    if (typeof value !== 'string' || !value) continue;
-    const route = item.route || '/';
-    const board = boards instanceof Map ? boards.get(item.sceneId) : boards?.[item.sceneId];
-    let routes = drafts.get(item.sceneId);
+  const allBoards = listBoards(boards);
+
+  function addEntryToPage(sceneId, route, board, item, change, noteTime) {
+    let routes = drafts.get(sceneId);
     if (!routes) {
       routes = new Map();
-      drafts.set(item.sceneId, routes);
+      drafts.set(sceneId, routes);
     }
     let page = routes.get(route);
     if (!page) {
       page = {
-        sceneId: item.sceneId,
-        sceneTitle: item.sceneTitle || board?.title || item.sceneId,
+        sceneId,
+        sceneTitle: (sceneId === item.sceneId ? item.sceneTitle : null) || board?.title || sceneId,
         route,
-        device: item.device ?? (board ? { w: board.w, h: board.h } : null),
+        device: (sceneId === item.sceneId ? item.device : null) ?? (board ? { w: board.w, h: board.h } : null),
         ...(board?.code && { code: board.code }),
         serviceId: item.serviceId ?? board?.source?.service ?? null,
         elements: [],
@@ -81,7 +83,6 @@ export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = n
       routes.set(route, page);
     }
     let element = page.elements.find(entry => entry.selector === item.selector);
-    const noteTime = item.updatedAt ?? '';
     if (!element) {
       element = {
         id: item.selector,
@@ -97,9 +98,32 @@ export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = n
       element.note = item.note;
       noteTimes.set(element, noteTime);
     }
+    const existingIndex = element.changes.findIndex(entry => entry.prop === change.prop);
+    if (existingIndex >= 0) element.changes[existingIndex] = change;
+    else element.changes.push(change);
+  }
+
+  for (const item of items ?? []) {
+    if (!isOverlayableStyleItem(item)) continue;
+    const key = styleItemDraftKey(item);
+    const sup = suppressed?.get?.(key);
+    if (sup) {
+      const revision = item.revision ?? 1;
+      const resumed = (item.status === 'pending' || item.hasUnverifiedFollowUp) && revision > sup.revision;
+      if (!resumed) continue;
+      suppressed.delete(key);
+    }
+    const tokenRef = typeof item.token === 'string' ? item.token : (item.token?.reference ?? null);
+    const value = tokenRef || item.after;
+    if (typeof value !== 'string' || !value) continue;
+    const route = item.route || '/';
+    const board = lookupBoard(boards, item.sceneId);
+    const noteTime = item.updatedAt ?? '';
     const token = tokenRef
       ? (typeof item.token === 'object' && item.token?.reference ? item.token : { reference: tokenRef, value: item.after ?? '' })
       : undefined;
+    const isShared = (item.scopeMode === 'rule' || item.scopeMode === 'fallback')
+      && Boolean(item.ruleSelector || item.fallbackSignature);
     const change = {
       prop: item.prop,
       label: item.label || stylePropertyLabel(item.prop),
@@ -107,10 +131,19 @@ export function hydrateDraftsFromSheet(items = [], boards = null, suppressed = n
       after: item.after ?? '',
       value,
       ...(token && { token }),
+      ...(isShared && item.ruleSelector ? { ruleSelector: item.ruleSelector } : {}),
+      ...(isShared && item.fallbackSignature ? { fallbackSignature: item.fallbackSignature } : {}),
     };
-    const existingIndex = element.changes.findIndex(entry => entry.prop === item.prop);
-    if (existingIndex >= 0) element.changes[existingIndex] = change;
-    else element.changes.push(change);
+    addEntryToPage(item.sceneId, route, board, item, change, noteTime);
+    if (isShared) {
+      const itemServiceId = item.serviceId ?? board?.source?.service ?? null;
+      for (const other of allBoards) {
+        if (!other?.id || other.id === item.sceneId) continue;
+        if ((other.source?.service ?? null) !== itemServiceId) continue;
+        const otherRoute = other.source?.path || route;
+        addEntryToPage(other.id, otherRoute, other, item, change, noteTime);
+      }
+    }
   }
   return drafts;
 }

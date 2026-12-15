@@ -120,6 +120,30 @@
           "note": {
             "type": "string"
           },
+          "scopeMode": {
+            "anyOf": [
+              { "type": "string", "enum": ["rule", "fallback", "single"] },
+              { "type": "null" }
+            ]
+          },
+          "ruleSelector": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "fallbackSignature": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "affectedCount": {
+            "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+          },
+          "affectedScenes": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" }
+              },
+              { "type": "null" }
+            ]
+          },
           "annotationId": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_-]{1,63}$"
@@ -391,6 +415,16 @@
                 "after": { "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }] },
                 "token": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                 "note": { "type": "string" },
+                "scopeMode": { "anyOf": [{ "type": "string", "enum": ["rule", "fallback", "single"] }, { "type": "null" }] },
+                "ruleSelector": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "fallbackSignature": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "affectedCount": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+                "affectedScenes": {
+                  "anyOf": [
+                    { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" } },
+                    { "type": "null" }
+                  ]
+                },
                 "annotationId": { "type": "string" },
                 "text": { "type": "string" },
                 "author": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
