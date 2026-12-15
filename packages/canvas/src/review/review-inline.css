@@ -202,6 +202,10 @@
 
 .canvas-inline-stage { z-index: 1; }
 .canvas-inline-author-chip { display: flex; align-items: center; }
+.global-settings-item { inline-size: 100%; justify-content: flex-start; padding-inline: var(--spacing-xs); }
+.global-settings-item-inner { inline-size: 100%; }
+.global-settings-profile-panel { padding-block-start: var(--spacing-xs); }
+.global-settings-extensions[data-empty="true"] { display: none; }
 .canvas-inline-card, .canvas-inline-composer { max-height: inherit; overflow-wrap: anywhere; }
 .canvas-inline-card > * { flex: none; }
 .canvas-inline-card-meta { flex-wrap: wrap; }

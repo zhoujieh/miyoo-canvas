@@ -287,9 +287,23 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
     onChangeAuthorName: () => {},
   }));
   assert.match(hiddenPassiveMarkup, /data-testid="comment-author-chip"/);
+  assert.match(hiddenPassiveMarkup, /aria-label="全局设置"/);
+  assert.doesNotMatch(hiddenPassiveMarkup, /查看历史/);
+  assert.doesNotMatch(hiddenPassiveMarkup, />阿杰</);
   assert.match(hiddenPassiveMarkup, /data-testid="comment-pointer-avatar"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-screen-pin"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
+});
+
+test('右上角全局设置菜单仅保留头像入口并预留扩展位', async () => {
+  const { GlobalSettingsMenu } = await loadBundledModule('src/workspace/global-settings-menu.jsx');
+  const triggerMarkup = renderToStaticMarkup(React.createElement(GlobalSettingsMenu, {
+    profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+    sections: [{ id: 'a11y', content: React.createElement('span', null, '无障碍模式') }],
+  }));
+  assert.match(triggerMarkup, /class="[^"]*global-settings-trigger[^"]*"/);
+  assert.match(triggerMarkup, /aria-label="全局设置"/);
+  assert.doesNotMatch(triggerMarkup, />阿杰</);
 });
 
 test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {

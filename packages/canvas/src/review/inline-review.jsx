@@ -8,6 +8,7 @@ import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-inpu
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
+import { GlobalSettingsMenu } from '../workspace/global-settings-menu';
 import { attachmentAccept, attachmentsOf, AttachmentChips, AttachmentDialog } from './review-attachments';
 import {
   CARD_WIDTH,
@@ -482,7 +483,7 @@ function hoverBridge(point, pos, height) {
  */
 export function InlineReviewOverlay({
   visible = true,
-  onHoverChange, rowHighlight, onOpenHistory,
+  onHoverChange, rowHighlight,
   showPassivePins = true,
   commentMode = false,
   pointer = null,
@@ -620,11 +621,10 @@ export function InlineReviewOverlay({
     {commentMode && !isAdding && !viewing && onChangeAuthorName && (
       <div className="canvas-inline-author-chip ui-pill ui-glass" data-testid="comment-author-chip"
         onClick={event => event.stopPropagation()}>
-        <ReviewAuthorPopover profile={authorProfile}
+        <GlobalSettingsMenu profile={authorProfile}
           onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
           onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
-          showNameInTrigger placement="below" alignment="end" triggerLabel="设置评论头像与昵称" />
-        {onOpenHistory && <Button size="sm" variant="ghost" label="查看历史" onClick={onOpenHistory} />}
+          placement="below" alignment="end" />
       </div>
     )}
 

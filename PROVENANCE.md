@@ -195,6 +195,7 @@
 - `packages/canvas/src/workspace/color-contrast.mjs`
 - `packages/canvas/src/workspace/floating-panel.jsx`
 - `packages/canvas/src/workspace/floating-panel.mjs`
+- `packages/canvas/src/workspace/global-settings-menu.jsx`
 - `packages/canvas/src/workspace/theme-toggle.jsx`
 - `packages/canvas/src/workspace/theme.mjs`
 - `packages/canvas/src/workspace/workspace-visibility.mjs`

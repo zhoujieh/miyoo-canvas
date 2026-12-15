@@ -55,7 +55,6 @@ export function useCanvasReview({
   mode,
   selected,
   changeItemsByAnnotationId = null,
-  onOpenHistory,
   onDirectDispatchComment,
   onRecallItem,
 }) {
@@ -480,7 +479,6 @@ export function useCanvasReview({
   return {
     items,
     stored,
-    onOpenHistory,
     pinHighlight, setPinHighlight, rowHighlight, setRowHighlight, resolveComment,
     active,
     replying,
@@ -587,7 +585,6 @@ export function CanvasAnnotations({
   return createPortal(<Theme theme={neutralTheme} mode={themeMode}>
     <InlineReviewOverlay
       visible={Boolean(visible)}
-      onOpenHistory={review.onOpenHistory}
       onHoverChange={review.setPinHighlight}
       rowHighlight={review.rowHighlight}
       onResolve={activeChangeItem?.status === 'pending' && !activeChangeItem.legacyResolved &&

@@ -177,3 +177,29 @@ test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 I
     }
   }
 });
+
+test('左下角状态栏根据状态切换显示修改单与查看历史入口', async () => {
+  const { ConnectionStatus } = await loadComponent('src/workspace/status-bar.jsx');
+  const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
+  const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
+  assert.match(statusBarSource, /<WorkspaceSlot name="status-left"[\s\S]*<ConnectionStatus[\s\S]*\{changeSheetTrigger\}/);
+
+  const historyMarkup = renderToStaticMarkup(React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(ConnectionStatus, { connected: true }),
+    React.createElement(ChangeSheetTriggerPill, { count: 0, hasHistory: true }),
+  ));
+  assert.match(historyMarkup, /data-testid="change-sheet-trigger"/);
+  assert.match(historyMarkup, /data-mode="history"/);
+  assert.match(historyMarkup, /查看历史/);
+
+  const activeMarkup = renderToStaticMarkup(React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(ConnectionStatus, { connected: true }),
+    React.createElement(ChangeSheetTriggerPill, { count: 3, hasHistory: true }),
+  ));
+  assert.match(activeMarkup, /data-mode="changes"/);
+  assert.match(activeMarkup, /3 项修改/);
+});
