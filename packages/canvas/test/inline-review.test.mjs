@@ -294,15 +294,21 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
 });
 
-test('右上角全局设置菜单仅保留头像入口并预留扩展位', async () => {
+test('右上角全局设置菜单仅保留头像入口，先展开组件化菜单项再打开对应功能弹窗并预留扩展位', async () => {
   const { GlobalSettingsMenu } = await loadBundledModule('src/workspace/global-settings-menu.jsx');
   const triggerMarkup = renderToStaticMarkup(React.createElement(GlobalSettingsMenu, {
     profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
-    sections: [{ id: 'a11y', content: React.createElement('span', null, '无障碍模式') }],
+    sections: [{ id: 'a11y', label: '显示与无障碍', content: React.createElement('span', null, '无障碍模式') }],
   }));
   assert.match(triggerMarkup, /class="[^"]*global-settings-trigger[^"]*"/);
   assert.match(triggerMarkup, /aria-label="全局设置"/);
   assert.doesNotMatch(triggerMarkup, />阿杰</);
+  assert.doesNotMatch(triggerMarkup, /global-settings-profile-panel/);
+
+  const menuSource = readFileSync(path.join(canvasRoot, 'src/workspace/global-settings-menu.jsx'), 'utf8');
+  assert.match(menuSource, /<DropdownMenu[\s\S]*items=\{menuItems\}/);
+  assert.match(menuSource, /label:\s*'个人信息'/);
+  assert.match(menuSource, /<Dialog[\s\S]*global-settings-dialog/);
 
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu/);
