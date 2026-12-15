@@ -7,8 +7,14 @@
 .desktop-panel--left { --motion-from: translateX(-8px); }
 .desktop-panel:is(.desktop-panel--right, .desktop-panel--floating) { --motion-from: none; }
 [data-motion-surface] { width: 0; height: 28px; max-height: inherit; overflow: clip; border-radius: var(--rounded-full); }
-.ui-glass[data-motion-surface], .canvas-inline-stage .canvas-inline-composer { border-radius: var(--rounded-full); }
+.ui-glass[data-motion-surface] { border-radius: var(--rounded-lg); }
+.canvas-inline-stage .canvas-inline-composer,
+.canvas-inline-surface[data-stage="compose"] > [data-motion-surface] { border-radius: var(--rounded-capsule); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
+[data-motion-presence="sheet"] {
+  --motion-from: translateY(8px) scale(.98);
+  transform-origin: left bottom;
+}
 
 [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel[inert] {
   opacity: 0;
@@ -101,7 +107,8 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 .ui-button:active, .ui-icon-button:active {
   background-color: color-mix(in srgb, var(--colors-primary) 15%, var(--colors-surface-sunken));
 }
-.review-row-actions, .review-row-meta, .review-row-meta-hidden {
+.review-row-actions, .review-row-meta, .review-row-meta-hidden,
+.change-sheet-row-hover-actions, .change-sheet-row-status, .comment-entry-actions--hover {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 .workspace-connection > span {
@@ -234,7 +241,6 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 
 .canvas-screen-pin.canvas-screen-pin-avatar,
-.canvas-screen-pin-status,
 .ui-change-state-badge {
   transition:
     background-color var(--motion-base) var(--ease-out),
@@ -244,7 +250,6 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
     transform var(--motion-base) var(--ease-out);
 }
 @starting-style {
-  .canvas-screen-pin-status,
   .ui-change-state-badge {
     opacity: 0;
     transform: scale(0.85);
@@ -252,7 +257,6 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .canvas-screen-pin.canvas-screen-pin-avatar,
-  .canvas-screen-pin-status,
   .ui-change-state-badge {
     transition: none;
   }

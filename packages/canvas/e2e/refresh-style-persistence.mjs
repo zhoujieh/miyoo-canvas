@@ -313,7 +313,13 @@ try {
     async function clickButtonByText(text, container = summary) {
       const locate = () => b.evaluate((rootSel, targetText) => {
         const root = document.querySelector(rootSel);
-        const btn = [...(root?.querySelectorAll('button') ?? [])].find(node => node.textContent.trim() === targetText);
+        const visibleText = btn => {
+          const clone = btn.cloneNode(true);
+          clone.querySelectorAll('[aria-hidden="true"]').forEach(el => el.remove());
+          return clone.textContent.trim();
+        };
+        const btn = [...(root?.querySelectorAll('button') ?? [])].find(node =>
+          node.textContent.trim() === targetText || visibleText(node) === targetText);
         if (!btn) return null;
         btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const r = btn.getBoundingClientRect();
@@ -355,6 +361,7 @@ try {
     await waitFor(async () => (await titleState('/entry').catch(() => null))?.fontSize === '32px', '回到 /entry 保留 32px');
 
     await openSheet();
+    await b.click('[data-testid="style-intent-toggle"]');
     const noteInput = await waitFor(() => b.evaluate(() => {
       const node = [...document.querySelectorAll('#unified-change-sheet-popover input')].find(item =>
         [...item.labels ?? []].some(label => label.textContent.trim() === '修改意图'));
@@ -400,12 +407,18 @@ try {
     await openSheet();
     console.log('实测 pending 整页刷新后多画板、跨路由、Token 与修改意图全部保留');
 
-    // 3. 修改单单条删除：删 home 颜色恢复原黑字但保留 28px；删 /entry 记录后回到 /entry 恢复 24px 且 /detail 保留 26px
-    await b.click('[data-change-item-delete="style:home::#title::color"]');
+    // 3. 修改单单条删除（hover/focus 展开更多菜单）：删 home 颜色恢复原黑字但保留 28px；删 /entry 记录后回到 /entry 恢复 24px 且 /detail 保留 26px
+    const deleteStyleRow = async itemId => {
+      await b.focus(`[data-change-item-more="${itemId}"]`);
+      await b.click(`[data-change-item-more="${itemId}"]`);
+      await b.wait('[popover]:popover-open [role="menuitem"]');
+      await b.click('[popover]:popover-open [role="menuitem"]');
+    };
+    await deleteStyleRow('style:home::#title::color');
     await waitFor(async () => (await titleState('/home')).color === 'rgb(0, 0, 0)' && (await titleState('/home')).fontSize === '28px',
       '单条删除 home 颜色后仅恢复颜色，字号保持 28px', 8000);
     const entryItem = (await styleItems()).find(item => item.sceneId === 'shop' && item.route === '/entry');
-    await b.click(`[data-change-item-delete="${entryItem.id}"]`);
+    await deleteStyleRow(entryItem.id);
     await waitFor(async () => (await styleItems()).length === 2, '删除两条记录后磁盘剩余 2 项', 8000);
     await navigate('shop', '/detail', '#back', '/entry');
     await waitFor(async () => (await titleState('/entry').catch(() => null))?.fontSize === '24px', '删除 /entry 记录后回到入口恢复 24px', 8000);
@@ -422,10 +435,10 @@ try {
 
     // 4. 已交付未验证（notified / acked）：整页刷新仍保留效果，直到 Agent 改代码并回报 done
     await openSheet();
-    assert.equal(await b.query('[data-change-item-delete]'), true);
-    await clickButtonByText('通知 Agent 修改');
-    await waitFor(async () => (await b.text(summary))?.includes('待接单'), '派单后进入待接单 notified');
-    assert.equal(await b.query('[data-change-item-delete]'), false, '已交付条目不显示删除按钮');
+    assert.equal(await b.query('[data-change-item-more]'), true);
+    await clickButtonByText('通知修改');
+    await waitFor(() => b.query(`${summary} [data-unified-state="queued"]`), '派单后进入待接单 notified');
+    assert.equal(await b.query('[data-change-item-more]'), false, '已交付条目不显示更多删除入口');
 
     await b.call('Page.reload');
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
@@ -483,9 +496,9 @@ try {
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
     await waitFor(async () => (await titleState('/home').catch(() => null))?.fontSize === '30px', 'done 后返修未交付编辑刷新保留 30px', 8000);
 
-    // 返修交付并全部验证后进入 verified，刷新保持上游真实 30px 且入口清零
+    // 返修交付并全部验证后进入 verified，刷新保持上游真实 30px 且入口切为历史修改单
     await openSheet();
-    await clickButtonByText('发送评论并通知 Agent 返修');
+    await clickButtonByText('通知返修');
     await waitFor(async () => (await styleItems()).find(item => item.sceneId === 'home')?.status === 'notified', '返修派单');
     const reworkHome = (await styleItems()).find(item => item.sceneId === 'home');
     await mcpClient.tool('miyoo_ack_changes', { batchId: reworkHome.activeBatchId });
@@ -499,7 +512,9 @@ try {
     await clickButtonByText('标记已验证', `[data-change-item-id="${reworkHome.id}"]`);
     await waitFor(async () => (await b.text(trigger))?.includes('1 项修改'), '验证 1 项后剩余 1 项');
     await clickButtonByText('标记已验证', `[data-change-item-id="${detailItem.id}"]`);
-    await waitFor(async () => !(await b.query(trigger)), '全部 verified 后入口清零隐藏');
+    await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, trigger)) === 'history'
+      && (await b.text(trigger))?.trim() === ''
+      && !(await b.query(summary)), '全部 verified 后入口切换为 history 正圆态且浮层收起');
 
     await b.call('Page.reload');
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
@@ -507,7 +522,8 @@ try {
       const state = await titleState('/home').catch(() => null);
       return state?.fontSize === '30px' && !state.inlineFontSize;
     }, 'verified 状态刷新保持上游真实 30px 且无草稿叠加', 8000);
-    assert.equal(await b.query(trigger), false);
+    assert.equal(await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, trigger), 'history');
+    assert.equal((await b.text(trigger))?.trim(), '');
     console.log('实测 done / 返修未交付 / verified 三态刷新与删除恢复全部通过');
   });
 } finally {

@@ -4,18 +4,23 @@ import { Tooltip } from '../ui/controls';
 import { AgentBrandGlyph } from '../ui/icons';
 import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
-import { agentAvatarInitial, formatAgentSessionLabels } from './agent-target.mjs';
+import { agentAvatarInitial, formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
 import '../ui/agent-presence.css';
 
 export const MAX_VISIBLE_AVATARS = 3;
 
-function agentTooltipText(agent) {
+export function agentTooltipText(agent) {
   const displayName = agent.displayName || agent.brandLabel;
   if (!agent.working) {
     return displayName;
   }
   const detail = [agent.sceneTitle ?? agent.activeTarget, agentAction(agent)].filter(Boolean).join(' · ');
   return detail ? `${displayName} · ${detail}` : displayName;
+}
+
+export function formatAgentsSummary(agents = []) {
+  const labeled = formatAgentSessionLabels(agents);
+  return labeled.map(agent => agent.displayName || agent.brandLabel).filter(Boolean).join('、');
 }
 
 function AgentAvatarFace({ agent, iconSize = 13 }) {
@@ -27,20 +32,38 @@ function AgentAvatarFace({ agent, iconSize = 13 }) {
   return <span className="agent-avatar-initial" aria-hidden="true">{agentAvatarInitial(agent)}</span>;
 }
 
-export function AgentStatusPill({
+/**
+ * 派单/发送入口按钮内的接单 Agent 图标；未知目标时回退到默认通用图标。
+ */
+export function AgentTargetIcon({ agent = null, size = 14, fallback = null }) {
+  if (!agent) return fallback;
+  const brand = agent.brand ?? resolveAgentBrand(agent).brand;
+  if (brand) {
+    return <span className="agent-target-icon" data-agent-brand={brand}
+      data-agent-target-id={agent.agentId || undefined} aria-hidden="true">
+      <AgentBrandGlyph brand={brand} size={size} />
+    </span>;
+  }
+  return <span className="agent-target-icon agent-target-icon--initial" data-agent-brand="fallback"
+    data-agent-target-id={agent.agentId || undefined}
+    data-agent-initial={agentAvatarInitial(agent)}
+    style={{ '--agent-color': agentDisplayColor(agent) }} aria-hidden="true" />;
+}
+
+export function AgentAvatarStack({
   agents = [],
-  onFollow,
-  pickingTarget = false,
-  onPickTarget,
-  onCancelPick,
+  maxVisible = MAX_VISIBLE_AVATARS,
+  interactive = false,
+  selectedAgentId = null,
+  onSelectAgent = null,
 }) {
   const [overflowOpen, setOverflowOpen] = useState(false);
   const rootRef = useRef(null);
   const labeledAgents = formatAgentSessionLabels(agents);
-  const visible = labeledAgents.slice(0, MAX_VISIBLE_AVATARS);
-  const overflow = labeledAgents.slice(MAX_VISIBLE_AVATARS);
-  const popoverOpen = pickingTarget || (overflowOpen && overflow.length > 0);
-  const popoverAgents = pickingTarget ? labeledAgents.filter(agent => agent.canWake) : labeledAgents;
+  const visible = labeledAgents.slice(0, maxVisible);
+  const overflow = labeledAgents.slice(maxVisible);
+  const canPick = interactive && labeledAgents.length > 1;
+  const popoverOpen = interactive && overflowOpen && overflow.length > 0;
 
   useEffect(() => {
     if (!overflow.length && overflowOpen) setOverflowOpen(false);
@@ -51,13 +74,11 @@ export function AgentStatusPill({
     const onPointerDown = event => {
       if (rootRef.current && !rootRef.current.contains(event.target)) {
         setOverflowOpen(false);
-        if (pickingTarget) onCancelPick?.();
       }
     };
     const onKeyDown = event => {
       if (event.key === 'Escape') {
         setOverflowOpen(false);
-        if (pickingTarget) onCancelPick?.();
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -66,77 +87,133 @@ export function AgentStatusPill({
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [popoverOpen, pickingTarget, onCancelPick]);
+  }, [popoverOpen]);
 
-  function handleAgentClick(agent) {
-    setOverflowOpen(false);
-    if (pickingTarget) {
-      if (agent.canWake) onPickTarget?.(agent);
-      return;
-    }
-    onFollow?.(agent);
+  if (!labeledAgents.length) return null;
+
+  if (!interactive) {
+    return <span className="agent-avatar-stack" data-agent-avatar-stack="" aria-hidden="true">
+      {visible.map(agent => {
+        const color = agentDisplayColor(agent);
+        return <span key={agent.agentId} className="agent-avatar-button agent-avatar-static"
+          data-agent-avatar={agent.agentId}
+          data-agent-brand={agent.brand || 'fallback'}
+          data-action={agent.working ? (agent.action || 'editing') : 'idle'}
+          data-working={agent.working ? 'true' : undefined}
+          style={{ '--agent-color': color }}>
+          <AgentAvatarFace agent={agent} iconSize={13} />
+          {agent.working && <span className="agent-avatar-activity" />}
+        </span>;
+      })}
+      {overflow.length > 0 && (
+        <span className="agent-avatar-button agent-avatar-static agent-avatar-overflow" data-agent-overflow="">
+          <span>+{overflow.length}</span>
+        </span>
+      )}
+    </span>;
   }
 
-  return <Presence show={Boolean(agents.length)} as="div" motion="fade" className="ui-agent-presence">
-    <aside ref={rootRef} className="agent-avatar-stack-wrap" data-agent-status-pill="" data-agent-avatar-stack=""
-      data-picking={pickingTarget || undefined} aria-label="已连接 Agent">
-      <span className="agent-avatar-divider" aria-hidden="true" />
-      <div className="agent-avatar-stack">
-        <MotionList as="span" items={visible} motion="fade" animateInitial={false} itemKey={agent => agent.agentId} renderItem={agent => {
-          const tip = agentTooltipText(agent);
-          const color = agentDisplayColor(agent);
-          return <Tooltip key={agent.agentId} focusTrigger="always" content={tip}>
-            <button type="button" className="agent-avatar-button"
-              data-agent-follow={agent.agentId}
-              data-agent-brand={agent.brand || 'fallback'}
-              data-action={agent.working ? (agent.action || 'editing') : 'idle'}
-              data-working={agent.working ? 'true' : undefined}
-              aria-label={tip}
-              style={{ '--agent-color': color }}
-              onClick={() => handleAgentClick(agent)}>
-              <AgentAvatarFace agent={agent} iconSize={13} />
-              {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
-            </button>
-          </Tooltip>;
-        }} />
-        {overflow.length > 0 && (
-          <Tooltip focusTrigger="always" content={overflow.map(a => a.displayName || a.brandLabel).join('、')}>
-            <button type="button" className="agent-avatar-button agent-avatar-overflow"
-              data-agent-overflow=""
-              aria-expanded={popoverOpen}
-              aria-label={`其余 ${overflow.length} 位 Agent`}
-              onClick={() => setOverflowOpen(prev => !prev)}>
-              <span>+{overflow.length}</span>
-            </button>
-          </Tooltip>
-        )}
-      </div>
+  return <div ref={rootRef} className="agent-avatar-stack-wrap" data-agent-status-pill="" data-agent-avatar-stack=""
+    data-interactive={canPick || undefined}>
+    <div className="agent-avatar-stack">
+      <MotionList as="span" items={visible} motion="fade" animateInitial={false} itemKey={agent => agent.agentId} renderItem={agent => {
+        const tip = agentTooltipText(agent);
+        const color = agentDisplayColor(agent);
+        const selectable = canPick && Boolean(agent.canWake);
+        const selected = selectable && selectedAgentId === agent.agentId;
+        const avatarNode = selectable ? (
+          <button type="button" className="agent-avatar-button"
+            data-agent-target={agent.agentId}
+            data-agent-follow={agent.agentId}
+            data-agent-brand={agent.brand || 'fallback'}
+            data-action={agent.working ? (agent.action || 'editing') : 'idle'}
+            data-working={agent.working ? 'true' : undefined}
+            data-target-selected={selected ? 'true' : undefined}
+            aria-pressed={selected}
+            aria-label={tip}
+            style={{ '--agent-color': color }}
+            onClick={() => {
+              setOverflowOpen(false);
+              onSelectAgent?.(agent);
+            }}>
+            <AgentAvatarFace agent={agent} iconSize={13} />
+            {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
+          </button>
+        ) : (
+          <span className="agent-avatar-button agent-avatar-static"
+            data-agent-target={agent.agentId}
+            data-agent-follow={agent.agentId}
+            data-agent-brand={agent.brand || 'fallback'}
+            data-action={agent.working ? (agent.action || 'editing') : 'idle'}
+            data-working={agent.working ? 'true' : undefined}
+            aria-label={tip}
+            style={{ '--agent-color': color }}>
+            <AgentAvatarFace agent={agent} iconSize={13} />
+            {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
+          </span>
+        );
+        return <Tooltip key={agent.agentId} placement="above" focusTrigger="always" content={tip}>
+          {avatarNode}
+        </Tooltip>;
+      }} />
+      {overflow.length > 0 && (
+        <Tooltip placement="above" focusTrigger="always" content={overflow.map(a => a.displayName || a.brandLabel).join('、')}>
+          <button type="button" className="agent-avatar-button agent-avatar-overflow"
+            data-agent-overflow=""
+            aria-expanded={popoverOpen}
+            aria-label={`其余 ${overflow.length} 位 Agent`}
+            onClick={() => setOverflowOpen(prev => !prev)}>
+            <span>+{overflow.length}</span>
+          </button>
+        </Tooltip>
+      )}
+    </div>
 
-      <Presence show={popoverOpen && popoverAgents.length > 0} motion="fast" className="agent-avatar-popover" role="menu">
-        <div className="agent-avatar-popover-list">
-          {popoverAgents.map(agent => {
-            const color = agentDisplayColor(agent);
-            const displayName = agent.displayName || agent.brandLabel;
-            const detail = agent.working
-              ? [agent.activeTarget ?? agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ')
-              : null;
-            return <button key={agent.agentId} type="button" role="menuitem" className="agent-avatar-popover-item"
-              data-agent-pick={agent.agentId}
-              data-agent-brand={agent.brand || 'fallback'}
-              style={{ '--agent-color': color }}
-              onClick={() => handleAgentClick(agent)}>
-              <span className="agent-avatar-button agent-avatar-button--sm" data-working={agent.working ? 'true' : undefined} aria-hidden="true">
-                <AgentAvatarFace agent={agent} iconSize={12} />
-                {agent.working && <span className="agent-avatar-activity" />}
-              </span>
-              <span className="agent-avatar-popover-meta">
-                <span className="agent-avatar-popover-name">{displayName}</span>
-                {detail && <span className="agent-avatar-popover-detail">{detail}</span>}
-              </span>
-            </button>;
-          })}
-        </div>
-      </Presence>
-    </aside>
-  </Presence>;
+    <Presence show={popoverOpen && overflow.length > 0} motion="fast" className="agent-avatar-popover agent-avatar-popover--end" role="menu">
+      <div className="agent-avatar-popover-list">
+        {overflow.map(agent => {
+          const color = agentDisplayColor(agent);
+          const displayName = agent.displayName || agent.brandLabel;
+          const detail = agent.working
+            ? [agent.activeTarget ?? agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ')
+            : null;
+          const selectable = canPick && Boolean(agent.canWake);
+          const selected = selectable && selectedAgentId === agent.agentId;
+          return <button key={agent.agentId} type="button" role="menuitem" className="agent-avatar-popover-item"
+            data-agent-pick={agent.agentId}
+            data-agent-brand={agent.brand || 'fallback'}
+            data-target-selected={selected ? 'true' : undefined}
+            style={{ '--agent-color': color }}
+            onClick={() => {
+              setOverflowOpen(false);
+              if (selectable) onSelectAgent?.(agent);
+            }}>
+            <span className="agent-avatar-button agent-avatar-button--sm" data-working={agent.working ? 'true' : undefined} aria-hidden="true">
+              <AgentAvatarFace agent={agent} iconSize={12} />
+              {agent.working && <span className="agent-avatar-activity" />}
+            </span>
+            <span className="agent-avatar-popover-meta">
+              <span className="agent-avatar-popover-name">{displayName}</span>
+              {detail && <span className="agent-avatar-popover-detail">{detail}</span>}
+            </span>
+          </button>;
+        })}
+      </div>
+    </Presence>
+  </div>;
+}
+
+export function AgentStatusPill({
+  agents = [],
+  interactive = false,
+  selectedAgentId = null,
+  onSelectAgent = null,
+  onFollow = null,
+}) {
+  return <AgentAvatarStack
+    agents={agents}
+    interactive={interactive}
+    selectedAgentId={selectedAgentId}
+    onSelectAgent={onSelectAgent ?? onFollow}
+  />;
 }

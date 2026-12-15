@@ -1,10 +1,11 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, DropdownMenu, HStack, IconButton, Text, VStack } from '../ui/controls';
+import { Button, DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
-import { UnifiedStateBadge, resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
+import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
+import { CommentComposerBar } from './comment-components';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
@@ -82,8 +83,6 @@ export function InlinePinLayer({
       const pin = layout.lead;
       const item = itemsById?.get(pin.id);
       if (!item) return null;
-      const changeItem = changeItemsByAnnotationId?.get(pin.id) ?? null;
-      const stateDisplay = resolveItemUnifiedDisplay(changeItem);
       const identity = resolveAuthorIdentity(item, authorProfile);
       const selected = activeId === pin.id;
       return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
@@ -91,13 +90,11 @@ export function InlinePinLayer({
         data-nudge={rowHighlight === pin.id || undefined}
         data-selected={selected || undefined}
         data-avoided={layout.avoided || undefined}
-        data-unified-state={stateDisplay?.unifiedState || undefined}
         aria-label={'查看 ' + identity.name + ' 的评论'}
         aria-pressed={selected}
         style={{
           left: layout.displayX + 'px',
           top: layout.displayY + 'px',
-          ...(stateDisplay?.color ? { '--agent-color': stateDisplay.color } : {}),
         }}
         onPointerEnter={event => { if (event.pointerType !== 'touch') onHoverChange?.(pin.id, layout); }}
         onPointerLeave={onPinLeave}
@@ -108,7 +105,6 @@ export function InlinePinLayer({
           onOpen?.(item);
         }}>
         <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
-        {stateDisplay && <UnifiedStateBadge item={changeItem} className="canvas-screen-pin-status" size={10} />}
       </button>;
     }} />
 
@@ -135,12 +131,14 @@ export function InlinePinLayer({
 /**
  * 轻量磨砂圆角就地输入条（~320×44px，去掉「新建标注」标题、关闭栏与蓝色水滴）：
  * - 自动聚焦、多行自适应、固定屏幕尺寸；
- * - 空白禁止发送，Enter 提交，Shift+Enter 换行，中文输入选词不误发。
+ * - 空白禁止发送；提供 onDirectSubmit 时 Enter 直接交给 Agent、Cmd/Ctrl+Enter 仅保存评论；Shift+Enter 换行，中文输入选词不误发。
  */
 export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   text = '',
   pending = false,
   error = '',
+  hasWakeableAgent = true,
+  targetAgent = null,
   authorProfile,
   onChangeText,
   onSubmit,
@@ -150,53 +148,28 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   onSelectAuthorPreset,
   onUploadAuthorAvatar,
   onResetAuthorAvatar,
-  placeholder = '添加评论…',
+  placeholder,
 }) {
-  const trimmed = String(text ?? '').trim();
-  const canSubmit = Boolean(trimmed) && trimmed.length <= 2000 && !pending;
-
-  function handleSubmit(event) {
-    event?.preventDefault?.();
-    if (!canSubmit) return;
-    onSubmit?.(trimmed);
-  }
-
-  function handleDirectSubmit(event) {
-    event?.preventDefault?.();
-    if (!canSubmit || !onDirectSubmit) return;
-    onDirectSubmit(trimmed);
-  }
-
-  return <form className="canvas-inline-composer" data-testid="inline-comment-composer"
-    onSubmit={handleSubmit}
-    onClick={event => event.stopPropagation()}
-    onKeyDown={event => handleCommentTextareaKeyDown(event, {
-      canSubmit,
-      onSubmit: handleSubmit,
-      onDirectSubmit: onDirectSubmit ? handleDirectSubmit : undefined,
-      canDirectSubmit: canSubmit && Boolean(onDirectSubmit),
-      onDismiss,
-    })}>
-    {onChangeAuthorName && <ReviewAuthorPopover profile={authorProfile}
+  return <CommentComposerBar
+    className="canvas-inline-composer"
+    testId="inline-comment-composer"
+    value={text}
+    onChange={onChangeText}
+    placeholder={placeholder}
+    label="评论内容"
+    hasAutoFocus
+    pending={pending}
+    error={error}
+    hasWakeableAgent={hasWakeableAgent}
+    targetAgent={targetAgent}
+    leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
-      placement="below" alignment="start" triggerLabel="设置评论头像与昵称" />}
-    <div className="canvas-inline-composer-field">
-      <AnnotationInput label="评论内容" placeholder={placeholder} value={text}
-        hasAutoFocus isReadOnly={pending} onChange={value => onChangeText?.(value)} />
-    </div>
-    <div className="canvas-inline-composer-actions">
-      {onDirectSubmit && (
-        <IconButton size="sm" variant="secondary" type="button" label="交给 Agent" tooltip="交给 Agent"
-          data-testid="comment-direct-dispatch"
-          icon={<Glyph name="SendHorizontal" />} isDisabled={!canSubmit}
-          onClick={handleDirectSubmit} />
-      )}
-      <IconButton size="sm" variant="primary" type="submit" label="发送评论" tooltip="发送评论"
-        icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
-    </div>
-    {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
-  </form>;
+      placement="below" alignment="start" triggerLabel="设置评论头像与昵称" /> : null}
+    onSubmit={onSubmit}
+    onDirectSubmit={onDirectSubmit}
+    onDismiss={onDismiss}
+  />;
 });
 
 function CommentActionMenu({ onEdit, onDelete, disabled }) {
@@ -236,6 +209,9 @@ export function InlineCommentBubble({
   onEnqueueReplyFiles,
   onRemoveReplyAttachment,
   onSendReply,
+  onSendReplyDirect,
+  hasWakeableAgent = true,
+  targetAgent = null,
   onMarkVerified,
   onResolve,
   onRecall,
@@ -274,11 +250,16 @@ export function InlineCommentBubble({
     onSaveEdit?.(trimmed);
   }
 
-  function submitReply(event) {
-    event?.preventDefault?.();
+  function submitReply() {
     if (!canSendReply) return;
     field.current?.querySelector('textarea')?.focus({ preventScroll: true });
     onSendReply?.();
+  }
+
+  function submitReplyDirect() {
+    if (!canSendReply || !onSendReplyDirect) return;
+    field.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    onSendReplyDirect?.();
   }
 
   return <section className="canvas-inline-card" ref={body} role="dialog" aria-modal="false"
@@ -338,14 +319,12 @@ export function InlineCommentBubble({
             onSubmit: submitEdit,
             onDismiss: onCancelEdit,
           })}>
-          <HStack gap={1} align="end">
-            <div className="canvas-inline-composer-field">
-              <AnnotationInput label="编辑评论内容" value={editingDraft.text} hasAutoFocus
-                isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
-            </div>
-            <IconButton size="sm" variant="primary" type="submit" label="保存修改"
-              icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() || pending} />
-          </HStack>
+          <div className="canvas-inline-composer-field">
+            <AnnotationInput label="编辑评论内容" value={editingDraft.text} hasAutoFocus
+              isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
+          </div>
+          <IconButton size="sm" variant="primary" type="submit" label="保存修改"
+            icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() || pending} />
         </form>
       ) : (
         <Text type="body" className="canvas-annotation-message">{note.text}</Text>
@@ -384,14 +363,12 @@ export function InlineCommentBubble({
                     onSubmit: submitEdit,
                     onDismiss: onCancelEdit,
                   })}>
-                  <HStack gap={1} align="end">
-                    <div className="canvas-inline-composer-field">
-                      <AnnotationInput label="编辑回复内容" value={editingDraft.text} hasAutoFocus
-                        isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
-                    </div>
-                    <IconButton size="sm" variant="primary" type="submit" label="保存回复"
-                      icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() && !itemAttachments.length} />
-                  </HStack>
+                  <div className="canvas-inline-composer-field">
+                    <AnnotationInput label="编辑回复内容" value={editingDraft.text} hasAutoFocus
+                      isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
+                  </div>
+                  <IconButton size="sm" variant="primary" type="submit" label="保存回复"
+                    icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() && !itemAttachments.length} />
                 </form>
               ) : (
                 reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>
@@ -406,29 +383,24 @@ export function InlineCommentBubble({
     {replying && <>
       <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
         disabled={pending} onRemove={id => onRemoveReplyAttachment?.(note.id, id)} />
-      <form ref={field} className="ui-pill canvas-inline-reply-bar" data-testid="inline-reply-form"
-        onSubmit={submitReply}
-        onKeyDown={event => handleCommentTextareaKeyDown(event, {
-          canSubmit: canSendReply,
-          onSubmit: submitReply,
-          onDismiss,
-        })}>
-        <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
-        <div className="canvas-inline-composer-field">
-          <AnnotationInput label="回复内容"
-            placeholder={replies.length ? '继续回复…' : '回复…'}
-            value={replyText} hasAutoFocus isReadOnly={pending}
-            onChange={value => onChangeReplyText?.(note.id, value)}
-            onPaste={event => {
-              const images = [...(event.clipboardData?.files ?? [])]
-                .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
-              if (images.length) {
-                event.preventDefault();
-                onEnqueueReplyFiles?.(note.id, images);
-              }
-            }} />
-        </div>
-        {onEnqueueReplyFiles && <>
+      <CommentComposerBar
+        formRef={field}
+        className="canvas-inline-reply-bar"
+        testId="inline-reply-form"
+        label="回复内容"
+        placeholder={onSendReplyDirect
+          ? (replies.length ? '继续回复，Enter 交给 Agent…' : '回复，Enter 交给 Agent…')
+          : (replies.length ? '继续回复…' : '回复…')}
+        value={replyText}
+        hasAutoFocus
+        pending={pending || Boolean(replyDraft?.waiting)}
+        canSubmit={canSendReply}
+        hasWakeableAgent={hasWakeableAgent}
+        targetAgent={targetAgent}
+        saveLabel="仅保存回复"
+        saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
+        leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
+        trailing={onEnqueueReplyFiles ? <>
           <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
             onChange={event => {
               const files = [...(event.target.files ?? [])];
@@ -438,11 +410,20 @@ export function InlineCommentBubble({
           <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件"
             icon={<Glyph name="Paperclip" />} isDisabled={pending}
             onClick={() => fileInputRef.current?.click()} />
-        </>}
-      <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复"
-        icon={<Glyph name="ArrowUp" />} isLoading={pending || Boolean(replyDraft?.waiting)}
-        isDisabled={!canSendReply} />
-    </form>
+        </> : null}
+        onChange={value => onChangeReplyText?.(note.id, value)}
+        onPaste={event => {
+          const images = [...(event.clipboardData?.files ?? [])]
+            .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
+          if (images.length) {
+            event.preventDefault();
+            onEnqueueReplyFiles?.(note.id, images);
+          }
+        }}
+        onSubmit={submitReply}
+        onDirectSubmit={onSendReplyDirect ? submitReplyDirect : undefined}
+        onDismiss={onDismiss}
+      />
     </>}
 
     {(replyDraft?.error || message) && (
@@ -485,6 +466,8 @@ export function InlineReviewOverlay({
   onHoverChange, rowHighlight,
   showPassivePins = true,
   commentMode = false,
+  hasWakeableAgent = true,
+  targetAgent = null,
   pointer = null,
   pins = emptyList,
   itemsById,
@@ -523,6 +506,7 @@ export function InlineReviewOverlay({
   onEnqueueReplyFiles,
   onRemoveReplyAttachment,
   onSendReply,
+  onSendReplyDirect,
   onMarkVerified,
   onResolve,
   onDismiss,
@@ -556,9 +540,11 @@ export function InlineReviewOverlay({
     if (preview && pointer) leavePin();
   }, [pointer]);
   useLayoutEffect(() => {
-    if (activeNote || draft || !visible || !showPassivePins) setPreview(null);
+    if (activeNote || draft || !visible || !showPassivePins || (preview && !itemsById?.has(preview.id))) {
+      setPreview(null);
+    }
     return cancelLeave;
-  }, [activeNote?.id, draft?.id, visible, showPassivePins]);
+  }, [activeNote?.id, draft?.id, visible, showPassivePins, preview?.id, itemsById]);
   useLayoutEffect(() => {
     if (!preview) return;
     function escape(event) {
@@ -639,6 +625,7 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
+                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
                 onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}
@@ -655,6 +642,8 @@ export function InlineReviewOverlay({
                 onStartEdit={onStartEdit} onRequestDelete={onRequestDelete}
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
+                onSendReplyDirect={onSendReplyDirect}
+                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
                 onMarkVerified={onMarkVerified} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}

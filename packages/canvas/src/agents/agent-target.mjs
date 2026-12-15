@@ -126,6 +126,64 @@ export function selectChangeSheetTarget({
 }
 
 /**
+ * 解析当前明确将接单的 Agent（含品牌与会话序号展示信息）；未知或需多选时返回 null。
+ */
+export function resolveDispatchTargetAgent({
+  agents = [],
+  items = [],
+  bindingSummary = null,
+  boardOwners = null,
+  selectedAgentId = null,
+  sceneId = null,
+  boardId = null,
+} = {}) {
+  const labeledAgents = formatAgentSessionLabels(agents);
+  const findOrSynthesizeBound = () => {
+    if (!bindingSummary?.bound) return null;
+    if (bindingSummary.agentId) {
+      const matched = labeledAgents.find(agent => agent.agentId === bindingSummary.agentId);
+      if (matched) return matched;
+    }
+    if (!bindingSummary.agentId && !bindingSummary.label) return null;
+    return formatAgentSessionLabels([{
+      agentId: bindingSummary.agentId || 'bound-agent',
+      name: bindingSummary.label || bindingSummary.agentId,
+      canWake: true,
+    }])[0];
+  };
+
+  if (bindingSummary?.bound && bindingSummary?.explicit) {
+    return findOrSynthesizeBound();
+  }
+  if (bindingSummary?.explicitConflict) {
+    return null;
+  }
+
+  const wakeable = labeledAgents.filter(agent => agent && agent.canWake);
+  if (selectedAgentId) {
+    const selected = wakeable.find(agent => agent.agentId === selectedAgentId);
+    if (selected) return selected;
+  }
+
+  const scopedItems = items.length
+    ? items
+    : (sceneId || boardId ? [{ sceneId: sceneId ?? boardId, boardId: boardId ?? sceneId }] : []);
+  const resolution = selectChangeSheetTarget({
+    agents: labeledAgents,
+    items: scopedItems,
+    bindingSummary,
+    boardOwners,
+  });
+  if (resolution.mode === 'auto' && resolution.agent) {
+    return resolution.agent;
+  }
+  if (resolution.mode === 'legacy_binding') {
+    return findOrSynthesizeBound();
+  }
+  return null;
+}
+
+/**
  * 合并已连接 Agent 登记列表与实时在场光标状态。
  */
 export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents = []) {

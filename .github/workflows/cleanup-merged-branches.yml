@@ -1,0 +1,50 @@
+name: Cleanup Merged Branches
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # 03:00 Asia/Shanghai (UTC+8) = 19:00 UTC
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (log planned branch deletions without deleting)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: cleanup-merged-branches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Fetch all remote branches and tags
+        run: git fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune --tags
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run merged branch cleanup
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: node scripts/cleanup-merged-branches.mjs

@@ -263,8 +263,10 @@ export function resolveAuthorIdentity(entry, currentProfile) {
   const rawName = typeof entry === 'string'
     ? entry
     : (typeof entry?.author === 'string' ? entry.author : '');
-  const name = rawName.trim() || '未署名';
   const profileName = currentProfile?.name ? normalizeAuthorName(currentProfile.name) : '';
+  const cleanedName = rawName.trim();
+  const hasExplicitAuthor = Boolean(cleanedName && cleanedName !== '未署名');
+  const name = hasExplicitAuthor ? cleanedName : (profileName || DEFAULT_NAME);
 
   const entryAvatar = entry && typeof entry === 'object' ? entry['x-author-avatar'] : null;
   let avatar = null;
@@ -272,7 +274,7 @@ export function resolveAuthorIdentity(entry, currentProfile) {
     avatar = { kind: 'upload', dataUrl: entryAvatar.dataUrl, mime: entryAvatar.mime ?? 'image/png' };
   } else if (entryAvatar?.kind === 'preset' && isPresetPortraitId(entryAvatar.id)) {
     avatar = { kind: 'preset', id: entryAvatar.id };
-  } else if (currentProfile && (name === profileName || (!rawName.trim() && profileName))) {
+  } else if (currentProfile && (name === profileName || !hasExplicitAuthor)) {
     avatar = normalizeAvatar(currentProfile.avatar, DEFAULT_PORTRAIT_ID);
   } else {
     const fallback = defaultPortraitForName(name);

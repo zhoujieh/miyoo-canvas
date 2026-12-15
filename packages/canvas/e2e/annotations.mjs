@@ -171,11 +171,11 @@ try {
         const box = card.getBoundingClientRect();
         const send = button.getBoundingClientRect();
         return [card.offsetWidth, send.left >= box.left && send.right <= box.right, getComputedStyle(button).backgroundColor];
-      }, submit === '发送评论' ? '.canvas-inline-composer' : overlay, action(submit));
+      }, submit === '交给 Agent' ? '.canvas-inline-composer' : overlay, action(submit));
       await waitFor(async () => (await appearance())[2] === "rgb(149, 51, 236)", "发送按钮显示紫色");
       assert.deepEqual(await appearance(), [320, true, "rgb(149, 51, 236)"]);
     };
-    await assertComposerAppearance("发送评论");
+    await assertComposerAppearance("交给 Agent");
     await b.key('Escape');
     await waitGone(addField);
     await b.wait(parked);

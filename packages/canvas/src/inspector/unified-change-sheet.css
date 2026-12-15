@@ -4,7 +4,8 @@
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  justify-content: center;
+  gap: 6px;
   block-size: var(--field-height);
   min-block-size: var(--field-height);
   padding: 0 var(--spacing-sm);
@@ -12,17 +13,56 @@
   color: var(--colors-text);
 }
 
-.workspace .change-sheet-trigger[data-mode="history"] {
+.workspace .change-sheet-trigger[data-has-count="true"] {
+  gap: 6px;
+  padding-inline: 4px 10px;
+  padding-block: 0;
+}
+
+.workspace .change-sheet-trigger[data-icon-only="true"] {
   gap: 0;
+  padding: 3px;
+}
+
+.workspace .change-sheet-trigger[data-single-icon="true"] {
+  inline-size: var(--field-height);
+  min-inline-size: var(--field-height);
+}
+
+.workspace .change-sheet-trigger[data-connected="false"] {
+  gap: var(--spacing-xs);
+  padding-inline: var(--spacing-sm);
+}
+
+.workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--glass-surface) 92%, var(--colors-text) 8%);
+  color: var(--colors-text);
+}
+
+.change-sheet-trigger-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
 }
 
 .change-sheet-trigger-count {
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-xs);
   color: var(--colors-text);
   font: inherit;
   font-variant-numeric: tabular-nums;
+}
+
+.change-sheet-popover-layer {
+  position: fixed;
+  left: var(--workspace-gutter, 16px);
+  bottom: calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  z-index: 22;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
 }
 
 .change-sheet-popover {
@@ -39,7 +79,17 @@
   overflow: hidden;
 }
 
+.change-sheet-popover-layer > .change-sheet-popover {
+  position: static;
+}
+
 @media (max-width: 600px) {
+  .change-sheet-popover-layer {
+    left: var(--workspace-gutter, 16px);
+    right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
+    bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
+  }
+
   .change-sheet-popover {
     left: var(--workspace-gutter, 16px);
     right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
@@ -47,9 +97,32 @@
     bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
     max-height: min(55dvh, calc(100dvh - 156px - env(safe-area-inset-bottom)));
   }
+
+  .change-sheet-popover-layer > .change-sheet-popover {
+    inline-size: 100%;
+  }
 }
 
-/* L1 头部以下的主体采用 Flex 列布局：工具栏固定、列表独立滚动、底部操作区独立占位 */
+/* L1 头部：tabs 与标题合并，顶部预留舒适间距、垂直居中对齐，统一 12px 左右内边距 */
+.change-sheet-header {
+  block-size: auto;
+  min-block-size: 48px;
+  padding-block: var(--spacing-md) var(--spacing-sm);
+  padding-inline: var(--spacing-md);
+  gap: var(--spacing-sm);
+  align-items: center;
+}
+
+.change-sheet-header .ui-segmented {
+  align-self: center;
+}
+
+.change-sheet-header-actions {
+  gap: var(--spacing-sm);
+  align-items: center;
+}
+
+/* L1 头部以下的主体采用 Flex 列布局：可折叠区、列表独立滚动、底部操作区独立占位 */
 .change-sheet-panel-body {
   display: flex;
   flex-direction: column;
@@ -60,12 +133,83 @@
   padding: 0;
 }
 
-.change-sheet-toolbar {
+.change-sheet-extra {
   flex: none;
   display: flex;
   flex-direction: column;
+}
+
+.change-sheet-extra-inner {
+  padding: var(--spacing-sm) var(--spacing-md);
+}
+
+.change-sheet-agent-slot {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.change-sheet-connect-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-sm);
+  inline-size: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 0;
+  background: var(--fill-hover);
+  color: var(--colors-text);
+  text-align: start;
+  cursor: pointer;
+}
+
+.change-sheet-connect-guide:hover {
+  background: var(--fill-selected);
+}
+
+.change-sheet-connect-guide:focus-visible {
+  outline: 2px solid var(--colors-primary);
+  outline-offset: 2px;
+}
+
+.change-sheet-connect-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  min-inline-size: 0;
+}
+
+.change-sheet-connect-title {
+  color: var(--colors-text);
+}
+
+.change-sheet-connect-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+  font: var(--typography-caption);
+  color: var(--colors-text-tertiary);
+}
+
+.change-sheet-connect-hint[data-copied="true"] {
+  color: var(--colors-success);
+}
+
+.change-sheet-connect-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  font: var(--typography-caption);
+  color: var(--colors-text-secondary);
+}
+
+.change-sheet-connect-step {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 .change-sheet-scroll {
@@ -73,10 +217,37 @@
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.change-sheet-scroll-inner {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-md);
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-md);
+}
+
+.change-sheet-scroll-inner > .change-sheet-banner {
+  margin-block-end: var(--spacing-sm);
+}
+
+.change-sheet-scroll[data-list-scrolled] {
+  mask-image: var(--review-scroll-mask);
+}
+
+.change-sheet-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.change-sheet-motion-item:not(:last-child) {
+  padding-block-end: var(--spacing-md);
+}
+
+.change-sheet-scene-group .change-sheet-motion-item:not(:last-child) {
+  padding-block-end: var(--spacing-sm);
+}
+
+.change-sheet-row-motion:not(:last-child) {
+  padding-block-end: var(--spacing-sm);
 }
 
 .change-sheet-empty {
@@ -92,39 +263,25 @@
   gap: var(--spacing-xs);
 }
 
-/* L2 画板上下文卡片（使用背景色阶区分层级，无外框线条） */
+/* L2 弱化画板分组标题（无背景、无边框，仅展示单行画板标题） */
 .change-sheet-scene-group {
-  gap: var(--spacing-sm);
-}
-
-.change-sheet-scene-card {
-  background: var(--fill-hover);
-  padding: var(--spacing-sm) var(--spacing-md);
   gap: var(--spacing-xs);
 }
 
 .change-sheet-scene-header {
+  display: flex;
+  align-items: center;
   min-inline-size: 0;
-}
-
-.change-sheet-scene-title-wrap {
-  flex: 1 1 auto;
-  min-inline-size: 0;
+  padding: var(--spacing-xxs) var(--spacing-xxs) 0;
+  background: transparent;
 }
 
 .change-sheet-scene-title {
   display: block;
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.change-sheet-scene-route {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--typography-mono-family);
 }
 
 /* L3 元素分组与修改项卡片（按内联评论气泡风格呈现，无外框线条） */
@@ -135,20 +292,29 @@
 }
 
 .change-sheet-items {
-  gap: var(--spacing-sm);
+  display: flex;
+  flex-direction: column;
 }
 
-.change-sheet-row {
+.change-sheet-popover .change-sheet-row {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
-  padding: var(--spacing-sm) var(--spacing-md);
-  background: var(--colors-surface);
+  padding: var(--spacing-md);
+  background: var(--fill-hover);
   overflow-wrap: anywhere;
 }
 
-.change-sheet-row[data-selected="true"] {
+.change-sheet-popover .change-sheet-row .comment-composer-bar {
+  background: var(--colors-surface);
+}
+
+.change-sheet-list .change-sheet-row.review-row {
+  margin-inline: 0;
+}
+
+.change-sheet-popover .change-sheet-row[data-selected="true"] {
   background: var(--fill-selected);
 }
 
@@ -179,6 +345,35 @@
 
 .change-sheet-item-target {
   min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.change-sheet-weak-tag {
+  flex: none;
+  color: var(--colors-text-tertiary);
+}
+
+.change-sheet-agent-summary {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-sheet-intent-row {
+  display: flex;
+  align-items: center;
+}
+
+.change-sheet-intent-trigger {
+  color: var(--colors-text-tertiary);
+  padding-inline: var(--spacing-xs);
+  min-block-size: var(--list-row-compact-height);
+  block-size: var(--list-row-compact-height);
+}
+
+.change-sheet-intent-editor {
+  padding-block-start: var(--spacing-xxs);
 }
 
 .change-sheet-item-top-right {
@@ -186,6 +381,39 @@
   align-items: center;
   gap: var(--spacing-xxs);
   flex: none;
+}
+
+.change-sheet-row-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+
+.change-sheet-row-hover-actions {
+  position: absolute;
+  inset: var(--spacing-md) var(--spacing-md) auto auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.change-sheet-row-hover-actions .ui-icon-button {
+  inline-size: 24px;
+  block-size: 24px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+}
+
+.change-sheet-row:is(:hover, :focus-within, [data-actions-open="true"]) .change-sheet-row-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.change-sheet-row[data-has-hover-actions="true"]:is(:hover, :focus-within, [data-actions-open="true"]) .change-sheet-row-status {
+  opacity: 0;
 }
 
 .change-sheet-row-button {
@@ -233,16 +461,22 @@
   gap: var(--spacing-xs);
 }
 
-.change-sheet-reply-box {
-  display: flex;
-  gap: var(--spacing-xs);
-  align-items: center;
+.change-sheet-style-line {
+  overflow-wrap: anywhere;
+}
+
+.change-sheet-composer-wrap {
+  padding-block-start: var(--spacing-xs);
 }
 
 /* L4 底部固定操作区 */
+.change-sheet-footer-wrap {
+  flex: none;
+}
+
 .change-sheet-footer {
   flex: none;
-  padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
   background: var(--fill-hover);
   display: flex;
   flex-direction: column;
@@ -251,8 +485,15 @@
 
 .change-sheet-footer-actions {
   display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
+  flex-direction: row;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+
+.change-sheet-footer-actions > .ui-button {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  white-space: nowrap;
 }
 
 .change-sheet-status-error {
@@ -268,8 +509,5 @@
 }
 
 .change-sheet-popover .ui-segmented { flex: none; }
-.change-sheet-scroll > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
+.change-sheet-scroll-inner > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
 .change-sheet-row-body code { white-space: normal; overflow-wrap: anywhere; }
-.ui-draft-heading { display: flex; align-items: center; gap: var(--spacing-xs); padding: var(--spacing-xs) var(--spacing-xs) 0; }
-.ui-draft-heading > :not(:last-child) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ui-draft-heading > [data-draft-identifier] { color: var(--colors-text-secondary); }

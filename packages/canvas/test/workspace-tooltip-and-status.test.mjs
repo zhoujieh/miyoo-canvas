@@ -110,42 +110,80 @@ test('右侧操作栏所有工具按钮统一使用全局 Tooltip 且不保留�
   assert.equal(/FocusTooltip/.test(shortcutSource), false, 'ShortcutTooltip 应直接复用全局 Tooltip');
 });
 
-test('左下角状态胶囊在已连接 Agent 时精简为仅展示头像且隐藏多余文字与分隔线', async () => {
-  const { ConnectionStatus } = await loadComponent('src/workspace/status-bar.jsx');
-  const { AgentStatusPill } = await loadComponent('src/agents/agent-status-pill.jsx');
+test('左下角合体胶囊与头像栈去除悬停位移动画，支持 5 种状态且不注入多余 sr-only 或文字', async () => {
+  const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
+  const { AgentAvatarStack } = await loadComponent('src/agents/agent-status-pill.jsx');
   const presenceCss = readFileSync(path.join(canvasRoot, 'src/ui/agent-presence.css'), 'utf8');
-  const compactDivider = blockFor(presenceCss, '.workspace-connection[data-compact-agents] .agent-avatar-divider');
-  assert.equal(compactDivider.get('display'), 'none');
+  assert.doesNotMatch(presenceCss, /translateY\(-1px\)/);
+  assert.doesNotMatch(presenceCss, /\.agent-avatar-divider/);
+  assert.doesNotMatch(presenceCss, /\[data-compact-agents\]/);
 
-  const compactMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+  const connectedSingleZero = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
     connected: true,
-    hasAgents: true,
-    agents: React.createElement(AgentStatusPill, {
-      agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code', working: true }],
-    }),
+    agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code', working: true }],
+    count: 0,
   }));
-  assert.match(compactMarkup, /data-compact-agents="true"/);
-  assert.match(compactMarkup, /aria-label="服务已连接，已连接 Agent"/);
-  assert.match(compactMarkup, /class="ui-sr-only"[^>]*role="status"[^>]*aria-label="服务已连接">服务已连接<\/span>/);
-  assert.equal(/class="workspace-connection-label"/.test(compactMarkup), false);
-  assert.match(compactMarkup, /data-agent-brand="claude"/);
+  assert.match(connectedSingleZero, /data-testid="change-sheet-trigger"/);
+  assert.match(connectedSingleZero, /data-connected="true"/);
+  assert.match(connectedSingleZero, /data-icon-only="true"/);
+  assert.match(connectedSingleZero, /data-single-icon="true"/);
+  assert.match(connectedSingleZero, /data-agent-brand="claude"/);
+  assert.equal(/ui-sr-only/.test(connectedSingleZero), false);
+  assert.equal(/change-sheet-trigger-count/.test(connectedSingleZero), false);
 
-  const idleConnectedMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+  const connectedWithChanges = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
     connected: true,
-    hasAgents: false,
+    agents: [
+      { agentId: 'a1', agentType: 'claude-code', name: 'Claude Code', working: true },
+      { agentId: 'a2', agentType: 'codex', name: 'Codex' },
+    ],
+    count: 5,
+    hasHistory: true,
   }));
-  assert.equal(/data-compact-agents/.test(idleConnectedMarkup), false);
-  assert.match(idleConnectedMarkup, /class="workspace-connection-label"[^>]*role="status"[^>]*aria-label="服务已连接">服务已连接<\/span>/);
+  assert.match(connectedWithChanges, /data-mode="changes"/);
+  assert.match(connectedWithChanges, /data-has-count="true"/);
+  assert.match(connectedWithChanges, /5 项修改/);
+  assert.match(connectedWithChanges, /data-agent-brand="claude"/);
+  assert.match(connectedWithChanges, /data-agent-brand="codex"/);
 
-  const disconnectedMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+  const idleWithChanges = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
+    connected: true,
+    agents: [],
+    count: 2,
+  }));
+  assert.match(idleWithChanges, /agent-placeholder-circle/);
+  assert.match(idleWithChanges, /data-has-count="true"/);
+  assert.match(idleWithChanges, /2 项修改/);
+
+  const idleZero = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
+    connected: true,
+    agents: [],
+    count: 0,
+    hasHistory: true,
+  }));
+  assert.match(idleZero, /data-icon-only="true"/);
+  assert.match(idleZero, /data-single-icon="true"/);
+  assert.match(idleZero, /agent-placeholder-circle/);
+  assert.equal(/服务已连接|历史修改单|修改单/.test(idleZero), false);
+
+  const disconnectedMarkup = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
     connected: false,
-    hasAgents: true,
-    agents: React.createElement(AgentStatusPill, {
-      agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code' }],
-    }),
+    agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code' }],
+    count: 3,
   }));
-  assert.equal(/data-compact-agents/.test(disconnectedMarkup), false);
-  assert.match(disconnectedMarkup, /class="workspace-connection-label"[^>]*role="status"[^>]*aria-label="服务连接中断">服务连接中断<\/span>/);
+  assert.match(disconnectedMarkup, /data-connected="false"/);
+  assert.match(disconnectedMarkup, /服务连接中断/);
+  assert.equal(/3 项修改/.test(disconnectedMarkup), false);
+
+  const interactiveStack = renderToStaticMarkup(React.createElement(AgentAvatarStack, {
+    agents: [
+      { agentId: 'a1', agentType: 'claude-code', name: 'Claude Code', canWake: true },
+      { agentId: 'a2', agentType: 'codex', name: 'Codex', canWake: true },
+    ],
+    interactive: true,
+    selectedAgentId: 'a2',
+  }));
+  assert.match(interactiveStack, /data-agent-target="a2"[^>]*data-target-selected="true"/);
 });
 
 test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 ID 互不冲突', async () => {
@@ -178,41 +216,46 @@ test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 I
   }
 });
 
-test('左下角状态栏根据状态切换显示修改单与历史修改单入口，且历史入口纯文字与连接胶囊一致', async () => {
-  const { ConnectionStatus } = await loadComponent('src/workspace/status-bar.jsx');
+test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居中渲染，仅未连接显示红点', async () => {
+  const { StatusBar } = await loadComponent('src/workspace/status-bar.jsx');
   const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
-  const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
-  assert.match(statusBarSource, /<WorkspaceSlot name="status-left"[\s\S]*<ConnectionStatus[\s\S]*\{changeSheetTrigger\}/);
-
-  const historyMarkup = renderToStaticMarkup(React.createElement(
-    React.Fragment,
-    null,
-    React.createElement(ConnectionStatus, { connected: true }),
-    React.createElement(ChangeSheetTriggerPill, { count: 0, hasHistory: true }),
-  ));
-  assert.match(historyMarkup, /data-testid="change-sheet-trigger"/);
-  assert.match(historyMarkup, /data-mode="history"/);
-  assert.match(historyMarkup, /历史修改单/);
-  assert.equal(/data-mode="history"[\s\S]*<svg/.test(historyMarkup), false, '历史修改单入口不应包含左右多余图标');
+  const statusBarMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    registry: { entries: () => [] },
+    changeSheetTrigger: React.createElement(ChangeSheetTriggerPill, { connected: true, count: 0 }),
+    message: { text: '已存到修改单，暂未连接 Agent', action: { label: '去连接', onClick: () => {} } },
+  }));
+  const [leftSection, toastSection] = statusBarMarkup.split('<div class="workspace-toast-anchor"');
+  assert.match(leftSection, /data-testid="change-sheet-trigger"/);
+  assert.equal(/workspace-toast/.test(leftSection), false, '轻提示不得混入 status-left 区域');
+  assert.match(toastSection, /data-testid="workspace-toast-region"/);
+  assert.match(toastSection, /data-testid="workspace-toast"/);
+  assert.match(toastSection, /已存到修改单，暂未连接 Agent/);
+  assert.match(toastSection, /data-testid="workspace-toast-action"[\s\S]*?>去连接</);
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
   const connection = blockFor(workspaceCss, '.workspace-connection');
   const trigger = blockFor(sheetCss, '.workspace .change-sheet-trigger');
+  const iconOnly = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-icon-only="true"]');
+  const singleIcon = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-single-icon="true"]');
+  const hasCount = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-has-count="true"]');
+  const toast = blockFor(workspaceCss, '.workspace-toast');
   assert.equal(trigger.get('block-size'), connection.get('block-size'));
   assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
   assert.equal(trigger.get('font'), connection.get('font'));
-  assert.equal(blockFor(shellCss, '.change-sheet-trigger[data-mode="history"] .change-sheet-trigger-count::before').get('content'), 'none');
-
-  const activeMarkup = renderToStaticMarkup(React.createElement(
-    React.Fragment,
-    null,
-    React.createElement(ConnectionStatus, { connected: true }),
-    React.createElement(ChangeSheetTriggerPill, { count: 3, hasHistory: true }),
-  ));
-  assert.match(activeMarkup, /data-mode="changes"/);
-  assert.match(activeMarkup, /3 项修改/);
+  assert.equal(iconOnly.get('padding'), '3px');
+  assert.equal(singleIcon.get('inline-size'), 'var(--field-height)');
+  assert.equal(hasCount.get('padding-inline'), '4px 10px');
+  assert.equal(hasCount.get('gap'), '6px');
+  assert.equal(toast.get('padding'), '6px 14px');
+  assert.doesNotMatch(shellCss, /\.change-sheet-trigger-count::before/);
+  assert.doesNotMatch(shellCss, /\.review-row\[data-selected\]::before/);
+  assert.doesNotMatch(primitivesCss, /\.scene-nav-item\[data-selected\]::before/);
+  assert.doesNotMatch(workspaceCss, /\.workspace-connection\[data-connected="true"\]::before/);
+  assert.equal(blockFor(shellCss, '.workspace-connection[data-connected="false"]::before').get('background'), 'var(--colors-danger)');
 });
 
 test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与地球图标同行对齐', async () => {

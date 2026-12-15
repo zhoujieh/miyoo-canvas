@@ -220,3 +220,11 @@ export function AgentBrandGlyph({ brand, size = 13 }) {
     <Artwork />
   </svg>;
 }
+
+export function AgentPlaceholderGlyph({ size = 22, className }) {
+  return <svg className={className ? `agent-placeholder-svg ${className}` : 'agent-placeholder-svg'}
+    width={size} height={size} viewBox="0 0 22 22" fill="none" aria-hidden="true">
+    <circle cx="11" cy="11" r="9.25" stroke="currentColor" strokeWidth="1.25"
+      strokeDasharray="3 3" strokeLinecap="round" />
+  </svg>;
+}

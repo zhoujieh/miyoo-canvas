@@ -58,6 +58,72 @@ async function readJsonResponse(response) {
   return payload;
 }
 
+function isAwaitingVerifyItem(item) {
+  if (!item || item.removedFromSource || item.legacyResolved) return false;
+  if (item.unifiedState) return item.unifiedState === 'awaiting_verify';
+  return item.status === 'done'
+    && !item.hasUnverifiedFollowUp
+    && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
+}
+
+/**
+ * 追踪修改单各条目进入「待验证（done）」的状态迁移：
+ * - 初次加载（loaded 为 false 或首次建立基线）仅记录当前基线，绝不触发刷新；
+ * - 此后任意条目从非待验证态（如 pending/notified/acked/queued/processing 或待返修）新变为待验证时，返回对应 sceneId。
+ */
+export function createDoneSceneTracker() {
+  let initialized = false;
+  let prevDoneById = new Map();
+
+  return function collectNewlyDoneScenes({ loaded = true, items = [] } = {}) {
+    if (!loaded) return [];
+    const nextDoneById = new Map();
+    const newlyDoneScenes = new Set();
+    for (const item of items) {
+      if (!item?.id) continue;
+      const doneNow = isAwaitingVerifyItem(item);
+      nextDoneById.set(item.id, doneNow);
+      if (initialized && doneNow && !prevDoneById.get(item.id) && item.sceneId) {
+        newlyDoneScenes.add(item.sceneId);
+      }
+    }
+    initialized = true;
+    prevDoneById = nextDoneById;
+    return [...newlyDoneScenes];
+  };
+}
+
+/**
+ * 按 sceneId 合并防抖刷新调度器（默认 300ms）：
+ * 同一画板短时间内收到多条完成回执只触发一次刷新，不同画板互不干扰。
+ */
+export function createDebouncedSceneRefresher(onRefreshScene, delayMs = 300) {
+  const timers = new Map();
+  return {
+    schedule(sceneId) {
+      if (!sceneId || typeof onRefreshScene !== 'function') return;
+      if (timers.has(sceneId)) clearTimeout(timers.get(sceneId));
+      const timer = setTimeout(() => {
+        timers.delete(sceneId);
+        void onRefreshScene(sceneId);
+      }, delayMs);
+      timers.set(sceneId, timer);
+    },
+    cancel(sceneId) {
+      if (!sceneId) return;
+      const timer = timers.get(sceneId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timers.delete(sceneId);
+      }
+    },
+    clear() {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    },
+  };
+}
+
 export function useChangeSheet({
   projectIdHint,
   changesEventKey,

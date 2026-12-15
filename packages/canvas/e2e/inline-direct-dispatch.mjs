@@ -339,17 +339,23 @@ try {
     await b.wait(inlineComposer);
     await stable();
     await verifyZeroOverflow([inlineComposer, directCommentBtn]);
+    assert.equal(await b.query(`${directCommentBtn} .agent-brand-svg`), false, '未连接 Agent 时入口按钮回退通用图标');
     await b.insert('未连接 Agent 时保留待发送');
     await stable();
     await b.click(directCommentBtn);
     await b.wait(inlineBubble);
-    await waitFor(async () => (await b.evaluate(() => document.body.textContent))?.includes('当前未连接可唤醒的 Agent'),
-      '无可用连接时显示轻提示');
+    await waitFor(async () => (await b.text('[data-testid="workspace-toast"]'))?.includes('已存到修改单，暂未连接 Agent'),
+      '无可用连接时在底部居中轻 Toast 显示提示');
+    await b.wait('[data-testid="workspace-toast-action"]');
+    await b.click('[data-testid="workspace-toast-action"]');
+    await b.wait(`${sheetPopover} [data-testid="agent-connect-guide"]`);
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
     assert.equal(sendCalls.length, 0);
     assert.equal((await readSheet()).summary.unifiedCounts.pending, 1);
     await b.key('Escape');
 
-    // 2. 启动 1 个 Claude MCP 会话（自动唯一匹配）+ Cmd/Ctrl+Enter 直发新评论 -> 排队态且标记只显示图标无状态字
+    // 2. 启动 1 个 Claude MCP 会话（自动唯一匹配）+ Enter 直发新评论 -> 排队态且图钉保持纯头像无状态角标
     const claudeAgentId = expectedOrcaAgentId(sessionClaude);
     const claudeClient = spawnMcpClient({
       project: projectDir,
@@ -360,22 +366,32 @@ try {
     });
     mcpClients.push(claudeClient);
     await claudeClient.init();
-    await waitFor(() => b.query(`[data-agent-follow="${claudeAgentId}"]`), '左下角出现已连接 Claude 会话');
+    await waitFor(() => b.query(`${triggerPill} [data-agent-avatar="${claudeAgentId}"]`), '左下角合体胶囊出现已连接 Claude 会话');
 
     const pt2 = await getBoardPoint(0.65, 0.35);
     await b.clickAt(...pt2);
     await b.wait(inlineComposer + ' textarea');
+    await waitFor(() => b.query(`${directCommentBtn}[data-target-agent-brand="claude"] .agent-brand-svg`),
+      '已知接单 Agent 时评论直发按钮直接展示 Claude 图标');
     await b.insert('快捷键直接交给 Agent');
     await stable();
-    await b.key('Enter', metaKey);
+    await b.key('Enter');
     await b.wait(inlineBubble);
-    await waitFor(() => sendCalls.length === 1, 'Cmd+Enter 立即唤醒 Agent');
+    await waitFor(() => sendCalls.length === 1, 'Enter 立即唤醒 Agent');
     const batch1 = sendCalls[0].wokenBatchId;
 
-    await waitFor(() => b.evaluate(() => {
-      const pins = [...document.querySelectorAll('[data-testid="inline-screen-pin"][data-unified-state="queued"]')];
-      return pins.some(pin => pin.textContent.trim() === '' && Boolean(pin.querySelector('.canvas-screen-pin-status svg')));
-    }), '图钉展示排队中纯图标，无状态文字');
+    await waitFor(async () => {
+      const sheetNow = await readSheet();
+      const pinClean = await b.evaluate(() => {
+        const pins = [...document.querySelectorAll('[data-testid="inline-screen-pin"]')];
+        return pins.length >= 2 && pins.every(pin =>
+          !pin.hasAttribute('data-unified-state')
+          && !pin.style.getPropertyValue('--agent-color')
+          && !pin.querySelector('.canvas-screen-pin-status')
+          && pin.textContent.trim() === '');
+      });
+      return pinClean && sheetNow.data.items.some(item => item.unifiedState === 'queued');
+    }, '画布图钉保持纯头像无状态角标，修改单记录排队中状态');
 
     // 第 1 条「未连接 Agent 时保留待发送」仍留在 pending，不被直发带走
     let sheet = await readSheet();
@@ -407,14 +423,20 @@ try {
     }, '撤回后退回待发送');
     await b.key('Escape');
 
-    // 5. V 编辑模式改两处属性（#buy-btn 圆角 & #cart-title 字号），Agent ack 后进入处理中（品牌图标+颜色），属性编辑器只直发当前选中元素
+    // 5. V 编辑模式改两处属性（#buy-btn 圆角 & #cart-title 字号），Agent ack 后进入处理中（图钉仍保持干净），属性编辑器只直发当前选中元素
     await claudeClient.tool('miyoo_ack_changes', { batchId: batch1 });
-    await waitFor(() => b.evaluate(() => {
-      const pin = document.querySelector('[data-testid="inline-screen-pin"][data-unified-state="processing"]');
-      const badge = pin?.querySelector('.canvas-screen-pin-status');
-      return Boolean(pin && badge?.getAttribute('data-agent-brand') === 'claude' &&
-        pin.style.getPropertyValue('--agent-color') && pin.textContent.trim() === '');
-    }), '接单后图钉切换为处理中 + 品牌图标 + Agent 色且无状态文字');
+    await waitFor(async () => {
+      const sheetNow = await readSheet();
+      const pinClean = await b.evaluate(() => {
+        const pins = [...document.querySelectorAll('[data-testid="inline-screen-pin"]')];
+        return pins.length > 0 && pins.every(pin =>
+          !pin.hasAttribute('data-unified-state')
+          && !pin.style.getPropertyValue('--agent-color')
+          && !pin.querySelector('.canvas-screen-pin-status')
+          && pin.textContent.trim() === '');
+      });
+      return pinClean && sheetNow.data.items.some(item => item.unifiedState === 'processing');
+    }, '接单后修改单进入处理中，画布图钉仍保持干净无状态角标');
 
     await b.focus(plane);
     await b.key('v');
@@ -433,6 +455,8 @@ try {
     await waitFor(async () => (await readSheet()).summary.unifiedCounts.pending === 4, '新增圆角修改进左下角');
 
     await b.wait(`${directStyleBtn}:not([disabled]):not([aria-disabled="true"])`);
+    await waitFor(() => b.query(`${directStyleBtn}[data-target-agent-brand="claude"] .agent-brand-svg`),
+      '已知接单 Agent 时属性直发按钮直接展示 Claude 图标');
     await verifyZeroOverflow(['#canvas-inspector', directStyleBtn]);
     await b.click(directStyleBtn);
 
@@ -460,7 +484,11 @@ try {
     await b.focus(plane);
     await b.key('z');
     await b.wait(`${plane}[data-mode="preview"]`);
-    await waitFor(() => b.query(`${pinSelector}[data-unified-state="awaiting_verify"]`), '图钉进入待验证状态');
+    await waitFor(async () => {
+      const sheetNow = await readSheet();
+      const noStatusBadge = !(await b.query('.canvas-screen-pin-status'));
+      return noStatusBadge && sheetNow.data.items.some(item => item.unifiedState === 'awaiting_verify');
+    }, '修改单进入待验证状态且画布图钉无状态角标');
 
     await claudeClient.tool('miyoo_ack_changes', { batchId: batch2 });
     await claudeClient.tool('miyoo_report_changes', {
@@ -479,7 +507,7 @@ try {
     });
     mcpClients.push(codexClient);
     await codexClient.init();
-    await waitFor(() => b.query(`[data-agent-follow="${codexAgentId}"]`), '左下角出现第二个已连接 Agent');
+    await waitFor(() => b.query(`${triggerPill} [data-agent-avatar="${codexAgentId}"]`), '左下角合体胶囊出现第二个已连接 Agent');
 
     await b.focus(plane);
     await b.key('c');
@@ -494,16 +522,34 @@ try {
     await stable();
     await b.click(directCommentBtn);
     await b.wait(inlineBubble);
-    await waitFor(() => b.query('[data-picking="true"]'), '多会话无归属时弹出左下角 Agent 点选');
-    await b.click(`[data-picking="true"] [data-agent-follow="${codexAgentId}"]`);
+    await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时打开修改单并进入分段行右侧 Agent 点选');
+    await b.click(`${sheetPopover} [data-picking="true"] [data-agent-target="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
+    await b.key('Escape');
+
+    // 验证 Cmd/Ctrl+Enter 在已连接 Agent 时仅保存评论、不触发直发唤醒
+    const ptSaveOnly = await getBoardPoint(0.75, 0.72, 'checkout');
+    await b.clickAt(...ptSaveOnly);
+    await b.wait(inlineComposer + ' textarea');
+    await stable();
+    await b.insert('快捷键仅保存不直发');
+    await stable();
+    await b.key('Enter', metaKey);
+    await b.wait(inlineBubble);
+    await delay(150);
+    assert.equal(sendCalls.length, 3, 'Cmd/Ctrl+Enter 仅保存评论，不触发 Agent 唤醒');
+    assert.equal((await readSheet()).summary.unifiedCounts.pending, 4, 'Cmd/Ctrl+Enter 保存的评论计入 pending');
     await b.key('Escape');
 
     await b.focus(plane);
     await b.key('z');
     await b.click(triggerPill);
     await b.wait(sheetPopover);
+    await waitFor(() => b.query(`${sheetPopover} button[data-target-agent-brand="codex"] .agent-brand-svg`),
+      '修改单发送按钮直接展示当前选中的 Codex 图标');
     await verifyZeroOverflow([sheetPopover, triggerPill]);
 
     await b.call('Emulation.setDeviceMetricsOverride', {

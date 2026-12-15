@@ -73,7 +73,7 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
       // 定位和外框动画共享内层的一次测量，不再从动画写入后的页面同步读第二遍。
       if (showing) onMeasure?.(height);
       animation?.stop();
-      const radius = token(node, capsule ? 'rounded-full' : 'rounded-lg');
+      const radius = token(node, capsule ? 'rounded-capsule' : 'rounded-lg');
       const target = {
         width: (showing ? width : 0) + 'px',
         height: (showing ? height : 28) + 'px',
@@ -99,6 +99,62 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
   return <div ref={outer} data-motion-surface="" {...props}>
     <div ref={inner} style={{ width, maxHeight: 'inherit' }}>{children}</div>
   </div>;
+}
+
+// 非模态浮层面板高度平滑过渡：观测固定头、可折叠区、列表自然高度与底栏，
+// 受 max-height 钳制并在任意高度变化时使用项目 Motion 令牌自然减速过渡。
+export function useAnimatedPanelHeight(panelRef, partRefs) {
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel || typeof ResizeObserver === 'undefined') return;
+    let animation = null;
+    let previous = null;
+
+    const measureTarget = () => {
+      const frameY = Math.max(0, panel.offsetHeight - panel.clientHeight);
+      let natural = frameY;
+      for (const ref of partRefs) {
+        const el = ref?.current;
+        if (el) natural += el.offsetHeight;
+      }
+      natural = Math.ceil(natural);
+      const maxH = parseFloat(getComputedStyle(panel).maxHeight);
+      if (Number.isFinite(maxH) && maxH > 0) return Math.min(natural, Math.floor(maxH));
+      return natural;
+    };
+
+    const sync = (immediate = false) => {
+      const target = measureTarget();
+      if (target <= 0 || target === previous) return;
+      const isInitial = previous === null;
+      previous = target;
+      animation?.stop();
+      animation = null;
+      if (isInitial || immediate || reducedMotion()) {
+        panel.style.height = target + 'px';
+        return;
+      }
+      const current = play(panel, { height: target + 'px' }, 'base');
+      animation = current;
+      current.then(() => {
+        if (animation === current) animation = null;
+      });
+    };
+
+    sync(true);
+    const observer = new ResizeObserver(() => sync(false));
+    for (const ref of partRefs) {
+      if (ref?.current) observer.observe(ref.current, { box: 'border-box' });
+    }
+    const onResize = () => sync(true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', onResize);
+      animation?.stop();
+      animation = null;
+    };
+  }, [panelRef]);
 }
 
 export function usePinLanding(ref, id) {

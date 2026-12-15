@@ -411,7 +411,7 @@ export function syncAnnotationsIntoSheet(state, annotations = [], {
       point: note.point ?? existing?.point ?? null,
       anchor: note['x-anchor'] ?? existing?.anchor ?? null,
       text: note.text,
-      author: note.author || '未署名',
+      author: note.author && note.author !== '未署名' ? note.author : '',
       authorAvatar: note['x-author-avatar'] ?? existing?.authorAvatar ?? null,
       attachments,
       replies,

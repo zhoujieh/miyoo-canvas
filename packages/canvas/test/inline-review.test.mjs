@@ -321,7 +321,7 @@ test('标记镜头居中范围，保留右展空间，纵向越界直接回中�
   assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 22 - 180);
 });
 
-test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四态徽标（无状态文字）', async () => {
+test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 仅保存）及画布图钉干净头像、验证同步隐藏与编辑胶囊样式', async () => {
   const { handleCommentTextareaKeyDown } = await loadBundledModule('src/review/annotation-input.jsx');
   let savedCount = 0;
   let directCount = 0;
@@ -345,13 +345,13 @@ test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四
   assert.equal(savedCount, 0);
   assert.equal(directCount, 0);
 
-  // 普通 Enter 仅保存；Cmd+Enter 与 Ctrl+Enter 直接交给 Agent
+  // 有直发通道时：普通 Enter 直接交给 Agent；Cmd/Ctrl+Enter 仅保存
   assert.equal(handleCommentTextareaKeyDown(makeEvent({}), {
     onSubmit: () => { savedCount += 1; },
     onDirectSubmit: () => { directCount += 1; },
   }), true);
-  assert.equal(savedCount, 1);
-  assert.equal(directCount, 0);
+  assert.equal(savedCount, 0);
+  assert.equal(directCount, 1);
 
   assert.equal(handleCommentTextareaKeyDown(makeEvent({ metaKey: true }), {
     onSubmit: () => { savedCount += 1; },
@@ -361,9 +361,16 @@ test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四
     onSubmit: () => { savedCount += 1; },
     onDirectSubmit: () => { directCount += 1; },
   }), true);
-  assert.equal(directCount, 2);
+  assert.equal(savedCount, 2);
+  assert.equal(directCount, 1);
 
-  // InlineReviewOverlay：评论输入框旁「交给 Agent」图标按钮 + 标记纯图标四态（含 Agent 品牌/色彩）+ 排队可撤回气泡按钮
+  // 无直发通道时：普通 Enter 回退为仅保存提交
+  assert.equal(handleCommentTextareaKeyDown(makeEvent({}), {
+    onSubmit: () => { savedCount += 1; },
+  }), true);
+  assert.equal(savedCount, 3);
+
+  // InlineReviewOverlay：评论输入框旁「交给 Agent」（主操作 type=submit）与「仅保存评论」按钮
   const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx');
   const authorProfile = { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } };
   const bounds = { left: 0, top: 0, right: 1024, bottom: 720 };
@@ -375,10 +382,68 @@ test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四
     draftPoint: { x: 240, y: 200 },
     bounds,
     authorProfile,
+    hasWakeableAgent: true,
     onSubmitDirect: () => {},
   }));
-  assert.match(composerHtml, /data-testid="comment-direct-dispatch"/);
+  const directBtnMatch = composerHtml.match(/<button[^>]*data-testid="comment-direct-dispatch"[^>]*>/);
+  const saveBtnMatch = composerHtml.match(/<button[^>]*data-testid="comment-save-only"[^>]*>/);
+  assert.ok(directBtnMatch && /type="submit"/.test(directBtnMatch[0]));
+  assert.ok(saveBtnMatch && /type="button"/.test(saveBtnMatch[0]));
   assert.match(composerHtml, /aria-label="交给 Agent"/);
+  assert.match(composerHtml, /aria-label="仅保存评论"/);
+  assert.match(composerHtml, /添加评论，Enter 交给 Agent…/);
+  assert.doesNotMatch(composerHtml, /data-target-agent-brand=/);
+
+  const brandedComposerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-direct-brand', text: '把按钮改圆润' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    hasWakeableAgent: true,
+    targetAgent: { agentId: 'orca-claude', name: 'claude-code', brand: 'claude', brandLabel: 'Claude', displayName: 'Claude', canWake: true },
+    onSubmitDirect: () => {},
+  }));
+  assert.match(brandedComposerHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="claude"/);
+  assert.match(brandedComposerHtml, /class="agent-target-icon"[^>]*data-agent-brand="claude"[^>]*><svg class="agent-brand-svg"/);
+
+  const fallbackComposerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-direct-fallback', text: '把按钮改圆润' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    hasWakeableAgent: true,
+    targetAgent: { agentId: 'custom-bot', name: 'DesignBot', canWake: true },
+    onSubmitDirect: () => {},
+  }));
+  assert.match(fallbackComposerHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="fallback"/);
+  assert.match(fallbackComposerHtml, /agent-target-icon--initial[^>]*data-agent-initial="D"/);
+
+  const composerSource = readFileSync(path.join(canvasRoot, 'src/review/comment-components.jsx'), 'utf8');
+  assert.match(composerSource, /hasWakeableAgent \? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单'/);
+
+  // 追加评论回复同样复用 CommentComposerBar 并具备直发 Agent 能力
+  const replyDirectHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    itemsById: new Map([['n-reply', { id: 'n-reply', scene: 'cart', text: '把按钮改圆润', author: '阿杰', createdAt: '2026-12-15T00:00:00Z' }]]),
+    activeNote: { id: 'n-reply', scene: 'cart', text: '把按钮改圆润', author: '阿杰', createdAt: '2026-12-15T00:00:00Z' },
+    activePoint: { x: 240, y: 200 },
+    replying: true,
+    replyDraft: { text: '顺便把阴影减弱', attachments: [], waiting: 0, error: '' },
+    bounds,
+    authorProfile,
+    hasWakeableAgent: true,
+    targetAgent: { agentId: 'claude-1', name: 'claude-code', brand: 'claude', brandLabel: 'Claude', displayName: 'Claude', canWake: true },
+    onSendReply: () => {},
+    onSendReplyDirect: () => {},
+  }));
+  assert.match(replyDirectHtml, /data-testid="inline-reply-form"/);
+  assert.match(replyDirectHtml, /comment-composer-bar/);
+  assert.match(replyDirectHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="claude"/);
+  assert.match(replyDirectHtml, /data-testid="comment-save-only"/);
 
   const notes = [
     { id: 'n-q', scene: 'cart', text: '排队项', author: '阿杰' },
@@ -418,16 +483,33 @@ test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四
     bounds,
     authorProfile,
   }));
-  assert.match(pinsHtml, /data-unified-state="queued"/);
-  assert.match(pinsHtml, /data-unified-state="processing"/);
-  assert.match(pinsHtml, /data-unified-state="awaiting_verify"/);
-  assert.match(pinsHtml, /role="img"[^>]*aria-label="排队中"/);
-  assert.match(pinsHtml, /role="img"[^>]*aria-label="处理中"/);
-  assert.match(pinsHtml, /role="img"[^>]*aria-label="待验证"/);
-  assert.match(pinsHtml, /--agent-color:#147E72/);
-  assert.match(pinsHtml, /agent-brand-svg/);
-  // 标记仅图标和颜色，不附加任何可见状态文字（无障碍文本仅在 aria-label 中）
+  assert.doesNotMatch(pinsHtml, /data-unified-state=/);
+  assert.doesNotMatch(pinsHtml, /canvas-screen-pin-status/);
+  assert.doesNotMatch(pinsHtml, /--agent-color/);
+  assert.doesNotMatch(pinsHtml, /agent-brand-svg/);
   assert.equal(pinsHtml.replace(/<[^>]+>/g, '').trim(), '');
+
+  // 验证编辑态表单样式类名与胶囊固定大圆角 token（防止多行椭圆变形）
+  const editBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'n-q', scene: 'cart', x: 100, y: 120 }],
+    itemsById: new Map(notes.map(n => [n.id, n])),
+    activeNote: notes[0],
+    activePoint: { x: 100, y: 120 },
+    draft: { type: 'edit', id: 'n-q', text: '第一行\n第二行' },
+    bounds,
+    authorProfile,
+  }));
+  assert.match(editBubbleHtml, /class="canvas-comment-composer annotation-edit-form"/);
+  const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  const reviewInlineCss = readFileSync(path.join(canvasRoot, 'src/review/review-inline.css'), 'utf8');
+  assert.match(tokensCss, /--rounded-capsule:\s*22px/);
+  assert.match(shellCss, /\.annotation-edit-form[\s\S]*var\(--rounded-capsule\)/);
+  assert.doesNotMatch(shellCss, /\.canvas-inline-reply-bar\s*\{\s*border-radius:\s*var\(--rounded-full\)/);
+  assert.match(motionCss, /\.canvas-inline-stage \.canvas-inline-composer[\s\S]*var\(--rounded-capsule\)/);
+  assert.match(reviewInlineCss, /\.canvas-inline-reply-bar,\s*\.annotation-edit-form\s*\{[^}]*background:\s*var\(--fill-hover\)/);
 
   const recallBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
@@ -454,4 +536,16 @@ test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四
     onRecallItem: () => {},
   }));
   assert.doesNotMatch(ackedBubbleHtml, /data-testid="comment-recall-action"/);
+
+  // 返修 #3：已验证/已解决评论从画布可见标注中过滤，隐藏标点与弹窗
+  const { filterVisibleReviewItems } = await loadBundledModule('src/review/canvas-review.jsx');
+  const rawNotes = [
+    { id: 'n-open', scene: 'cart', text: '仍未处理', status: 'open' },
+    { id: 'n-verified-note', scene: 'cart', text: '标注已标验证', status: 'resolved', 'x-verified': true },
+    { id: 'n-verified-sheet', scene: 'cart', text: '修改单刚核验', status: 'open' },
+  ];
+  const visibleNotes = filterVisibleReviewItems(rawNotes, new Map([
+    ['n-verified-sheet', { id: 'comment:n-verified-sheet', status: 'verified' }],
+  ]));
+  assert.deepEqual(visibleNotes.map(n => n.id), ['n-open']);
 });
