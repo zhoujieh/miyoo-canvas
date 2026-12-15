@@ -26,10 +26,26 @@ test('实测 当前仓库文档治理、DESIGN 预算与 Token 同步检查通�
   assert.deepEqual(docGovernanceViolations(repoRoot), []);
 });
 
-test('实测 --strict-legacy 可核查出基线历史文档中已登记的本机路径残留', () => {
-  const legacyErrors = docGovernanceViolations(repoRoot, { strictLegacy: true });
-  assert.ok(legacyErrors.some(e => e.includes('docs/tasks/canvas/任务书-P5a框架重构与Stitch视觉升级.md')));
-  assert.ok(legacyErrors.some(e => e.includes('docs/tasks/runtime-mcp/任务书-P22演示命令-预览接入真实页面.md')));
+test('拦截 --strict-legacy 可精准检出 docs/tasks/ 与 docs/results/ 中的本机路径残留，正常路径通过', async () => {
+  const sampleHome = '/' + 'Users' + '/alice/workspace';
+  const samplePrivTmp = '/' + 'private' + '/tmp/demo';
+
+  const legacyErrors = await withTempDocsRepo({
+    'AGENTS.md': '# 规则\n',
+    'docs/tasks/canvas/任务书-P99本机路径.md': `工作区路径：${sampleHome}\n`,
+    'docs/results/runtime-mcp/P99结果.md': `临时目录：${samplePrivTmp}\n`,
+  }, dir => docGovernanceViolations(dir, { strictLegacy: true }));
+
+  assert.ok(legacyErrors.some(e => e.includes('历史文档出现本机用户目录前缀：docs/tasks/canvas/任务书-P99本机路径.md')));
+  assert.ok(legacyErrors.some(e => e.includes('历史文档出现本机临时路径：docs/results/runtime-mcp/P99结果.md')));
+  assert.equal(legacyErrors.length, 2);
+
+  const cleanErrors = await withTempDocsRepo({
+    'AGENTS.md': '# 规则\n',
+    'docs/tasks/canvas/任务书-P99正常路径.md': '工作区路径：<repo-root>\n',
+    'docs/results/runtime-mcp/P99正常结果.md': '临时目录：<tmp-dir>\n',
+  }, dir => docGovernanceViolations(dir, { strictLegacy: true }));
+  assert.deepEqual(cleanErrors, []);
 });
 
 test('拦截 指针不同步、非白名单目录、文档断链、Token 缺失、超限与未登记环境变量，修正后通过', async () => {
@@ -115,4 +131,26 @@ test('双指针均删除后仍要求根 AGENTS.md 存在且有内容', async () 
     const errors = await withTempDocsRepo(files, dir => docGovernanceViolations(dir));
     assert.ok(errors.some(e => e.includes('AGENTS.md')));
   }
+});
+
+test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截真实非法文件', async () => {
+  const cleanFiles = {
+    'AGENTS.md': '# 规则\n',
+    'docs/.DS_Store': 'finder-meta',
+    'docs/tasks/.DS_Store': 'finder-meta',
+    'docs/results/canvas/.DS_Store': 'finder-meta',
+    'docs/release/.DS_Store': 'finder-meta',
+    'docs/results/canvas/Thumbs.db': 'thumbs-meta',
+  };
+  assert.deepEqual(await withTempDocsRepo(cleanFiles, dir => docGovernanceViolations(dir)), []);
+  assert.deepEqual(await withTempDocsRepo(cleanFiles, dir => docGovernanceViolations(dir, { strictLegacy: true })), []);
+
+  const badErrors = await withTempDocsRepo({
+    ...cleanFiles,
+    'docs/extra.md': '# stray\n',
+    'docs/results/canvas/shot.png': 'binary',
+  }, dir => docGovernanceViolations(dir));
+  assert.ok(badErrors.some(e => e.includes('docs/extra.md')));
+  assert.ok(badErrors.some(e => e.includes('docs/results/canvas/shot.png')));
+  assert.equal(badErrors.length, 2);
 });

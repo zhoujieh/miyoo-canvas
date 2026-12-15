@@ -111,3 +111,23 @@ test('检查包根代码路径与缺失的发布副本', async () => {
     assert.ok(bad.some(message => message.includes(key)), JSON.stringify(bad));
   }
 });
+
+test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截真实非 kebab-case 文件', async () => {
+  const cleanErrors = await withTempRepo({
+    'scripts/.DS_Store': 'finder-meta',
+    'packages/canvas/.DS_Store': 'finder-meta',
+    'packages/canvas/src/.DS_Store': 'finder-meta',
+    'packages/canvas/src/Thumbs.db': 'thumbs-meta',
+  }, dir => repoConventionViolations(dir));
+  assert.deepEqual(cleanErrors, []);
+
+  const badErrors = await withTempRepo({
+    'scripts/.DS_Store': 'finder-meta',
+    'packages/canvas/src/.DS_Store': 'finder-meta',
+    'scripts/BadScript.mjs': 'export const x = 1;\n',
+    'packages/canvas/src/BadWidget.jsx': 'export const y = 2;\n',
+  }, dir => repoConventionViolations(dir));
+  assert.ok(badErrors.some(e => e.includes('scripts/BadScript.mjs')));
+  assert.ok(badErrors.some(e => e.includes('packages/canvas/src/BadWidget.jsx')));
+  assert.equal(badErrors.length, 2);
+});

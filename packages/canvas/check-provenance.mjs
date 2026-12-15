@@ -12,10 +12,12 @@ if (process.argv.length > 3) {
 }
 const source = sourceArg && path.resolve(sourceArg);
 const hash = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 
 async function files(dir, prefix = '') {
   const result = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (ignoredSystemFiles.has(entry.name)) continue;
     if (!prefix && ['dist', 'node_modules', '.git'].includes(entry.name)) continue;
     const relative = prefix + entry.name;
     if (entry.isDirectory()) result.push(...await files(path.join(dir, entry.name), relative + '/'));

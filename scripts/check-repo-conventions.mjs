@@ -12,6 +12,7 @@ const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
 const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
 const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
 const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/'];
+const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
@@ -19,7 +20,7 @@ function walkFiles(dir, prefix = '', skipDirs = new Set(['dist', 'node_modules',
   if (!existsSync(dir)) return [];
   const results = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (skipDirs.has(entry.name)) continue;
+    if (skipDirs.has(entry.name) || ignoredSystemFiles.has(entry.name)) continue;
     const rel = prefix ? prefix + '/' + entry.name : entry.name;
     if (entry.isDirectory()) {
       results.push(...walkFiles(path.join(dir, entry.name), rel, skipDirs));
@@ -215,6 +216,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       if (!pkg.isDirectory()) continue;
       const pkgDir = path.join(rootDir, 'packages', pkg.name);
       for (const entry of readdirSync(pkgDir, { withFileTypes: true })) {
+        if (ignoredSystemFiles.has(entry.name)) continue;
         if (entry.isFile() && /\.(?:mjs|js|jsx|css|json|html)$/.test(entry.name) && !kebabFilePattern.test(entry.name)) {
           errors.push('代码文件或目录名非小写 kebab-case：packages/' + pkg.name + '/' + entry.name);
         }

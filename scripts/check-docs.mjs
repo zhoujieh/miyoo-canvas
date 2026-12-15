@@ -12,6 +12,7 @@ const allowedRoleRootFiles = {
   tasks: new Set(['任务书-chore-代码命名与历史截图清理.md']),
   results: new Set(['chore-代码命名与历史截图清理结果.md']),
 };
+const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
 
@@ -23,6 +24,7 @@ function walkFiles(dir, prefix = '') {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (ignoredSystemFiles.has(entry.name)) continue;
     const rel = prefix ? prefix + '/' + entry.name : entry.name;
     if (entry.isDirectory()) out.push(...walkFiles(path.join(dir, entry.name), rel));
     else if (entry.isFile()) out.push(rel);
@@ -77,6 +79,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
 
   const docsDir = path.join(rootDir, 'docs');
   for (const entry of existsSync(docsDir) ? readdirSync(docsDir, { withFileTypes: true }) : []) {
+    if (ignoredSystemFiles.has(entry.name)) continue;
     if (entry.isFile() && entry.name !== 'README.md') {
       errors.push(`docs/ 根目录只允许 README.md，发现多余文件：docs/${entry.name}`);
     } else if (entry.isDirectory() && !allowedDocsDirs.has(entry.name)) {
@@ -88,6 +91,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     const roleDir = path.join(docsDir, role);
     if (!existsSync(roleDir)) continue;
     for (const entry of readdirSync(roleDir, { withFileTypes: true })) {
+      if (ignoredSystemFiles.has(entry.name)) continue;
       if (entry.isDirectory() && !allowedModuleDirs.has(entry.name)) {
         errors.push(`docs/${role}/ 二级模块目录不在白名单中：docs/${role}/${entry.name}`);
       } else if (entry.isFile()) {
