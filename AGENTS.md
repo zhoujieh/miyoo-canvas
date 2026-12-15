@@ -11,10 +11,10 @@
 - **构建**：`npm run build`
 - **全量单测与规范**：`npm test`、`npm run lint`（覆盖命名规范、文档治理、来源登记与 MCP 指南同步）
 - **测试隔离**：所有测试必须使用临时端口与独立 `MIYOO_HOME`，禁止占用或影响常驻画布服务端口（`47631` / `47632`）。
-- **端到端测试**（清单见 `packages/canvas/e2e/runner.mjs`）：仅验证功能正确性，不测动效、掉帧或观感等主观体验。
-  - 日常改动跑快速档：`npm run test:e2e:quick`
-  - 合入或发版前跑全量档：`npm run test:e2e:full`
-  - 体验类脚本（如 `motion-census`）文件保留但不进两档，不为体验指标反复调阈值。
+- **端到端测试**（清单见 `packages/canvas/e2e/runner.mjs`）：仅验证功能正确性，不测动效、掉帧或观感等主观体验；测试重在开发过程中做扎实，不把欠账攒到发版。
+  - 日常改动：全量单测 `npm test` + 精准运行与本模块直接相关的 1–3 个 E2E 脚本，并随手同步受影响的旧脚本。
+  - 发版门禁：运行 `npm run build`、`npm test`、`npm run lint` + 精简核心冒烟档（`npm run test:e2e:quick`，后续瘦身收敛至 2–3 分钟内）；仅底层多项目/路由/代理/持久化大改时按需跑全量档 `npm run test:e2e:full`。
+  - 体验类脚本（如 `motion-census`）文件保留但不进默认档，不为体验指标反复调阈值。
 
 ## 3. 分支、提交与交付
 - 日常按版本工作区/分支（如 `version/v0.x.y`、热修 `hotfix/v0.x.y`）持续推进并及时推送上游，禁止强推（`--force`）；每完成一个小改动打清晰 commit（关联 Issue 时包含 `Refs #<n>`；工作区内直接完成的交互 UI / 验收微调可不建新单，满意后顺手补记 `docs/release/未发布变更.md`）。
