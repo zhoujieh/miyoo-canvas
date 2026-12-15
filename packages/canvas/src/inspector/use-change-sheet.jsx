@@ -65,6 +65,7 @@ export function useChangeSheet({
   canvasEtag,
   connected,
   patchDocument,
+  agents = [],
 }) {
   const [serverPayload, setServerPayload] = useState(null);
   const [open, setOpen] = useState(false);
@@ -88,7 +89,14 @@ export function useChangeSheet({
   const etagRef = useRef(null);
   const queueRef = useRef(Promise.resolve());
   const inFlightRef = useRef(false);
+  const notifyDepthRef = useRef(0);
   const prevRemainingRef = useRef(0);
+  const errorRef = useRef('');
+  const reportError = useCallback(message => {
+    const normalized = message || '';
+    errorRef.current = normalized;
+    setError(normalized);
+  }, []);
 
   const applyServerPayload = useCallback(payload => {
     if (!payload) return;
@@ -125,13 +133,19 @@ export function useChangeSheet({
     }));
   }, [enqueue, fetchChanges, changesEventKey, annotationsEtag, canvasEtag, connected]);
 
+  const agentsById = useMemo(
+    () => new Map((agents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a])),
+    [agents],
+  );
+
   const state = useMemo(
     () => hydrateServerChangeSheet(serverPayload, {
       projectId: projectIdHint,
       inFlight,
       error,
+      agentsById,
     }),
-    [serverPayload, projectIdHint, inFlight, error],
+    [serverPayload, projectIdHint, inFlight, error, agentsById],
   );
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
 
@@ -290,11 +304,19 @@ export function useChangeSheet({
     });
   }, []);
 
-  const notifyAgent = useCallback(async (targetAgentId = null) => {
-    if (inFlightRef.current) return false;
+  const notifyAgent = useCallback(async (targetOrOptions = null) => {
+    const options = targetOrOptions && typeof targetOrOptions === 'object' && !Array.isArray(targetOrOptions)
+      ? targetOrOptions
+      : { targetAgentId: targetOrOptions };
+    const { targetAgentId = null, itemIds = null, sceneIds = null, serviceId = null } = options;
+    const normalizedItemIds = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [];
+    const normalizedSceneIds = Array.isArray(sceneIds) ? sceneIds.filter(Boolean) : [];
+    const isDirect = normalizedItemIds.length > 0;
+    if (!isDirect && inFlightRef.current) return false;
+    notifyDepthRef.current += 1;
     inFlightRef.current = true;
     setInFlight(true);
-    setError('');
+    reportError('');
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
@@ -304,6 +326,9 @@ export function useChangeSheet({
           body: JSON.stringify({
             projectId: current.projectId,
             ...(typeof targetAgentId === 'string' && targetAgentId.trim() ? { targetAgentId: targetAgentId.trim() } : {}),
+            ...(normalizedItemIds.length ? { itemIds: normalizedItemIds } : {}),
+            ...(normalizedSceneIds.length ? { sceneIds: normalizedSceneIds } : {}),
+            ...(typeof serviceId === 'string' && serviceId.trim() ? { serviceId: serviceId.trim() } : {}),
           }),
         });
         const result = await readJsonResponse(response);
@@ -314,13 +339,66 @@ export function useChangeSheet({
       if (err?.payload?.data) {
         applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
       }
-      setError(err.message);
+      reportError(err.message);
       await enqueue(() => fetchChanges().catch(() => {}));
       return false;
     } finally {
-      inFlightRef.current = false;
-      setInFlight(false);
+      notifyDepthRef.current = Math.max(0, notifyDepthRef.current - 1);
+      if (notifyDepthRef.current === 0) {
+        inFlightRef.current = false;
+        setInFlight(false);
+      }
     }
+  }, [enqueue, fetchChanges, applyServerPayload]);
+
+  const recallItems = useCallback(async itemIds => {
+    const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
+    if (!ids.length) return false;
+    return enqueue(async () => {
+      setError('');
+      const execute = async () => {
+        const current = payloadRef.current ?? await fetchChanges();
+        const etag = etagRef.current ?? 'missing';
+        const response = await fetch(projectUrl('/api/changes/recall'), {
+          method: 'POST',
+          headers: writeAuthHeaders({
+            'Content-Type': 'application/json',
+            'If-Match': `"${etag}"`,
+          }),
+          body: JSON.stringify({
+            projectId: current.projectId,
+            itemIds: ids,
+          }),
+        });
+        return readJsonResponse(response);
+      };
+      try {
+        const result = await execute();
+        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
+        return true;
+      } catch (err) {
+        if (err?.status === 409 && err?.code === 'ETAG_CONFLICT') {
+          try {
+            await fetchChanges();
+            const retried = await execute();
+            applyServerPayload({ ...(payloadRef.current ?? {}), ...retried });
+            return true;
+          } catch (retryErr) {
+            if (retryErr?.payload?.data) {
+              applyServerPayload({ ...(payloadRef.current ?? {}), ...retryErr.payload });
+            }
+            setError(retryErr.message);
+            return false;
+          }
+        }
+        if (err?.payload?.data) {
+          applyServerPayload({ ...(payloadRef.current ?? {}), ...err.payload });
+        }
+        setError(err.message);
+        await fetchChanges().catch(() => {});
+        return false;
+      }
+    });
   }, [enqueue, fetchChanges, applyServerPayload]);
 
   const retryBatch = useCallback(async batchId => {
@@ -517,18 +595,21 @@ export function useChangeSheet({
     toggleOpen: () => setOpen(prev => !prev),
     error,
     loadError,
-    clearError: () => setError(''),
+    clearError: () => reportError(''),
+    getLastError: () => errorRef.current,
     missingTargetIds,
     otherPageIds,
     markOtherPage,
     markMissingTarget,
     refresh: () => enqueue(() => fetchChanges()),
+    getLatestItems: () => payloadRef.current?.data?.items ?? state.items,
     syncStyleChange,
     syncStyleNote,
     clearPendingStyleDrafts,
     deleteStyleItem,
     selectItem,
     notifyAgent,
+    recallItems,
     retryBatch,
     supersedeBatch,
     verifyItem: id => verifyItems([id]),

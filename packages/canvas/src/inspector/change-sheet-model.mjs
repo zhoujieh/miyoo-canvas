@@ -6,6 +6,143 @@ export const CHANGE_STATUS = Object.freeze({
   VERIFIED: 'verified',
 });
 
+export const UNIFIED_CHANGE_STATE = Object.freeze({
+  PENDING: 'pending',
+  QUEUED: 'queued',
+  PROCESSING: 'processing',
+  AWAITING_VERIFY: 'awaiting_verify',
+  VERIFIED: 'verified',
+});
+
+export const UNIFIED_STATE_LABELS = Object.freeze({
+  [UNIFIED_CHANGE_STATE.PENDING]: '待发送',
+  [UNIFIED_CHANGE_STATE.QUEUED]: '排队中',
+  [UNIFIED_CHANGE_STATE.PROCESSING]: '处理中',
+  [UNIFIED_CHANGE_STATE.AWAITING_VERIFY]: '待验证',
+  [UNIFIED_CHANGE_STATE.VERIFIED]: '已验证',
+});
+
+const AGENT_BRAND_PATTERNS = [
+  { brand: 'claude', pattern: /claude|anthropic/i },
+  { brand: 'antigravity', pattern: /antigravity|\bagy\b/i },
+  { brand: 'codex', pattern: /codex|openai/i },
+  { brand: 'cursor', pattern: /cursor/i },
+  { brand: 'copilot', pattern: /copilot/i },
+];
+
+function inferUnifiedAgentBrand(agent) {
+  if (typeof agent?.brand === 'string' && agent.brand.trim()) {
+    const rawBrand = agent.brand.trim().toLowerCase();
+    if (AGENT_BRAND_PATTERNS.some(entry => entry.brand === rawBrand)) return rawBrand;
+  }
+  const candidates = [agent?.clientInfo?.name, agent?.agentType, agent?.name, agent?.label, agent?.agentLabel, agent?.agentId]
+    .filter(value => typeof value === 'string' && value.trim());
+  for (const text of candidates) {
+    const matched = AGENT_BRAND_PATTERNS.find(entry => entry.pattern.test(text));
+    if (matched) return matched.brand;
+  }
+  return null;
+}
+
+export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBatchByItemId = null, agentsById = null } = {}) {
+  if (!item || typeof item !== 'object') return null;
+  const activeBatch = item.activeBatchId && batchesById ? (batchesById.get(item.activeBatchId) ?? null) : null;
+  const lastBatch = activeBatch ?? (lastBatchByItemId ? (lastBatchByItemId.get(item.id) ?? null) : null);
+
+  let unifiedState = UNIFIED_CHANGE_STATE.PENDING;
+  if (item.status === CHANGE_STATUS.VERIFIED) {
+    unifiedState = UNIFIED_CHANGE_STATE.VERIFIED;
+  } else if (item.status === CHANGE_STATUS.DONE) {
+    const upToDate = !item.hasUnverifiedFollowUp && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
+    if (upToDate) {
+      unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
+    } else if (activeBatch?.status === 'acked') {
+      unifiedState = UNIFIED_CHANGE_STATE.PROCESSING;
+    } else if (item.activeBatchId) {
+      unifiedState = UNIFIED_CHANGE_STATE.QUEUED;
+    } else {
+      unifiedState = UNIFIED_CHANGE_STATE.PENDING;
+    }
+  } else if (item.status === CHANGE_STATUS.ACKED) {
+    unifiedState = activeBatch?.status === 'done'
+      ? UNIFIED_CHANGE_STATE.AWAITING_VERIFY
+      : UNIFIED_CHANGE_STATE.PROCESSING;
+  } else if (item.status === CHANGE_STATUS.NOTIFIED) {
+    if (activeBatch?.status === 'acked') {
+      unifiedState = UNIFIED_CHANGE_STATE.PROCESSING;
+    } else if (activeBatch?.status === 'done') {
+      unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
+    } else {
+      unifiedState = UNIFIED_CHANGE_STATE.QUEUED;
+    }
+  } else if (item.activeBatchId) {
+    unifiedState = activeBatch?.status === 'acked'
+      ? UNIFIED_CHANGE_STATE.PROCESSING
+      : UNIFIED_CHANGE_STATE.QUEUED;
+  }
+
+  const batchSummary = activeBatch
+    ? {
+        batchId: activeBatch.batchId,
+        status: activeBatch.status,
+        frozenAt: activeBatch.frozenAt ?? null,
+        ackedAt: activeBatch.ackedAt ?? null,
+        reportedAt: activeBatch.reportedAt ?? null,
+        recallable: item.status === CHANGE_STATUS.NOTIFIED && activeBatch.status === 'notified',
+      }
+    : (item.batch ?? (lastBatch
+        ? {
+            batchId: lastBatch.batchId,
+            status: lastBatch.status,
+            frozenAt: lastBatch.frozenAt ?? null,
+            ackedAt: lastBatch.ackedAt ?? null,
+            reportedAt: lastBatch.reportedAt ?? null,
+            recallable: false,
+          }
+        : null));
+
+  const resolvedAgentId = activeBatch?.agentId || item.agent?.agentId || item.handledBy || lastBatch?.agentId || null;
+  const connected = resolvedAgentId && agentsById ? (agentsById.get(resolvedAgentId) ?? null) : null;
+  const resolvedLabel = connected?.name || activeBatch?.agentLabel || item.agent?.agentLabel || lastBatch?.agentLabel || resolvedAgentId;
+  const brand = connected
+    ? inferUnifiedAgentBrand(connected)
+    : (item.agent?.brand ?? (resolvedLabel ? inferUnifiedAgentBrand({ name: resolvedLabel }) : null));
+  const boardId = item.boardId ?? item.sceneId ?? null;
+
+  return {
+    unifiedState,
+    unifiedLabel: UNIFIED_STATE_LABELS[unifiedState] ?? '待发送',
+    boardId,
+    anchorInfo: item.anchorInfo ?? {
+      boardId,
+      sceneId: item.sceneId ?? null,
+      route: item.route ?? '/',
+      selector: item.selector || null,
+      elementText: item.elementText || null,
+      elementKey: item.elementKey || null,
+      point: item.point ?? null,
+      anchor: item.anchor ?? null,
+      anchorState: item.anchorState ?? 'located',
+    },
+    batch: batchSummary,
+    agent: resolvedAgentId
+      ? {
+          agentId: resolvedAgentId,
+          agentLabel: resolvedLabel,
+          agentType: connected?.agentType ?? item.agent?.agentType ?? null,
+          brand,
+          color: connected?.displayColor ?? connected?.color ?? item.agent?.color ?? null,
+        }
+      : null,
+  };
+}
+
+export function resolveUnifiedChangeState(item, batches = []) {
+  if (!item) return UNIFIED_CHANGE_STATE.PENDING;
+  const batchesById = batches?.length ? new Map(batches.map(b => [b.batchId, b])) : null;
+  return resolveUnifiedChangeItemState(item, { batchesById }).unifiedState;
+}
+
 export const DELIVERY_PHASE = Object.freeze({
   IDLE: 'idle',
   NOTIFYING: 'notifying',
@@ -418,7 +555,8 @@ export function resolveTargetBinding(bindings, { projectId, serviceId = null, sc
  * - 返修时仅发新增待改项或 revision > deliveredRevision 的未验证返修项。
  */
 export function selectDeliverableItems(state) {
-  const openItems = (state?.items ?? []).filter(item =>
+  const rawItems = Array.isArray(state) ? state : (state?.items ?? []);
+  const openItems = rawItems.filter(item =>
     isOpenChangeItem(item)
     && item.anchorState !== 'orphaned'
     && item.anchorState !== 'missing');
@@ -894,10 +1032,28 @@ export function deriveSheetSummary(state) {
     else if (item.status === CHANGE_STATUS.DONE) counts.done += 1;
   }
 
+  const batchesById = Array.isArray(state?.batches)
+    ? new Map(state.batches.map(batch => [batch.batchId, batch]))
+    : null;
+  const unifiedCounts = {
+    pending: 0,
+    queued: 0,
+    processing: 0,
+    awaiting_verify: 0,
+    verified: verifiedItems.length,
+  };
+  for (const item of openItems) {
+    const unified = item.unifiedState ?? resolveUnifiedChangeItemState(item, { batchesById }).unifiedState;
+    if (unified === UNIFIED_CHANGE_STATE.QUEUED) unifiedCounts.queued += 1;
+    else if (unified === UNIFIED_CHANGE_STATE.PROCESSING) unifiedCounts.processing += 1;
+    else if (unified === UNIFIED_CHANGE_STATE.AWAITING_VERIFY) unifiedCounts.awaiting_verify += 1;
+    else unifiedCounts.pending += 1;
+  }
+
   const deliverable = selectDeliverableItems(state);
   const hasDeliveredUnverified = openItems.some(item => (item.deliveredRevision ?? 0) > 0);
   const hasReworkDelta = hasDeliveredUnverified && deliverable.length > 0;
-  const latestBatch = state?.latestBatch ?? state?.serverSummary?.latestBatch ?? state?.batches?.at?.(-1) ?? null;
+  const latestBatch = state?.latestBatch ?? state?.serverSummary?.latestBatch ?? pickEffectiveLatestBatch(state?.batches ?? []) ?? null;
   const unconfirmedBatch = latestBatch?.status === 'unconfirmed' ? latestBatch : null;
   const failedBatch = latestBatch?.status === 'delivery_failed' ? latestBatch : null;
   const delivery = state?.delivery ?? {};
@@ -909,16 +1065,17 @@ export function deriveSheetSummary(state) {
     primaryAction = 'unconfirmed_batch';
   } else if (hasReworkDelta) {
     primaryAction = 'notify_rework';
+  } else if (deliverable.length > 0) {
+    primaryAction = 'notify_agent';
   } else if (counts.done > 0) {
     primaryAction = 'refresh_verify';
   } else if (delivery.inFlight || counts.notified > 0 || counts.acked > 0) {
     primaryAction = 'waiting_agent';
-  } else if (deliverable.length > 0) {
-    primaryAction = 'notify_agent';
   }
 
   return {
     ...counts,
+    unifiedCounts,
     deliverableCount: deliverable.length,
     hasReworkDelta,
     shouldShowEntryPill: counts.remaining > 0,
@@ -930,10 +1087,35 @@ export function deriveSheetSummary(state) {
   };
 }
 
+function pickEffectiveLatestBatch(batches = []) {
+  for (let idx = batches.length - 1; idx >= 0; idx -= 1) {
+    const batch = batches[idx];
+    if (!batch) continue;
+    if (batch.status === 'superseded' && batch.errorReason === 'recalled_by_user') {
+      continue;
+    }
+    return batch;
+  }
+  return null;
+}
+
 export function hydrateServerChangeSheet(payload, local = {}) {
   const data = payload?.data ?? {};
   const batches = Array.isArray(data.batches) ? data.batches : [];
-  const latestBatch = payload?.summary?.latestBatch ?? batches.at(-1) ?? null;
+  const batchesById = new Map(batches.map(batch => [batch.batchId, batch]));
+  const lastBatchByItemId = new Map();
+  for (const batch of batches) {
+    if (!batch || batch.status === 'delivery_failed' || batch.status === 'superseded') continue;
+    for (const fi of batch.frozenItems ?? []) {
+      if (fi?.id) lastBatchByItemId.set(fi.id, batch);
+    }
+  }
+  const rawItems = Array.isArray(data.items) ? data.items : [];
+  const items = rawItems.map(item => ({
+    ...item,
+    ...resolveUnifiedChangeItemState(item, { batchesById, lastBatchByItemId, agentsById: local.agentsById ?? null }),
+  }));
+  const latestBatch = payload?.summary?.latestBatch ?? pickEffectiveLatestBatch(batches) ?? null;
   const inFlight = Boolean(local.inFlight) || latestBatch?.status === 'preparing' || latestBatch?.status === 'sending';
   const localError = typeof local.error === 'string' && local.error.trim() ? local.error.trim() : '';
 
@@ -967,7 +1149,7 @@ export function hydrateServerChangeSheet(payload, local = {}) {
     projectId: payload?.projectId ?? data.projectId ?? local.projectId ?? 'default',
     etag: payload?.etag ?? null,
     selectedItemId: local.selectedItemId ?? data.selectedItemId ?? null,
-    items: Array.isArray(data.items) ? data.items : [],
+    items,
     batches,
     latestBatch,
     serverSummary: payload?.summary ?? null,

@@ -304,3 +304,135 @@ test('标记镜头居中范围，保留右展空间，纵向越界直接回中�
   const narrow = { ...bounds, left: 0, right: 310 };
   assert.equal(markerCameraShift({ x: 180, y: 80 }, narrow).dx, 22 - 180);
 });
+
+test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四态徽标（无状态文字）', async () => {
+  const { handleCommentTextareaKeyDown } = await loadBundledModule('src/review/annotation-input.jsx');
+  let savedCount = 0;
+  let directCount = 0;
+  const makeEvent = extra => ({
+    key: 'Enter',
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    target: { tagName: 'TEXTAREA' },
+    preventDefault() {},
+    stopPropagation() {},
+    ...extra,
+  });
+
+  // IME 选词期间拦截 Enter 与 Cmd/Ctrl+Enter
+  assert.equal(handleCommentTextareaKeyDown(makeEvent({ metaKey: true, isComposing: true }), {
+    onSubmit: () => { savedCount += 1; },
+    onDirectSubmit: () => { directCount += 1; },
+  }), false);
+  assert.equal(savedCount, 0);
+  assert.equal(directCount, 0);
+
+  // 普通 Enter 仅保存；Cmd+Enter 与 Ctrl+Enter 直接交给 Agent
+  assert.equal(handleCommentTextareaKeyDown(makeEvent({}), {
+    onSubmit: () => { savedCount += 1; },
+    onDirectSubmit: () => { directCount += 1; },
+  }), true);
+  assert.equal(savedCount, 1);
+  assert.equal(directCount, 0);
+
+  assert.equal(handleCommentTextareaKeyDown(makeEvent({ metaKey: true }), {
+    onSubmit: () => { savedCount += 1; },
+    onDirectSubmit: () => { directCount += 1; },
+  }), true);
+  assert.equal(handleCommentTextareaKeyDown(makeEvent({ ctrlKey: true }), {
+    onSubmit: () => { savedCount += 1; },
+    onDirectSubmit: () => { directCount += 1; },
+  }), true);
+  assert.equal(directCount, 2);
+
+  // InlineReviewOverlay：评论输入框旁「交给 Agent」图标按钮 + 标记纯图标四态（含 Agent 品牌/色彩）+ 排队可撤回气泡按钮
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx');
+  const authorProfile = { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } };
+  const bounds = { left: 0, top: 0, right: 1024, bottom: 720 };
+
+  const composerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-direct', text: '把按钮改圆润' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    onSubmitDirect: () => {},
+  }));
+  assert.match(composerHtml, /data-testid="comment-direct-dispatch"/);
+  assert.match(composerHtml, /aria-label="交给 Agent"/);
+
+  const notes = [
+    { id: 'n-q', scene: 'cart', text: '排队项', author: '阿杰' },
+    { id: 'n-p', scene: 'cart', text: '处理项', author: '阿杰' },
+    { id: 'n-v', scene: 'cart', text: '待验项', author: '阿杰' },
+  ];
+  const changeItemsByAnnotationId = new Map([
+    ['n-q', {
+      id: 'comment:n-q',
+      unifiedState: 'queued',
+      batch: { batchId: 'b1', status: 'notified', recallable: true },
+      agent: { agentId: 'codex-1', label: 'Codex', brand: 'codex', color: '#4F7CFF' },
+    }],
+    ['n-p', {
+      id: 'comment:n-p',
+      unifiedState: 'processing',
+      batch: { batchId: 'b2', status: 'acked', recallable: false },
+      agent: { agentId: 'claude-1', label: 'Claude', brand: 'claude', color: '#147E72' },
+    }],
+    ['n-v', {
+      id: 'comment:n-v',
+      unifiedState: 'awaiting_verify',
+      batch: { batchId: 'b3', status: 'done', recallable: false },
+      agent: { agentId: 'gemini-1', label: 'Gemini', brand: 'gemini', color: '#10B981' },
+    }],
+  ]);
+
+  const pinsHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [
+      { id: 'n-q', scene: 'cart', x: 100, y: 120 },
+      { id: 'n-p', scene: 'cart', x: 200, y: 120 },
+      { id: 'n-v', scene: 'cart', x: 300, y: 120 },
+    ],
+    itemsById: new Map(notes.map(n => [n.id, n])),
+    changeItemsByAnnotationId,
+    bounds,
+    authorProfile,
+  }));
+  assert.match(pinsHtml, /data-unified-state="queued"/);
+  assert.match(pinsHtml, /data-unified-state="processing"/);
+  assert.match(pinsHtml, /data-unified-state="awaiting_verify"/);
+  assert.match(pinsHtml, /--agent-color:#147E72/);
+  assert.match(pinsHtml, /agent-brand-svg/);
+  // 标记仅图标和颜色，不附加状态文字
+  assert.doesNotMatch(pinsHtml, /排队中|处理中|待验证/);
+
+  const recallBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'n-q', scene: 'cart', x: 100, y: 120 }],
+    itemsById: new Map(notes.map(n => [n.id, n])),
+    changeItemsByAnnotationId,
+    activeNote: notes[0],
+    activePoint: { x: 100, y: 120 },
+    bounds,
+    authorProfile,
+    onRecallItem: () => {},
+  }));
+  assert.match(recallBubbleHtml, /data-testid="comment-recall-action"/);
+
+  const ackedBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'n-p', scene: 'cart', x: 200, y: 120 }],
+    itemsById: new Map(notes.map(n => [n.id, n])),
+    changeItemsByAnnotationId,
+    activeNote: notes[1],
+    activePoint: { x: 200, y: 120 },
+    bounds,
+    authorProfile,
+    onRecallItem: () => {},
+  }));
+  assert.doesNotMatch(ackedBubbleHtml, /data-testid="comment-recall-action"/);
+});

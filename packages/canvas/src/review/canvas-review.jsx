@@ -56,6 +56,8 @@ export function useCanvasReview({
   selected,
   changeItemsByAnnotationId = null,
   onOpenHistory,
+  onDirectDispatchComment,
+  onRecallItem,
 }) {
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(() => stored.filter(item => {
@@ -340,7 +342,7 @@ export function useCanvasReview({
   }
 
   async function update(operation, etag, { replay, saved, messageTo = setMessage } = {}) {
-    if (busy.current) return;
+    if (busy.current) return false;
     busy.current = true;
     setPending(true);
     messageTo('');
@@ -350,10 +352,15 @@ export function useCanvasReview({
       if (result.status === 409 && replay && result.etag && result.data && replay(result)) {
         result = await patchDocument('annotations', body, result.etag);
       }
-      if (result.ok) saved?.();
-      else if (result.status !== 409 || !replay?.(result, true)) messageTo(writeMessage(result));
+      if (result.ok) {
+        saved?.();
+        return true;
+      }
+      if (result.status !== 409 || !replay?.(result, true)) messageTo(writeMessage(result));
+      return false;
     } catch (error) {
       messageTo(error.message || '无法保存标注，请检查画板服务连接。');
+      return false;
     } finally {
       busy.current = false;
       setPending(false);
@@ -376,11 +383,11 @@ export function useCanvasReview({
     if (typeof textOrEvent?.preventDefault === 'function') {
       textOrEvent.preventDefault();
     }
-    if (!draft) return;
+    if (!draft) return Promise.resolve(false);
     const rawText = typeof textOrEvent === 'string' ? textOrEvent : draft.text;
     const text = String(rawText ?? '').trim();
     const editingReply = draft.replyId && repliesOf(note).find(reply => reply.id === draft.replyId);
-    if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return;
+    if ((!text && !attachmentsOf(editingReply).length) || text.length > 2000) return Promise.resolve(false);
     const { id, replyId } = draft;
     const adding = draft.type === 'add';
     const body = adding ? {
@@ -407,13 +414,32 @@ export function useCanvasReview({
       return true;
     }
 
-    void update(body, adding ? data.etags.annotations : draft.etag, {
+    return update(body, adding ? data.etags.annotations : draft.etag, {
       replay,
       saved() {
         if (adding) setSavedId(id);
         else setDraft(null);
       },
     });
+  }
+
+  async function submitDirect(textOrEvent) {
+    if (typeof textOrEvent?.preventDefault === 'function') {
+      textOrEvent.preventDefault();
+    }
+    if (!draft || draft.type !== 'add') return false;
+    const annotationId = draft.id;
+    const ok = await submit(textOrEvent);
+    if (!ok) return false;
+    if (onDirectDispatchComment) {
+      setPending(true);
+      try {
+        await onDirectDispatchComment(annotationId);
+      } finally {
+        setPending(false);
+      }
+    }
+    return true;
   }
 
   function sendReply(event) {
@@ -479,6 +505,8 @@ export function useCanvasReview({
     resume,
     dismissExpanded,
     submit,
+    submitDirect: onDirectDispatchComment ? submitDirect : undefined,
+    recallItem: onRecallItem,
     sendReply,
     edit,
     cancelEdit: () => setDraft(null),
@@ -569,6 +597,7 @@ export function CanvasAnnotations({
       pointer={pointer}
       pins={anchoredPins}
       itemsById={itemsById}
+      changeItemsByAnnotationId={changeItemsByAnnotationId}
       activeNote={activeNote} replying={review.replying}
       activePoint={!isAdding && activeNote ? projection?.anchor : null}
       draft={review.draft}
@@ -591,6 +620,8 @@ export function CanvasAnnotations({
       onZoomCluster={onZoomCluster}
       onChangeDraftText={review.setContent}
       onSubmitDraft={review.submit}
+      onSubmitDirect={review.submitDirect}
+      onRecallItem={review.recallItem}
       onStartEdit={review.edit}
       onSaveEdit={text => review.submit(text)}
       onCancelEdit={review.cancelEdit}

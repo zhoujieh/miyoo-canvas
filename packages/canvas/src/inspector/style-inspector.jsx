@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
+import { sameStyleRoute, selectDeliverableItems } from './change-sheet-model.mjs';
 
 import { AxisInput, ColorField, CssInput, FourSideRow, InspectorField, InspectorSection, isTransparentColor, numericValue, parseFourSides, prefixIcon, stepNumericValue, Swatch } from './canvas-inspector-controls';
 import { InspectorPanel } from './inspector-panel';
@@ -349,15 +350,61 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
-export function StyleInspector({ styles, notice }) {
+export function StyleInspector({ styles, notice, changeItems = [], onDirectDispatch }) {
   const [css, setCss] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
   const name = element.text?.trim() || (element.label !== element.tag ? element.label : null) || '所选元素';
+  const elementItems = (changeItems ?? []).filter(item =>
+    item.kind === 'style'
+    && item.sceneId === selectedPage.sceneId
+    && item.selector === element.selector
+    && sameStyleRoute(item, selectedPage.route)
+    && !item.removedFromSource
+    && !item.legacyResolved,
+  );
+  const deliverableIds = selectDeliverableItems({ items: elementItems }).map(item => item.id);
+  const hasPendingLocalChanges = Boolean(target?.changes?.some(change => {
+    const existing = elementItems.find(item => item.prop === change.prop);
+    if (!existing) return true;
+    return existing.status === 'pending'
+      || Boolean(existing.hasUnverifiedFollowUp)
+      || (existing.revision ?? 1) > (existing.deliveredRevision ?? 0)
+      || (existing.after ?? '') !== (change.after ?? '');
+  }));
+  const canDirectDispatch = Boolean(onDirectDispatch) && !refreshed && (deliverableIds.length > 0 || hasPendingLocalChanges);
+
+  async function handleDirectDispatch() {
+    if (!canDirectDispatch || dispatching) return;
+    setDispatching(true);
+    try {
+      await styles.flush?.();
+      await onDirectDispatch({
+        sceneId: selectedPage.sceneId,
+        route: selectedPage.route,
+        selector: element.selector,
+        serviceId: selectedPage.serviceId ?? null,
+      });
+    } finally {
+      setDispatching(false);
+    }
+  }
+
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
-    <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
-      icon={<Glyph name="Code" />} onClick={() => setCss(value => !value)} />
+    <HStack gap={0.5} align="center">
+      {onDirectDispatch && (
+        <IconButton size="sm" variant="secondary" label="交给 Agent" tooltip="交给 Agent"
+          data-testid="inspector-direct-dispatch"
+          icon={<Glyph name="SendHorizontal" />}
+          isLoading={dispatching}
+          isDisabled={!canDirectDispatch || dispatching}
+          onClick={handleDirectDispatch} />
+      )}
+      <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
+        icon={<Glyph name="Code" />} onClick={() => setCss(value => !value)} />
+    </HStack>
   }>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />

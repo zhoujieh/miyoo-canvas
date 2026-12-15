@@ -615,8 +615,8 @@ export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, r
     }
     doc.projectId = projectId;
     doc.deliveries ??= {};
-    // 在账本锁内判断，包括 ETag 冲突后的每次重试。旧的发送意图不能覆盖接单或废止记录。
-    if (receipt.state === 'sending' && ['acked', 'done', 'superseded'].includes(doc.deliveries[receipt.batchId]?.state)) return;
+    // 在账本锁内判断，包括 ETag 冲突后的每次重试。旧的发送意图或合并通知不能覆盖接单、完成或废止记录。
+    if (['sending', 'notified'].includes(receipt.state) && ['acked', 'done', 'superseded'].includes(doc.deliveries[receipt.batchId]?.state)) return;
     doc.deliveries[receipt.batchId] = receipt;
   };
   for (let attempt = 0; attempt < 8; attempt++) {

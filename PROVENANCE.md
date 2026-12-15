@@ -147,6 +147,7 @@
 - `packages/canvas/src/board/route-recovery.mjs`
 - `packages/canvas/src/board/snapshot-cache.mjs`
 - `packages/canvas/src/inspector/change-sheet-model.mjs`
+- `packages/canvas/src/inspector/change-state-badge.jsx`
 - `packages/canvas/src/inspector/draft-playback.mjs`
 - `packages/canvas/src/inspector/style-drafts.jsx`
 - `packages/canvas/src/inspector/unified-change-sheet.css`

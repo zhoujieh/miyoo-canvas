@@ -18,6 +18,7 @@ import {
 } from './change-sheet-model.mjs';
 import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
 import { formatChangeSheetCopyText } from '../agents/agent-target.mjs';
+import { UnifiedStateBadge } from './change-state-badge';
 import './unified-change-sheet.css';
 
 const STATUS_LABELS = Object.freeze({
@@ -58,7 +59,7 @@ function StyleSummary({ item }) {
   </VStack>;
 }
 
-function CommentSummary({ item, authorProfile, status, showStatus }) {
+function CommentSummary({ item, authorProfile, status, statusBadge, showStatus }) {
   const identity = resolveAuthorIdentity({
     author: item.author,
     'x-author-avatar': item.authorAvatar,
@@ -81,6 +82,7 @@ function CommentSummary({ item, authorProfile, status, showStatus }) {
           {attachmentCount > 0 && <span className="ui-review-attachments" aria-label={attachmentCount + ' 个附件'}>
             <Glyph name="Paperclip" size={16} />{attachmentCount}
           </span>}
+          {statusBadge}
           {status}
         </span>
       </span>
@@ -115,6 +117,7 @@ function ChangeItemRow({
   onVerify,
   onAddReply,
   onDeleteStyleItem,
+  onRecall,
   styleReply, editStyleReply,
   onRestoreLegacy,
   showStatus, review,
@@ -160,19 +163,25 @@ function ChangeItemRow({
     && !(item.deliveredRevision > 0)
     && !item.activeBatchId
     && !item.removedFromSource;
+  const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource && !legacyResolved);
+  const statusBadge = !item.removedFromSource && !legacyResolved
+    ? <UnifiedStateBadge item={item} className="ui-change-state-badge" size={12} />
+    : null;
   const rowButton = <button type="button" className={'ui-list-row change-sheet-row-button' + (comment ? ' review-row-main' : '')}
     onClick={() => onLocate?.(item)}
     aria-current={selected || undefined}>
-    {comment ? <CommentSummary item={item} authorProfile={authorProfile} showStatus={showStatus} status={statusLabel} /> : <>
+    {comment ? <CommentSummary item={item} authorProfile={authorProfile} showStatus={showStatus} status={statusLabel} statusBadge={statusBadge} /> : <>
       <span className="ui-pill change-sheet-kind-badge" data-kind={item.kind}>{descriptor.badgeLabel}</span>
       <div className="change-sheet-row-body">
         {item.kind === 'style' ? <StyleSummary item={item} /> : <GenericSummary item={item} />}
       </div>
+      {statusBadge}
       <Text type="caption" color="secondary">{statusLabel}</Text>
     </>}
   </button>;
   return <div className={comment ? "change-sheet-row review-row" : "change-sheet-row"} data-change-item-id={item.id}
     data-annotation-id={item.annotationId} data-resolved={legacyResolved || undefined}
+    data-unified-state={item.unifiedState || undefined}
     data-review-highlighted={comment && review?.pinHighlight === item.annotationId || undefined}
     onPointerEnter={() => review?.setRowHighlight(item.annotationId)}
     onPointerLeave={() => review?.setRowHighlight(null)}
@@ -181,6 +190,11 @@ function ChangeItemRow({
     {comment ? rowButton : (
       <div className="change-sheet-row-header">
         {rowButton}
+        {recallable && (
+          <IconButton size="sm" variant="ghost" label="撤回" tooltip="撤回"
+            data-change-item-recall={item.id}
+            icon={<Glyph name="Undo2" />} onClick={() => onRecall(item.id)} />
+        )}
         {deletableStyle && (
           <IconButton size="sm" variant="ghost" label="删除修改" tooltip="删除修改"
             data-change-item-delete={item.id}
@@ -190,6 +204,11 @@ function ChangeItemRow({
     )}
 
     {comment && <div className="review-row-actions">
+      {recallable && (
+        <IconButton size="sm" variant="ghost" label="撤回" tooltip="撤回"
+          data-change-item-recall={item.id}
+          icon={<Glyph name="Undo2" />} onClick={() => onRecall(item.id)} />
+      )}
       {legacyResolved ? <IconButton size="sm" variant="ghost" label="转为待改" tooltip="转为待改"
         icon={<Glyph name="RotateCcw" />} onClick={() => onRestoreLegacy?.(item.id)} /> : canResolve ? <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
         data-annotation-status-action="标记已处理" icon={<Glyph name="Check" />}
@@ -255,6 +274,7 @@ export function UnifiedChangeSheet({
   onClose,
   onLocateItem,
   onNotifyAgent,
+  onRecallItems,
   onRetryBatch,
   onSupersedeBatch,
   onRefreshCurrentPage,
@@ -456,7 +476,7 @@ export function UnifiedChangeSheet({
                     missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
                     otherPage={Boolean(otherPageIds?.has?.(item.id))}
                     onLocate={onLocateItem} onVerify={onVerifyItem}
-                    onAddReply={onAddFollowUpReply} onDeleteStyleItem={onDeleteStyleItem} onRestoreLegacy={onRestoreLegacyItem} />)}
+                    onAddReply={onAddFollowUpReply} onDeleteStyleItem={onDeleteStyleItem} onRecall={onRecallItems} onRestoreLegacy={onRestoreLegacyItem} />)}
                   {editable && <TextInput size="sm" label="修改意图" value={target.note ?? ''}
                     onChange={value => styles.note(draft, target, value)} />}
                 </div>;

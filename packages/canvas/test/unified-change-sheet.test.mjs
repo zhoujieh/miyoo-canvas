@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CHANGE_STATUS,
   DELIVERY_PHASE,
+  UNIFIED_CHANGE_STATE,
   addSheetFollowUpReply,
   applyAgentAck,
   applyAgentReport,
@@ -23,6 +24,8 @@ import {
   hydrateServerChangeSheet,
   markItemVerified,
   reopenLegacyItem,
+  resolveUnifiedChangeItemState,
+  resolveUnifiedChangeState,
   styleItemOnOtherPage,
   selectDeliverableItems,
   syncAnnotationsIntoSheet,
@@ -800,4 +803,194 @@ test('#39 仅未发送的样式草稿行提供单条删除按钮，且 deleteSty
     { op: 'deleteStyleDraft', id: pendingStyle.id, projectId: 'proj-mall' },
     { op: 'deleteStyleDraft', id: pendingStyle.id, projectId: 'proj-mall' },
   ]);
+});
+
+test('#71 统一四态映射、攒批共存及 StyleInspector / UnifiedChangeSheet 直发与撤回按钮', async () => {
+  const pendingItem = { id: 'style:cart::#buy::borderRadius', kind: 'style', sceneId: 'cart', route: '/', selector: '#buy', prop: 'borderRadius', label: '圆角', before: '4px', after: '12px', status: CHANGE_STATUS.PENDING, revision: 1, deliveredRevision: 0, activeBatchId: null };
+  const queuedItem = { id: 'style:cart::#buy::color', kind: 'style', sceneId: 'cart', route: '/', selector: '#buy', prop: 'color', label: '文字颜色', before: '#111', after: '#222', status: CHANGE_STATUS.NOTIFIED, revision: 1, deliveredRevision: 0, activeBatchId: 'b-q' };
+  const processingItem = { id: 'comment:c1', kind: 'comment', annotationId: 'c1', sceneId: 'cart', text: '处理中评论', status: CHANGE_STATUS.ACKED, revision: 1, deliveredRevision: 1, activeBatchId: 'b-p' };
+  const doneItem = { id: 'comment:c2', kind: 'comment', annotationId: 'c2', sceneId: 'cart', text: '待验证评论', status: CHANGE_STATUS.DONE, revision: 1, deliveredRevision: 1, activeBatchId: 'b-d' };
+  const verifiedItem = { id: 'comment:c3', kind: 'comment', annotationId: 'c3', sceneId: 'cart', text: '已验证评论', status: CHANGE_STATUS.VERIFIED, revision: 1, deliveredRevision: 1, activeBatchId: null };
+
+  const batchesById = new Map([
+    ['b-q', { batchId: 'b-q', status: 'notified', agentId: 'codex-1', agentLabel: 'Codex' }],
+    ['b-p', { batchId: 'b-p', status: 'acked', agentId: 'claude-1', agentLabel: 'Claude' }],
+    ['b-d', { batchId: 'b-d', status: 'done', agentId: 'gemini-1', agentLabel: 'Gemini' }],
+  ]);
+  const agentsById = new Map([
+    ['codex-1', { agentId: 'codex-1', label: 'Codex', brand: 'codex', color: '#4F7CFF' }],
+    ['claude-1', { agentId: 'claude-1', label: 'Claude', brand: 'claude', color: '#D97706' }],
+  ]);
+
+  assert.equal(resolveUnifiedChangeState(pendingItem), UNIFIED_CHANGE_STATE.PENDING);
+  assert.equal(resolveUnifiedChangeState(queuedItem), UNIFIED_CHANGE_STATE.QUEUED);
+  assert.equal(resolveUnifiedChangeState(processingItem), UNIFIED_CHANGE_STATE.PROCESSING);
+  assert.equal(resolveUnifiedChangeState(doneItem), UNIFIED_CHANGE_STATE.AWAITING_VERIFY);
+  assert.equal(resolveUnifiedChangeState(verifiedItem), UNIFIED_CHANGE_STATE.VERIFIED);
+
+  const uQueued = resolveUnifiedChangeItemState(queuedItem, { batchesById, agentsById });
+  const uProc = resolveUnifiedChangeItemState(processingItem, { batchesById, agentsById });
+  assert.equal(uQueued.unifiedState, UNIFIED_CHANGE_STATE.QUEUED);
+  assert.equal(uQueued.batch.recallable, true);
+  assert.equal(uProc.unifiedState, UNIFIED_CHANGE_STATE.PROCESSING);
+  assert.equal(uProc.batch.recallable, false);
+  assert.equal(uProc.agent.brand, 'claude');
+
+  // 存在未发送 pending 条目时，即使同单有 queued/processing/done 仍保留左下角通知按钮（攒批不阻塞）
+  const hydrated = hydrateServerChangeSheet({
+    projectId: 'proj-mall',
+    etag: 'e-u',
+    data: {
+      projectId: 'proj-mall',
+      items: [pendingItem, queuedItem, processingItem, doneItem, verifiedItem],
+      batches: [...batchesById.values()],
+    },
+  }, { projectId: 'proj-mall', agentsById });
+  const summary = deriveSheetSummary(hydrated);
+  assert.equal(summary.primaryAction, 'notify_rework');
+  assert.deepEqual(summary.unifiedCounts, {
+    pending: 1,
+    queued: 1,
+    processing: 1,
+    awaiting_verify: 1,
+    verified: 1,
+  });
+
+  // UnifiedChangeSheet 渲染状态徽标（queued/processing/awaiting_verify）与仅 queued 项撤回按钮，兼容待接单文案
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const sheetHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: hydrated,
+    open: true,
+    onRecallItems: () => {},
+  }));
+  assert.match(sheetHtml, /待接单/);
+  assert.match(sheetHtml, /data-unified-state="queued"/);
+  assert.match(sheetHtml, /data-unified-state="processing"/);
+  assert.match(sheetHtml, /data-unified-state="awaiting_verify"/);
+  assert.match(sheetHtml, new RegExp(`data-change-item-recall="${queuedItem.id}"`));
+  assert.doesNotMatch(sheetHtml, new RegExp(`data-change-item-recall="${processingItem.id}"`));
+  assert.doesNotMatch(sheetHtml, new RegExp(`data-change-item-recall="${pendingItem.id}"`));
+
+  // StyleInspector：「交给 Agent」图标按钮（无状态说明文字）仅当当前选中元素有待发送更改时启用
+  const { StyleInspector } = await loadBundledModule('src/inspector/style-inspector.jsx');
+  const baseStyles = {
+    frame: { documentKey: 'cart::/' },
+    element: { selector: '#buy', tag: 'button', text: '去结算', label: '去结算', styles: {} },
+    selectedPage: { sceneId: 'cart', route: '/', serviceId: 'shop-web' },
+    refreshed: false,
+    drafts: new Map(),
+    edit: () => {},
+    restore: () => {},
+    reapply: () => {},
+  };
+  const enabledInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
+    styles: baseStyles,
+    changeItems: [pendingItem, queuedItem],
+    onDirectDispatch: () => {},
+  }));
+  const disabledInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
+    styles: { ...baseStyles, element: { selector: '#other', tag: 'div', text: '其他', label: '其他', styles: {} } },
+    changeItems: [pendingItem, queuedItem],
+    onDirectDispatch: () => {},
+  }));
+  assert.match(enabledInspector, /data-testid="inspector-direct-dispatch"/);
+  assert.match(enabledInspector, /aria-label="交给 Agent"/);
+  assert.doesNotMatch(enabledInspector, /data-testid="inspector-direct-dispatch"[^>]*aria-disabled="true"/);
+  assert.match(disabledInspector, /data-testid="inspector-direct-dispatch"[^>]*aria-disabled="true"/);
+});
+
+test('#71 useChangeSheet 支持连发排队（isDirect 不被 waiting 阻塞）与 ETag 冲突自动重试撤回', async t => {
+  const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
+  let hook;
+  function Probe() {
+    hook = useChangeSheet({ projectIdHint: 'proj-mall', connected: false });
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Probe));
+
+  const itemA = {
+    id: 'comment:a', kind: 'comment', sceneId: 'cart', text: '条目A',
+    status: 'notified', revision: 1, deliveredRevision: 0, activeBatchId: 'batch-1',
+  };
+  const itemB = {
+    id: 'comment:b', kind: 'comment', sceneId: 'cart', text: '条目B',
+    status: 'pending', revision: 1, deliveredRevision: 0, activeBatchId: null,
+  };
+  let etagVersion = 1;
+  const calls = [];
+  let recallAttempt = 0;
+
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ url, method, headers: init.headers ?? {}, body });
+    if (url === '/api/changes' && method === 'GET') {
+      return Response.json({
+        projectId: 'proj-mall',
+        etag: 'e' + etagVersion,
+        data: {
+          projectId: 'proj-mall',
+          items: [itemA, itemB],
+          batches: [{ batchId: 'batch-1', status: 'notified', hasHostReceipt: true, agentId: 'agent-1' }],
+        },
+      });
+    }
+    if (url === '/api/changes/notify' && method === 'POST') {
+      etagVersion = 2;
+      itemB.status = 'notified';
+      itemB.activeBatchId = 'batch-1';
+      return Response.json({
+        ok: true,
+        merged: true,
+        batchId: 'batch-1',
+        etag: 'e2',
+        projectId: 'proj-mall',
+        data: {
+          projectId: 'proj-mall',
+          items: [itemA, itemB],
+          batches: [{ batchId: 'batch-1', status: 'notified', hasHostReceipt: true, agentId: 'agent-1' }],
+        },
+      });
+    }
+    if (url === '/api/changes/recall' && method === 'POST') {
+      recallAttempt += 1;
+      if (recallAttempt === 1) {
+        etagVersion = 3;
+        return Response.json({ code: 'ETAG_CONFLICT', message: '版本冲突' }, { status: 409 });
+      }
+      etagVersion = 4;
+      itemA.status = 'pending';
+      itemA.activeBatchId = null;
+      return Response.json({
+        ok: true,
+        recalledIds: ['comment:a'],
+        etag: 'e4',
+        projectId: 'proj-mall',
+        data: {
+          projectId: 'proj-mall',
+          items: [itemA, itemB],
+          batches: [{ batchId: 'batch-1', status: 'notified', hasHostReceipt: true, agentId: 'agent-1' }],
+        },
+      });
+    }
+    throw new Error('unexpected fetch: ' + method + ' ' + url);
+  });
+
+  await hook.refresh();
+  // phase 已经处于 WAITING（itemA 为 notified），但直发 itemB（带 itemIds）仍可立即发出，不被前端阻塞
+  const sent = await hook.notifyAgent({ itemIds: ['comment:b'], targetAgentId: 'agent-1' });
+  assert.equal(sent, true);
+  assert.equal(calls.filter(c => c.url === '/api/changes/notify').length, 1);
+
+  // 撤回 itemA 首次命中 ETAG_CONFLICT，自动 refresh 后第 2 次重试成功
+  const recalled = await hook.recallItems(['comment:a']);
+  assert.equal(recalled, true);
+  const recallCalls = calls.filter(c => c.url === '/api/changes/recall');
+  assert.equal(recallCalls.length, 2);
+  assert.deepEqual(recallCalls.map(c => c.body), [
+    { projectId: 'proj-mall', itemIds: ['comment:a'] },
+    { projectId: 'proj-mall', itemIds: ['comment:a'] },
+  ]);
+  assert.equal(recallCalls[0].headers['If-Match'], '"e2"');
+  assert.equal(recallCalls[1].headers['If-Match'], '"e3"');
 });

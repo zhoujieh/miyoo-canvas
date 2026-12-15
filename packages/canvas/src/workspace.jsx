@@ -22,7 +22,7 @@ import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './inspector/style-inspector';
-import { buildRefreshAcceptanceSnapshot, styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
+import { buildRefreshAcceptanceSnapshot, sameStyleRoute, selectDeliverableItems, styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { ChangeSheetTriggerPill, UnifiedChangeSheet } from './inspector/unified-change-sheet';
 import { useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
@@ -146,7 +146,18 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const [boardFocus, setBoardFocus] = useState(null);
   const [statusControls, setStatusControls] = useState(null);
   const [browserStatus, setBrowserStatus] = useState('');
-  const [pickingAgent, setPickingAgent] = useState(false);
+  const [pendingTargetPick, setPendingTargetPick] = useState(null);
+  const statusTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(statusTimerRef.current), []);
+  const showTransientStatus = useCallback((message, durationMs = 3600) => {
+    clearTimeout(statusTimerRef.current);
+    setBrowserStatus(message);
+    if (message && durationMs > 0) {
+      statusTimerRef.current = setTimeout(() => {
+        setBrowserStatus(prev => (prev === message ? '' : prev));
+      }, durationMs);
+    }
+  }, []);
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
   const drawerLayout = useMediaQuery(matchDrawerLayout);
@@ -158,6 +169,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     setBoardFocus(null);
   }, []);
   const bridges = useBoardBridges();
+  const mergedAgents = useMemo(() => mergeConnectedAndPresence(connectedAgents, agents), [connectedAgents, agents]);
   const changeSheet = useChangeSheet({
     projectIdHint: data.scope,
     changesEventKey,
@@ -165,6 +177,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     canvasEtag: data.etags?.canvas,
     connected,
     patchDocument,
+    agents: mergedAgents,
   });
   const changeItemsByAnnotationId = useMemo(() => {
     const map = new Map();
@@ -187,6 +200,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     changeItemsByAnnotationId,
     onOpenHistory: !changeSheet.summary.remaining && (changeSheet.state.items.some(item => !item.removedFromSource) ||
       data.annotations?.items?.some(item => item.status === 'orphaned')) ? () => changeSheet.setOpen(true) : null,
+    onDirectDispatchComment: handleDirectDispatchComment,
+    onRecallItem: id => changeSheet.recallItems([id]),
   });
   const history = usePropertyHistory(data, patchDocument);
   const boardMoves = useBoardMoves(data, model, patchDocument);
@@ -456,7 +471,6 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     }
   }
 
-  const mergedAgents = useMemo(() => mergeConnectedAndPresence(connectedAgents, agents), [connectedAgents, agents]);
   const targetResolution = useMemo(() => selectChangeSheetTarget({
     agents: mergedAgents,
     items: (changeSheet.state?.items ?? []).filter(item => !item.removedFromSource && !item.legacyResolved && item.status !== 'verified'),
@@ -464,20 +478,90 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     boardOwners: changeSheet.state?.boardOwners,
   }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners]);
 
+  async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false } = {}) {
+    const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;
+    const sourceItems = payload?.data?.items ?? changeSheet.getLatestItems?.() ?? changeSheet.state?.items ?? [];
+    const bindingSummary = payload?.bindingSummary ?? changeSheet.state?.bindingSummary;
+    const boardOwners = payload?.data?.boardOwners ?? changeSheet.state?.boardOwners;
+
+    const scopedItems = itemIds?.length
+      ? sourceItems.filter(item => itemIds.includes(item.id))
+      : sourceItems.filter(item => !item.removedFromSource && !item.legacyResolved && item.status !== 'verified');
+
+    const resolution = selectChangeSheetTarget({
+      agents: mergedAgents,
+      items: scopedItems,
+      bindingSummary,
+      boardOwners,
+    });
+
+    if (resolution.mode === 'auto' && resolution.agentId) {
+      setPendingTargetPick(null);
+      const ok = await changeSheet.notifyAgent({
+        targetAgentId: resolution.agentId,
+        itemIds,
+        serviceId,
+      });
+      if (!ok && itemIds?.length) {
+        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在左下角修改单');
+      }
+      return ok;
+    }
+
+    if (resolution.mode === 'legacy_binding') {
+      setPendingTargetPick(null);
+      const ok = await changeSheet.notifyAgent({ itemIds, serviceId });
+      if (!ok && itemIds?.length) {
+        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在左下角修改单');
+      }
+      return ok;
+    }
+
+    if (resolution.mode === 'pick') {
+      setPendingTargetPick({ itemIds: itemIds?.length ? itemIds : null, serviceId });
+      showTransientStatus('请在左下角选择要派发的 Agent');
+      return false;
+    }
+
+    setPendingTargetPick(null);
+    showTransientStatus('当前未连接可唤醒的 Agent，修改已保存在左下角修改单');
+    return false;
+  }
+
+  async function handleDirectDispatchComment(annotationId) {
+    if (!annotationId) return false;
+    return dispatchTargetItems({
+      itemIds: [`comment:${annotationId}`],
+      refreshFirst: true,
+    });
+  }
+
+  async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null } = {}) {
+    if (!sceneId || !selector) return false;
+    await styles.flush?.();
+    const refreshed = await changeSheet.refresh().catch(() => null);
+    const items = refreshed?.data?.items ?? changeSheet.getLatestItems?.() ?? [];
+    const elementDeliverableIds = selectDeliverableItems({ items })
+      .filter(item =>
+        item.kind === 'style'
+        && item.sceneId === sceneId
+        && item.selector === selector
+        && sameStyleRoute(item, route),
+      )
+      .map(item => item.id);
+    if (!elementDeliverableIds.length) {
+      showTransientStatus('当前选中元素没有未发送的修改');
+      return false;
+    }
+    return dispatchTargetItems({
+      itemIds: elementDeliverableIds,
+      serviceId,
+      refreshFirst: false,
+    });
+  }
+
   function handleNotifyAgent() {
-    if (targetResolution.mode === 'auto' && targetResolution.agentId) {
-      setPickingAgent(false);
-      void changeSheet.notifyAgent(targetResolution.agentId);
-      return;
-    }
-    if (targetResolution.mode === 'legacy_binding') {
-      setPickingAgent(false);
-      void changeSheet.notifyAgent();
-      return;
-    }
-    if (targetResolution.mode === 'pick') {
-      setPickingAgent(true);
-    }
+    void dispatchTargetItems({ itemIds: null, refreshFirst: false });
   }
 
   const sceneNavProps = { scope: data.scope, current, onSwitch: chooseScene, order };
@@ -489,7 +573,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     {inspectorClose}
   </>;
   const inspector = mode === 'edit' && styles.element
-    ? <StyleInspector styles={styles} notice={fileError || styles.notice} />
+    ? <StyleInspector styles={styles} notice={fileError || styles.notice}
+      changeItems={changeSheet.state.items} onDirectDispatch={handleDirectDispatchElement} />
     : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
       <DraftRefresh styles={styles} />
       <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
@@ -574,12 +659,22 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
           };
         })}
         onFollow={locateAgent}
-        pickingTarget={pickingAgent}
+        pickingTarget={Boolean(pendingTargetPick)}
         onPickTarget={agent => {
-          setPickingAgent(false);
-          void changeSheet.notifyAgent(agent.agentId);
+          const pending = pendingTargetPick;
+          setPendingTargetPick(null);
+          setBrowserStatus('');
+          void changeSheet.notifyAgent({
+            targetAgentId: agent.agentId,
+            itemIds: pending?.itemIds ?? null,
+            serviceId: pending?.serviceId ?? null,
+          }).then(ok => {
+            if (!ok && pending?.itemIds?.length) {
+              showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在左下角修改单');
+            }
+          });
         }}
-        onCancelPick={() => setPickingAgent(false)}
+        onCancelPick={() => { setPendingTargetPick(null); setBrowserStatus(''); }}
       />} />
     {canvasActive && changeSheet.open && <UnifiedChangeSheet
       styles={styles} review={review} narrow={drawerLayout}
@@ -589,9 +684,10 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       targetMode={targetResolution.mode}
       missingTargetIds={changeSheet.missingTargetIds}
       otherPageIds={changeSheet.otherPageIds}
-      onClose={() => { setPickingAgent(false); changeSheet.setOpen(false); }}
+      onClose={() => { setPendingTargetPick(null); changeSheet.setOpen(false); }}
       onLocateItem={item => void handleLocateChangeItem(item)}
       onNotifyAgent={handleNotifyAgent}
+      onRecallItems={id => changeSheet.recallItems([id])}
       onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
       onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
       onRefreshCurrentPage={handleRefreshCurrentPage}

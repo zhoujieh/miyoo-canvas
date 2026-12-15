@@ -448,7 +448,17 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   assert.ok(retryIdx > 0);
   assert.equal(replayCall.args[retryIdx + 1], 'orca-req-prod-777');
 
-  // 4) 对 c2 走生产回执过期路径：适配器返回 { ok: false, result: { requestId } } 落盘 -> retry 时宿主报 receipt expired -> 后续 retry 拒绝再发
+  // 4) 对 c2 走生产回执过期路径（先接单 prodBatchId，使 c2 作为下一批独立唤醒）：适配器返回 { ok: false, result: { requestId } } 落盘 -> retry 时宿主报 receipt expired -> 后续 retry 拒绝再发
+  await agentAckChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    agentId: 'agent-shop',
+    trustedCaller: {
+      agentId: 'agent-shop',
+      sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555',
+    },
+    batchId: prodBatchId,
+  });
   sendMode = 'ok-false-with-req';
   const expInit = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
@@ -2311,4 +2321,292 @@ test('#38 profile.id 与项目 ID 不一致时 /api/status 报出诊断且控制
   assert.equal(restoredStatus.json.diagnostics.some(item => item.code === 'PROJECT_MISMATCH'), false);
   const restoredChanges = await httpJson(app.origin + '/' + app.slug, '/api/changes');
   assert.equal(restoredChanges.status, 200);
+});
+
+test('#71 统一四态模型、唯一结构化字段与 sessionId 隐私边界', async t => {
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c-u1', scene: 'home', point: { x: 0.25, y: 0.35 }, text: '标题左对齐', status: 'open' },
+    ],
+  });
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send() { return { ok: true, accepted: true, requestId: 'orca-u-1' }; },
+  };
+  const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter })).get();
+  const changesFile = path.join(env.descDir, 'changes.json');
+
+  // 1) 待发送态
+  const patchRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': '"missing"' },
+    body: {
+      op: 'upsertStyle',
+      sceneId: 'home',
+      selector: '#hero-cta',
+      changes: [{ prop: 'borderRadius', label: '圆角', before: '4px', after: '12px' }],
+    },
+  });
+  assert.equal(patchRes.status, 200);
+  const styleItem = patchRes.json.data.items.find(i => i.kind === 'style');
+  const commentItem = patchRes.json.data.items.find(i => i.kind === 'comment');
+  assert.equal(styleItem.unifiedState, 'pending');
+  assert.equal(styleItem.unifiedLabel, '待发送');
+  assert.equal(styleItem.boardId, 'home');
+  assert.equal(styleItem.anchorInfo.selector, '#hero-cta');
+  assert.equal(styleItem.batch, null);
+  assert.equal(commentItem.unifiedState, 'pending');
+  assert.deepEqual(patchRes.json.summary.unifiedCounts, {
+    pending: 2,
+    queued: 0,
+    processing: 0,
+    awaiting_verify: 0,
+    verified: 0,
+  });
+
+  // 2) 单条直发后 -> queued（排队中），可撤回，且响应与仓内文件绝不泄露 sessionId
+  const notifyRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { itemIds: [commentItem.id] },
+  });
+  assert.equal(notifyRes.status, 200);
+  const queuedComment = notifyRes.json.data.items.find(i => i.id === commentItem.id);
+  const stillPendingStyle = notifyRes.json.data.items.find(i => i.id === styleItem.id);
+  assert.equal(queuedComment.unifiedState, 'queued');
+  assert.equal(queuedComment.unifiedLabel, '排队中');
+  assert.equal(queuedComment.batch.recallable, true);
+  assert.equal(queuedComment.agent.agentId, 'agent-shop');
+  assert.equal(stillPendingStyle.unifiedState, 'pending');
+  assert.deepEqual(notifyRes.json.summary.unifiedCounts, {
+    pending: 1,
+    queued: 1,
+    processing: 0,
+    awaiting_verify: 0,
+    verified: 0,
+  });
+  assert.ok(!JSON.stringify(notifyRes.json).includes('orca_session_id:'));
+  assert.ok(!(await readFile(changesFile, 'utf8')).includes('orca_session_id:'));
+
+  // 3) acked -> processing（处理中），不可撤回
+  await agentAckChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: {
+      agentId: 'agent-shop',
+      sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555',
+    },
+    batchId: notifyRes.json.batchId,
+  });
+  const processingView = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const procComment = processingView.data.items.find(i => i.id === commentItem.id);
+  assert.equal(procComment.unifiedState, 'processing');
+  assert.equal(procComment.unifiedLabel, '处理中');
+  assert.equal(procComment.batch.recallable, false);
+
+  // 4) reported -> awaiting_verify（待验证）
+  await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: {
+      agentId: 'agent-shop',
+      sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555',
+    },
+    batchId: notifyRes.json.batchId,
+    results: [{ id: commentItem.id, revision: procComment.revision, summary: '已对齐' }],
+  });
+  const awaitingView = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  assert.equal(awaitingView.data.items.find(i => i.id === commentItem.id).unifiedState, 'awaiting_verify');
+
+  // 5) verify -> verified（已验证）
+  const verifyRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
+    method: 'POST',
+    headers: { 'If-Match': `"${awaitingView.etag}"` },
+    body: { itemIds: [commentItem.id] },
+  });
+  assert.equal(verifyRes.status, 200);
+  assert.equal(verifyRes.json.data.items.find(i => i.id === commentItem.id).unifiedState, 'verified');
+  assert.equal(verifyRes.json.summary.unifiedCounts.verified, 1);
+  assert.equal(verifyRes.json.summary.unifiedCounts.pending, 1);
+});
+
+test('#71 连续直发：未接单前合并入待接单批次不重复唤醒，已接单后排队下一批且禁传 now', async t => {
+  const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c1', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '第一条评论', status: 'open' },
+      { id: 'c2', scene: 'home', point: { x: 0.3, y: 0.3 }, text: '第二条评论', status: 'open' },
+      { id: 'c3', scene: 'home', point: { x: 0.4, y: 0.4 }, text: '第三条评论', status: 'open' },
+    ],
+    profileOverrides: {
+      'x-agent-bindings': {
+        defaultAgent: {
+          agentId: 'agent-shop',
+          label: '商城前端 Agent',
+          host: 'orca',
+          sessionId,
+          now: true,
+        },
+      },
+    },
+  });
+  const sends = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send(args) {
+      sends.push({ now: args.now, text: args.text });
+      return { ok: true, accepted: true, requestId: `orca-q-${sends.length}` };
+    },
+  };
+  const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter })).get();
+
+  // 第 1 次直发 -> 创建 batch1 并唤醒一次
+  const first = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { itemIds: ['comment:c1'] },
+  });
+  assert.equal(first.status, 200);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].now, true);
+  const batch1Id = first.json.batchId;
+
+  // Agent 尚未 ack，第 2 次直发 -> 合并进 batch1，跳过重复唤醒，账本 payloadHash 同步更新
+  const second = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { itemIds: ['comment:c2'] },
+  });
+  assert.equal(second.status, 200);
+  assert.equal(second.json.merged, true);
+  assert.equal(second.json.wakeupSkipped, true);
+  assert.equal(second.json.batchId, batch1Id);
+  assert.equal(sends.length, 1, '未 ack 前同会话合并入队不应重复唤醒');
+  assert.deepEqual(second.json.batch.frozenItems.map(i => i.id), ['comment:c1', 'comment:c2']);
+  const deliveries = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8')).deliveries;
+  assert.equal(deliveries[batch1Id].payloadHash, second.json.batch.payloadHash);
+
+  // Agent 接单 batch1，收到合并后的全部 2 条
+  const ack1 = await agentAckChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: { agentId: 'agent-shop', sessionId },
+    batchId: batch1Id,
+  });
+  assert.equal(ack1.ackedCount, 2);
+  assert.deepEqual(ack1.items.map(i => i.id), ['comment:c1', 'comment:c2']);
+
+  // Agent 已在处理中，第 3 次直发 -> 新建 batch2 排队，并强制 now: false 避免打断当前轮
+  const third = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { itemIds: ['comment:c3'] },
+  });
+  assert.equal(third.status, 200);
+  assert.notEqual(third.json.batchId, batch1Id);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[1].now, false, 'Agent 处理中时后续直发严禁传 now: true 打断当前工作');
+  const batch2Id = third.json.batchId;
+
+  // 完成 batch1 时回传待处理下一批提示，顺畅接力 batch2
+  const report1 = await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: { agentId: 'agent-shop', sessionId },
+    batchId: batch1Id,
+    results: [
+      { id: 'comment:c1', revision: 1, summary: '完成1' },
+      { id: 'comment:c2', revision: 1, summary: '完成2' },
+    ],
+  });
+  assert.equal(report1.pendingBatchCount, 1);
+  assert.deepEqual(report1.nextBatchIds, [batch2Id]);
+  const got2 = await agentGetChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: { agentId: 'agent-shop', sessionId },
+    batchId: batch2Id,
+  });
+  assert.deepEqual(got2.batch.items.map(i => i.id), ['comment:c3']);
+});
+
+test('#71 未接单前支持部分/全量撤回，已接单及 ETag 冲突安全拒绝', async t => {
+  const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'r1', scene: 'home', point: { x: 0.2, y: 0.2 }, text: '撤回项1', status: 'open' },
+      { id: 'r2', scene: 'home', point: { x: 0.4, y: 0.4 }, text: '撤回项2', status: 'open' },
+    ],
+  });
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send() { return { ok: true, accepted: true, requestId: 'orca-recall-1' }; },
+  };
+  const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter })).get();
+
+  const notified = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { itemIds: ['comment:r1', 'comment:r2'] },
+  });
+  assert.equal(notified.status, 200);
+  const batchId = notified.json.batchId;
+
+  // 错误 ETag 撤回被拦截
+  const badEtag = await httpJson(app.origin + '/' + app.slug, '/api/changes/recall', {
+    method: 'POST',
+    headers: { 'If-Match': `"${'0'.repeat(64)}"` },
+    body: { itemIds: ['comment:r1'] },
+  });
+  assert.equal(badEtag.status, 409);
+  assert.equal(badEtag.json.code, 'ETAG_CONFLICT');
+
+  // 部分撤回 r1 -> r1 回退为待发送 pending，batch 仍保留 r2
+  const partialRecall = await httpJson(app.origin + '/' + app.slug, '/api/changes/recall', {
+    method: 'POST',
+    headers: { 'If-Match': `"${notified.json.etag}"` },
+    body: { itemIds: ['comment:r1'] },
+  });
+  assert.equal(partialRecall.status, 200);
+  assert.deepEqual(partialRecall.json.recalledIds, ['comment:r1']);
+  assert.equal(partialRecall.json.data.items.find(i => i.id === 'comment:r1').unifiedState, 'pending');
+  assert.equal(partialRecall.json.data.items.find(i => i.id === 'comment:r2').unifiedState, 'queued');
+  const activeBatchAfterPartial = partialRecall.json.data.batches.find(b => b.batchId === batchId);
+  assert.deepEqual(activeBatchAfterPartial.frozenItems.map(i => i.id), ['comment:r2']);
+
+  // 全量撤空 r2 -> 原批次 superseded (recalled_by_user)，账本同步废止，MCP 拒读
+  const fullRecall = await httpJson(app.origin + '/' + app.slug, '/api/changes/recall', {
+    method: 'POST',
+    headers: { 'If-Match': `"${partialRecall.json.etag}"` },
+    body: { itemIds: ['comment:r2'] },
+  });
+  assert.equal(fullRecall.status, 200);
+  assert.equal(fullRecall.json.summary.latestBatch, null);
+  const deadBatch = fullRecall.json.data.batches.find(b => b.batchId === batchId);
+  assert.equal(deadBatch.status, 'superseded');
+  assert.equal(deadBatch.errorReason, 'recalled_by_user');
+  const ledger = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8')).deliveries;
+  assert.equal(ledger[batchId].state, 'superseded');
+  await assert.rejects(
+    () => agentGetChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: { agentId: 'agent-shop', sessionId }, batchId }),
+    err => err.code === 'BATCH_SUPERSEDED',
+  );
+
+  // 重新派发后若已 ack，撤回必须被拒绝
+  const renotified = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { itemIds: ['comment:r1'] },
+  });
+  await agentAckChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: { agentId: 'agent-shop', sessionId },
+    batchId: renotified.json.batchId,
+  });
+  const afterAck = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const rejectedRecall = await httpJson(app.origin + '/' + app.slug, '/api/changes/recall', {
+    method: 'POST',
+    headers: { 'If-Match': `"${afterAck.etag}"` },
+    body: { itemIds: ['comment:r1'] },
+  });
+  assert.equal(rejectedRecall.status, 409);
+  assert.equal(rejectedRecall.json.code, 'ITEM_ALREADY_ACKED');
 });

@@ -1322,3 +1322,111 @@ for (const outcome of ['acked', 'done', 'superseded']) {
     assert.deepEqual(saved, confirmed);
   });
 }
+
+test('#71 stdio MCP：未接单合并入队、接单后连发排队（now:false）、全量撤回拒读及完成后接力下一批', { timeout: 20000 }, async t => {
+  const fixture = await ownerFixture(t);
+  const { project, projectId, profile, home, source, sessionId, agentId } = fixture;
+  await writeFile(source, JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [
+      { id: 'c1', scene: 'cart', point: { x: 0.2, y: 0.3 }, text: '注释一', status: 'open' },
+      { id: 'c2', scene: 'cart', point: { x: 0.4, y: 0.5 }, text: '注释二', status: 'open' },
+      { id: 'c3', scene: 'cart', point: { x: 0.6, y: 0.7 }, text: '注释三', status: 'open' },
+    ],
+  }));
+
+  const sends = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send(args) {
+      sends.push({ batchId: /batchId="([^"]+)"/.exec(args.text)?.[1], now: args.now });
+      return { ok: true, accepted: true, requestId: 'mcp-71-' + sends.length };
+    },
+  };
+  const app = await start({ project, profile, port: 0, hostAdapter });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+  });
+  const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+    '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+  const notify = itemIds => httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { projectId, itemIds },
+  });
+
+  // 1) 连续直发 c1 与 c2（均未 ack）-> 合并入同一批次，仅唤醒 1 次
+  const first = await notify(['comment:c1']);
+  assert.equal(first.status, 200);
+  const batch1 = first.json.batchId;
+  const merged = await notify(['comment:c2']);
+  assert.equal(merged.status, 200);
+  assert.equal(merged.json.batchId, batch1);
+  assert.equal(merged.json.merged, true);
+  assert.equal(sends.length, 1);
+
+  // 2) 未接单前撤回 c2，MCP 读取仅见 c1；接单后返回 items 列表
+  const recalled = await httpJson(app.origin + '/' + app.slug, '/api/changes/recall', {
+    method: 'POST',
+    headers: { 'If-Match': `"${merged.json.etag}"` },
+    body: { itemIds: ['comment:c2'] },
+  });
+  assert.equal(recalled.status, 200);
+  const got1 = await mcp.tool('miyoo_get_changes', { batchId: batch1 });
+  assert.deepEqual(got1.batch.items.map(i => i.id), ['comment:c1']);
+  const ack1 = await mcp.tool('miyoo_ack_changes', { batchId: batch1 });
+  assert.equal(ack1.ackedCount, 1);
+  assert.deepEqual(ack1.items.map(i => i.id), ['comment:c1']);
+
+  // 3) 处理中连发 c2 与 c3 -> 形成排队 batch2（未 ack 前合并 c2+c3），且绝不传 now: true
+  const queued2 = await notify(['comment:c2']);
+  assert.equal(queued2.status, 200);
+  const batch2 = queued2.json.batchId;
+  assert.notEqual(batch2, batch1);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[1].now, false);
+  const queued2Merge = await notify(['comment:c3']);
+  assert.equal(queued2Merge.json.batchId, batch2);
+  assert.equal(queued2Merge.json.merged, true);
+  assert.equal(sends.length, 2);
+
+  // 4) 完成 batch1 后返回 nextBatchIds=[batch2]，顺畅接力完成 batch2
+  const report1 = await mcp.tool('miyoo_report_changes', {
+    batchId: batch1,
+    results: [{ id: 'comment:c1', revision: 1, summary: '完成 c1' }],
+  });
+  assert.equal(report1.pendingBatchCount, 1);
+  assert.deepEqual(report1.nextBatchIds, [batch2]);
+
+  const got2 = await mcp.tool('miyoo_get_changes', { batchId: batch2 });
+  assert.deepEqual(got2.batch.items.map(i => i.id), ['comment:c2', 'comment:c3']);
+  const ack2 = await mcp.tool('miyoo_ack_changes', { batchId: batch2 });
+  assert.equal(ack2.ackedCount, 2);
+  const report2 = await mcp.tool('miyoo_report_changes', {
+    batchId: batch2,
+    results: [
+      { id: 'comment:c2', revision: 1, summary: '完成 c2' },
+      { id: 'comment:c3', revision: 1, summary: '完成 c3' },
+    ],
+  });
+  assert.equal(report2.pendingBatchCount, 0);
+  assert.deepEqual(report2.nextBatchIds, []);
+
+  // 5) 全量撤回一个未接单批次后，MCP get/ack 均以 BATCH_SUPERSEDED 拒绝
+  const { json: preReopenView } = await httpJson(app.origin + '/' + app.slug, '/api/changes');
+  await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${preReopenView.etag}"` },
+    body: { op: 'reopen', id: 'comment:c1' },
+  });
+  const batch3Res = await notify(['comment:c1']);
+  const batch3 = batch3Res.json.batchId;
+  await httpJson(app.origin + '/' + app.slug, '/api/changes/recall', {
+    method: 'POST',
+    headers: { 'If-Match': `"${batch3Res.json.etag}"` },
+    body: { itemIds: ['comment:c1'] },
+  });
+  const deniedGet = await mcp.tool('miyoo_get_changes', { batchId: batch3 }, { fail: true });
+  assert.match(deniedGet, /BATCH_SUPERSEDED|废止/);
+});

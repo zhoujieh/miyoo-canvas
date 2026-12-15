@@ -656,6 +656,48 @@ html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-toke
   background: var(--colors-surface);
   color: var(--colors-success);
 }
+.canvas-screen-pin-status {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface);
+  box-shadow: 0 0 0 1.5px var(--colors-cursor-outline);
+  pointer-events: none;
+  line-height: 0;
+}
+.canvas-screen-pin.canvas-screen-pin-avatar[data-unified-state="queued"] {
+  border-color: var(--colors-warning);
+}
+.canvas-screen-pin.canvas-screen-pin-avatar[data-unified-state="processing"] {
+  border-color: var(--agent-color, var(--colors-inspect));
+}
+.canvas-screen-pin.canvas-screen-pin-avatar[data-unified-state="awaiting_verify"] {
+  border-color: var(--colors-success);
+}
+.ui-change-state-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: var(--rounded-full);
+  background: var(--fill-control);
+  line-height: 0;
+}
+:is(.canvas-screen-pin-status, .ui-change-state-badge)[data-unified-state="queued"] {
+  color: var(--colors-warning);
+}
+:is(.canvas-screen-pin-status, .ui-change-state-badge)[data-unified-state="processing"] {
+  color: var(--agent-color, var(--colors-inspect));
+}
+:is(.canvas-screen-pin-status, .ui-change-state-badge)[data-unified-state="awaiting_verify"] {
+  color: var(--colors-success);
+}
 .annotation-image-draft { border-radius:var(--rounded-md); }
 .canvas-comment-composer { position: relative; border-radius: var(--radius-element); }
 .canvas-comment-input .astryx-text-area,

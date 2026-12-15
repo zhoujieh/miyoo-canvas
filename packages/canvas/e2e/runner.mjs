@@ -19,6 +19,7 @@ const QUICK_SCRIPTS = [
   ['overlays-toggle.mjs'],
   ['onboarding.mjs'],
   ['unified-change-sheet-b2.mjs'],
+  ['inline-direct-dispatch.mjs'],
 ];
 
 const FULL_SCRIPTS = [
@@ -48,6 +49,7 @@ const FULL_SCRIPTS = [
   ['nested-loading.mjs'],
   ['proxy-cookies.mjs'],
   ['unified-change-sheet-b2.mjs'],
+  ['inline-direct-dispatch.mjs'],
 ];
 
 function checkNodeVersion() {
