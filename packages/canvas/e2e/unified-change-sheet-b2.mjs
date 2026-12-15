@@ -1298,7 +1298,9 @@ try {
       assert.equal(sendCalls.length, 2);
       await shot('09-zero');
       await b.key('c');
-      await clickButtonByText('查看历史', commentAuthorChip);
+      assert.equal(await b.evaluate(sel => document.querySelector(sel)?.textContent?.includes('查看历史') ?? false, commentAuthorChip), false, '右上角不再显示查看历史按钮');
+      await waitFor(async () => (await b.text(triggerPill))?.includes('查看历史'), '左下角状态入口切换为查看历史');
+      await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
       await shot('10-history');
@@ -1306,11 +1308,12 @@ try {
       await b.wait(plane);
       await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
       await b.key('c');
-      await waitFor(async () => (await b.text(commentAuthorChip))?.includes('测试作者'), '刷新保留作者');
-      await clickButtonByText('查看历史', commentAuthorChip);
+      await b.click(commentAuthorChip + ' button');
+      await b.wait('[data-testid="global-settings-menu"]');
+      await waitFor(async () => (await b.text('[data-testid="global-settings-menu"]'))?.includes('测试作者'), '刷新保留作者');
+      await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
-      assert.equal(await b.query(triggerPill), false);
       assert.equal(sendCalls.length, 2);
       await b.click(style + ' .change-sheet-row-button');
       await b.wait(style + '[data-selected]');
