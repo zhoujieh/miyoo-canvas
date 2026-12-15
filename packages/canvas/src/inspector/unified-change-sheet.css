@@ -239,7 +239,7 @@
 }
 
 .change-sheet-motion-item:not(:last-child) {
-  padding-block-end: var(--spacing-md);
+  padding-block-end: var(--spacing-sm);
 }
 
 .change-sheet-scene-group .change-sheet-motion-item:not(:last-child) {
@@ -265,14 +265,14 @@
 
 /* L2 弱化画板分组标题（无背景、无边框，仅展示单行画板标题） */
 .change-sheet-scene-group {
-  gap: var(--spacing-xs);
+  gap: 0;
 }
 
 .change-sheet-scene-header {
   display: flex;
   align-items: center;
   min-inline-size: 0;
-  padding: var(--spacing-xxs) var(--spacing-xxs) 0;
+  padding: 0 var(--spacing-xxs) var(--spacing-sm);
   background: transparent;
 }
 
