@@ -109,3 +109,71 @@ test('右侧操作栏所有工具按钮统一使用全局 Tooltip 且不保留�
   const shortcutSource = readFileSync(path.join(canvasRoot, 'src/workspace/shortcut-tooltip.jsx'), 'utf8');
   assert.equal(/FocusTooltip/.test(shortcutSource), false, 'ShortcutTooltip 应直接复用全局 Tooltip');
 });
+
+test('左下角状态胶囊在已连接 Agent 时精简为仅展示头像且隐藏多余文字与分隔线', async () => {
+  const { ConnectionStatus } = await loadComponent('src/workspace/status-bar.jsx');
+  const { AgentStatusPill } = await loadComponent('src/agents/agent-status-pill.jsx');
+  const presenceCss = readFileSync(path.join(canvasRoot, 'src/ui/agent-presence.css'), 'utf8');
+  const compactDivider = blockFor(presenceCss, '.workspace-connection[data-compact-agents] .agent-avatar-divider');
+  assert.equal(compactDivider.get('display'), 'none');
+
+  const compactMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+    connected: true,
+    hasAgents: true,
+    agents: React.createElement(AgentStatusPill, {
+      agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code', working: true }],
+    }),
+  }));
+  assert.match(compactMarkup, /data-compact-agents="true"/);
+  assert.match(compactMarkup, /aria-label="服务已连接，已连接 Agent"/);
+  assert.match(compactMarkup, /class="ui-sr-only"[^>]*role="status"[^>]*aria-label="服务已连接">服务已连接<\/span>/);
+  assert.equal(/class="workspace-connection-label"/.test(compactMarkup), false);
+  assert.match(compactMarkup, /data-agent-brand="claude"/);
+
+  const idleConnectedMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+    connected: true,
+    hasAgents: false,
+  }));
+  assert.equal(/data-compact-agents/.test(idleConnectedMarkup), false);
+  assert.match(idleConnectedMarkup, /class="workspace-connection-label"[^>]*role="status"[^>]*aria-label="服务已连接">服务已连接<\/span>/);
+
+  const disconnectedMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, {
+    connected: false,
+    hasAgents: true,
+    agents: React.createElement(AgentStatusPill, {
+      agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code' }],
+    }),
+  }));
+  assert.equal(/data-compact-agents/.test(disconnectedMarkup), false);
+  assert.match(disconnectedMarkup, /class="workspace-connection-label"[^>]*role="status"[^>]*aria-label="服务连接中断">服务连接中断<\/span>/);
+});
+
+test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 ID 互不冲突', async () => {
+  const { AgentBrandGlyph } = await loadComponent('src/ui/icons.jsx');
+  const markup = renderToStaticMarkup(React.createElement(
+    React.Fragment,
+    null,
+    React.createElement(AgentBrandGlyph, { brand: 'claude' }),
+    React.createElement(AgentBrandGlyph, { brand: 'codex' }),
+    React.createElement(AgentBrandGlyph, { brand: 'cursor' }),
+    React.createElement(AgentBrandGlyph, { brand: 'copilot' }),
+    React.createElement(AgentBrandGlyph, { brand: 'antigravity' }),
+    React.createElement(AgentBrandGlyph, { brand: 'antigravity' }),
+    React.createElement(AgentBrandGlyph, { brand: 'unknown-brand' }),
+  ));
+
+  const svgs = [...markup.matchAll(/<svg\b[^>]*class="agent-brand-svg"[^>]*>[\s\S]*?<\/svg>/g)].map(m => m[0]);
+  assert.equal(svgs.length, 6);
+  const allIds = [...markup.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  assert.ok(allIds.length >= 20, `Antigravity 双实例应各自带唯一 mask/filter ID，实际 ${allIds.length}`);
+  assert.equal(new Set(allIds).size, allIds.length, '多个 Antigravity 实例不得出现重复 SVG ID');
+
+  for (const agySvg of svgs.slice(-2)) {
+    const localIds = new Set([...agySvg.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
+    const refs = [...agySvg.matchAll(/url\(#([^)]+)\)/g)].map(m => m[1]);
+    assert.ok(refs.length > 0);
+    for (const ref of refs) {
+      assert.ok(localIds.has(ref), `url(#${ref}) 必须指向同一 SVG 实例内部的 id`);
+    }
+  }
+});

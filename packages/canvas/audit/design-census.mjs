@@ -104,7 +104,7 @@ const fixture = await Promise.all(['canvas.json', 'layout.json'].map(async file 
   JSON.parse(await readFile(new URL(file, fixtureRoot), 'utf8'))));
 
 const glassSurfaces = [
-  '.ui-glass', '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule', '[data-agent-status-pill]',
+  '.ui-glass', '.workspace-topbar', '.workspace-pill', '.workspace-connection', '.ui-tool-capsule',
   '.ui-panel:not(dialog .ui-panel)', 'dialog[open]', '.astryx-popover', '.astryx-context-menu',
   '[popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu)))', '[role="tooltip"]',
 ].join(', ');

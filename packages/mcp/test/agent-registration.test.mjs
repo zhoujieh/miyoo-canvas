@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
-import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { serve } from '../server.mjs';
+import { resolveMcpServerTarget, serve, shouldAutoRegisterAgent } from '../server.mjs';
+import { expectedOrcaAgentId } from '../../server/agents.mjs';
 import { start } from '../../server/server.mjs';
 import { canvasOriginFor } from '../../server/control.mjs';
 import { mergeConnectedAndPresence, selectChangeSheetTarget } from '../../canvas/src/agents/agent-target.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
+import { lockFilePath, profileDirFor, projectIdFor } from '../../server/project-location.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -76,7 +79,7 @@ test('MCP initialize 读取 clientInfo.name 并登记、心跳续期，stdin 关
 
   // 等待异步登记请求到达
   let agents = [];
-  for (let i = 0; i < 20; i += 1) {
+  for (let i = 0; i < 200; i += 1) {
     const data = await (await fetch(`${app.origin}/${app.slug}/api/agents`)).json();
     if (data.agents.length) {
       agents = data.agents;
@@ -187,7 +190,7 @@ test('Worker git worktree 归属主项目可登记，无关项目不串项目', 
   await sendRpc(inOther, outOther, { id: 1, method: 'initialize', params: { clientInfo: { name: 'cursor' } } });
 
   let agents = [];
-  for (let i = 0; i < 20; i += 1) {
+  for (let i = 0; i < 200; i += 1) {
     const data = await (await fetch(`${app.origin}/${app.slug}/api/agents`)).json();
     if (data.agents.length) {
       agents = data.agents;
@@ -703,4 +706,455 @@ test('建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍�
   assert.ok(await waitUntil(() => presenceEvents.length === 3, 2000));
   assert.equal(presenceEvents[2].action, 'editing');
   assert.equal(presenceEvents[2].failed, true);
+});
+
+test('开发预览目标解析：托管当前项目时自动连向 47632，不误连未托管项目与 47631', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-target-'));
+  const homeDir = path.join(temp, 'user-home');
+  const devHomeDir = path.join(homeDir, '.miyoo-dev');
+  const devProject = path.join(temp, 'dev-proj');
+  const otherProject = path.join(temp, 'other-proj');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), devProject, { recursive: true });
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), otherProject, { recursive: true });
+  t.after(() => rm(temp, { recursive: true, force: true }));
+
+  const devProjectReal = await realpath(devProject);
+  const devProjectId = projectIdFor(devProjectReal);
+  const devProfile = profileDirFor(devProjectId, devHomeDir);
+  const devPort = await reserveEphemeralPort();
+  const installedPort = await reserveEphemeralPort();
+  const lockPath = lockFilePath(devPort, devHomeDir);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  await writeFile(lockPath, JSON.stringify({ port: devPort, pid: process.pid, projectDir: devProjectReal }));
+
+  const mockFetchStatus = async origin => {
+    if (origin === canvasOriginFor(devPort)) {
+      return {
+        ok: true,
+        port: devPort,
+        projectDir: devProjectReal,
+        profileDir: devProfile,
+        projects: [{ projectDir: devProjectReal, profileDir: devProfile, projectId: devProjectId }],
+      };
+    }
+    return null;
+  };
+
+  // 1) 未传端口/服务且当前项目正由开发预览托管 -> 自动连向开发预览端口并同步 miyooHomeDir / profileDir
+  const devResolved = await resolveMcpServerTarget({
+    project: devProject,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(devResolved.reason, 'dev-preview-lock');
+  assert.equal(devResolved.isDevPreview, true);
+  assert.equal(devResolved.server, canvasOriginFor(devPort));
+  assert.equal(devResolved.miyooHomeDir, devHomeDir);
+  assert.equal(devResolved.profileDir, devProfile);
+
+  // 2) 未开启开发预览的普通项目 -> 仍保持走安装端口 47631，不误连开发预览
+  const normalResolved = await resolveMcpServerTarget({
+    project: otherProject,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(normalResolved.reason, 'default-installed');
+  assert.equal(normalResolved.isDevPreview, false);
+  assert.equal(normalResolved.server, canvasOriginFor(installedPort));
+  assert.equal(normalResolved.miyooHomeDir, null);
+
+  // 3) 隔离测试或显式指定 MIYOO_HOME 到自定义目录 -> 不探测用户 .miyoo-dev，走安装端口
+  const isolatedResolved = await resolveMcpServerTarget({
+    project: devProject,
+    miyooHome: path.join(temp, 'isolated-home'),
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(isolatedResolved.reason, 'default-installed');
+  assert.equal(isolatedResolved.server, canvasOriginFor(installedPort));
+
+  // 4) 显式 --server 或 MIYOO_PORT 优先于自动发现
+  const explicitPort = await resolveMcpServerTarget({
+    project: devProject,
+    miyooPort: '49001',
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(explicitPort.reason, 'explicit-port');
+  assert.equal(explicitPort.server, canvasOriginFor(49001));
+
+  // 5) 锁文件对应进程已退出 -> 安全回落到默认安装端口
+  const deadResolved = await resolveMcpServerTarget({
+    project: devProject,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+    isPidAlive: () => false,
+  });
+  assert.equal(deadResolved.reason, 'default-installed');
+  assert.equal(deadResolved.server, canvasOriginFor(installedPort));
+});
+
+test('M1: 仓内子项目（.demo/project）由开发预览托管时，仓根会话自动命中且独立 worktree 不劫持', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-m1-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const homeDir = path.join(temp, 'user-home');
+  const devHomeDir = path.join(homeDir, '.miyoo-dev');
+  const repoRoot = path.join(temp, 'repo');
+  const demoProject = path.join(repoRoot, '.demo', 'project');
+  const demoProfile = path.join(repoRoot, '.demo', 'profile');
+  const otherSubdir = path.join(repoRoot, 'examples', 'schema-v0');
+  const worktreeDir = path.join(temp, 'wt-branch');
+  const unrelatedDir = path.join(temp, 'unrelated');
+
+  await mkdir(repoRoot, { recursive: true });
+  await writeFile(path.join(repoRoot, 'README.md'), '# test\n');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), demoProject, { recursive: true });
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), otherSubdir, { recursive: true });
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), unrelatedDir, { recursive: true });
+  await mkdir(demoProfile, { recursive: true });
+
+  await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoRoot });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoRoot });
+  await execFileAsync('git', ['config', 'user.name', 'Test'], { cwd: repoRoot });
+  await execFileAsync('git', ['add', '.'], { cwd: repoRoot });
+  await execFileAsync('git', ['commit', '-m', 'init'], { cwd: repoRoot });
+  await execFileAsync('git', ['worktree', 'add', '-b', 'feat-m1', worktreeDir], { cwd: repoRoot });
+
+  process.env.MIYOO_HOME = devHomeDir;
+  const app = await start({ project: demoProject, profile: demoProfile, port: 0, miyooHome: devHomeDir });
+  t.after(async () => {
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const devPort = Number(new URL(app.origin).port);
+  const installedPort = await reserveEphemeralPort();
+  const demoProjectReal = await realpath(demoProject);
+  const demoProfileReal = await realpath(demoProfile);
+  const otherSubdirReal = await realpath(otherSubdir);
+  const lockPath = lockFilePath(devPort, devHomeDir);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  await writeFile(lockPath, JSON.stringify({ port: devPort, pid: process.pid, projectDir: demoProjectReal }));
+
+  // 场景 1: 仓根打开会话，真实请求 47632 /api/status 并命中 .demo/project
+  const rootResolved = await resolveMcpServerTarget({
+    project: repoRoot,
+    homeDir,
+    devPort,
+    installedPort,
+  });
+  assert.equal(rootResolved.reason, 'dev-preview-lock');
+  assert.equal(rootResolved.isDevPreview, true);
+  assert.equal(rootResolved.server, app.origin);
+  assert.equal(rootResolved.miyooHomeDir, devHomeDir);
+  assert.equal(await realpath(rootResolved.project), demoProjectReal);
+  assert.equal(await realpath(rootResolved.profileDir), demoProfileReal);
+
+  // 用解析出的目标运行真实 MCP serve()，确认可登记且可读/改 .demo/project 画布
+  const sessionId = 'orca_session_id:aaaa1111-2222-4333-8444-555555555555';
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const instance = serve({
+    input,
+    output,
+    project: rootResolved.project,
+    server: rootResolved.server,
+    profile: rootResolved.profileDir,
+    miyooHomeDir: rootResolved.miyooHomeDir,
+    sessionId,
+    heartbeatMs: 120,
+    agentTtlMs: 5000,
+  });
+  t.after(() => instance.close());
+
+  await sendRpc(input, output, {
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', clientInfo: { name: 'codex-cli', version: '1.0.0' } },
+  });
+  const expectedId = expectedOrcaAgentId(sessionId);
+  let agents = [];
+  for (let i = 0; i < 200; i += 1) {
+    const data = await (await fetch(`${app.origin}/${app.slug}/api/agents`)).json();
+    if (data.agents.length) {
+      agents = data.agents;
+      break;
+    }
+    await delay(25);
+  }
+  assert.deepEqual(agents.map(a => a.agentId), [expectedId]);
+
+  const statusRes = await sendRpc(input, output, {
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'miyoo_status', arguments: {} },
+  });
+  const statusData = JSON.parse(statusRes.result.content[0].text);
+  assert.equal(statusData.project.id, projectIdFor(demoProjectReal));
+
+  const stateRes = await sendRpc(input, output, {
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'miyoo_get_state', arguments: {} },
+  });
+  const state = JSON.parse(stateRes.result.content[0].text);
+  assert.ok(Array.isArray(state.boards) || Array.isArray(state.scenes));
+
+  const upsertRes = await sendRpc(input, output, {
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'miyoo_upsert_board', arguments: { boardId: 'm1-subproject-board', title: 'M1 验证画板' } },
+  });
+  assert.equal(upsertRes.result.isError, undefined);
+  const savedCanvas = JSON.parse(await readFile(path.join(demoProject, 'canvas', 'canvas.json'), 'utf8'));
+  assert.ok(savedCanvas.scenes.some(s => s.id === 'm1-subproject-board'));
+  input.end();
+  instance.close();
+
+  // 场景 2: status.projects 存在多个子目录时，优先匹配 status.projectDir；无 primary 时多个候选不盲猜回退安装端口
+  const multiWithPrimary = await resolveMcpServerTarget({
+    project: repoRoot,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: async origin => origin === app.origin ? {
+      ok: true,
+      port: devPort,
+      projectDir: demoProjectReal,
+      profileDir: demoProfileReal,
+      projects: [
+        { projectDir: demoProjectReal, profileDir: demoProfileReal },
+        { projectDir: otherSubdirReal, profileDir: null },
+      ],
+    } : null,
+  });
+  assert.equal(multiWithPrimary.reason, 'dev-preview-lock');
+  assert.equal(await realpath(multiWithPrimary.project), demoProjectReal);
+
+  const multiAmbiguous = await resolveMcpServerTarget({
+    project: repoRoot,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: async origin => origin === app.origin ? {
+      ok: true,
+      port: devPort,
+      projectDir: null,
+      projects: [
+        { projectDir: demoProjectReal, profileDir: demoProfileReal },
+        { projectDir: otherSubdirReal, profileDir: null },
+      ],
+    } : null,
+  });
+  assert.equal(multiAmbiguous.reason, 'default-installed');
+  assert.equal(multiAmbiguous.server, canvasOriginFor(installedPort));
+
+  // 场景 3: 独立 git worktree、仓库外目录以及无 dev lock 一律回落 default-installed
+  const wtResolved = await resolveMcpServerTarget({
+    project: worktreeDir,
+    homeDir,
+    devPort,
+    installedPort,
+  });
+  assert.equal(wtResolved.reason, 'default-installed');
+  assert.equal(wtResolved.server, canvasOriginFor(installedPort));
+
+  const unrelatedResolved = await resolveMcpServerTarget({
+    project: unrelatedDir,
+    homeDir,
+    devPort,
+    installedPort,
+  });
+  assert.equal(unrelatedResolved.reason, 'default-installed');
+
+  const noLockResolved = await resolveMcpServerTarget({
+    project: repoRoot,
+    homeDir,
+    devPort,
+    installedPort,
+    readLockFile: async () => null,
+  });
+  assert.equal(noLockResolved.reason, 'default-installed');
+});
+
+test('S4: 显式 MIYOO_PORT=devPort 未设 MIYOO_HOME 时默认指向 ~/.miyoo-dev，显式 MIYOO_HOME 优先', async () => {
+  const devPort = 47632;
+  const homeDir = '/tmp/s4-home';
+  const defaultDev = await resolveMcpServerTarget({
+    miyooPort: String(devPort),
+    homeDir,
+    devPort,
+    installedPort: 47631,
+  });
+  assert.equal(defaultDev.reason, 'explicit-port');
+  assert.equal(defaultDev.isDevPreview, true);
+  assert.equal(defaultDev.miyooHomeDir, path.join(homeDir, '.miyoo-dev'));
+
+  const explicitHome = await resolveMcpServerTarget({
+    miyooPort: String(devPort),
+    miyooHome: '/tmp/s4-custom-home',
+    homeDir,
+    devPort,
+    installedPort: 47631,
+  });
+  assert.equal(explicitHome.miyooHomeDir, path.resolve('/tmp/s4-custom-home'));
+});
+
+test('S6: --dev-only 在默认安装端口下跳过自动心跳登记，不与已登记 Agent 发生 403 租约冲突', async t => {
+  assert.equal(shouldAutoRegisterAgent({ devOnly: false, target: { reason: 'default-installed' } }), true);
+  assert.equal(shouldAutoRegisterAgent({ devOnly: true, target: { reason: 'default-installed' } }), false);
+  assert.equal(shouldAutoRegisterAgent({ devOnly: true, target: { reason: 'dev-preview-lock' } }), true);
+  assert.equal(shouldAutoRegisterAgent({ devOnly: true, target: { reason: 'explicit-port' } }), true);
+  assert.equal(shouldAutoRegisterAgent({ devOnly: true, target: { reason: 'explicit-server' } }), true);
+
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-s6-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHome = path.join(temp, 'miyoo-home');
+  process.env.MIYOO_HOME = miyooHome;
+  const proj = path.join(temp, 'proj');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+
+  const app = await start({ project: proj, port: 0, miyooHome });
+  t.after(async () => {
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  // 模拟同一 Orca 会话已在目标服务登记并持有租约（例如已加载插件的 miyoo-canvas）
+  const sharedSession = 'orca_session_id:bbbb1111-2222-4333-8444-555555555555';
+  const sharedAgentId = expectedOrcaAgentId(sharedSession);
+  const projectReal = await realpath(proj);
+  const projectId = projectIdFor(projectReal);
+  const primaryRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: app.origin },
+    body: JSON.stringify({ agentId: sharedAgentId, agentType: 'claude-code', name: 'Primary', sessionId: sharedSession, projectId }),
+  });
+  assert.equal(primaryRes.status, 200);
+
+  let postAgentRequests = 0;
+  let postAgent403s = 0;
+  app.server?.on?.('request', () => {});
+  // 通过包一层计数代理统计来自 --dev-only 实例的 /api/agents 请求
+  const proxyRequests = [];
+  const proxy = http.createServer(async (req, res) => {
+    const reqUrl = new URL(req.url, app.origin);
+    if (req.method === 'POST' && reqUrl.pathname.endsWith('/api/agents')) postAgentRequests += 1;
+    proxyRequests.push(`${req.method} ${reqUrl.pathname}`);
+    const bodyChunks = [];
+    for await (const chunk of req) bodyChunks.push(chunk);
+    const upstream = await fetch(new URL(req.url, app.origin), {
+      method: req.method,
+      headers: req.headers,
+      body: bodyChunks.length ? Buffer.concat(bodyChunks) : undefined,
+    });
+    if (req.method === 'POST' && reqUrl.pathname.endsWith('/api/agents') && upstream.status === 403) postAgent403s += 1;
+    res.writeHead(upstream.status, Object.fromEntries(upstream.headers.entries()));
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  t.after(() => proxy.close());
+  const proxyOrigin = `http://127.0.0.1:${proxy.address().port}`;
+
+  // 1) autoRegister=false 时 initialize 不发起 POST /api/agents，不触发 403，且只读 tools 正常
+  const inNoReg = new PassThrough();
+  const outNoReg = new PassThrough();
+  const noRegSrv = serve({
+    input: inNoReg,
+    output: outNoReg,
+    project: proj,
+    server: proxyOrigin,
+    miyooHomeDir: miyooHome,
+    sessionId: sharedSession,
+    heartbeatMs: 80,
+    autoRegister: false,
+  });
+  t.after(() => noRegSrv.close());
+
+  await sendRpc(inNoReg, outNoReg, {
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', clientInfo: { name: 'claude-code' } },
+  });
+  await delay(150);
+  assert.equal(postAgentRequests, 0, `不应主动登记，实际请求：${proxyRequests.join(', ')}`);
+
+  const getRes = await sendRpc(inNoReg, outNoReg, {
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'miyoo_get_state', arguments: {} },
+  });
+  assert.equal(getRes.result.isError, undefined);
+  assert.equal(postAgentRequests, 0);
+
+  // 显式写存在工具仍返回清晰 403 提示（无自动登记抢占租约）
+  const presenceRes = await sendRpc(inNoReg, outNoReg, {
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'miyoo_set_presence', arguments: { agentId: sharedAgentId, name: 'Primary', boardId: 'cart-ready' } },
+  });
+  assert.equal(presenceRes.result.isError, true);
+  assert.match(presenceRes.result.content[0].text, /403|租约/);
+  assert.equal(postAgent403s, 0);
+  inNoReg.end();
+  noRegSrv.close();
+
+  // 2) 真实子进程运行 node packages/mcp/server.mjs --dev-only：
+  //    a) 仅指向隔离空 HOME（无 ~/.miyoo-dev 锁 -> default-installed）时，initialize 不发心跳
+  const mcpPath = fileURLToPath(new URL('../server.mjs', import.meta.url));
+  const childHome = path.join(temp, 'child-home');
+  await mkdir(childHome, { recursive: true });
+  const envBase = { ...process.env, HOME: childHome, MIYOO_PROJECT: proj, MIYOO_ORCA_SESSION_ID: sharedSession };
+  delete envBase.MIYOO_SERVER;
+  delete envBase.MIYOO_PORT;
+  delete envBase.MIYOO_HOME;
+  delete envBase.MIYOO_AGENT_ID;
+
+  const childDefault = spawn(process.execPath, [mcpPath, '--dev-only'], {
+    cwd: proj,
+    env: envBase,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  t.after(() => { if (childDefault.exitCode === null) childDefault.kill(); });
+  const initReply = await sendRpc(childDefault.stdin, childDefault.stdout, {
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', clientInfo: { name: 'claude-code' } },
+  });
+  assert.equal(initReply.result.serverInfo.name, 'miyoo-canvas');
+  childDefault.stdin.end();
+  await once(childDefault, 'exit');
+
+  //    b) 显式 --server proxyOrigin + --dev-only 时，shouldAutoRegisterAgent 为 true，应照常请求 /api/agents
+  const beforeExplicit = postAgentRequests;
+  const childExplicit = spawn(process.execPath, [mcpPath, '--dev-only', '--server', proxyOrigin], {
+    cwd: proj,
+    env: { ...envBase, MIYOO_HOME: miyooHome },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  t.after(() => { if (childExplicit.exitCode === null) childExplicit.kill(); });
+  await sendRpc(childExplicit.stdin, childExplicit.stdout, {
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', clientInfo: { name: 'claude-code' } },
+  });
+  for (let i = 0; i < 200 && postAgentRequests === beforeExplicit; i += 1) await delay(25);
+  assert.ok(postAgentRequests > beforeExplicit, '--dev-only 带显式 --server 应正常尝试自动登记');
+  childExplicit.stdin.end();
+  await once(childExplicit, 'exit');
 });

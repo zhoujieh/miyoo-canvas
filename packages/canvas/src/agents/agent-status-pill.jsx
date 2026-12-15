@@ -1,6 +1,7 @@
 import { MotionList, Presence } from '../ui/motion';
 import React, { useEffect, useRef, useState } from 'react';
 import { Tooltip } from '../ui/controls';
+import { AgentBrandGlyph } from '../ui/icons';
 import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { agentAvatarInitial, formatAgentSessionLabels } from './agent-target.mjs';
@@ -9,12 +10,21 @@ import '../ui/agent-presence.css';
 export const MAX_VISIBLE_AVATARS = 3;
 
 function agentTooltipText(agent) {
-  const displayName = agent.displayName || agent.name;
+  const displayName = agent.displayName || agent.brandLabel;
   if (!agent.working) {
-    return agent.recentTarget ? `${displayName} · 最近：${agent.recentTarget}` : displayName;
+    return displayName;
   }
   const detail = [agent.sceneTitle ?? agent.activeTarget, agentAction(agent)].filter(Boolean).join(' · ');
   return detail ? `${displayName} · ${detail}` : displayName;
+}
+
+function AgentAvatarFace({ agent, iconSize = 13 }) {
+  if (agent.brand) {
+    return <span className="agent-avatar-brand" aria-hidden="true">
+      <AgentBrandGlyph brand={agent.brand} size={iconSize} />
+    </span>;
+  }
+  return <span className="agent-avatar-initial" aria-hidden="true">{agentAvatarInitial(agent)}</span>;
 }
 
 export function AgentStatusPill({
@@ -67,9 +77,10 @@ export function AgentStatusPill({
     onFollow?.(agent);
   }
 
-  return <Presence show={Boolean(agents.length)} motion="fade" className="ui-agent-presence">
+  return <Presence show={Boolean(agents.length)} as="div" motion="fade" className="ui-agent-presence">
     <aside ref={rootRef} className="agent-avatar-stack-wrap" data-agent-status-pill="" data-agent-avatar-stack=""
       data-picking={pickingTarget || undefined} aria-label="已连接 Agent">
+      <span className="agent-avatar-divider" aria-hidden="true" />
       <div className="agent-avatar-stack">
         <MotionList as="span" items={visible} motion="fade" animateInitial={false} itemKey={agent => agent.agentId} renderItem={agent => {
           const tip = agentTooltipText(agent);
@@ -77,18 +88,19 @@ export function AgentStatusPill({
           return <Tooltip key={agent.agentId} focusTrigger="always" content={tip}>
             <button type="button" className="agent-avatar-button"
               data-agent-follow={agent.agentId}
+              data-agent-brand={agent.brand || 'fallback'}
               data-action={agent.working ? (agent.action || 'editing') : 'idle'}
               data-working={agent.working ? 'true' : undefined}
               aria-label={tip}
               style={{ '--agent-color': color }}
               onClick={() => handleAgentClick(agent)}>
-              <span className="agent-avatar-initial" aria-hidden="true">{agentAvatarInitial(agent)}</span>
+              <AgentAvatarFace agent={agent} iconSize={13} />
               {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
             </button>
           </Tooltip>;
         }} />
         {overflow.length > 0 && (
-          <Tooltip focusTrigger="always" content={overflow.map(a => a.displayName || a.name).join('、')}>
+          <Tooltip focusTrigger="always" content={overflow.map(a => a.displayName || a.brandLabel).join('、')}>
             <button type="button" className="agent-avatar-button agent-avatar-overflow"
               data-agent-overflow=""
               aria-expanded={popoverOpen}
@@ -104,16 +116,17 @@ export function AgentStatusPill({
         <div className="agent-avatar-popover-list">
           {popoverAgents.map(agent => {
             const color = agentDisplayColor(agent);
-            const displayName = agent.displayName || agent.name;
+            const displayName = agent.displayName || agent.brandLabel;
             const detail = agent.working
               ? [agent.activeTarget ?? agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ')
-              : (agent.recentTarget ? `最近：${agent.recentTarget}` : null);
+              : null;
             return <button key={agent.agentId} type="button" role="menuitem" className="agent-avatar-popover-item"
               data-agent-pick={agent.agentId}
+              data-agent-brand={agent.brand || 'fallback'}
               style={{ '--agent-color': color }}
               onClick={() => handleAgentClick(agent)}>
               <span className="agent-avatar-button agent-avatar-button--sm" data-working={agent.working ? 'true' : undefined} aria-hidden="true">
-                <span className="agent-avatar-initial">{agentAvatarInitial(agent)}</span>
+                <AgentAvatarFace agent={agent} iconSize={12} />
                 {agent.working && <span className="agent-avatar-activity" />}
               </span>
               <span className="agent-avatar-popover-meta">

@@ -5,6 +5,7 @@ import {
   formatAgentSessionLabels,
   formatChangeSheetCopyText,
   mergeConnectedAndPresence,
+  resolveAgentBrand,
   selectChangeSheetTarget,
 } from '../src/agents/agent-target.mjs';
 
@@ -90,17 +91,54 @@ test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完�
   assert.match(text, /圆角改大一点/);
 });
 
-test('建议2: formatAgentSessionLabels 区分同名多会话并附带当前与最近画板', () => {
+test('建议2: formatAgentSessionLabels 区分同品牌多会话且不展示会话标题', () => {
   const labeled = formatAgentSessionLabels([
-    { agentId: 'orca-1', name: 'Claude Code', boardTitle: '确认订单' },
-    { agentId: 'orca-2', name: 'Claude Code', lastBoardTitle: '购物车有商品' },
+    { agentId: 'orca-1', agentType: 'claude-code', name: 'Claude Code', sessionTitle: '不该显示的标题', boardTitle: '确认订单' },
+    { agentId: 'orca-2', agentType: 'Claude Desktop', name: 'claude-desktop', sessionTitle: '另一个标题', lastBoardTitle: '购物车有商品' },
     { agentId: 'orca-3', name: 'Gemini', lastSceneTitle: '支付页' },
+    { agentId: 'orca-4', agentType: 'codex-cli', name: 'OpenAI Codex' },
+    { agentId: 'orca-5', agentType: 'my-custom-agent', name: 'CustomBot\u0000' },
   ]);
-  assert.deepEqual(labeled.map(item => [item.displayName, item.sessionIndex, item.activeTarget, item.recentTarget]), [
-    ['Claude Code #1', 1, '确认订单', null],
-    ['Claude Code #2', 2, null, '购物车有商品'],
-    ['Gemini', null, null, '支付页'],
+  assert.deepEqual(labeled.map(item => [item.brand, item.brandLabel, item.displayName, item.sessionIndex, item.activeTarget, item.recentTarget]), [
+    ['claude', 'Claude', 'Claude #1', 1, '确认订单', null],
+    ['claude', 'Claude', 'Claude #2', 2, null, '购物车有商品'],
+    [null, 'Gemini', 'Gemini', null, null, '支付页'],
+    ['codex', 'Codex', 'Codex', null, null, null],
+    [null, 'my-custom-agent', 'my-custom-agent', null, null, null],
   ]);
+
+  assert.deepEqual(resolveAgentBrand({ name: 'Gemini' }), { brand: null, label: 'Gemini' });
+  assert.equal(agentAvatarInitial({ name: 'Gemini' }), 'G');
+  assert.deepEqual(resolveAgentBrand({ name: 'antigravity' }), { brand: 'antigravity', label: 'Antigravity' });
+  assert.deepEqual(resolveAgentBrand({ clientInfo: { name: 'agy' } }), { brand: 'antigravity', label: 'Antigravity' });
+  assert.deepEqual(resolveAgentBrand({ name: 'Cursor' }), { brand: 'cursor', label: 'Cursor' });
+  assert.deepEqual(resolveAgentBrand({ agentType: 'github-copilot' }), { brand: 'copilot', label: 'Copilot' });
+  assert.deepEqual(resolveAgentBrand({ agentId: 'unknown-1' }), { brand: null, label: 'unknown-1' });
+});
+
+test('selectChangeSheetTarget 支持持久化 boardOwners 与多画板 recentBoardIds 自动路由', () => {
+  const a1 = { agentId: 'orca-111', name: 'Claude', canWake: true, lastBoardId: 'other-board', recentBoardIds: ['other-board', 'board-legacy'] };
+  const a2 = { agentId: 'orca-222', name: 'Antigravity', canWake: true, lastBoardId: 'board-z' };
+
+  // 1) 服务重启或重连后依据持久化 boardOwners 自动命中原负责 Agent
+  const ownerHit = selectChangeSheetTarget({
+    agents: [
+      { agentId: 'orca-111', name: 'Claude', canWake: true },
+      { agentId: 'orca-222', name: 'Antigravity', canWake: true },
+    ],
+    items: [{ sceneId: 'flow-1', boardId: 'board-1' }],
+    boardOwners: { 'flow-1': { agentId: 'orca-222', batchId: 'b1' } },
+  });
+  assert.equal(ownerHit.mode, 'auto');
+  assert.equal(ownerHit.agentId, 'orca-222');
+
+  // 2) 多画板历史 recentBoardIds（lastBoardId 已切去别的画板）仍能命中
+  const recentHit = selectChangeSheetTarget({
+    agents: [a1, a2],
+    items: [{ sceneId: 'board-legacy', boardId: 'board-legacy' }],
+  });
+  assert.equal(recentHit.mode, 'auto');
+  assert.equal(recentHit.agentId, 'orca-111');
 });
 
 test('建议3: 显式手写画板/服务绑定优先于自动选人，defaultAgent 仅在无连接会话时回落', () => {

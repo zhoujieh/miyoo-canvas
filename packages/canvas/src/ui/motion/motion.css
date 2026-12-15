@@ -132,7 +132,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   :is(.workspace, .canvas-plane, .workspace-title, .ui-panel-title, .ui-text) {
     transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out);
   }
-  :is(.ui-glass, .ui-panel, .workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule, [data-agent-status-pill]) {
+  :is(.ui-glass, .ui-panel, .workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule) {
     transition: background-color var(--motion-base) var(--ease-in-out), color var(--motion-base) var(--ease-in-out),
       box-shadow var(--motion-base) var(--ease-in-out);
   }

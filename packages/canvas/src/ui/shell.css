@@ -407,7 +407,6 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 :is([role="menuitem"], [role="option"]):is(:hover, :focus-visible, [data-highlighted]) {
   background: var(--fill-hover);
 }
-[data-agent-status-pill] .agent-status-button { border-radius: var(--rounded-full); }
 .ui-draft-group { min-inline-size: 0; }
 .ui-draft-group + .ui-draft-group { margin-block-start: var(--spacing-md); }
 .ui-draft-group .ui-section-header { padding-inline: 0; }
@@ -533,7 +532,7 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
 
 /* Astryx 的定位壳可能包含独立浮层面，材质只画在实际的面上。 */
 .ui-glass,
-.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule, [data-agent-status-pill]),
+.workspace :is(.workspace-topbar, .workspace-pill, .workspace-connection, .ui-tool-capsule),
 .ui-panel:not(dialog .ui-panel),
 :is(dialog[open], .astryx-popover, .astryx-context-menu, [role="tooltip"]):not([hidden]),
 [popover]:popover-open:not(:has(> :is(.astryx-popover, .astryx-context-menu))) {

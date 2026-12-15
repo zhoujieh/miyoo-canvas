@@ -422,6 +422,7 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
     flex: none;
   }
   .workspace-connection,
+  .workspace-connection-label,
   .change-sheet-trigger,
   .change-sheet-trigger-count,
   .workspace-zoom,

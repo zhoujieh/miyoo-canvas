@@ -1063,7 +1063,7 @@ try {
         await stable();
         const info = await b.evaluate(() => {
           const result = [];
-          for (const node of document.querySelectorAll('.workspace-connection span,.change-sheet-trigger-count')) {
+          for (const node of document.querySelectorAll('.workspace-connection > span[role="status"],.change-sheet-trigger-count')) {
             const range = new Range();
             range.selectNodeContents(node);
             const r = range.getBoundingClientRect();

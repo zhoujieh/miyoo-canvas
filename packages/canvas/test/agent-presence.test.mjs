@@ -56,3 +56,18 @@ test('同色偏好会让位，心跳与新增成员不会改动已分配的颜�
   assert.equal(new Set(next.map(agent => agent.displayColor)).size, 3);
   assert.equal(assignAgentColors([{ ...a, color: agentPalette[4] }, b], previous)[0].displayColor, agentPalette[4]);
 });
+
+function relativeLuminance(hex) {
+  const rgb = hex.slice(1).match(/../g).map(part => {
+    const channel = parseInt(part, 16) / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+test('S5: 协作者色板使用 #D96B5C 替换低对比度 #F1A99E，白色对比度 >= 3.0', () => {
+  assert.ok(agentPalette.includes('#D96B5C'));
+  assert.equal(agentPalette.includes('#F1A99E'), false);
+  const contrastAgainstWhite = 1.05 / (relativeLuminance('#D96B5C') + 0.05);
+  assert.ok(contrastAgainstWhite >= 3.0, `contrast=${contrastAgainstWhite}`);
+});

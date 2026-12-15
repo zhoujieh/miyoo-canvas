@@ -3,6 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
 import { projectIdFor, within } from './project-location.mjs';
+import { expectedOrcaAgentId } from './agents.mjs';
 import {
   canReplayHostDelivery,
   collectBoundAgents,
@@ -10,6 +11,7 @@ import {
   formatWakeupBatchMessage,
   hashDeliveryPayload,
   hashDeliveryText,
+  readAllDeliveryReceipts,
   readDeliveryReceipt,
   resolveBatchBinding,
   saveDeliveryReceipt,
@@ -859,6 +861,93 @@ export async function reconcileInterruptedBatches({
 /**
  * 读取统一修改单视图（合并 annotations.json 实时原文/附件/回复及本机绑定状态摘要）。
  */
+const VALID_OWNER_BATCH_STATUSES = new Set([
+  BATCH_STATUS.NOTIFIED,
+  BATCH_STATUS.ACKED,
+  BATCH_STATUS.DONE,
+]);
+
+/**
+ * 从有效非作废批次与本机宿主回执账本推导每个画板/场景最近一次接单或负责的 Agent，
+ * 以便服务重启或会话短暂重连后在多 Agent 场景下自动路由到原负责会话。
+ */
+export function derivePersistedBoardOwners({ doc, deliveries = {} } = {}) {
+  const batches = Array.isArray(doc?.batches) ? doc.batches : [];
+  const bestByTarget = new Map();
+
+  for (let index = 0; index < batches.length; index += 1) {
+    const batch = batches[index];
+    if (!batch || typeof batch !== 'object' || !VALID_OWNER_BATCH_STATUSES.has(batch.status)) {
+      continue;
+    }
+    const receipt = isObject(deliveries) ? deliveries[batch.batchId] : null;
+    const sessionAgentId = typeof receipt?.sessionId === 'string' && receipt.sessionId.trim()
+      ? expectedOrcaAgentId(receipt.sessionId.trim())
+      : null;
+    const agentId = typeof batch.agentId === 'string' && batch.agentId.trim()
+      ? batch.agentId.trim()
+      : sessionAgentId;
+    if (!agentId) continue;
+
+    const updatedAt = batch.reportedAt || batch.ackedAt || batch.updatedAt || batch.frozenAt || null;
+    const timestampMs = updatedAt ? (Date.parse(updatedAt) || 0) : 0;
+    const targets = new Set();
+    if (Array.isArray(batch.sceneIds)) {
+      for (const id of batch.sceneIds) {
+        if (typeof id === 'string' && id) targets.add(id);
+      }
+    }
+    for (const fi of batch.frozenItems ?? []) {
+      if (typeof fi?.boardId === 'string' && fi.boardId) targets.add(fi.boardId);
+      if (typeof fi?.sceneId === 'string' && fi.sceneId) targets.add(fi.sceneId);
+    }
+
+    for (const targetId of targets) {
+      const prev = bestByTarget.get(targetId);
+      if (
+        !prev
+        || timestampMs > prev.timestampMs
+        || (timestampMs === prev.timestampMs && index > prev.index)
+      ) {
+        bestByTarget.set(targetId, {
+          agentId,
+          ...(sessionAgentId && sessionAgentId !== agentId ? { sessionAgentId } : {}),
+          agentLabel: batch.agentLabel || agentId,
+          batchId: batch.batchId,
+          status: batch.status,
+          updatedAt,
+          timestampMs,
+          index,
+        });
+      }
+    }
+  }
+
+  const owners = {};
+  for (const [targetId, entry] of bestByTarget.entries()) {
+    owners[targetId] = {
+      agentId: entry.agentId,
+      ...(entry.sessionAgentId ? { sessionAgentId: entry.sessionAgentId } : {}),
+      agentLabel: entry.agentLabel,
+      batchId: entry.batchId,
+      status: entry.status,
+      updatedAt: entry.updatedAt,
+    };
+  }
+  return owners;
+}
+
+export async function readPersistedBoardOwners({ projectDir, profileDir } = {}) {
+  const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
+  const [changesRes, deliveries] = await Promise.all([
+    readOptionalDoc(changesFile),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+  ]);
+  if (!changesRes?.data) return {};
+  if (changesRes.data.projectId && changesRes.data.projectId !== projectId) return {};
+  return derivePersistedBoardOwners({ doc: changesRes.data, deliveries });
+}
+
 export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null } = {}) {
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   let changesRes = await readOptionalDoc(changesFile);
@@ -875,10 +964,11 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
       });
     }
   }
-  const [annotationsRes, canvasRes, profile] = await Promise.all([
+  const [annotationsRes, canvasRes, profile, deliveries] = await Promise.all([
     readOptionalDoc(annotationsFile),
     readOptionalDoc(canvasFile),
     readSafeProfile({ projectReal, profileDir, projectId }),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
   ]);
   let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
   let annotations = annotationsRes?.data ?? null;
@@ -905,6 +995,8 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
     : resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: true });
   const explicitConflict = !explicitBinding.ok && explicitBinding.reason !== 'unbound' && explicitBinding.reason !== 'empty';
 
+  const boardOwners = derivePersistedBoardOwners({ doc: reconciled, deliveries });
+
   return {
     projectId,
     etag: changesRes?.etag ?? null,
@@ -916,6 +1008,7 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
       batches: reconciled.batches,
     },
     summary: summarizeView(items, reconciled.batches),
+    boardOwners,
     bindingSummary: explicitBinding.ok
       ? { bound: true, explicit: true, agentId: explicitBinding.agentId, agentLabel: explicitBinding.agentLabel, host: explicitBinding.host }
       : explicitConflict
@@ -1479,6 +1572,8 @@ async function executeHostDeliveryAndSettle({
     const annotationsRes = await readOptionalDoc(annotationsFile);
     const hydratedItems = hydrateItemsForView(finalSaved.data, annotationsRes?.data ?? null);
     const finalBatch = finalSaved.data.batches.find(b => b.batchId === batchId);
+    const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+    const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries });
 
     const isDelivered = [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(finalBatch.status);
     const statusCode = isDelivered
@@ -1497,6 +1592,7 @@ async function executeHostDeliveryAndSettle({
       message: finalBatch.errorMessage || `已通过 ${routing.host} 唤醒 ${routing.agentLabel}，等待 MCP 接单`,
       etag: finalSaved.etag,
       batch: finalBatch,
+      boardOwners,
       data: { ...finalSaved.data, items: hydratedItems },
       summary: summarizeView(hydratedItems, finalSaved.data.batches),
     };
@@ -1532,6 +1628,24 @@ function resolveConnectedTarget(agent) {
   };
 }
 
+function collectAgentTargets(primary, extraList) {
+  const set = new Set();
+  if (primary) set.add(primary);
+  if (Array.isArray(extraList)) {
+    for (const value of extraList) {
+      if (value) set.add(value);
+    }
+  }
+  return set;
+}
+
+function setsIntersect(a, b) {
+  for (const value of a) {
+    if (b.has(value)) return true;
+  }
+  return false;
+}
+
 function resolveDispatchRouting({
   profile,
   projectId,
@@ -1539,6 +1653,7 @@ function resolveDispatchRouting({
   serviceId = null,
   targetAgentId = null,
   connectedAgents = [],
+  boardOwners = null,
 } = {}) {
   if (targetAgentId) {
     const connected = connectedAgents.find(agent => agent.agentId === targetAgentId);
@@ -1563,9 +1678,24 @@ function resolveDispatchRouting({
         ),
       );
       if (workingMatch.length === 1) return resolveConnectedTarget(workingMatch[0]);
+      if (boardOwners && typeof boardOwners === 'object') {
+        const persistedOwnerIds = new Set();
+        for (const id of [...itemBoardIds, ...itemSceneIds]) {
+          const owner = boardOwners[id];
+          if (owner?.agentId) persistedOwnerIds.add(owner.agentId);
+          if (owner?.sessionAgentId) persistedOwnerIds.add(owner.sessionAgentId);
+        }
+        const persistedMatches = wakeable.filter(agent => persistedOwnerIds.has(agent.agentId));
+        if (persistedMatches.length === 1) return resolveConnectedTarget(persistedMatches[0]);
+      }
+      const ownedMatch = wakeable.filter(agent =>
+        setsIntersect(collectAgentTargets(null, agent.ownedBoardIds), itemBoardIds)
+        || setsIntersect(collectAgentTargets(null, agent.ownedSceneIds), itemSceneIds),
+      );
+      if (ownedMatch.length === 1) return resolveConnectedTarget(ownedMatch[0]);
       const lastMatch = wakeable.filter(agent =>
-        (agent.lastBoardId && itemBoardIds.has(agent.lastBoardId))
-        || (agent.lastSceneId && itemSceneIds.has(agent.lastSceneId)),
+        setsIntersect(collectAgentTargets(agent.lastBoardId, agent.recentBoardIds), itemBoardIds)
+        || setsIntersect(collectAgentTargets(agent.lastSceneId, agent.recentSceneIds), itemSceneIds),
       );
       if (lastMatch.length === 1) return resolveConnectedTarget(lastMatch[0]);
       const bound = resolveBatchBinding({ profile, projectId, items, serviceId });
@@ -1595,6 +1725,7 @@ export async function notifyChanges({
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(body.projectId, projectId);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
+  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
 
   if (body.serviceId !== undefined && body.serviceId !== null && (typeof body.serviceId !== 'string' || !projectIdPattern.test(body.serviceId))) {
     reject(422, 'PATCH_INVALID', 'serviceId 格式无效');
@@ -1663,6 +1794,7 @@ export async function notifyChanges({
         serviceId: body.serviceId ?? null,
         targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
         connectedAgents,
+        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries }),
       });
       if (!routing.ok) {
         reject(422, routing.reason.toUpperCase(), routing.message, {
