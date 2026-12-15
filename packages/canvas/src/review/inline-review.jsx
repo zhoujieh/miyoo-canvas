@@ -3,9 +3,9 @@ import { Glyph } from '../ui/icons';
 import { Button, DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
-import { AgentTargetIcon } from '../agents/agent-status-pill';
 import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
+import { CommentComposerBar } from './comment-components';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
 import { ReviewAuthorPopover, ReviewAvatar } from './review-author-popover';
@@ -150,63 +150,26 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   onResetAuthorAvatar,
   placeholder,
 }) {
-  const trimmed = String(text ?? '').trim();
-  const canSubmit = Boolean(trimmed) && trimmed.length <= 2000 && !pending;
-  const resolvedPlaceholder = placeholder ?? (onDirectSubmit ? '添加评论，Enter 交给 Agent…' : '添加评论…');
-
-  function handleSubmit(event) {
-    event?.preventDefault?.();
-    if (!canSubmit) return;
-    onSubmit?.(trimmed);
-  }
-
-  function handleDirectSubmit(event) {
-    event?.preventDefault?.();
-    if (!canSubmit || !onDirectSubmit) return;
-    onDirectSubmit(trimmed);
-  }
-
-  return <form className="canvas-inline-composer" data-testid="inline-comment-composer"
-    onSubmit={onDirectSubmit ? handleDirectSubmit : handleSubmit}
-    onClick={event => event.stopPropagation()}
-    onKeyDown={event => handleCommentTextareaKeyDown(event, {
-      canSubmit,
-      onSubmit: handleSubmit,
-      onDirectSubmit: onDirectSubmit ? handleDirectSubmit : undefined,
-      canDirectSubmit: canSubmit && Boolean(onDirectSubmit),
-      onDismiss,
-    })}>
-    {onChangeAuthorName && <ReviewAuthorPopover profile={authorProfile}
+  return <CommentComposerBar
+    className="canvas-inline-composer"
+    testId="inline-comment-composer"
+    value={text}
+    onChange={onChangeText}
+    placeholder={placeholder}
+    label="评论内容"
+    hasAutoFocus
+    pending={pending}
+    error={error}
+    hasWakeableAgent={hasWakeableAgent}
+    targetAgent={targetAgent}
+    leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
-      placement="below" alignment="start" triggerLabel="设置评论头像与昵称" />}
-    <div className="canvas-inline-composer-field">
-      <AnnotationInput label="评论内容" placeholder={resolvedPlaceholder} value={text}
-        hasAutoFocus isReadOnly={pending} onChange={value => onChangeText?.(value)} />
-    </div>
-    <div className="canvas-inline-composer-actions">
-      {onDirectSubmit ? (
-        <>
-          <IconButton size="sm" variant="secondary" type="button" label="仅保存评论" tooltip="仅保存评论（⌘/Ctrl+Enter）"
-            data-testid="comment-save-only"
-            icon={<Glyph name="MessageSquarePlus" />} isDisabled={!canSubmit}
-            onClick={handleSubmit} />
-          <IconButton size="sm" variant="primary" type="submit" label="交给 Agent"
-            tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）` : (hasWakeableAgent ? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单')}
-            data-testid="comment-direct-dispatch"
-            data-target-agent-id={targetAgent?.agentId || undefined}
-            data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-            icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
-            isLoading={pending} isDisabled={!canSubmit} />
-        </>
-      ) : (
-        <IconButton size="sm" variant="primary" type="submit" label="仅保存评论" tooltip="仅保存评论（Enter）"
-          data-testid="comment-save-only"
-          icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
-      )}
-    </div>
-    {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
-  </form>;
+      placement="below" alignment="start" triggerLabel="设置评论头像与昵称" /> : null}
+    onSubmit={onSubmit}
+    onDirectSubmit={onDirectSubmit}
+    onDismiss={onDismiss}
+  />;
 });
 
 function CommentActionMenu({ onEdit, onDelete, disabled }) {
@@ -246,6 +209,9 @@ export function InlineCommentBubble({
   onEnqueueReplyFiles,
   onRemoveReplyAttachment,
   onSendReply,
+  onSendReplyDirect,
+  hasWakeableAgent = true,
+  targetAgent = null,
   onMarkVerified,
   onResolve,
   onRecall,
@@ -284,11 +250,16 @@ export function InlineCommentBubble({
     onSaveEdit?.(trimmed);
   }
 
-  function submitReply(event) {
-    event?.preventDefault?.();
+  function submitReply() {
     if (!canSendReply) return;
     field.current?.querySelector('textarea')?.focus({ preventScroll: true });
     onSendReply?.();
+  }
+
+  function submitReplyDirect() {
+    if (!canSendReply || !onSendReplyDirect) return;
+    field.current?.querySelector('textarea')?.focus({ preventScroll: true });
+    onSendReplyDirect?.();
   }
 
   return <section className="canvas-inline-card" ref={body} role="dialog" aria-modal="false"
@@ -412,29 +383,24 @@ export function InlineCommentBubble({
     {replying && <>
       <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
         disabled={pending} onRemove={id => onRemoveReplyAttachment?.(note.id, id)} />
-      <form ref={field} className="canvas-inline-reply-bar" data-testid="inline-reply-form"
-        onSubmit={submitReply}
-        onKeyDown={event => handleCommentTextareaKeyDown(event, {
-          canSubmit: canSendReply,
-          onSubmit: submitReply,
-          onDismiss,
-        })}>
-        <ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />
-        <div className="canvas-inline-composer-field">
-          <AnnotationInput label="回复内容"
-            placeholder={replies.length ? '继续回复…' : '回复…'}
-            value={replyText} hasAutoFocus isReadOnly={pending}
-            onChange={value => onChangeReplyText?.(note.id, value)}
-            onPaste={event => {
-              const images = [...(event.clipboardData?.files ?? [])]
-                .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
-              if (images.length) {
-                event.preventDefault();
-                onEnqueueReplyFiles?.(note.id, images);
-              }
-            }} />
-        </div>
-        {onEnqueueReplyFiles && <>
+      <CommentComposerBar
+        formRef={field}
+        className="canvas-inline-reply-bar"
+        testId="inline-reply-form"
+        label="回复内容"
+        placeholder={onSendReplyDirect
+          ? (replies.length ? '继续回复，Enter 交给 Agent…' : '回复，Enter 交给 Agent…')
+          : (replies.length ? '继续回复…' : '回复…')}
+        value={replyText}
+        hasAutoFocus
+        pending={pending || Boolean(replyDraft?.waiting)}
+        canSubmit={canSendReply}
+        hasWakeableAgent={hasWakeableAgent}
+        targetAgent={targetAgent}
+        saveLabel="仅保存回复"
+        saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
+        leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
+        trailing={onEnqueueReplyFiles ? <>
           <input ref={fileInputRef} type="file" accept={attachmentAccept} multiple hidden
             onChange={event => {
               const files = [...(event.target.files ?? [])];
@@ -444,11 +410,20 @@ export function InlineCommentBubble({
           <IconButton size="sm" variant="ghost" label="添加附件" tooltip="添加附件"
             icon={<Glyph name="Paperclip" />} isDisabled={pending}
             onClick={() => fileInputRef.current?.click()} />
-        </>}
-      <IconButton size="sm" variant="primary" type="submit" label="发送回复" tooltip="发送回复"
-        icon={<Glyph name="ArrowUp" />} isLoading={pending || Boolean(replyDraft?.waiting)}
-        isDisabled={!canSendReply} />
-    </form>
+        </> : null}
+        onChange={value => onChangeReplyText?.(note.id, value)}
+        onPaste={event => {
+          const images = [...(event.clipboardData?.files ?? [])]
+            .filter(file => ['image/png', 'image/jpeg'].includes(file.type));
+          if (images.length) {
+            event.preventDefault();
+            onEnqueueReplyFiles?.(note.id, images);
+          }
+        }}
+        onSubmit={submitReply}
+        onDirectSubmit={onSendReplyDirect ? submitReplyDirect : undefined}
+        onDismiss={onDismiss}
+      />
     </>}
 
     {(replyDraft?.error || message) && (
@@ -531,6 +506,7 @@ export function InlineReviewOverlay({
   onEnqueueReplyFiles,
   onRemoveReplyAttachment,
   onSendReply,
+  onSendReplyDirect,
   onMarkVerified,
   onResolve,
   onDismiss,
@@ -666,6 +642,8 @@ export function InlineReviewOverlay({
                 onStartEdit={onStartEdit} onRequestDelete={onRequestDelete}
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
+                onSendReplyDirect={onSendReplyDirect}
+                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
                 onMarkVerified={onMarkVerified} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}

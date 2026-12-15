@@ -108,7 +108,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   background-color: color-mix(in srgb, var(--colors-primary) 15%, var(--colors-surface-sunken));
 }
 .review-row-actions, .review-row-meta, .review-row-meta-hidden,
-.change-sheet-row-hover-actions, .change-sheet-row-status {
+.change-sheet-row-hover-actions, .change-sheet-row-status, .comment-entry-actions--hover {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 .workspace-connection > span {

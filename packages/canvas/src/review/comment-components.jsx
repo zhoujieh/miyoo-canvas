@@ -1,0 +1,231 @@
+import React, { useState } from 'react';
+import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { AgentTargetIcon } from '../agents/agent-status-pill';
+import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
+import { ReviewAvatar } from './review-author-popover';
+
+/**
+ * 统一评论 / 修改单条目卡片骨架：
+ * - 顶行：[28px 头像] + [名称 + 时间] + 右上角单一 `...` 更多操作菜单（列表内仅 hover/focus/展开时显现）；
+ * - 正文：统一左侧缩进对齐头像右侧，不展示多余常驻状态标签或底部常驻按钮；
+ * - 底部插槽：用于原地展开共享评论输入框或回复列表。
+ */
+export function CommentEntryCard({
+  asCard = true,
+  className = '',
+  avatar,
+  avatarSize = 28,
+  authorName = '我',
+  timeText = '',
+  timeTitle,
+  menuItems = [],
+  menuTestId,
+  menuDisabled = false,
+  headerExtra = null,
+  hoverActions = false,
+  onBodyClick,
+  selected = false,
+  body,
+  footer = null,
+  ...rest
+}) {
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const hasMenu = menuItems.length > 0;
+  const Wrapper = asCard ? Card : 'div';
+  const classes = ['comment-entry-card', className].filter(Boolean).join(' ');
+
+  return (
+    <Wrapper
+      className={classes}
+      data-hover-actions={hoverActions ? 'true' : undefined}
+      data-has-hover-actions={hoverActions && hasMenu ? 'true' : undefined}
+      data-actions-open={actionsOpen ? 'true' : undefined}
+      {...rest}>
+      <div className="comment-entry-header">
+        <div className="comment-entry-author">
+          <ReviewAvatar
+            name={avatar?.name || authorName}
+            avatar={avatar?.avatar}
+            src={avatar?.src}
+            size={avatarSize}
+            className="comment-entry-avatar"
+          />
+          <div className="comment-entry-meta">
+            <Text size="sm" weight="semibold" maxLines={1}>{authorName}</Text>
+            {timeText && (
+              <Text type="caption" color="tertiary" title={timeTitle}>{timeText}</Text>
+            )}
+          </div>
+        </div>
+        {(hasMenu || headerExtra) && (
+          <div className={hoverActions ? 'comment-entry-actions comment-entry-actions--hover' : 'comment-entry-actions'}>
+            {hasMenu && (
+              <DropdownMenu
+                placement="below"
+                alignment="end"
+                presentation="popover"
+                onOpenChange={setActionsOpen}
+                renderTrigger={trigger => (
+                  <IconButton
+                    {...trigger}
+                    size="sm"
+                    variant="ghost"
+                    label="更多操作"
+                    tooltip="更多操作"
+                    isDisabled={menuDisabled}
+                    data-change-item-more={menuTestId || undefined}
+                    icon={<Glyph name="Ellipsis" size={14} />}
+                  />
+                )}
+                items={menuItems}
+              />
+            )}
+            {headerExtra}
+          </div>
+        )}
+      </div>
+
+      {onBodyClick ? (
+        <button
+          type="button"
+          className="ui-list-row comment-entry-body-button"
+          onClick={onBodyClick}
+          aria-current={selected || undefined}>
+          <div className="comment-entry-body">{body}</div>
+        </button>
+      ) : (
+        <div className="comment-entry-body">{body}</div>
+      )}
+
+      {footer}
+    </Wrapper>
+  );
+}
+
+/**
+ * 统一评论 / 回复 / 补评圆角输入条（22px 全圆角浅灰底、多行自适应、IME 防误发）：
+ * - 提供 onDirectSubmit 时默认直发优先：Enter / 主按钮（带 Agent 图标）保存并直发给 Agent，⌘/Ctrl+Enter / 次按钮仅保存；
+ * - 未提供 onDirectSubmit 时：Enter / 主按钮提交保存。
+ */
+export function CommentComposerBar({
+  value = '',
+  onChange,
+  placeholder,
+  label = '评论内容',
+  hasAutoFocus = false,
+  pending = false,
+  disabled = false,
+  canSubmit: canSubmitOverride,
+  leading = null,
+  trailing = null,
+  onSubmit,
+  onDirectSubmit,
+  onDismiss,
+  onPaste,
+  targetAgent = null,
+  hasWakeableAgent = true,
+  saveLabel = '仅保存评论',
+  saveTooltip = '仅保存评论（⌘/Ctrl+Enter）',
+  directLabel = '交给 Agent',
+  className = '',
+  formRef,
+  testId,
+  error = '',
+}) {
+  const trimmed = String(value ?? '').trim();
+  const busy = pending || disabled;
+  const canSubmit = canSubmitOverride !== undefined
+    ? Boolean(canSubmitOverride) && !busy
+    : Boolean(trimmed) && trimmed.length <= 2000 && !busy;
+  const resolvedPlaceholder = placeholder ?? (onDirectSubmit ? '添加评论，Enter 交给 Agent…' : '添加评论…');
+
+  function handleSave(event) {
+    event?.preventDefault?.();
+    if (!canSubmit) return;
+    onSubmit?.(trimmed);
+  }
+
+  function handleDirect(event) {
+    event?.preventDefault?.();
+    if (!canSubmit || !onDirectSubmit) return;
+    onDirectSubmit(trimmed);
+  }
+
+  const directTooltip = targetAgent
+    ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）`
+    : (hasWakeableAgent ? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单');
+
+  return (
+    <form
+      ref={formRef}
+      className={['comment-composer-bar', className].filter(Boolean).join(' ')}
+      data-testid={testId || undefined}
+      onSubmit={onDirectSubmit ? handleDirect : handleSave}
+      onClick={event => event.stopPropagation()}
+      onKeyDown={event => handleCommentTextareaKeyDown(event, {
+        canSubmit,
+        onSubmit: handleSave,
+        onDirectSubmit: onDirectSubmit ? handleDirect : undefined,
+        canDirectSubmit: canSubmit && Boolean(onDirectSubmit),
+        onDismiss,
+      })}>
+      {leading}
+      <div className="canvas-inline-composer-field">
+        <AnnotationInput
+          label={label}
+          placeholder={resolvedPlaceholder}
+          value={value}
+          hasAutoFocus={hasAutoFocus}
+          isReadOnly={busy}
+          onChange={next => onChange?.(next)}
+          onPaste={onPaste}
+        />
+      </div>
+      {trailing}
+      <div className="canvas-inline-composer-actions">
+        {onDirectSubmit ? (
+          <>
+            <IconButton
+              size="sm"
+              variant="secondary"
+              type="button"
+              label={saveLabel}
+              tooltip={saveTooltip}
+              data-testid="comment-save-only"
+              icon={<Glyph name="MessageSquarePlus" />}
+              isDisabled={!canSubmit}
+              onClick={handleSave}
+            />
+            <IconButton
+              size="sm"
+              variant="primary"
+              type="submit"
+              label={directLabel}
+              tooltip={directTooltip}
+              data-testid="comment-direct-dispatch"
+              data-target-agent-id={targetAgent?.agentId || undefined}
+              data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+              icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
+              isLoading={pending}
+              isDisabled={!canSubmit}
+            />
+          </>
+        ) : (
+          <IconButton
+            size="sm"
+            variant="primary"
+            type="submit"
+            label={saveLabel}
+            tooltip={`${saveLabel}（Enter）`}
+            data-testid="comment-save-only"
+            icon={<Glyph name="ArrowUp" />}
+            isLoading={pending}
+            isDisabled={!canSubmit}
+          />
+        )}
+      </div>
+      {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
+    </form>
+  );
+}

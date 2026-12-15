@@ -201,6 +201,16 @@
 .agent-avatar-static {
   cursor: inherit;
 }
+.change-sheet-trigger .agent-avatar-static,
+.change-sheet-trigger .agent-avatar-static[data-agent-brand]:not([data-agent-brand="fallback"]) {
+  background: transparent;
+  box-shadow: none;
+}
+.change-sheet-trigger .agent-avatar-stack > :not(:first-child) .agent-avatar-static,
+.change-sheet-trigger .agent-avatar-stack > :not(:first-child) .agent-avatar-static[data-agent-brand]:not([data-agent-brand="fallback"]) {
+  background: var(--colors-surface);
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface));
+}
 button.agent-avatar-button:hover {
   z-index: 2;
   box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),

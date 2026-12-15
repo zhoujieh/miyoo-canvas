@@ -838,6 +838,14 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
         onRefreshCurrentPage={handleRefreshCurrentPage}
         onVerifyItem={id => void handleVerifyItem(id)}
         onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
+        onDirectFollowUpReply={async (item, text) => {
+          const ok = await changeSheet.addFollowUpReply(item, text, review.authorProfile);
+          if (!ok) return false;
+          const itemId = typeof item === 'string' ? item : item?.id;
+          if (itemId) await dispatchTargetItems({ itemIds: [itemId], refreshFirst: true });
+          return true;
+        }}
+        hasWakeableAgent={wakeableAgents.length > 0}
         onDeleteStyleItem={item => void changeSheet.deleteStyleItem(item.id)}
         onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
         onChangeAuthorName={review.changeAuthorName}

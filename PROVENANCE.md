@@ -153,6 +153,7 @@
 - `packages/canvas/src/inspector/unified-change-sheet.css`
 - `packages/canvas/src/inspector/unified-change-sheet.jsx`
 - `packages/canvas/src/inspector/use-change-sheet.jsx`
+- `packages/canvas/src/review/comment-components.jsx`
 - `packages/canvas/src/review/inline-review.jsx`
 - `packages/canvas/src/review/review-author-popover.jsx`
 - `packages/canvas/src/review/review-author.mjs`

@@ -34,11 +34,16 @@
   padding-inline: var(--spacing-sm);
 }
 
+.workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
+  background-color: color-mix(in srgb, var(--glass-surface) 92%, var(--colors-text) 8%);
+  color: var(--colors-text);
+}
+
 .change-sheet-trigger-content {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--spacing-xs);
+  gap: 6px;
   line-height: 1;
 }
 
@@ -98,13 +103,23 @@
   }
 }
 
-/* L1 头部：tabs 与标题合并，右侧展示已连接 Agent 与关闭按钮 */
+/* L1 头部：tabs 与标题合并，顶部预留舒适间距、垂直居中对齐 */
 .change-sheet-header {
+  block-size: auto;
+  min-block-size: 48px;
+  padding-block: var(--spacing-md) var(--spacing-sm);
+  padding-inline: var(--spacing-lg);
   gap: var(--spacing-sm);
+  align-items: center;
+}
+
+.change-sheet-header .ui-segmented {
+  align-self: center;
 }
 
 .change-sheet-header-actions {
   gap: var(--spacing-sm);
+  align-items: center;
 }
 
 /* L1 头部以下的主体采用 Flex 列布局：可折叠区、列表独立滚动、底部操作区独立占位 */
@@ -415,10 +430,12 @@
   gap: var(--spacing-xs);
 }
 
-.change-sheet-reply-box {
-  display: flex;
-  gap: var(--spacing-xs);
-  align-items: center;
+.change-sheet-style-line {
+  overflow-wrap: anywhere;
+}
+
+.change-sheet-composer-wrap {
+  padding-block-start: var(--spacing-xs);
 }
 
 /* L4 底部固定操作区 */
