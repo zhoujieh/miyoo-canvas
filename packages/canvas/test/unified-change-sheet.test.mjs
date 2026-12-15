@@ -32,6 +32,7 @@ import {
   upsertChangeItem,
   upsertStyleChanges,
 } from '../src/inspector/change-sheet-model.mjs';
+import { resolveUnifiedChangeItemState as resolveServerUnifiedChangeItemState } from '../../server/changes.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const canvasRoot = path.resolve(here, '..');
@@ -993,4 +994,125 @@ test('#71 useChangeSheet 支持连发排队（isDirect 不被 waiting 阻塞）�
   ]);
   assert.equal(recallCalls[0].headers['If-Match'], '"e2"');
   assert.equal(recallCalls[1].headers['If-Match'], '"e3"');
+});
+
+test('#71 S6 UnifiedStateBadge 使用 role="img" 与 aria-label（无可见文字），内部 SVG 保持 aria-hidden', async () => {
+  const { UnifiedStateBadge } = await loadBundledModule('src/inspector/change-state-badge.jsx');
+  const batchesById = new Map([
+    ['b-q', { batchId: 'b-q', status: 'notified', agentId: 'codex-1', agentLabel: 'Codex' }],
+    ['b-p', { batchId: 'b-p', status: 'acked', agentId: 'claude-1', agentLabel: 'Claude' }],
+    ['b-d', { batchId: 'b-d', status: 'done', agentId: 'claude-1', agentLabel: 'Claude' }],
+  ]);
+  const agentsById = new Map([
+    ['claude-1', { agentId: 'claude-1', label: 'Claude', brand: 'claude', color: '#D97706' }],
+  ]);
+
+  const cases = [
+    {
+      expectedLabel: '排队中',
+      item: resolveUnifiedChangeItemState(
+        { id: 'comment:q', kind: 'comment', sceneId: 'cart', status: 'notified', activeBatchId: 'b-q' },
+        { batchesById, agentsById },
+      ),
+    },
+    {
+      expectedLabel: '处理中',
+      item: resolveUnifiedChangeItemState(
+        { id: 'comment:p', kind: 'comment', sceneId: 'cart', status: 'acked', activeBatchId: 'b-p' },
+        { batchesById, agentsById },
+      ),
+    },
+    {
+      expectedLabel: '待验证',
+      item: resolveUnifiedChangeItemState(
+        { id: 'comment:d', kind: 'comment', sceneId: 'cart', status: 'done', revision: 1, deliveredRevision: 1, activeBatchId: 'b-d' },
+        { batchesById, agentsById },
+      ),
+    },
+  ];
+
+  for (const { item, expectedLabel } of cases) {
+    const html = renderToStaticMarkup(React.createElement(UnifiedStateBadge, { item }));
+    assert.match(html, new RegExp(`^<span[^>]*role="img"[^>]*aria-label="${expectedLabel}"`));
+    assert.doesNotMatch(html, /^<span[^>]*aria-hidden="true"/);
+    assert.match(html, /<svg[^>]*aria-hidden="true"/);
+    const textOnly = html.replace(/<[^>]+>/g, '').trim();
+    assert.equal(textOnly, '', '徽章不应渲染任何可见文字');
+  }
+});
+
+test('#71 S7 前后端 resolveUnifiedChangeItemState 四态与 recallable 输出逐项一致', () => {
+  const batchesById = new Map([
+    ['b-notified', { batchId: 'b-notified', status: 'notified', agentId: 'codex-1', agentLabel: 'Codex', frozenAt: '2026-12-14T10:00:00.000Z' }],
+    ['b-acked', { batchId: 'b-acked', status: 'acked', agentId: 'claude-1', agentLabel: 'Claude', frozenAt: '2026-12-14T10:01:00.000Z', ackedAt: '2026-12-14T10:02:00.000Z' }],
+    ['b-done', { batchId: 'b-done', status: 'done', agentId: 'claude-1', agentLabel: 'Claude', frozenAt: '2026-12-14T10:03:00.000Z', reportedAt: '2026-12-14T10:04:00.000Z' }],
+  ]);
+  const lastBatchByItemId = new Map([
+    ['comment:recalled', batchesById.get('b-notified')],
+    ['comment:legacy-done', batchesById.get('b-done')],
+  ]);
+  const agentsById = new Map([
+    ['codex-1', { agentId: 'codex-1', name: 'Codex', brand: 'codex', color: '#4F7CFF' }],
+    ['claude-1', { agentId: 'claude-1', name: 'Claude', brand: 'claude', color: '#D97706' }],
+  ]);
+
+  const samples = [
+    {
+      name: '待发送（pending 草稿）',
+      item: { id: 'style:cart::#buy::color', kind: 'style', sceneId: 'cart', status: 'pending', revision: 1, deliveredRevision: 0, activeBatchId: null },
+    },
+    {
+      name: '排队中（notified + notified 批次）',
+      item: { id: 'comment:q', kind: 'comment', sceneId: 'cart', status: 'notified', revision: 1, deliveredRevision: 0, activeBatchId: 'b-notified' },
+    },
+    {
+      name: '处理中（acked + acked 批次）',
+      item: { id: 'comment:p', kind: 'comment', sceneId: 'cart', status: 'acked', revision: 1, deliveredRevision: 1, activeBatchId: 'b-acked' },
+    },
+    {
+      name: '处理中（notified 条目但所属批次已 acked）',
+      item: { id: 'comment:n-acked', kind: 'comment', sceneId: 'cart', status: 'notified', revision: 1, deliveredRevision: 0, activeBatchId: 'b-acked' },
+    },
+    {
+      name: '待验证（done 且无新跟进）',
+      item: { id: 'comment:d', kind: 'comment', sceneId: 'cart', status: 'done', revision: 1, deliveredRevision: 1, hasUnverifiedFollowUp: false, activeBatchId: null },
+    },
+    {
+      name: '待验证（acked 条目但所属批次已 done）',
+      item: { id: 'comment:a-done', kind: 'comment', sceneId: 'cart', status: 'acked', revision: 1, deliveredRevision: 1, activeBatchId: 'b-done' },
+    },
+    {
+      name: '已验证（verified）',
+      item: { id: 'comment:v', kind: 'comment', sceneId: 'cart', status: 'verified', revision: 1, deliveredRevision: 1, activeBatchId: null },
+    },
+    {
+      name: '旧数据（legacyResolved pending）',
+      item: { id: 'comment:legacy', kind: 'comment', sceneId: 'cart', status: 'pending', legacyResolved: true, revision: 1, deliveredRevision: 0, activeBatchId: null },
+    },
+    {
+      name: '重提跟进未发送（done + hasUnverifiedFollowUp + 无 activeBatch）',
+      item: { id: 'comment:followup-pending', kind: 'comment', sceneId: 'cart', status: 'done', revision: 2, deliveredRevision: 1, hasUnverifiedFollowUp: true, activeBatchId: null },
+    },
+    {
+      name: '重提跟进处理中（done + hasUnverifiedFollowUp + acked 批次）',
+      item: { id: 'comment:followup-proc', kind: 'comment', sceneId: 'cart', status: 'done', revision: 2, deliveredRevision: 1, hasUnverifiedFollowUp: true, activeBatchId: 'b-acked' },
+    },
+    {
+      name: '撤回后回退 pending（有 lastBatch 历史，无 activeBatch）',
+      item: { id: 'comment:recalled', kind: 'comment', sceneId: 'cart', status: 'pending', revision: 1, deliveredRevision: 0, activeBatchId: null },
+    },
+    {
+      name: '撤回后回退 done（先前已完成 rev=1，无新跟进）',
+      item: { id: 'comment:legacy-done', kind: 'comment', sceneId: 'cart', status: 'done', revision: 1, deliveredRevision: 1, hasUnverifiedFollowUp: false, activeBatchId: null },
+    },
+  ];
+
+  for (const { name, item } of samples) {
+    const serverRes = resolveServerUnifiedChangeItemState(item, { batchesById, lastBatchByItemId, agentsById });
+    const clientRes = resolveUnifiedChangeItemState(item, { batchesById, lastBatchByItemId, agentsById });
+    assert.equal(clientRes.unifiedState, serverRes.unifiedState, `${name}: unifiedState 必须一致`);
+    assert.equal(Boolean(clientRes.batch?.recallable), Boolean(serverRes.batch?.recallable), `${name}: batch.recallable 必须一致`);
+    assert.equal(clientRes.batch?.batchId ?? null, serverRes.batch?.batchId ?? null, `${name}: batchId 必须一致`);
+    assert.equal(clientRes.batch?.status ?? null, serverRes.batch?.status ?? null, `${name}: batch.status 必须一致`);
+  }
 });

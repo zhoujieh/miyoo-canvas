@@ -294,18 +294,19 @@ const tools = [
     ttlMs: { type: 'integer', minimum: 5000, maximum: 300000 },
   }, ['serviceId', 'origin']),
   tool('miyoo_unregister_preview', '从本机画布服务主动注销指定预览。', { previewId }, ['previewId']),
-  tool('miyoo_get_changes', '读取当前项目已冻结并开始通知给本会话对应绑定 Agent 的修改单批次（绝不读取未送出草稿、preparing 中间态或已废止批次）。', {
+  tool('miyoo_get_changes', '读取当前项目已冻结并开始通知给本会话对应绑定 Agent 的修改单批次（绝不读取未送出草稿、preparing 中间态或已废止批次）。请以返回的 batch.items 与 payloadHash 为准，勿依赖唤醒消息中的静态摘要。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
   }, []),
-  tool('miyoo_ack_changes', '由与当前受信任启动上下文一致的绑定 Agent 显式确认已接单开始处理指定修改单批次。', {
+  tool('miyoo_ack_changes', '由与当前受信任启动上下文一致的绑定 Agent 显式确认已接单开始处理指定修改单批次；可传入 miyoo_get_changes 返回的 payloadHash 校验批次未被合并或撤回变更（不一致时返回 409 BATCH_PAYLOAD_CHANGED 及最新 items），请以接单返回的 items 为准执行修改。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
+    payloadHash: { type: 'string', minLength: 1, maxLength: 128, description: '可选：取自 miyoo_get_changes 返回的批次 payloadHash，用于在接单前校验批次内容未变更。' },
     note: { type: 'string', maxLength: 500 },
   }, ['batchId']),
-  tool('miyoo_report_changes', '由与当前受信任启动上下文一致的绑定 Agent 按批次与条目修订号逐项回执改完状态（最高仅到待验证 done，不可标记 verified）。', {
+  tool('miyoo_report_changes', '由与当前受信任启动上下文一致的绑定 Agent 按批次与条目修订号逐项回执改完状态（最高仅到待验证 done，不可标记 verified）。若返回 nextBatchIds 或 pendingBatchCount > 0，请继续调用 miyoo_get_changes 领取下一批处理。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
@@ -1349,6 +1350,7 @@ export function createCanvasTools({
             trustedCaller,
             projectId: args.projectId,
             batchId: args.batchId,
+            payloadHash: args.payloadHash,
             note: args.note,
           });
         }
@@ -1580,6 +1582,24 @@ export function serve({
           const text = typeof result === 'string' ? result : JSON.stringify(result);
           return send({ id, result: { content: [{ type: 'text', text }] } });
         } catch (failure) {
+          if (failure?.code === 'BATCH_PAYLOAD_CHANGED') {
+            return send({
+              id,
+              result: {
+                isError: true,
+                content: [{
+                  type: 'text',
+                  text: JSON.stringify({
+                    code: failure.code,
+                    message: failure.message,
+                    batchId: failure.batchId ?? null,
+                    payloadHash: failure.payloadHash ?? null,
+                    items: failure.items ?? [],
+                  }),
+                }],
+              },
+            });
+          }
           return send({ id, result: { isError: true, content: [{ type: 'text', text: failure.message }] } });
         }
       case 'prompts/list':

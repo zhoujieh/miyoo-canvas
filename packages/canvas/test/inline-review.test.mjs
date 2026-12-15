@@ -405,10 +405,13 @@ test('#71 评论就地直发快捷键、图标按钮及标记纯图标+色彩四
   assert.match(pinsHtml, /data-unified-state="queued"/);
   assert.match(pinsHtml, /data-unified-state="processing"/);
   assert.match(pinsHtml, /data-unified-state="awaiting_verify"/);
+  assert.match(pinsHtml, /role="img"[^>]*aria-label="排队中"/);
+  assert.match(pinsHtml, /role="img"[^>]*aria-label="处理中"/);
+  assert.match(pinsHtml, /role="img"[^>]*aria-label="待验证"/);
   assert.match(pinsHtml, /--agent-color:#147E72/);
   assert.match(pinsHtml, /agent-brand-svg/);
-  // 标记仅图标和颜色，不附加状态文字
-  assert.doesNotMatch(pinsHtml, /排队中|处理中|待验证/);
+  // 标记仅图标和颜色，不附加任何可见状态文字（无障碍文本仅在 aria-label 中）
+  assert.equal(pinsHtml.replace(/<[^>]+>/g, '').trim(), '');
 
   const recallBubbleHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,

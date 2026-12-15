@@ -11,6 +11,7 @@ import {
   formatWakeupBatchMessage,
   hashDeliveryPayload,
   hashDeliveryText,
+  markDeliveryBatchesRead,
   readAllDeliveryReceipts,
   readDeliveryReceipt,
   resolveBatchBinding,
@@ -54,7 +55,10 @@ export const BATCH_STATUS = Object.freeze({
 
 const MiB = 1024 ** 2;
 const DEFAULT_INFLIGHT_LEASE_MS = 30000;
+const DEFAULT_MERGE_MAX_AGE_MS = 10 * 60 * 1000;
 const activeInFlightDeliveries = new Set();
+const readBatchTimestamps = new Map();
+const readBatchKey = (projectId, batchId) => `${projectId}:${batchId}`;
 const sceneIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const forbiddenCanvasKeys = new Set([
@@ -1460,11 +1464,20 @@ async function executeHostDeliveryAndSettle({
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
   replayMode = false,
+  precomputedPreflight = null,
   connectedAgents = [],
 }) {
   let hostResult = null;
   try {
-    if (runPreflight && typeof hostAdapter.inspectSession === 'function') {
+    if (runPreflight && precomputedPreflight) {
+      if (!precomputedPreflight.ok) {
+        hostResult = {
+          ...precomputedPreflight,
+          definiteNotSent: precomputedPreflight.definiteNotSent !== false,
+          unconfirmed: false,
+        };
+      }
+    } else if (runPreflight && typeof hostAdapter.inspectSession === 'function') {
       let preflight;
       try {
         preflight = await hostAdapter.inspectSession({
@@ -1879,6 +1892,7 @@ export async function notifyChanges({
   caller = 'miyoo-server',
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
+  mergeMaxAgeMs = DEFAULT_MERGE_MAX_AGE_MS,
   now = new Date().toISOString(),
   connectedAgents = [],
 } = {}) {
@@ -1898,8 +1912,13 @@ export async function notifyChanges({
   if (body.sceneIds !== undefined && (!Array.isArray(body.sceneIds) || body.sceneIds.some(id => typeof id !== 'string' || !sceneIdPattern.test(id)))) {
     reject(422, 'PATCH_INVALID', 'sceneIds 格式无效');
   }
-  if (body.itemIds !== undefined && (!Array.isArray(body.itemIds) || body.itemIds.some(id => typeof id !== 'string' || !id.length))) {
-    reject(422, 'PATCH_INVALID', 'itemIds 格式无效');
+  if (body.itemIds !== undefined) {
+    if (!Array.isArray(body.itemIds) || body.itemIds.some(id => typeof id !== 'string' || !id.length)) {
+      reject(422, 'PATCH_INVALID', 'itemIds 格式无效');
+    }
+    if (body.itemIds.length === 0) {
+      reject(422, 'PATCH_INVALID', 'itemIds 不能为空数组');
+    }
   }
 
   let preparedBatch = null;
@@ -1908,6 +1927,7 @@ export async function notifyChanges({
   let messageText = '';
   let textHash = '';
   const batchId = `batch-${randomUUID().slice(0, 12)}`;
+  const preflightCache = new Map();
 
   const lockResult = await lockBatchInFlightMutation({
     changesFile,
@@ -1917,9 +1937,12 @@ export async function notifyChanges({
     mutator: async current => {
       mergedResult = null;
       preparedBatch = null;
-      const [annotationsRes, canvasRes] = await Promise.all([
+      const [annotationsRes, canvasRes, latestDeliveries] = await Promise.all([
         readOptionalDoc(annotationsFile),
         readOptionalDoc(canvasFile),
+        profileDir
+          ? readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries)
+          : Promise.resolve(deliveries),
       ]);
       const canvas = canvasRes?.data ?? null;
       const annotations = annotationsRes?.data ?? null;
@@ -1962,7 +1985,7 @@ export async function notifyChanges({
         serviceId: body.serviceId ?? null,
         targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
         connectedAgents,
-        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries }),
+        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries: latestDeliveries }),
       });
       if (!routing.ok) {
         reject(422, routing.reason.toUpperCase(), routing.message, {
@@ -1972,13 +1995,34 @@ export async function notifyChanges({
       }
       assertHostAdapterSupported(routing, hostAdapter);
 
-      // 若同一目标会话已有正在处理中的 acked 批次，新直发作为下一批排队且绝不传 --now 打断当前轮工作。
-      if (synced.batches.some(batch => batch.agentId === routing.agentId && batch.status === BATCH_STATUS.ACKED)) {
+      const isBatchRead = targetBatchId => (
+        Boolean(latestDeliveries?.[targetBatchId]?.readAt)
+        || readBatchTimestamps.has(readBatchKey(projectId, targetBatchId))
+      );
+
+      // 若同一目标会话已有正在处理中的 acked 批次或已被 Agent 读走的 notified 批次，
+      // 新直发作为下一批排队且绝不传 --now 打断当前轮工作。
+      if (synced.batches.some(batch => (
+        batch.agentId === routing.agentId
+        && (
+          batch.status === BATCH_STATUS.ACKED
+          || (batch.status === BATCH_STATUS.NOTIFIED && isBatchRead(batch.batchId))
+        )
+      ))) {
         routing = { ...routing, now: false };
       }
 
-      // 若同一目标会话已有尚未 ack 接单的 notified 批次（且宿主已受理回执），合并进该排队批次且不重复唤醒。
-      const mergeCandidate = (() => {
+      const nowMs = Date.parse(now) || Date.now();
+      const isBatchExpired = candidate => {
+        if (!Number.isFinite(mergeMaxAgeMs)) return false;
+        const refTs = Date.parse(candidate.frozenAt ?? candidate.updatedAt ?? '');
+        if (!Number.isFinite(refTs)) return false;
+        return mergeMaxAgeMs <= 0 ? (nowMs - refTs) >= 0 : (nowMs - refTs) > mergeMaxAgeMs;
+      };
+
+      // 若同一目标会话已有尚未被 Agent 读走且未 ack、未超龄的 notified 批次（且宿主已受理回执），
+      // 在确认目标会话仍存活后合并进该排队批次且不重复唤醒。
+      const rawMergeCandidate = (() => {
         for (let idx = synced.batches.length - 1; idx >= 0; idx -= 1) {
           const candidate = synced.batches[idx];
           if (!candidate || candidate.status !== BATCH_STATUS.NOTIFIED) continue;
@@ -1987,7 +2031,9 @@ export async function notifyChanges({
           if ((candidate.dispatchOptions?.host ?? 'orca') !== routing.host) continue;
           if ((candidate.dispatchOptions?.environment ?? null) !== (routing.environment ?? null)) continue;
           if (body.serviceId && candidate.serviceId && candidate.serviceId !== body.serviceId) continue;
-          const receipt = deliveries?.[candidate.batchId] ?? null;
+          if (isBatchRead(candidate.batchId)) continue;
+          if (isBatchExpired(candidate)) continue;
+          const receipt = latestDeliveries?.[candidate.batchId] ?? null;
           if (profileDir && routing.sessionId) {
             if (!receipt || receipt.sessionId !== routing.sessionId) continue;
             if (['acked', 'done', 'superseded'].includes(receipt.state)) continue;
@@ -1996,6 +2042,39 @@ export async function notifyChanges({
         }
         return null;
       })();
+
+      let mergeCandidate = rawMergeCandidate;
+      if (mergeCandidate && routing.sessionId && typeof hostAdapter?.inspectSession === 'function') {
+        const cacheKey = `${routing.sessionId}:${routing.environment ?? ''}`;
+        let preflight = preflightCache.get(cacheKey);
+        if (!preflight) {
+          try {
+            preflight = await hostAdapter.inspectSession({
+              sessionId: routing.sessionId,
+              environment: routing.environment,
+            });
+          } catch (err) {
+            preflight = {
+              ok: false,
+              definiteNotSent: true,
+              unconfirmed: false,
+              reason: 'preflight_failed',
+              message: err?.message || '宿主会话预检异常，消息尚未发出',
+            };
+          }
+          if (preflight && !preflight.ok) {
+            preflight = {
+              ...preflight,
+              definiteNotSent: preflight.definiteNotSent !== false,
+              unconfirmed: false,
+            };
+          }
+          preflightCache.set(cacheKey, preflight);
+        }
+        if (preflight && !preflight.ok) {
+          mergeCandidate = null;
+        }
+      }
 
       if (mergeCandidate) {
         const nextSnapById = new Map(deliverable.map(item => [item.id, makeFrozenSnapshotItem(item, noteById)]));
@@ -2169,6 +2248,9 @@ export async function notifyChanges({
     serverInstanceId,
     leaseMs,
     replayMode: false,
+    precomputedPreflight: routing.sessionId
+      ? (preflightCache.get(`${routing.sessionId}:${routing.environment ?? ''}`) ?? null)
+      : null,
     connectedAgents,
   });
 }
@@ -3005,6 +3087,7 @@ export async function agentGetChanges({
   trustedCaller = null,
   projectId: reqProjectId,
   batchId,
+  now = new Date().toISOString(),
 } = {}) {
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
@@ -3022,6 +3105,26 @@ export async function agentGetChanges({
   if (doc.projectId !== projectId) {
     reject(403, 'PROJECT_MISMATCH', '修改单 projectId 与当前工作区不一致');
   }
+
+  const recordNotifiedRead = async batches => {
+    const notified = (batches ?? []).filter(entry => entry && entry.status === BATCH_STATUS.NOTIFIED);
+    if (!notified.length) return;
+    for (const entry of notified) {
+      const key = readBatchKey(projectId, entry.batchId);
+      if (!readBatchTimestamps.has(key)) {
+        readBatchTimestamps.set(key, now);
+      }
+    }
+    if (profileDir) {
+      await markDeliveryBatchesRead({
+        projectDir: projectReal,
+        profileDir,
+        projectId,
+        batches: notified,
+        readAt: now,
+      });
+    }
+  };
 
   const readableStatuses = new Set([
     BATCH_STATUS.SENDING,
@@ -3044,6 +3147,7 @@ export async function agentGetChanges({
     if (!readableStatuses.has(batch.status)) {
       reject(409, 'BATCH_NOT_DISPATCHED', `批次 ${batchId} 状态为 ${batch.status}，未开始投递或已取消`);
     }
+    await recordNotifiedRead([batch]);
     return {
       projectId,
       agentId: bound.agentId,
@@ -3065,8 +3169,10 @@ export async function agentGetChanges({
     BATCH_STATUS.ACKED,
     BATCH_STATUS.UNCONFIRMED,
   ]);
-  const matching = (doc.batches ?? [])
-    .filter(batch => batch.agentId === bound.agentId && activeStatuses.has(batch.status))
+  const matchingBatches = (doc.batches ?? [])
+    .filter(batch => batch.agentId === bound.agentId && activeStatuses.has(batch.status));
+  await recordNotifiedRead(matchingBatches);
+  const matching = matchingBatches
     .map(batch => ({
       batchId: batch.batchId,
       status: batch.status,
@@ -3095,6 +3201,7 @@ export async function agentAckChanges({
   trustedCaller = null,
   projectId: reqProjectId,
   batchId,
+  payloadHash,
   note = '',
   now = new Date().toISOString(),
 } = {}) {
@@ -3135,6 +3242,15 @@ export async function agentAckChanges({
       }
       if (![BATCH_STATUS.SENDING, BATCH_STATUS.NOTIFIED, BATCH_STATUS.UNCONFIRMED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(batch.status)) {
         reject(409, 'BATCH_NOT_DISPATCHED', `批次 ${batchId} 当前状态 (${batch.status}) 不允许接单`);
+      }
+      if (payloadHash !== undefined) {
+        if (typeof payloadHash !== 'string' || !payloadHash || payloadHash !== batch.payloadHash) {
+          reject(409, 'BATCH_PAYLOAD_CHANGED', '批次内容已在接单前变更，请重新调用 miyoo_get_changes 核对最新 items 与 payloadHash 后再接单', {
+            batchId: batch.batchId,
+            payloadHash: batch.payloadHash,
+            items: structuredClone(batch.frozenItems ?? []),
+          });
+        }
       }
       if (batch.status === BATCH_STATUS.DONE) {
         idempotent = true;
@@ -3575,6 +3691,8 @@ export async function handleChangesRequest(request, {
           ...(error.reason !== undefined && { reason: error.reason }),
           ...(error.deliveryState !== undefined && { deliveryState: error.deliveryState }),
           ...(error.batchId !== undefined && { batchId: error.batchId }),
+          ...(error.payloadHash !== undefined && { payloadHash: error.payloadHash }),
+          ...(error.items !== undefined && { items: error.items }),
           ...(error.diagnostics !== undefined && { diagnostics: error.diagnostics }),
         },
       };

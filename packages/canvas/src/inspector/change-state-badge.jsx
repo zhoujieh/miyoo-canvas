@@ -1,6 +1,6 @@
 import React from 'react';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
-import { UNIFIED_CHANGE_STATE, resolveUnifiedChangeItemState } from './change-sheet-model.mjs';
+import { UNIFIED_CHANGE_STATE, UNIFIED_STATE_LABELS, resolveUnifiedChangeItemState } from './change-sheet-model.mjs';
 import { agentDisplayColor } from '../agents/agent-palette.mjs';
 
 const ACTIVE_PIN_STATES = new Set([
@@ -60,12 +60,14 @@ export function UnifiedStateGlyph({ unifiedState, agent = null, size = 12 }) {
 export function UnifiedStateBadge({ item, className = 'ui-change-state-badge', size = 12 }) {
   const display = resolveItemUnifiedDisplay(item);
   if (!display) return null;
+  const label = UNIFIED_STATE_LABELS[display.unifiedState] ?? '';
   return <span
     className={className}
     data-unified-state={display.unifiedState}
     data-agent-brand={display.agent?.brand || undefined}
     style={display.color ? { '--agent-color': display.color } : undefined}
-    aria-hidden="true">
+    role="img"
+    aria-label={label}>
     <UnifiedStateGlyph unifiedState={display.unifiedState} agent={display.agent} size={size} />
   </span>;
 }

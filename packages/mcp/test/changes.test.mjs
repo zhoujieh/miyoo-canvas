@@ -1430,3 +1430,113 @@ test('#71 stdio MCP：未接单合并入队、接单后连发排队（now:false�
   const deniedGet = await mcp.tool('miyoo_get_changes', { batchId: batch3 }, { fail: true });
   assert.match(deniedGet, /BATCH_SUPERSEDED|废止/);
 });
+
+test('#71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash 冲突返回最新 items 后重读接单', { timeout: 20000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-71-m1-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const home = path.join(root, 'miyoo-home');
+  const project = path.join(root, 'repo');
+  const desc = path.join(project, 'canvas');
+  const projectId = projectIdFor(project);
+  const profile = path.join(home, 'projects', projectId);
+  const sessionId = 'orca_session_id:dddd4444-5555-4666-8777-888899990000';
+  const agentId = 'agent-cart';
+
+  await Promise.all([mkdir(desc, { recursive: true }), mkdir(profile, { recursive: true })]);
+  await writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: 'M1 测试项目',
+    services: [{ id: 'web', origin: 'http://127.0.0.1:4192' }],
+    'x-agent-bindings': {
+      defaultAgent: { agentId, label: '购物车 Agent', host: 'orca', sessionId },
+    },
+  }));
+  await writeFile(path.join(desc, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: 'M1 画布',
+    scenes: [{ id: 'cart', title: '购物车', source: { kind: 'url', service: 'web', path: '/cart' } }],
+  }));
+  await writeFile(path.join(desc, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [
+      { id: 'm1', scene: 'cart', point: { x: 0.2, y: 0.2 }, text: '注释 1', status: 'open' },
+      { id: 'm2', scene: 'cart', point: { x: 0.4, y: 0.4 }, text: '注释 2', status: 'open' },
+      { id: 'm3', scene: 'cart', point: { x: 0.6, y: 0.6 }, text: '注释 3', status: 'open' },
+    ],
+  }));
+
+  const sends = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send(args) {
+      sends.push({ batchId: /batchId="([^"]+)"/.exec(args.text)?.[1], now: args.now, text: args.text });
+      return { ok: true, accepted: true, requestId: 'mcp-m1-' + sends.length };
+    },
+  };
+  const app = await start({ project, profile, port: 0, hostAdapter });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+  });
+
+  const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+    '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+  const notify = itemIds => httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { projectId, itemIds },
+  });
+
+  // 1) 直发 m1 -> MCP get 读走 -> 再次直发 m2 不再合并进 batch1，新建 batch2 (now: false)
+  const n1 = await notify(['comment:m1']);
+  assert.equal(n1.status, 200);
+  const batch1 = n1.json.batchId;
+  assert.doesNotMatch(sends[0].text, /共\s*\d+\s*项/);
+
+  const got1 = await mcp.tool('miyoo_get_changes', { batchId: batch1 });
+  assert.deepEqual(got1.batch.items.map(i => i.id), ['comment:m1']);
+
+  const n2 = await notify(['comment:m2']);
+  assert.equal(n2.status, 200);
+  const batch2 = n2.json.batchId;
+  assert.notEqual(batch2, batch1);
+  assert.equal(sends.length, 2);
+  assert.equal(sends[1].now, false);
+
+  // 2) batch1 用 payloadHash 接单仅含 m1，完成后 nextBatchIds 返回 [batch2]
+  const ack1 = await mcp.tool('miyoo_ack_changes', {
+    batchId: batch1,
+    payloadHash: got1.batch.payloadHash,
+  });
+  assert.deepEqual(ack1.items.map(i => i.id), ['comment:m1']);
+  const rep1 = await mcp.tool('miyoo_report_changes', {
+    batchId: batch1,
+    results: [{ id: 'comment:m1', revision: 1, summary: '完成 m1' }],
+  });
+  assert.deepEqual(rep1.nextBatchIds, [batch2]);
+
+  // 3) batch2 在未 get 前又合并了 m3，若传旧 payloadHash 接单则 409 返回最新 items，重读后接单成功
+  const staleHash2 = n2.json.batch.payloadHash;
+  const merged2 = await notify(['comment:m3']);
+  assert.equal(merged2.json.batchId, batch2);
+  assert.equal(merged2.json.merged, true);
+
+  const conflictRaw = await mcp.tool('miyoo_ack_changes', {
+    batchId: batch2,
+    payloadHash: staleHash2,
+  }, { fail: true });
+  const conflict = JSON.parse(conflictRaw);
+  assert.equal(conflict.code, 'BATCH_PAYLOAD_CHANGED');
+  assert.equal(conflict.payloadHash, merged2.json.batch.payloadHash);
+  assert.deepEqual(conflict.items.map(i => i.id), ['comment:m2', 'comment:m3']);
+
+  const got2 = await mcp.tool('miyoo_get_changes', { batchId: batch2 });
+  const ack2 = await mcp.tool('miyoo_ack_changes', {
+    batchId: batch2,
+    payloadHash: got2.batch.payloadHash,
+  });
+  assert.equal(ack2.ackedCount, 2);
+  assert.deepEqual(ack2.items.map(i => i.id), ['comment:m2', 'comment:m3']);
+});

@@ -18,6 +18,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标**：长耗时构建时可用 `miyoo_set_presence` / `miyoo_clear_presence` 显示或清除 Agent 光标。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
+- **处理画布修改单**：收到修改单唤醒后，依次调用 `miyoo_get_changes` 获取最新批次与 `payloadHash`、`miyoo_ack_changes` 确认接单（建议传入 `payloadHash`），并在改完后调用 `miyoo_report_changes` 回传逐项状态（见第 10 节）。
 
 ## 3. 两种内容来源的标准做法
 
@@ -41,7 +42,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
   - `canvasDir`、`boardId`、`parent`、`agentId`、`linkId`、`from`、`to`、`id` ≤ 64。
   - `services[].label`、`label` ≤ 80。
   - `title`、`parentTitle` ≤ 120。
-  - `sceneId`、`batchId` ≤ 128。
+  - `sceneId`、`batchId`、`payloadHash` ≤ 128。
   - `anchor.text` ≤ 200。
   - `project` ≤ 260。
   - `note` ≤ 500。
@@ -140,3 +141,9 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 2. **默认留空才走板边**：**无法确定触发元素时才不写 `anchor`**（此时从源画板边缘连出）。
 3. **出口方向按需指定 `side`**：默认按目标画板方位与最短引线原则自动选侧；需要强制指定从元素哪一侧连出时写 `side`（`top` / `right` / `bottom` / `left`）。
 4. **增量更新与清除**：后续调用 `miyoo_upsert_link` 传入 `anchor` 时仅合并更新本次传入的字段（未传字段与已有 `anchor` 均保留）；传 `anchor: null` 可清除整条连线的锚点。
+
+## 10. 接收画布修改单与回执闭环
+
+1. **读取最新批次**：收到宿主唤醒通知后，先调用 `miyoo_get_changes` 获取指定 `batchId`（或当前活动批次）的最新 `items` 与 `payloadHash`。因用户在接单前可能继续直发或撤回条目，**一律以 `miyoo_get_changes` 和 `miyoo_ack_changes` 返回的 `items` 为准**，勿依赖唤醒文案猜想条目数量。
+2. **携带 `payloadHash` 确认接单**：调用 `miyoo_ack_changes({ batchId, payloadHash })` 确认接单。若期间批次发生合并或撤回改写，工具将返回 `409 BATCH_PAYLOAD_CHANGED` 并附带最新 `items` 与 `payloadHash`（批次状态保持不变）；此时请先调用 `miyoo_get_changes` 重读最新内容后再重新接单。
+3. **逐项改完回执与接力下一批**：完成修改后，调用 `miyoo_report_changes` 按批次中各条目的 `id` 与 `revision` 上报改完（最高推进至待验证 `done`，不可自行标为 `verified`）。若返回结果包含 `nextBatchIds`（或 `pendingBatchCount > 0`），说明已有后续排队批次，请继续调用 `miyoo_get_changes` 领取下一批处理。
