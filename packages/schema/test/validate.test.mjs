@@ -453,3 +453,22 @@ test('P24b context.navigation 与 tabBar（path/icon/id/active）及 overrides �
   check(overrideWarned, 'TAB_ITEM_PATH_INVALID', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/items/0/path');
   check(overrideWarned, 'TAB_ACTIVE_UNKNOWN', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/active');
 });
+
+test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举', async () => {
+  for (const orientation of ['portrait', 'landscape']) {
+    const valid = await validate({
+      profile,
+      canvas: { ...canvas, defaults: { device: 'iphone-14', orientation } },
+    }, local);
+    assert.deepEqual(valid, []);
+  }
+  const warned = await validate({
+    profile,
+    canvas: { ...canvas, defaults: { device: 'iphone-14', orientation: 'diagonal' } },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/defaults/orientation');
+
+  check(validateDocument('canvas', { ...canvas, defaults: { orientation: 123 } }),
+    'STRUCTURE_INVALID', 'error', '/canvas.json/defaults/orientation');
+});

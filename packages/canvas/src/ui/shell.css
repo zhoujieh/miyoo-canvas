@@ -103,6 +103,18 @@
 .ui-board-device-row { display: flex; align-items: center; gap: var(--spacing-xs); min-inline-size: 0; }
 .ui-board-device-row .ui-board-select { flex: 1; min-inline-size: 0; }
 .ui-board-orientation-btn { flex: none; }
+.ui-board-default-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-xs); min-inline-size: 0; }
+.ui-board-default-actions .ui-button {
+  min-block-size: var(--grid-action);
+  block-size: var(--grid-action);
+  padding-inline: var(--spacing-sm);
+  font: var(--typography-body-sm);
+  color: var(--colors-text-secondary);
+}
+.ui-board-default-actions .ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--fill-hover);
+  color: var(--colors-text);
+}
 .ui-board-properties .ui-board-select .astryx-selector { flex: 1; min-inline-size: 0; padding: 0; background: transparent; }
 .ui-panel-grid .ui-board-select .astryx-selector [role="combobox"] { padding-inline: 0; }
 .ui-panel-grid :is(.astryx-number-input, .astryx-text-input, .astryx-selector) {

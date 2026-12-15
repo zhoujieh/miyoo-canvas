@@ -126,14 +126,56 @@ function assignFields(target, changes) {
   }
 }
 
+function validateDeviceChange(value, at) {
+  if (value !== undefined && value !== null && (typeof value !== 'string' || value === '')) {
+    requireDevice(value, at);
+  }
+}
+
 function editCanvas(data, body) {
-  requireObject(body, ['scene', 'link', 'changes'], '/canvas.json');
-  const scene = Object.hasOwn(body, 'scene');
+  requireObject(body, ['scene', 'link', 'changes', 'defaults'], '/canvas.json');
+  const hasScene = Object.hasOwn(body, 'scene');
+  const hasLink = Object.hasOwn(body, 'link');
+  const hasDefaults = Object.hasOwn(body, 'defaults');
+  if (!hasScene && !hasLink && !hasDefaults) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '请指定要修改的画布目标');
+  }
+  if (hasScene && hasLink) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '每次只能修改一个目标');
+  }
+  if ((hasScene || hasLink) && !Object.hasOwn(body, 'changes')) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '补丁缺少 changes 字段');
+  }
+  if (!hasScene && !hasLink && Object.hasOwn(body, 'changes')) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '补丁字段无效');
+  }
+
+  if (hasDefaults) {
+    const defaultsAt = '/canvas.json/defaults';
+    requireObject(body.defaults, ['device', 'orientation'], defaultsAt, true);
+    if (data.defaults !== undefined && !object(data.defaults)) {
+      reject(422, 'STRUCTURE_INVALID', defaultsAt, '现有默认值格式无效');
+    }
+    const defaultsChanges = { ...body.defaults };
+    validateDeviceChange(defaultsChanges.device, defaultsAt + '/device');
+    if (Object.hasOwn(defaultsChanges, 'orientation') && defaultsChanges.orientation !== null &&
+        !['portrait', 'landscape'].includes(defaultsChanges.orientation)) {
+      reject(422, 'PATCH_INVALID', defaultsAt + '/orientation', '屏幕方向必须是 portrait 或 landscape');
+    }
+    if (object(data.defaults?.device) && object(defaultsChanges.device)) {
+      defaultsChanges.device = { ...data.defaults.device, ...defaultsChanges.device };
+    }
+    data.defaults ??= {};
+    assignFields(data.defaults, defaultsChanges);
+    if (!Object.keys(data.defaults).length) delete data.defaults;
+  }
+
+  if (!hasScene && !hasLink) return;
+  const scene = hasScene;
   const list = scene ? 'scenes' : 'links';
   const id = scene ? body.scene : body.link;
   const at = '/canvas.json/' + list;
   requireId(id, at);
-  if (scene && Object.hasOwn(body, 'link')) reject(422, 'PATCH_INVALID', at, '每次只能修改一个目标');
   requireObject(body.changes, scene ? sceneFields : ['label'], at);
   if (data[list] !== undefined && !Array.isArray(data[list])) reject(422, 'STRUCTURE_INVALID', at, '目标列表格式无效');
   const index = data[list]?.findIndex(item => item?.id === id) ?? -1;
@@ -144,10 +186,7 @@ function editCanvas(data, body) {
   if (Object.hasOwn(changes, 'x-agent-status') && ![null, 'building', 'ready'].includes(changes['x-agent-status'])) {
     reject(422, 'PATCH_INVALID', at, '画板构建状态无效');
   }
-  if (changes.device !== undefined && changes.device !== null &&
-      (typeof changes.device !== 'string' || changes.device === '')) {
-    requireDevice(changes.device, at + '/' + index + '/device');
-  }
+  validateDeviceChange(changes.device, at + '/' + index + '/device');
   if (object(target.device) && object(changes.device)) {
     changes.device = { ...target.device, ...changes.device };
   }

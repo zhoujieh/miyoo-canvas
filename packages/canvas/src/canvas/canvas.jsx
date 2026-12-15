@@ -4,7 +4,7 @@ import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
-import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition } from './canvas-guides.mjs';
+import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, editingEvent } from '../review/review-tools';
@@ -184,7 +184,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
   });
-  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment });
+  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment, spacing: preview?.spacing });
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
 
   const fitView = useCallback((which, id = selected, animate = false) => {
@@ -456,16 +456,18 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   }
 
   function dragPosition(drag) {
-    return boardDragPosition(drag.board, { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y }, drag.zoom, drag.snap);
+    const grid = boardDragPosition(drag.board, { x: drag.point.x - drag.origin.x, y: drag.point.y - drag.origin.y }, drag.zoom, drag.snap);
+    return snapBoardDrag(grid, drag.board, drag.peers, drag.zoom, drag.snap);
   }
 
   function scheduleBoardDrag(drag) {
     if (drag.frame) return;
     drag.frame = requestAnimationFrame(() => {
       drag.frame = 0;
-      const position = dragPosition(drag);
+      const { position, spacing } = dragPosition(drag);
       setPreview({ id: drag.board.id, position, moving: true,
-        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom, { markers: true }) : null });
+        alignment: drag.snap ? boardAlignment({ ...drag.board, ...position }, drag.peers, drag.zoom, { markers: true }) : null,
+        spacing: drag.snap ? spacing : null });
     });
   }
 
@@ -501,7 +503,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     if (!drag.dragging) return;
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
-    const desired = dragPosition(drag);
+    const { position: desired } = dragPosition(drag);
     if (sameBoardPosition(drag.board, desired)) return;
     const others = [...boardMoves.boards.values()].filter(item => item.id !== drag.board.id);
     const position = nearestBoardPosition(desired, drag.board, others, drag.snap);

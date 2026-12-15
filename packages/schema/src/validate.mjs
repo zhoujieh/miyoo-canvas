@@ -395,6 +395,7 @@ export async function validate(project, {
 
   if (canvas) {
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
+    enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');
     enumValue('theme', canvas.defaults?.theme, '/canvas.json/defaults/theme');
     for (const [index, group] of (canvas.groups ?? []).entries()) {
       const at = '/canvas.json/groups/' + index;

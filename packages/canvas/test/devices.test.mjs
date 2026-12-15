@@ -157,3 +157,21 @@ test('deviceCategoryLabels 与 deviceSelectorCategory 正确识别 手机/平板
   assert.equal(deviceSelectorCategory({ w: 500, h: 900 }), 'custom');
   assert.equal(deviceSelectorCategory('iphone-14', {}, true), 'custom');
 });
+
+test('未单独覆盖的画板跟随画布全局默认设备与方向，显式设置则独立保留，PC 不随全局方向旋转', () => {
+  const defaults = { device: 'iphone-16-pro', orientation: 'landscape' };
+  const inherited = deviceGeometry({ id: 'b1' }, null, defaults);
+  assert.deepEqual([inherited.w, inherited.h, inherited.orientation], [874, 402, 'landscape']);
+
+  // 单独设置设备后不再跟随全局默认设备与方向
+  const customBoard = deviceGeometry({ id: 'b2', device: 'iphone-14' }, null, defaults);
+  assert.deepEqual([customBoard.w, customBoard.h, customBoard.orientation], [390, 844, 'portrait']);
+
+  // 单独设置方向也优先生效
+  const customOrient = deviceGeometry({ id: 'b3', device: 'iphone-14', context: { orientation: 'landscape' } }, null, defaults);
+  assert.deepEqual([customOrient.w, customOrient.h, customOrient.orientation], [844, 390, 'landscape']);
+
+  // 全局默认设为 PC 时忽略横竖屏方向，保持锁定横向尺寸
+  const pcInherited = deviceGeometry({ id: 'b4' }, null, { device: 'desktop', orientation: 'landscape' });
+  assert.deepEqual([pcInherited.w, pcInherited.h, pcInherited.isPc, pcInherited.orientation], [1440, 900, true, 'portrait']);
+});

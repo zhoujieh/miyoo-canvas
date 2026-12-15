@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boardAlignment, boardDragPosition, boardLocalPosition, nearestBoardPosition, setBoardMove } from '../src/canvas/canvas-guides.mjs';
+import {
+  boardAlignment,
+  boardDragPosition,
+  boardLocalPosition,
+  boardSpacing,
+  nearestBoardPosition,
+  setBoardMove,
+  snapBoardDrag,
+} from '../src/canvas/canvas-guides.mjs';
 import { createSceneModel } from '../src/workspace/scene-model.mjs';
 
 test('画板位移按缩放换算，默认吸附 4px，Alt 保留原始坐标', () => {
@@ -57,4 +65,33 @@ test('移动历史支持多步撤销、重做及新分支，保留自动布局�
   const redoB = setBoardMove(redoA, redoA.future.at(-1), true);
   assert.deepEqual(redoB.past.map(entry => [entry.id, entry.before]), [[a.id, null], [b.id, null]]);
   assert.deepEqual(setBoardMove(redoA, { ...b, order: 5 }).future, []);
+});
+
+test('自由拖动支持对齐边与标准间距（48/160/120）轻量磁吸及 Spacing 提示，Alt 可关闭吸附', () => {
+  const peer = { id: 'p1', x: 0, y: 100, w: 390, h: 844 };
+  const board = { id: 'b1', w: 390, h: 844 };
+
+  // 水平靠近标准列间距 160px（0 + 390 + 160 = 550），垂直靠近同排顶边 y = 100
+  const snappedCol = snapBoardDrag({ x: 552, y: 98 }, board, [peer], 1, true);
+  assert.deepEqual(snappedCol.position, { x: 550, y: 100 });
+  assert.deepEqual(snappedCol.spacing, [
+    { id: 'spacing-left', axis: 'x', cross: 522, from: 390, to: 550, label: '160' },
+  ]);
+
+  // 水平靠近紧凑间距 48px（0 + 390 + 48 = 438）
+  const snappedClearance = snapBoardDrag({ x: 440, y: 100 }, board, [peer], 1, true);
+  assert.deepEqual(snappedClearance.position, { x: 438, y: 100 });
+  assert.equal(snappedClearance.spacing[0].label, '48');
+
+  // 垂直靠近标准行间距 120px（100 + 844 + 44 + 120 = 1108）并对齐左边 x = 0
+  const snappedRow = snapBoardDrag({ x: 2, y: 1110 }, board, [peer], 1, true);
+  assert.deepEqual(snappedRow.position, { x: 0, y: 1108 });
+  assert.deepEqual(snappedRow.spacing, [
+    { id: 'spacing-top', axis: 'y', cross: 195, from: 944, to: 1064, label: '120' },
+  ]);
+
+  // Alt 关闭吸附时保留原始浮点位置且不显示间距提示
+  const unsnapped = snapBoardDrag({ x: 552.5, y: 98.5 }, board, [peer], 1, false);
+  assert.deepEqual(unsnapped, { position: { x: 552.5, y: 98.5 }, spacing: [] });
+  assert.deepEqual(boardSpacing({ ...board, x: 550, y: 100 }, [peer]).map(item => item.label), ['160']);
 });

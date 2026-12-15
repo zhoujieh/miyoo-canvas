@@ -175,9 +175,13 @@ export function deviceGeometry(scene, layout, defaults, devices) {
   const isPc = kind === 'pc' || category === 'pc';
   const orientationLocked = Boolean(isPc || size.orientationLocked);
   const defaultOrientation = size.defaultOrientation === 'landscape' ? 'landscape' : 'portrait';
+  const inheritedOrientation = !scene.device &&
+    (defaults?.orientation === 'landscape' || defaults?.orientation === 'portrait')
+    ? defaults.orientation
+    : defaultOrientation;
   const requestedOrientation = scene.context?.orientation === 'landscape' || scene.context?.orientation === 'portrait'
     ? scene.context.orientation
-    : defaultOrientation;
+    : inheritedOrientation;
   const orientation = orientationLocked ? defaultOrientation : requestedOrientation;
   const landscape = orientation === 'landscape';
   const rotated = orientation !== defaultOrientation;

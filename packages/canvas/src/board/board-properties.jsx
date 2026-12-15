@@ -2,8 +2,14 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Selector, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
+import {
+  commitPropertyHistory,
+  executePropertyCommit,
+  executePropertyRestore,
+  planPropertyRestore,
+} from '../canvas/property-history.mjs';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { categoryForDevice, defaultDeviceForCategory, deviceSelectorCategory } from './devices.mjs';
+import { categoryForDevice, defaultDeviceForCategory, deviceGeometry, deviceSelectorCategory } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { Field } from '../ui';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
@@ -23,9 +29,6 @@ const boardGroups = ['基本', '设备'];
 
 const asText = value => value && typeof value === 'object' ? value.w + ' × ' + value.h : value ?? '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const targetOf = (canvas, target) => target.scene
-  ? canvas.scenes?.find(item => item.id === target.scene)
-  : canvas.links?.find(item => item.id === target.link);
 
 export function usePropertyHistory(data, patchDocument) {
   const [history, setHistory] = useState({ past: [], future: [] });
@@ -33,75 +36,79 @@ export function usePropertyHistory(data, patchDocument) {
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
 
-  async function write(target, changes, expected) {
+  async function commit({ target = null, changes = null, defaultsPatch = null, base = {} }) {
+    if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
     busy.current = true;
     setPending(true);
     setNotice('');
     try {
-      return await patchDocument('canvas', { ...target, changes }, expected);
-    } catch {
-      return { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] };
+      const outcome = await executePropertyCommit({
+        data,
+        patchDocument,
+        target,
+        changes,
+        defaultsPatch,
+        base,
+        order: historyOrder(),
+      });
+      if (outcome.ok && outcome.entry) {
+        setHistory(old => commitPropertyHistory(old, outcome.entry));
+      }
+      if (outcome.layoutWarning) {
+        setNotice('相邻画板避让未保存。' + writeMessage(outcome.layoutWarning));
+      }
+      return outcome.result;
     } finally {
       busy.current = false;
       setPending(false);
     }
   }
 
-  async function save(target, changes, base) {
-    if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
-    const before = Object.fromEntries(Object.keys(changes).map(key => [key, base.item[key] ?? null]));
-    const order = historyOrder();
-    const result = await write(target, changes, base.etag);
-    if (result.ok) {
-      const saved = targetOf(result.data, target);
-      const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved[key] ?? null]));
-      if (!same(before, after)) {
-        setHistory(old => ({ past: [...old.past, { target, before, after, order }], future: [] }));
-      }
-    }
-    return result;
+  function save(target, changes, base) {
+    return commit({ target, changes, base });
+  }
+
+  function saveDefaults(defaultsPatch, sceneClear, base) {
+    return commit({
+      target: sceneClear ? { scene: sceneClear.scene } : null,
+      changes: sceneClear?.changes ?? null,
+      defaultsPatch,
+      base,
+    });
   }
 
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
     if (!entry || busy.current) return false;
-    const current = targetOf(data.canvas, entry.target);
-    const expected = redo ? entry.before : entry.after;
-    if (!current || Object.entries(expected).some(([key, value]) => !same(value, current[key] ?? null))) {
+    const check = planPropertyRestore(entry, data, redo);
+    if (!check.ok) {
       setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
       return true;
     }
-    const changes = { ...(redo ? entry.after : entry.before) };
-    if (changes.device && typeof changes.device === 'object' && current.device && typeof current.device === 'object') {
-      // 旧设备对象里的未知键会在服务端合并时保留，无需重新送入白名单校验。
-      changes.device = Object.fromEntries(Object.entries(changes.device).filter(([key, value]) =>
-        key === 'w' || key === 'h' || key.startsWith('x-') || !same(value, current.device[key])));
-    }
-    if (Object.hasOwn(changes, 'context') && changes.context && typeof changes.context === 'object' &&
-        current.context && typeof current.context === 'object') {
-      const nextContext = {};
-      for (const [key, value] of Object.entries(changes.context)) {
-        if (!same(value, current.context[key])) nextContext[key] = value;
+    busy.current = true;
+    setPending(true);
+    setNotice('');
+    void executePropertyRestore({ entry, data, patchDocument, redo }).then(outcome => {
+      if (outcome.ok) {
+        setHistory(old => commitPropertyHistory(old, entry, redo, historyOrder()));
+      } else if (outcome.reason === 'stale') {
+        setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
+      } else {
+        setNotice(writeMessage(outcome.result));
       }
-      for (const key of Object.keys(current.context)) {
-        if (!Object.hasOwn(changes.context, key)) nextContext[key] = null;
-      }
-      changes.context = nextContext;
-    }
-    void write(entry.target, changes, data.etags.canvas).then(result => {
-      if (!result.ok) setNotice(writeMessage(result));
-      else setHistory({
-        past: redo ? [...past, entry] : past.slice(0, -1),
-        future: redo ? future.slice(0, -1) : [...future, { ...entry, undone: historyOrder() }],
-      });
+    }).finally(() => {
+      busy.current = false;
+      setPending(false);
     });
     return true;
   }
 
   return {
-    save, restore, report: result => setNotice(writeMessage(result)), canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
-    undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone };
+    save, saveDefaults, restore, report: result => setNotice(writeMessage(result)),
+    canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
+    undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
+  };
 }
 
 function deviceValue(text) {
@@ -210,14 +217,24 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     if (!Number.isFinite(base)) return;
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 }));
   }
-  function device({ board, data, stack, onSelect, onCategory, onOrientation }) {
+  function device({ board, data, stack, followingDefault, onSelect, onCategory, onOrientation, onFollowDefault, onSetAsDefault }) {
     const raw = draft?.values.device;
     const hasDraftSize = raw !== undefined;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
     const nonDeviceDirty = Boolean(draft && Object.keys(draft.values).some(key => key !== 'device'));
+    const defaultDevice = data.canvas.defaults?.device ?? 'phone';
+    const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
+    const canSetAsDefault = !history.pending && !nonDeviceDirty && (
+      hasDraftSize || (
+        !followingDefault && (
+          !same(item.device ?? defaultDevice, defaultDevice) ||
+          board.device.orientation !== defaultGeometry.orientation
+        )
+      )
+    );
     return <>
       <DeviceSelector
-        device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
+        device={item.device ?? defaultDevice}
         customDevices={data.devices}
         orientation={board.device.orientation}
         isPc={board.device.isPc}
@@ -225,11 +242,15 @@ function PropertyForm({ target, item, fields, etag, history, className, children
         width={w}
         height={h ?? board.h}
         hasDraftSize={hasDraftSize}
+        followingDefault={followingDefault}
+        canSetAsDefault={canSetAsDefault}
         disabled={history.pending || nonDeviceDirty}
         readOnly={history.pending}
         onCategory={nextCategory => onCategory(nextCategory, () => clearKey('device'))}
         onSelect={onSelect}
         onOrientation={onOrientation}
+        onFollowDefault={() => onFollowDefault(() => clearKey('device'))}
+        onSetAsDefault={() => onSetAsDefault(raw, () => clearKey('device'), setErrors)}
         onWidthChange={event => change('device', event.target.value + ' × ' + (h ?? board.h))}
         onHeightChange={event => change('device', w + ' × ' + event.target.value)}
         onWidthKeyDown={event => stepDimension(event, w, next => change('device', next + ' × ' + (h ?? board.h)))}
@@ -277,6 +298,7 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
   if (!item) return null;
   const etag = data.etags.canvas;
   const board = boards.get(id);
+  const followingDefault = !item.device && !item.context?.orientation;
   const section = (title, content) => <InspectorSection title={title} expanded={expanded.includes(title)}
     onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}>
     {content}
@@ -289,9 +311,60 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     if (orientation === board.device.orientation) return;
     const base = { item, etag };
     const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
-    const next = orientation === defaultOrientation && !item.context?.orientation ? null : orientation;
+    if (!item.device) {
+      const currentDevice = data.canvas.defaults?.device ?? 'phone';
+      const changes = {
+        device: currentDevice,
+        context: { orientation: orientation === defaultOrientation ? null : orientation },
+      };
+      const result = await history.save({ scene: id }, changes, base);
+      if (!result.ok) history.report(result);
+      return;
+    }
+    const next = orientation === defaultOrientation ? null : orientation;
     const result = await history.save({ scene: id }, { context: { orientation: next } }, base);
     if (!result.ok) history.report(result);
+  }
+  async function followDefault(clearDeviceDraft) {
+    clearDeviceDraft?.();
+    if (followingDefault) return;
+    const changes = { device: null };
+    if (item.context?.orientation !== undefined) changes.context = { orientation: null };
+    const result = await history.save({ scene: id }, changes, { item, etag });
+    if (!result.ok) history.report(result);
+  }
+  async function setAsDefault(rawDraftDevice, clearDeviceDraft, setDeviceErrors) {
+    let nextDevice = item.device ?? data.canvas.defaults?.device ?? 'phone';
+    let nextOrientation;
+    if (rawDraftDevice !== undefined) {
+      const trimmed = rawDraftDevice.trim();
+      if (!trimmed) {
+        setDeviceErrors?.({ device: '请输入有效的宽 × 高。' });
+        return;
+      }
+      try {
+        nextDevice = deviceValue(trimmed);
+      } catch (error) {
+        setDeviceErrors?.({ device: error.message });
+        return;
+      }
+      nextOrientation = null;
+    } else {
+      const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
+      nextOrientation = (board.device.isPc || board.device.orientationLocked)
+        ? null
+        : (board.device.orientation === defaultOrientation ? null : board.device.orientation);
+    }
+    const sceneClear = followingDefault ? null : {
+      scene: id,
+      changes: {
+        device: null,
+        ...(item.context?.orientation !== undefined ? { context: { orientation: null } } : {}),
+      },
+    };
+    const result = await history.saveDefaults({ device: nextDevice, orientation: nextOrientation }, sceneClear, { item, etag });
+    if (result.ok) clearDeviceDraft?.();
+    else history.report(result);
   }
   function selectDevice(next) {
     void saveDevice(next, { item, etag });
@@ -320,7 +393,11 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div></>)}
-        {section('设备', device({ board, data, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation }))}
+        {section('设备', device({
+          board, data, stack, followingDefault,
+          onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,
+          onFollowDefault: followDefault, onSetAsDefault: setAsDefault,
+        }))}
       </>}
     </PropertyForm>
   </VStack>;

@@ -163,6 +163,14 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   stroke-linecap: butt;
 }
 .ui-alignment-layer circle { fill: currentColor; }
+.ui-alignment-layer .canvas-spacing-guide line[data-board-spacing-cap] { stroke-dasharray: none; }
+.ui-alignment-layer .canvas-spacing-guide rect { fill: var(--colors-inspect); }
+.ui-alignment-layer .canvas-spacing-guide text {
+  fill: var(--colors-on-primary);
+  font: var(--typography-mono-sm);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .ui-annotation-presence { position: fixed; inset: 0; z-index: 1000; pointer-events: none; }
 .ui-annotation-presence { transform-origin: var(--annotation-origin, center); }
 

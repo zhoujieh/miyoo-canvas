@@ -547,3 +547,44 @@ test('context 字段支持部分合并、null 删除及横竖屏与状态栏色�
   assert.equal(s4.context.tabBar, undefined);
   assert.equal(s4.context.navigation, undefined);
 });
+
+test('canvas.defaults 支持设置全局默认设备与方向，并可与单板跟随恢复原子提交', async t => {
+  const { get, send } = await fixture(t);
+  const { etags } = await get();
+
+  for (const bad of [
+    { defaults: { orientation: 'sideways' } },
+    { defaults: { device: { w: 0, h: 800 } } },
+    { defaults: { unknown: true } },
+    { defaults: { device: 'iphone-14' }, changes: { title: 'x' } },
+  ]) {
+    const res = await send('canvas', etags.canvas, bad);
+    assert.equal(res.status, 422, JSON.stringify(bad));
+  }
+
+  // 仅更新 defaults，保留原有 defaults.theme
+  const d1 = await send('canvas', etags.canvas, {
+    defaults: { device: 'iphone-16-pro', orientation: 'landscape' },
+  });
+  assert.equal(d1.status, 200);
+  assert.deepEqual(d1.body.data.defaults, { device: 'iphone-16-pro', theme: 'light', orientation: 'landscape' });
+
+  // 原子设置 defaults 并清除当前画板独立覆盖使其恢复跟随
+  const d2 = await send('canvas', d1.body.etag, {
+    defaults: { device: { w: 480, h: 960 }, orientation: null },
+    scene,
+    changes: { device: null, context: { orientation: null } },
+  });
+  assert.equal(d2.status, 200);
+  assert.deepEqual(d2.body.data.defaults, { device: { w: 480, h: 960 }, theme: 'light' });
+  const updatedScene = d2.body.data.scenes.find(item => item.id === scene);
+  assert.equal(updatedScene.device, undefined);
+  assert.equal(updatedScene.context.orientation, undefined);
+
+  // 清空 defaults.device 后保留原有 defaults.theme
+  const d3 = await send('canvas', d2.body.etag, {
+    defaults: { device: null },
+  });
+  assert.equal(d3.status, 200);
+  assert.deepEqual(d3.body.data.defaults, { theme: 'light' });
+});

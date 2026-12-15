@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { flowLayout } from '../src/flow/flow-layout.mjs';
+import { findFlowPlacement, flowLayout } from '../src/flow/flow-layout.mjs';
+import { createSceneModel } from '../src/workspace/scene-model.mjs';
 
 const link = ([from, to]) => ({ from, to });
 const board = (id, parent) => ({ id, parent, w: 200, h: 100 });
@@ -41,4 +42,41 @@ test('场景组上下堆叠，跨组正向边也向右', () => {
   const result = flowLayout([board('a', 'flow'), board('b', 'flow'), board('c', 'state')],
     ['ab', 'bc'].map(link), { x: 24, y: 72, columnGap: 190, rowGap: 130, groupGap: 150 });
   assert.deepEqual(result, { a: { x: 24, y: 72 }, b: { x: 414, y: 72 }, c: { x: 804, y: 366 } });
+});
+
+test('findFlowPlacement 与画布场景模型对新增未定位板按同流右排、分支新开行且不重叠落位', () => {
+  const siblings = [
+    { id: 's1', x: 0, y: 0, w: 390, h: 844 },
+    { id: 's2', x: 550, y: 0, w: 390, h: 1100 },
+  ];
+  // 同流右排
+  assert.deepEqual(
+    findFlowPlacement({ boardId: 's3', w: 390, h: 844, siblings, links: [{ from: 's2', to: 's3' }] }),
+    { x: 550 + 390 + 160, y: 0 },
+  );
+  // s1 已有右侧 s2（更高 1100），新分支 s4 往下新开一行且跳过 s2 底部避免重叠
+  assert.deepEqual(
+    findFlowPlacement({ boardId: 's4', w: 390, h: 844, siblings, links: [{ from: 's1', to: 's4' }] }),
+    { x: 550, y: 1100 + 44 + 120 },
+  );
+
+  // 验证 createSceneModel 在画布内对未定位流程板遵循同一规则且无重叠
+  const model = createSceneModel({
+    groups: [{ id: 'g', kind: 'flow', title: '流程' }],
+    pages: [],
+    scenes: [
+      { id: 'a', parent: 'g', device: 'phone' },
+      { id: 'b', parent: 'g', device: 'phone' },
+      { id: 'c', parent: 'g', device: 'phone' },
+    ],
+    links: [
+      { id: 'l1', from: 'a', to: 'b' },
+      { id: 'l2', from: 'a', to: 'c' },
+    ],
+  }, {}, {});
+  const boards = ['a', 'b', 'c'].map(id => model.boards.get(id));
+  assert.equal(boards[1].x, boards[0].x + 390 + 160);
+  assert.equal(boards[1].y, boards[0].y);
+  assert.equal(boards[2].x, boards[1].x);
+  assert.equal(boards[2].y, boards[0].y + 844 + 44 + 120);
 });

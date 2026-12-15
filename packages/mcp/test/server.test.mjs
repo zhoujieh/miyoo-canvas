@@ -1013,3 +1013,30 @@ test('Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 MCP �
     }
   }
 });
+
+test('MCP resolveBoardSize 继承 canvas.defaults 设备与方向，computeAutoPosition 处理较高遮挡分支不重叠', () => {
+  const canvas = {
+    defaults: { device: 'iphone-16-pro', orientation: 'landscape' },
+    groups: [{ id: 'g', kind: 'flow', title: '流程' }],
+    scenes: [
+      { id: 'root', parent: 'g' },
+      { id: 'tall-branch', parent: 'g', device: { w: 390, h: 1300 } },
+    ],
+    links: [
+      { id: 'l1', from: 'root', to: 'tall-branch' },
+      { id: 'l2', from: 'root', to: 'branch-2' },
+    ],
+  };
+  assert.deepEqual(resolveBoardSize({ id: 'new-board' }, canvas, undefined), { w: 874, h: 402 });
+  assert.deepEqual(resolveBoardSize({ id: 'custom-board', device: 'iphone-14' }, canvas, undefined), { w: 390, h: 844 });
+
+  const pos = computeAutoPosition({
+    canvas,
+    layout: { nodes: { root: { x: 0, y: 0 }, 'tall-branch': { x: 874 + 160, y: 0 } } },
+    boardId: 'branch-2',
+    parent: 'g',
+    w: 874,
+    h: 402,
+  });
+  assert.deepEqual(pos, { x: 874 + 160, y: 1300 + 44 + 120 });
+});

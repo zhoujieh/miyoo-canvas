@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { computeLayoutAvoidance, resolveLocalAvoidance } from '../src/canvas/board-avoidance.mjs';
+import {
+  commitPropertyHistory,
+  executePropertyCommit,
+  executePropertyRestore,
+  planPropertyRestore,
+} from '../src/canvas/property-history.mjs';
+import { createSceneModel } from '../src/workspace/scene-model.mjs';
+
+test('局部避让：变宽向右顺推并级联，变高向下顺推，未遮挡行/分组及左侧/上方保持不动', () => {
+  const boards = [
+    { id: 'left', x: 0, y: 100, w: 300, h: 400 },
+    { id: 'target', x: 460, y: 100, w: 390, h: 844 },
+    { id: 'right-1', x: 920, y: 100, w: 390, h: 844 },
+    { id: 'right-2', x: 1380, y: 100, w: 390, h: 844 },
+    { id: 'below', x: 460, y: 1040, w: 390, h: 600 },
+    { id: 'other-row', x: 1800, y: 1200, w: 390, h: 400 },
+    { id: 'other-group-row', x: 0, y: 1800, w: 390, h: 400 },
+  ];
+
+  // target 从 390×844 变为 768×1024：右侧与下方均侵入 < 48px 安全间距
+  const wide = resolveLocalAvoidance(boards, [{ id: 'target', w: 768, h: 1024 }]);
+  // right-1 原距 920 - (460 + 390) = 70px（<=160），推至 460 + 768 + 70 = 1298
+  // right-2 原距 1380 - (920 + 390) = 70px，级联推至 1298 + 390 + 70 = 1758
+  // below 原距 1040 - (100 + 844 + 44) = 52px（<=120），推至 100 + 1024 + 44 + 52 = 1220
+  assert.deepEqual(wide.positions, {
+    'right-1': { x: 1298, y: 100 },
+    'right-2': { x: 1758, y: 100 },
+    below: { x: 460, y: 1220 },
+  });
+  assert.equal(wide.movedIds.includes('left'), false);
+  assert.equal(wide.movedIds.includes('other-row'), false);
+  assert.equal(wide.movedIds.includes('other-group-row'), false);
+
+  // target 改小时邻居保持原地不动，不自动吸回
+  const shrunk = resolveLocalAvoidance(boards, [{ id: 'target', w: 320, h: 640 }]);
+  assert.deepEqual(shrunk, { positions: {}, before: {}, movedIds: [] });
+});
+
+test('局部避让支持多画板同时变大（为 #51 批量改尺寸预留）', () => {
+  const boards = [
+    { id: 'a', x: 0, y: 0, w: 390, h: 844 },
+    { id: 'b', x: 550, y: 0, w: 390, h: 844 },
+    { id: 'c', x: 1100, y: 0, w: 390, h: 844 },
+  ];
+  // a 和 b 同时变为 768×1024（两者各自保持原位且把 c 往右推，a 还把 b 推开或 b 作为 fixed 保留由多选调用方/算法处理）
+  // 单行场景中 a(0, 768) 固定、c(1100) 非 fixed：b 变宽后从 550+768=1318 挡住 c
+  const res = resolveLocalAvoidance(boards, [
+    { id: 'a', w: 500, h: 844 },
+    { id: 'b', w: 768, h: 1024 },
+  ]);
+  assert.deepEqual(res.positions, {
+    c: { x: 550 + 768 + 160, y: 0 },
+  });
+});
+
+function createMemoryHarness(initialCanvas, initialLayout, devices = {}) {
+  const state = {
+    data: {
+      canvas: structuredClone(initialCanvas),
+      view: structuredClone(initialCanvas),
+      layout: structuredClone(initialLayout),
+      devices,
+      etags: { canvas: 'c-1', layout: 'l-1' },
+    },
+  };
+  let seq = 1;
+  async function patchDocument(kind, body, expectedEtag) {
+    if (expectedEtag && expectedEtag !== state.data.etags[kind]) {
+      return { ok: false, status: 409, diagnostics: [{ level: 'error', message: 'ETAG_CONFLICT' }] };
+    }
+    if (kind === 'canvas') {
+      const next = structuredClone(state.data.canvas);
+      if (body.defaults) {
+        next.defaults ??= {};
+        for (const [k, v] of Object.entries(body.defaults)) {
+          if (v === null) delete next.defaults[k];
+          else next.defaults[k] = v;
+        }
+        if (!Object.keys(next.defaults).length) delete next.defaults;
+      }
+      if (body.scene) {
+        const target = next.scenes.find(s => s.id === body.scene);
+        for (const [k, v] of Object.entries(body.changes)) {
+          if (v === null) delete target[k];
+          else if (k === 'context' && typeof v === 'object') {
+            target.context ??= {};
+            for (const [ck, cv] of Object.entries(v)) {
+              if (cv === null) delete target.context[ck];
+              else target.context[ck] = cv;
+            }
+            if (!Object.keys(target.context).length) delete target.context;
+          } else target[k] = v;
+        }
+      }
+      state.data = { ...state.data, canvas: next, view: next, etags: { ...state.data.etags, canvas: 'c-' + (++seq) } };
+      return { ok: true, status: 200, data: structuredClone(next) };
+    }
+    if (kind === 'layout') {
+      const next = structuredClone(state.data.layout);
+      next.nodes ??= {};
+      for (const [id, node] of Object.entries(body.nodes)) {
+        if (node === null) delete next.nodes[id];
+        else next.nodes[id] = { ...next.nodes[id], ...node };
+      }
+      state.data = { ...state.data, layout: next, etags: { ...state.data.etags, layout: 'l-' + (++seq) } };
+      return { ok: true, status: 200, data: structuredClone(next) };
+    }
+    throw new Error('unsupported kind: ' + kind);
+  }
+  return { state, patchDocument };
+}
+
+test('改尺寸触发局部避让并写入单条复合撤销记录：一步撤销/重做同步还原尺寸与邻居位移（含未定位板 null）', async () => {
+  const initialCanvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', parent: 'g1', source: { kind: 'placeholder' } },
+      { id: 'b2', parent: 'g1', source: { kind: 'placeholder' } },
+      { id: 'other', parent: 'g1', device: 'iphone-14', source: { kind: 'placeholder' } },
+    ],
+    links: [{ id: 'l1', from: 'b1', to: 'b2' }],
+  };
+  // b1 手工在 (0,0)，b2 未定位（同流右排落在 x = 390 + 160 = 550），other 位于另一行保持静止
+  const initialLayout = { nodes: { g1: { x: 24, y: 72 }, b1: { x: 0, y: 0 }, other: { x: 0, y: 1200 } } };
+  const initialModel = createSceneModel(initialCanvas, initialLayout, {});
+  const initialB2 = initialModel.boards.get('b2');
+  assert.equal(initialB2.placed, undefined);
+
+  const { state, patchDocument } = createMemoryHarness(initialCanvas, initialLayout);
+  let history = { past: [], future: [] };
+
+  // 将 b1 改为 desktop (1440×900)，会推开自动摆放的 b2，但不影响另一行的 other (0, 1200)
+  const commitRes = await executePropertyCommit({
+    data: state.data,
+    patchDocument,
+    target: { scene: 'b1' },
+    changes: { device: 'desktop' },
+    base: { item: state.data.canvas.scenes[0], etag: state.data.etags.canvas },
+    order: 1,
+  });
+  assert.equal(commitRes.ok, true);
+  assert.ok(commitRes.entry?.layout, '应记录连带的局部避让位移');
+  history = commitPropertyHistory(history, commitRes.entry);
+
+  assert.equal(state.data.canvas.scenes[0].device, 'desktop');
+  assert.ok(state.data.layout.nodes.b2.x > 1440);
+  assert.deepEqual(state.data.layout.nodes.other, { x: 0, y: 1200 });
+
+  // 一步撤销：同时恢复 b1 的 device=null 与 b2 在 layout.json 中的缺省状态（删除节点回到 null）
+  const undoRes = await executePropertyRestore({ entry: history.past.at(-1), data: state.data, patchDocument, redo: false });
+  assert.equal(undoRes.ok, true);
+  history = commitPropertyHistory(history, history.past.at(-1), false, 2);
+
+  assert.equal(state.data.canvas.scenes[0].device, undefined);
+  assert.equal(Object.hasOwn(state.data.layout.nodes, 'b2'), false);
+
+  // 一步重做：再次恢复 desktop 与推开后的 b2 位置
+  const redoRes = await executePropertyRestore({ entry: history.future.at(-1), data: state.data, patchDocument, redo: true });
+  assert.equal(redoRes.ok, true);
+  assert.equal(state.data.canvas.scenes[0].device, 'desktop');
+  assert.ok(state.data.layout.nodes.b2.x > 1440);
+});
+
+test('设为画布默认同步更新跟随板并避让邻居、保留独立覆盖板，支持一步撤销；外部修改布局后安全中止撤销', async () => {
+  const initialCanvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
+    pages: [],
+    scenes: [
+      { id: 'b1', parent: 'g1', device: 'tablet', source: { kind: 'placeholder' } },
+      { id: 'follow', parent: 'g1', source: { kind: 'placeholder' } },
+      { id: 'neighbor', parent: 'g1', source: { kind: 'placeholder' } },
+      { id: 'custom', parent: 'g1', device: 'iphone-se', source: { kind: 'placeholder' } },
+    ],
+  };
+  const initialLayout = {
+    nodes: {
+      b1: { x: 0, y: 0 },
+      follow: { x: 1000, y: 0 },
+      neighbor: { x: 1500, y: 0 },
+      custom: { x: 0, y: 1300 },
+    },
+  };
+  const { state, patchDocument } = createMemoryHarness(initialCanvas, initialLayout);
+
+  // 点击「设为画布默认」把 b1(tablet 768×1024) 设为默认并清除 b1 自身覆盖
+  const commitRes = await executePropertyCommit({
+    data: state.data,
+    patchDocument,
+    target: { scene: 'b1' },
+    changes: { device: null },
+    defaultsPatch: { device: 'tablet', orientation: null },
+    base: { item: state.data.canvas.scenes[0], etag: state.data.etags.canvas },
+    order: 10,
+  });
+  assert.equal(commitRes.ok, true);
+  assert.equal(state.data.canvas.defaults.device, 'tablet');
+  assert.equal(state.data.canvas.scenes[0].device, undefined);
+  assert.equal(state.data.canvas.scenes.find(s => s.id === 'custom').device, 'iphone-se');
+
+  const modelAfter = createSceneModel(state.data.canvas, state.data.layout, {});
+  assert.deepEqual([modelAfter.boards.get('follow').w, modelAfter.boards.get('follow').h], [768, 1024]);
+  assert.deepEqual([modelAfter.boards.get('custom').w, modelAfter.boards.get('custom').h], [375, 667]);
+  assert.ok(state.data.layout.nodes.neighbor.x >= 1000 + 768 + 48, 'follow 变大后应推开 neighbor');
+
+  // 若外部拖动修改了 neighbor 位置，planPropertyRestore 应安全拒绝，不覆盖外部修改
+  const drifted = structuredClone(state.data);
+  drifted.layout.nodes.neighbor.x = 2600;
+  assert.deepEqual(planPropertyRestore(commitRes.entry, drifted, false), { ok: false, reason: 'stale' });
+
+  // 正常一步撤销：恢复 defaults、b1 独立设备、follow 原尺寸及 neighbor 原位置
+  const undoRes = await executePropertyRestore({ entry: commitRes.entry, data: state.data, patchDocument, redo: false });
+  assert.equal(undoRes.ok, true);
+  assert.equal(state.data.canvas.defaults, undefined);
+  assert.equal(state.data.canvas.scenes[0].device, 'tablet');
+  assert.equal(state.data.layout.nodes.neighbor.x, 1500);
+});
+
+test('computeLayoutAvoidance 忽略纯缩小改动与无关布局计算', () => {
+  const beforeCanvas = {
+    groups: [{ id: 'g1', kind: 'flow' }],
+    scenes: [
+      { id: 'a', parent: 'g1', device: 'desktop' },
+      { id: 'b', parent: 'g1', device: 'phone' },
+    ],
+  };
+  const afterCanvas = {
+    groups: [{ id: 'g1', kind: 'flow' }],
+    scenes: [
+      { id: 'a', parent: 'g1', device: 'phone' },
+      { id: 'b', parent: 'g1', device: 'phone' },
+    ],
+  };
+  const layout = { nodes: { a: { x: 0, y: 0 }, b: { x: 1600, y: 0 } } };
+  assert.deepEqual(computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout }), { after: {}, before: {}, movedIds: [] });
+});

@@ -728,7 +728,94 @@ try {
     await perfApp?.close();
     await removeTempDir(perfRoot);
   }
-  console.log('实测 P24a 设备容器 E2E 全量检查通过（三类选择器、横竖屏热切换不重载、安全区交付与超时回退、代理改写与超限/关闭提示、像素级状态栏自适应对比度 >= 4.5:1、14板平移帧预算）');
+
+  // 10. 验证 #50：全局默认设备融合进设备区块（设为画布默认/跟随画布默认）、改尺寸局部避让与 Cmd+Z 一步撤销
+  const defaultsRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-issue50-defaults-'));
+  let defaultsApp;
+  try {
+    const defCanvasDir = path.join(defaultsRoot, 'project', 'canvas');
+    const defChromeDir = path.join(defaultsRoot, 'chrome');
+    await Promise.all([mkdir(defCanvasDir, { recursive: true }), mkdir(defChromeDir, { recursive: true })]);
+    await writeFile(path.join(defCanvasDir, 'canvas.json'), JSON.stringify({
+      schema: 'miyoo/0',
+      title: '全局默认与局部避让',
+      groups: [{ id: 'flow-g', kind: 'flow', title: '流程' }],
+      scenes: [
+        { id: 'b-leader', title: '主流程页', parent: 'flow-g', source: { kind: 'placeholder' } },
+        { id: 'b-neighbor', title: '右侧邻居', parent: 'flow-g', device: 'phone', source: { kind: 'placeholder' } },
+        { id: 'b-follow', title: '跟随默认页', parent: 'flow-g', source: { kind: 'placeholder' } },
+        { id: 'b-custom', title: '独立尺寸页', parent: 'flow-g', device: 'iphone-se', source: { kind: 'placeholder' } },
+      ],
+    }, null, 2));
+    await writeFile(path.join(defCanvasDir, 'layout.json'), JSON.stringify({
+      schema: 'miyoo/0',
+      view: { focus: 'flow-g' },
+      nodes: {
+        'flow-g': { x: 0, y: 0 },
+        'b-leader': { x: 0, y: 0 },
+        'b-neighbor': { x: 500, y: 0 },
+        'b-follow': { x: 0, y: 1200 },
+        'b-custom': { x: 1100, y: 1200 },
+      },
+    }, null, 2));
+    defaultsApp = await start({ project: path.join(defaultsRoot, 'project'), port: 0 });
+    await withBrowser(defChromeDir, async b => {
+      await b.call('Page.navigate', { url: defaultsApp.origin + '/' + defaultsApp.slug + '/' });
+      await b.wait('[data-board="b-leader"]');
+      await b.click('button[aria-label="显示全部"]');
+      await delay(250);
+      await b.evaluate(() => document.querySelector('[data-board="b-leader"] [data-testid="board-title-info"]')?.click());
+      await b.wait('#canvas-inspector:not([inert])');
+      await b.wait('.ui-board-properties button[role="radio"][data-value="tablet"]');
+      await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
+      await waitFor(() => b.evaluate(() => {
+        const leader = document.querySelector('[data-board="b-leader"] .device-content');
+        const node = document.querySelector('[data-board="b-neighbor"]')?.closest('.react-flow__node');
+        const match = /translate(?:3d)?\(([-0-9.]+)px/.exec(node?.style.transform || '');
+        const x = match ? Number(match[1]) : 0;
+        return leader?.offsetWidth === 820 && leader?.offsetHeight === 1180 && x >= 820 + 48;
+      }), 'b-leader 变宽后 b-neighbor 触发局部避让');
+      const pushedPos = await b.evaluate(() =>
+        fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json()).then(d => d.layout.nodes['b-neighbor']));
+      assert.ok(pushedPos.x >= 820 + 48, `b-neighbor 应向右推至 >= 868，实测 ${pushedPos.x}`);
+
+      await b.click('[data-board-set-default]');
+      await waitFor(() => b.evaluate(() => {
+        const follow = document.querySelector('[data-board="b-follow"] .device-content');
+        const custom = document.querySelector('[data-board="b-custom"] .device-content');
+        return follow?.offsetWidth === 820 && follow?.offsetHeight === 1180 &&
+          custom?.offsetWidth === 375 && custom?.offsetHeight === 667;
+      }), '设为画布默认后跟随板同步变为 820×1180，独立画板保持 375×667');
+
+      await b.focus(plane);
+      await b.key('z', 4);
+      await waitFor(() => b.evaluate(() => {
+        const follow = document.querySelector('[data-board="b-follow"] .device-content');
+        return follow?.offsetWidth === 390 && follow?.offsetHeight === 844;
+      }), 'Cmd+Z 撤销设为画布默认，跟随板恢复 390×844');
+
+      await b.key('z', 4);
+      await waitFor(() => b.evaluate(() => {
+        const leader = document.querySelector('[data-board="b-leader"] .device-content');
+        return leader?.offsetWidth === 390 && leader?.offsetHeight === 844;
+      }), 'Cmd+Z 再撤销一次恢复 b-leader 尺寸');
+      const restoredPos = await b.evaluate(() =>
+        fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json()).then(d => d.layout.nodes['b-neighbor']));
+      assert.deepEqual(restoredPos, { x: 500, y: 0 }, 'Cmd+Z 应一步同步还原邻居画板位移');
+
+      await b.evaluate(() => document.querySelector('[data-board="b-custom"] [data-testid="board-title-info"]')?.click());
+      await b.wait('[data-board-follow-default]');
+      await b.click('[data-board-follow-default]');
+      await waitFor(() => b.evaluate(() => {
+        const custom = document.querySelector('[data-board="b-custom"] .device-content');
+        return custom?.offsetWidth === 390 && custom?.offsetHeight === 844;
+      }), '点击跟随画布默认后独立画板恢复跟随全局默认 390×844');
+    });
+  } finally {
+    await defaultsApp?.close();
+    await removeTempDir(defaultsRoot);
+  }
+  console.log('实测 P24a 设备容器及 #50 全局默认设备/局部避让/撤销 E2E 全量检查通过');
 } finally {
   await app?.close();
   upstream.close();
