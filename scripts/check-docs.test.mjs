@@ -132,3 +132,25 @@ test('双指针均删除后仍要求根 AGENTS.md 存在且有内容', async () 
     assert.ok(errors.some(e => e.includes('AGENTS.md')));
   }
 });
+
+test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截真实非法文件', async () => {
+  const cleanFiles = {
+    'AGENTS.md': '# 规则\n',
+    'docs/.DS_Store': 'finder-meta',
+    'docs/tasks/.DS_Store': 'finder-meta',
+    'docs/results/canvas/.DS_Store': 'finder-meta',
+    'docs/release/.DS_Store': 'finder-meta',
+    'docs/results/canvas/Thumbs.db': 'thumbs-meta',
+  };
+  assert.deepEqual(await withTempDocsRepo(cleanFiles, dir => docGovernanceViolations(dir)), []);
+  assert.deepEqual(await withTempDocsRepo(cleanFiles, dir => docGovernanceViolations(dir, { strictLegacy: true })), []);
+
+  const badErrors = await withTempDocsRepo({
+    ...cleanFiles,
+    'docs/extra.md': '# stray\n',
+    'docs/results/canvas/shot.png': 'binary',
+  }, dir => docGovernanceViolations(dir));
+  assert.ok(badErrors.some(e => e.includes('docs/extra.md')));
+  assert.ok(badErrors.some(e => e.includes('docs/results/canvas/shot.png')));
+  assert.equal(badErrors.length, 2);
+});
