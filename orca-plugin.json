@@ -7,16 +7,27 @@
   "description": "面向 AI Coding 与全链路产品的可视化交互画布：本地服务、MCP 接入与按需增量建板。",
   "icon": "assets/icon-512.png",
   "engines": { "orca": ">=1.4.276" },
+  "pluginApi": 1,
   "main": "worker/main.mjs",
   "capabilities": [{ "kind": "workspace:read" }],
   "contributes": {
+    "panels": [
+      {
+        "id": "miyoo-status",
+        "title": "MiYoo ux Canvas",
+        "icon": "layers",
+        "entry": "worker/panel.tsx",
+        "ui": "components"
+      }
+    ],
     "commands": [
+      { "id": "miyoo.canvas.openPanel", "title": "MiYoo Canvas: 打开状态与更新面板" },
       { "id": "miyoo.canvas.status", "title": "MiYoo Canvas: 查看状态" },
       { "id": "miyoo.canvas.openOrcaTab", "title": "MiYoo Canvas: 在 Orca 标签页打开画布" },
       { "id": "miyoo.canvas.openSystem", "title": "MiYoo Canvas: 在系统浏览器打开画布" }
     ],
     "statusBarItems": [
-      { "id": "miyoo-status", "text": "MiYoo", "icon": "layers", "tooltip": "MiYoo Canvas 状态", "command": "miyoo.canvas.status" }
+      { "id": "miyoo-status", "text": "MiYoo", "icon": "layers", "tooltip": "MiYoo Canvas 状态", "command": "miyoo.canvas.openPanel" }
     ],
     "mcpServers": [
       {
