@@ -436,7 +436,9 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
   }).state;
   const verifyHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
   assert.match(verifyHtml, /刷新验收/);
-  assert.match(verifyHtml, /标记已验证/);
+  assert.match(verifyHtml, /data-change-item-more="style:cart::button\.buy::borderRadius"/);
+  assert.match(verifyHtml, /data-change-item-more="comment:a-count"/);
+  assert.doesNotMatch(verifyHtml, /ui-verify-button/);
 
   // 补评后进入返修按钮
   state = addSheetFollowUpReply(state, 'comment:a-count', { id: 'r-2', text: '仍然没显示件数' });
@@ -556,8 +558,8 @@ test('#28 同批部分完成时保留处理中条目和刷新验收入口', asyn
   });
   const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, onRefreshCurrentPage() {} }));
   assert.equal(deriveSheetSummary(state).remaining, 2);
-  assert.match(html, /处理中/);
-  assert.equal(html.match(/标记已验证/g)?.length, 1);
+  assert.match(html, /data-unified-state="processing"/);
+  assert.match(html, /data-change-item-more="style-0"/);
   assert.match(html, /刷新验收/);
 });
 
@@ -809,8 +811,8 @@ test('#39 仅未发送的样式草稿行提供单条删除按钮，且 deleteSty
   });
   const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state }));
   assert.match(html, /data-change-item-more="style:cart::#title::fontSize"/);
-  assert.match(html, /change-sheet-row-hover-actions[\s\S]*data-change-item-more="style:cart::#title::fontSize"/);
-  assert.doesNotMatch(html, /data-change-item-more="style:cart::#title::color"/);
+  assert.match(html, /comment-entry-actions--hover[\s\S]*data-change-item-more="style:cart::#title::fontSize"/);
+  assert.match(html, /data-change-item-more="style:cart::#title::color"/);
   assert.doesNotMatch(html, /data-change-item-more="comment:a-1"/);
 
   const { useChangeSheet } = await loadBundledModule('src/inspector/use-change-sheet.jsx');
@@ -904,23 +906,20 @@ test('#71 统一四态映射、攒批共存及 StyleInspector / UnifiedChangeShe
     verified: 1,
   });
 
-  // UnifiedChangeSheet 渲染纯图标状态徽标（queued/processing/awaiting_verify）与仅 queued 项撤回按钮，不渲染常驻状态文字胶囊
+  // UnifiedChangeSheet 去掉常驻状态徽标与操作按钮，统一通过 hover `...` 更多菜单承载，仅保留 data-unified-state 供数据层定位
   const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
   const sheetHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state: hydrated,
     open: true,
     onRecallItems: () => {},
   }));
-  assert.doesNotMatch(sheetHtml, /change-sheet-weak-badge|待发送|待接单/);
+  assert.doesNotMatch(sheetHtml, /change-sheet-weak-badge|ui-change-state-badge|待发送|待接单|待返修/);
   assert.match(sheetHtml, /data-unified-state="queued"/);
   assert.match(sheetHtml, /data-unified-state="processing"/);
   assert.match(sheetHtml, /data-unified-state="awaiting_verify"/);
-  assert.match(sheetHtml, /aria-label="排队中"/);
-  assert.match(sheetHtml, /aria-label="处理中"/);
-  assert.match(sheetHtml, /aria-label="待验证"/);
-  assert.match(sheetHtml, new RegExp(`data-change-item-recall="${queuedItem.id}"`));
-  assert.doesNotMatch(sheetHtml, new RegExp(`data-change-item-recall="${processingItem.id}"`));
-  assert.doesNotMatch(sheetHtml, new RegExp(`data-change-item-recall="${pendingItem.id}"`));
+  assert.match(sheetHtml, new RegExp(`data-change-item-more="${queuedItem.id}"`));
+  assert.match(sheetHtml, new RegExp(`data-change-item-more="${processingItem.id}"`));
+  assert.match(sheetHtml, new RegExp(`data-change-item-more="${pendingItem.id}"`));
 
   // StyleInspector：「交给 Agent」图标按钮（无状态说明文字）仅当当前选中元素有待发送更改时启用
   const { StyleInspector } = await loadBundledModule('src/inspector/style-inspector.jsx');
@@ -1285,13 +1284,15 @@ test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽
   assert.match(html, /390×844/);
   assert.match(html, /\/页面\/详情\?tab=规格/);
   assert.doesNotMatch(html, /%E9%A1%B5%E9%9D%A2/);
-  assert.match(html, /class="[^"]*change-sheet-weak-tag[^"]*"[^>]*>属性/);
-  assert.doesNotMatch(html, /ui-draft-heading|change-sheet-weak-badge/);
-  assert.match(html, /change-sheet-comment-body/);
+  // 属性项复用评论卡片样式，简化为「简短元素名 · 属性 旧值 → 新值」，去掉属性弱标签与常驻底部验证按钮
+  assert.match(html, /comment-entry-card/);
+  assert.match(html, /立即购买 · 文字颜色 #111 → #222/);
+  assert.doesNotMatch(html, /ui-draft-heading|change-sheet-weak-badge|ui-verify-button/);
+  assert.match(html, /comment-entry-body/);
   assert.match(html, /调整字号层级/);
   assert.doesNotMatch(html, /data-draft-identifier/);
   assert.doesNotMatch(html, /页面标注/);
-  assert.match(html, /ui-verify-button/);
+  assert.match(html, /data-change-item-more="style:detail::#buy::color"/);
   assert.match(html, /change-sheet-panel-body/);
 
   const allHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
@@ -1348,11 +1349,10 @@ test('#76 NOTIFIED 与 ACKED 条目保留「评论」追加入口且不显示「
     onChangeAuthorName: () => {},
   }));
 
-  const actionContainers = html.match(/<div class="change-sheet-row-actions">[\s\S]*?<\/div>/g) ?? [];
-  assert.equal(actionContainers.length, 2, 'NOTIFIED 和 ACKED 条目均应渲染操作区');
-  assert.ok(actionContainers.every(block => block.includes('评论') && block.includes('<button')),
-    'NOTIFIED 和 ACKED 条目操作区均应包含「评论」按钮');
-  assert.doesNotMatch(html, /ui-verify-button/);
+  // NOTIFIED 与 ACKED 条目不再渲染常驻底部按钮，统一通过 hover `...` 菜单提供评论等操作
+  assert.match(html, /data-change-item-more="style:detail::#buy::color"/);
+  assert.match(html, /data-change-item-more="comment:c-acked"/);
+  assert.doesNotMatch(html, /change-sheet-row-actions|ui-verify-button/);
 });
 
 test('返修 #2：done 状态静默刷新跟踪器跳过首次加载、去重合并并仅在非 done 转 done 时触发', async () => {
@@ -1402,66 +1402,39 @@ test('返修 #2：done 状态静默刷新跟踪器跳过首次加载、去重合
 test('返修 #5/#8/#9/#10：修改意图默认折叠且样式卡统一复用极简列表风格与 hover 浮现操作', async () => {
   const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
   const css = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
+  const reviewCss = readFileSync(new URL('../src/review/review-inline.css', import.meta.url), 'utf8');
   assert.match(css, /\.change-sheet-footer-actions\s*\{[^}]*flex-direction:\s*row/);
-  assert.match(css, /\.change-sheet-row-hover-actions\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none/);
-  assert.match(css, /\.change-sheet-row:is\(:hover,\s*:focus-within,\s*\[data-actions-open="true"\]\)\s+\.change-sheet-row-hover-actions\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto/);
+  assert.match(reviewCss, /\.comment-entry-actions--hover\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none/);
+  assert.match(reviewCss, /\.comment-entry-card:is\(:hover,\s*:focus-within,\s*\[data-actions-open="true"\]\)\s+\.comment-entry-actions--hover\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto/);
 
-  const draft = {
-    sceneId: 'home',
-    route: '/',
-    elements: [{ selector: '#hero-btn', note: '', changes: { color: { before: '#111', after: '#222' } } }],
-  };
-  const emptyNoteHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+  // 属性项复用评论卡片且简化展示，不堆砌「补充修改意图」与结果摘要
+  const simplifiedHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state: createChangeSheetState({
       projectId: 'proj-mall',
       items: [{
-        id: 'style:home::#hero-btn::color',
+        id: 'style:home::#hero-btn::padding',
         kind: 'style',
         sceneId: 'home',
         sceneTitle: '首页',
         route: '/',
         selector: '#hero-btn',
-        elementText: '主按钮',
-        prop: 'color',
-        label: '文字颜色',
-        before: '#111',
-        after: '#222',
+        elementText: '配送方式 快递到家 预计两天内送达 免运费 门店自提',
+        prop: 'padding',
+        label: '内边距',
+        before: '14px',
+        after: '8px',
+        agentSummary: '已完成：配送方式页第一个卡片内边距调整',
         status: 'pending',
       }],
     }),
-    styles: { drafts: new Map([['home', new Map([['/', draft]])]]), note: () => {} },
     open: true,
   }));
-  assert.match(emptyNoteHtml, /data-testid="style-intent-toggle"/);
-  assert.match(emptyNoteHtml, /补充修改意图/);
-  assert.doesNotMatch(emptyNoteHtml, /placeholder="补充说明修改意图…"/);
-
-  const filledHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
-    state: createChangeSheetState({
-      projectId: 'proj-mall',
-      items: [{
-        id: 'style:home::#hero-btn::color',
-        kind: 'style',
-        sceneId: 'home',
-        sceneTitle: '首页',
-        route: '/',
-        selector: '#hero-btn',
-        elementText: '主按钮',
-        prop: 'color',
-        label: '文字颜色',
-        before: '#111',
-        after: '#222',
-        status: 'pending',
-      }],
-    }),
-    styles: { drafts: new Map([['home', new Map([['/', { ...draft, elements: [{ ...draft.elements[0], note: '加深品牌对比度' }] }]])]]), note: () => {} },
-    open: true,
-  }));
-  assert.match(filledHtml, /placeholder="补充说明修改意图…"/);
-  assert.match(filledHtml, /加深品牌对比度/);
+  assert.match(simplifiedHtml, /comment-entry-card/);
+  assert.match(simplifiedHtml, /配送方式 快递到家 预计… · 内边距 14px → 8px/);
+  assert.doesNotMatch(simplifiedHtml, /style-intent-toggle|补充修改意图|结果摘要/);
 });
 
-test('#71 合并头部（tabs + 右侧 Agent 与关闭）与面板/列表/高度动效接入', async () => {
+test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/列表/高度动效接入', async () => {
   const { readFileSync } = await import('node:fs');
   const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
   const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
@@ -1485,10 +1458,11 @@ test('#71 合并头部（tabs + 右侧 Agent 与关闭）与面板/列表/高度
     agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', color: '#D97757', status: 'idle' }],
     onClose: () => {},
   }));
-  // 头部合并：无独立 .ui-panel-title 标题文字，tabs 与右侧 Agent、关闭按钮同在单行 .ui-panel-header 内
+  // 头部合并：无独立 .ui-panel-title 标题文字、无「全部」tab，tabs 与右侧 Agent、关闭按钮同在单行 .ui-panel-header 内
   assert.doesNotMatch(html, /class="ui-panel-title"/);
+  assert.doesNotMatch(html, /data-value="all"/);
   assert.match(html, /<header[^>]*class="ui-panel-header change-sheet-header"/);
-  assert.match(html, /<header[^>]*change-sheet-header[\s\S]*待办[\s\S]*历史[\s\S]*全部[\s\S]*change-sheet-agent-slot[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
+  assert.match(html, /<header[^>]*change-sheet-header[\s\S]*待办[\s\S]*历史[\s\S]*change-sheet-agent-slot[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
   // 列表项与折叠区走项目统一 Motion 原语
   assert.match(html, /data-motion-presence="row"/);
   assert.match(html, /data-motion-collapse=""/);

@@ -422,8 +422,28 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(fallbackComposerHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="fallback"/);
   assert.match(fallbackComposerHtml, /agent-target-icon--initial[^>]*data-agent-initial="D"/);
 
-  const inlineReviewSource = readFileSync(path.join(canvasRoot, 'src/review/inline-review.jsx'), 'utf8');
-  assert.match(inlineReviewSource, /hasWakeableAgent \? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单'/);
+  const composerSource = readFileSync(path.join(canvasRoot, 'src/review/comment-components.jsx'), 'utf8');
+  assert.match(composerSource, /hasWakeableAgent \? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单'/);
+
+  // 追加评论回复同样复用 CommentComposerBar 并具备直发 Agent 能力
+  const replyDirectHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    itemsById: new Map([['n-reply', { id: 'n-reply', scene: 'cart', text: '把按钮改圆润', author: '阿杰', createdAt: '2026-12-15T00:00:00Z' }]]),
+    activeNote: { id: 'n-reply', scene: 'cart', text: '把按钮改圆润', author: '阿杰', createdAt: '2026-12-15T00:00:00Z' },
+    activePoint: { x: 240, y: 200 },
+    replying: true,
+    replyDraft: { text: '顺便把阴影减弱', attachments: [], waiting: 0, error: '' },
+    bounds,
+    authorProfile,
+    hasWakeableAgent: true,
+    targetAgent: { agentId: 'claude-1', name: 'claude-code', brand: 'claude', brandLabel: 'Claude', displayName: 'Claude', canWake: true },
+    onSendReply: () => {},
+    onSendReplyDirect: () => {},
+  }));
+  assert.match(replyDirectHtml, /data-testid="inline-reply-form"/);
+  assert.match(replyDirectHtml, /comment-composer-bar/);
+  assert.match(replyDirectHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="claude"/);
+  assert.match(replyDirectHtml, /data-testid="comment-save-only"/);
 
   const notes = [
     { id: 'n-q', scene: 'cart', text: '排队项', author: '阿杰' },

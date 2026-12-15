@@ -457,7 +457,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .review-author-error::before { background: var(--colors-danger); }
 .change-sheet-status-warning::before { background: var(--colors-warning); }
 .workspace-top-actions .global-settings-trigger { border-radius: var(--rounded-full); }
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form) {
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
 }
 .canvas-shortcut-tip { font: var(--typography-body-sm); }
@@ -746,11 +746,15 @@ html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-toke
   background-color: transparent;
   box-shadow: none;
 }
+.change-sheet-popover .canvas-comment-input .astryx-text-area {
+  background-color: transparent;
+  box-shadow: none;
+}
 
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form) {
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
 }
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
+:is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form, .comment-composer-bar) button[type="submit"]:not(:disabled, [aria-disabled="true"]) {
   background: var(--colors-inspect);
   color: var(--colors-on-primary);
 }

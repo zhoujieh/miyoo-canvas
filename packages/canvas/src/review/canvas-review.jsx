@@ -458,10 +458,10 @@ export function useCanvasReview({
     if (typeof event?.preventDefault === 'function') {
       event.preventDefault();
     }
-    if (!note) return;
+    if (!note) return Promise.resolve(false);
     const id = note.id;
     const { text, attachments, waiting } = replies.get(id);
-    if (waiting || (!text.trim() && !attachments.length) || text.length > 2000) return;
+    if (waiting || (!text.trim() && !attachments.length) || text.length > 2000) return Promise.resolve(false);
     const reply = {
       id: newId(),
       text: text.trim(),
@@ -469,13 +469,29 @@ export function useCanvasReview({
       'x-author-avatar': authorProfile.avatar,
       createdAt: timestamp(),
     };
-    void update(async () => {
+    return update(async () => {
       if (attachments.length) reply['x-attachments'] = await submitAttachments(attachments);
       return { op: 'reply', id, reply };
     }, data.etags.annotations, {
       replay: (result, final) => !final && result.data?.items?.some(item => item.id === id),
       saved: () => replies.reset(id),
     });
+  }
+
+  async function sendReplyDirect(event) {
+    if (!note) return false;
+    const annotationId = note.id;
+    const ok = await sendReply(event);
+    if (!ok) return false;
+    if (onDirectDispatchComment) {
+      setPending(true);
+      try {
+        await onDirectDispatchComment(annotationId);
+      } finally {
+        setPending(false);
+      }
+    }
+    return true;
   }
 
   function resolveComment(id) {
@@ -519,6 +535,7 @@ export function useCanvasReview({
     submitDirect: onDirectDispatchComment ? submitDirect : undefined,
     recallItem: onRecallItem,
     sendReply,
+    sendReplyDirect: onDirectDispatchComment ? sendReplyDirect : undefined,
     edit,
     cancelEdit: () => setDraft(null),
     setContent: text => setDraft(previous => previous && previous.id === draft?.id ? { ...previous, text } : previous),
@@ -646,6 +663,7 @@ export function CanvasAnnotations({
       onEnqueueReplyFiles={review.replies.enqueue}
       onRemoveReplyAttachment={review.replies.remove}
       onSendReply={() => review.sendReply()}
+      onSendReplyDirect={review.sendReplyDirect ? () => review.sendReplyDirect() : undefined}
       onMarkVerified={note => onMarkVerified?.(note)}
       onDismiss={review.dismissExpanded}
       onChangeAuthorName={review.changeAuthorName}
