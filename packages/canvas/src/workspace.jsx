@@ -303,8 +303,29 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     document.querySelector('.canvas-plane')?.focus({ preventScroll: true });
   }
 
+  function clearSelectedChangeItem() {
+    const selectedId = changeSheet.state.selectedItemId;
+    if (!selectedId) return false;
+    const selectedItem = changeSheet.state.items.find(entry => entry.id === selectedId) ?? null;
+    ++locating.current;
+    changeSheet.selectItem(null);
+    review.leave();
+    review.setRowHighlight(null);
+    review.setPinHighlight(null);
+    styles.dismissSelection();
+    if (selectedItem?.sceneId) {
+      bridges.get(selectedItem.sceneId)?.request?.('clearSelection').catch(() => {});
+    } else {
+      for (const bridge of bridges.values()) {
+        bridge?.request?.('clearSelection').catch(() => {});
+      }
+    }
+    return true;
+  }
+
   function escapeInspector() {
     if (changeSheet.open) {
+      clearSelectedChangeItem();
       changeSheet.setOpen(false);
       return true;
     }
@@ -331,7 +352,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (!canvasActive) return false;
     if (key === 'toggle-panels') return togglePanels();
     if (key === 'undo-style') return restoreCanvas(redo);
-    if (key === 'escape' && (styles.dismissSelection() || review.dismissExpanded())) return true;
+    if (key === 'escape' && (clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded())) return true;
     if (key === 'escape') return escapeInspector();
     if (key === 'z' && mode !== 'preview') return changeMode('preview');
     if (key === 'v') return changeMode('edit');
@@ -349,7 +370,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   useReviewShortcuts({
     active: canvasActive, mode, changeMode, togglePanels, openHelp,
     dismissInspector: escapeInspector,
-    dismissExpanded: () => styles.dismissSelection() || review.dismissExpanded(),
+    dismissExpanded: () => clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded(),
     restore: restoreCanvas,
   });
 
@@ -395,9 +416,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
   async function handleLocateChangeItem(item) {
     if (changeSheet.state.selectedItemId === item.id) {
-      ++locating.current;
-      changeSheet.selectItem(null);
-      review.leave();
+      clearSelectedChangeItem();
       return;
     }
     const request = ++locating.current;
@@ -835,17 +854,46 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
         pickingTarget={Boolean(pendingTargetPick)}
         missingTargetIds={changeSheet.missingTargetIds}
         otherPageIds={changeSheet.otherPageIds}
-        onClose={() => { setPendingTargetPick(null); changeSheet.setOpen(false); }}
+        onClose={() => { clearSelectedChangeItem(); setPendingTargetPick(null); changeSheet.setOpen(false); }}
         onLocateItem={item => void handleLocateChangeItem(item)}
-        onDeselectItem={() => { ++locating.current; changeSheet.selectItem(null); review.leave(); }}
+        onDeselectItem={clearSelectedChangeItem}
         onNotifyAgent={handleNotifyAgent}
         onRecallItems={id => changeSheet.recallItems([id])}
         onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
         onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
         onRefreshCurrentPage={handleRefreshCurrentPage}
         onVerifyItem={id => void handleVerifyItem(id)}
+        onCompleteItem={async item => {
+          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+          const ok = await changeSheet.completeItem(item.id);
+          if (ok && item.kind === 'style' && item.sceneId) {
+            const remaining = changeSheet.getLatestItems().filter(entry =>
+              entry.kind === 'style' && entry.sceneId === item.sceneId && entry.id !== item.id && entry.status === 'pending' && !(entry.deliveredRevision > 0));
+            styles.pruneDeliveredForScene?.(item.sceneId, remaining);
+          }
+        }}
         onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
-        onDeleteStyleItem={item => void changeSheet.deleteStyleItem(item.id)}
+        onDeleteStyleItem={async item => {
+          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+          const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
+          const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
+          if (ok && item.sceneId) {
+            if (!allowDelivered && item.selector && item.prop) {
+              bridges.get(item.sceneId)?.request?.('applyStyles', {
+                selector: item.selector,
+                route: item.route,
+                changes: { [item.prop]: null },
+              }).catch(() => {});
+            }
+            const remaining = changeSheet.getLatestItems().filter(entry =>
+              entry.kind === 'style' && entry.sceneId === item.sceneId && entry.id !== item.id && entry.status === 'pending' && !(entry.deliveredRevision > 0));
+            styles.pruneDeliveredForScene?.(item.sceneId, remaining);
+          }
+        }}
+        onDeleteCommentItem={item => {
+          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+          review.requestDelete({ id: item.annotationId });
+        }}
         onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
         onChangeAuthorName={review.changeAuthorName}
         onSelectAuthorPreset={review.selectAuthorPreset}

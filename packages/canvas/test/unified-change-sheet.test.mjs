@@ -1484,7 +1484,10 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   const sheetSrc = readFileSync(new URL('../src/inspector/unified-change-sheet.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(sheetSrc, /onDirectSubmit=/, '修改单评论输入条不得保留直接发 Agent 入口');
   const workspaceSrc = readFileSync(new URL('../src/workspace.jsx', import.meta.url), 'utf8');
-  assert.match(workspaceSrc, /changeSheet\.state\.selectedItemId === item\.id[\s\S]*changeSheet\.selectItem\(null\)/);
+  assert.match(workspaceSrc, /function clearSelectedChangeItem\(\)[\s\S]*changeSheet\.selectItem\(null\)[\s\S]*clearSelection/);
+  assert.match(workspaceSrc, /dismissExpanded:\s*\(\)\s*=>\s*clearSelectedChangeItem\(\)/);
+  assert.match(sheetSrc, /label:\s*'标记已完结'/);
+  assert.match(sheetSrc, /deletableStyle \|\| deletableComment/);
 
   // 未连接 Agent 降级为复制模式时，底部按钮文案为「复制给Agent」
   const copyModeHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {

@@ -1309,11 +1309,14 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     const idx = items.findIndex(item => item.id === body.id);
     if (idx < 0) reject(404, 'ITEM_NOT_FOUND', '待删除条目不存在');
     const item = items[idx];
-    if (item.kind !== 'style' || item.status !== CHANGE_STATUS.PENDING || (item.deliveredRevision ?? 0) > 0 || item.activeBatchId) {
-      reject(409, 'DRAFT_LOCKED', '仅未发出的样式草稿可直接撤销删除');
+    const allowDelivered = Boolean(body.allowDelivered);
+    const inFlight = item.status === CHANGE_STATUS.NOTIFIED || item.status === CHANGE_STATUS.ACKED;
+    if (item.kind !== 'style' || inFlight || (!allowDelivered && (item.status !== CHANGE_STATUS.PENDING || (item.deliveredRevision ?? 0) > 0 || item.activeBatchId))) {
+      reject(409, 'DRAFT_LOCKED', allowDelivered ? '执行中的条目不能直接删除' : '仅未发出的样式草稿可直接撤销删除');
     }
     items.splice(idx, 1);
-    return { ...doc, items };
+    const nextSelectedId = doc.selectedItemId === body.id ? null : doc.selectedItemId;
+    return { ...doc, items, selectedItemId: nextSelectedId };
   }
 
   if (op === 'reopen') {
@@ -2710,7 +2713,7 @@ export async function verifyChangeItems({
   now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
-  const { projectId: reqProjectId, itemIds, verifiedBy = 'user' } = body;
+  const { projectId: reqProjectId, itemIds, verifiedBy = 'user', allowPending = false } = body;
   if (!Array.isArray(itemIds) || !itemIds.length || itemIds.some(id => typeof id !== 'string' || !id)) {
     reject(422, 'PATCH_INVALID', 'verify 需要非空 itemIds 数组');
   }
@@ -2744,7 +2747,12 @@ export async function verifyChangeItems({
           verifiedAnnotationIds.add(item.annotationId);
         }
         if (item.status === CHANGE_STATUS.VERIFIED) continue;
-        if (item.legacyResolved || item.status !== CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
+        const inFlight = item.status === CHANGE_STATUS.NOTIFIED || item.status === CHANGE_STATUS.ACKED;
+        if (allowPending) {
+          if (inFlight || item.removedFromSource) {
+            reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 正在执行中或已移除，无法直接标记已完结`);
+          }
+        } else if (item.legacyResolved || item.status !== CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
           reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 尚未完成改完或存在新补评，不能跳过待验证直接核验通过`);
         }
       }
@@ -2756,12 +2764,14 @@ export async function verifyChangeItems({
           status: CHANGE_STATUS.VERIFIED,
           legacyResolved: false,
           hasUnverifiedFollowUp: false,
+          activeBatchId: null,
           verifiedAt: item.verifiedAt ?? now,
           verifiedBy: String(verifiedBy).slice(0, 64),
           updatedAt: now,
         };
       });
-      return { ...synced, items: nextItems };
+      const nextSelectedId = idSet.has(synced.selectedItemId) ? null : synced.selectedItemId;
+      return { ...synced, items: nextItems, selectedItemId: nextSelectedId };
     },
   });
 
