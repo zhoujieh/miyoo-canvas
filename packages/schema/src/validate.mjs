@@ -73,10 +73,15 @@ export function isValidServicePath(value) {
   return parsed !== null && parsed.origin === 'http://placeholder.invalid' && !parsed.username && !parsed.password;
 }
 
+export function isValidBridgeUrl(value) {
+  return isValidServicePath(value) || httpUrl(value) !== null;
+}
+
 const ajv = new Ajv2020({ allErrors: true, ownProperties: true });
 ajv.addFormat('miyoo-http-url', value => httpUrl(value) !== null);
 ajv.addFormat('miyoo-date-time', dateTime);
 ajv.addFormat('miyoo-service-path', isValidServicePath);
+ajv.addFormat('miyoo-bridge-url', isValidBridgeUrl);
 
 function readSchema(name) {
   for (const dir of ['../schema/', './schema/']) {

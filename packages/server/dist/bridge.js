@@ -311,6 +311,25 @@
     if (!presentParam) return 'push';
     try { return new URL(rawUrl, location.href).searchParams.get(presentParam) ? 'present' : 'push'; } catch { return 'push'; }
   }
+  function isValidBridgeUrl(value) {
+    if (typeof value !== 'string' || value.length === 0 || value.length > 2048 || /[\s\p{Cc}\\]/u.test(value)) {
+      return false;
+    }
+    try {
+      if (value.startsWith('/')) {
+        if (value.startsWith('//')) return false;
+        const parsed = new URL(value, 'http://placeholder.invalid');
+        return parsed.origin === 'http://placeholder.invalid' && !parsed.username && !parsed.password;
+      }
+      if (/^https?:\/\//i.test(value)) {
+        const parsed = new URL(value);
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
   function runNativeAction(spec, data) {
     const action = spec?.action;
     if (action === 'back') { try { performLayerBack(); } catch { /* 忽略。 */ } return true; }
@@ -320,8 +339,10 @@
       return true;
     }
     if (action === 'openPage') {
-      const target = pickPath(data, spec.urlPath);
-      if (typeof target !== 'string' || !target) return false;
+      const hasUrlPath = typeof spec.urlPath === 'string' && spec.urlPath.length > 0;
+      const fromData = hasUrlPath ? pickPath(data, spec.urlPath) : (spec.url === undefined ? pickPath(data, spec.urlPath) : undefined);
+      const target = typeof fromData === 'string' && fromData.length > 0 ? fromData : spec.url;
+      if (!isValidBridgeUrl(target)) return false;
       if (stackEnabled && binding && typeof classifyStackNavigation === 'function') {
         const classified = classifyStackNavigation(target, '');
         if (classified.intercept) { signal('push-page', { url: classified.url, presentation: spec.presentation === 'present' ? 'present' : presentationOf(classified.url) }); return true; }
