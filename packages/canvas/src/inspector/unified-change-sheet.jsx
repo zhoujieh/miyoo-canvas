@@ -491,7 +491,7 @@ export function UnifiedChangeSheet({
             <Button size="sm" variant="primary"
               data-testid="copy-change-instructions"
               icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-              label={copiedInstructions ? '已复制' : '复制说明'}
+              label={copiedInstructions ? '已复制' : '复制给Agent'}
               onClick={handleCopyInstructions} />
           ) : (
             <Button size="sm" variant="primary"
@@ -537,7 +537,7 @@ export function UnifiedChangeSheet({
             <Button size="sm" variant="primary"
               data-testid="copy-change-instructions"
               icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-              label={copiedInstructions ? '已复制' : '复制说明'}
+              label={copiedInstructions ? '已复制' : '复制给Agent'}
               onClick={handleCopyInstructions} />
           ) : (
             <Button size="sm" variant="primary"
