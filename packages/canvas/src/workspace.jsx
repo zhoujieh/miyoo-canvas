@@ -551,7 +551,21 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   async function handleVerifyNote(note) {
     const item = changeItemsByAnnotationId.get(note?.id);
     if (!item) return false;
+    if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
     const ok = await changeSheet.verifyItem(item.id);
+    if (ok) {
+      if (review.active === note.id) review.closeActive();
+      if (review.pinHighlight === note.id) review.setPinHighlight(null);
+      if (review.rowHighlight === note.id) review.setRowHighlight(null);
+    }
+    return ok;
+  }
+
+  async function handleCompleteNote(note) {
+    const item = changeItemsByAnnotationId.get(note?.id);
+    if (!item) return Boolean(await review.resolveComment(note?.id));
+    if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+    const ok = await changeSheet.completeItem(item.id);
     if (ok) {
       if (review.active === note.id) review.closeActive();
       if (review.pinHighlight === note.id) review.setPinHighlight(null);
@@ -787,6 +801,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
             hasWakeableAgent={hasWakeableAgent}
             directTargetAgent={commentTargetAgent}
             onMarkVerified={handleVerifyNote}
+            onCompleteComment={handleCompleteNote}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}

@@ -264,7 +264,68 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.match(bubbleMarkup, /按钮后面加上选中件数/);
   assert.match(bubbleMarkup, /选了两件，仍然没显示件数。/);
   assert.match(bubbleMarkup, /阿杰/);
-  assert.match(bubbleMarkup, /标记已验证/);
+  assert.match(bubbleMarkup, /data-testid="comment-complete-action"/);
+  assert.match(bubbleMarkup, /data-annotation-status-action="标记已完结"/);
+  assert.doesNotMatch(bubbleMarkup, /ui-verify-button/);
+
+  // 2b. 返修中（deliveredRevision > 0 的 pending 态）与 done 态均渲染右上角 ✓ 一键完结按钮；执行中（notified/acked）与已完结不渲染
+  const deliveredPendingBubble = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
+    itemsById: new Map([['a-1', note]]),
+    changeItemsByAnnotationId: new Map([['a-1', {
+      id: 'comment:a-1',
+      kind: 'comment',
+      status: 'pending',
+      deliveredRevision: 1,
+      revision: 2,
+    }]]),
+    activeNote: note,
+    activePoint: { x: 300, y: 260 },
+    bounds,
+    authorProfile,
+  }));
+  assert.match(deliveredPendingBubble, /data-testid="comment-complete-action"/);
+  assert.match(deliveredPendingBubble, /data-annotation-status-action="标记已完结"/);
+
+  const doneBubble = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
+    itemsById: new Map([['a-1', note]]),
+    changeItemsByAnnotationId: new Map([['a-1', {
+      id: 'comment:a-1',
+      kind: 'comment',
+      status: 'done',
+      deliveredRevision: 1,
+      revision: 1,
+      hasUnverifiedFollowUp: false,
+    }]]),
+    activeNote: note,
+    activePoint: { x: 300, y: 260 },
+    bounds,
+    authorProfile,
+    canVerify: true,
+  }));
+  assert.match(doneBubble, /data-testid="comment-complete-action"/);
+  assert.doesNotMatch(doneBubble, /ui-verify-button/);
+
+  const inFlightBubble = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'a-1', scene: 'cart', x: 300, y: 260 }],
+    itemsById: new Map([['a-1', note]]),
+    changeItemsByAnnotationId: new Map([['a-1', {
+      id: 'comment:a-1',
+      kind: 'comment',
+      status: 'notified',
+      deliveredRevision: 1,
+      revision: 1,
+    }]]),
+    activeNote: note,
+    activePoint: { x: 300, y: 260 },
+    bounds,
+    authorProfile,
+  }));
+  assert.doesNotMatch(inFlightBubble, /data-testid="comment-complete-action"/);
   const reading = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true, pins: [], itemsById: new Map([[note.id, note]]), activeNote: note,
     activePoint: { x: 300, y: 260 }, bounds, authorProfile,

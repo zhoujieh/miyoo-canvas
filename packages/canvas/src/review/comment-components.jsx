@@ -23,6 +23,7 @@ export function CommentEntryCard({
   menuTestId,
   menuDisabled = false,
   headerExtra = null,
+  pinnedActions = null,
   hoverActions = false,
   onBodyClick,
   selected = false,
@@ -58,30 +59,39 @@ export function CommentEntryCard({
             )}
           </div>
         </div>
-        {(hasMenu || headerExtra) && (
-          <div className={hoverActions ? 'comment-entry-actions comment-entry-actions--hover' : 'comment-entry-actions'}>
-            {hasMenu && (
-              <DropdownMenu
-                placement="below"
-                alignment="end"
-                presentation="popover"
-                onOpenChange={setActionsOpen}
-                renderTrigger={trigger => (
-                  <IconButton
-                    {...trigger}
-                    size="sm"
-                    variant="ghost"
-                    label="更多操作"
-                    tooltip="更多操作"
-                    isDisabled={menuDisabled}
-                    data-change-item-more={menuTestId || undefined}
-                    icon={<Glyph name="Ellipsis" size={14} />}
+        {(hasMenu || headerExtra || pinnedActions) && (
+          <div className="comment-entry-header-actions">
+            {(hasMenu || headerExtra) && (
+              <div className={hoverActions ? 'comment-entry-actions comment-entry-actions--hover' : 'comment-entry-actions'}>
+                {hasMenu && (
+                  <DropdownMenu
+                    placement="below"
+                    alignment="end"
+                    presentation="popover"
+                    onOpenChange={setActionsOpen}
+                    renderTrigger={trigger => (
+                      <IconButton
+                        {...trigger}
+                        size="sm"
+                        variant="ghost"
+                        label="更多操作"
+                        tooltip="更多操作"
+                        isDisabled={menuDisabled}
+                        data-change-item-more={menuTestId || undefined}
+                        icon={<Glyph name="Ellipsis" size={14} />}
+                      />
+                    )}
+                    items={menuItems}
                   />
                 )}
-                items={menuItems}
-              />
+                {headerExtra}
+              </div>
             )}
-            {headerExtra}
+            {pinnedActions && (
+              <div className="comment-entry-actions comment-entry-actions--pinned">
+                {pinnedActions}
+              </div>
+            )}
           </div>
         )}
       </div>

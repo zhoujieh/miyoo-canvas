@@ -3,6 +3,7 @@ import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import {
   Button,
   Card,
+  IconButton,
   Text,
   TextInput,
   Tooltip,
@@ -207,20 +208,24 @@ function ChangeItemRow({
   const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource && !legacyResolved);
   const canRestoreLegacy = Boolean(comment && !isInFlight && !verifiable && legacyResolved);
 
-  // 所有条目操作统一收敛进 hover 展示的 `...` 更多菜单，评论与属性修改均提供「标记已完结」与「删除」
-  const menuItems = [];
-  if (canComplete) {
-    menuItems.push({
-      id: verifiable ? 'verify' : 'complete',
-      label: '标记已完结',
-      icon: <Glyph name="Check" size={14} />,
-      onClick: () => {
+  // 「标记已完结」外露常驻在卡片右上角最右侧，其余条目操作收敛进 hover 展示的 `...` 更多菜单
+  const completeAction = canComplete ? (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label="标记已完结"
+      tooltip="标记已完结"
+      data-change-item-complete={item.id}
+      icon={<Glyph name="Check" size={14} />}
+      onClick={() => {
         if (verifiable) onVerify?.(item.id);
         else if (onCompleteItem) onCompleteItem(item);
         else if (canResolve) review.resolveComment(item.annotationId);
-      },
-    });
-  }
+      }}
+    />
+  ) : null;
+
+  const menuItems = [];
   if (!isHistory && canReply) {
     menuItems.push({
       id: 'reply',
@@ -337,6 +342,7 @@ function ChangeItemRow({
       timeText={timeIso ? relativeAnnotationTime(timeIso) : ''}
       menuItems={menuItems}
       menuTestId={item.id}
+      pinnedActions={completeAction}
       hoverActions
       selected={selected}
       onBodyClick={() => onLocate?.(item)}
