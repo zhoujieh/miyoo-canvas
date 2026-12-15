@@ -136,7 +136,7 @@ try {
     await b.wait(inspectorPanel + '[inert]');
     assert.deepEqual(await planeRect(), originalRect);
     await b.key('z');
-    await b.click(titleButton);
+    await b.click(scene + ' [data-testid="board-title-info"]');
     await b.wait(inspectorPanel + ':not([inert])');
     await b.key('Escape');
     await b.wait(inspectorPanel + '[inert]');
@@ -484,24 +484,19 @@ try {
     await waitFor(async () => (await parse(canvas)).scenes.some(item => item.id === 'review-order' &&
       item.status === 'archived' && item.theme === 'contrast'), '开放枚举写盘');
     await waitFor(async () => !(await b.query('[data-board-dirty]')), '枚举表单提交完毕');
-    const label = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')].find(input => input.value === '去结算').id);
-    await b.fill('#' + CSSescape(label), '新连线标签');
-    await b.key('Enter');
-    await waitFor(async () => (await parse(canvas)).links.some(link => link.label === '新连线标签'), '连线标签写盘');
     const cli = execFileSync(process.execPath, ['packages/schema/src/cli.mjs', path.dirname(canvas)], { encoding: 'utf8' });
     assert.doesNotMatch(cli, /(^|\n)error\b/i);
-    const externalLink = (await rawRead(canvas)).replace('"label": "新连线标签"', '"label": "外部连线修改"');
-    await replaceFile(canvas, externalLink);
-    await waitFor(() => b.evaluate(sel => document.querySelector(sel).value === '外部连线修改',
-      '#' + CSSescape(label)), '外部修改同一个待撤销字段');
+    const externalTheme = (await rawRead(canvas)).replace('"theme": "contrast"', '"theme": "dark"');
+    await replaceFile(canvas, externalTheme);
+    await waitFor(() => b.evaluate(() => document.querySelector('.ui-board-properties [role="combobox"][aria-label="主题"]')?.textContent?.includes('深色')), '外部修改同一个待撤销字段');
     await b.focus(plane);
     await b.key('z', meta);
     await visibleText('.workspace-inspector', '无法安全地撤销');
-    assert.equal(await rawRead(canvas), externalLink);
+    assert.equal(await rawRead(canvas), externalTheme);
     await b.focus(plane);
     await b.key('z');
     await mode('preview');
-    console.log('属性局部写盘、输入诊断、连线标签、撤销重做和 schema CLI 通过');
+    console.log('属性局部写盘、输入诊断、撤销重做和 schema CLI 通过');
 
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');

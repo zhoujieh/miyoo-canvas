@@ -6,7 +6,7 @@ import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/boar
 import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
-import { boardStatusLabels, previewBadge } from '../board/board-status.mjs';
+import { previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
@@ -76,10 +76,11 @@ function showTruncatedBoardTitle(event) {
 }
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
   const pressed = id === selected;
+  const inspected = id === inspectedBoardId;
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
   const canGoBack = pressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
@@ -96,6 +97,10 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
           {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
         </button>
+        {onInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
+          title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
         {canGoBack
           ? <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
               data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
@@ -105,10 +110,6 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
               icon={<Glyph name="ArrowLeft" />} aria-hidden="true" tabIndex={-1}
               style={{ visibility: 'hidden', pointerEvents: 'none' }} />}
       </div>
-      {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
-      <span className="board-detail">{board.device.w} × {board.device.h} px
-        {board.status && <span> · {Object.hasOwn(boardStatusLabels, board.status) ? boardStatusLabels[board.status] : board.status}</span>}
-      </span>
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
@@ -249,15 +250,15 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
-  const choice = useMemo(() => ({ active, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
-    [active, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
+  const choice = useMemo(() => ({ active, selected, inspectedBoardId, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
+    [active, selected, inspectedBoardId, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

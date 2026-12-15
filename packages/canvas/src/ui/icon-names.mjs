@@ -3,7 +3,7 @@ export const iconNames = Object.freeze([
   'ArrowLeftRight', 'ArrowRight', 'ArrowUp', 'BetweenHorizontalStart', 'Bold', 'Check',
   'ChevronDown', 'ChevronRight', 'CircleHelp', 'ClipboardCheck', 'Clock', 'Code',
   'Copy', 'Crosshair', 'Ellipsis', 'Eraser', 'ExternalLink', 'Eye',
-  'EyeOff', 'FileText', 'Film', 'Focus', 'Folder', 'FolderOpen', 'Globe', 'Hand', 'ImagePlus', 'Layers', 'LayoutGrid', 'Link', 'Link2', 'List',
+  'EyeOff', 'FileText', 'Film', 'Focus', 'Folder', 'FolderOpen', 'Globe', 'Hand', 'ImagePlus', 'Info', 'Layers', 'LayoutGrid', 'Link', 'Link2', 'List',
   'LockKeyhole', 'Menu', 'MessageSquare', 'MessageSquarePlus', 'MessagesSquare', 'Minus', 'Monitor', 'Moon',
   'MousePointer2', 'Navigation', 'PaintbrushVertical', 'PaintBucket', 'Palette', 'PanelLeft', 'PanelLeftClose', 'PanelLeftOpen', 'PanelRight', 'Paperclip', 'PictureInPicture2',
   'Pencil', 'Pin', 'PinOff', 'Plus', 'Redo2', 'RefreshCw', 'RotateCcw', 'Scan', 'Search', 'SendHorizontal',

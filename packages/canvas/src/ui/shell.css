@@ -100,6 +100,9 @@
 .canvas-inspector-section + .canvas-inspector-section, .ui-board-properties > .canvas-inspector-section {
   padding-block-start: var(--spacing-md);
 }
+.ui-board-device-row { display: flex; align-items: center; gap: var(--spacing-xs); min-inline-size: 0; }
+.ui-board-device-row .ui-board-select { flex: 1; min-inline-size: 0; }
+.ui-board-orientation-btn { flex: none; }
 .ui-board-properties .ui-board-select .astryx-selector { flex: 1; min-inline-size: 0; padding: 0; background: transparent; }
 .ui-panel-grid .ui-board-select .astryx-selector [role="combobox"] { padding-inline: 0; }
 .ui-panel-grid :is(.astryx-number-input, .astryx-text-input, .astryx-selector) {
@@ -309,6 +312,8 @@
 .ui-icon-button[aria-pressed]:not([aria-pressed="true"]) {
   color: var(--colors-text);
 }
+.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"],
+.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]:hover,
 .ui-icon-button[aria-pressed="true"],
 .ui-icon-button[aria-pressed="true"]:hover {
   background-color: var(--fill-selected);

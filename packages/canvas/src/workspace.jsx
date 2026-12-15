@@ -10,6 +10,13 @@ import { BoardProperties, usePropertyHistory } from './board/board-properties';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { createCameraSession } from './canvas/camera-session.mjs';
 import { inspectorPinKey, useFloatingPanel } from './workspace/floating-panel';
+import {
+  closeInspectorState,
+  initialInspectorState,
+  inspectBoardInspectorState,
+  selectBoardInspectorState,
+  togglePinInspectorState,
+} from './workspace/inspector-state.mjs';
 import { measureViewport } from './workspace/viewport-insets.mjs';
 import { InspectorPanel } from './inspector/inspector-panel';
 import { createSceneModel, overviewId } from './workspace/scene-model.mjs';
@@ -140,12 +147,12 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const [navigation, setNavigation] = useState(false);
   const [temporaryScenes, setTemporaryScenes] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [showingBoard, setShowingBoard] = useState(false);
   const [floatingHidden, setFloatingHidden] = useState(false);
   const [inspectorPinned, setInspectorPinned] = useState(() => {
     try { return storage()?.getItem(inspectorPinKey) === 'true'; } catch { return false; }
   });
+  const [inspectorOpen, setInspectorOpen] = useState(() => initialInspectorState({ pinned: inspectorPinned, hasBoard: Boolean(selected) }).open);
+  const [showingBoard, setShowingBoard] = useState(() => initialInspectorState({ pinned: inspectorPinned, hasBoard: Boolean(selected) }).showingBoard);
   const inspectorRef = useRef(null);
   const cameraControlRef = useRef(null);
   const [inspectorMotion] = useState(createPositionTransition);
@@ -259,9 +266,9 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
   function toggleInspectorPin() {
     inspectorMotion.snapshot(inspectorRef.current);
-    const pinned = !inspectorPinned;
-    setInspectorPinned(pinned);
-    try { storage()?.setItem(inspectorPinKey, String(pinned)); } catch { /* 本机存储不可写时沿用会话状态。 */ }
+    const next = togglePinInspectorState({ pinned: inspectorPinned, open: inspectorOpen, showingBoard });
+    setInspectorPinned(next.pinned);
+    try { storage()?.setItem(inspectorPinKey, String(next.pinned)); } catch { /* 本机存储不可写时沿用会话状态。 */ }
   }
 
   function changeMode(next) {
@@ -311,8 +318,13 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   }
 
   function closeInspector() {
-    setInspectorOpen(false);
-    setShowingBoard(false);
+    const next = closeInspectorState();
+    setInspectorOpen(next.open);
+    setShowingBoard(next.showingBoard);
+    if (inspectorPinned) {
+      setInspectorPinned(next.pinned);
+      try { storage()?.setItem(inspectorPinKey, 'false'); } catch { /* 本机存储不可写时沿用会话状态。 */ }
+    }
     document.querySelector('.canvas-plane')?.focus({ preventScroll: true });
   }
 
@@ -873,14 +885,27 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
         <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
-            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selected} onSelect={(id, user = true) => {
+            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selected}
+            inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? selected : null}
+            onSelect={(id, user = true) => {
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
-            if (user && mode === 'preview') {
-              setShowingBoard(Boolean(id));
-              setInspectorOpen(Boolean(id));
+            if (mode === 'preview') {
+              const next = selectBoardInspectorState({ pinned: inspectorPinned, open: inspectorOpen, showingBoard }, { id, mode, user });
+              setShowingBoard(next.showingBoard);
+              setInspectorOpen(next.open);
             }
-          }} title={current.title}
+          }}
+            onInspectBoard={id => {
+              if (mode === 'comment') changeMode('preview');
+              if (id !== selected) selectBoard(id);
+              const next = inspectBoardInspectorState(
+                { pinned: inspectorPinned, open: inspectorOpen && (mode !== 'preview' || showingBoard), showingBoard },
+                { id, prevSelected: selected },
+              );
+              setShowingBoard(next.showingBoard);
+              setInspectorOpen(next.open);
+            }} title={current.title}
             active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
             suppressedBoardIds={suppressedAnnotationBoardIds}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}

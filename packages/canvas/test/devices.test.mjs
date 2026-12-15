@@ -7,6 +7,8 @@ import {
   deviceCategoryLabels,
   deviceGeometry,
   devicePresets,
+  deviceSelectorCategory,
+  isCustomDevice,
   listedPresetsForCategory,
   parseStatusBarColor,
 } from '../src/board/devices.mjs';
@@ -141,4 +143,17 @@ test('parseStatusBarColor 与 contrastTone 符合 WCAG 阈值判断', () => {
   assert.equal(contrastTone([28, 32, 38]), 'light');
   assert.equal(contrastTone([245, 245, 245]), 'dark');
   assert.equal(contrastTone([15, 23, 42]), 'light');
+});
+
+test('deviceCategoryLabels 与 deviceSelectorCategory 正确识别 手机/平板/PC/自定义 与手动修改尺寸切换', () => {
+  assert.equal(deviceCategoryLabels.mobile, '手机');
+  assert.equal(isCustomDevice({ w: 500, h: 900 }), true);
+  assert.equal(isCustomDevice('iphone-14'), false);
+  assert.equal(isCustomDevice({ w: 390, h: 844, kind: 'phone' }), false);
+
+  assert.equal(deviceSelectorCategory('iphone-14'), 'mobile');
+  assert.equal(deviceSelectorCategory('ipad-air-11'), 'tablet');
+  assert.equal(deviceSelectorCategory('desktop'), 'pc');
+  assert.equal(deviceSelectorCategory({ w: 500, h: 900 }), 'custom');
+  assert.equal(deviceSelectorCategory('iphone-14', {}, true), 'custom');
 });

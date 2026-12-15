@@ -110,4 +110,14 @@ test('左侧场景菜单收起入口使用向右箭头，顶部钉住按钮使�
   assert.equal(header.includes('PanelLeftClose'), false);
   assert.equal(header.includes('PanelLeftOpen'), false);
   assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"])'));
+  assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]'));
+
+  const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
+  assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
+  assert.equal(flowAdapter.includes('board-subtitle'), false);
+  assert.equal(flowAdapter.includes('board-detail'), false);
+
+  const boardProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/board-properties.jsx'), 'utf8');
+  assert.equal(boardProps.includes("section('连线'"), false);
+  assert.equal(boardProps.includes('SizeDialog'), false);
 });

@@ -410,7 +410,7 @@ try {
     // 5. 三类选择器与横竖屏热切换（不重载 iframe！）
     const hitsBefore = reloadCounter;
     const beforeRotate = await evalFrame('/immersive-gz', `({ instanceId: window.__instanceId, safeAreaEvents: window.__safeAreaEvents })`);
-    await b.click('.ui-board-properties button[role="radio"][data-value="landscape"]');
+    await b.click('.ui-board-properties .ui-board-orientation-btn');
     await waitFor(() => b.evaluate(sel => {
       const el = document.querySelector(sel);
       return el && el.offsetWidth === 874 && el.offsetHeight === 402;
@@ -476,7 +476,7 @@ try {
       const el = document.querySelector(sel);
       return el && el.offsetWidth === 1440 && el.offsetHeight === 900;
     }, content('b-split')), '切到 PC 后画板变为 1440×900');
-    assert.equal(await b.query('.ui-board-properties button[role="radio"][data-value="landscape"]'), false, 'PC 隐藏横竖屏切换');
+    assert.equal(await b.query('.ui-board-properties .ui-board-orientation-btn'), false, 'PC 隐藏横竖屏切换');
 
     await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
     await waitFor(() => b.evaluate(sel => {
@@ -507,6 +507,8 @@ try {
     assert.ok(mobileOpts.some(t => t.includes('iPhone Duo 外屏 · 466 × 678')), '移动端下拉包含 iPhone Duo 外屏');
     assert.ok(mobileOpts.some(t => t.includes('iPhone Duo 内屏 · 951 × 669')), '移动端下拉包含 iPhone Duo 内屏');
     assert.ok(!mobileOpts.some(t => t.includes('Galaxy Z Fold')), '移动端下拉不包含 Galaxy Z Fold');
+    assert.ok(!mobileOpts.some(t => t.includes('自定义尺寸')), '下拉不含自定义尺寸项');
+    assert.ok(!mobileOpts.some(t => t.includes('输入预设名')), '下拉不含输入预设名项');
     for (const hiddenLabel of ['手机 · 390 × 844', '小屏手机 · 360 × 640', 'iPhone 13 mini', 'iPhone 15 Pro']) {
       assert.ok(!mobileOpts.some(t => t.includes(hiddenLabel)), `移动端下拉不应包含隐藏旧键 ${hiddenLabel}`);
     }

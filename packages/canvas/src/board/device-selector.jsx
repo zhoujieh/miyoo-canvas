@@ -1,0 +1,94 @@
+import React from 'react';
+import { Glyph } from '../ui/icons';
+import { IconButton, Selector } from '../ui/controls';
+import { Field, Segmented } from '../ui';
+import {
+  deviceCategoryLabels,
+  devicePresets,
+  deviceSelectorCategory,
+  listedPresetsForCategory,
+} from './devices.mjs';
+
+export const deviceCategories = [
+  { value: 'mobile', label: '手机' },
+  { value: 'tablet', label: '平板' },
+  { value: 'pc', label: 'PC' },
+  { value: 'custom', label: '自定义' },
+];
+
+const presetName = id => (Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id);
+const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
+
+/**
+ * 可复用的画板设备与尺寸选择器（支持 手机/平板/PC/自定义 分段、机型列表、横竖屏图标切换与 W/H 编辑）。
+ */
+export function DeviceSelector({
+  device,
+  customDevices = {},
+  orientation = 'portrait',
+  isPc = false,
+  orientationLocked = false,
+  width,
+  height,
+  hasDraftSize = false,
+  disabled = false,
+  readOnly = false,
+  onCategory,
+  onSelect,
+  onOrientation,
+  onWidthChange,
+  onHeightChange,
+  onWidthKeyDown,
+  onHeightKeyDown,
+}) {
+  const category = deviceSelectorCategory(device, customDevices, hasDraftSize);
+  const showDeviceRow = category !== 'custom';
+  const showOrientation = showDeviceRow && category !== 'pc' && !isPc;
+  const defaults = showDeviceRow ? listedPresetsForCategory(category) : [];
+  const profile = showDeviceRow
+    ? Object.entries(customDevices).filter(([id]) => !Object.hasOwn(devicePresets, id))
+    : [];
+  const sections = showDeviceRow ? [
+    { type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) },
+    ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
+  ] : [];
+  const inOptions = showDeviceRow && typeof device === 'string' &&
+    (defaults.some(([id]) => id === device) || profile.some(([id]) => id === device));
+  const value = inOptions ? device : '';
+  const placeholder = typeof device === 'string'
+    ? presetName(device)
+    : `${Math.round(Number(width) || 0)} × ${Math.round(Number(height) || 0)}`;
+  const nextOrientation = orientation === 'landscape' ? 'portrait' : 'landscape';
+  const orientationLabel = orientation === 'landscape' ? '切换为竖屏' : '切换为横屏';
+
+  return <>
+    <Segmented label="设备类别" layout="fill" className="ui-panel-grid-span-2" options={deviceCategories}
+      value={category} isDisabled={disabled} onChange={onCategory} />
+    {showDeviceRow && <div className="ui-board-device-row ui-panel-grid-span-2">
+      <Field icon={<Glyph name="Monitor" />} className="ui-board-select">
+        <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
+          renderValue={option => presetName(option.value)}
+          placeholder={placeholder}
+          isDisabled={disabled} onChange={onSelect} />
+      </Field>
+      {showOrientation && <IconButton
+        className="ui-board-orientation-btn"
+        size="sm"
+        variant="ghost"
+        label={orientationLabel}
+        title={orientationLocked ? '当前机型不支持横竖屏切换' : orientationLabel}
+        data-orientation={orientation}
+        aria-pressed={orientation === 'landscape'}
+        icon={<Glyph name="RotateCcw" />}
+        isDisabled={disabled || orientationLocked}
+        onClick={() => onOrientation(nextOrientation)}
+      />}
+    </div>}
+    <div className="ui-board-dimensions ui-panel-grid-row">
+      <Field icon={<span aria-hidden="true">W</span>} aria-label="画板宽度" inputMode="decimal" value={width}
+        readOnly={readOnly} onChange={onWidthChange} onKeyDown={onWidthKeyDown} />
+      <Field icon={<span aria-hidden="true">H</span>} aria-label="画板高度" inputMode="decimal" value={height}
+        readOnly={readOnly} onChange={onHeightChange} onKeyDown={onHeightKeyDown} />
+    </div>
+  </>;
+}

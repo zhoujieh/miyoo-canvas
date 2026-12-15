@@ -53,7 +53,7 @@ function fit(view, entries, ceiling) {
   return { x: -x / zoom, y: -y / zoom, s: zoom };
 }
 
-export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
+export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectBoard, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
@@ -595,7 +595,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? preview.id : undefined}
-          selected={selected} onSelect={select} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
+          selected={selected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>

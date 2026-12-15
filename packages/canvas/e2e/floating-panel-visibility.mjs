@@ -123,8 +123,10 @@ try {
     if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
     await b.wait('#desktop-scenes[inert]');
 
-    // 2. preview 模式下直接点击画板（不按 V）：打开跟随属性面板（BoardProperties）。
+    // 2. preview 模式下选中画板不自动打开信息面板；点击标题右侧入口图标后打开跟随属性面板（BoardProperties）。
     await b.click(first + ' .board-title');
+    assert.equal(await b.query('#canvas-inspector[inert]'), true, '未固定时选中画板不应自动弹出信息面板');
+    await b.click(first + ' [data-testid="board-title-info"]');
     await b.wait('#canvas-inspector.desktop-panel--floating[data-floating-side]:not([inert])');
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
     assert.equal(await b.query(plane + '[data-mode="preview"]'), true, '打开画板属性面板不应强制切到 V 模式');
@@ -157,7 +159,7 @@ try {
     await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '再次点击左下角胶囊收起修改单');
     assert.equal(await b.query('#canvas-inspector[inert]'), true, '收起修改单后右侧检查器仍保持关闭');
 
-    await b.click(first + ' .board-title');
+    await b.click(first + ' [data-testid="board-title-info"]');
     await b.wait('#canvas-inspector.desktop-panel--floating:not([inert])');
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
 
@@ -246,7 +248,7 @@ try {
     await waitPanelOpacity(b, '1', '恢复初始位置后面板可见');
 
     // 6. 隐藏前记录滚动位置与展开分组状态，恢复后保持不变。
-    const sectionBtn = '#canvas-inspector .ui-board-properties [aria-label="连线"] button.ui-section-header';
+    const sectionBtn = '#canvas-inspector .ui-board-properties [aria-label="设备"] button.ui-section-header';
     await b.wait(sectionBtn + '[aria-expanded="true"]');
     await b.focus(sectionBtn);
     await b.key('Enter');

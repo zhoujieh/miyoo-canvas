@@ -491,7 +491,7 @@ try {
     assert.equal(await b.query('button[aria-label="查看评审"]'), false, '旧查看评审按钮必须移除');
     assert.equal(await b.query('#canvas-inspector[inert]'), true, '首次加载属性面板应保持收起');
 
-    await b.click(`${board('cart')} .board-title`);
+    await b.click(`${board('cart')} [data-testid="board-title-info"]`);
     await b.wait('#canvas-inspector.desktop-panel--floating:not([inert])');
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
     await b.click('#canvas-inspector button[aria-label="关闭检查器"]');

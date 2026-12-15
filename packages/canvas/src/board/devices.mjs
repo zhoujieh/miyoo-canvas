@@ -116,10 +116,19 @@ export const devicePresets = {
 };
 
 export const deviceCategoryLabels = {
-  mobile: '移动端',
+  mobile: '手机',
   tablet: '平板',
   pc: 'PC',
 };
+
+export function isCustomDevice(device) {
+  return Boolean(device && typeof device === 'object' && !device.category && !device.kind);
+}
+
+export function deviceSelectorCategory(device, customDevices = {}, hasDraftSize = false) {
+  if (hasDraftSize || isCustomDevice(device)) return 'custom';
+  return categoryForDevice(device, customDevices);
+}
 
 export function defaultDeviceForCategory(category) {
   const match = Object.entries(devicePresets).find(([, preset]) => preset.category === category && preset.defaultForCategory);
