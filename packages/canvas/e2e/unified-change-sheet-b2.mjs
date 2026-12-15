@@ -496,21 +496,29 @@ try {
     await b.wait(commentPointerAvatar);
 
     await b.click(`${commentAuthorChip} button`);
-    await b.wait('[data-testid="global-settings-profile-toggle"]');
-    await b.click('[data-testid="global-settings-profile-toggle"]');
-    await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[popover]:popover-open input'))), '打开作者昵称输入框');
-    await b.click('[popover]:popover-open input');
-    await b.evaluate(() => document.querySelector('[popover]:popover-open input').select());
+    const openProfileDialog = async () => {
+      const pt = await waitFor(() => b.evaluate(() => {
+        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === '个人信息' && node.getBoundingClientRect().width > 0);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      }), '展开全局设置菜单项「个人信息」');
+      await b.clickAt(...pt);
+      await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[data-testid="global-settings-profile-panel"] input'))), '打开个人信息弹窗');
+    };
+    await openProfileDialog();
+    await b.click('[data-testid="global-settings-profile-panel"] input');
+    await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input').select());
     await b.insert('阿杰');
     const presetCoords = await waitFor(() => b.evaluate(() => {
-      const btns = [...document.querySelectorAll('[popover]:popover-open .review-portrait-option')];
+      const btns = [...document.querySelectorAll('[data-testid="global-settings-profile-panel"] .review-portrait-option')];
       const target = btns[1] ?? btns[0];
       if (!target) return null;
       const r = target.getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     }), '找到头像预设按钮');
     await b.clickAt(...presetCoords);
-    await waitFor(async () => (await b.text('[data-testid="global-settings-menu"]'))?.includes('阿杰'), '作者昵称更新为阿杰');
+    await waitFor(async () => (await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input')?.value)) === '阿杰', '作者昵称更新为阿杰');
     await b.key('Escape');
 
     await b.clickAt(ptCart[0], ptCart[1]);
@@ -1129,8 +1137,13 @@ try {
       await count(0);
       await b.key('c');
       await b.click(commentAuthorChip + ' button');
-      await b.wait('[data-testid="global-settings-profile-toggle"]');
-      await b.click('[data-testid="global-settings-profile-toggle"]');
+      const profileMenuItem = await waitFor(() => b.evaluate(() => {
+        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === '个人信息' && node.getBoundingClientRect().width > 0);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      }), '展开全局设置菜单项「个人信息」');
+      await b.clickAt(...profileMenuItem);
       const author = '[data-testid="review-author-popover"]';
       await b.wait(author + ' input');
       await b.fill(author + ' input', '测试作者');
@@ -1159,12 +1172,12 @@ try {
         for (const index of [1, 2]) {
           await upload(fileURLToPath(new URL('../assets/portraits/miyoo-' + index + '.png', import.meta.url)));
           await waitFor(() => b.evaluate(sel => {
-            const image = document.querySelector('[data-testid="global-settings-menu"] img');
+            const image = document.querySelector('[data-testid="global-settings-trigger"] img');
             return image?.naturalWidth === 128 && image.offsetWidth === image.offsetHeight &&
               document.querySelector(sel).textContent.includes('更换头像');
           }, author), '上传圆头像');
           await stable();
-          uploaded.add(await b.evaluate(() => document.querySelector('[data-testid="global-settings-menu"] img').src));
+          uploaded.add(await b.evaluate(() => document.querySelector('[data-testid="global-settings-trigger"] img').src));
         }
         assert.equal(uploaded.size, 2, '两次上传须实际替换头像');
         await shot('01-upload');
@@ -1352,8 +1365,16 @@ try {
       await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
       await b.key('c');
       await b.click(commentAuthorChip + ' button');
-      await b.wait('[data-testid="global-settings-menu"]');
-      await waitFor(async () => (await b.text('[data-testid="global-settings-menu"]'))?.includes('测试作者'), '刷新保留作者');
+      const profileMenuReload = await waitFor(() => b.evaluate(() => {
+        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === '个人信息' && node.getBoundingClientRect().width > 0);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      }), '刷新后展开全局设置菜单');
+      await b.clickAt(...profileMenuReload);
+      await b.wait('[data-testid="global-settings-profile-panel"] input');
+      await waitFor(async () => (await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input')?.value)) === '测试作者', '刷新保留作者');
+      await b.key('Escape');
       await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
