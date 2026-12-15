@@ -477,6 +477,9 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   color: var(--colors-text);
 }
 :root[data-theme="dark"] .ui-dialog-actions .ui-button[data-variant="destructive"] { color: var(--colors-on-primary); }
+.astryx-dropdown-menu-item[data-variant="destructive"] :is([data-glyph], .astryx-icon) {
+  color: var(--color-text-error);
+}
 .ui-shortcut-group + .ui-shortcut-group {
   margin-block-start: var(--spacing-md);
 }

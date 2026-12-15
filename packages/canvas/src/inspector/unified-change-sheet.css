@@ -38,7 +38,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: inherit;
+  gap: var(--spacing-xs);
   line-height: 1;
 }
 
@@ -304,13 +304,9 @@
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-xxs);
-  background: var(--colors-surface);
+  background: transparent;
   opacity: 0;
   pointer-events: none;
-}
-
-.change-sheet-row[data-selected="true"] .change-sheet-row-hover-actions {
-  background: var(--fill-selected);
 }
 
 .change-sheet-row-hover-actions .ui-icon-button {
