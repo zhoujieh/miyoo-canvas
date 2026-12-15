@@ -1004,8 +1004,8 @@ try {
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
     await clickButtonByText('标记已验证', '[data-change-item-id^="comment:"]');
-    await waitFor(async () => (await b.text(triggerPill))?.includes('查看历史') && !(await b.query(sheetPopover)),
-      '全部验证后 1 -> 0 胶囊切换为查看历史且浮层自动收起');
+    await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单' && !(await b.query(sheetPopover)),
+      '全部验证后 1 -> 0 胶囊切换为历史修改单且浮层自动收起');
 
     // 7. 派单失败（definiteNotSent）与发送超时（unconfirmed）+ 校验回执 + 确认风险废止重发
     await b.key('c');
@@ -1304,7 +1304,28 @@ try {
       await shot('09-zero');
       await b.key('c');
       assert.equal(await b.evaluate(sel => document.querySelector(sel)?.textContent?.includes('查看历史') ?? false, commentAuthorChip), false, '右上角不再显示查看历史按钮');
-      await waitFor(async () => (await b.text(triggerPill))?.includes('查看历史'), '左下角状态入口切换为查看历史');
+      await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单', '左下角状态入口切换为历史修改单');
+      const alignment = await b.evaluate(() => {
+        const conn = document.querySelector('.workspace-connection');
+        const hist = document.querySelector('[data-testid="change-sheet-trigger"]');
+        const globe = document.querySelector('.workspace-top-actions button[aria-label="在系统浏览器打开"]');
+        const avatar = document.querySelector('.workspace-top-actions [data-testid="comment-author-chip"] button');
+        const connStyle = getComputedStyle(conn);
+        const histStyle = getComputedStyle(hist);
+        const dotStyle = getComputedStyle(hist.querySelector('.change-sheet-trigger-count'), '::before');
+        const connBox = conn.getBoundingClientRect();
+        const histBox = hist.getBoundingClientRect();
+        const globeBox = globe.getBoundingClientRect();
+        const avatarBox = avatar.getBoundingClientRect();
+        return {
+          hasSvg: Boolean(hist.querySelector('svg')),
+          dotContent: dotStyle.content,
+          heightMatch: Math.abs(connBox.height - histBox.height) <= 1,
+          fontMatch: connStyle.fontSize === histStyle.fontSize && connStyle.fontFamily === histStyle.fontFamily && connStyle.fontWeight === histStyle.fontWeight,
+          topAligned: Math.abs(globeBox.top - avatarBox.top) <= 2 && Boolean(avatar.closest('.workspace-top-actions')),
+        };
+      });
+      assert.deepEqual(alignment, { hasSvg: false, dotContent: 'none', heightMatch: true, fontMatch: true, topAligned: true }, JSON.stringify(alignment));
       await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');

@@ -360,7 +360,8 @@ test('非模态修改单浮层与左下角胶囊按状态机渲染各阶段界�
   const historyPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, hasHistory: true }));
   assert.match(historyPill, /data-testid="change-sheet-trigger"/);
   assert.match(historyPill, /data-mode="history"/);
-  assert.match(historyPill, /查看历史/);
+  assert.match(historyPill, /历史修改单/);
+  assert.equal(/<svg/.test(historyPill), false);
   const pillHtml = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, open: true, hasHistory: true }));
   assert.match(pillHtml, /data-mode="changes"/);
   assert.match(pillHtml, /2 项修改/);

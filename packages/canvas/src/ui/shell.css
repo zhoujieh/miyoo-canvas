@@ -453,13 +453,13 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .change-sheet-kind-badge::before { background: var(--colors-text-tertiary); }
 .change-sheet-kind-badge[data-kind="style"]::before,
 .change-sheet-trigger-count::before { background: var(--colors-inspect); }
-.change-sheet-trigger[data-mode="history"] .change-sheet-trigger-count::before { background: var(--colors-text-tertiary); }
+.change-sheet-trigger[data-mode="history"] .change-sheet-trigger-count::before { content: none; }
 .change-sheet-kind-badge[data-kind="comment"]::before,
 .change-sheet-status-success::before { background: var(--colors-success); }
 .change-sheet-status-error::before,
 .review-author-error::before { background: var(--colors-danger); }
 .change-sheet-status-warning::before { background: var(--colors-warning); }
-.canvas-inline-author-chip { border-radius: var(--rounded-full); padding: 0; }
+.workspace-top-actions .global-settings-trigger { border-radius: var(--rounded-full); }
 .canvas-inline-composer { border-radius: var(--rounded-lg); }
 .canvas-inline-reply-bar { border-radius: var(--rounded-full); }
 .canvas-shortcut-tip { font: var(--typography-body-sm); }
