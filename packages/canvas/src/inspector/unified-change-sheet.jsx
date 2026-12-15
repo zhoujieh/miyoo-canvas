@@ -79,7 +79,7 @@ export function ChangeSheetTriggerPill({ count, open = false, loadError = false,
 }
 
 function StyleSummary({ item }) {
-  return <VStack gap={0}>
+  return <VStack gap={0.5}>
     <Text size="sm" weight="medium">{item.label || item.prop}</Text>
     <HStack gap={0.5} align="center" wrap="wrap">
       <Code>{item.before || '—'}</Code>
@@ -91,44 +91,8 @@ function StyleSummary({ item }) {
   </VStack>;
 }
 
-function CommentSummary({ item, authorProfile, showStatus }) {
-  const identity = resolveAuthorIdentity({
-    author: item.author,
-    'x-author-avatar': item.authorAvatar,
-  }, authorProfile);
-  const replyCount = item.replies?.length ?? 0;
-  const attachmentCount = (item.attachments?.length ?? 0)
-    + (item.replies ?? []).reduce((sum, reply) => sum + (reply['x-attachments']?.length ?? 0), 0);
-  const latestReply = replyCount > 0 ? item.replies[replyCount - 1] : null;
-
-  return <div className="change-sheet-comment-summary">
-    <span className="review-avatar" aria-hidden="true">
-      <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={24} />
-      {showStatus && item.legacyResolved && <span className="review-avatar-status"><Glyph name="Check" size={12} /></span>}
-    </span>
-    <div className="change-sheet-comment-body">
-      <HStack gap={1} align="center" className="change-sheet-comment-meta">
-        <Text size="sm" weight="medium" maxLines={1}>{identity.name}</Text>
-        <Text type="caption" color="tertiary">{relativeAnnotationTime(item.createdAt)}</Text>
-        {attachmentCount > 0 && (
-          <span className="ui-review-attachments" aria-label={attachmentCount + ' 个附件'}>
-            <Glyph name="Paperclip" size={14} />
-            <Text type="caption" color="secondary">{attachmentCount}</Text>
-          </span>
-        )}
-      </HStack>
-      <Text size="sm" className="change-sheet-comment-text">{item.text}</Text>
-      {latestReply && (
-        <Text type="caption" color="secondary" maxLines={2}>
-          回复（{replyCount}）：{latestReply.text}
-        </Text>
-      )}
-    </div>
-  </div>;
-}
-
 function GenericSummary({ item }) {
-  return <VStack gap={0}>
+  return <VStack gap={0.5}>
     <Text size="sm" weight="medium">{item.title || item.summary || item.id}</Text>
     {(item.before !== undefined || item.after !== undefined) ? (
       <HStack gap={0.5} align="center">
@@ -202,11 +166,20 @@ function ChangeItemRow({
   const statusBadge = !item.removedFromSource && !legacyResolved
     ? <UnifiedStateBadge item={item} className="ui-change-state-badge" size={12} />
     : null;
-  const targetSummary = elementLabel || item.elementText || item.selector || '页面元素';
-  const historyTimestamp = item.verifiedAt || item.updatedAt || item.createdAt;
+  const rawTarget = elementLabel || item.elementText || '';
+  const targetSummary = rawTarget && rawTarget !== '页面标注' && rawTarget !== '页面元素' ? rawTarget : '';
+  const commentIdentity = comment
+    ? resolveAuthorIdentity({ author: item.author, 'x-author-avatar': item.authorAvatar }, authorProfile)
+    : null;
+  const replyCount = comment ? (item.replies?.length ?? 0) : 0;
+  const attachmentCount = comment
+    ? (item.attachments?.length ?? 0)
+      + (item.replies ?? []).reduce((sum, reply) => sum + (reply['x-attachments']?.length ?? 0), 0)
+    : 0;
+  const latestReply = replyCount > 0 ? item.replies[replyCount - 1] : null;
 
   return <Card
-    padding={1}
+    padding={0}
     className={comment ? 'change-sheet-row review-row' : 'change-sheet-row'}
     data-change-item-id={item.id}
     data-annotation-id={item.annotationId}
@@ -219,12 +192,35 @@ function ChangeItemRow({
     data-verified={verified || undefined}>
     <div className="change-sheet-item-top">
       <div className="change-sheet-item-top-left">
-        <Badge variant={item.kind === 'style' ? 'purple' : 'info'} label={descriptor.badgeLabel} />
-        <Tooltip content={targetSummary}>
-          <Text type="caption" color="secondary" maxLines={1} className="change-sheet-item-target">
-            {targetSummary}
-          </Text>
-        </Tooltip>
+        {comment ? (
+          <>
+            <span className="review-avatar change-sheet-comment-avatar" aria-hidden="true">
+              <ReviewAvatar name={commentIdentity.name} avatar={commentIdentity.avatar} src={commentIdentity.src} size={28} />
+              {showStatus && item.legacyResolved && <span className="review-avatar-status"><Glyph name="Check" size={12} /></span>}
+            </span>
+            <div className="change-sheet-comment-meta">
+              <Text size="sm" weight="semibold" maxLines={1}>{commentIdentity.name}</Text>
+              <Text type="caption" color="secondary">{relativeAnnotationTime(item.createdAt)}</Text>
+              {attachmentCount > 0 && (
+                <span className="ui-review-attachments" aria-label={attachmentCount + ' 个附件'}>
+                  <Glyph name="Paperclip" size={14} />
+                  <Text type="caption" color="secondary">{attachmentCount}</Text>
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <Badge variant={item.kind === 'style' ? 'purple' : 'info'} label={descriptor.badgeLabel} />
+            {targetSummary && (
+              <Tooltip content={targetSummary}>
+                <Text type="caption" color="secondary" maxLines={1} className="change-sheet-item-target">
+                  {targetSummary}
+                </Text>
+              </Tooltip>
+            )}
+          </>
+        )}
       </div>
       <div className="change-sheet-item-top-right">
         {statusBadge}
@@ -256,9 +252,16 @@ function ChangeItemRow({
     <button type="button" className="ui-list-row change-sheet-row-button"
       onClick={() => onLocate?.(item)}
       aria-current={selected || undefined}>
-      <div className="change-sheet-row-body">
+      <div className={comment ? 'change-sheet-row-body change-sheet-comment-body' : 'change-sheet-row-body'}>
         {comment ? (
-          <CommentSummary item={item} authorProfile={authorProfile} showStatus={showStatus} />
+          <>
+            <Text type="body" className="change-sheet-comment-text">{item.text}</Text>
+            {latestReply && (
+              <Text type="caption" color="secondary" maxLines={2}>
+                回复（{replyCount}）：{latestReply.text}
+              </Text>
+            )}
+          </>
         ) : item.kind === 'style' ? (
           <StyleSummary item={item} />
         ) : (
@@ -285,11 +288,6 @@ function ChangeItemRow({
     {item.agentSummary && (
       <Text type="caption" color="secondary" maxLines={2}>
         结果摘要：{item.agentSummary}
-      </Text>
-    )}
-    {isHistory && historyTimestamp && (
-      <Text type="caption" color="tertiary">
-        {verified ? '已验证' : '已处理'} · {relativeAnnotationTime(historyTimestamp)}
       </Text>
     )}
 
@@ -517,7 +515,7 @@ export function UnifiedChangeSheet({
             const codeSummary = draft?.code?.map(ref => ref.path + (ref.line ? ':' + ref.line : '')).join('、') || '';
             return <VStack key={stylePageKey(page)} gap={1} className="change-sheet-scene-group">
               {/* L2 画板上下文卡片 */}
-              <Card padding={1} className="change-sheet-scene-card">
+              <Card padding={0} className="change-sheet-scene-card">
                 <HStack gap={1} align="center" justify="between" className="change-sheet-scene-header">
                   <div className="change-sheet-scene-title-wrap">
                     <Tooltip content={page.sceneTitle}>
@@ -549,10 +547,12 @@ export function UnifiedChangeSheet({
                 const target = draft?.elements.find(entry => entry.selector === element.selector);
                 const editable = target && element.items.some(item => item.kind === 'style') &&
                   element.items.every(item => item.kind !== 'style' || item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
+                const showElementHeading = Boolean(
+                  editable || (element.elementText && element.elementText !== '页面标注' && element.elementText !== '页面元素'),
+                );
                 return <div className="change-sheet-element-group">
-                  {element.selector && <div className="ui-draft-heading" data-draft-heading={element.selector}>
+                  {showElementHeading && <div className="ui-draft-heading" data-draft-heading={element.selector || undefined}>
                     <span className="ui-text" data-draft-name="" data-type="title">{element.elementText || '页面元素'}</span>
-                    <span className="ui-text" data-draft-identifier="" data-type="mono">{element.tag || '元素'} · {element.selector}</span>
                     <span className="ui-badge" data-draft-count="">{element.items.length}</span>
                   </div>}
                   <VStack gap={0.5} className="change-sheet-items">
