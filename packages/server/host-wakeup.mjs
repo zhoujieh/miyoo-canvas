@@ -50,10 +50,10 @@ function sanitizeTrustedProjectLabel(projectName) {
   return projectName.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 }
 
-export function formatWakeupBatchMessage({ projectId, projectName, batchId, agentId, itemCount }) {
+export function formatWakeupBatchMessage({ projectId, projectName, batchId, agentId }) {
   const safeName = sanitizeTrustedProjectLabel(projectName);
   const title = safeName ? `${safeName} (${projectId})` : projectId;
-  return `[MiYoo 修改单] 项目 ${title} 已冻结修改批次 ${batchId}（共 ${itemCount} 项）。请调用 MCP 工具 miyoo_get_changes 获取详情，并用 miyoo_ack_changes / miyoo_report_changes 回传接单与逐项完成状态（agentId="${agentId}", batchId="${batchId}"）。`;
+  return `[MiYoo 修改单] 项目 ${title} 有待处理修改批次 ${batchId}。请先调用 MCP 工具 miyoo_get_changes 获取最新详情，并用 miyoo_ack_changes（可传 payloadHash 校验一致性）确认接单，以返回的 items 为准处理；完成后用 miyoo_report_changes 回传逐项状态，若返回 nextBatchIds（pendingBatchCount > 0）请继续领取下一批（agentId="${agentId}", batchId="${batchId}"）。`;
 }
 
 function getRawBindings(profile) {
@@ -615,8 +615,8 @@ export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, r
     }
     doc.projectId = projectId;
     doc.deliveries ??= {};
-    // 在账本锁内判断，包括 ETag 冲突后的每次重试。旧的发送意图不能覆盖接单或废止记录。
-    if (receipt.state === 'sending' && ['acked', 'done', 'superseded'].includes(doc.deliveries[receipt.batchId]?.state)) return;
+    // 在账本锁内判断，包括 ETag 冲突后的每次重试。旧的发送意图或合并通知不能覆盖接单、完成或废止记录。
+    if (['sending', 'notified'].includes(receipt.state) && ['acked', 'done', 'superseded'].includes(doc.deliveries[receipt.batchId]?.state)) return;
     doc.deliveries[receipt.batchId] = receipt;
   };
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -638,4 +638,71 @@ export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, r
     }
   }
   throw new Error('保存宿主投递回执冲突重试耗尽');
+}
+
+export async function markDeliveryBatchesRead({
+  projectDir,
+  profileDir,
+  projectId,
+  batches = [],
+  readAt = new Date().toISOString(),
+}) {
+  const targetBatches = (batches ?? []).filter(batch => batch && typeof batch.batchId === 'string' && batch.batchId);
+  if (!profileDir || !targetBatches.length) return null;
+  const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
+  if (!file) return null;
+
+  const applyReadAt = doc => {
+    if (doc.projectId && doc.projectId !== projectId) {
+      throw new Error('投递回执文件的 projectId 与当前项目不一致');
+    }
+    doc.projectId = projectId;
+    doc.deliveries ??= {};
+    let changed = false;
+    for (const batch of targetBatches) {
+      const existing = doc.deliveries[batch.batchId];
+      if (existing) {
+        if (!existing.readAt) {
+          doc.deliveries[batch.batchId] = { ...existing, readAt };
+          changed = true;
+        }
+      } else {
+        doc.deliveries[batch.batchId] = {
+          batchId: batch.batchId,
+          agentId: batch.agentId ?? null,
+          state: 'notified',
+          readAt,
+          createdAt: batch.frozenAt ?? readAt,
+          updatedAt: readAt,
+        };
+        changed = true;
+      }
+    }
+    return changed;
+  };
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let existing = null;
+    try {
+      existing = await read(file);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    try {
+      if (!existing) {
+        const fresh = { schema: SCHEMA_VERSION, projectId, deliveries: {} };
+        applyReadAt(fresh);
+        return await write(file, fresh, { expectedEtag: null });
+      }
+      const needsWrite = targetBatches.some(batch => !existing.data?.deliveries?.[batch.batchId]?.readAt);
+      if (!needsWrite) return existing;
+      return await patch(file, doc => {
+        applyReadAt(doc);
+      }, { expectedEtag: existing.etag });
+    } catch (error) {
+      if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 7) continue;
+      throw error;
+    }
+  }
+  throw new Error('标记批次已读时间戳冲突重试耗尽');
 }

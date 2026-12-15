@@ -233,6 +233,31 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   transform: translate(-50%, -50%) translate(2px, -2px) scale(1.08);
 }
 
+.canvas-screen-pin.canvas-screen-pin-avatar,
+.canvas-screen-pin-status,
+.ui-change-state-badge {
+  transition:
+    background-color var(--motion-base) var(--ease-out),
+    border-color var(--motion-base) var(--ease-out),
+    color var(--motion-base) var(--ease-out),
+    opacity var(--motion-base) var(--ease-out),
+    transform var(--motion-base) var(--ease-out);
+}
+@starting-style {
+  .canvas-screen-pin-status,
+  .ui-change-state-badge {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-screen-pin.canvas-screen-pin-avatar,
+  .canvas-screen-pin-status,
+  .ui-change-state-badge {
+    transition: none;
+  }
+}
+
 :is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])),
 :is([popover]:not(:popover-open), dialog:is(.ui-dialog, .ui-drawer):not([open])) *,
 dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {

@@ -3,6 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, DropdownMenu, HStack, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
+import { UnifiedStateBadge, resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
@@ -43,6 +44,7 @@ export function CommentPointerAvatar({ visible, point, authorProfile }) {
 export function InlinePinLayer({
   pins = emptyList,
   itemsById,
+  changeItemsByAnnotationId = null,
   activeId = null,
   onPinLeave,
   rowHighlight,
@@ -80,6 +82,8 @@ export function InlinePinLayer({
       const pin = layout.lead;
       const item = itemsById?.get(pin.id);
       if (!item) return null;
+      const changeItem = changeItemsByAnnotationId?.get(pin.id) ?? null;
+      const stateDisplay = resolveItemUnifiedDisplay(changeItem);
       const identity = resolveAuthorIdentity(item, authorProfile);
       const selected = activeId === pin.id;
       return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
@@ -87,9 +91,14 @@ export function InlinePinLayer({
         data-nudge={rowHighlight === pin.id || undefined}
         data-selected={selected || undefined}
         data-avoided={layout.avoided || undefined}
+        data-unified-state={stateDisplay?.unifiedState || undefined}
         aria-label={'查看 ' + identity.name + ' 的评论'}
         aria-pressed={selected}
-        style={{ left: layout.displayX + 'px', top: layout.displayY + 'px' }}
+        style={{
+          left: layout.displayX + 'px',
+          top: layout.displayY + 'px',
+          ...(stateDisplay?.color ? { '--agent-color': stateDisplay.color } : {}),
+        }}
         onPointerEnter={event => { if (event.pointerType !== 'touch') onHoverChange?.(pin.id, layout); }}
         onPointerLeave={onPinLeave}
         onFocus={() => onHoverChange?.(pin.id, layout)}
@@ -99,6 +108,7 @@ export function InlinePinLayer({
           onOpen?.(item);
         }}>
         <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
+        {stateDisplay && <UnifiedStateBadge item={changeItem} className="canvas-screen-pin-status" size={10} />}
       </button>;
     }} />
 
@@ -134,6 +144,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   authorProfile,
   onChangeText,
   onSubmit,
+  onDirectSubmit,
   onDismiss,
   onChangeAuthorName,
   onSelectAuthorPreset,
@@ -150,12 +161,20 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     onSubmit?.(trimmed);
   }
 
+  function handleDirectSubmit(event) {
+    event?.preventDefault?.();
+    if (!canSubmit || !onDirectSubmit) return;
+    onDirectSubmit(trimmed);
+  }
+
   return <form className="canvas-inline-composer" data-testid="inline-comment-composer"
     onSubmit={handleSubmit}
     onClick={event => event.stopPropagation()}
     onKeyDown={event => handleCommentTextareaKeyDown(event, {
       canSubmit,
       onSubmit: handleSubmit,
+      onDirectSubmit: onDirectSubmit ? handleDirectSubmit : undefined,
+      canDirectSubmit: canSubmit && Boolean(onDirectSubmit),
       onDismiss,
     })}>
     {onChangeAuthorName && <ReviewAuthorPopover profile={authorProfile}
@@ -167,6 +186,12 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
         hasAutoFocus isReadOnly={pending} onChange={value => onChangeText?.(value)} />
     </div>
     <div className="canvas-inline-composer-actions">
+      {onDirectSubmit && (
+        <IconButton size="sm" variant="secondary" type="button" label="交给 Agent" tooltip="交给 Agent"
+          data-testid="comment-direct-dispatch"
+          icon={<Glyph name="SendHorizontal" />} isDisabled={!canSubmit}
+          onClick={handleDirectSubmit} />
+      )}
       <IconButton size="sm" variant="primary" type="submit" label="发送评论" tooltip="发送评论"
         icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
     </div>
@@ -191,6 +216,7 @@ function CommentActionMenu({ onEdit, onDelete, disabled }) {
  */
 export function InlineCommentBubble({
   note,
+  changeItem = null,
   replying = false,
   onBeginReply,
   onInteract,
@@ -212,6 +238,7 @@ export function InlineCommentBubble({
   onSendReply,
   onMarkVerified,
   onResolve,
+  onRecall,
   onDismiss,
 }) {
   const [previewAttachment, setPreviewAttachment] = useState(null);
@@ -286,6 +313,11 @@ export function InlineCommentBubble({
       <CommentActionMenu disabled={pending}
         onEdit={() => onStartEdit?.(note, null)}
         onDelete={() => onRequestDelete?.(note, null)} />
+      {changeItem?.batch?.recallable && onRecall && (
+        <IconButton size="sm" variant="ghost" label="撤回排队" tooltip="撤回排队"
+          data-testid="comment-recall-action" isDisabled={pending}
+          icon={<Glyph name="Undo2" />} onClick={() => onRecall(changeItem.id)} />
+      )}
       {onResolve && <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
         data-annotation-status-action="标记已处理" isDisabled={pending}
         icon={<Glyph name="Check" />} onClick={() => onResolve(note.id)} />}
@@ -456,6 +488,7 @@ export function InlineReviewOverlay({
   pointer = null,
   pins = emptyList,
   itemsById,
+  changeItemsByAnnotationId = null,
   activeNote = null,
   replying = false,
   activePoint = null,
@@ -478,6 +511,8 @@ export function InlineReviewOverlay({
   onZoomCluster,
   onChangeDraftText,
   onSubmitDraft,
+  onSubmitDirect,
+  onRecallItem,
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
@@ -574,7 +609,8 @@ export function InlineReviewOverlay({
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
     {(showPassivePins || visiblePins.length > 0 || isAdding) && (
-      <InlinePinLayer pins={visiblePins} itemsById={itemsById} activeId={activeNote?.id ?? null}
+      <InlinePinLayer pins={visiblePins} itemsById={itemsById} changeItemsByAnnotationId={changeItemsByAnnotationId}
+        activeId={activeNote?.id ?? null}
         onPinLeave={leavePin} draft={draft} draftPoint={draftPoint} parked={visibleParked}
         zoom={zoom} authorProfile={authorProfile}
         onOpen={onOpen} onHoverChange={hoverPin} rowHighlight={rowHighlight} onZoomCluster={onZoomCluster}
@@ -604,11 +640,13 @@ export function InlineReviewOverlay({
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
-                onSubmit={onSubmitDraft} onDismiss={onDismiss}
+                onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
                 onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}
                 onUploadAuthorAvatar={onUploadAuthorAvatar} onResetAuthorAvatar={onResetAuthorAvatar} />
             ) : (
-              <InlineCommentBubble key={viewing.id} note={viewing} authorProfile={authorProfile}
+              <InlineCommentBubble key={viewing.id} note={viewing}
+                changeItem={changeItemsByAnnotationId?.get(viewing.id) ?? null}
+                authorProfile={authorProfile}
                 replying={Boolean(activeNote && replying)} onBeginReply={() => onOpen?.(viewing)}
                 onInteract={previewNote ? () => onOpen?.(viewing, false) : undefined}
                 editingDraft={draft} replyDraft={replyDraft} pending={pending}
@@ -617,7 +655,8 @@ export function InlineReviewOverlay({
                 onStartEdit={onStartEdit} onRequestDelete={onRequestDelete}
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
-                onMarkVerified={onMarkVerified} onResolve={onResolve} onDismiss={previewNote ? clearHover : onDismiss} />
+                onMarkVerified={onMarkVerified} onResolve={onResolve} onRecall={onRecallItem}
+                onDismiss={previewNote ? clearHover : onDismiss} />
             )}
           </ExpandingSurface>
         </div>

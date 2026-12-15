@@ -9,9 +9,10 @@ export function isImeComposingKeyEvent(event) {
  * 评论输入框统一按键处理：
  * - 中文输入法选词（isComposing / keyCode 229）期间绝不误触发提交；
  * - Enter 提交（仅非空白内容），Shift+Enter 保留换行；
+ * - Cmd/Ctrl+Enter 保存并直接交给 Agent（仅当提供 onDirectSubmit）；
  * - Escape 触发就地收起。
  */
-export function handleCommentTextareaKeyDown(event, { onSubmit, onDismiss, canSubmit = true } = {}) {
+export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, onDismiss, canSubmit = true, canDirectSubmit = true } = {}) {
   if (!event || isImeComposingKeyEvent(event)) return false;
   if (event.target?.tagName && event.target.tagName !== 'TEXTAREA') return false;
 
@@ -21,6 +22,16 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDismiss, canSu
     event.stopPropagation?.();
     onDismiss(event);
     return true;
+  }
+
+  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+    if (!onDirectSubmit) return false;
+    event.preventDefault?.();
+    if (canDirectSubmit && canSubmit) {
+      onDirectSubmit(event);
+      return true;
+    }
+    return false;
   }
 
   if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {

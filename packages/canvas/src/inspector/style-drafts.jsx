@@ -40,6 +40,7 @@ export function useStyleDrafts({
   const applied = useRef(new Map());
   const appliedSig = useRef(new Map());
   const queue = useRef(Promise.resolve());
+  const notePromise = useRef(Promise.resolve());
   const jobs = useRef(0);
   const noteJobs = useRef(0);
   const resume = useRef(null);
@@ -447,10 +448,13 @@ export function useStyleDrafts({
       if (onSyncNoteChange) {
         noteJobs.current += 1;
         setNoteSyncing(true);
-        void Promise.resolve(onSyncNoteChange({ page, element: current, draft: current, note: value })).finally(() => {
+        const task = notePromise.current.then(() =>
+          Promise.resolve(onSyncNoteChange({ page, element: current, draft: current, note: value }))
+        ).finally(() => {
           noteJobs.current -= 1;
           if (!noteJobs.current) setNoteSyncing(false);
         });
+        notePromise.current = task.catch(() => {});
       }
     }
   }
@@ -489,6 +493,7 @@ export function useStyleDrafts({
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply,
     selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
     handoff, drafts, locate, edit, note, clear, pruneDeliveredForScene, notice, pending, restore,
+    flush: () => Promise.all([queue.current.catch(() => {}), notePromise.current.catch(() => {})]),
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,
     selectedPage: key && board ? (currentDraft ?? pageInfo(board, frame)) : null,
   };
