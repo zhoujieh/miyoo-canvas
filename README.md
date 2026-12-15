@@ -67,7 +67,7 @@ npm run preview
 | --- | --- |
 | [`orca-plugin.json`](orca-plugin.json) / [`worker/main.mjs`](worker/main.mjs) | Orca `trusted-worker` 插件清单与主入口 |
 | [`scripts/`](scripts) | 演示与预览启动（`demo.mjs`、`preview.mjs`）、文档与规范检查（`check-docs.mjs`、`check-repo-conventions.mjs`、`check-decoupled.mjs`）、工作流（`workflow.mjs`）及 MCP 指南生成（`mcp-guide.mjs`） |
-| [`probes/`](probes) | 站点形态隔离与消融探针（如 [`probes/site/README.md`](probes/site/README.md)） |
+| [`probes/`](probes) | 站点形态隔离探针（如 [`probes/site/README.md`](probes/site/README.md)） |
 
 ### 文档与协作入口
 
@@ -75,7 +75,7 @@ npm run preview
 - **任务与看板**：[GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 与仓库关联的 GitHub Projects 看板
 - **版本记录**：[`CHANGELOG.md`](CHANGELOG.md)（发版时更新）与 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)
 - **来源登记**：[`PROVENANCE.md`](PROVENANCE.md)
-- **历史归档**：`docs/tasks/`（历史任务书）与 `docs/results/`（历史实测与评审记录）
+- **历史归档**：`docs/tasks/` 与 `docs/results/` 仅本地忽略留存，正式任务与评审统一见 [GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues)
 
 ### 文档与规范检查
 

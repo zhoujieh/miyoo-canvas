@@ -6,6 +6,20 @@ node_modules/
 .demo/
 
 /docs/local/
+docs/tasks/
+docs/results/
+probes/ablation/
+
+.env
+.env.*
+.vscode/
+.idea/
+.claude/
+.cursor/
+.gemini/
+coverage/
+tmp/
+*.tsbuildinfo
 
 **/.summary*.md
 **/.s1*-summary.md
