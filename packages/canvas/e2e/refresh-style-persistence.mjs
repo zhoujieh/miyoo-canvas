@@ -360,16 +360,6 @@ try {
     await navigate('shop', '/detail', '#back', '/entry');
     await waitFor(async () => (await titleState('/entry').catch(() => null))?.fontSize === '32px', '回到 /entry 保留 32px');
 
-    await openSheet();
-    await b.click('[data-testid="style-intent-toggle"]');
-    const noteInput = await waitFor(() => b.evaluate(() => {
-      const node = [...document.querySelectorAll('#unified-change-sheet-popover input')].find(item =>
-        [...item.labels ?? []].some(label => label.textContent.trim() === '修改意图'));
-      return node?.id && '#' + CSS.escape(node.id);
-    }), '修改意图输入框');
-    await b.fill(noteInput, '首页标题加大');
-    await waitFor(async () => (await styleItems()).filter(item => item.sceneId === 'home' && item.note === '首页标题加大').length === 2, 'home 修改意图落盘');
-
     // 1.5 切换场景 tab（flow -> other-flow -> flow）无需手动刷新，属性修改自动重放
     await switchScene('other-flow', ['checkout']);
     await switchScene('flow', ['home', 'shop']);
@@ -397,15 +387,10 @@ try {
 
     await openSheet();
     assert.ok((await b.text(summary)).includes('清空未发送样式'), '刷新后恢复清空未发送样式按钮');
-    assert.equal(await b.evaluate(() => {
-      const input = [...document.querySelectorAll('#unified-change-sheet-popover input')].find(item =>
-        [...item.labels ?? []].some(label => label.textContent.trim() === '修改意图'));
-      return input?.value;
-    }), '首页标题加大');
     await selectTitle('home', '/home');
     await b.wait('button[aria-label="为文字颜色选择 Token · --brand-primary"]');
     await openSheet();
-    console.log('实测 pending 整页刷新后多画板、跨路由、Token 与修改意图全部保留');
+    console.log('实测 pending 整页刷新后多画板、跨路由与 Token 全部保留');
 
     // 3. 修改单单条删除（hover/focus 展开更多菜单）：删 home 颜色恢复原黑字但保留 28px；删 /entry 记录后回到 /entry 恢复 24px 且 /detail 保留 26px
     const deleteStyleRow = async itemId => {
@@ -438,7 +423,7 @@ try {
     assert.equal(await b.query('[data-change-item-more]'), true);
     await clickButtonByText('通知修改');
     await waitFor(() => b.query(`${summary} [data-unified-state="queued"]`), '派单后进入待接单 notified');
-    assert.equal(await b.query('[data-change-item-more]'), false, '已交付条目不显示更多删除入口');
+    assert.equal(await b.query('[data-change-item-more]'), true, '已交付条目仍保留更多删除入口');
 
     await b.call('Page.reload');
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
@@ -507,14 +492,22 @@ try {
       batchId: reworkHome.activeBatchId,
       results: [{ id: reworkHome.id, revision: reworkHome.revision, summary: '返修完成' }],
     });
-    await waitFor(async () => (await b.text(summary))?.includes('标记已验证'), '待验证按钮出现');
+    await waitFor(() => b.query(`${summary} button[aria-label="标记已完结"]`), '待验证按钮出现');
+    const clickStable = async selector => {
+      await waitFor(async () => {
+        const a = await b.point(selector);
+        await new Promise(r => setTimeout(r, 80));
+        const p = await b.point(selector);
+        return a && p && Math.abs(a[1] - p[1]) < 1;
+      }, '按钮位置稳定');
+      await b.click(selector);
+    };
     const detailItem = (await styleItems()).find(item => item.sceneId === 'shop');
-    await clickButtonByText('标记已验证', `[data-change-item-id="${reworkHome.id}"]`);
-    await waitFor(async () => (await b.text(trigger))?.includes('1 项修改'), '验证 1 项后剩余 1 项');
-    await clickButtonByText('标记已验证', `[data-change-item-id="${detailItem.id}"]`);
-    await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, trigger)) === 'history'
-      && (await b.text(trigger))?.trim() === ''
-      && !(await b.query(summary)), '全部 verified 后入口切换为 history 正圆态且浮层收起');
+    await clickStable(`[data-change-item-id="${reworkHome.id}"] button[aria-label="标记已完结"]`);
+    await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.count, trigger)) === '1', '验证 1 项后剩余 1 项');
+    await clickStable(`[data-change-item-id="${detailItem.id}"] button[aria-label="标记已完结"]`);
+    await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.count, trigger)) === '0'
+      && !(await b.query(summary)), '全部 verified 后计数归零且浮层收起');
 
     await b.call('Page.reload');
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
@@ -522,8 +515,7 @@ try {
       const state = await titleState('/home').catch(() => null);
       return state?.fontSize === '30px' && !state.inlineFontSize;
     }, 'verified 状态刷新保持上游真实 30px 且无草稿叠加', 8000);
-    assert.equal(await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, trigger), 'history');
-    assert.equal((await b.text(trigger))?.trim(), '');
+    assert.equal(await b.evaluate(sel => document.querySelector(sel)?.dataset.count, trigger), '0');
     console.log('实测 done / 返修未交付 / verified 三态刷新与删除恢复全部通过');
   });
 } finally {

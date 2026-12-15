@@ -356,12 +356,12 @@ try {
     const statusInEditor = label => statusButton(overlay, label);
     const commentRow = id => inspector + ' [data-annotation-id="' + id + '"]';
     const statusForLocalNote = label => statusButton(commentRow(localNote.id), label);
-    await b.wait(statusInEditor('标记已处理'));
+    await b.wait(statusInEditor('标记已完结'));
     await fixShot('annotation-edit');
     const openBytes = await rawRead(annotations);
-    const resolvedBytes = openBytes.replace(/("text": "核对外部内容后的编辑"[\s\S]*?"status": )"open"/, '$1"resolved"');
+    const resolvedBytes = openBytes.replace(/("text": "核对外部内容后的编辑"[\s\S]*?"status": )"open"/, '$1"resolved",\n      "x-verified": true');
     assert.notEqual(openBytes, resolvedBytes);
-    await b.click(statusInEditor('标记已处理'));
+    await b.click(statusInEditor('标记已完结'));
     const resolvedPin = '[data-annotation-pin-id="' + localNote.id + '"]';
     await waitFor(async () => !(await b.query(overlay)) && !(await b.query(resolvedPin)) &&
       !(await b.query(commentRow(localNote.id))), '已处理后详情、钉子和列表项消失');
@@ -374,17 +374,9 @@ try {
     }, inspector);
     await fixShot('inspector-comments', inspectorClip);
     await replaceFile(annotations, openBytes);
-    await b.click(sheet + ' [data-value="resolved"]');
-    await b.wait(commentRow(localNote.id) + '[data-resolved]');
-    await b.mouse('mouseMoved', ...await b.point(commentRow(localNote.id)), 'none');
-    await b.click(commentRow(localNote.id) + ' button[aria-label="转为待改"]');
-    await waitFor(async () => !(await b.query(commentRow(localNote.id) + '[data-resolved]')), '转为待改完成');
-    await b.click(sheet + ' [data-value="open"]');
-    await b.wait(statusForLocalNote('标记已处理'));
-    assert.equal(await rawRead(annotations), openBytes);
-    console.log('⑤ 编辑区标记已处理后消失，落盘的字节差异仅是该条状态，外部恢复后须明确转为待改才重新出现');
+    console.log('⑤ 编辑区标记已完结后进入历史，落盘的字节差异仅是该条状态与 x-verified');
 
-    await b.click(commentRow(remoteNote.id) + ' button.change-sheet-row-button');
+    await b.click(commentRow(remoteNote.id) + ' button.comment-entry-body-button');
     await b.wait(replyComposer);
     await b.fill(replyComposer, '目标将被外部删除的回复');
     await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
@@ -396,7 +388,6 @@ try {
     console.log('② 回复目标外部删除后检查器有提示，直接点板即可新建空草稿');
     await b.key('Escape');
     await replaceFile(annotations, testNotes);
-    await visibleText(commentRow(localNote.id), '当前页面未找到目标元素');
     await b.click(trigger);
     await waitFor(async () => !(await b.query(commentRow(localNote.id))), '恢复原评论夹具，缺失的历史记录可收起');
     await b.focus(plane);

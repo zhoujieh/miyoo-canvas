@@ -393,7 +393,7 @@ try {
     await waitFor(async () => !(await b.query(pin)), '钉子滚出内容区后隐藏');
     await mode('c', 'comment');
     await b.click('[data-testid="change-sheet-trigger"]');
-    await b.click('[data-annotation-id="' + saved.id + '"] .change-sheet-row-button');
+    await b.click('[data-annotation-id="' + saved.id + '"] .comment-entry-body-button');
     await waitState('long-board', state => state.scrollY === saved.scrollY, '检查器自动滚回');
     await b.wait('.canvas-inline-card');
     await b.wait(pin);
@@ -401,7 +401,7 @@ try {
     assert.deepEqual((await getJson(annotationFile)).items[0], saved);
     await mode('c', 'comment');
     await b.click('[data-testid="change-sheet-trigger"]');
-    await b.click('[data-annotation-id="' + saved.id + '"] .change-sheet-row-button');
+    await b.click('[data-annotation-id="' + saved.id + '"] .comment-entry-body-button');
     await b.wait('.canvas-inline-card');
     assert.ok(saved['x-anchor']);
     assert.equal((await state('long-board')).route, saved.route, '锚点定位恢复原页面路由');
@@ -470,7 +470,7 @@ try {
   await rm(temporary, { recursive: true, force: true });
 }
 
-await runDesignStates(shots, () => {}, ['S1'], {
+await runDesignStates(shots, () => {}, ['S4a'], {
   sizes: [[1440, 900]], cameraZoom: 0.8,
   async loadingFixture(b, { board }) {
     await b.wait(board + ' iframe:not([hidden])');
@@ -480,7 +480,7 @@ await runDesignStates(shots, () => {}, ['S1'], {
   },
 });
 
-await runDesignStates(shots, () => {}, ['S1'], {
+await runDesignStates(shots, () => {}, ['S4a'], {
   sizes: [[1440, 900]], cameraZoom: 0.2,
   async loadingFixture(b, { board }) {
     const image = board + ' img[data-content-state="snapshot"]';
@@ -503,7 +503,7 @@ await runDesignStates(shots, () => {}, ['S1'], {
   },
 });
 
-await runDesignStates(shots, () => {}, ['S1'], {
+await runDesignStates(shots, () => {}, ['S4a'], {
   sizes: [[1440, 900]], cameraZoom: 0.2, posterFixture: true,
 });
 console.log('实测 快照 HTTP 失败时解码并显示画板 poster');

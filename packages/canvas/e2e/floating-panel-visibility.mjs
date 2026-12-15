@@ -65,7 +65,7 @@ async function getViewportPan(b) {
 async function panBy(b, dx, dy = 0) {
   const point = await b.evaluate(() => {
     const r = document.querySelector('.canvas-plane').getBoundingClientRect();
-    return [r.left + r.width / 2, r.top + r.height - 80];
+    return [r.left + 120, r.top + 120];
   });
   await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point[0], y: point[1], deltaX: dx, deltaY: dy });
 }

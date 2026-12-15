@@ -92,7 +92,8 @@ try {
         const trigger = '[data-testid="change-sheet-trigger"]';
         if (count === 0) {
           await b.wait('[data-board]');
-          assert.equal(await b.query(trigger), false, '无待办时不显示修改单入口');
+          assert.equal(await b.query(`${trigger}[data-count="0"][data-single-icon="true"]`), true, '无待办时合体胶囊常驻并显示正圆占位');
+          assert.equal(await b.query(`${trigger} .change-sheet-trigger-count`), false, '无待办时不显示修改数量');
           return;
         }
         await waitFor(async () => await b.text(trigger) === count + ' 项修改', '左下修改数量');

@@ -164,14 +164,14 @@ try {
     await b.wait(addField);
     const draftText = '切走后依然保留的标注草稿';
     await b.fill(addField, draftText);
-    const assertComposerAppearance = async submit => {
+    const assertComposerAppearance = async (submit, container = submit === '交给 Agent' ? '.canvas-inline-composer' : overlay) => {
       const appearance = () => b.evaluate((overlay, submit) => {
         const card = document.querySelector(overlay);
         const button = card.querySelector(submit);
         const box = card.getBoundingClientRect();
         const send = button.getBoundingClientRect();
         return [card.offsetWidth, send.left >= box.left && send.right <= box.right, getComputedStyle(button).backgroundColor];
-      }, submit === '交给 Agent' ? '.canvas-inline-composer' : overlay, action(submit));
+      }, container, action(submit));
       await waitFor(async () => (await appearance())[2] === "rgb(149, 51, 236)", "发送按钮显示紫色");
       assert.deepEqual(await appearance(), [320, true, "rgb(149, 51, 236)"]);
     };
@@ -188,7 +188,7 @@ try {
     await waitGone(parked);
     await waitGone(addField);
 
-    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.click(row('main-note') + ' .comment-entry-body-button');
     await b.wait(more(first.id));
     assert.equal(await b.evaluate(selector => document.querySelector(selector).closest('#workspace') === null, overlay), true);
     assert.ok(await b.evaluate((selector, viewport) => {
@@ -273,7 +273,7 @@ try {
     await waitGone('#canvas-inspector:not([inert])');
     if (!await b.query(sheet)) await b.click(trigger);
     await b.wait(sheet);
-    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.click(row('main-note') + ' .comment-entry-body-button');
     await b.wait(replyField);
     await b.evaluate((selector, encoded) => {
       const image = new File([Uint8Array.from(atob(encoded), char => char.charCodeAt(0))], '评审截图.png', { type: 'image/png' });
@@ -303,11 +303,11 @@ try {
     await b.click(pin('near-one'));
     await b.wait(replyField);
     assert.equal(await b.evaluate(selector => document.querySelector(selector).value, replyField), '');
-    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.click(row('main-note') + ' .comment-entry-body-button');
     await b.wait(preview("annotation.mp4"));
     assert.equal(await b.evaluate(selector => document.querySelector(selector).value, replyField), "换一条标注后仍保留");
-    await assertComposerAppearance("发送回复");
-    assert.equal(await b.text(sheet + " .ui-panel-title"), "修改单");
+    await assertComposerAppearance("交给 Agent", overlay);
+    assert.match(await b.text(sheet), /待办/);
     assert.equal(await b.query(sheet + " input"), false);
     const commentTool = action("添加标注") + '[aria-pressed="true"]';
     await b.wait(commentTool);
@@ -336,14 +336,14 @@ try {
     }, pin("near-two")), "圆头像旁显示白底摘要");
     await b.shot(path.join(visualShots, "03-comment-pin-and-detail.png"));
     assert.equal(await b.query(replyField), false, '悬停显示正文，不显示回复输入框');
-    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.click(row('main-note') + ' .comment-entry-body-button');
     await b.wait(replyField);
     await b.wait(preview('annotation.mp4'));
     await b.focus(replyField);
     await b.evaluate(selector => document.querySelector(selector).select(), replyField);
     await b.key('Backspace');
-    await b.wait(enabled(action('发送回复')));
-    await b.click(action('发送回复'));
+    await b.wait(enabled(action('交给 Agent')));
+    await b.click(action('交给 Agent'));
     const saved = await waitFor(async () => (await getReplies()).find(item => item['x-attachments']?.length === 2), '纯附件回复写盘');
     assert.equal(saved.text, '');
     const uuid = saved['x-attachments'].find(item => item.kind === 'video').id;
@@ -401,7 +401,7 @@ try {
     await b.wait(plane + '[data-mode="comment"]');
     assert.equal(await b.evaluate(() => window.reviewCaptureAttempted), false);
     assert.equal(await b.query(dialog + ', [aria-label*="录音"]'), false);
-    await b.click(row('main-note') + ' button:not([aria-label])');
+    await b.click(row('main-note') + ' .comment-entry-body-button');
     await b.wait(overlay);
     const background = await b.evaluate(() => {
       for (const y of [84, 120, 820]) {
@@ -453,7 +453,7 @@ try {
     await b.wait(row('main-note'));
     await b.wait(pin('main-note'));
     await hover(row('main-note'));
-    await b.click(row('main-note') + ' [data-annotation-status-action="标记已处理"]');
+    await b.click(row('main-note') + ' button[aria-label="标记已完结"]');
     await waitGone(row('main-note'));
     await waitGone(pin('main-note'));
     assert.equal((JSON.parse(await readFile(file, 'utf8'))).items.find(item => item.id === 'main-note').status, 'resolved');

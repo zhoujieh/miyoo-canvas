@@ -428,7 +428,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const locating = useRef(0);
 
   async function handleLocateChangeItem(item) {
-    if (changeSheet.state.selectedItemId === item.id) {
+    if (changeSheet.state.selectedItemId === item.id && (item.kind !== 'comment' || review.active?.id === item.annotationId)) {
       clearSelectedChangeItem();
       return;
     }
