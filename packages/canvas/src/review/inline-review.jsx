@@ -469,6 +469,8 @@ function hoverBridge(point, pos, height) {
   return { top: start, height: end - start, left: Math.min(0, x - edge), right: Math.min(0, pos.width - x - edge) };
 }
 
+const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
+
 /**
  * 独立于工作区侧栏的画布就地评论层。
  */
@@ -482,6 +484,7 @@ export function InlineReviewOverlay({
   pointer = null,
   pins = emptyList,
   itemsById,
+  agents = emptyList,
   changeItemsByAnnotationId = null,
   activeNote = null,
   replying = false,
@@ -551,12 +554,32 @@ export function InlineReviewOverlay({
   useLayoutEffect(() => {
     if (preview && pointer) leavePin();
   }, [pointer]);
+  const activeCursorItemIds = useMemo(() => {
+    const ids = new Set();
+    for (const agent of agents ?? emptyList) {
+      if (agent?.itemId && ACTIVE_AGENT_ACTIONS.has(agent.action)) {
+        ids.add(agent.itemId);
+      }
+    }
+    return ids;
+  }, [agents]);
+  const isAdding = draft?.type === 'add' && Boolean(draftPoint);
+  const previewNote = !activeNote && !draft && preview && showPassivePins ? itemsById?.get(preview.id) : null;
+  const viewing = activeNote ?? previewNote;
+  const isViewingBusy = Boolean(
+    viewing && (
+      (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
+      || ['notified', 'acked'].includes(changeItemsByAnnotationId?.get(viewing.id)?.status)
+    ),
+  );
+  const surfacePoint = isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
+
   useLayoutEffect(() => {
-    if (activeNote || draft || !visible || !showPassivePins || (preview && !itemsById?.has(preview.id))) {
+    if (activeNote || draft || !visible || !showPassivePins || isViewingBusy || (preview && !itemsById?.has(preview.id))) {
       setPreview(null);
     }
     return cancelLeave;
-  }, [activeNote?.id, draft?.id, visible, showPassivePins, preview?.id, itemsById]);
+  }, [activeNote?.id, draft?.id, visible, showPassivePins, isViewingBusy, preview?.id, itemsById]);
   useLayoutEffect(() => {
     if (!preview) return;
     function escape(event) {
@@ -568,13 +591,8 @@ export function InlineReviewOverlay({
     return () => window.removeEventListener('keydown', escape, true);
   }, [preview]);
 
-  const isAdding = draft?.type === 'add' && Boolean(draftPoint);
-  const previewNote = !activeNote && !draft && preview && showPassivePins ? itemsById.get(preview.id) : null;
-  const viewing = activeNote ?? previewNote;
-  const surfacePoint = isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
-
   const [height, setHeight] = useState(0);
-  const shown = Boolean(visible && surfacePoint && (isAdding || viewing));
+  const shown = Boolean(visible && surfacePoint && (isAdding || (viewing && !isViewingBusy)));
   const surfacePos = useMemo(() => {
     if (!surfacePoint || !bounds) return null;
     const width = isAdding ? COMPOSER_WIDTH : CARD_WIDTH;
@@ -600,9 +618,13 @@ export function InlineReviewOverlay({
   }, [surfacePoint, bounds, isAdding, moving, targetRect, height]);
   if (!visible) return null;
 
-  const visiblePins = showPassivePins
+  const visiblePins = (showPassivePins
     ? pins
-    : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList);
+    : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList)
+  ).filter(pin => {
+    const commentItemId = changeItemsByAnnotationId?.get(pin.id)?.id ?? `comment:${pin.id}`;
+    return !activeCursorItemIds.has(commentItemId);
+  });
   const visibleParked = showPassivePins ? parked : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
