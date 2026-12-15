@@ -984,3 +984,96 @@ test('服务重启与短暂重连后依据持久化画板归属自动路由，�
     err => err.code === 'AMBIGUOUS',
   );
 });
+
+test('S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照保持一致', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agents-s1-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHomeDir = path.join(temp, 'home');
+  process.env.MIYOO_HOME = miyooHomeDir;
+  const proj = path.join(temp, 'proj');
+  const profileDir = path.join(temp, 'profile');
+  await mkdir(profileDir, { recursive: true });
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+
+  const realProj = await realpath(proj);
+  const projectId = projectIdFor(realProj);
+  const sess = 'orca_session_id:12345678-aaaa-4bbb-8ccc-1234567890ab';
+  const dynAgentId = expectedOrcaAgentId(sess);
+
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: 'S1 一致性测试',
+    agentBindings: {
+      defaultAgent: { agentId: dynAgentId, host: 'orca', sessionId: sess },
+    },
+  }, null, 2));
+
+  await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: null,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'checkout-flow',
+      route: '/checkout',
+      selector: '.pay-btn',
+      changes: [{ prop: 'borderRadius', before: '4px', after: '10px', label: '圆角' }],
+    },
+  });
+  await notifyChanges({
+    projectDir: proj,
+    profileDir,
+    body: { projectId, targetAgentId: dynAgentId },
+    hostAdapter: {
+      name: 'orca',
+      async inspectSession({ sessionId }) { return { ok: true, verified: true, data: { id: sessionId } }; },
+      async send() { return { ok: true, requestId: 'req-s1' }; },
+    },
+    connectedAgents: [{ agentId: dynAgentId, name: 'Claude', sessionId: sess }],
+  });
+
+  const app = await start({ project: proj, profile: profileDir, port: 0, miyooHome: miyooHomeDir });
+  t.after(async () => {
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const postRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: app.origin },
+    body: JSON.stringify({ agentId: dynAgentId, agentType: 'claude-code', name: 'Claude', sessionId: sess, projectId }),
+  });
+  assert.equal(postRes.status, 200);
+
+  const listRes = await fetch(`${app.origin}/${app.slug}/api/agents`);
+  assert.equal(listRes.status, 200);
+  const { agents } = await listRes.json();
+  assert.equal(agents.length, 1);
+  assert.equal(Object.hasOwn(agents[0], 'ownedBoardIds'), false);
+  assert.equal(Object.hasOwn(agents[0], 'ownedSceneIds'), false);
+
+  const sseRes = await fetch(`${app.origin}/${app.slug}/api/events`, { headers: { Accept: 'text/event-stream' } });
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let sseAgents = null;
+  try {
+    for (let i = 0; i < 20; i += 1) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const match = buf.match(/event: agents\ndata: ([^\n]+)\n/);
+      if (match) {
+        sseAgents = JSON.parse(match[1]).agents;
+        break;
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+  assert.deepEqual(agents, sseAgents);
+});

@@ -1,9 +1,10 @@
 {
   "mcpServers": {
     "miyoo-canvas-dev": {
-      "command": "node",
+      "command": "sh",
       "args": [
-        "packages/mcp/server.mjs"
+        "-c",
+        "export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; exec node packages/mcp/server.mjs --dev-only"
       ]
     }
   }

@@ -702,7 +702,7 @@ async function runDesignSession(output, inspect, selected, {
     ]);
     app = await start({ port: 0, project, profile });
     blank = await start({ port: 0, project: empty });
-    const tools = createCanvasTools({ project, server: app.origin });
+    const tools = createCanvasTools({ project, server: app.origin, agentId: null, sessionId: null });
     const apps = await Promise.all([app, blank].map(async server => {
       const response = await fetch(server.origin + '/' + server.slug + '/api/canvas');
       const data = await response.json();
@@ -1168,6 +1168,7 @@ async function runDesignSession(output, inspect, selected, {
               });
               await waitFor(() => b.evaluate(() => document.querySelectorAll('[data-agent-cursor]').length === 3), '三枚协作光标');
               await b.wait('[data-agent-status-pill]');
+              await b.wait('.workspace-connection[data-compact-agents="true"]');
               await waitFor(() => b.evaluate(() => {
                 const statuses = [...document.querySelectorAll('.agent-avatar-button')];
                 const pins = [...document.querySelectorAll('.canvas-screen-pin')].map(node => node.getBoundingClientRect());

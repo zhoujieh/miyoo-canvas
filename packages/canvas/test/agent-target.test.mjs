@@ -102,11 +102,14 @@ test('建议2: formatAgentSessionLabels 区分同品牌多会话且不展示会�
   assert.deepEqual(labeled.map(item => [item.brand, item.brandLabel, item.displayName, item.sessionIndex, item.activeTarget, item.recentTarget]), [
     ['claude', 'Claude', 'Claude #1', 1, '确认订单', null],
     ['claude', 'Claude', 'Claude #2', 2, null, '购物车有商品'],
-    ['antigravity', 'Antigravity', 'Antigravity', null, null, '支付页'],
+    [null, 'Gemini', 'Gemini', null, null, '支付页'],
     ['codex', 'Codex', 'Codex', null, null, null],
     [null, 'my-custom-agent', 'my-custom-agent', null, null, null],
   ]);
 
+  assert.deepEqual(resolveAgentBrand({ name: 'Gemini' }), { brand: null, label: 'Gemini' });
+  assert.equal(agentAvatarInitial({ name: 'Gemini' }), 'G');
+  assert.deepEqual(resolveAgentBrand({ name: 'antigravity' }), { brand: 'antigravity', label: 'Antigravity' });
   assert.deepEqual(resolveAgentBrand({ clientInfo: { name: 'agy' } }), { brand: 'antigravity', label: 'Antigravity' });
   assert.deepEqual(resolveAgentBrand({ name: 'Cursor' }), { brand: 'cursor', label: 'Cursor' });
   assert.deepEqual(resolveAgentBrand({ agentType: 'github-copilot' }), { brand: 'copilot', label: 'Copilot' });

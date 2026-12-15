@@ -1,4 +1,4 @@
-export const agentPalette = ['#C83722', '#F1A99E', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
+export const agentPalette = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 
 export function agentDisplayColor({ agentId, name, color, displayColor }) {
   if (displayColor) return displayColor;

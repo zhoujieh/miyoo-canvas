@@ -6,7 +6,7 @@ export const AGENT_HEARTBEAT_INTERVAL_MS = 20_000;
 export const AGENT_DEFAULT_TTL_MS = 60_000;
 const MAX_AGENTS = 32;
 const MAX_BYTES = 16 * 1024;
-const AGENT_PALETTE = ['#C83722', '#F1A99E', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
+const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 const ALLOWED_FIELDS = ['agentId', 'agentType', 'name', 'sessionId', 'projectId', 'ttlMs'];
 
 class AgentRegistryError extends Error {

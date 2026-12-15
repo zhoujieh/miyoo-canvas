@@ -50,9 +50,84 @@ try {
     const status = '[data-slot="status-left"] [data-agent-avatar-stack]';
     for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
     assert.equal(await b.evaluate(sel => document.querySelectorAll(sel + ' [data-agent-follow]').length, status), 3);
-    const expectedColors = [local, reviewer].map(agent =>
-      'rgb(' + agentDisplayColor(agent).slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')');
+    const toRgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')';
+    const expectedColors = [local, reviewer].map(agent => toRgb(agentDisplayColor(agent)));
+    const expectedRemoteColor = toRgb(agentDisplayColor(remote));
     assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), pill(remote)), /异常与补充状态/);
+
+    const compactDesktop = await b.evaluate((selectors, remoteSel) => {
+      const conn = document.querySelector('.workspace-connection');
+      const role = conn.querySelector('[role="status"]');
+      const divider = conn.querySelector('.agent-avatar-divider');
+      const connRect = conn.getBoundingClientRect();
+      const roleRect = role.getBoundingClientRect();
+      const remoteBtn = document.querySelector(remoteSel);
+      const brandAvatars = selectors.map(sel => {
+        const btn = document.querySelector(sel);
+        const dot = btn.querySelector('.agent-avatar-activity');
+        return {
+          brand: btn.getAttribute('data-agent-brand'),
+          hasSvg: Boolean(btn.querySelector('svg.agent-brand-svg')),
+          btnBg: getComputedStyle(btn).backgroundColor,
+          dotBg: dot ? getComputedStyle(dot).backgroundColor : null,
+          working: btn.getAttribute('data-working'),
+        };
+      });
+      return {
+        connected: conn.getAttribute('data-connected'),
+        compact: conn.getAttribute('data-compact-agents'),
+        ariaLabel: conn.getAttribute('aria-label'),
+        connHeight: Math.round(connRect.height),
+        roleClass: role.className,
+        roleText: role.textContent,
+        roleAria: role.getAttribute('aria-label'),
+        roleSize: [Math.round(roleRect.width), Math.round(roleRect.height)],
+        dividerDisplay: getComputedStyle(divider).display,
+        remoteBrand: remoteBtn.getAttribute('data-agent-brand'),
+        remoteText: remoteBtn.textContent,
+        remoteBg: getComputedStyle(remoteBtn).backgroundColor,
+        brandAvatars,
+      };
+    }, [pill(local), pill(reviewer)], pill(remote));
+    assert.equal(compactDesktop.connected, 'true');
+    assert.equal(compactDesktop.compact, 'true');
+    assert.equal(compactDesktop.ariaLabel, '服务已连接，已连接 Agent');
+    assert.equal(compactDesktop.connHeight, 28);
+    assert.equal(compactDesktop.roleClass, 'ui-sr-only');
+    assert.equal(compactDesktop.roleText, '服务已连接');
+    assert.equal(compactDesktop.roleAria, '服务已连接');
+    assert.ok(compactDesktop.roleSize[0] <= 2 && compactDesktop.roleSize[1] <= 2);
+    assert.equal(compactDesktop.dividerDisplay, 'none');
+    assert.equal(compactDesktop.remoteBrand, 'fallback');
+    assert.equal(compactDesktop.remoteText, 'G');
+    assert.equal(compactDesktop.remoteBg, expectedRemoteColor);
+    assert.deepEqual(compactDesktop.brandAvatars.map(a => [a.brand, a.hasSvg, a.dotBg, a.working]), [
+      ['codex', true, expectedColors[0], 'true'],
+      ['claude', true, expectedColors[1], 'true'],
+    ]);
+    assert.notEqual(compactDesktop.brandAvatars[0].btnBg, expectedColors[0]);
+    assert.notEqual(compactDesktop.brandAvatars[1].btnBg, expectedColors[1]);
+
+    // 390px 窄屏下，左下角纯头像胶囊保持 28px 高且不折行
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await waitFor(async () => (await b.evaluate(() => innerWidth)) === 390, '切换 390px 窄屏');
+    const narrowLayout = await b.evaluate(() => {
+      const conn = document.querySelector('.workspace-connection');
+      const rect = conn.getBoundingClientRect();
+      const buttons = [...conn.querySelectorAll('.agent-avatar-button')].map(btn => btn.getBoundingClientRect());
+      return {
+        height: Math.round(rect.height),
+        left: rect.left,
+        right: rect.right,
+        innerWidth,
+        singleLine: buttons.length === 3 && buttons.every(box => Math.abs(box.top - buttons[0].top) <= 2),
+      };
+    });
+    assert.equal(narrowLayout.height, 28);
+    assert.ok(narrowLayout.left >= 0 && narrowLayout.right <= narrowLayout.innerWidth, JSON.stringify(narrowLayout));
+    assert.equal(narrowLayout.singleLine, true, JSON.stringify(narrowLayout));
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 980, deviceScaleFactor: 1, mobile: false });
+    await waitFor(async () => (await b.evaluate(() => innerWidth)) === 1520, '恢复桌面视口');
     await waitFor(() => b.query(board(local) + '[data-agent-working]'), board(local) + '[data-agent-working]', 8000);
     await b.wait(cursor(local));
     await b.wait(cursor(reviewer));
@@ -87,7 +162,8 @@ try {
     assert.deepEqual(paints.labelDots, expectedColors.map(color => [color, 6, 6]));
     assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {
       const btn = document.querySelector(sel);
-      return [getComputedStyle(btn).backgroundColor, btn.getAttribute('data-working')];
+      const dot = btn.querySelector('.agent-avatar-activity');
+      return [dot ? getComputedStyle(dot).backgroundColor : null, btn.getAttribute('data-working')];
     }), [pill(local), pill(reviewer)]), expectedColors.map(color => [color, 'true']));
     assert.equal(paints.pointerEvents, 'none');
     assert.equal(paints.skeleton, 'flex');
@@ -150,6 +226,16 @@ try {
     await waitFor(async () => !await b.query(pill(local)) && !await b.query(pill(reviewer)), 'DELETE 清除两位 Agent');
     await waitFor(async () => !await b.query(status) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与胶囊', 3500);
     await waitFor(async () => !await b.query(board(remote) + '[data-agent-working]'), '就绪画板撤下描边');
+    const idleStatus = await b.evaluate(() => {
+      const conn = document.querySelector('.workspace-connection');
+      const label = conn.querySelector('.workspace-connection-label');
+      return {
+        compact: conn.hasAttribute('data-compact-agents'),
+        visible: Boolean(label?.checkVisibility({ opacityProperty: true })),
+        text: label?.textContent,
+      };
+    });
+    assert.deepEqual(idleStatus, { compact: false, visible: true, text: '服务已连接' });
     assert.deepEqual(await snapshot(), before);
     for (const file of before) assert.doesNotMatch(file, /agentId|expiresAt|codex-checkout|gemini-state|claude-review/);
     assert.deepEqual(b.consoleIssues.filter(issue => issue.source === 'console'), []);

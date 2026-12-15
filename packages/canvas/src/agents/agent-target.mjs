@@ -1,6 +1,6 @@
 const BRAND_RULES = [
   { brand: 'claude', label: 'Claude', pattern: /claude|anthropic/i },
-  { brand: 'antigravity', label: 'Antigravity', pattern: /antigravity|\bagy\b|gemini/i },
+  { brand: 'antigravity', label: 'Antigravity', pattern: /antigravity|\bagy\b/i },
   { brand: 'codex', label: 'Codex', pattern: /codex|openai/i },
   { brand: 'cursor', label: 'Cursor', pattern: /cursor/i },
   { brand: 'copilot', label: 'Copilot', pattern: /copilot/i },

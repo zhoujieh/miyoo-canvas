@@ -1921,7 +1921,6 @@ export async function retryBatchDelivery({
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   assertProjectMatches(reqProjectId, projectId);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
-  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
 
   let changesRes = await readOptionalDoc(changesFile);
   if (!changesRes) reject(404, 'BATCH_NOT_FOUND', '修改单不存在');
@@ -2562,7 +2561,6 @@ export async function agentGetChanges({
 } = {}) {
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
-  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
   const changesRes = await readOptionalDoc(changesFile);
   const doc = changesRes?.data ?? emptyChangesDoc(projectId);
   const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: doc.batches ?? [], trustedCaller, batchId });
@@ -2658,7 +2656,6 @@ export async function agentAckChanges({
   }
   const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
-  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
   const existingChanges = await readOptionalDoc(changesFile);
   const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId });
   const bound = assertAuthorizedBoundAgent({
@@ -2780,7 +2777,6 @@ export async function agentReportChanges({
   }
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
-  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
   const existingChanges = await readOptionalDoc(changesFile);
   const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId });
   const bound = assertAuthorizedBoundAgent({

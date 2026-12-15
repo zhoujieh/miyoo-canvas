@@ -557,7 +557,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
         <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
       </Drawer>}
     </main>
-    <StatusBar connected={connected} registry={slots} controlsRef={setStatusControls} message={browserStatus}
+    <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={browserStatus}
       changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} loadError={Boolean(changeSheet.loadError)} onToggle={changeSheet.toggleOpen} /> : null}
       agents={<AgentStatusPill
         agents={mergedAgents.map(agent => {

@@ -1078,6 +1078,7 @@ export async function resolveMcpServerTarget({
     };
   }
 
+  const devHomeDir = path.join(homeDir, '.miyoo-dev');
   const rawPort = typeof miyooPort === 'number'
     ? String(miyooPort)
     : (typeof miyooPort === 'string' && miyooPort.trim() ? miyooPort.trim() : null);
@@ -1090,13 +1091,12 @@ export async function resolveMcpServerTarget({
       server: canvasOriginFor(parsedPort),
       port: parsedPort,
       isDevPreview: parsedPort === devPort,
-      miyooHomeDir: explicitHome,
+      miyooHomeDir: explicitHome ?? (parsedPort === devPort ? devHomeDir : null),
       profileDir: explicitProfile,
       reason: 'explicit-port',
     };
   }
 
-  const devHomeDir = path.join(homeDir, '.miyoo-dev');
   const canProbeDevPreview = !explicitHome || await samePath(explicitHome, devHomeDir);
   if (canProbeDevPreview) {
     const devLock = await readLockFile(lockFilePath(devPort, devHomeDir));
@@ -1111,8 +1111,8 @@ export async function resolveMcpServerTarget({
           inputDir: path.resolve(project),
         }));
         const candidates = [
-          ...(Array.isArray(status.projects) ? status.projects : []),
           ...(status.projectDir ? [{ projectDir: status.projectDir, profileDir: status.profileDir ?? null }] : []),
+          ...(Array.isArray(status.projects) ? status.projects : []),
         ];
         for (const item of candidates) {
           if (!item?.projectDir) continue;
@@ -1121,11 +1121,61 @@ export async function resolveMcpServerTarget({
               server: devOrigin,
               port: devPort,
               isDevPreview: true,
+              project: path.resolve(item.projectDir),
               miyooHomeDir: devHomeDir,
               profileDir: explicitProfile ?? (item.profileDir ? path.resolve(item.profileDir) : null),
               reason: 'dev-preview-lock',
             };
           }
+        }
+
+        // 若无精确匹配，再查当前工作目录是否包含托管子项目（例如仓根打开会话而 47632 托管 .demo/project）。
+        // 仅检查 location.inputDir 而非 worktree 共享的 location.root，避免独立 worktree 误连主仓预览。
+        const inputDirReal = await realpath(location.inputDir).catch(() => path.resolve(location.inputDir));
+        const matchSubdirCandidate = async item => {
+          if (!item?.projectDir) return null;
+          const projectReal = await realpath(item.projectDir).catch(() => path.resolve(item.projectDir));
+          if (!within(inputDirReal, projectReal)) return null;
+          return {
+            projectReal,
+            projectDir: path.resolve(item.projectDir),
+            profileDir: explicitProfile ?? (item.profileDir ? path.resolve(item.profileDir) : null),
+          };
+        };
+
+        const primarySubdirMatch = status.projectDir
+          ? await matchSubdirCandidate({ projectDir: status.projectDir, profileDir: status.profileDir ?? null })
+          : null;
+        if (primarySubdirMatch) {
+          return {
+            server: devOrigin,
+            port: devPort,
+            isDevPreview: true,
+            project: primarySubdirMatch.projectDir,
+            miyooHomeDir: devHomeDir,
+            profileDir: primarySubdirMatch.profileDir,
+            reason: 'dev-preview-lock',
+          };
+        }
+
+        const uniqueSubdirMatches = new Map();
+        for (const item of (Array.isArray(status.projects) ? status.projects : [])) {
+          const matched = await matchSubdirCandidate(item);
+          if (matched && !uniqueSubdirMatches.has(matched.projectReal)) {
+            uniqueSubdirMatches.set(matched.projectReal, matched);
+          }
+        }
+        if (uniqueSubdirMatches.size === 1) {
+          const [matched] = uniqueSubdirMatches.values();
+          return {
+            server: devOrigin,
+            port: devPort,
+            isDevPreview: true,
+            project: matched.projectDir,
+            miyooHomeDir: devHomeDir,
+            profileDir: matched.profileDir,
+            reason: 'dev-preview-lock',
+          };
         }
       }
     }
@@ -1349,6 +1399,11 @@ function formatClientDisplayName(clientName) {
   return sanitizeDisplayName(clientName, 40);
 }
 
+export function shouldAutoRegisterAgent({ devOnly = false, target } = {}) {
+  if (!devOnly) return true;
+  return Boolean(target?.reason) && target.reason !== 'default-installed';
+}
+
 export function serve({
   input,
   output,
@@ -1363,6 +1418,7 @@ export function serve({
   maxLineBytes = MAX_STDIN_LINE_BYTES,
   heartbeatMs = AGENT_HEARTBEAT_MS,
   agentTtlMs = AGENT_TTL_MS,
+  autoRegister = true,
 }) {
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const origin = new URL(server);
@@ -1462,11 +1518,11 @@ export function serve({
     canvasDist,
     getClientDisplayName: () => formatClientDisplayName(clientType),
     getLeaseToken: () => leaseToken,
-    ensureRegistered,
+    ensureRegistered: autoRegister ? ensureRegistered : null,
   });
 
   function startHeartbeat() {
-    if (!trustedCaller || heartbeatTimer || closed) return;
+    if (!autoRegister || !trustedCaller || heartbeatTimer || closed) return;
     void enqueueSync(() => syncAgentRegistration(false));
     heartbeatTimer = setInterval(() => {
       if (!closed) void enqueueSync(() => syncAgentRegistration(false));
@@ -1632,6 +1688,7 @@ if (isMainEntry()) {
         profile: { type: 'string' },
         'agent-id': { type: 'string' },
         'session-id': { type: 'string' },
+        'dev-only': { type: 'boolean', default: false },
       },
     });
     const project = values.project ?? process.env.MIYOO_PROJECT ?? process.cwd();
@@ -1645,12 +1702,13 @@ if (isMainEntry()) {
     serve({
       input: process.stdin,
       output: process.stdout,
-      project,
+      project: target.project ?? project,
       server: target.server,
       profile: values.profile ?? process.env.MIYOO_PROFILE ?? target.profileDir ?? undefined,
       miyooHomeDir: target.miyooHomeDir ?? undefined,
       agentId: values['agent-id'],
       sessionId: values['session-id'],
+      autoRegister: shouldAutoRegisterAgent({ devOnly: values['dev-only'], target }),
     });
   })().catch(error => {
     console.error(error.message);

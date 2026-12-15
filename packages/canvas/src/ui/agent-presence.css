@@ -105,6 +105,13 @@
 .workspace-connection:has([data-agent-avatar-stack]) {
   padding-inline-end: var(--spacing-1, 4px);
 }
+.workspace-connection[data-compact-agents] {
+  gap: var(--spacing-xs, 6px);
+  padding-inline: var(--spacing-sm, 8px) var(--spacing-1, 4px);
+}
+.workspace-connection[data-compact-agents] .agent-avatar-divider {
+  display: none;
+}
 .workspace-connection-label {
   display: inline-block;
   white-space: nowrap;
@@ -182,8 +189,20 @@
   font-size: 11px;
   box-shadow: none;
 }
+.agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"]),
+.agent-avatar-popover-item[data-agent-brand]:not([data-agent-brand="fallback"]) .agent-avatar-button--sm {
+  background: var(--colors-surface);
+  color: var(--colors-text);
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
+    inset 0 0 0 1px var(--edge-weak);
+}
 .agent-avatar-button[data-working="true"] {
   box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
+    0 0 0 3px color-mix(in srgb, var(--agent-color) 42%, transparent);
+}
+.agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"])[data-working="true"] {
+  box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
+    inset 0 0 0 1px var(--edge-weak),
     0 0 0 3px color-mix(in srgb, var(--agent-color) 42%, transparent);
 }
 .agent-avatar-brand {

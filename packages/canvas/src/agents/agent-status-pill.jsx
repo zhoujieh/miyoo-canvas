@@ -122,6 +122,7 @@ export function AgentStatusPill({
               : null;
             return <button key={agent.agentId} type="button" role="menuitem" className="agent-avatar-popover-item"
               data-agent-pick={agent.agentId}
+              data-agent-brand={agent.brand || 'fallback'}
               style={{ '--agent-color': color }}
               onClick={() => handleAgentClick(agent)}>
               <span className="agent-avatar-button agent-avatar-button--sm" data-working={agent.working ? 'true' : undefined} aria-hidden="true">
