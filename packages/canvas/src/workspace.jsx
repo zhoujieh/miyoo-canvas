@@ -485,7 +485,10 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
   async function refreshScene(targetSceneId, { silent = false } = {}) {
     const frame = bridges.get(targetSceneId);
-    if (!frame?.ready) return;
+    if (!frame?.ready) {
+      bridges.invalidateSnapshots?.(targetSceneId);
+      return;
+    }
     setRefreshingBoardIds(prev => {
       if (prev.has(targetSceneId)) return prev;
       const next = new Set(prev);
@@ -946,13 +949,37 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
           const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
           if (ok && item.sceneId) {
             if (!allowDelivered && item.selector && item.prop) {
+              const isShared = (item.scopeMode === 'rule' || item.scopeMode === 'fallback')
+                && Boolean(item.ruleSelector || item.fallbackSignature);
+              const sharedPayload = isShared ? {
+                ...(item.ruleSelector ? { ruleSelector: item.ruleSelector } : {}),
+                ...(item.fallbackSignature ? { fallbackSignature: item.fallbackSignature } : {}),
+              } : {};
               const targetRoute = item.route || '/';
               for (const targetFrame of mountedFrames(bridges, item.sceneId)) {
                 if ((targetFrame.state?.route || '/') !== targetRoute) continue;
                 targetFrame.request?.('applyStyles', {
                   selector: item.selector,
+                  route: targetFrame.state?.route ?? item.route,
                   patch: { [item.prop]: null },
+                  ...sharedPayload,
                 }).catch(() => {});
+              }
+              if (isShared) {
+                const originBoard = data.canvas?.scenes?.find(s => s.id === item.sceneId);
+                const serviceId = item.serviceId ?? originBoard?.source?.service ?? null;
+                for (const [bId, bFrame] of bridges.entries()) {
+                  if (bId === item.sceneId || !bFrame?.ready) continue;
+                  const bBoard = data.canvas?.scenes?.find(s => s.id === bId);
+                  if ((bBoard?.source?.service ?? null) !== serviceId) continue;
+                  bFrame.request('applyStyles', {
+                    selector: item.selector,
+                    route: bFrame.state.route,
+                    patch: { [item.prop]: null },
+                    ...sharedPayload,
+                    highlightShared: false,
+                  }).catch(() => {});
+                }
               }
             }
             const remaining = changeSheet.getLatestItems().filter(entry =>

@@ -1400,6 +1400,21 @@ test('返修 #2：done 状态静默刷新跟踪器跳过首次加载、去重合
   await new Promise(resolve => setTimeout(resolve, 90));
   assert.deepEqual(calls.sort(), ['cart', 'home']);
   refresher.clear();
+
+  // 共享样式条目转 done 时，同时收集 affectedScenes 全部画板
+  const sharedTracker = createDoneSceneTracker();
+  assert.deepEqual(sharedTracker({
+    loaded: true,
+    items: [
+      { id: 's-shared', kind: 'style', sceneId: 'home', status: 'acked', affectedScenes: ['home', 'detail', 'cart'] },
+    ],
+  }), []);
+  assert.deepEqual(sharedTracker({
+    loaded: true,
+    items: [
+      { id: 's-shared', kind: 'style', sceneId: 'home', status: 'done', deliveredRevision: 1, affectedScenes: ['home', 'detail', 'cart'] },
+    ],
+  }), ['home', 'detail', 'cart']);
 });
 
 test('返修 #5/#8/#9/#10：修改意图默认折叠且样式卡统一复用极简列表风格与 hover 浮现操作', async () => {

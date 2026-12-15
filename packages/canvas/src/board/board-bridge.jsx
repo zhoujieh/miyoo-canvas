@@ -65,6 +65,7 @@ export function useBoardBridges() {
     };
     const api = {
       get: id => frames.get(id),
+      entries: () => frames.entries(),
       getLayer: (id, layerId) => layerFrames.get(id)?.get(layerId),
       version: () => version,
       subscribe(listener) {

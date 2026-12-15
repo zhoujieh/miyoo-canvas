@@ -962,6 +962,7 @@
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = null;
     editHit = null;
+    clearSharedOutlines();
     renderMeasurement();
     setCanvasHover(null);
     clearCommentPointer();
@@ -995,6 +996,7 @@
 
   function selectForEdit(el, selector, locating = false) {
     if (!el?.style) return null;
+    clearSharedOutlines();
     activeNested=null;
     for (const record of nestedFrames.values()) nestedPost(record,'clearSelection');
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
@@ -1048,6 +1050,224 @@
 
   function compareSpecificity(a, b) {
     return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+  }
+
+  const DYNAMIC_PSEUDO_RE = /:(?:hover|active|focus|focus-visible|focus-within|visited|target)\b|::/;
+  const SINGLE_CLASS_RE = /^\.(?:\\.|[^\s>+~,:.[\]#])+$/;
+  const SEMANTIC_COMPONENT_RE = /(?:^|[-_])(?:card|btn|button|title|header|footer|panel|modal|dialog|item|nav|menu|tab|badge|tag|chip|alert|toast|input|field|list|table|row|cell|avatar|icon|logo|hero|section|container|wrapper|box|layout)(?:$|[-_])/i;
+  const UTILITY_CLASS_RE = /^\.(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|w|h|min-w|max-w|min-h|max-h|text|bg|border|rounded|flex|grid|gap|items|justify|font|leading|tracking|opacity|shadow|z|top|right|bottom|left|inset|overflow|block|inline|hidden|relative|absolute|fixed|sticky|cursor|select|pointer-events|transition|duration|ease|truncate|size|space-x|space-y)(?:-|$)/i;
+
+  function computeFallbackSignature(el) {
+    if (!el || el.nodeType !== 1) return null;
+    const classes = [...el.classList].sort();
+    if (!classes.length) return null;
+    const parent = el.parentElement;
+    return JSON.stringify({
+      tag: el.localName,
+      classes,
+      parentTag: parent?.localName || '',
+      parentClasses: parent ? [...parent.classList].sort() : [],
+    });
+  }
+
+  function matchFallbackSignature(rawSig) {
+    let sig = rawSig;
+    if (typeof rawSig === 'string') {
+      try { sig = JSON.parse(rawSig); } catch { return []; }
+    }
+    if (!sig?.tag || !sig.classes?.length) return [];
+    const clsKey = sig.classes.join(' ');
+    const parentClsKey = (sig.parentClasses || []).join(' ');
+    const out = [];
+    for (const el of document.querySelectorAll(sig.tag)) {
+      if (el.closest?.('[data-miyoo-overlay]')) continue;
+      if ([...el.classList].sort().join(' ') !== clsKey) continue;
+      const parent = el.parentElement;
+      if ((parent?.localName || '') !== (sig.parentTag || '')) continue;
+      const pCls = parent ? [...parent.classList].sort().join(' ') : '';
+      if (pCls !== parentClsKey) continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  function isGuardedSelector(selector, rule) {
+    const trimmed = (selector || '').trim();
+    if (!trimmed || trimmed === '*' || /(?:^|[\s>+~])\*$/.test(trimmed)) return 'wildcard';
+    if (/^[a-z][a-z0-9-]*$/i.test(trimmed) || /(?:^|[\s>+~])[a-z][a-z0-9-]*$/i.test(trimmed)) return 'bare-tag';
+    if (SINGLE_CLASS_RE.test(trimmed)) {
+      if (trimmed.includes('\\')) return 'utility-class';
+      const name = trimmed.slice(1);
+      const declCount = rule?.style?.length ?? 0;
+      if (!SEMANTIC_COMPONENT_RE.test(name) && (declCount === 1 || (declCount <= 4 && UTILITY_CLASS_RE.test(trimmed)))) {
+        return 'utility-class';
+      }
+    }
+    return null;
+  }
+
+  function readOriginalInline(el, prop, cssProp) {
+    const orig = originals.get(el);
+    const family = styleFamily(prop);
+    if (orig && (orig.tracked.has(prop) || orig.inline.has(family))) {
+      const decls = orig.inline.get(family)?.declarations ?? [];
+      const direct = decls.find(([name]) => name === cssProp);
+      if (direct) return { value: direct[1]?.trim() ?? '', important: direct[2] === 'important' };
+      const parts = shorthandParts[prop] || [];
+      const matched = decls.filter(([name, value]) => value?.trim() && (parts.includes(name) || relatedShorthands[family]?.includes(name)));
+      if (matched.length) {
+        return { value: matched[0][1].trim(), important: matched.some(([, , priority]) => priority === 'important') };
+      }
+      return { value: '', important: false };
+    }
+    return {
+      value: el.style?.getPropertyValue(cssProp)?.trim() ?? '',
+      important: el.style?.getPropertyPriority(cssProp) === 'important',
+    };
+  }
+
+  function resolveEffectiveRule(el, prop) {
+    if (!el || el.nodeType !== 1) return { mode: 'single', reason: 'no-element', count: 1 };
+    const cssProp = properties[prop] || prop;
+    const { value: inlineVal, important: inlineImportant } = readOriginalInline(el, prop, cssProp);
+    if (inlineVal && inlineImportant) return { mode: 'single', reason: 'inline', count: 1 };
+
+    let bestImp = null, bestNorm = null, order = 0, hasUnreadableSheet = false;
+    const visited = new Set();
+    function record(selector, priority, specificity, rule) {
+      const candidate = { selector, specificity, order, rule };
+      if (priority === 'important') {
+        if (!bestImp || compareSpecificity(specificity, bestImp.specificity) >= 0) bestImp = candidate;
+      } else if (!bestNorm || compareSpecificity(specificity, bestNorm.specificity) >= 0) {
+        bestNorm = candidate;
+      }
+    }
+    function scanRules(rules) {
+      for (let i = 0; rules && i < rules.length; i += 1) {
+        const rule = rules[i];
+        if (rule.type === 1 && rule.style) {
+          order += 1;
+          const raw = rule.style.getPropertyValue(cssProp)?.trim();
+          if (raw) {
+            for (const s of splitSelectors(rule.selectorText)) {
+              if (DYNAMIC_PSEUDO_RE.test(s)) continue;
+              let matched = false;
+              try { matched = el.matches(s); } catch {}
+              if (matched) {
+                record(s.trim(), rule.style.getPropertyPriority(cssProp), selectorSpecificity(s), rule);
+              }
+            }
+          }
+        } else if (rule.type === 3 && rule.styleSheet) {
+          scanSheet(rule.styleSheet);
+        } else if (rule.type === 4) {
+          const cond = rule.conditionText || rule.media?.mediaText;
+          if (!cond || matchMedia(cond).matches) scanRules(rule.cssRules);
+        } else if (rule.type === 12) {
+          if (rule.conditionText && CSS.supports(rule.conditionText)) scanRules(rule.cssRules);
+        } else if (rule.cssRules) {
+          scanRules(rule.cssRules);
+        }
+      }
+    }
+    function scanSheet(sheet) {
+      if (!sheet || sheet.disabled || visited.has(sheet)) return;
+      visited.add(sheet);
+      let rules;
+      try { rules = sheet.cssRules; } catch { hasUnreadableSheet = true; return; }
+      scanRules(rules);
+    }
+    for (const sheet of document.styleSheets) {
+      scanSheet(sheet);
+    }
+    if (inlineVal && !bestImp) return { mode: 'single', reason: 'inline', count: 1 };
+    const winner = bestImp || bestNorm;
+    if (!winner) {
+      if (hasUnreadableSheet) {
+        const sig = computeFallbackSignature(el);
+        if (!sig) return { mode: 'single', reason: 'no-classes', count: 1 };
+        return { mode: 'fallback', fallbackSignature: sig, count: matchFallbackSignature(sig).length || 1 };
+      }
+      return { mode: 'single', reason: 'no-rule', count: 1 };
+    }
+    const guard = isGuardedSelector(winner.selector, winner.rule);
+    if (guard) return { mode: 'single', reason: guard, ruleSelector: winner.selector, count: 1 };
+    let count = 1;
+    try { count = document.querySelectorAll(winner.selector).length || 1; } catch {}
+    return { mode: 'rule', ruleSelector: winner.selector, count };
+  }
+
+  let sharedOutlineLayer = null;
+  let sharedOutlineTargets = null;
+  let sharedOutlinePrimary = null;
+  function clearSharedOutlines() {
+    sharedOutlineTargets = null;
+    sharedOutlinePrimary = null;
+    if (sharedOutlineLayer) { sharedOutlineLayer.remove(); sharedOutlineLayer = null; }
+  }
+  function renderSharedOutlines(targets, primaryEl) {
+    clearSharedOutlines();
+    const connected = (targets || []).filter(el => el?.isConnected);
+    if (connected.length <= 1 || typeof document === 'undefined') return;
+    const host = document.documentElement;
+    if (!host) return;
+    sharedOutlineTargets = connected;
+    sharedOutlinePrimary = primaryEl;
+    sharedOutlineLayer = document.createElement('div');
+    sharedOutlineLayer.setAttribute('data-miyoo-overlay', 'shared-outlines');
+    sharedOutlineLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483645;';
+    const shadow = sharedOutlineLayer.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = '.shared-outline{position:fixed;border:1px dashed rgba(99,102,241,0.5);border-radius:2px;box-sizing:border-box;pointer-events:none;}';
+    shadow.append(style);
+    for (const el of connected) {
+      if (el === primaryEl) continue;
+      const r = el.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      const box = document.createElement('div');
+      box.className = 'shared-outline';
+      box.style.left = `${r.left}px`;
+      box.style.top = `${r.top}px`;
+      box.style.width = `${r.width}px`;
+      box.style.height = `${r.height}px`;
+      shadow.append(box);
+    }
+    host.append(sharedOutlineLayer);
+  }
+  function repositionSharedOutlines() {
+    if (!sharedOutlineLayer || !sharedOutlineTargets) return;
+    const shadow = sharedOutlineLayer.shadowRoot;
+    if (!shadow) return;
+    const connected = sharedOutlineTargets.filter(el => el?.isConnected);
+    if (connected.length <= 1) { clearSharedOutlines(); return; }
+    const boxes = [...shadow.querySelectorAll('.shared-outline')];
+    let idx = 0;
+    for (const el of connected) {
+      if (el === sharedOutlinePrimary) continue;
+      const r = el.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      const box = boxes[idx++] || document.createElement('div');
+      if (!box.parentNode) {
+        box.className = 'shared-outline';
+        shadow.append(box);
+      }
+      box.style.left = `${r.left}px`;
+      box.style.top = `${r.top}px`;
+      box.style.width = `${r.width}px`;
+      box.style.height = `${r.height}px`;
+    }
+    while (idx < boxes.length) boxes[idx++].remove();
+  }
+
+  function findSharedTargets({ selector, ruleSelector, fallbackSignature }) {
+    if (ruleSelector) {
+      try {
+        return [...document.querySelectorAll(ruleSelector)].filter(el => !el.closest?.('[data-miyoo-overlay]'));
+      } catch { return []; }
+    }
+    if (fallbackSignature) return matchFallbackSignature(fallbackSignature);
+    const single = find(selector);
+    return single ? [single] : [];
   }
 
   function resolveAuthorLength(el, prop, depth = 0) {
@@ -1299,6 +1519,7 @@
     editTarget?.removeAttribute('data-miyoo-canvas-selected');
     editTarget = editHit = null;
     locatingElement = false;
+    clearSharedOutlines();
     for (const record of nestedFrames.values()) nestedPost(record,'clearSelection');
     activeNested = null;
     renderOverlay();
@@ -1571,6 +1792,7 @@
     }
     modified.clear();
     styleEntries.clear();
+    clearSharedOutlines();
     for (const record of nestedFrames.values()) nestedPost(record,'resetAllStyles');
     renderOverlay();
   }
@@ -1942,9 +2164,28 @@
         const target = find(payload.selector);
         if (!target || target.localName !== tag || describe(target, payload.selector, false)?.text !== text) return null;
       }
-      const { route, ...patch } = payload;
+      const { route, ruleSelector, fallbackSignature, highlightShared, ...patch } = payload;
+      if (ruleSelector || fallbackSignature) {
+        const targets = findSharedTargets({ selector: patch.selector, ruleSelector, fallbackSignature });
+        const foundPrimary = find(patch.selector);
+        const primaryEl = foundPrimary && targets.includes(foundPrimary) ? foundPrimary : null;
+        const primaryResult = primaryEl ? applyStyles(patch, primaryEl) : null;
+        for (const el of targets) {
+          if (el !== primaryEl) applyStyles(patch, el, true);
+        }
+        if (highlightShared) renderSharedOutlines(targets, primaryEl);
+        else if (highlightShared === false) clearSharedOutlines();
+        return { ...(primaryResult || {}), applied: true, affectedCount: targets.length };
+      }
+      if (highlightShared === false) clearSharedOutlines();
       return viaNested('applyStyles', patch, applyStyles);
     },
+    resolveSharedStyle: ({ selector, prop }) => {
+      const el = find(selector);
+      if (!el) return { mode: 'single', reason: 'no-element', count: 1 };
+      return resolveEffectiveRule(el, prop);
+    },
+    clearSharedOutlines,
     resetAllStyles,
     syncAnchors,
     syncLinkAnchors,
@@ -2646,6 +2887,7 @@
     publish();
     publishNavigationState();
     renderOverlay();
+    if (sharedOutlineLayer && sharedOutlineTargets) repositionSharedOutlines();
     scheduleStatusSample();
     if (styleEntries.size) scheduleStyles();
     if (linkAnchorEntries.length || linkAnchorSignature) scheduleLinkAnchors();

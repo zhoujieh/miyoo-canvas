@@ -1540,3 +1540,130 @@ test('#71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash �
   assert.equal(ack2.ackedCount, 2);
   assert.deepEqual(ack2.items.map(i => i.id), ['comment:m2', 'comment:m3']);
 });
+
+test('#7 MCP get/ack 与直发唤醒为共享样式条目实时附加 sharedGuidance，单元素条目不含该字段', { timeout: 20000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-shared-guidance-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const home = path.join(root, 'miyoo-home');
+  const project = path.join(root, 'repo');
+  const desc = path.join(project, 'canvas');
+  const projectId = projectIdFor(project);
+  const profile = path.join(home, 'projects', projectId);
+  const sessionId = 'orca_session_id:eeee5555-6666-4777-8888-999900001111';
+  const agentId = 'agent-shared-style';
+
+  await Promise.all([mkdir(desc, { recursive: true }), mkdir(profile, { recursive: true })]);
+  await writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: '共享样式测试项目',
+    services: [{ id: 'web', origin: 'http://127.0.0.1:4193' }],
+    'x-agent-bindings': {
+      defaultAgent: { agentId, label: '共享样式 Agent', host: 'orca', sessionId },
+    },
+  }));
+  await writeFile(path.join(desc, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '共享样式画布',
+    scenes: [
+      { id: 'cart', title: '购物车', source: { kind: 'url', service: 'web', path: '/cart' } },
+      { id: 'home', title: '首页', source: { kind: 'url', service: 'web', path: '/home' } },
+    ],
+  }));
+
+  const sends = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send(args) {
+      sends.push({ text: args.text });
+      return { ok: true, accepted: true, requestId: 'mcp-shared-' + sends.length };
+    },
+  };
+  const app = await start({ project, profile, port: 0, hostAdapter });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+  });
+
+  const initial = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const sharedRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': initial.etag ? `"${initial.etag}"` : '"missing"' },
+    body: {
+      op: 'upsertStyle',
+      sceneId: 'cart',
+      route: '/cart',
+      serviceId: 'web',
+      selector: '.card:nth-child(1)',
+      scopeMode: 'rule',
+      ruleSelector: '.card',
+      affectedCount: 4,
+      affectedScenes: ['cart', 'home'],
+      changes: [{ prop: 'borderRadius', label: '圆角', before: '8px', after: '16px' }],
+      note: '圆角统一调整',
+    },
+  });
+  assert.equal(sharedRes.status, 200);
+
+  const singleRes = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${sharedRes.json.etag}"` },
+    body: {
+      op: 'upsertStyle',
+      sceneId: 'cart',
+      route: '/cart',
+      serviceId: 'web',
+      selector: '#hero-title',
+      scopeMode: 'single',
+      changes: [{ prop: 'color', label: '文字颜色', before: '#111111', after: '#222222' }],
+    },
+  });
+  assert.equal(singleRes.status, 200);
+
+  const itemIds = singleRes.json.data.items.map(item => item.id);
+  const notified = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { projectId, itemIds },
+  });
+  assert.equal(notified.status, 200);
+  const batchId = notified.json.batchId;
+
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].text, /改共享源头/);
+  assert.match(sends[0].text, /sharedGuidance/);
+
+  const persisted = JSON.parse(await readFile(path.join(desc, 'changes.json'), 'utf8'));
+  for (const item of persisted.items) {
+    assert.equal('sharedGuidance' in item, false);
+  }
+  for (const fi of persisted.batches[0].frozenItems) {
+    assert.equal('sharedGuidance' in fi, false);
+  }
+
+  const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+    '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+
+  const got = await mcp.tool('miyoo_get_changes', { batchId });
+  const gotShared = got.batch.items.find(item => item.scopeMode === 'rule');
+  const gotSingle = got.batch.items.find(item => item.scopeMode === 'single');
+  assert.ok(gotShared);
+  assert.ok(gotSingle);
+  assert.match(gotShared.sharedGuidance, /改共享源头/);
+  assert.match(gotShared.sharedGuidance, /\.card/);
+  assert.match(gotShared.sharedGuidance, /4/);
+  assert.match(gotShared.sharedGuidance, /cart、home/);
+  assert.match(gotShared.sharedGuidance, /若备注\/说明要求只改这一个，以说明为准/);
+  assert.equal(gotShared.note, '圆角统一调整');
+  assert.equal('sharedGuidance' in gotSingle, false);
+
+  const acked = await mcp.tool('miyoo_ack_changes', {
+    batchId,
+    payloadHash: got.batch.payloadHash,
+  });
+  const ackShared = acked.items.find(item => item.scopeMode === 'rule');
+  const ackSingle = acked.items.find(item => item.scopeMode === 'single');
+  assert.equal(ackShared.sharedGuidance, gotShared.sharedGuidance);
+  assert.equal('sharedGuidance' in ackSingle, false);
+});

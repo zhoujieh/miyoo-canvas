@@ -186,7 +186,26 @@ const styleRoute = route => route || '/';
 
 // 样式草稿按 画板 + 完整路由 + 选择器 + 属性 区分。旧数据 id 不含路由，沿用并按记录的路由匹配；
 // 同一画板另一页面出现相同选择器和属性时，id 追加路由后缀。画布使用同一规则，两端 id 一致。
-export function resolveStyleItemId(items, { sceneId, selector, prop, route }) {
+export function resolveStyleItemId(items, {
+  sceneId,
+  selector,
+  prop,
+  route,
+  serviceId = null,
+  scopeMode = null,
+  ruleSelector = null,
+  fallbackSignature = null,
+}) {
+  if (scopeMode === 'rule' || scopeMode === 'fallback' || ruleSelector || fallbackSignature) {
+    const sharedIdx = items.findIndex(item => {
+      if (item?.kind !== 'style' || item.prop !== prop) return false;
+      if ((item.serviceId ?? null) !== (serviceId ?? null)) return false;
+      if (ruleSelector) return item.ruleSelector === ruleSelector;
+      if (fallbackSignature) return item.fallbackSignature === fallbackSignature;
+      return false;
+    });
+    if (sharedIdx >= 0) return { id: items[sharedIdx].id, index: sharedIdx };
+  }
   const base = styleItemKey(sceneId, selector, prop);
   const wanted = styleRoute(route);
   const legacy = items.findIndex(item => item.id === base);
@@ -199,6 +218,32 @@ export function resolveStyleItemId(items, { sceneId, selector, prop, route }) {
 
 export function commentItemKey(annotationId) {
   return `comment:${annotationId}`;
+}
+
+export function buildSharedStyleGuidance(item) {
+  if (!item || (item.scopeMode !== 'rule' && item.scopeMode !== 'fallback')) return null;
+  const rule = item.ruleSelector || item.fallbackSignature || '同类降级匹配';
+  const count = Number.isInteger(item.affectedCount) && item.affectedCount > 0 ? item.affectedCount : 1;
+  const scenes = Array.isArray(item.affectedScenes) && item.affectedScenes.length
+    ? item.affectedScenes.join('、')
+    : (item.sceneId || '当前画板');
+  return `改共享源头（组件、样式类或设计变量，勿在元素上硬写）；命中规则：${rule}；受影响个数：${count}；涉及画板：${scenes}。若备注/说明要求只改这一个，以说明为准。`;
+}
+
+function withSharedStyleGuidance(item) {
+  if (!item || typeof item !== 'object') return item;
+  const copy = structuredClone(item);
+  const sharedGuidance = buildSharedStyleGuidance(copy);
+  if (sharedGuidance) {
+    copy.sharedGuidance = sharedGuidance;
+  } else {
+    delete copy.sharedGuidance;
+  }
+  return copy;
+}
+
+function attachSharedStyleGuidance(items) {
+  return (items ?? []).map(withSharedStyleGuidance);
 }
 
 function annotationDigest(note) {
@@ -970,6 +1015,11 @@ function makeFrozenSnapshotItem(item, hydratedAnnotationsById) {
       after: item.after ?? null,
       token: item.token ?? null,
       note: item.note ?? '',
+      ...(item.scopeMode != null && { scopeMode: item.scopeMode }),
+      ...(item.ruleSelector != null && { ruleSelector: item.ruleSelector }),
+      ...(item.fallbackSignature != null && { fallbackSignature: item.fallbackSignature }),
+      ...(item.affectedCount != null && { affectedCount: item.affectedCount }),
+      ...(item.affectedScenes != null && { affectedScenes: item.affectedScenes }),
     };
   }
   if (item.kind === 'comment') {
@@ -1203,7 +1253,10 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
   }
 
   if (op === 'upsertStyle') {
-    const { sceneId, selector, changes, note, device, route, serviceId, sceneTitle, elementText, tag } = body;
+    const {
+      sceneId, selector, changes, note, device, route, serviceId, sceneTitle, elementText, tag,
+      scopeMode, ruleSelector, fallbackSignature, affectedCount, affectedScenes,
+    } = body;
     if (typeof sceneId !== 'string' || !sceneIdPattern.test(sceneId)) {
       reject(422, 'PATCH_INVALID', 'sceneId 无效');
     }
@@ -1213,6 +1266,21 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     if (!Array.isArray(changes) || !changes.length) {
       reject(422, 'PATCH_INVALID', 'changes 必须是非空样式属性数组');
     }
+    if (scopeMode !== undefined && scopeMode !== null && !['rule', 'fallback', 'single'].includes(scopeMode)) {
+      reject(422, 'PATCH_INVALID', 'scopeMode 无效');
+    }
+    if (ruleSelector !== undefined && ruleSelector !== null && typeof ruleSelector !== 'string') {
+      reject(422, 'PATCH_INVALID', 'ruleSelector 无效');
+    }
+    if (fallbackSignature !== undefined && fallbackSignature !== null && typeof fallbackSignature !== 'string') {
+      reject(422, 'PATCH_INVALID', 'fallbackSignature 无效');
+    }
+    if (affectedCount !== undefined && affectedCount !== null && (!Number.isInteger(affectedCount) || affectedCount < 1)) {
+      reject(422, 'PATCH_INVALID', 'affectedCount 无效');
+    }
+    if (affectedScenes !== undefined && affectedScenes !== null && (!Array.isArray(affectedScenes) || !affectedScenes.every(id => typeof id === 'string' && sceneIdPattern.test(id)))) {
+      reject(422, 'PATCH_INVALID', 'affectedScenes 无效');
+    }
     const scene = sceneMap.get(sceneId);
     const resolvedServiceId = serviceId ?? scene?.source?.service ?? null;
     if (resolvedServiceId !== null && (typeof resolvedServiceId !== 'string' || !projectIdPattern.test(resolvedServiceId))) {
@@ -1220,11 +1288,21 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
     }
 
     const resolvedRoute = route ?? scene?.source?.path ?? '/';
+    const normalizedAffectedScenes = Array.isArray(affectedScenes) ? [...new Set(affectedScenes)] : affectedScenes;
     for (const change of changes) {
       if (!isObject(change) || typeof change.prop !== 'string' || !change.prop.trim()) {
         reject(422, 'PATCH_INVALID', '样式条目缺少 prop');
       }
-      const { id, index } = resolveStyleItemId(items, { sceneId, selector, prop: change.prop, route: resolvedRoute });
+      const { id, index } = resolveStyleItemId(items, {
+        sceneId,
+        selector,
+        prop: change.prop,
+        route: resolvedRoute,
+        serviceId: resolvedServiceId,
+        scopeMode: scopeMode ?? null,
+        ruleSelector: ruleSelector ?? null,
+        fallbackSignature: fallbackSignature ?? null,
+      });
       const existingIdx = index >= 0 ? index : undefined;
       const existing = existingIdx !== undefined ? items[existingIdx] : null;
       const before = existing ? existing.before : (change.before ?? null);
@@ -1259,6 +1337,11 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
           after,
           token,
           note: nextNote,
+          ...(scopeMode !== undefined ? { scopeMode } : {}),
+          ...(ruleSelector !== undefined ? { ruleSelector } : {}),
+          ...(fallbackSignature !== undefined ? { fallbackSignature } : {}),
+          ...(affectedCount !== undefined ? { affectedCount } : {}),
+          ...(normalizedAffectedScenes !== undefined ? { affectedScenes: normalizedAffectedScenes } : {}),
           status: nextStatus,
           revision: nextRevision,
           hasUnverifiedFollowUp: nextFollowUp,
@@ -1286,6 +1369,11 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
           after,
           token,
           note: note !== undefined ? String(note) : '',
+          ...(scopeMode !== undefined && { scopeMode }),
+          ...(ruleSelector !== undefined && { ruleSelector }),
+          ...(fallbackSignature !== undefined && { fallbackSignature }),
+          ...(affectedCount !== undefined && { affectedCount }),
+          ...(normalizedAffectedScenes !== undefined && { affectedScenes: normalizedAffectedScenes }),
           status: CHANGE_STATUS.PENDING,
           revision: 1,
           deliveredRevision: 0,
@@ -2184,6 +2272,7 @@ export async function notifyChanges({
         batchId,
         agentId: routing.agentId,
         itemCount: frozenItems.length,
+        sharedGuidances: frozenItems.map(buildSharedStyleGuidance).filter(Boolean),
       });
       textHash = hashDeliveryText(messageText);
 
@@ -2460,12 +2549,14 @@ export async function retryBatchDelivery({
   } else {
     // failed_not_sent：确认先前未曾发出，必须在同一原子事务内校验整批归属、状态、版本及是否有更新批次认领。
     runPreflight = true;
+    const batchFrozenItems = batch.frozenItems ?? [];
     messageText = formatWakeupBatchMessage({
       projectId,
       projectName: profile?.name ?? null,
       batchId,
       agentId: routing.agentId,
-      itemCount: (batch.frozenItems ?? []).length,
+      itemCount: batchFrozenItems.length,
+      sharedGuidances: batchFrozenItems.map(buildSharedStyleGuidance).filter(Boolean),
     });
     textHash = hashDeliveryText(messageText);
 
@@ -3281,7 +3372,7 @@ export async function agentGetChanges({
         sceneIds: batch.sceneIds ?? [],
         frozenAt: batch.frozenAt,
         payloadHash: batch.payloadHash,
-        items: structuredClone(batch.frozenItems ?? []),
+        items: attachSharedStyleGuidance(batch.frozenItems),
       },
     };
   }
@@ -3303,7 +3394,7 @@ export async function agentGetChanges({
       sceneIds: batch.sceneIds ?? [],
       frozenAt: batch.frozenAt,
       payloadHash: batch.payloadHash,
-      items: structuredClone(batch.frozenItems ?? []),
+      items: attachSharedStyleGuidance(batch.frozenItems),
     }));
 
   return {
@@ -3373,7 +3464,7 @@ export async function agentAckChanges({
           reject(409, 'BATCH_PAYLOAD_CHANGED', '批次内容已在接单前变更，请重新调用 miyoo_get_changes 核对最新 items 与 payloadHash 后再接单', {
             batchId: batch.batchId,
             payloadHash: batch.payloadHash,
-            items: structuredClone(batch.frozenItems ?? []),
+            items: attachSharedStyleGuidance(batch.frozenItems),
           });
         }
       }
@@ -3463,7 +3554,7 @@ export async function agentAckChanges({
     agentId: bound.agentId,
     ackedCount,
     status: 'acked',
-    items: structuredClone(ackedBatch?.frozenItems ?? []),
+    items: attachSharedStyleGuidance(ackedBatch?.frozenItems),
   };
 }
 

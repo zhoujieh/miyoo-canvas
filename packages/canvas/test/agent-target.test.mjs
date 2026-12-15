@@ -81,13 +81,15 @@ test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完�
     projectId: 'demo-shop-1234',
     items: [
       { kind: 'style', sceneId: 's1', sceneTitle: '结算页', route: '/checkout', selector: '.pay', label: '背景色', before: '#000', after: '#111', status: 'pending' },
+      { kind: 'style', sceneId: 's1', sceneTitle: '结算页', route: '/checkout', selector: '.card', label: '圆角', before: '8px', after: '16px', scopeMode: 'rule', ruleSelector: '.card', affectedCount: 4, affectedScenes: ['s1', 's2'], note: '只改这一个', status: 'pending' },
       { kind: 'comment', sceneId: 's1', sceneTitle: '结算页', route: '/checkout', elementText: '提交按钮', text: '圆角改大一点', status: 'pending' },
       { kind: 'style', sceneId: 's1', status: 'verified' },
     ],
   });
   assert.match(text, /演示商城/);
-  assert.match(text, /共有 2 项待修改/);
+  assert.match(text, /共有 3 项待修改/);
   assert.match(text, /背景色 #000 → #111/);
+  assert.match(text, /改共享源头（组件\/样式类\/设计变量，勿硬写元素；若备注\/说明要求只改这一个，以说明为准），命中规则：\.card，受影响个数：4，涉及画板：s1、s2；说明：只改这一个/);
   assert.match(text, /圆角改大一点/);
 });
 

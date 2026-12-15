@@ -21,6 +21,7 @@ const QUICK_SCRIPTS = [
   ['onboarding.mjs'],
   ['unified-change-sheet-b2.mjs'],
   ['inline-direct-dispatch.mjs'],
+  ['shared-style-edit.mjs'],
 ];
 
 const FULL_SCRIPTS = [
@@ -52,6 +53,7 @@ const FULL_SCRIPTS = [
   ['proxy-cookies.mjs'],
   ['unified-change-sheet-b2.mjs'],
   ['inline-direct-dispatch.mjs'],
+  ['shared-style-edit.mjs'],
 ];
 
 function checkNodeVersion() {

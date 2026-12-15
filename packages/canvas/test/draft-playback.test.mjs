@@ -197,12 +197,12 @@ test('水合仅保留未验证或待返修的样式项，支持多路由与 Toke
 
 test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备注更新', () => {
   const prev = hydrateDraftsFromSheet([
-    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', status: 'pending' },
+    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', scopeMode: 'rule', ruleSelector: '.title', status: 'pending' },
     { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', status: 'pending' },
     { id: '3', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#price', prop: 'fontSize', before: '14px', after: '18px', status: 'pending' },
   ]);
   const noteOnly = hydrateDraftsFromSheet([
-    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', note: '加大标题', status: 'pending' },
+    { id: '1', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'fontSize', before: '20px', after: '28px', scopeMode: 'rule', ruleSelector: '.title', note: '加大标题', status: 'pending' },
     { id: '2', kind: 'style', sceneId: 'home', route: '/', selector: '#title', prop: 'color', before: 'rgb(0,0,0)', after: 'rgb(255,0,0)', note: '加大标题', status: 'pending' },
     { id: '3', kind: 'style', sceneId: 'shop', route: '/detail', selector: '#price', prop: 'fontSize', before: '14px', after: '18px', status: 'pending' },
   ]);
@@ -220,6 +220,7 @@ test('diffDrafts 精确区分单属性删除、整页移除、值变更与纯备
   const homeRemoved = delDiff.removedByPage.find(entry => entry.page.sceneId === 'home');
   assert.equal(homeRemoved.pageRemoved, false);
   assert.deepEqual([...homeRemoved.removedSelectors.entries()], [['#title', ['fontSize']]]);
+  assert.deepEqual(homeRemoved.removedGroups, [{ selector: '#title', ruleSelector: '.title', fallbackSignature: null, props: ['fontSize'] }]);
   const shopRemoved = delDiff.removedByPage.find(entry => entry.page.sceneId === 'shop');
   assert.equal(shopRemoved.pageRemoved, true);
 });
@@ -291,4 +292,37 @@ test('切换场景导致 LiveFrame 卸载重建后自动重放，同一帧显式
   // 若重建后宿主不匹配（例如错误栈层），不得跨层误重放。
   const otherLayer = { ready: true, pageOwner: JSON.stringify(['http://127.0.0.1:3000', 'http://127.0.0.1:3000/entry', 'layer-other']), documentKey: {}, state: { route: '/entry' } };
   assert.equal(nextPlayback(afterSceneSwitch.current, id, otherLayer, drafts, owners, applied).replay, false);
+});
+
+test('hydrateDraftsFromSheet 为同服务下未打开画板生成共享样式延后回放项，跨服务不误生成', () => {
+  const boards = [
+    { id: 'home', title: '首页', w: 390, h: 844, source: { service: 'store-web', path: '/entry' } },
+    { id: 'detail', title: '详情', w: 390, h: 844, source: { service: 'store-web', path: '/detail' } },
+    { id: 'admin', title: '后台', w: 1280, h: 800, source: { service: 'admin-web', path: '/dashboard' } },
+  ];
+  const items = [
+    {
+      id: 'style:home::.card:nth-child(1)::borderRadius',
+      kind: 'style',
+      sceneId: 'home',
+      route: '/entry',
+      serviceId: 'store-web',
+      selector: '.card:nth-child(1)',
+      prop: 'borderRadius',
+      before: '8px',
+      after: '16px',
+      scopeMode: 'rule',
+      ruleSelector: '.card',
+      affectedCount: 4,
+      affectedScenes: ['home', 'detail'],
+      status: 'pending',
+    },
+  ];
+  const drafts = hydrateDraftsFromSheet(items, boards);
+  assert.ok(drafts.get('home')?.get('/entry'));
+  const detailPage = drafts.get('detail')?.get('/detail');
+  assert.ok(detailPage);
+  assert.equal(detailPage.elements[0].changes[0].ruleSelector, '.card');
+  assert.equal(detailPage.elements[0].changes[0].value, '16px');
+  assert.equal(drafts.has('admin'), false);
 });
