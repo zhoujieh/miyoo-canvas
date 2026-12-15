@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  checkRemoteLatestVersion,
+  compareSemver,
+  formatStatusBarState,
+  isNewerVersion,
+  parseGithubReleasePayload,
+  parseLsRemoteTags,
+  parseOrcaPluginList,
+  parseOrcaUpdateOutput,
+  parseSemver,
+} from '../worker/update-helper.mjs';
+
+const runnerScript = fileURLToPath(new URL('../worker/update-runner.mjs', import.meta.url));
+
+test('SemVer 解析与版本大小比较', () => {
+  assert.deepEqual(parseSemver('v0.2.3')?.version, '0.2.3');
+  assert.equal(parseSemver('invalid'), null);
+  assert.equal(compareSemver('v0.10.0', '0.2.9'), 1);
+  assert.equal(compareSemver('0.2.3', '0.2.3-beta.1'), 1);
+  assert.equal(compareSemver('0.2.3-beta.2', '0.2.3-beta.1'), 1);
+  assert.equal(isNewerVersion('v0.2.3', '0.2.2'), true);
+  assert.equal(isNewerVersion('0.2.2', '0.2.2'), false);
+  assert.equal(isNewerVersion('0.2.1', '0.2.2'), false);
+});
+
+test('GitHub Release 与 git ls-remote Tag 解析及静默降级', async () => {
+  const release = parseGithubReleasePayload({
+    tag_name: 'v0.2.3',
+    body: '### 更新内容\n- 状态栏提示',
+    html_url: 'https://github.com/zhoujieh/miyoo-ux-canvas/releases/tag/v0.2.3',
+    published_at: '2026-12-15T00:00:00Z',
+  });
+  assert.equal(release?.version, '0.2.3');
+  assert.equal(release?.source, 'github-release');
+  assert.equal(parseGithubReleasePayload({ tag_name: 'v0.3.0', draft: true }), null);
+
+  const tagInfo = parseLsRemoteTags([
+    '1111\trefs/tags/v0.2.1',
+    '2222\trefs/tags/v0.2.3^{}',
+    '3333\trefs/tags/v0.2.2',
+    '4444\trefs/tags/v0.3.0-rc.1',
+  ].join('\n'));
+  assert.equal(tagInfo?.version, '0.2.3');
+  assert.equal(tagInfo?.source, 'git-tags');
+
+  // 1) GitHub Release 成功
+  const res1 = await checkRemoteLatestVersion({
+    currentVersion: '0.2.2',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ tag_name: 'v0.2.3', body: '新增更新面板' }),
+    }),
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.hasUpdate, true);
+  assert.equal(res1.source, 'github-release');
+
+  // 2) GitHub API 限流失败后自动回退 git ls-remote
+  let capturedEnv = null;
+  const res2 = await checkRemoteLatestVersion({
+    currentVersion: '0.2.2',
+    fetchImpl: async () => ({ ok: false, status: 403 }),
+    execImpl: async (_cmd, _args, opts) => {
+      capturedEnv = opts?.env;
+      return { ok: true, stdout: 'aaaa\trefs/tags/v0.2.4\n' };
+    },
+  });
+  assert.equal(capturedEnv?.GIT_TERMINAL_PROMPT, '0');
+  assert.equal(res2.ok, true);
+  assert.equal(res2.version, '0.2.4');
+  assert.equal(res2.hasUpdate, true);
+  assert.equal(res2.source, 'git-tags');
+
+  // 3) 双通道失败时静默降级不抛异常
+  const res3 = await checkRemoteLatestVersion({
+    currentVersion: '0.2.2',
+    fetchImpl: async () => {
+      throw new Error('network down');
+    },
+    execImpl: async () => ({ ok: false, stderr: 'fatal: unable to access' }),
+  });
+  assert.equal(res3.ok, false);
+});
+
+test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状态', () => {
+  const upToDate = formatStatusBarState({
+    status: { ok: true, version: '0.2.2' },
+    port: 47631,
+    label: 'demo-shop',
+    currentVersion: '0.2.2',
+    latestVersion: '0.2.2',
+    hasUpdate: false,
+  });
+  assert.equal(upToDate.text, 'MiYoo ●');
+  assert.equal(upToDate.tone, 'success');
+  assert.equal(upToDate.tooltip, 'MiYoo v0.2.2 · 运行中（demo-shop）· 点击查看状态或检查更新');
+
+  const withUpdate = formatStatusBarState({
+    status: { ok: true, version: '0.2.2' },
+    port: 47631,
+    label: 'demo-shop',
+    currentVersion: '0.2.2',
+    latestVersion: '0.2.3',
+    hasUpdate: true,
+  });
+  assert.equal(withUpdate.text, 'MiYoo ● · 有新版');
+  assert.equal(withUpdate.tone, 'accent');
+  assert.equal(withUpdate.tooltip, '发现新版本 v0.2.3（当前 v0.2.2）· 点击查看更新内容或一键更新');
+
+  const stopped = formatStatusBarState({
+    status: { ok: false },
+    port: 47631,
+    currentVersion: '0.2.2',
+  });
+  assert.equal(stopped.text, 'MiYoo ○');
+  assert.equal(stopped.tone, 'warning');
+  assert.equal(stopped.tooltip, 'MiYoo 未运行（端口 47631）· 点击打开面板启动');
+
+  const stoppedWithUpdate = formatStatusBarState({
+    status: { ok: false },
+    port: 47631,
+    currentVersion: '0.2.2',
+    latestVersion: '0.2.3',
+    hasUpdate: true,
+  });
+  assert.match(stoppedWithUpdate.tooltip, /MiYoo 未运行（端口 47631）· 点击打开面板启动/);
+  assert.match(stoppedWithUpdate.tooltip, /v0\.2\.3/);
+});
+
+test('orca plugin list 与 orca plugin update 输出及 exit 3 授权解析', () => {
+  const listOut = JSON.stringify({
+    ok: true,
+    result: {
+      plugins: [
+        { pluginKey: 'stablyai.theme', isDev: false },
+        { pluginKey: 'zhoujieh.miyoo-ux-canvas', isDev: true, version: '0.2.2' },
+      ],
+    },
+  });
+  const matched = parseOrcaPluginList(listOut);
+  assert.equal(matched?.pluginKey, 'zhoujieh.miyoo-ux-canvas');
+  assert.equal(matched?.isDev, true);
+
+  const okRes = parseOrcaUpdateOutput({
+    code: 0,
+    stdout: JSON.stringify({ ok: true, result: { version: '0.2.3' } }),
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, 'succeeded');
+
+  const approvalRes = parseOrcaUpdateOutput({
+    code: 3,
+    pluginKey: 'zhoujieh.miyoo-ux-canvas',
+    stdout: JSON.stringify({
+      ok: false,
+      error: {
+        code: 'approval_required',
+        message: 'Plugin update requires approval',
+        data: {
+          fingerprint: 'ap1-deadbeef',
+          command: 'orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-deadbeef',
+          capabilities: ['workspace:read'],
+        },
+      },
+    }),
+  });
+  assert.equal(approvalRes.ok, false);
+  assert.equal(approvalRes.status, 'approval_required');
+  assert.equal(approvalRes.approval.fingerprint, 'ap1-deadbeef');
+  assert.equal(
+    approvalRes.approval.command,
+    'orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-deadbeef',
+  );
+
+  const staleRes = parseOrcaUpdateOutput({
+    code: 3,
+    pluginKey: 'zhoujieh.miyoo-ux-canvas',
+    stdout: JSON.stringify({
+      ok: false,
+      error: {
+        code: 'approval_stale',
+        data: { consentFingerprint: 'sha256-xyz' },
+      },
+    }),
+  });
+  assert.equal(staleRes.status, 'approval_required');
+  assert.equal(staleRes.approval.command, 'orca plugin update zhoujieh.miyoo-ux-canvas --approve sha256-xyz');
+});
+
+test('脱离式 update-runner 正确执行并落盘成功与 exit 3 授权回执', async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-update-runner-'));
+  t.after(async () => {
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  const binDir = path.join(tmp, 'bin');
+  const fakeOrca = path.join(binDir, 'orca');
+  const receiptOk = path.join(tmp, 'receipt-ok.json');
+  const receiptApproval = path.join(tmp, 'receipt-approval.json');
+
+  await chmod(tmp, 0o755);
+  await import('node:fs/promises').then(fs => fs.mkdir(binDir, { recursive: true }));
+  await writeFile(
+    fakeOrca,
+    `#!/bin/sh
+if [ "$MOCK_EXIT" = "3" ]; then
+  echo '{"ok":false,"error":{"code":"approval_required","message":"需要批准","data":{"fingerprint":"ap1-test","command":"orca plugin update zhoujieh.miyoo-ux-canvas --approve ap1-test"}}}'
+  exit 3
+fi
+echo '{"ok":true,"result":{"version":"0.2.3"}}'
+exit 0
+`,
+    'utf8',
+  );
+  await chmod(fakeOrca, 0o755);
+
+  const run1 = spawn(
+    process.execPath,
+    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-ux-canvas', '--receipt', receiptOk, '--from', '0.2.2', '--target', '0.2.3'],
+    { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, MOCK_EXIT: '0' } },
+  );
+  const [code1] = await once(run1, 'exit');
+  assert.equal(code1, 0);
+  const data1 = JSON.parse(await readFile(receiptOk, 'utf8'));
+  assert.equal(data1.status, 'succeeded');
+  assert.equal(data1.targetVersion, '0.2.3');
+
+  const run2 = spawn(
+    process.execPath,
+    [runnerScript, '--plugin-key', 'zhoujieh.miyoo-ux-canvas', '--receipt', receiptApproval, '--from', '0.2.2', '--target', '0.2.3'],
+    { env: { ...process.env, PATH: `${binDir}:${process.env.PATH}`, MOCK_EXIT: '3' } },
+  );
+  const [code2] = await once(run2, 'exit');
+  assert.equal(code2, 0);
+  const data2 = JSON.parse(await readFile(receiptApproval, 'utf8'));
+  assert.equal(data2.status, 'approval_required');
+  assert.equal(data2.approval.fingerprint, 'ap1-test');
+});
