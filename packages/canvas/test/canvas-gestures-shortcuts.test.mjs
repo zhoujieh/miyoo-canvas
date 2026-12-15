@@ -178,3 +178,30 @@ test('subscribeAllBridgeInspections 自动跟踪所有已挂载画板并忽略�
   stop();
   assert.equal(frameListeners.get('k2').size, 0);
 });
+
+test('N7：sanitizeCanvasZoomMessage 对非有限 dx/dy 归零并夹紧 factor 范围', async () => {
+  const { sanitizeCanvasZoomMessage } = await loadBundledModule('src/board/board-bridge.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  assert.equal(sanitizeCanvasZoomMessage(null), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: NaN, y: 20, deltaY: -10 }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, deltaY: 'bad' }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: 'bad' }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: -2 }), null);
+  assert.equal(sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: Infinity }), null);
+
+  assert.deepEqual(
+    sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: 100, dx: 'x', dy: NaN }),
+    { type: 'canvas-zoom', x: 10, y: 20, factor: 4, dx: 0, dy: 0 },
+  );
+  assert.deepEqual(
+    sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, factor: 0.01, dx: 5, dy: -3 }),
+    { type: 'canvas-zoom', x: 10, y: 20, factor: 0.25, dx: 5, dy: -3 },
+  );
+  assert.deepEqual(
+    sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, deltaY: -120, deltaMode: 1, pageHeight: 800, dx: Infinity, dy: -4 }),
+    { type: 'canvas-zoom', x: 10, y: 20, deltaY: -120, deltaMode: 1, pageHeight: 800, dx: 0, dy: -4 },
+  );
+});

@@ -6,7 +6,7 @@ import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
 import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
-import { subscribeAllBridgeInspections } from '../board/board-bridge';
+import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
@@ -356,16 +356,18 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       if (!current || !viewport) return;
       if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
         current.runZoomCommand(message.key);
-      } else if (message.type === 'canvas-zoom' && Number.isFinite(message.x) && Number.isFinite(message.y)) {
-        const unit = message.deltaMode === 1 ? 16 : message.deltaMode === 2 ? (message.pageHeight || viewport.clientHeight) : 1;
-        const factor = Number.isFinite(message.factor)
-          ? message.factor
-          : Math.exp(Math.max(-4, Math.min(4, -message.deltaY * unit * 0.005)));
+      } else if (message.type === 'canvas-zoom') {
+        const sanitized = sanitizeCanvasZoomMessage(message);
+        if (!sanitized) return;
+        const unit = sanitized.deltaMode === 1 ? 16 : sanitized.deltaMode === 2 ? (sanitized.pageHeight || viewport.clientHeight) : 1;
+        const factor = sanitized.factor !== undefined
+          ? sanitized.factor
+          : Math.exp(Math.max(-4, Math.min(4, -sanitized.deltaY * unit * 0.005)));
         if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
         current.stopCamera();
         broadcastBridgeCommand(bridges, 'clearHover', undefined, frame);
         const rect = viewport.getBoundingClientRect();
-        current.zoomAt(previous => previous * factor, message.x - rect.left, message.y - rect.top, message.dx ?? 0, message.dy ?? 0);
+        current.zoomAt(previous => previous * factor, sanitized.x - rect.left, sanitized.y - rect.top, sanitized.dx, sanitized.dy);
       } else if (message.type === 'follow-link' && typeof message.edgeId === 'string') {
         if (current.mode !== 'preview' || viewport.hasAttribute('data-space-pan')) return;
         const edge = current.edges.find(item => item.id === message.edgeId && item.from === boardId);

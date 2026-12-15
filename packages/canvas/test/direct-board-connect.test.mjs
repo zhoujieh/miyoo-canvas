@@ -11,6 +11,7 @@ import {
   connectBoardProxy,
   consumeConnectProxyResume,
   directPromptToToast,
+  formatLoopbackConnectText,
   parseDirectLoopbackHttpUrl,
   saveConnectProxyResume,
 } from '../src/board/direct-board-connect.mjs';
@@ -60,7 +61,9 @@ test('classifyUnbridgedDirectBoard 与 directPromptToToast 区分回环接入、
     onClose: () => { closedCount += 1; },
   });
   assert.equal(loopToast.kind, 'direct-loopback');
-  assert.equal(loopToast.text, LOOPBACK_CONNECT_TEXT);
+  assert.equal(loopToast.text, formatLoopbackConnectText('http://127.0.0.1:5173'));
+  assert.match(loopToast.text, /http:\/\/127\.0\.0\.1:5173/);
+  assert.equal(directPromptToToast({ ...loopPrompt, origin: null }).text, LOOPBACK_CONNECT_TEXT);
   assert.equal(loopToast.action.label, '一键接入代理');
   assert.equal(loopToast.action.disabled, false);
   loopToast.action.onClick();
@@ -158,6 +161,7 @@ test('StatusBar 按需渲染回环接入提示条与外部不可编辑提示条�
     React.createElement(StatusBar, { connected: true, hasAgents: false, registry, controlsRef: null, message: loopbackToast }),
   );
   assert.match(loopbackHtml, /data-toast-kind="direct-loopback"/);
+  assert.match(loopbackHtml, /本机直连画板（http:\/\/127\.0\.0\.1:5173）未接入画布代理，无法编辑元素属性/);
   assert.match(loopbackHtml, /一键接入代理/);
   assert.match(loopbackHtml, /data-testid="workspace-toast-action"/);
   assert.match(loopbackHtml, /data-testid="workspace-toast-close"/);

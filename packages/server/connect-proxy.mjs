@@ -167,12 +167,40 @@ async function assertSafeCanvasPaths(projectDir) {
   };
 }
 
+async function resolveNearestExistingAncestor(targetPath) {
+  let probe = path.resolve(targetPath);
+  const segments = [];
+  while (true) {
+    const stat = await lstat(probe).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+    if (stat) {
+      if (stat.isSymbolicLink()) {
+        reject(403, 'PROFILE_INVALID', '本机配置目录及其祖先路径禁止符号链接');
+      }
+      if (!stat.isDirectory()) {
+        reject(403, 'PROFILE_INVALID', '本机配置目录必须是普通目录');
+      }
+      const ancestorReal = await realpath(probe);
+      return segments.length ? path.join(ancestorReal, ...segments) : ancestorReal;
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) {
+      reject(403, 'PROFILE_INVALID', '本机配置路径无效');
+    }
+    segments.unshift(path.basename(probe));
+    probe = parent;
+  }
+}
+
 async function assertSafeProfileTarget({ projectReal, targetProfileDir }) {
   const resolvedTarget = path.resolve(targetProfileDir);
   const parentDir = path.dirname(resolvedTarget);
   const parentStat = await lstat(parentDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
   if (parentStat?.isSymbolicLink()) {
     reject(403, 'PROFILE_INVALID', '本机配置父目录禁止符号链接');
+  }
+  const predictedProfileReal = await resolveNearestExistingAncestor(resolvedTarget);
+  if (predictedProfileReal === projectReal || within(projectReal, predictedProfileReal)) {
+    reject(403, 'PROFILE_IN_REPO', '本机配置目录不得位于项目仓库内');
   }
   await mkdir(resolvedTarget, { recursive: true, mode: 0o700 });
   const dirStat = await lstat(resolvedTarget);
@@ -289,6 +317,69 @@ export async function handleConnectProxyRequest(request, {
     const targetProfileDir = profileDir ?? profileDirFor(projectId, miyooHomeDir);
     const { profileReal, profileFile } = await assertSafeProfileTarget({ projectReal, targetProfileDir });
 
+    const normalizedPath = `${boardUrl.pathname}${boardUrl.search}${boardUrl.hash}`;
+
+    // 写 profile.json 前预检 profile 状态与模拟改写后的 canvas 全量校验，避免遗留孤立服务登记。
+    let preflightProfile = null;
+    try {
+      preflightProfile = await read(profileFile);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    let projectedServiceId;
+    let projectedProfile;
+    if (preflightProfile) {
+      const currentProfile = preflightProfile.data;
+      if (currentProfile?.id && currentProfile.id !== projectId) {
+        reject(403, 'PROJECT_MISMATCH', '本机 profile.json 的项目 ID 与当前项目不一致');
+      }
+      const matched = findMatchingService(currentProfile.services, boardUrl.origin);
+      if (matched) {
+        if (matched.proxy === false) {
+          reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
+        }
+        projectedServiceId = matched.id;
+        projectedProfile = currentProfile;
+      } else {
+        projectedServiceId = allocateServiceId(currentProfile.services, effectiveNumericPort(boardUrl));
+        projectedProfile = {
+          ...currentProfile,
+          services: [...(currentProfile.services ?? []), { id: projectedServiceId, origin: boardUrl.origin }],
+        };
+      }
+    } else {
+      projectedServiceId = allocateServiceId([], effectiveNumericPort(boardUrl));
+      projectedProfile = {
+        schema: SCHEMA_VERSION,
+        id: projectId,
+        ...(isValidSlug(meta.slug) ? { slug: meta.slug } : {}),
+        services: [{ id: projectedServiceId, origin: boardUrl.origin }],
+      };
+    }
+
+    const simulatedCanvas = structuredClone(initialCanvas);
+    const simulatedBoard = (simulatedCanvas.scenes ?? []).find(item => item?.id === rawBoardId);
+    if (!simulatedBoard) {
+      reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
+    }
+    const simExtensionFields = Object.fromEntries(
+      Object.entries(simulatedBoard.source).filter(([key]) => key.startsWith('x-')),
+    );
+    simulatedBoard.source = {
+      ...simExtensionFields,
+      kind: 'url',
+      service: projectedServiceId,
+      path: normalizedPath,
+    };
+    const preflightIssues = await validate(
+      { canvas: simulatedCanvas, profile: projectedProfile },
+      { origin: 'local', profileDir: profileReal, descDir: descReal, realpath },
+    );
+    const preflightCanvasErrors = preflightIssues.filter(item => item.level === 'error' && item.path.startsWith('/canvas.json'));
+    if (preflightCanvasErrors.length) {
+      reject(422, 'CANVAS_INVALID', preflightCanvasErrors.map(item => item.message).join('；'));
+    }
+
     let serviceId = null;
     let reusedService = false;
     let savedProfile = null;
@@ -308,7 +399,10 @@ export async function handleConnectProxyRequest(request, {
           reject(403, 'PROJECT_MISMATCH', '本机 profile.json 的项目 ID 与当前项目不一致');
         }
         const matched = findMatchingService(currentProfile.services, boardUrl.origin);
-        if (matched && matched.proxy !== false) {
+        if (matched) {
+          if (matched.proxy === false) {
+            reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
+          }
           serviceId = matched.id;
           reusedService = true;
           savedProfile = currentProfile;
@@ -318,9 +412,11 @@ export async function handleConnectProxyRequest(request, {
         const written = await patch(profileFile, async draft => {
           const dup = findMatchingService(draft.services, boardUrl.origin);
           if (dup) {
+            if (dup.proxy === false) {
+              reject(409, 'SERVICE_PROXY_DISABLED', '该服务已在 profile.json 显式关闭代理（proxy: false），请手动修改配置后再试');
+            }
             serviceId = dup.id;
             reusedService = true;
-            if (dup.proxy === false) delete dup.proxy;
           } else {
             draft.services ??= [];
             serviceId = allocateServiceId(draft.services, effectiveNumericPort(boardUrl));
@@ -354,7 +450,6 @@ export async function handleConnectProxyRequest(request, {
       profileEtag = written.etag;
     });
 
-    const normalizedPath = `${boardUrl.pathname}${boardUrl.search}${boardUrl.hash}`;
     const canvasResult = await retryConflict(async () => {
       const currentCanvas = await read(canvasFile);
       return await patch(canvasFile, async draft => {

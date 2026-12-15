@@ -8,6 +8,12 @@ const RESUME_MAX_AGE_MS = 15_000;
 export const LOOPBACK_CONNECT_TEXT = '本机直连画板未接入画布代理，无法编辑元素属性';
 export const EXTERNAL_DIRECT_TEXT = '外部直连页面未接入画布代理，无法编辑元素属性';
 
+export function formatLoopbackConnectText(origin) {
+  return typeof origin === 'string' && origin
+    ? `本机直连画板（${origin}）未接入画布代理，无法编辑元素属性`
+    : LOOPBACK_CONNECT_TEXT;
+}
+
 export function parseDirectLoopbackHttpUrl(raw) {
   if (typeof raw !== 'string' || !raw || UNSAFE_URL_CHARS.test(raw)) return null;
   if (!/^http:\/\//i.test(raw)) return null;
@@ -89,7 +95,7 @@ export function directPromptToToast(prompt, { onConnect, onClose } = {}) {
   if (prompt.kind === 'loopback') {
     return {
       kind: 'direct-loopback',
-      text: LOOPBACK_CONNECT_TEXT,
+      text: formatLoopbackConnectText(prompt.origin),
       action: {
         label: prompt.busy ? '接入中…' : '一键接入代理',
         disabled: Boolean(prompt.busy),

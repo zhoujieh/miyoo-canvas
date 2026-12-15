@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -398,7 +398,7 @@ test('connect-proxy 复用同 origin 已有服务 ID、在无 profile.json 时�
   assert.equal(createdProfA.id, projectIdFor(projA));
   assert.equal(createdProfA.services[0].origin, `http://localhost:${upstreamA.port}`);
 
-  // 项目 B 连接 board-b1：复用已有 custom-b 并开启代理；连接 board-b2：复用同一 custom-b。
+  // 项目 B 已有 profile.json 且登记了同 origin 但设置 proxy: false：S2 应返回 409 且不得静默删除 proxy: false。
   const tokenB = await fetchPageToken(app.origin, 'proj-b');
   const headersB = {
     Origin: app.origin,
@@ -409,21 +409,94 @@ test('connect-proxy 复用同 origin 已有服务 ID、在无 profile.json 时�
     headers: headersB,
     body: { origin: upstreamB.origin },
   });
-  assert.equal(resB1.status, 200, JSON.stringify(resB1.json));
-  assert.equal(resB1.json.reusedService, true);
-  assert.equal(resB1.json.service.id, 'custom-b');
-  assert.equal((await readJson(path.join(profDirB, 'profile.json'))).services[0].proxy, undefined);
+  assert.equal(resB1.status, 409, JSON.stringify(resB1.json));
+  assert.equal(resB1.json.code, 'SERVICE_PROXY_DISABLED');
+  assert.match(resB1.json.message, /proxy: false/);
+  assert.equal((await readJson(path.join(profDirB, 'profile.json'))).services[0].proxy, false);
 
-  const resB2 = await rawRequest(app.origin, '/proj-b/api/boards/board-b2/connect-proxy', {
-    headers: headersB,
-    body: { origin: upstreamB.origin },
+  // 项目 A 连接第二个同 origin 画板：复用已有 local-<port> 服务且不重复登记。
+  const resA2 = await rawRequest(app.origin, `/${app.slug}/api/boards/board-a/connect-proxy`, {
+    headers: {
+      Origin: app.origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': tokenA,
+    },
+    body: { origin: `http://localhost:${upstreamA.port}` },
   });
-  assert.equal(resB2.status, 200, JSON.stringify(resB2.json));
-  assert.equal(resB2.json.reusedService, true);
-  assert.equal(resB2.json.service.id, 'custom-b');
-  assert.equal((await readJson(path.join(profDirB, 'profile.json'))).services.length, 1);
+  assert.equal(resA2.status, 409, '已接入代理的画板再次接入应返回 BOARD_ALREADY_PROXIED');
+  assert.equal(resA2.json.code, 'BOARD_ALREADY_PROXIED');
 
-  const bProxyRes = await fetch(`${resB2.json.service.proxyOrigin}/settings`);
-  assert.equal(bProxyRes.status, 200);
-  assert.match(await bProxyRes.text(), /App B/);
+  const aProxyRes = await fetch(`${resA.json.service.proxyOrigin}/app`);
+  assert.equal(aProxyRes.status, 200);
+  assert.match(await aProxyRes.text(), /App A/);
+});
+
+test('S3 与 N2：canvas 预检失败时不写入 profile.json，且仓库内不存在的子目录不会先被 mkdir 创建', async t => {
+  const upstream = await startUpstreamApp(t);
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-connect-s3-n2-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const miyooHomeDir = path.join(root, 'miyoo-home');
+  const project = path.join(root, 'project');
+  await mkdir(path.join(project, 'canvas'), { recursive: true });
+  await mkdir(miyooHomeDir, { recursive: true });
+
+  // 构造一个存在校验错误的 canvas.json（links 引用了不存在的目标画板），确保模拟改写后 validate 报 /canvas.json 错误。
+  await writeFile(path.join(project, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: 'miyoo/0',
+    title: 'S3 预检失败项目',
+    scenes: [
+      { id: 'board-1', title: 'B1', source: { kind: 'url', url: `${upstream.origin}/home` } },
+    ],
+    links: [
+      { id: 'bad-link', from: 'board-1', to: 'missing-board' },
+    ],
+  }, null, 2));
+
+  const app = await start({ project, port: 0, miyooHome: miyooHomeDir });
+  t.after(async () => {
+    app.server.closeAllConnections?.();
+    await app.close();
+  });
+
+  const token = await fetchPageToken(app.origin, app.slug);
+  const resS3 = await rawRequest(app.origin, `/${app.slug}/api/boards/board-1/connect-proxy`, {
+    headers: {
+      Origin: app.origin,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Miyoo-Page-Token': token,
+    },
+    body: { origin: upstream.origin },
+  });
+  assert.equal(resS3.status, 422, JSON.stringify(resS3.json));
+  assert.equal(resS3.json.code, 'CANVAS_INVALID');
+
+  const expectedProfileFile = path.join(profileDirFor(projectIdFor(await realpath(project)), miyooHomeDir), 'profile.json');
+  await assert.rejects(() => access(expectedProfileFile), { code: 'ENOENT' }, 'S3 预检失败后不得创建或遗留 profile.json');
+
+  // N2：profileDir 指向仓库内尚未存在的嵌套子目录时，必须先 realpath 拒绝且不能创建目录。
+  const { handleConnectProxyRequest } = await import('../connect-proxy.mjs');
+  const nestedInRepo = path.join(project, 'uncreated-profile-dir', 'nested');
+  const n2Res = await handleConnectProxyRequest({
+    method: 'POST',
+    headers: {
+      origin: app.origin,
+      'sec-fetch-site': 'same-origin',
+      'x-miyoo-page-token': token,
+      'content-type': 'application/json',
+    },
+    async *iterator() {
+      yield Buffer.from(JSON.stringify({ origin: upstream.origin }));
+    },
+  }, {
+    subpath: '/api/boards/board-1/connect-proxy',
+    origin: app.origin,
+    meta: { projectDir: project, slug: app.slug },
+    profileDir: nestedInRepo,
+    miyooHomeDir,
+    verifyPageToken: () => true,
+  });
+  assert.equal(n2Res.status, 403);
+  assert.equal(n2Res.body.code, 'PROFILE_IN_REPO');
+  await assert.rejects(() => access(path.join(project, 'uncreated-profile-dir')), { code: 'ENOENT' }, 'N2 拒绝前不得在仓库内创建空目录');
 });

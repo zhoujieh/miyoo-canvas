@@ -167,6 +167,7 @@ try {
     await b.focus(plane);
     await b.key('v');
     await b.wait(`${toast}[data-toast-kind="direct-loopback"]`);
+    assert.match(await b.text(toast), new RegExp(`http://127\\.0\\.0\\.1:${loopbackPort}`));
     assert.match(await b.text(toastAction), /一键接入代理/);
     await b.click(toastClose);
     await waitFor(async () => !(await b.query(toast)), '可手动关闭本机直连提示');
