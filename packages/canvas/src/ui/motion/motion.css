@@ -11,6 +11,10 @@
 .canvas-inline-stage .canvas-inline-composer,
 .canvas-inline-surface[data-stage="compose"] > [data-motion-surface] { border-radius: var(--rounded-capsule); }
 [data-motion-presence="pin"] { --motion-from: scale(.6); }
+[data-motion-presence="sheet"] {
+  --motion-from: translateY(8px) scale(.98);
+  transform-origin: left bottom;
+}
 
 [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel[inert] {
   opacity: 0;

@@ -28,7 +28,7 @@ import { createDebouncedSceneRefresher, createDoneSceneTracker, useChangeSheet }
 import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
 import { Glyph } from './ui/icons';
-import { createPositionTransition, useSelectionMarker } from './ui/motion';
+import { createPositionTransition, Presence, useSelectionMarker } from './ui/motion';
 import { initialWorkspaceVisibility, workspaceVisibility } from './workspace/workspace-visibility.mjs';
 import { projectSlugFromLocation } from './canvas/project-path.mjs';
 import { ProjectListPage } from './workspace/project-list';
@@ -802,48 +802,50 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
           changeSheet.toggleOpen();
         }}
       />} />
-    {canvasActive && changeSheet.open && <UnifiedChangeSheet
-      styles={styles} review={review} narrow={drawerLayout}
-      state={changeSheet.state}
-      authorProfile={review.authorProfile}
-      projectName={title}
-      targetMode={activeSelectedTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
-      agents={mergedAgents.map(agent => {
-        const activeScene = agentScene(agent);
-        const lastScene = agent.lastBoardId
-          ? entries.find(item => item.id === model.groupOf(agent.lastBoardId))
-          : (agent.lastSceneId ? model.scenes.find(item => item.id === agent.lastSceneId) : null);
-        return {
-          ...agent,
-          boardTitle: agent.boardId ? model.boards.get(agent.boardId)?.title : null,
-          sceneTitle: (activeScene ?? lastScene)?.title,
-          lastBoardTitle: agent.lastBoardId ? model.boards.get(agent.lastBoardId)?.title : null,
-          lastSceneTitle: lastScene?.title ?? null,
-        };
-      })}
-      selectedTargetAgentId={activeSelectedTargetAgentId ?? targetResolution.agentId ?? null}
-      onSelectTargetAgent={handleSelectTargetAgent}
-      connectGuideOpen={connectGuideOpen}
-      onToggleConnectGuide={setConnectGuideOpen}
-      pickingTarget={Boolean(pendingTargetPick)}
-      missingTargetIds={changeSheet.missingTargetIds}
-      otherPageIds={changeSheet.otherPageIds}
-      onClose={() => { setPendingTargetPick(null); changeSheet.setOpen(false); }}
-      onLocateItem={item => void handleLocateChangeItem(item)}
-      onNotifyAgent={handleNotifyAgent}
-      onRecallItems={id => changeSheet.recallItems([id])}
-      onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
-      onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
-      onRefreshCurrentPage={handleRefreshCurrentPage}
-      onVerifyItem={id => void handleVerifyItem(id)}
-      onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
-      onDeleteStyleItem={item => void changeSheet.deleteStyleItem(item.id)}
-      onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
-      onChangeAuthorName={review.changeAuthorName}
-      onSelectAuthorPreset={review.selectAuthorPreset}
-      onUploadAuthorAvatar={review.uploadAuthorAvatar}
-      onResetAuthorAvatar={review.resetAuthorAvatar}
-    />}
+    <Presence show={canvasActive && changeSheet.open} motion="sheet" className="change-sheet-popover-layer">
+      <UnifiedChangeSheet
+        styles={styles} review={review} narrow={drawerLayout}
+        state={changeSheet.state}
+        authorProfile={review.authorProfile}
+        projectName={title}
+        targetMode={activeSelectedTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
+        agents={mergedAgents.map(agent => {
+          const activeScene = agentScene(agent);
+          const lastScene = agent.lastBoardId
+            ? entries.find(item => item.id === model.groupOf(agent.lastBoardId))
+            : (agent.lastSceneId ? model.scenes.find(item => item.id === agent.lastSceneId) : null);
+          return {
+            ...agent,
+            boardTitle: agent.boardId ? model.boards.get(agent.boardId)?.title : null,
+            sceneTitle: (activeScene ?? lastScene)?.title,
+            lastBoardTitle: agent.lastBoardId ? model.boards.get(agent.lastBoardId)?.title : null,
+            lastSceneTitle: lastScene?.title ?? null,
+          };
+        })}
+        selectedTargetAgentId={activeSelectedTargetAgentId ?? targetResolution.agentId ?? null}
+        onSelectTargetAgent={handleSelectTargetAgent}
+        connectGuideOpen={connectGuideOpen}
+        onToggleConnectGuide={setConnectGuideOpen}
+        pickingTarget={Boolean(pendingTargetPick)}
+        missingTargetIds={changeSheet.missingTargetIds}
+        otherPageIds={changeSheet.otherPageIds}
+        onClose={() => { setPendingTargetPick(null); changeSheet.setOpen(false); }}
+        onLocateItem={item => void handleLocateChangeItem(item)}
+        onNotifyAgent={handleNotifyAgent}
+        onRecallItems={id => changeSheet.recallItems([id])}
+        onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
+        onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
+        onRefreshCurrentPage={handleRefreshCurrentPage}
+        onVerifyItem={id => void handleVerifyItem(id)}
+        onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
+        onDeleteStyleItem={item => void changeSheet.deleteStyleItem(item.id)}
+        onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
+        onChangeAuthorName={review.changeAuthorName}
+        onSelectAuthorPreset={review.selectAuthorPreset}
+        onUploadAuthorAvatar={review.uploadAuthorAvatar}
+        onResetAuthorAvatar={review.resetAuthorAvatar}
+      />
+    </Presence>
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </div>;
 }

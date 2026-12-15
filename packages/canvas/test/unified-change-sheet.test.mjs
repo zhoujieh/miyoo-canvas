@@ -1460,3 +1460,40 @@ test('返修 #5/#8/#9/#10：修改意图默认折叠且样式卡统一复用极�
   assert.match(filledHtml, /placeholder="补充说明修改意图…"/);
   assert.match(filledHtml, /加深品牌对比度/);
 });
+
+test('#71 合并头部（tabs + 右侧 Agent 与关闭）与面板/列表/高度动效接入', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({
+      projectId: 'proj-mall',
+      items: [{
+        id: 'style:home::#hero-btn::color',
+        kind: 'style',
+        sceneId: 'home',
+        sceneTitle: '首页',
+        route: '/',
+        selector: '#hero-btn',
+        elementText: '主按钮',
+        prop: 'color',
+        label: '文字颜色',
+        before: '#111',
+        after: '#222',
+        status: 'pending',
+      }],
+    }),
+    agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', color: '#D97757', status: 'idle' }],
+    onClose: () => {},
+  }));
+  // 头部合并：无独立 .ui-panel-title 标题文字，tabs 与右侧 Agent、关闭按钮同在单行 .ui-panel-header 内
+  assert.doesNotMatch(html, /class="ui-panel-title"/);
+  assert.match(html, /<header[^>]*class="ui-panel-header change-sheet-header"/);
+  assert.match(html, /<header[^>]*change-sheet-header[\s\S]*待办[\s\S]*历史[\s\S]*全部[\s\S]*change-sheet-agent-slot[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
+  // 列表项与折叠区走项目统一 Motion 原语
+  assert.match(html, /data-motion-presence="row"/);
+  assert.match(html, /data-motion-collapse=""/);
+  assert.match(html, /class="change-sheet-scroll-inner"/);
+
+  const motionCss = readFileSync(new URL('../src/ui/motion/motion.css', import.meta.url), 'utf8');
+  assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*left bottom/);
+});

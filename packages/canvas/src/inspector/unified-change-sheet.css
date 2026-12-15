@@ -50,6 +50,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.change-sheet-popover-layer {
+  position: fixed;
+  left: var(--workspace-gutter, 16px);
+  bottom: calc(var(--workspace-gutter, 16px) + 40px + env(safe-area-inset-bottom));
+  z-index: 22;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+}
+
 .change-sheet-popover {
   position: fixed;
   left: var(--workspace-gutter, 16px);
@@ -64,7 +74,17 @@
   overflow: hidden;
 }
 
+.change-sheet-popover-layer > .change-sheet-popover {
+  position: static;
+}
+
 @media (max-width: 600px) {
+  .change-sheet-popover-layer {
+    left: var(--workspace-gutter, 16px);
+    right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
+    bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
+  }
+
   .change-sheet-popover {
     left: var(--workspace-gutter, 16px);
     right: calc(var(--workspace-gutter, 16px) + var(--workspace-toolbar-width, 40px) + var(--spacing-sm, 8px));
@@ -72,9 +92,22 @@
     bottom: calc(var(--workspace-gutter, 16px) + 76px + env(safe-area-inset-bottom));
     max-height: min(55dvh, calc(100dvh - 156px - env(safe-area-inset-bottom)));
   }
+
+  .change-sheet-popover-layer > .change-sheet-popover {
+    inline-size: 100%;
+  }
 }
 
-/* L1 头部以下的主体采用 Flex 列布局：工具栏固定、列表独立滚动、底部操作区独立占位 */
+/* L1 头部：tabs 与标题合并，右侧展示已连接 Agent 与关闭按钮 */
+.change-sheet-header {
+  gap: var(--spacing-sm);
+}
+
+.change-sheet-header-actions {
+  gap: var(--spacing-sm);
+}
+
+/* L1 头部以下的主体采用 Flex 列布局：可折叠区、列表独立滚动、底部操作区独立占位 */
 .change-sheet-panel-body {
   display: flex;
   flex-direction: column;
@@ -85,20 +118,14 @@
   padding: 0;
 }
 
-.change-sheet-toolbar {
+.change-sheet-extra {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
-  padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-sm);
 }
 
-.change-sheet-toolbar-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-  min-inline-size: 0;
+.change-sheet-extra-inner {
+  padding: 0 var(--spacing-lg) var(--spacing-sm);
 }
 
 .change-sheet-agent-slot {
@@ -134,10 +161,16 @@
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.change-sheet-scroll-inner {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md);
-  padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-md);
+  padding: var(--spacing-xs) var(--spacing-lg) var(--spacing-md);
+}
+
+.change-sheet-scroll-inner > .change-sheet-banner {
+  margin-block-end: var(--spacing-sm);
 }
 
 .change-sheet-scroll[data-list-scrolled] {
@@ -147,7 +180,18 @@
 .change-sheet-list {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
+}
+
+.change-sheet-motion-item:not(:last-child) {
+  padding-block-end: var(--spacing-md);
+}
+
+.change-sheet-scene-group .change-sheet-motion-item:not(:last-child) {
+  padding-block-end: var(--spacing-sm);
+}
+
+.change-sheet-row-motion:not(:last-child) {
+  padding-block-end: var(--spacing-sm);
 }
 
 .change-sheet-empty {
@@ -206,7 +250,8 @@
 }
 
 .change-sheet-items {
-  gap: var(--spacing-sm);
+  display: flex;
+  flex-direction: column;
 }
 
 .change-sheet-row {
@@ -377,6 +422,10 @@
 }
 
 /* L4 底部固定操作区 */
+.change-sheet-footer-wrap {
+  flex: none;
+}
+
 .change-sheet-footer {
   flex: none;
   padding: var(--spacing-sm) var(--spacing-lg) var(--spacing-md);
@@ -412,5 +461,5 @@
 }
 
 .change-sheet-popover .ui-segmented { flex: none; }
-.change-sheet-scroll > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
+.change-sheet-scroll-inner > *, .change-sheet-list > * { flex: none; min-inline-size: 0; }
 .change-sheet-row-body code { white-space: normal; overflow-wrap: anywhere; }

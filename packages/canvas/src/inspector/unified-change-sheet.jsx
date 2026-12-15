@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import {
   Button,
@@ -12,8 +12,8 @@ import {
   Tooltip,
   VStack,
 } from '../ui/controls';
-import { PanelAlertDialog, PanelHeader, PanelShell, Pill, Segmented } from '../ui';
-import { Collapse, MotionList, Crossfade } from '../ui/motion';
+import { PanelAlertDialog, PanelShell, Pill, Segmented, ToolButton } from '../ui';
+import { Collapse, MotionList, Crossfade, useAnimatedPanelHeight } from '../ui/motion';
 import { AgentAvatarStack, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { ReviewAvatar } from '../review/review-author-popover';
@@ -472,6 +472,12 @@ export function UnifiedChangeSheet({
   const [filter, setFilter] = useState('open');
   const [confirmClear, setConfirmClear] = useState(false);
   const currentFilter = summary.remaining ? filter : (filter === 'all' ? 'all' : 'resolved');
+  const panelRef = useRef(null);
+  const headerRef = useRef(null);
+  const extraRef = useRef(null);
+  const scrollInnerRef = useRef(null);
+  const footerWrapRef = useRef(null);
+  useAnimatedPanelHeight(panelRef, [headerRef, extraRef, scrollInnerRef, footerWrapRef]);
 
   useEffect(() => {
     if (agents.length > 0) {
@@ -618,188 +624,216 @@ export function UnifiedChangeSheet({
     || (summary.remaining > 0 && currentFilter !== 'resolved' && summary.primaryAction !== 'none' && summary.primaryAction !== 'all_verified')
   );
 
+  const mergedHeader = (
+    <header
+      ref={headerRef}
+      className="ui-panel-header change-sheet-header"
+      data-design-panel-header=""
+      data-picking={pickingTarget ? 'true' : undefined}>
+      <Segmented label="修改状态" value={currentFilter} onChange={setFilter}
+        options={[{ value: 'open', label: '待办' }, { value: 'resolved', label: '历史' }, { value: 'all', label: '全部' }]} />
+      <div className="ui-panel-actions change-sheet-header-actions">
+        <div className="change-sheet-agent-slot">
+          {agents.length > 0 ? (
+            <AgentAvatarStack
+              agents={agents}
+              maxVisible={4}
+              interactive
+              selectedAgentId={selectedTargetAgentId}
+              onSelectAgent={agent => onSelectTargetAgent?.(agent)}
+            />
+          ) : (
+            <Tooltip placement="above" alignment="end" focusTrigger="always" content="未连接 Agent，点击查看连接方式">
+              <button
+                type="button"
+                className="agent-connect-trigger"
+                data-testid="agent-connect-trigger"
+                aria-label="未连接 Agent，点击查看连接方式"
+                aria-expanded={effectiveGuideOpen}
+                onClick={handleToggleConnectGuide}>
+                <AgentPlaceholderGlyph size={22} />
+              </button>
+            </Tooltip>
+          )}
+        </div>
+        {onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />}
+      </div>
+    </header>
+  );
+
   return <>
-    <PanelShell id="unified-change-sheet-popover" className="change-sheet-popover"
+    <PanelShell ref={panelRef} id="unified-change-sheet-popover" className="change-sheet-popover"
       bodyClassName="change-sheet-panel-body"
       data-viewport-edge={narrow ? undefined : 'left'}
       role="region" aria-label="修改单" data-testid="unified-change-sheet"
-      header={<PanelHeader title="修改单" onClose={onClose} />}>
-      {/* L1 头部控制区：分段切换 + 右侧已连接 Agent / 未连接占位 + 可折叠连接指引 */}
-      <div className="change-sheet-toolbar">
-        <div className="change-sheet-toolbar-row" data-picking={pickingTarget ? 'true' : undefined}>
-          <Segmented label="修改状态" value={currentFilter} onChange={setFilter}
-            options={[{ value: 'open', label: '待办' }, { value: 'resolved', label: '历史' }, { value: 'all', label: '全部' }]} />
-          <div className="change-sheet-agent-slot">
-            {agents.length > 0 ? (
-              <AgentAvatarStack
-                agents={agents}
-                maxVisible={4}
-                interactive
-                selectedAgentId={selectedTargetAgentId}
-                onSelectAgent={agent => onSelectTargetAgent?.(agent)}
-              />
-            ) : (
-              <Tooltip placement="above" alignment="end" focusTrigger="always" content="未连接 Agent，点击查看连接方式">
-                <button
-                  type="button"
-                  className="agent-connect-trigger"
-                  data-testid="agent-connect-trigger"
-                  aria-label="未连接 Agent，点击查看连接方式"
-                  aria-expanded={effectiveGuideOpen}
-                  onClick={handleToggleConnectGuide}>
-                  <AgentPlaceholderGlyph size={22} />
-                </button>
-              </Tooltip>
-            )}
-          </div>
-        </div>
+      header={mergedHeader}>
+      {/* 可折叠连接指引与状态反馈（收起时不占高度） */}
+      <div ref={extraRef} className="change-sheet-extra">
         <Collapse open={effectiveGuideOpen}>
-          <Card className="change-sheet-connect-guide" data-testid="agent-connect-guide">
-            <ol className="change-sheet-connect-steps">
-              <li>
-                <Text type="caption" color="secondary">
-                  在当前项目目录打开 Claude Code / Antigravity / Codex 等会话（已装 MiYoo 插件会自动连接）
-                </Text>
-              </li>
-              <li className="change-sheet-connect-step-action">
-                <Text type="caption" color="secondary">启动接入命令：</Text>
-                <Button size="sm" variant="secondary"
-                  className="change-sheet-connect-copy"
-                  data-testid="copy-connect-command"
-                  icon={<Glyph name={copiedConnectCommand ? 'Check' : 'Copy'} size={14} />}
-                  label={copiedConnectCommand ? '已复制 npm run mcp' : '复制 npm run mcp'}
-                  onClick={handleCopyConnectCommand} />
-              </li>
-            </ol>
-          </Card>
+          <div className="change-sheet-extra-inner">
+            <Card className="change-sheet-connect-guide" data-testid="agent-connect-guide">
+              <ol className="change-sheet-connect-steps">
+                <li>
+                  <Text type="caption" color="secondary">
+                    在当前项目目录打开 Claude Code / Antigravity / Codex 等会话（已装 MiYoo 插件会自动连接）
+                  </Text>
+                </li>
+                <li className="change-sheet-connect-step-action">
+                  <Text type="caption" color="secondary">启动接入命令：</Text>
+                  <Button size="sm" variant="secondary"
+                    className="change-sheet-connect-copy"
+                    data-testid="copy-connect-command"
+                    icon={<Glyph name={copiedConnectCommand ? 'Check' : 'Copy'} size={14} />}
+                    label={copiedConnectCommand ? '已复制 npm run mcp' : '复制 npm run mcp'}
+                    onClick={handleCopyConnectCommand} />
+                </li>
+              </ol>
+            </Card>
+          </div>
         </Collapse>
-        {review?.inspectorMessage && <Text role="status" type="caption" color="secondary">{review.inspectorMessage}</Text>}
+        <Collapse open={Boolean(review?.inspectorMessage)}>
+          {review?.inspectorMessage && (
+            <div className="change-sheet-extra-inner">
+              <Text role="status" type="caption" color="secondary">{review.inspectorMessage}</Text>
+            </div>
+          )}
+        </Collapse>
       </div>
 
       {/* L2 + L3 独立滚动列表区 */}
       <div className="change-sheet-scroll" onScroll={event => {
         const list = event.currentTarget;
-        list.toggleAttribute('data-list-scrolled', list.scrollTop > 0);
+        const scrolled = list.scrollTop > 0;
+        list.toggleAttribute('data-list-scrolled', scrolled);
+        panelRef.current?.toggleAttribute('data-panel-scrolled', scrolled);
       }}>
-        {detachedReplies.map(([key, draft]) => <TextInput key={key} size="sm"
-          label="原属性已失效，补评未保存" value={draft.text}
-          onChange={text => state.editStyleReply(draft, text)} />)}
+        <div ref={scrollInnerRef} className="change-sheet-scroll-inner">
+          {detachedReplies.map(([key, draft]) => <TextInput key={key} size="sm"
+            label="原属性已失效，补评未保存" value={draft.text}
+            onChange={text => state.editStyleReply(draft, text)} />)}
 
-        {targetMode === 'legacy_binding' && bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
-          <Card className="change-sheet-banner" role="status">
-            <Text type="caption" className="change-sheet-status-warning">
-              {bindingSummary.message || '尚未配置可用的 Agent 绑定，派单前请确认本地绑定设置'}
+          {targetMode === 'legacy_binding' && bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
+            <Card className="change-sheet-banner" role="status">
+              <Text type="caption" className="change-sheet-status-warning">
+                {bindingSummary.message || '尚未配置可用的 Agent 绑定，派单前请确认本地绑定设置'}
+              </Text>
+            </Card>
+          )}
+
+          {orphans.length > 0 && <VStack gap={0.5}>
+            <Text size="sm" weight="semibold">孤立标注（{orphans.length}）</Text>
+            {orphans.map(note => <Text key={note.id} size="sm">{note.sceneTitle || note.scene} · {note.text}</Text>)}
+          </VStack>}
+
+          <Collapse open={!pages.length && !orphans.length}>
+            <Text size="sm" color="secondary" className="change-sheet-empty">
+              {currentFilter === 'resolved' ? '暂无已完成的历史记录。' : '当前项目暂无待改项。'}
             </Text>
-          </Card>
-        )}
+          </Collapse>
 
-        {orphans.length > 0 && <VStack gap={0.5}>
-          <Text size="sm" weight="semibold">孤立标注（{orphans.length}）</Text>
-          {orphans.map(note => <Text key={note.id} size="sm">{note.sceneTitle || note.scene} · {note.text}</Text>)}
-        </VStack>}
-
-        {!pages.length && !orphans.length && (
-          <Text size="sm" color="secondary" className="change-sheet-empty">
-            {currentFilter === 'resolved' ? '暂无已完成的历史记录。' : '当前项目暂无待改项。'}
-          </Text>
-        )}
-
-        <Crossfade key={currentFilter} className="change-sheet-list">
-          {pages.map(page => {
-            const draft = styles && pageDraft(styles.drafts, page.sceneId, page.route);
-            const device = draft?.device || page.device;
-            const decodedRoute = decodeDisplayRoute(page.route);
-            const codeSummary = draft?.code?.map(ref => ref.path + (ref.line ? ':' + ref.line : '')).join('、') || '';
-            return <VStack key={stylePageKey(page)} gap={1} className="change-sheet-scene-group">
-              {/* L2 画板上下文卡片 */}
-              <Card padding={0} className="change-sheet-scene-card">
-                <HStack gap={1} align="center" justify="between" className="change-sheet-scene-header">
-                  <div className="change-sheet-scene-title-wrap">
-                    <Tooltip content={page.sceneTitle}>
-                      <Text size="sm" weight="semibold" maxLines={1} className="change-sheet-scene-title">
-                        {page.sceneTitle}
-                      </Text>
-                    </Tooltip>
-                  </div>
-                  {device?.w && device?.h && (
-                    <Text type="caption" color="tertiary" className="change-sheet-weak-tag">{device.w}×{device.h}</Text>
-                  )}
-                </HStack>
-                <Tooltip content={decodedRoute}>
-                  <Text type="caption" color="tertiary" maxLines={1} className="change-sheet-scene-route">
-                    {decodedRoute}
-                  </Text>
-                </Tooltip>
-                {codeSummary && (
-                  <Tooltip content={codeSummary}>
+          <Crossfade key={currentFilter} className="change-sheet-list">
+            <MotionList items={pages} itemKey={page => stylePageKey(page)} className="change-sheet-motion-item" renderItem={page => {
+              const draft = styles && pageDraft(styles.drafts, page.sceneId, page.route);
+              const device = draft?.device || page.device;
+              const decodedRoute = decodeDisplayRoute(page.route);
+              const codeSummary = draft?.code?.map(ref => ref.path + (ref.line ? ':' + ref.line : '')).join('、') || '';
+              return <VStack gap={1} className="change-sheet-scene-group">
+                {/* L2 画板上下文卡片 */}
+                <Card padding={0} className="change-sheet-scene-card">
+                  <HStack gap={1} align="center" justify="between" className="change-sheet-scene-header">
+                    <div className="change-sheet-scene-title-wrap">
+                      <Tooltip content={page.sceneTitle}>
+                        <Text size="sm" weight="semibold" maxLines={1} className="change-sheet-scene-title">
+                          {page.sceneTitle}
+                        </Text>
+                      </Tooltip>
+                    </div>
+                    {device?.w && device?.h && (
+                      <Text type="caption" color="tertiary" className="change-sheet-weak-tag">{device.w}×{device.h}</Text>
+                    )}
+                  </HStack>
+                  <Tooltip content={decodedRoute}>
                     <Text type="caption" color="tertiary" maxLines={1} className="change-sheet-scene-route">
-                      {codeSummary}
+                      {decodedRoute}
                     </Text>
                   </Tooltip>
-                )}
-              </Card>
-
-              {/* L3 修改项列表 */}
-              <MotionList items={page.elements} itemKey={element => element.elementKey} renderItem={element => {
-                const target = draft?.elements.find(entry => entry.selector === element.selector);
-                const editable = target && element.items.some(item => item.kind === 'style') &&
-                  element.items.every(item => item.kind !== 'style' || item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
-                return <div className="change-sheet-element-group">
-                  <VStack gap={0.5} className="change-sheet-items">
-                    {element.items.map(item => (
-                      <ChangeItemRow
-                        key={item.kind === 'style' ? styleReplyKey(item) : item.id}
-                        item={item}
-                        elementLabel={element.elementText}
-                        editStyleReply={state.editStyleReply}
-                        styleReply={state.styleReplies?.get(styleReplyKey(item))}
-                        showStatus={currentFilter === 'all'}
-                        review={review}
-                        selected={state.selectedItemId === item.id}
-                        authorProfile={authorProfile}
-                        missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
-                        otherPage={Boolean(otherPageIds?.has?.(item.id))}
-                        isUnconfirmedItem={isUnconfirmed && (unconfirmedItemIds.size === 0 || unconfirmedItemIds.has(item.id))}
-                        onLocate={onLocateItem}
-                        onVerify={onVerifyItem}
-                        onAddReply={onAddFollowUpReply}
-                        onDeleteStyleItem={onDeleteStyleItem}
-                        onRecall={onRecallItems}
-                        onRestoreLegacy={onRestoreLegacyItem}
-                      />
-                    ))}
-                  </VStack>
-                  {editable && (
-                    <StyleIntentNoteEditor
-                      value={target.note ?? ''}
-                      onChange={value => styles.note(draft, target, value)} />
+                  {codeSummary && (
+                    <Tooltip content={codeSummary}>
+                      <Text type="caption" color="tertiary" maxLines={1} className="change-sheet-scene-route">
+                        {codeSummary}
+                      </Text>
+                    </Tooltip>
                   )}
-                </div>;
-              }} />
-            </VStack>;
-          })}
-        </Crossfade>
+                </Card>
+
+                {/* L3 修改项列表 */}
+                <MotionList items={page.elements} itemKey={element => element.elementKey} className="change-sheet-motion-item" renderItem={element => {
+                  const target = draft?.elements.find(entry => entry.selector === element.selector);
+                  const editable = target && element.items.some(item => item.kind === 'style') &&
+                    element.items.every(item => item.kind !== 'style' || item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
+                  return <div className="change-sheet-element-group">
+                    <div className="change-sheet-items">
+                      <MotionList
+                        items={element.items}
+                        itemKey={item => (item.kind === 'style' ? styleReplyKey(item) : item.id)}
+                        className="change-sheet-row-motion"
+                        renderItem={item => (
+                          <ChangeItemRow
+                            item={item}
+                            elementLabel={element.elementText}
+                            editStyleReply={state.editStyleReply}
+                            styleReply={state.styleReplies?.get(styleReplyKey(item))}
+                            showStatus={currentFilter === 'all'}
+                            review={review}
+                            selected={state.selectedItemId === item.id}
+                            authorProfile={authorProfile}
+                            missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
+                            otherPage={Boolean(otherPageIds?.has?.(item.id))}
+                            isUnconfirmedItem={isUnconfirmed && (unconfirmedItemIds.size === 0 || unconfirmedItemIds.has(item.id))}
+                            onLocate={onLocateItem}
+                            onVerify={onVerifyItem}
+                            onAddReply={onAddFollowUpReply}
+                            onDeleteStyleItem={onDeleteStyleItem}
+                            onRecall={onRecallItems}
+                            onRestoreLegacy={onRestoreLegacyItem}
+                          />
+                        )}
+                      />
+                    </div>
+                    {editable && (
+                      <StyleIntentNoteEditor
+                        value={target.note ?? ''}
+                        onChange={value => styles.note(draft, target, value)} />
+                    )}
+                  </div>;
+                }} />
+              </VStack>;
+            }} />
+          </Crossfade>
+        </div>
       </div>
 
-      {/* L4 底部独立固定操作区（Flex 独立占位，不遮挡上方列表） */}
-      {hasFooterContent && (
-        <footer className="change-sheet-footer">
-          {hasError && (
-            <Text type="caption" role="status" className="change-sheet-status-error">{delivery.message}</Text>
-          )}
-          {!hasError && isUnconfirmed && (
-            <Text type="caption" role="status" className="change-sheet-status-warning">
-              {unconfirmedBatch?.errorMessage || delivery?.message || '消息已发出但暂未收到确认回执，建议先重新确认；若放弃并重发，对方可能会收到两次通知。'}
-            </Text>
-          )}
-          {!hasError && !isUnconfirmed && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
-            <Text type="caption" role="status" color="secondary">{delivery.message}</Text>
-          )}
-          {canClear && currentFilter !== 'resolved' && <Button size="sm" label="清空未发送样式" variant="ghost"
-            onClick={() => setConfirmClear(true)} />}
-          {summary.remaining > 0 && currentFilter !== 'resolved' && renderFooterAction()}
-        </footer>
-      )}
+      {/* L4 底部独立固定操作区（随显隐平滑展开收起） */}
+      <div ref={footerWrapRef} className="change-sheet-footer-wrap">
+        <Collapse open={hasFooterContent}>
+          <footer className="change-sheet-footer">
+            {hasError && (
+              <Text type="caption" role="status" className="change-sheet-status-error">{delivery.message}</Text>
+            )}
+            {!hasError && isUnconfirmed && (
+              <Text type="caption" role="status" className="change-sheet-status-warning">
+                {unconfirmedBatch?.errorMessage || delivery?.message || '消息已发出但暂未收到确认回执，建议先重新确认；若放弃并重发，对方可能会收到两次通知。'}
+              </Text>
+            )}
+            {!hasError && !isUnconfirmed && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
+              <Text type="caption" role="status" color="secondary">{delivery.message}</Text>
+            )}
+            {canClear && currentFilter !== 'resolved' && <Button size="sm" label="清空未发送样式" variant="ghost"
+              onClick={() => setConfirmClear(true)} />}
+            {summary.remaining > 0 && currentFilter !== 'resolved' && renderFooterAction()}
+          </footer>
+        </Collapse>
+      </div>
     </PanelShell>
 
     {confirmClear && <PanelAlertDialog isOpen onOpenChange={setConfirmClear}
