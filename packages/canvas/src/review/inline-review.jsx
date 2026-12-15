@@ -478,6 +478,7 @@ export function InlineReviewOverlay({
   visible = true,
   onHoverChange, rowHighlight,
   showPassivePins = true,
+  suppressedBoardIds = null,
   commentMode = false,
   hasWakeableAgent = true,
   targetAgent = null,
@@ -563,12 +564,17 @@ export function InlineReviewOverlay({
     }
     return ids;
   }, [agents]);
+  const suppressedBoards = useMemo(
+    () => (suppressedBoardIds instanceof Set ? suppressedBoardIds : (suppressedBoardIds ? new Set(suppressedBoardIds) : null)),
+    [suppressedBoardIds],
+  );
   const isAdding = draft?.type === 'add' && Boolean(draftPoint);
   const previewNote = !activeNote && !draft && preview && showPassivePins ? itemsById?.get(preview.id) : null;
   const viewing = activeNote ?? previewNote;
   const isViewingBusy = Boolean(
     viewing && (
-      (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
+      suppressedBoards?.has(viewing.scene)
+      || (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
       || ['notified', 'acked'].includes(changeItemsByAnnotationId?.get(viewing.id)?.status)
     ),
   );
@@ -622,10 +628,14 @@ export function InlineReviewOverlay({
     ? pins
     : (activeNote ? pins.filter(pin => pin.id === activeNote.id) : emptyList)
   ).filter(pin => {
+    const boardId = pin.scene ?? itemsById?.get(pin.id)?.scene;
+    if (boardId && suppressedBoards?.has(boardId)) return false;
     const commentItemId = changeItemsByAnnotationId?.get(pin.id)?.id ?? `comment:${pin.id}`;
     return !activeCursorItemIds.has(commentItemId);
   });
-  const visibleParked = showPassivePins ? parked : emptyList;
+  const visibleParked = showPassivePins
+    ? (suppressedBoards ? parked.filter(entry => !suppressedBoards.has(entry?.scene ?? entry?.anchor?.scene)) : parked)
+    : emptyList;
 
   return <div className="canvas-inline-stage" data-testid="inline-review-stage">
     {(showPassivePins || visiblePins.length > 0 || isAdding) && (

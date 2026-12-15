@@ -47,7 +47,7 @@ const { outputFiles: [cursorsModule] } = await build({
   bundle: true, format: 'esm', write: false,
   plugins: [nodeBundlePlugin],
 });
-const { AgentCursorsLayer, pickCursorTitlePosition } = await import('data:text/javascript;base64,' +
+const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = await import('data:text/javascript;base64,' +
   Buffer.from(cursorsModule.contents).toString('base64'));
 
 const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
@@ -232,9 +232,12 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(cursorHtml, /修改中/);
 
   const css = await readFile(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
-  assert.match(css, /conic-gradient/);
+  assert.match(css, /\.canvas-board\[data-agent-working\]::after/);
+  assert.match(css, /linear-gradient/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /\.agent-element-glow::before/);
+  assert.match(css, /\.agent-element-glow::after/);
+  assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
 
   // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
   const outOfViewBox = resolveElementWorldBox({
@@ -285,4 +288,26 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
     }],
   });
   assert.equal(cssDerived[0].selector, 'body > header > h1');
+
+  // 9. Issue #69 打磨：元素 borderRadius 传递与缩放变量、光标区域内安全随机游走
+  const radiusBox = resolveElementWorldBox({
+    rect: { x: 20, y: 40, w: 120, h: 48 },
+    viewport: { w: 300, h: 600 },
+    board: scene.boards[0],
+    borderRadius: 14,
+  });
+  assert.equal(radiusBox.borderRadius, 14);
+  const radiusGlowHtml = renderGlow({
+    targets: [{ agentId: 'orca-c1', color: '#435AA8', boardId: 'board-a', selector: '.btn-pay', box: radiusBox, active: true }],
+  });
+  assert.match(radiusGlowHtml, /--agent-glow-radius:14px/);
+
+  assert.equal(pickElementWanderPoint({ x: 0, y: 0, w: 12, h: 20 }), null);
+  let prevRatio = null;
+  for (let i = 0; i < 12; i += 1) {
+    const pt = pickElementWanderPoint(radiusBox, prevRatio);
+    assert.ok(pt.x >= radiusBox.x + radiusBox.w * 0.18 - 1e-6 && pt.x <= radiusBox.x + radiusBox.w * 0.82 + 1e-6);
+    assert.ok(pt.y >= radiusBox.y + radiusBox.h * 0.22 - 1e-6 && pt.y <= radiusBox.y + radiusBox.h * 0.78 + 1e-6);
+    prevRatio = { rx: pt.rx, ry: pt.ry };
+  }
 });

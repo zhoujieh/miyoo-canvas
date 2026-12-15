@@ -37,6 +37,7 @@ import './workspace.css';
 import './ui/shell.css';
 
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
+const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
 const sidebarWidths = {
   scene: { defaultSize: 240, minSize: 200, maxSize: percent(100, { max: pixel(360) }) },
   inspector: { defaultSize: 280, minSize: 240, maxSize: percent(100, { max: pixel(400) }) },
@@ -479,25 +480,42 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (dx || dy) cameraControlRef.current?.pan(dx, dy);
   }
 
+  const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => new Set());
+
   async function refreshScene(targetSceneId, { silent = false } = {}) {
     const frame = bridges.get(targetSceneId);
     if (!frame?.ready) return;
-    const { scrollX: x, scrollY: y } = frame.state;
-    const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
-    styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
-    const previousKey = frame.documentKey;
-    const selector = targetSceneId === board?.id ? styles.element?.selector : null;
-    const activeBefore = silent && typeof document !== 'undefined' ? document.activeElement : null;
-    const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
-    const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
-    bridges.invalidateSnapshots?.(targetSceneId);
-    await frame.request('navigate', { action: 'reload' }).catch(() => {});
-    const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
-    if (!next) return;
-    if (selector) await next.request('selectElement', { selector }).catch(() => {});
-    await next.request('scrollTo', { x, y }).catch(() => {});
-    if (silent && editingBefore && activeBefore && document.contains(activeBefore) && document.activeElement !== activeBefore) {
-      activeBefore.focus?.({ preventScroll: true });
+    setRefreshingBoardIds(prev => {
+      if (prev.has(targetSceneId)) return prev;
+      const next = new Set(prev);
+      next.add(targetSceneId);
+      return next;
+    });
+    try {
+      const { scrollX: x, scrollY: y } = frame.state;
+      const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
+      styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
+      const previousKey = frame.documentKey;
+      const selector = targetSceneId === board?.id ? styles.element?.selector : null;
+      const activeBefore = silent && typeof document !== 'undefined' ? document.activeElement : null;
+      const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
+      const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
+      bridges.invalidateSnapshots?.(targetSceneId);
+      await frame.request('navigate', { action: 'reload' }).catch(() => {});
+      const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
+      if (!next) return;
+      if (selector) await next.request('selectElement', { selector }).catch(() => {});
+      await next.request('scrollTo', { x, y }).catch(() => {});
+      if (silent && editingBefore && activeBefore && document.contains(activeBefore) && document.activeElement !== activeBefore) {
+        activeBefore.focus?.({ preventScroll: true });
+      }
+    } finally {
+      setRefreshingBoardIds(prev => {
+        if (!prev.has(targetSceneId)) return prev;
+        const next = new Set(prev);
+        next.delete(targetSceneId);
+        return next;
+      });
     }
   }
 
@@ -573,6 +591,22 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     }
     return ok;
   }
+
+  const suppressedAnnotationBoardIds = useMemo(() => {
+    const ids = new Set(refreshingBoardIds);
+    for (const agent of agents ?? []) {
+      if (agent?.boardId && ACTIVE_AGENT_ACTIONS.has(agent.action)) {
+        ids.add(agent.boardId);
+      }
+    }
+    for (const item of changeSheet.state?.items ?? []) {
+      if (item?.removedFromSource || item?.legacyResolved) continue;
+      if ((item?.status === 'notified' || item?.status === 'acked') && (item.sceneId || item.boardId)) {
+        ids.add(item.sceneId ?? item.boardId);
+      }
+    }
+    return ids;
+  }, [refreshingBoardIds, agents, changeSheet.state?.items]);
 
   const hasWakeableAgent = wakeableAgents.length > 0 || Boolean(changeSheet.state?.bindingSummary?.bound);
 
@@ -799,6 +833,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
             }
           }} title={current.title}
             active={canvasActive} overlays={overlays} onToggleOverlays={toggleOverlays}
+            suppressedBoardIds={suppressedAnnotationBoardIds}
             mode={mode} onMode={changeMode} review={review} bridges={bridges} runtime={data.runtime} previews={previews}
             inspecting={styles.inspecting} boardFocus={boardFocus}
             mobile={drawerLayout}
