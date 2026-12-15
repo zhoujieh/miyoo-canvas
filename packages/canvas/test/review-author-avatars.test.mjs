@@ -145,4 +145,12 @@ test('标记、评论、回复与修改单作者形象统一解析', () => {
   const noteLegacySameAuthor = resolveAuthorIdentity({ author: '阿杰' }, currentProfile);
   assert.equal(noteLegacySameAuthor.avatar.id, 'miyoo-3');
   assert.equal(noteLegacySameAuthor.src, portraitById('miyoo-3').src);
+
+  // 空署名或旧「未署名」统一回退为当前画布用户身份，不再展示「未署名」
+  const emptyEntry = resolveAuthorIdentity({}, currentProfile);
+  assert.equal(emptyEntry.name, '阿杰');
+  assert.equal(emptyEntry.avatar.id, 'miyoo-3');
+  const unnamedEntry = resolveAuthorIdentity({ author: '未署名' }, currentProfile);
+  assert.equal(unnamedEntry.name, '阿杰');
+  assert.equal(unnamedEntry.avatar.id, 'miyoo-3');
 });

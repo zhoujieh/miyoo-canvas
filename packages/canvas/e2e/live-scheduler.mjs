@@ -518,8 +518,8 @@ async function draftHistory(b, detailFirst, project) {
       { key, route: entry + '#detail', before: '16px', after: '22px' },
     ].filter(row => !firstOnly || row.route.endsWith('#detail') === detailFirst);
     assert.deepEqual(rows.toSorted((a, b) => a.route.length - b.route.length), expected);
-    const sidebar = await b.evaluate(sel => [...document.querySelectorAll(sel + ' .change-sheet-scene-card .change-sheet-scene-route')]
-      .map(node => node.textContent.trim()).sort(), sheet);
+    const sidebar = await b.evaluate(sel => [...document.querySelectorAll(sel + ' .change-sheet-scene-header')]
+      .map(node => node.dataset.sceneRoute || '').sort(), sheet);
     assert.deepEqual(sidebar, expected.map(row => row.route), '修改单按路由各保留一条');
     const duplicateKeys = b.consoleIssues.filter(issue => /same key|unique.*key/i.test(issue.text));
     assert.deepEqual(duplicateKeys, []);

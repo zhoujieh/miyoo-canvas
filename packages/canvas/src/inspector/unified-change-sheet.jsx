@@ -3,7 +3,6 @@ import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import {
   Button,
   Card,
-  HStack,
   Text,
   TextInput,
   Tooltip,
@@ -24,7 +23,7 @@ import {
   deriveSheetSummary,
   groupChangeItems,
 } from './change-sheet-model.mjs';
-import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
+import { stylePageKey } from './style-handoff-model.mjs';
 import { formatAgentSessionLabels, formatChangeSheetCopyText, resolveDispatchTargetAgent } from '../agents/agent-target.mjs';
 import './unified-change-sheet.css';
 
@@ -135,6 +134,22 @@ function formatStyleChangeLine(item, shortTarget) {
   return shortTarget ? `${shortTarget} · ${change}` : change;
 }
 
+/**
+ * 生成复制给 Agent 的完整连接提示词（展示区保持极简两步说明，点击整块复制此完整提示词）。
+ */
+export function buildAgentConnectPrompt({ projectName = '', projectId = '', origin = '' } = {}) {
+  const scope = [
+    projectName ? `项目「${projectName}」` : '当前项目',
+    projectId ? `（${projectId}）` : '',
+    origin ? `，画板地址 ${origin}` : '',
+  ].filter(Boolean).join('');
+  return [
+    `请连接 ${scope} 的 MiYoo 画板 MCP 服务（miyoo-canvas）：`,
+    '1. 若当前会话未自动挂载 MiYoo MCP，请在项目根目录启用 .mcp.json 或运行 `npm run mcp`。',
+    '2. 连接后调用 `miyoo_get_changes` 读取待处理修改单，完成对应代码改动并通过 `miyoo_ack_changes` / `miyoo_report_changes` 回报进度与结果。',
+  ].join('\n');
+}
+
 function ChangeItemRow({
   item,
   elementLabel,
@@ -145,15 +160,12 @@ function ChangeItemRow({
   onLocate,
   onVerify,
   onAddReply,
-  onDirectReply,
   onDeleteStyleItem,
   onRecall,
   styleReply,
   editStyleReply,
   onRestoreLegacy,
   review,
-  targetAgent = null,
-  hasWakeableAgent = true,
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
   const [localText, setLocalText] = useState('');
@@ -175,20 +187,6 @@ function ChangeItemRow({
     setSaving(true);
     try {
       if (await onAddReply?.(isStyle ? item : item.id, trimmed)) {
-        setReplyText('');
-        setReplyOpen(false);
-      }
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function submitDirectReply(trimmed) {
-    if (!trimmed || saving) return;
-    setSaving(true);
-    try {
-      const handler = onDirectReply || onAddReply;
-      if (await handler?.(isStyle ? item : item.id, trimmed)) {
         setReplyText('');
         setReplyOpen(false);
       }
@@ -261,7 +259,7 @@ function ChangeItemRow({
 
   const entryIdentity = comment
     ? resolveAuthorIdentity({ author: item.author, 'x-author-avatar': item.authorAvatar }, authorProfile)
-    : resolveAuthorIdentity({}, authorProfile);
+    : resolveAuthorIdentity({ author: authorProfile?.name }, authorProfile);
   const shortTarget = formatShortElementName(elementLabel || item.elementText || '');
   const replyCount = comment ? (item.replies?.length ?? 0) : 0;
   const latestReply = replyCount > 0 ? item.replies[replyCount - 1] : null;
@@ -314,17 +312,13 @@ function ChangeItemRow({
             <CommentComposerBar
               testId="change-sheet-reply-composer"
               label="补充评论"
-              placeholder={onDirectReply ? '补充评论，Enter 交给 Agent…' : '补充评论…'}
+              placeholder="补充评论…"
               value={replyText}
               hasAutoFocus
               pending={saving}
-              targetAgent={targetAgent}
-              hasWakeableAgent={hasWakeableAgent}
-              saveLabel="仅保存评论"
-              saveTooltip="仅保存评论（⌘/Ctrl+Enter）"
+              saveLabel="发送评论"
               onChange={setReplyText}
               onSubmit={submitReply}
-              onDirectSubmit={onDirectReply ? submitDirectReply : undefined}
               onDismiss={() => setReplyOpen(false)}
             />
           </div>
@@ -394,6 +388,7 @@ export function UnifiedChangeSheet({
   otherPageIds = null,
   onClose,
   onLocateItem,
+  onDeselectItem,
   onNotifyAgent,
   onRecallItems,
   onRetryBatch,
@@ -401,14 +396,12 @@ export function UnifiedChangeSheet({
   onRefreshCurrentPage,
   onVerifyItem,
   onAddFollowUpReply,
-  onDirectFollowUpReply,
-  hasWakeableAgent = true,
   onDeleteStyleItem,
   onRestoreLegacyItem,
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
-  const [copiedConnectCommand, setCopiedConnectCommand] = useState(false);
+  const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
   const [localGuideOpen, setLocalGuideOpen] = useState(false);
   const guideControlled = connectGuideOpen !== undefined;
   const effectiveGuideOpen = (guideControlled ? connectGuideOpen : localGuideOpen) && agents.length === 0;
@@ -478,10 +471,16 @@ export function UnifiedChangeSheet({
     setTimeout(() => setCopiedInstructions(false), 2000);
   }
 
-  async function handleCopyConnectCommand() {
-    await copyText('npm run mcp');
-    setCopiedConnectCommand(true);
-    setTimeout(() => setCopiedConnectCommand(false), 2000);
+  async function handleCopyConnectPrompt() {
+    const origin = typeof window !== 'undefined' ? window.location?.origin || '' : '';
+    const prompt = buildAgentConnectPrompt({
+      projectName,
+      projectId: state?.projectId ?? '',
+      origin,
+    });
+    await copyText(prompt);
+    setCopiedConnectPrompt(true);
+    setTimeout(() => setCopiedConnectPrompt(false), 2000);
   }
 
   function renderFooterAction() {
@@ -615,24 +614,25 @@ export function UnifiedChangeSheet({
       <div ref={extraRef} className="change-sheet-extra">
         <Collapse open={effectiveGuideOpen}>
           <div className="change-sheet-extra-inner">
-            <Card className="change-sheet-connect-guide" data-testid="agent-connect-guide">
-              <ol className="change-sheet-connect-steps">
-                <li>
-                  <Text type="caption" color="secondary">
-                    在当前项目目录打开 Claude Code / Antigravity / Codex 等会话（已装 MiYoo 插件会自动连接）
-                  </Text>
-                </li>
-                <li className="change-sheet-connect-step-action">
-                  <Text type="caption" color="secondary">启动接入命令：</Text>
-                  <Button size="sm" variant="secondary"
-                    className="change-sheet-connect-copy"
-                    data-testid="copy-connect-command"
-                    icon={<Glyph name={copiedConnectCommand ? 'Check' : 'Copy'} size={14} />}
-                    label={copiedConnectCommand ? '已复制 npm run mcp' : '复制 npm run mcp'}
-                    onClick={handleCopyConnectCommand} />
-                </li>
-              </ol>
-            </Card>
+            <button
+              type="button"
+              className="change-sheet-connect-guide"
+              data-testid="agent-connect-guide"
+              data-copied={copiedConnectPrompt ? 'true' : undefined}
+              aria-label={copiedConnectPrompt ? '已复制连接提示词' : '点击复制连接 Agent 提示词'}
+              onClick={handleCopyConnectPrompt}>
+              <span className="change-sheet-connect-header">
+                <Text type="caption" weight="semibold" className="change-sheet-connect-title">连接 Agent</Text>
+                <span className="change-sheet-connect-hint" data-copied={copiedConnectPrompt ? 'true' : undefined}>
+                  {copiedConnectPrompt && <Glyph name="Check" size={12} />}
+                  <span>{copiedConnectPrompt ? '已复制提示词' : '点击复制提示词'}</span>
+                </span>
+              </span>
+              <span className="change-sheet-connect-steps">
+                <span className="change-sheet-connect-step">1. 在项目目录打开 Claude / Codex / Antigravity</span>
+                <span className="change-sheet-connect-step">2. 粘贴提示词，让 Agent 连接当前画板</span>
+              </span>
+            </button>
           </div>
         </Collapse>
         <Collapse open={Boolean(review?.inspectorMessage)}>
@@ -644,8 +644,13 @@ export function UnifiedChangeSheet({
         </Collapse>
       </div>
 
-      {/* L2 + L3 独立滚动列表区 */}
-      <div className="change-sheet-scroll" onScroll={event => {
+      {/* L2 + L3 独立滚动列表区（点击空白区也可取消当前条目选中） */}
+      <div className="change-sheet-scroll" onClick={event => {
+        if (!state?.selectedItemId) return;
+        const target = event.target;
+        if (target?.closest?.('.comment-entry-card, button, input, textarea, [role="menuitem"]')) return;
+        onDeselectItem?.();
+      }} onScroll={event => {
         const list = event.currentTarget;
         const scrolled = list.scrollTop > 0;
         list.toggleAttribute('data-list-scrolled', scrolled);
@@ -677,38 +682,16 @@ export function UnifiedChangeSheet({
 
           <Crossfade key={currentFilter} className="change-sheet-list">
             <MotionList items={pages} itemKey={page => stylePageKey(page)} className="change-sheet-motion-item" renderItem={page => {
-              const draft = styles && pageDraft(styles.drafts, page.sceneId, page.route);
-              const device = draft?.device || page.device;
               const decodedRoute = decodeDisplayRoute(page.route);
-              const codeSummary = draft?.code?.map(ref => ref.path + (ref.line ? ':' + ref.line : '')).join('、') || '';
               return <VStack gap={1} className="change-sheet-scene-group">
-                {/* L2 画板上下文卡片 */}
-                <Card padding={0} className="change-sheet-scene-card">
-                  <HStack gap={1} align="center" justify="between" className="change-sheet-scene-header">
-                    <div className="change-sheet-scene-title-wrap">
-                      <Tooltip content={page.sceneTitle}>
-                        <Text size="sm" weight="semibold" maxLines={1} className="change-sheet-scene-title">
-                          {page.sceneTitle}
-                        </Text>
-                      </Tooltip>
-                    </div>
-                    {device?.w && device?.h && (
-                      <Text type="caption" color="tertiary" className="change-sheet-weak-tag">{device.w}×{device.h}</Text>
-                    )}
-                  </HStack>
-                  <Tooltip content={decodedRoute}>
-                    <Text type="caption" color="tertiary" maxLines={1} className="change-sheet-scene-route">
-                      {decodedRoute}
+                {/* L2 弱化画板分组标题（无背景、仅显示单行画板标题） */}
+                <div className="change-sheet-scene-header" data-testid="change-sheet-scene-header" data-scene-route={decodedRoute}>
+                  <Tooltip content={page.sceneTitle}>
+                    <Text type="caption" color="tertiary" maxLines={1} className="change-sheet-scene-title">
+                      {page.sceneTitle}
                     </Text>
                   </Tooltip>
-                  {codeSummary && (
-                    <Tooltip content={codeSummary}>
-                      <Text type="caption" color="tertiary" maxLines={1} className="change-sheet-scene-route">
-                        {codeSummary}
-                      </Text>
-                    </Tooltip>
-                  )}
-                </Card>
+                </div>
 
                 {/* L3 修改项列表 */}
                 <MotionList items={page.elements} itemKey={element => element.elementKey} className="change-sheet-motion-item" renderItem={element => (
@@ -729,12 +712,9 @@ export function UnifiedChangeSheet({
                             authorProfile={authorProfile}
                             missingTarget={Boolean(missingTargetIds?.has?.(item.id))}
                             otherPage={Boolean(otherPageIds?.has?.(item.id))}
-                            targetAgent={dispatchTargetAgent}
-                            hasWakeableAgent={hasWakeableAgent}
                             onLocate={onLocateItem}
                             onVerify={onVerifyItem}
                             onAddReply={onAddFollowUpReply}
-                            onDirectReply={onDirectFollowUpReply}
                             onDeleteStyleItem={onDeleteStyleItem}
                             onRecall={onRecallItems}
                             onRestoreLegacy={onRestoreLegacyItem}

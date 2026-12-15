@@ -405,7 +405,8 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
   assert.match(draftHtml, /在按钮文字后显示商品件数/);
   assert.match(draftHtml, /data-testid="agent-connect-trigger"/);
   assert.match(draftHtml, /data-testid="agent-connect-guide"/);
-  assert.match(draftHtml, /npm run mcp/);
+  assert.match(draftHtml, /点击复制提示词/);
+  assert.doesNotMatch(draftHtml, /data-testid="copy-connect-command"/);
   assert.equal(/发送给：/.test(draftHtml), false, '分段切换行右侧不得出现多余「发送给：」文字');
   assert.doesNotMatch(draftHtml, /<header class="ui-panel-header"[\s\S]*(?:待办|已清零)[\s\S]*<\/header>/);
   assert.doesNotMatch(draftHtml, /change-sheet-weak-badge|待发送/);
@@ -1281,12 +1282,14 @@ test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽
 
   assert.doesNotMatch(html, /评论身份/);
   assert.doesNotMatch(html, /<header class="ui-panel-header"[\s\S]*(?:2 待办|已清零)[\s\S]*<\/header>/);
-  assert.match(html, /390×844/);
-  assert.match(html, /\/页面\/详情\?tab=规格/);
-  assert.doesNotMatch(html, /%E9%A1%B5%E9%9D%A2/);
-  // 属性项复用评论卡片样式，简化为「简短元素名 · 属性 旧值 → 新值」，去掉属性弱标签与常驻底部验证按钮
+  // 分组弱化无背景，只显示单行画板标题，不再渲染尺寸徽标与路由行
+  assert.match(html, /data-testid="change-sheet-scene-header"[^>]*data-scene-route="\/页面\/详情\?tab=规格"/);
+  assert.match(html, /商品详情页超长画板标题测试单行省略展示/);
+  assert.doesNotMatch(html, /change-sheet-scene-card|390×844|%E9%A1%B5%E9%9D%A2/);
+  // 属性项复用评论卡片样式，简化为「简短元素名 · 属性 旧值 → 新值」，使用当前画布用户信息，不出现未署名
   assert.match(html, /comment-entry-card/);
   assert.match(html, /立即购买 · 文字颜色 #111 → #222/);
+  assert.doesNotMatch(html, /未署名/);
   assert.doesNotMatch(html, /ui-draft-heading|change-sheet-weak-badge|ui-verify-button/);
   assert.match(html, /comment-entry-body/);
   assert.match(html, /调整字号层级/);
@@ -1470,4 +1473,16 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
 
   const motionCss = readFileSync(new URL('../src/ui/motion/motion.css', import.meta.url), 'utf8');
   assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*left bottom/);
+
+  // 引导信息完整提示词 + 修改单无直接发 Agent 评论入口 + 选中支持取消选中
+  const { buildAgentConnectPrompt } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const prompt = buildAgentConnectPrompt({ projectName: '演示商城', projectId: 'proj-mall', origin: 'http://miyoo.localhost:47632' });
+  assert.match(prompt, /演示商城/);
+  assert.match(prompt, /npm run mcp/);
+  assert.match(prompt, /miyoo_get_changes/);
+  assert.match(prompt, /miyoo_ack_changes/);
+  const sheetSrc = readFileSync(new URL('../src/inspector/unified-change-sheet.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(sheetSrc, /onDirectSubmit=/, '修改单评论输入条不得保留直接发 Agent 入口');
+  const workspaceSrc = readFileSync(new URL('../src/workspace.jsx', import.meta.url), 'utf8');
+  assert.match(workspaceSrc, /changeSheet\.state\.selectedItemId === item\.id[\s\S]*changeSheet\.selectItem\(null\)/);
 });

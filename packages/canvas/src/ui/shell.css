@@ -435,6 +435,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   gap: var(--spacing-sm);
 }
 .change-sheet-banner,
+.change-sheet-connect-guide,
 .change-sheet-row { border-radius: var(--rounded-md); }
 .change-sheet-kind-badge { border-radius: var(--rounded-full); }
 .change-sheet-kind-badge::before,
