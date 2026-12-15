@@ -115,28 +115,28 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
+  gap: var(--spacing-md);
+  padding: var(--spacing-md);
   overflow: auto;
 }
 
 .canvas-inline-card-header {
   display: flex;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   min-inline-size: 0;
 }
 
 .canvas-inline-card-meta {
   display: flex;
   align-items: baseline;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-xs) var(--spacing-sm);
   flex: 1;
   min-inline-size: 0;
 }
 
 .canvas-inline-card-body {
-  padding-inline-start: var(--spacing-xl);
+  padding-inline-start: calc(28px + var(--spacing-sm));
   user-select: text;
   display: flex;
   flex-direction: column;
@@ -146,8 +146,12 @@
 .canvas-inline-reply-list {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
+  gap: var(--spacing-md);
   padding-top: var(--spacing-xs);
+}
+
+.canvas-inline-reply-list .canvas-inline-card-body {
+  padding-inline-start: calc(24px + var(--spacing-sm));
 }
 
 .canvas-inline-reply-bar { background: var(--fill-hover); }
@@ -164,7 +168,7 @@
   max-height: 32vh;
 }
 .canvas-inline-card > .canvas-inline-card-body:has(form) { min-height: 48px; }
-.canvas-inline-card > .canvas-inline-card-header { min-height: 40px; }
+.canvas-inline-card > .canvas-inline-card-header { min-height: 32px; }
 .canvas-inline-composer:has(.review-author-error) { flex-wrap: wrap; }
 .canvas-inline-composer .review-author-error { width: 100%; padding: var(--spacing-xs) var(--spacing-md); }
 

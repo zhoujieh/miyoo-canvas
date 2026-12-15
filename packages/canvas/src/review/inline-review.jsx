@@ -276,7 +276,7 @@ export function InlineCommentBubble({
       }
     }}>
     <header className="canvas-inline-card-header">
-      <ReviewAvatar name={mainIdentity.name} avatar={mainIdentity.avatar} src={mainIdentity.src} size={24} />
+      <ReviewAvatar name={mainIdentity.name} avatar={mainIdentity.avatar} src={mainIdentity.src} size={28} />
       <div className="canvas-inline-card-meta">
         <Text size="sm" weight="semibold">{mainIdentity.name}</Text>
         <Text type="caption" color="secondary" title={formatAnnotationTime(note.createdAt)}>
@@ -330,9 +330,9 @@ export function InlineCommentBubble({
           const replyIdentity = resolveAuthorIdentity(reply, authorProfile);
           const itemAttachments = attachmentsOf(reply);
           const editingReply = editingDraft?.type === 'edit' && editingDraft.replyId === reply.id;
-          return <VStack key={reply.id} gap={0.5} data-reply-id={reply.id}>
+          return <VStack key={reply.id} gap={1} data-reply-id={reply.id}>
             <div className="canvas-inline-card-header">
-              <ReviewAvatar name={replyIdentity.name} avatar={replyIdentity.avatar} src={replyIdentity.src} size={20} />
+              <ReviewAvatar name={replyIdentity.name} avatar={replyIdentity.avatar} src={replyIdentity.src} size={24} />
               <div className="canvas-inline-card-meta">
                 <Text size="sm" weight="semibold">{replyIdentity.name}</Text>
                 <Text type="caption" color="secondary" title={formatAnnotationTime(reply.createdAt)}>
