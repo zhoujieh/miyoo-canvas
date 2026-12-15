@@ -15,6 +15,7 @@ import {
   Pin as PinData, PinOff as PinOffData, Sun as SunData, X,
 } from 'lucide';
 import { MorphIcon } from 'morphicons/react';
+import { buildBoardCoverLayout } from '../workspace/project-list-model.mjs';
 import './icons.css';
 
 export const icons = Object.freeze({
@@ -227,4 +228,161 @@ export function AgentPlaceholderGlyph({ size = 22, className }) {
     <circle cx="11" cy="11" r="9.25" stroke="currentColor" strokeWidth="1.25"
       strokeDasharray="3 3" strokeLinecap="round" />
   </svg>;
+}
+
+/**
+ * Pure frontend vector SVG cover illustrating staggered device boards and canvas grid.
+ * Automatically adapts to light/dark themes via CSS design tokens.
+ */
+export function ProjectBoardCover({ boardCount = 0, loaded = false }) {
+  const patternId = useId();
+  const layout = buildBoardCoverLayout(boardCount, loaded);
+  const accentColor = layout.loaded ? 'var(--colors-success)' : 'var(--colors-border-strong)';
+
+  return (
+    <div className="project-card-cover" data-loaded={layout.loaded || undefined} aria-hidden="true">
+      <svg
+        className="project-card-cover-svg"
+        viewBox="0 0 320 180"
+        width="100%"
+        height="100%"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <pattern id={patternId} width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="1" fill="var(--colors-border-strong)" opacity="0.45" />
+          </pattern>
+        </defs>
+
+        <rect width="320" height="180" fill="var(--colors-canvas)" />
+        <rect width="320" height="180" fill={`url(#${patternId})`} />
+
+        {layout.connectors.map(connector => (
+          <path
+            key={connector.id}
+            d={connector.d}
+            stroke={layout.loaded ? 'var(--colors-inspect)' : 'var(--colors-border-strong)'}
+            strokeWidth="1.5"
+            strokeDasharray="3 3"
+            strokeLinecap="round"
+            opacity={layout.loaded ? 0.65 : 0.75}
+          />
+        ))}
+
+        {layout.frames.map(frame => (
+          <g key={frame.id} data-cover-frame={frame.kind}>
+            <rect
+              x={frame.x}
+              y={frame.y}
+              width={frame.w}
+              height={frame.h}
+              rx={frame.rx}
+              fill="var(--colors-surface)"
+              stroke="var(--colors-border-strong)"
+              strokeWidth="1.25"
+              strokeDasharray={frame.dashed ? '4 4' : undefined}
+            />
+            {frame.kind === 'placeholder' ? (
+              <>
+                <line
+                  x1={frame.x + frame.w / 2 - 10}
+                  y1={frame.y + frame.h / 2}
+                  x2={frame.x + frame.w / 2 + 10}
+                  y2={frame.y + frame.h / 2}
+                  stroke="var(--colors-text-tertiary)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  opacity="0.5"
+                />
+                <line
+                  x1={frame.x + frame.w / 2}
+                  y1={frame.y + frame.h / 2 - 10}
+                  x2={frame.x + frame.w / 2}
+                  y2={frame.y + frame.h / 2 + 10}
+                  stroke="var(--colors-text-tertiary)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  opacity="0.5"
+                />
+              </>
+            ) : frame.kind === 'mobile' ? (
+              <>
+                <rect
+                  x={frame.x + frame.w / 2 - 10}
+                  y={frame.y + 6}
+                  width="20"
+                  height="3"
+                  rx="1.5"
+                  fill="var(--colors-border-strong)"
+                />
+                <rect
+                  x={frame.x + 10}
+                  y={frame.y + 18}
+                  width={frame.w - 20}
+                  height="22"
+                  rx="4"
+                  fill="var(--fill-hover)"
+                />
+                <rect
+                  x={frame.x + 10}
+                  y={frame.y + 46}
+                  width={frame.w - 26}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+                <rect
+                  x={frame.x + 10}
+                  y={frame.y + 58}
+                  width={frame.w - 34}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+              </>
+            ) : (
+              <>
+                <line
+                  x1={frame.x}
+                  y1={frame.y + 18}
+                  x2={frame.x + frame.w}
+                  y2={frame.y + 18}
+                  stroke="var(--colors-border)"
+                  strokeWidth="1"
+                />
+                <circle cx={frame.x + 10} cy={frame.y + 9} r="2.2" fill={accentColor} />
+                <circle cx={frame.x + 18} cy={frame.y + 9} r="2.2" fill="var(--colors-border-strong)" />
+                <circle cx={frame.x + 26} cy={frame.y + 9} r="2.2" fill="var(--colors-border-strong)" />
+                <rect
+                  x={frame.x + 12}
+                  y={frame.y + 28}
+                  width={frame.w - 24}
+                  height={Math.max(18, Math.round(frame.h * 0.28))}
+                  rx="4"
+                  fill="var(--fill-hover)"
+                />
+                <rect
+                  x={frame.x + 12}
+                  y={frame.y + 28 + Math.max(18, Math.round(frame.h * 0.28)) + 8}
+                  width={Math.round((frame.w - 24) * 0.62)}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+                <rect
+                  x={frame.x + 12}
+                  y={frame.y + 28 + Math.max(18, Math.round(frame.h * 0.28)) + 19}
+                  width={Math.round((frame.w - 24) * 0.42)}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+              </>
+            )}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
 }

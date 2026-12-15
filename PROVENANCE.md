@@ -213,6 +213,7 @@
 - `packages/canvas/src/agents/agent-target.mjs`
 - `packages/canvas/src/canvas/project-path.mjs`
 - `packages/canvas/src/workspace/project-list.jsx`
+- `packages/canvas/src/workspace/project-list-model.mjs`
 - `packages/canvas/src/board/device-selector.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`
 - `packages/canvas/src/canvas/board-avoidance.mjs`

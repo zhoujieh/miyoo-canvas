@@ -1,10 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { Center, Text } from '../ui/controls';
-import { ListRow, PanelHeader, PanelShell } from '../ui';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AspectRatio,
+  Badge,
+  Button,
+  Center,
+  ClickableCard,
+  Divider,
+  Grid,
+  Heading,
+  HStack,
+  LibraryEmptyState,
+  SegmentedControl,
+  SegmentedControlItem,
+  Text,
+  TextInput,
+  VStack,
+} from '../ui/controls';
+import { Glyph, ProjectBoardCover } from '../ui/icons';
+import { buildProjectUrl, filterProjects, formatLastUsed } from './project-list-model.mjs';
+import { ThemeToggle } from './theme-toggle';
 
 export function ProjectListPage() {
   const [projects, setProjects] = useState(null);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('all');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -20,36 +40,187 @@ export function ProjectListPage() {
     return () => controller.abort();
   }, []);
 
+  const filteredProjects = useMemo(
+    () => filterProjects(projects ?? [], { query, status }),
+    [projects, query, status],
+  );
+
   if (error) {
-    return <Center axis="both" minHeight="100dvh" padding={4}>
-      <Text role="status">{error}</Text>
-    </Center>;
+    return (
+      <Center axis="both" minHeight="100dvh" padding={4}>
+        <LibraryEmptyState title="无法读取项目列表" description={error} />
+      </Center>
+    );
   }
+
   if (projects === null) {
-    return <Center axis="both" minHeight="100dvh" padding={4}>
-      <Text role="status">正在读取…</Text>
-    </Center>;
+    return (
+      <Center axis="both" minHeight="100dvh" padding={4}>
+        <Text role="status">正在读取…</Text>
+      </Center>
+    );
   }
 
   const search = typeof window !== 'undefined' ? window.location.search : '';
-  const targetUrl = project => (search && new URLSearchParams(search).has('scene'))
-    ? `${project.url}${search}`
-    : project.url;
+  const hasActiveFilter = query.trim().length > 0 || status !== 'all';
 
-  return <Center axis="both" minHeight="100dvh" padding={4}>
-    <PanelShell className="project-list-panel" header={<PanelHeader title="项目" />}>
-      {projects.length === 0
-        ? <Text role="status">暂无项目</Text>
-        : <nav className="project-list-nav" aria-label="项目列表">
-            {projects.map(project => (
-              <ListRow
-                key={project.slug}
-                text={project.title || project.slug}
-                meta={`/${project.slug}/`}
-                onClick={() => window.location.assign(targetUrl(project))}
+  return (
+    <main className="project-library-page">
+      <div className="project-library-container">
+        <header className="project-library-header">
+          <HStack className="project-library-title-bar" align="center" justify="between" gap={2}>
+            <HStack align="center" gap={1.5}>
+              <Heading level={1} className="project-library-title">项目</Heading>
+              <Badge variant="neutral" label={String(projects.length)} />
+            </HStack>
+            <ThemeToggle />
+          </HStack>
+
+          <HStack className="project-library-toolbar" align="center" justify="between" gap={2} wrap="wrap">
+            <div className="project-library-search">
+              <TextInput
+                type="search"
+                label="搜索项目"
+                isLabelHidden
+                size="sm"
+                width="100%"
+                value={query}
+                onChange={setQuery}
+                placeholder="搜索项目名、slug 或目录…"
+                startIcon={<Glyph name="Search" size={14} />}
+                hasClear
               />
-            ))}
-          </nav>}
-    </PanelShell>
-  </Center>;
+            </div>
+            <SegmentedControl
+              size="sm"
+              label="项目状态"
+              value={status}
+              onChange={setStatus}
+            >
+              <SegmentedControlItem value="all" label="全部" />
+              <SegmentedControlItem value="loaded" label="运行中" />
+            </SegmentedControl>
+          </HStack>
+        </header>
+
+        {projects.length === 0 ? (
+          <div className="project-library-empty">
+            <LibraryEmptyState
+              icon={<Glyph name="FolderOpen" size={24} />}
+              title="暂无项目"
+            />
+          </div>
+        ) : filteredProjects.length === 0 ? (
+          <div className="project-library-empty">
+            <LibraryEmptyState
+              icon={<Glyph name="Search" size={24} />}
+              title="未找到匹配项目"
+              actions={hasActiveFilter ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label="清除筛选"
+                  onClick={() => {
+                    setQuery('');
+                    setStatus('all');
+                  }}
+                />
+              ) : undefined}
+            />
+          </div>
+        ) : (
+          <nav className="project-library-grid" aria-label="项目列表">
+            <Grid columns={{ minWidth: 280, max: 3 }} gap={3}>
+              {filteredProjects.map(project => {
+                const title = project.title || project.slug;
+                const loaded = Boolean(project.loaded);
+                const boardCount = Number.isFinite(Number(project.boardCount)) ? Number(project.boardCount) : 0;
+                const href = buildProjectUrl(project, search);
+                const lastUsedLabel = formatLastUsed(project.lastUsedAt);
+
+                return (
+                  <ClickableCard
+                    key={project.slug}
+                    className="project-library-card"
+                    label={title}
+                    href={href}
+                    padding={0}
+                    elevation="low"
+                  >
+                    <AspectRatio ratio={16 / 9} className="project-library-card-cover-box">
+                      <ProjectBoardCover boardCount={boardCount} loaded={loaded} />
+                    </AspectRatio>
+                    <VStack className="project-library-card-body" gap={1.5} padding={2}>
+                      <HStack className="project-library-card-title-row" align="center" justify="between" gap={1}>
+                        <Text
+                          as="h2"
+                          className="project-library-card-title"
+                          type="title"
+                          maxLines={1}
+                          title={title}
+                        >
+                          {title}
+                        </Text>
+                        <Badge
+                          variant={loaded ? 'success' : 'neutral'}
+                          label={loaded ? '已加载' : '未加载'}
+                        />
+                      </HStack>
+
+                      <HStack className="project-library-card-meta" align="center" gap={2} wrap="wrap">
+                        <HStack align="center" gap={0.5}>
+                          <Glyph name="Layers" size={13} />
+                          <Text size="sm" color="secondary">{`${boardCount} 个画板`}</Text>
+                        </HStack>
+                        <HStack align="center" gap={0.5}>
+                          <Glyph name="Clock" size={13} />
+                          <Text size="sm" color="secondary">{lastUsedLabel}</Text>
+                        </HStack>
+                      </HStack>
+
+                      <HStack
+                        className="project-library-card-path"
+                        align="center"
+                        gap={0.5}
+                        title={project.projectDir || ''}
+                      >
+                        <Glyph name="Folder" size={13} />
+                        <Text
+                          as="code"
+                          type="mono"
+                          color="tertiary"
+                          className="project-library-card-path-text"
+                          maxLines={1}
+                        >
+                          {project.projectDir || '—'}
+                        </Text>
+                      </HStack>
+
+                      <Divider />
+
+                      <HStack className="project-library-card-footer" align="center" justify="between" gap={1}>
+                        <Text
+                          as="code"
+                          type="mono"
+                          color="tertiary"
+                          className="project-library-card-slug"
+                          maxLines={1}
+                        >
+                          {`/${project.slug}/`}
+                        </Text>
+                        <HStack className="project-library-card-open" align="center" gap={0.5}>
+                          <Text size="sm" weight="medium">打开画布</Text>
+                          <Glyph name="ArrowRight" size={14} />
+                        </HStack>
+                      </HStack>
+                    </VStack>
+                  </ClickableCard>
+                );
+              })}
+            </Grid>
+          </nav>
+        )}
+      </div>
+    </main>
+  );
 }
