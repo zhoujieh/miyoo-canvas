@@ -376,15 +376,15 @@ try {
     await b.insert('快捷键直接交给 Agent');
     await stable();
     await b.key('Enter');
-    await b.wait(inlineBubble);
     await waitFor(() => sendCalls.length === 1, 'Enter 立即唤醒 Agent');
+    await waitFor(async () => !(await b.query(inlineBubble)), '直发成功后自动收起评论气泡');
     const batch1 = sendCalls[0].wokenBatchId;
 
     await waitFor(async () => {
       const sheetNow = await readSheet();
       const pinClean = await b.evaluate(() => {
         const pins = [...document.querySelectorAll('[data-testid="inline-screen-pin"]')];
-        return pins.length >= 2 && pins.every(pin =>
+        return pins.length >= 1 && pins.every(pin =>
           !pin.hasAttribute('data-unified-state')
           && !pin.style.getPropertyValue('--agent-color')
           && !pin.querySelector('.canvas-screen-pin-status')
@@ -406,21 +406,29 @@ try {
     await b.insert('接单前合并进入同批次');
     await stable();
     await b.click(directCommentBtn);
-    await b.wait(inlineBubble);
     await stable();
     await waitFor(async () => (await readSheet()).summary.unifiedCounts.queued === 2, '第二条直发进入排队态');
+    await waitFor(async () => !(await b.query(inlineBubble)), '第二条直发后气泡同样收起');
     assert.equal(sendCalls.length, 1, '接单前合并不得重复唤醒同一会话');
     const gotMerged = await claudeClient.tool('miyoo_get_changes', { batchId: batch1 });
     assert.equal(gotMerged.batch.items.length, 2, 'batch1 内已合并两条直发评论');
 
-    // 4. 在未接单前通过气泡上的撤回按钮撤回其中一条，退回待发送
-    await waitFor(() => b.query('[data-testid="comment-recall-action"]'), '排队中评论展示撤回按钮');
-    await stable();
-    await b.click('[data-testid="comment-recall-action"]');
+    // 4. 在未接单前通过修改单撤回其中一条，退回待发送
+    await b.click(triggerPill);
+    await b.wait(sheetPopover);
+    await waitFor(() => b.query(`${sheetPopover} [data-unified-state="queued"] button[aria-haspopup="menu"]`), '修改单排队条目展示更多操作菜单');
+    await b.click(`${sheetPopover} [data-unified-state="queued"] button[aria-haspopup="menu"]`);
+    await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].some(el => el.textContent.includes('撤回'))), '菜单展示撤回选项');
+    await b.evaluate(() => {
+      const item = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('撤回'));
+      item?.click();
+    });
     await waitFor(async () => {
       const current = await readSheet();
       return current.summary.unifiedCounts.queued === 1 && current.summary.unifiedCounts.pending === 2;
     }, '撤回后退回待发送');
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
     await b.key('Escape');
 
     // 5. V 编辑模式改两处属性（#buy-btn 圆角 & #cart-title 字号），Agent ack 后进入处理中（图钉仍保持干净），属性编辑器只直发当前选中元素
@@ -521,14 +529,16 @@ try {
     await b.insert('多会话点选发送给 Codex');
     await stable();
     await b.click(directCommentBtn);
-    await b.wait(inlineBubble);
     await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时打开修改单并进入分段行右侧 Agent 点选');
     await b.click(`${sheetPopover} [data-picking="true"] [data-agent-target="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');
     await b.click(triggerPill);
     await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
-    await b.key('Escape');
+    await b.focus(plane);
+    await b.key('c');
+    await b.wait(`${plane}[data-mode="comment"]`);
+    await stable();
 
     // 验证 Cmd/Ctrl+Enter 在已连接 Agent 时仅保存评论、不触发直发唤醒
     const ptSaveOnly = await getBoardPoint(0.75, 0.72, 'checkout');
@@ -538,10 +548,8 @@ try {
     await b.insert('快捷键仅保存不直发');
     await stable();
     await b.key('Enter', metaKey);
-    await b.wait(inlineBubble);
-    await delay(150);
+    await waitFor(async () => (await readSheet()).summary.unifiedCounts.pending === 4, 'Cmd/Ctrl+Enter 保存的评论计入 pending');
     assert.equal(sendCalls.length, 3, 'Cmd/Ctrl+Enter 仅保存评论，不触发 Agent 唤醒');
-    assert.equal((await readSheet()).summary.unifiedCounts.pending, 4, 'Cmd/Ctrl+Enter 保存的评论计入 pending');
     await b.key('Escape');
 
     await b.focus(plane);

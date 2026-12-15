@@ -686,10 +686,15 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
   async function handleDirectDispatchComment(annotationId) {
     if (!annotationId) return false;
-    return dispatchTargetItems({
+    const ok = await dispatchTargetItems({
       itemIds: [`comment:${annotationId}`],
       refreshFirst: true,
     });
+    if (ok) {
+      if (review.active === annotationId) review.closeActive();
+      else review.leave();
+    }
+    return ok;
   }
 
   async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null } = {}) {

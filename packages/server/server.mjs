@@ -710,6 +710,7 @@ export async function start(options = {}) {
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
         connectedAgents,
+        presenceHub: rt.events.presence,
       });
       return json(response, status, body, headers);
     }

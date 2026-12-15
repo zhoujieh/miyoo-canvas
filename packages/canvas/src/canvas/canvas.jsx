@@ -612,6 +612,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
       overlays={overlays} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
+      agents={sceneAgents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}
       onCompleteComment={onCompleteComment}

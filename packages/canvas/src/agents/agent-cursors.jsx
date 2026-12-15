@@ -10,6 +10,25 @@ import { agentDisplayColor } from './agent-palette.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
 import '../ui/agent-presence.css';
 
+export function pickCursorTitlePosition({
+  candidates = [],
+  width = 0,
+  height = 0,
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  pins = [],
+  gap = 4,
+} = {}) {
+  const inViewport = ([x, y]) => x >= 0 && x + width <= viewportWidth && y >= 0 && y + height <= viewportHeight;
+  const clearOfPins = ([x, y]) => pins.every(pin =>
+    x + width <= pin.left - gap || x >= pin.right + gap || y + height <= pin.top - gap || y >= pin.bottom + gap,
+  );
+  return candidates.find(pos => inViewport(pos) && clearOfPins(pos))
+    ?? candidates.find(inViewport)
+    ?? candidates[0]
+    ?? null;
+}
+
 const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, label, x, y }) {
   const element = useRef(null);
   const pointer = useRef(null);
@@ -30,9 +49,16 @@ const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, 
         ...[cursor.left, cursor.right - w, cursor.left + (cursor.width - w) / 2]
           .flatMap(x => [[x, cursor.bottom + gap], [x, cursor.top - h - gap]]),
       ];
-      const position = candidates.find(([x, y]) => x >= 0 && x + w <= innerWidth && y >= 0 && y + h <= innerHeight
-        && pins.every(pin => x + w <= pin.left - gap || x >= pin.right + gap || y + h <= pin.top - gap || y >= pin.bottom + gap));
-      node.style.visibility = position ? '' : 'hidden';
+      const position = pickCursorTitlePosition({
+        candidates,
+        width: w,
+        height: h,
+        viewportWidth: innerWidth,
+        viewportHeight: innerHeight,
+        pins,
+        gap,
+      });
+      node.style.visibility = '';
       if (position) {
         const [x, y] = position;
         node.style.translate = `${x - origin.left}px ${y - origin.top}px`;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { start } from '../server.mjs';
 import {
@@ -11,7 +13,9 @@ import {
   createPresenceHub,
   deriveBatchPresence,
 } from '../presence.mjs';
+import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createAgentRegistry, expectedOrcaAgentId } from '../agents.mjs';
+import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../changes.mjs';
 
 const update = { agentId: 'codex:1', name: 'Codex · 首页', boardId: 'review-order', x: 0.4, y: 0 };
 const originMismatch = 'http://outside.invalid';
@@ -213,4 +217,139 @@ test('Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂
 
   // deriveBatchPresence 无有效画板时返回 clear
   assert.equal(deriveBatchPresence({ agentId: 'orca-x', items: [{ id: '1', status: 'done' }] }).mode, 'clear');
+
+  // 支持真实评论 x-anchor.target.css 结构提取选择器
+  const cssAnchorDerived = deriveBatchPresence({
+    agentId: 'orca-css',
+    name: 'Claude',
+    batchId: 'batch-css',
+    action: 'thinking',
+    items: [{
+      id: 'comment:c-css',
+      sceneId: 'cart',
+      status: 'notified',
+      anchor: { target: { css: 'body > header > h1', tag: 'H1', text: '购物车' }, x: 0.5, y: 0.2 },
+    }],
+  });
+  assert.equal(cssAnchorDerived.mode, 'active');
+  assert.equal(cssAnchorDerived.payload.action, 'thinking');
+  assert.equal(cssAnchorDerived.payload.selector, 'body > header > h1');
+});
+
+test('notifyChanges 立即写入光标 presence、不覆盖 acked 条目且 recallChangeItems 撤回同步清理', async t => {
+  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'miyoo-presence-notify-'));
+  t.after(() => rm(tmpRoot, { recursive: true, force: true }));
+  const projectDir = path.join(tmpRoot, 'project');
+  const profileDir = path.join(tmpRoot, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    projectId: 'proj-p1',
+    scenes: [{ id: 'cart', title: '购物车', route: '/cart', source: { service: 'web', path: '/cart' } }],
+  }));
+  await writeFile(path.join(projectDir, 'canvas', 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    projectId: 'proj-p1',
+    items: [
+      {
+        id: 'note-1',
+        scene: 'cart',
+        route: '/cart',
+        text: '把标题字号放大',
+        status: 'open',
+        point: { x: 0.35, y: 0.25 },
+        'x-anchor': { target: { css: 'body > header > h1', tag: 'H1', text: '购物车' }, x: 0.35, y: 0.25 },
+      },
+      {
+        id: 'note-2',
+        scene: 'cart',
+        route: '/cart',
+        text: '把结算按钮调亮',
+        status: 'open',
+        point: { x: 0.7, y: 0.8 },
+        'x-anchor': { target: { css: 'button.checkout', tag: 'BUTTON', text: '去结算' }, x: 0.7, y: 0.8 },
+      },
+    ],
+  }));
+
+  // 确认同步评论时正确提取 x-anchor.target.css 与 target.text
+  const sheet = await loadChangeSheet({ projectDir, profileDir });
+  const c1 = sheet.data.items.find(i => i.id === 'comment:note-1');
+  assert.equal(c1.selector, 'body > header > h1');
+  assert.equal(c1.elementText, '购物车');
+
+  const hub = createPresenceHub();
+  t.after(() => hub.close());
+  const sessionId = 'orca_session_id:22222222-2222-4222-8222-222222222222';
+  const agentId = expectedOrcaAgentId(sessionId);
+  const connectedAgents = [{ agentId, name: 'claude-code', agentType: 'claude', sessionId, canWake: true }];
+  const hostAdapter = {
+    async inspectSession() { return { ok: true }; },
+    async send() { return { ok: true, requestId: 'req-1' }; },
+  };
+
+  // 1. notifyChanges 派单第一条后立刻写入 thinking presence，10 分钟 TTL，定位到首条选择器
+  const firstNotify = await notifyChanges({
+    projectDir,
+    profileDir,
+    body: { itemIds: ['comment:note-1'], targetAgentId: agentId },
+    hostAdapter,
+    connectedAgents,
+    presenceHub: hub,
+  });
+  assert.equal(firstNotify.ok, true);
+  let live = hub.snapshot().agents.find(a => a.agentId === agentId);
+  assert.ok(live);
+  assert.equal(live.action, 'thinking');
+  assert.equal(live.boardId, 'cart');
+  assert.equal(live.itemId, 'comment:note-1');
+  assert.equal(live.selector, 'body > header > h1');
+  assert.equal(live.ttlMs, PRESENCE_MAX_TTL_MS);
+
+  // 2. recallChangeItems 撤回全部排队条目时同步清理该批次 presence
+  const recalled = await recallChangeItems({
+    projectDir,
+    profileDir,
+    expectedEtag: firstNotify.etag,
+    body: { itemIds: ['comment:note-1'] },
+    connectedAgents,
+    presenceHub: hub,
+  });
+  assert.equal(recalled.ok, true);
+  assert.equal(hub.snapshot().agents.some(a => a.agentId === agentId), false);
+
+  // 3. 重新派单并 ack 后处于 editing；再派第二批排队消息时不得覆盖正在 acked/editing 的上下文
+  const renotified = await notifyChanges({
+    projectDir,
+    profileDir,
+    body: { itemIds: ['comment:note-1'], targetAgentId: agentId },
+    hostAdapter,
+    connectedAgents,
+    presenceHub: hub,
+  });
+  await agentAckChanges({
+    projectDir,
+    profileDir,
+    trustedCaller: { agentId, sessionId },
+    batchId: renotified.batchId,
+    presenceHub: hub,
+  });
+  live = hub.snapshot().agents.find(a => a.agentId === agentId);
+  assert.equal(live.action, 'editing');
+  assert.equal(live.itemId, 'comment:note-1');
+
+  const secondNotify = await notifyChanges({
+    projectDir,
+    profileDir,
+    body: { itemIds: ['comment:note-2'], targetAgentId: agentId },
+    hostAdapter,
+    connectedAgents,
+    presenceHub: hub,
+  });
+  assert.equal(secondNotify.ok, true);
+  live = hub.snapshot().agents.find(a => a.agentId === agentId);
+  assert.equal(live.action, 'editing');
+  assert.equal(live.batchId, renotified.batchId);
+  assert.equal(live.itemId, 'comment:note-1');
 });

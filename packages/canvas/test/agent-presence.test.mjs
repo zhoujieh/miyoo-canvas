@@ -47,7 +47,7 @@ const { outputFiles: [cursorsModule] } = await build({
   bundle: true, format: 'esm', write: false,
   plugins: [nodeBundlePlugin],
 });
-const { AgentCursorsLayer } = await import('data:text/javascript;base64,' +
+const { AgentCursorsLayer, pickCursorTitlePosition } = await import('data:text/javascript;base64,' +
   Buffer.from(cursorsModule.contents).toString('base64'));
 
 const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
@@ -249,4 +249,40 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
     board: scene.boards[0],
   });
   assert.deepEqual(clippedBox, { x: 100, y: 780, w: 40, h: 20 });
+
+  // 6. boardWork 使用友好品牌名（而非原始 claude-code）并支持多会话 #1/#2 编号
+  const singleWork = boardWork({ id: 'board-a' }, [
+    { agentId: 'orca-c1', name: 'claude-code', agentType: 'claude', boardId: 'board-a', action: 'editing' },
+  ]);
+  assert.equal(singleWork.text, 'Claude · 修改中');
+  const multiWork = boardWork({ id: 'board-b' }, [
+    { agentId: 'orca-c1', name: 'claude-code', agentType: 'claude', boardId: 'board-a', action: 'editing' },
+    { agentId: 'orca-c2', name: 'claude-code', agentType: 'claude', boardId: 'board-b', action: 'thinking' },
+  ]);
+  assert.equal(multiWork.text, 'Claude #2 · 思考中');
+
+  // 7. 光标状态胶囊在所有候选位都与图钉重叠时回退视口内候选位（不因图钉重叠而隐藏）
+  const fallbackCapsule = pickCursorTitlePosition({
+    candidates: [[120, 120], [200, 200]],
+    width: 100,
+    height: 30,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    pins: [{ left: 0, right: 400, top: 0, bottom: 400 }],
+  });
+  assert.deepEqual(fallbackCapsule, [120, 120]);
+  const cursorsSource = await readFile(new URL('../src/agents/agent-cursors.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(cursorsSource, /node\.style\.visibility\s*=\s*position\s*\?\s*''\s*:\s*'hidden'/);
+
+  // 8. deriveAgentCursors 支持真实评论 x-anchor.target.css 结构提取元素选择器
+  const cssDerived = deriveAgentCursors({
+    presenceAgents: [{ agentId: 'orca-c1', boardId: 'board-a', itemId: 'comment:c-1', action: 'editing' }],
+    connectedAgents,
+    changeItems: [{
+      id: 'comment:c-1',
+      sceneId: 'board-a',
+      anchor: { target: { css: 'body > header > h1', tag: 'H1', text: '购物车' }, x: 0.4, y: 0.2 },
+    }],
+  });
+  assert.equal(cssDerived[0].selector, 'body > header > h1');
 });

@@ -254,7 +254,9 @@ function normalizeAnchorPoint(item) {
 
 function resolveItemSelector(item) {
   if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim().slice(0, 512);
+  if (typeof item?.anchor?.selector === 'string' && item.anchor.selector.trim()) return item.anchor.selector.trim().slice(0, 512);
   if (typeof item?.anchor?.target === 'string' && item.anchor.target.trim()) return item.anchor.target.trim().slice(0, 512);
+  if (typeof item?.anchor?.target?.css === 'string' && item.anchor.target.css.trim()) return item.anchor.target.css.trim().slice(0, 512);
   return undefined;
 }
 
@@ -265,6 +267,7 @@ export function deriveBatchPresence({
   agentType,
   batchId,
   items = [],
+  action = 'editing',
   ttlMs = PRESENCE_MAX_TTL_MS,
   doneTtlMs = DONE_LINGER_TTL_MS,
 } = {}) {
@@ -292,7 +295,7 @@ export function deriveBatchPresence({
         ...(selector ? { selector } : {}),
         ...(anchor ? { anchor, x: anchor.x, y: anchor.y } : {}),
         ...(route ? { route } : {}),
-        action: 'editing',
+        action: actions.includes(action) ? action : 'editing',
         ttlMs,
       },
     };

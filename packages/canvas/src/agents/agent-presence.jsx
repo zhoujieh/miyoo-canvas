@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { agentDisplayColor, assignAgentColors } from './agent-palette.mjs';
-import { formatAgentSessionLabels } from './agent-target.mjs';
+import { formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
 
 export const noAgents = [];
 const actionText = {
@@ -65,7 +65,9 @@ function resolveChangeAnchor(item) {
 
 function resolveChangeSelector(item) {
   if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim();
+  if (typeof item?.anchor?.selector === 'string' && item.anchor.selector.trim()) return item.anchor.selector.trim();
   if (typeof item?.anchor?.target === 'string' && item.anchor.target.trim()) return item.anchor.target.trim();
+  if (typeof item?.anchor?.target?.css === 'string' && item.anchor.target.css.trim()) return item.anchor.target.css.trim();
   return undefined;
 }
 
@@ -178,10 +180,21 @@ export function resolveAgentCursorPosition({ agent, scene, board, elementBox = n
   return cursorWorldPoint(agent, scene, board);
 }
 
-export function boardWork(board, agents) {
-  const active = agents.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
-  const agent = active.at(-1);
-  if (agent) return { color: agentDisplayColor(agent), text: agent.name + ' · ' + actionText[agent.action], title: active.map(item => item.name).join('、') };
+export function boardWork(board, agents = noAgents) {
+  const list = Array.isArray(agents) ? agents : noAgents;
+  const activeRaw = list.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
+  if (activeRaw.length) {
+    const formatted = formatAgentSessionLabels(list);
+    const active = formatted.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
+    const agent = active.at(-1);
+    const name = agent.displayName || resolveAgentBrand(agent).label || agent.name;
+    const action = actionText[agent.action] ?? actionText.editing;
+    return {
+      color: agentDisplayColor(agent),
+      text: `${name} · ${action}`,
+      title: active.map(item => item.displayName || resolveAgentBrand(item).label || item.name).join('、'),
+    };
+  }
   if (board['x-agent-status'] === 'building') return { text: '构建中' };
 }
 
