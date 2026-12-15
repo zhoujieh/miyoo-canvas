@@ -135,7 +135,9 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       }
     }
     if (!victimId) return false;
-    return agents.delete(victimId);
+    const deleted = agents.delete(victimId);
+    if (deleted) onRemove?.(victimId);
+    return deleted;
   }
 
   function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false, boundAgent = null } = {}) {

@@ -95,8 +95,36 @@ export function createPresenceHub(broadcast = () => {}) {
       const state = validate(input);
       const now = Date.now();
       prune(now);
-      if (!agents.has(state.agentId) && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
-      const agent = { ...state, expiresAt: now + state.ttlMs };
+      const existing = agents.get(state.agentId);
+      if (!existing && agents.size >= maxAgents) throw new PresenceError(429, '活跃 Agent 已达上限');
+      const preserveChangeContext = Boolean(
+        existing
+        && existing.expiresAt > now
+        && existing.action !== 'done'
+        && (existing.batchId || existing.itemId || existing.selector)
+        && !state.batchId
+        && !state.itemId
+        && !state.selector
+        && state.action !== 'done',
+      );
+      const remaining = preserveChangeContext ? existing.expiresAt - now : 0;
+      const effectiveTtlMs = preserveChangeContext
+        ? Math.min(PRESENCE_MAX_TTL_MS, Math.max(remaining, state.ttlMs))
+        : state.ttlMs;
+      const agent = preserveChangeContext
+        ? {
+            ...state,
+            ...(existing.boardId && !state.boardId ? { boardId: existing.boardId } : {}),
+            ...(existing.sceneId && !state.sceneId ? { sceneId: existing.sceneId } : {}),
+            ...(existing.batchId ? { batchId: existing.batchId } : {}),
+            ...(existing.itemId ? { itemId: existing.itemId } : {}),
+            ...(existing.selector ? { selector: existing.selector } : {}),
+            ...(state.anchor ?? existing.anchor ? { anchor: state.anchor ?? existing.anchor } : {}),
+            ...(state.route ?? existing.route ? { route: state.route ?? existing.route } : {}),
+            ttlMs: Math.ceil(effectiveTtlMs),
+            expiresAt: now + effectiveTtlMs,
+          }
+        : { ...state, expiresAt: now + state.ttlMs };
       agents.set(agent.agentId, agent);
       broadcast(snapshot());
       return agent;

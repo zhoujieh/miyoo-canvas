@@ -3351,7 +3351,9 @@ export async function agentAckChanges({
       batchId,
       items: batchItems,
     };
-    if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+    try {
+      if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+    } catch {}
     if (onPresence) await onPresence(presenceInfo);
   }
 
@@ -3554,7 +3556,9 @@ export async function agentReportChanges({
         batchId,
         items: batchItems,
       };
-      if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+      try {
+        if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+      } catch {}
       if (onPresence) await onPresence(presenceInfo);
     }
   }

@@ -151,9 +151,12 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
     frozenItems: [item1, item2],
   };
 
-  // 1. 接单后自动推导光标定位到第 1 条目，且同品牌多会话带 #1/#2 编号
+  // 1. 结合服务端 presence 与修改单条目补齐选择器，且同品牌多会话带 #1/#2 编号
   const derived1 = deriveAgentCursors({
-    presenceAgents: [{ agentId: 'orca-c2', boardId: 'board-b', action: 'reviewing' }],
+    presenceAgents: [
+      { agentId: 'orca-c2', boardId: 'board-b', action: 'reviewing' },
+      { agentId: 'orca-c1', boardId: 'board-a', itemId: 'item-1', batchId: 'batch-1', action: 'editing' },
+    ],
     connectedAgents,
     changeItems: [item1, item2],
     changeBatches: [batch],
@@ -167,8 +170,11 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.equal(c1.selector, '.btn-pay');
   assert.notEqual(c1.displayColor, c2.displayColor);
 
-  // 2. 第 1 条目完成后自动切换到第 2 条目
+  // 2. 第 1 条目完成后，服务端 presence 切换到第 2 条目；若服务端 presence 清空，即使修改单仍有 acked 也不复活
   const derived2 = deriveAgentCursors({
+    presenceAgents: [
+      { agentId: 'orca-c1', boardId: 'board-b', itemId: 'item-2', batchId: 'batch-1', action: 'editing' },
+    ],
     connectedAgents,
     changeItems: [{ ...item1, status: 'done' }, item2],
     changeBatches: [batch],
@@ -178,6 +184,16 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.equal(agentAction({ action: 'editing' }), '修改中');
   assert.equal(agentAction({ action: 'done' }), '已完成');
   assert.equal(agentAction({ action: 'queued' }), '排队中');
+
+  const cleared = deriveAgentCursors({
+    presenceAgents: [],
+    connectedAgents,
+    changeItems: [item1, item2],
+    changeBatches: [batch],
+  });
+  assert.deepEqual(cleared, []);
+  assert.equal(renderCursors({ agents: cleared, scene, elementBoxes: {} }), '');
+  assert.equal(renderGlow({ targets: [] }), '');
 
   // 3. 元素边界换算与无锚点回落画板左上角安全位置
   const box = resolveElementWorldBox({
@@ -219,4 +235,18 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(css, /conic-gradient/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /\.agent-element-glow::before/);
+
+  // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
+  const outOfViewBox = resolveElementWorldBox({
+    rect: { x: 350, y: 100, w: 80, h: 40 },
+    viewport: { w: 300, h: 600 },
+    board: scene.boards[0],
+  });
+  assert.equal(outOfViewBox, null);
+  const clippedBox = resolveElementWorldBox({
+    rect: { x: -20, y: 580, w: 60, h: 60 },
+    viewport: { w: 300, h: 600 },
+    board: scene.boards[0],
+  });
+  assert.deepEqual(clippedBox, { x: 100, y: 780, w: 40, h: 20 });
 });

@@ -76,11 +76,9 @@ export function deriveAgentCursors({
   presenceAgents = noAgents,
   connectedAgents = noAgents,
   changeItems = noAgents,
-  changeBatches = noAgents,
 } = {}) {
   const connectedById = new Map((connectedAgents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a]));
   const itemsById = new Map((changeItems ?? []).filter(item => item?.id).map(item => [item.id, item]));
-  const presenceById = new Map();
   const list = [];
 
   for (const raw of presenceAgents ?? []) {
@@ -101,68 +99,7 @@ export function deriveAgentCursors({
       ...(raw.route || linkedItem?.route ? { route: raw.route ?? linkedItem?.route } : {}),
       fromChangeSheet: Boolean(raw.itemId || raw.batchId),
     };
-    presenceById.set(raw.agentId, entry);
     list.push(entry);
-  }
-
-  // 若服务端尚未推送 presence（或本地测试直接传入修改单状态），对已接单（acked）的批次/条目自动推导光标。
-  const derivedIds = new Set();
-  for (const batch of changeBatches ?? []) {
-    if (!batch?.agentId || batch.status !== 'acked' || presenceById.has(batch.agentId) || derivedIds.has(batch.agentId)) continue;
-    const batchItems = (batch.frozenItems ?? []).map(fi => {
-      const live = itemsById.get(fi.id);
-      return live ? { ...fi, ...live } : fi;
-    });
-    const activeItem = batchItems.find(item => item.status !== 'done' && item.status !== 'verified' && !item.legacyResolved);
-    if (!activeItem) continue;
-    const conn = connectedById.get(batch.agentId);
-    const anchor = resolveChangeAnchor(activeItem);
-    const selector = resolveChangeSelector(activeItem);
-    derivedIds.add(batch.agentId);
-    list.push({
-      ...conn,
-      agentId: batch.agentId,
-      agentType: conn?.agentType ?? null,
-      clientInfo: conn?.clientInfo ?? null,
-      name: conn?.name || batch.agentLabel || batch.agentId,
-      color: conn?.color,
-      boardId: activeItem.boardId ?? activeItem.sceneId,
-      sceneId: activeItem.sceneId,
-      itemId: activeItem.id,
-      batchId: batch.batchId,
-      ...(selector ? { selector } : {}),
-      ...(anchor ? { anchor, x: anchor.x, y: anchor.y } : {}),
-      ...(activeItem.route ? { route: activeItem.route } : {}),
-      action: 'editing',
-      fromChangeSheet: true,
-    });
-  }
-
-  for (const item of changeItems ?? []) {
-    if (item?.status !== 'acked' || item.legacyResolved) continue;
-    const agentId = item.handledBy;
-    if (!agentId || presenceById.has(agentId) || derivedIds.has(agentId)) continue;
-    const conn = connectedById.get(agentId);
-    const anchor = resolveChangeAnchor(item);
-    const selector = resolveChangeSelector(item);
-    derivedIds.add(agentId);
-    list.push({
-      ...conn,
-      agentId,
-      agentType: conn?.agentType ?? null,
-      clientInfo: conn?.clientInfo ?? null,
-      name: conn?.name || agentId,
-      color: conn?.color,
-      boardId: item.boardId ?? item.sceneId,
-      sceneId: item.sceneId,
-      itemId: item.id,
-      batchId: item.activeBatchId ?? undefined,
-      ...(selector ? { selector } : {}),
-      ...(anchor ? { anchor, x: anchor.x, y: anchor.y } : {}),
-      ...(item.route ? { route: item.route } : {}),
-      action: 'editing',
-      fromChangeSheet: true,
-    });
   }
 
   const labeled = formatAgentSessionLabels(list);
@@ -171,6 +108,7 @@ export function deriveAgentCursors({
 
 export function resolveElementWorldBox({ rect, viewport, board, plane = null, contentNode = null } = {}) {
   if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
+  let box = null;
   if (plane && contentNode) {
     const planeRect = plane.getBoundingClientRect();
     const contentRect = contentNode.getBoundingClientRect();
@@ -183,7 +121,7 @@ export function resolveElementWorldBox({ rect, viewport, board, plane = null, co
       const top = contentRect.top + (rect.y / viewport.h) * contentRect.height;
       const width = (rect.w / viewport.w) * contentRect.width;
       const height = (rect.h / viewport.h) * contentRect.height;
-      return {
+      box = {
         x: (left - planeRect.left - camX) / zoom,
         y: (top - planeRect.top - camY) / zoom,
         w: width / zoom,
@@ -191,13 +129,24 @@ export function resolveElementWorldBox({ rect, viewport, board, plane = null, co
       };
     }
   }
-  if (!board) return null;
-  return {
-    x: board.x + (rect.x / viewport.w) * board.w,
-    y: board.y + (rect.y / viewport.h) * board.h,
-    w: (rect.w / viewport.w) * board.w,
-    h: (rect.h / viewport.h) * board.h,
-  };
+  if (!box) {
+    if (!board) return null;
+    box = {
+      x: board.x + (rect.x / viewport.w) * board.w,
+      y: board.y + (rect.y / viewport.h) * board.h,
+      w: (rect.w / viewport.w) * board.w,
+      h: (rect.h / viewport.h) * board.h,
+    };
+  }
+  if (!board) return box;
+  const x1 = Math.max(board.x, box.x);
+  const y1 = Math.max(board.y, box.y);
+  const x2 = Math.min(board.x + board.w, box.x + box.w);
+  const y2 = Math.min(board.y + board.h, box.y + box.h);
+  const w = x2 - x1;
+  const h = y2 - y1;
+  if (!(w > 0 && h > 0)) return null;
+  return { x: x1, y: y1, w, h };
 }
 
 export function resolveAgentCursorPosition({ agent, scene, board, elementBox = null } = {}) {

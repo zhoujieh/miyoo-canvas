@@ -93,6 +93,31 @@ const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, 
   </div>;
 });
 
+function boxesEqual(prev, next) {
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const id of nextKeys) {
+    const a = prev[id];
+    const b = next[id];
+    if (!a || !b) return false;
+    if (
+      a.active !== b.active
+      || a.color !== b.color
+      || a.boardId !== b.boardId
+      || a.itemId !== b.itemId
+      || a.selector !== b.selector
+      || a.box?.x !== b.box?.x
+      || a.box?.y !== b.box?.y
+      || a.box?.w !== b.box?.w
+      || a.box?.h !== b.box?.h
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) {
   const [boxes, setBoxes] = useState({});
   const boards = useMemo(() => new Map((scene?.boards ?? []).map(board => [board.id, board])), [scene?.boards]);
@@ -119,52 +144,59 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
       return;
     }
     let cancelled = false;
+    let inFlight = false;
     async function measureAll() {
-      const entries = await Promise.all(activeTargets.map(async agent => {
-        const frame = bridges.get?.(agent.boardId);
-        const board = boards.get(agent.boardId);
-        if (!frame?.ready || !board) return [agent.agentId, null];
-        const measured = await frame.request('measureElement', {
-          selector: agent.selector,
-          ...(agent.route ? { route: agent.route } : {}),
-        }).catch(() => null);
-        if (!measured?.rect || !measured?.viewport) return [agent.agentId, null];
-        const plane = planeRef?.current ?? null;
-        const contentNode = plane?.querySelector?.(`[data-board="${CSS.escape(agent.boardId)}"] .device-content`) ?? null;
-        const box = resolveElementWorldBox({
-          rect: measured.rect,
-          viewport: measured.viewport,
-          board,
-          plane,
-          contentNode,
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      try {
+        const entries = await Promise.all(activeTargets.map(async agent => {
+          const frame = bridges.get?.(agent.boardId);
+          const board = boards.get(agent.boardId);
+          if (!frame?.ready || !board) return [agent.agentId, null];
+          const measured = await frame.request('measureElement', {
+            selector: agent.selector,
+            ...(agent.route ? { route: agent.route } : {}),
+          }).catch(() => null);
+          if (!measured?.rect || !measured?.viewport) return [agent.agentId, null];
+          const plane = planeRef?.current ?? null;
+          const contentNode = plane?.querySelector?.(`[data-board="${CSS.escape(agent.boardId)}"] .device-content`) ?? null;
+          const box = resolveElementWorldBox({
+            rect: measured.rect,
+            viewport: measured.viewport,
+            board,
+            plane,
+            contentNode,
+          });
+          return [agent.agentId, box ? {
+            agentId: agent.agentId,
+            color: agentDisplayColor(agent),
+            boardId: agent.boardId,
+            itemId: agent.itemId,
+            selector: agent.selector,
+            box,
+            active: true,
+          } : null];
+        }));
+        if (cancelled) return;
+        setBoxes(prev => {
+          const next = {};
+          const activeIds = new Set();
+          for (const [id, value] of entries) {
+            if (value) {
+              next[id] = value;
+              activeIds.add(id);
+            }
+          }
+          for (const [id, old] of Object.entries(prev)) {
+            if (!activeIds.has(id) && old?.box) {
+              next[id] = { ...old, active: false };
+            }
+          }
+          return boxesEqual(prev, next) ? prev : next;
         });
-        return [agent.agentId, box ? {
-          agentId: agent.agentId,
-          color: agentDisplayColor(agent),
-          boardId: agent.boardId,
-          itemId: agent.itemId,
-          selector: agent.selector,
-          box,
-          active: true,
-        } : null];
-      }));
-      if (cancelled) return;
-      setBoxes(prev => {
-        const next = {};
-        const activeIds = new Set();
-        for (const [id, value] of entries) {
-          if (value) {
-            next[id] = value;
-            activeIds.add(id);
-          }
-        }
-        for (const [id, old] of Object.entries(prev)) {
-          if (!activeIds.has(id) && old?.box) {
-            next[id] = { ...old, active: false };
-          }
-        }
-        return next;
-      });
+      } finally {
+        inFlight = false;
+      }
     }
     void measureAll();
     const timer = setInterval(() => { void measureAll(); }, 280);

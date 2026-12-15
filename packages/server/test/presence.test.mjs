@@ -178,7 +178,7 @@ test('Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂
   assert.ok(finished.agent.ttlMs <= 3000);
   assert.equal(hub.snapshot().agents.length, 2);
 
-  // announceWrite 使用 30s TTL
+  // announceWrite 使用 30s TTL；但若该 Agent 已有活跃修改单上下文，不得覆盖上下文或缩短长 TTL
   announceWrite(hub, { 'x-miyoo-agent': 'orca-writer' }, 'board-z', {
     agentId: 'orca-writer',
     name: 'Antigravity',
@@ -188,6 +188,17 @@ test('Issue #69: 批次接单自动亮光标、逐项切换、全部完成短暂
   const writer = hub.snapshot().agents.find(a => a.agentId === 'orca-writer');
   assert.equal(writer.ttlMs, ANNOUNCE_WRITE_TTL_MS);
   assert.equal(ANNOUNCE_WRITE_TTL_MS, 30_000);
+
+  announceWrite(hub, { 'x-miyoo-agent': 'orca-codex-2' }, 'board-c', {
+    agentId: 'orca-codex-2',
+    name: 'Codex',
+    agentType: 'codex',
+  });
+  const codexAfterWrite = hub.snapshot().agents.find(a => a.agentId === 'orca-codex-2');
+  assert.equal(codexAfterWrite.batchId, 'batch-2');
+  assert.equal(codexAfterWrite.itemId, 'item-3');
+  assert.equal(codexAfterWrite.selector, '.nav-bar');
+  assert.ok(codexAfterWrite.ttlMs > 500_000, `expected long TTL preserved, got ${codexAfterWrite.ttlMs}`);
 
   // 会话断开 / 租约过期自动清理残留光标
   const sessionId = 'orca_session_id:11111111-1111-4111-8111-111111111111';

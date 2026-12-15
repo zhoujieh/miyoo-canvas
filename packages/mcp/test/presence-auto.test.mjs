@@ -202,6 +202,26 @@ test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动�
   assert.equal(agents[0].boardId, 'cart-ready');
   assert.equal(agents[0].selector, '.btn-pay');
   assert.equal(agents[0].action, 'editing');
+  assert.equal(agents[0].ttlMs, 600_000);
+
+  // 3.5 M3: 接单后调用 miyoo_upsert_board 不丢元素上下文，且不把 10 分钟 TTL 缩成 30 秒
+  const upsertRes = await sendRpc(input, output, {
+    id: 45,
+    method: 'tools/call',
+    params: {
+      name: 'miyoo_upsert_board',
+      arguments: { boardId: 'cart-ready', title: '购物车更新' },
+    },
+  });
+  assert.equal(upsertRes.result.isError, undefined, JSON.stringify(upsertRes.result));
+  await delay(50);
+  agents = await fetchPresence(app);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].batchId, 'batch-69');
+  assert.equal(agents[0].itemId, item1.id);
+  assert.equal(agents[0].selector, '.btn-pay');
+  assert.equal(agents[0].route, '/cart');
+  assert.ok(agents[0].ttlMs > 500_000, `expected long TTL preserved, got ${agents[0].ttlMs}`);
 
   // 4. 回执第 1 项后自动切换到第 2 项
   await sendRpc(input, output, {
