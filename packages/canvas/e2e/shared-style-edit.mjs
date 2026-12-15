@@ -152,17 +152,27 @@ try {
         await delay(150);
         return b.query('.canvas-style-inspector');
       }, '选中 ' + selector, 8000);
-      const rawBtn = 'button[aria-label="编辑 CSS 值"]';
-      await b.wait(rawBtn);
-      const pressed = await b.evaluate(s => document.querySelector(s)?.getAttribute('aria-pressed') === 'true', rawBtn);
-      if (!pressed) {
-        await b.click(rawBtn);
-        await b.wait(rawBtn + '[aria-pressed="true"]');
-      }
     }
 
     async function editProp(prop, value) {
-      const sel = `input[data-style-property="${prop}"]`;
+      const sectionMap = { borderRadius: '外观', padding: '布局' };
+      const section = sectionMap[prop];
+      if (section) {
+        await b.wait(`.canvas-inspector-section[aria-label="${section}"]`);
+        const header = `.canvas-inspector-section[aria-label="${section}"] .ui-section-header`;
+        if (await b.query(header + '[aria-expanded="false"]')) await b.click(header);
+      }
+      const labelMap = { borderRadius: '圆角', padding: '内边距' };
+      const label = labelMap[prop];
+      const text = label ? String(value).replace(/px$/i, '') : String(value);
+      const sel = label
+        ? await waitFor(() => b.evaluate(name => {
+          const input = [...document.querySelectorAll('input')].find(node => node.getClientRects().length &&
+            !node.closest('[inert], dialog:not([open]), [popover]:not(:popover-open)') &&
+            [...node.labels ?? []].some(l => l.textContent.trim() === name));
+          return input?.id && '#' + CSS.escape(input.id);
+        }, label), `${prop} 输入框 (${label})`)
+        : `input[data-style-property="${prop}"]`;
       await b.wait(sel);
       await b.point(sel);
       await waitFor(async () => {
@@ -174,9 +184,10 @@ try {
           return field.selectionStart === 0 && field.selectionEnd === field.value.length;
         }, sel);
         if (!ok) return false;
-        await b.insert(String(value));
-        return b.evaluate((s, v) => document.querySelector(s)?.value === v, sel, String(value));
-      }, `${prop} = ${value}`);
+        await b.insert(text);
+        return b.evaluate((s, v) => document.querySelector(s)?.value === v, sel, text);
+      }, `${prop} = ${text}`);
+      await b.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
       await b.key('Enter');
     }
 

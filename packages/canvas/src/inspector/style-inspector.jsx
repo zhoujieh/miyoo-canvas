@@ -115,6 +115,7 @@ function FontSizeField({ item, onChange }) {
     }
     const next = formatNumber(parsed);
     setDraft(next);
+    if (next === displayValue) return;
     onChange(next + 'px', interaction.current);
   }
 
@@ -352,7 +353,6 @@ export function DraftRefresh({ styles }) {
 }
 
 export function StyleInspector({ styles, notice, changeItems = [], targetAgent = null, onDirectDispatch }) {
-  const [css, setCss] = useState(false);
   const [dispatching, setDispatching] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
@@ -394,30 +394,30 @@ export function StyleInspector({ styles, notice, changeItems = [], targetAgent =
 
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
-    <HStack gap={0.5} align="center">
-      {styles.sharedCount > 1 && (
-        <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
-          {styles.sharedCount}
-        </span>
-      )}
-      {onDirectDispatch && (
-        <IconButton size="sm" variant="secondary" label="交给 Agent"
-          tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent'}
-          data-testid="inspector-direct-dispatch"
-          data-target-agent-id={targetAgent?.agentId || undefined}
-          data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-          icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
-          isLoading={dispatching}
-          isDisabled={!canDirectDispatch || dispatching}
-          onClick={handleDirectDispatch} />
-      )}
-      <IconButton size="sm" variant="ghost" label="编辑 CSS 值" tooltip="编辑 CSS 值" aria-pressed={css}
-        icon={<Glyph name="Code" />} onClick={() => setCss(value => !value)} />
-    </HStack>
+    (styles.sharedCount > 1 || onDirectDispatch) && (
+      <HStack gap={0.5} align="center">
+        {styles.sharedCount > 1 && (
+          <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
+            {styles.sharedCount}
+          </span>
+        )}
+        {onDirectDispatch && (
+          <IconButton size="sm" variant="secondary" label="交给 Agent"
+            tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent'}
+            data-testid="inspector-direct-dispatch"
+            data-target-agent-id={targetAgent?.agentId || undefined}
+            data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+            icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
+            isLoading={dispatching}
+            isDisabled={!canDirectDispatch || dispatching}
+            onClick={handleDirectDispatch} />
+        )}
+      </HStack>
+    )
   }>
     <VStack gap={0} data-testid="element-editor">
       <DraftRefresh styles={styles} />
-      <StyleSections css={css} element={element} targetKey={frame.documentKey + ':' + element.selector}
+      <StyleSections css={false} element={element} targetKey={frame.documentKey + ':' + element.selector}
         changes={target?.changes ?? []} disabled={refreshed} onRestore={styles.restore}
         onPatch={(patch, group) => styles.edit(selectedPage, element, patch, false, group)}
         onChange={(property, value, group) => styles.edit(selectedPage, element, { [property]: value }, false, group)} />

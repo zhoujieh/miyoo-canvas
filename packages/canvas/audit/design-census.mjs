@@ -1220,26 +1220,23 @@ function measure(state, palette, exemptions, checks, morphKinds, sceneIcons, [ca
       [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === expected) ||
       (node.getAttribute('aria-labelledby') || '').split(/\s+/).some(id => id && document.getElementById(id)?.textContent.trim() === expected);
     const hasLabeled = (scope, selector, expected) => [...scope.querySelectorAll(selector)].some(node => matchesLabel(node, expected));
-    const cssMode = Boolean(panel.querySelector('button[aria-label="编辑 CSS 值"][aria-pressed="true"]'));
-    if (!cssMode) {
-      const unitSelector = '.ui-field-unit, .astryx-number-input > span:not(.ui-field-prefix, .astryx-icon)';
-      for (const node of panel.querySelectorAll('input, button[role="combobox"], ' + unitSelector)) {
-        if (!visible(node)) continue;
-        if (node.matches('input[data-style-property="padding"]')) continue;
-        const text = node.matches('input') ? node.value : node.textContent;
-        if (/\b\d+(?:\.\d+)?px\b/i.test(text) || text.trim().toLowerCase() === 'px') {
-          issue('panelGrid', node, { kind: 'unexpectedPx', text: text.trim() });
-        }
+    const unitSelector = '.ui-field-unit, .astryx-number-input > span:not(.ui-field-prefix, .astryx-icon)';
+    for (const node of panel.querySelectorAll('input, button[role="combobox"], ' + unitSelector)) {
+      if (!visible(node)) continue;
+      if (node.matches('input[data-style-property="padding"]')) continue;
+      const text = node.matches('input') ? node.value : node.textContent;
+      if (/\b\d+(?:\.\d+)?px\b/i.test(text) || text.trim().toLowerCase() === 'px') {
+        issue('panelGrid', node, { kind: 'unexpectedPx', text: text.trim() });
       }
-      const opacityInput = [...panel.querySelectorAll('input')].find(node => matchesLabel(node, '不透明度'));
-      if (opacityInput && visible(opacityInput)) {
-        const field = opacityInput.closest('.ui-field, .astryx-number-input');
-        const unit = field?.querySelector(unitSelector);
-        if (!unit || !visible(unit) || unit.textContent.trim() !== '%') {
-          issue('panelGrid', opacityInput, { kind: 'missingPercentUnit' });
-        } else if (Math.abs(bounds(unit).right - (bounds(field).right - 8)) > 1.5) {
-          issue('panelGrid', unit, { kind: 'unitAlignment', unitRight: bounds(unit).right, fieldRight: bounds(field).right });
-        }
+    }
+    const opacityInput = [...panel.querySelectorAll('input')].find(node => matchesLabel(node, '不透明度'));
+    if (opacityInput && visible(opacityInput)) {
+      const field = opacityInput.closest('.ui-field, .astryx-number-input');
+      const unit = field?.querySelector(unitSelector);
+      if (!unit || !visible(unit) || unit.textContent.trim() !== '%') {
+        issue('panelGrid', opacityInput, { kind: 'missingPercentUnit' });
+      } else if (Math.abs(bounds(unit).right - (bounds(field).right - 8)) > 1.5) {
+        issue('panelGrid', unit, { kind: 'unitAlignment', unitRight: bounds(unit).right, fieldRight: bounds(field).right });
       }
     }
 
@@ -1704,27 +1701,6 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
         }
         return layers.reduceRight((back, front) => blend(front, back), parse(getComputedStyle(document.documentElement).getPropertyValue('--colors-canvas').trim()));
       };
-      if (state === 'S4a') {
-        const toggle = document.querySelector('.canvas-style-inspector button[aria-label="编辑 CSS 值"]');
-        const sibling = [...document.querySelectorAll('.canvas-style-inspector .ui-panel-actions button')].find(btn => btn !== toggle);
-        if (!toggle || !sibling) issues.push({ kind: 'missingCssToggle' });
-        else {
-          toggle.click();
-          await raf();
-          const toggleColor = getComputedStyle(toggle).color;
-          const siblingColor = getComputedStyle(sibling).color;
-          const activeBg = bgOf(toggle, true);
-          const panelBg = bgOf(toggle, false);
-          const fillContrast = ratio(activeBg, panelBg);
-          const iconContrast = ratio(blend(parse(toggleColor), activeBg), activeBg);
-          const minSelected = document.documentElement.dataset.theme === 'dark' ? 1.25 : 1.12;
-          if (toggle.getAttribute('aria-pressed') !== 'true' || toggleColor !== siblingColor || fillContrast < minSelected || iconContrast < 3) {
-            issues.push({ kind: 'cssToggleSelected', toggleColor, siblingColor, fillContrast, minSelected, iconContrast });
-          }
-          toggle.click();
-          await raf();
-        }
-      }
       const host = document.querySelector('#canvas-inspector');
       const prevWidth = host?.style.inlineSize ?? '';
       if (host) {
