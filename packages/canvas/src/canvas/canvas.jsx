@@ -55,7 +55,7 @@ function fit(view, entries, ceiling) {
 export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
-  cameraControlRef, changeItemsByAnnotationId, onMarkVerified }) {
+  cameraControlRef, changeItemsByAnnotationId, onMarkVerified, onCompleteComment }) {
   const sceneAgents = useMemo(() => {
     const visible = agents.filter(agent => agentInScene(agent, scene));
     return visible.length ? visible : noAgents;
@@ -605,6 +605,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
       overlays={overlays} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}
+      onCompleteComment={onCompleteComment}
       onPositionMarker={positionMarker} onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}

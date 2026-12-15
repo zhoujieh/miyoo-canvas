@@ -265,6 +265,13 @@
   min-inline-size: 0;
 }
 
+.comment-entry-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xxs);
+  flex: none;
+}
+
 .comment-entry-actions {
   display: inline-flex;
   align-items: center;
