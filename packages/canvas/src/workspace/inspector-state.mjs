@@ -8,8 +8,12 @@ export function initialInspectorState({ pinned = false, hasBoard = false } = {})
   return { pinned: isPinned, open, showingBoard: open };
 }
 
-export function selectBoardInspectorState(state, { id, mode = 'preview', user = true } = {}) {
+export function selectBoardInspectorState(state, { id, count, mode = 'preview', user = true } = {}) {
   if (mode !== 'preview') return state;
+  const selectedCount = count ?? (id ? 1 : 0);
+  if (selectedCount >= 2) {
+    return { ...state, open: true, showingBoard: true };
+  }
   if (!user && !state.pinned) return state;
   if (state.pinned) {
     const open = Boolean(id);

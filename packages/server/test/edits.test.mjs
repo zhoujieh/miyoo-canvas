@@ -588,3 +588,71 @@ test('canvas.defaults 支持设置全局默认设备与方向，并可与单板�
   assert.equal(d3.status, 200);
   assert.deepEqual(d3.body.data.defaults, { theme: 'light' });
 });
+
+test('canvas 支持批量更新画板设备、批量删除画板及连线并完整恢复原始顺序', async t => {
+  const { get, send, file } = await fixture(t);
+  const initial = await get();
+  const initialRaw = await readFile(file('canvas'), 'utf8');
+  const firstTwo = initial.canvas.scenes.slice(0, 2).map(item => item.id);
+  assert.equal(firstTwo.length, 2);
+
+  // 批量修改不允许重复场景或不存在目标，校验失败保持原文件不变
+  for (const bad of [
+    { scenes: [] },
+    { scenes: [{ scene: firstTwo[0], changes: { device: 'tablet' } }, { scene: firstTwo[0], changes: { device: 'desktop' } }] },
+    { scenes: [{ scene: firstTwo[0], changes: { device: 'tablet' } }, { scene: 'missing-board', changes: { device: 'desktop' } }] },
+    { op: 'deleteScenes', ids: ['missing-board'] },
+    { op: 'deleteScenes', ids: [] },
+    { op: 'unknown' },
+  ]) {
+    const res = await send('canvas', initial.etags.canvas, bad);
+    assert.equal(res.status, 422, JSON.stringify(bad));
+  }
+  assert.equal(await readFile(file('canvas'), 'utf8'), initialRaw);
+
+  // 批量更新多个画板设备
+  const batchUpdate = await send('canvas', initial.etags.canvas, {
+    scenes: firstTwo.map(id => ({ scene: id, changes: { device: 'ipad-air-11' } })),
+  });
+  assert.equal(batchUpdate.status, 200);
+  for (const id of firstTwo) {
+    assert.equal(batchUpdate.body.data.scenes.find(item => item.id === id).device, 'ipad-air-11');
+  }
+
+  // 批量删除前记录带索引的原始场景与关联连线
+  const snapshotBeforeDelete = batchUpdate.body.data;
+  const deletedSet = new Set(firstTwo);
+  const removedScenes = snapshotBeforeDelete.scenes
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => deletedSet.has(item.id));
+  const removedLinks = (snapshotBeforeDelete.links ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => deletedSet.has(item.from) || deletedSet.has(item.to));
+  assert.ok(removedLinks.length > 0, '测试示例应包含关联连线以便验证连带清理与恢复');
+
+  const afterDelete = await send('canvas', batchUpdate.body.etag, {
+    op: 'deleteScenes',
+    ids: firstTwo,
+  });
+  assert.equal(afterDelete.status, 200);
+  assert.equal(afterDelete.body.data.scenes.some(item => deletedSet.has(item.id)), false);
+  assert.equal((afterDelete.body.data.links ?? []).some(link => deletedSet.has(link.from) || deletedSet.has(link.to)), false);
+
+  // 重复恢复已存在的目标或非法格式应拒绝
+  const remainingId = afterDelete.body.data.scenes[0].id;
+  const dupRestore = await send('canvas', afterDelete.body.etag, {
+    op: 'restoreScenes',
+    scenes: [{ item: { id: remainingId, title: 'dup', source: { kind: 'placeholder' } }, index: 0 }],
+  });
+  assert.equal(dupRestore.status, 422);
+
+  // 恢复被删除的场景与关联连线（保持原始位置顺序）
+  const afterRestore = await send('canvas', afterDelete.body.etag, {
+    op: 'restoreScenes',
+    scenes: removedScenes,
+    links: removedLinks,
+  });
+  assert.equal(afterRestore.status, 200);
+  assert.deepEqual(afterRestore.body.data.scenes.map(item => item.id), snapshotBeforeDelete.scenes.map(item => item.id));
+  assert.deepEqual(afterRestore.body.data.links.map(item => item.id), snapshotBeforeDelete.links.map(item => item.id));
+});

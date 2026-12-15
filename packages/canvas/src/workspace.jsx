@@ -7,6 +7,13 @@ import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { mergeConnectedAndPresence, resolveDispatchTargetAgent, selectChangeSheetTarget } from './agents/agent-target.mjs';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { BoardProperties, usePropertyHistory } from './board/board-properties';
+import { BatchBoardProperties } from './board/batch-board-properties';
+import {
+  groupBounds,
+  normalizeSelection,
+  selectSingleBoard,
+  toggleBoardSelection,
+} from './canvas/board-selection.mjs';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { createCameraSession } from './canvas/camera-session.mjs';
 import { inspectorPinKey, useFloatingPanel } from './workspace/floating-panel';
@@ -139,7 +146,9 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const scene = useMemo(() => model.scene(current.id), [current, model]);
   const firstBoard = item => item.boards.some(board => board.id === data.layout?.view?.focus)
     ? data.layout.view.focus : item.boards[0]?.id;
-  const [selected, setSelected] = useState(() => firstBoard(scene));
+  const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(firstBoard(scene)));
+  const selectedList = useMemo(() => selectedIds.filter(id => model.boards.has(id)), [selectedIds, model.boards]);
+  const selected = selectedList.length === 1 ? selectedList[0] : null;
   const [{ overlays }, dispatchVisibility] = useReducer(workspaceVisibility, initialWorkspaceVisibility);
   const [scenesExpanded, setScenesExpandedState] = useState(readScenePanelExpanded);
   const desktopScenesOpen = scenesExpanded && overlays;
@@ -181,7 +190,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const scenePanel = useResizable(sidebarWidths.scene);
   const editorPanel = useResizable({ ...sidebarWidths.inspector, autoSaveId: 'miyoo-canvas-editor-panel' });
   const selectBoard = useCallback(id => {
-    setSelected(id);
+    setSelectedIds(Array.isArray(id) ? normalizeSelection(id) : selectSingleBoard(id));
     setBoardFocus(null);
   }, []);
   const bridges = useBoardBridges();
@@ -242,9 +251,33 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       }
     },
   });
-  const history = usePropertyHistory(data, patchDocument);
+  const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
+    if (entry?.kind !== 'deleteScenes') return;
+    setSelectedIds(restoredIds);
+    setBoardFocus(null);
+    if (mode === 'preview') {
+      const next = selectBoardInspectorState(
+        { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
+        { id: restoredIds.length === 1 ? restoredIds[0] : null, count: restoredIds.length, mode, user: true },
+      );
+      setShowingBoard(next.showingBoard);
+      setInspectorOpen(next.open);
+    }
+    if (redo && !restoredIds.length) {
+      setShowingBoard(false);
+      setInspectorOpen(false);
+    }
+  }, [mode, inspectorPinned, inspectorOpen, showingBoard]);
+  const history = usePropertyHistory(data, patchDocument, { onRestore: handleRestoreProperty });
   const boardMoves = useBoardMoves(data, model, patchDocument);
-  const board = model.boards.get(selected);
+  const board = selected ? model.boards.get(selected) : null;
+  const floatingTarget = useMemo(() => {
+    if (selectedList.length >= 2) {
+      const boards = selectedList.map(id => model.boards.get(id)).filter(Boolean);
+      return groupBounds(boards);
+    }
+    return board;
+  }, [selectedList, model.boards, board]);
   function handlePickElement({ boardId: pickedBoardId, enterEdit } = {}) {
     if (pickedBoardId && pickedBoardId !== selected) {
       if (selected) bridges.get(selected)?.request?.('clearSelection').catch(() => {});
@@ -272,9 +305,9 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     sheetLoaded: changeSheet.loaded,
     boards: model.boards,
   });
-  const hasInspector = (mode === 'edit' || mode === 'preview') && Boolean(board);
+  const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || (mode === 'preview' && selectedList.length >= 2));
   const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
-  useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, board,
+  useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, floatingTarget,
     mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open);
 
   function toggleInspectorPin() {
@@ -368,6 +401,13 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       return true;
     }
     if (mode === 'preview') {
+      if (selectedList.length >= 2) {
+        setSelectedIds([]);
+        setBoardFocus(null);
+        setShowingBoard(false);
+        setInspectorOpen(false);
+        return true;
+      }
       if (!inspectorOpen) return false;
       closeInspector();
     } else {
@@ -429,7 +469,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     cameraSession.flush();
     cameraSession.select(next.id);
     setBoardFocus(null);
-    setSelected(firstBoard(model.scene(next.id)));
+    setSelectedIds(selectSingleBoard(firstBoard(model.scene(next.id))));
     setSceneId(next.id);
   }
 
@@ -441,7 +481,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       if (!group) return false;
       chooseScene(group);
     }
-    setSelected(id);
+    setSelectedIds(selectSingleBoard(id));
     setBoardFocus({ id, animate });
     return true;
   }
@@ -821,14 +861,53 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       selected={inspectorPinned} onClick={toggleInspectorPin} />}
     {inspectorClose}
   </>;
+  function handleSelectBoard(nextOrId, user = true, options = {}) {
+    if (!nextOrId && styles.dismissSelection() && mode === 'edit') return;
+    const nextIds = Array.isArray(nextOrId)
+      ? normalizeSelection(nextOrId)
+      : options.shiftKey && nextOrId && mode === 'preview'
+        ? toggleBoardSelection(selectedList, nextOrId)
+        : selectSingleBoard(nextOrId);
+    setSelectedIds(nextIds);
+    setBoardFocus(null);
+    if (mode === 'preview') {
+      const singleId = nextIds.length === 1 ? nextIds[0] : null;
+      const next = selectBoardInspectorState(
+        { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
+        { id: singleId, count: nextIds.length, mode, user },
+      );
+      setShowingBoard(next.showingBoard);
+      setInspectorOpen(next.open);
+    }
+  }
+
+  async function handleDeleteSelectedBoards() {
+    if (selectedList.length < 2 || history.pending) return;
+    const result = await history.removeBatch(selectedList);
+    if (result?.ok) handleSelectBoard(null, true);
+    else if (result) history.report(result);
+  }
+
   const inspector = mode === 'edit' && styles.element
     ? <StyleInspector styles={styles} notice={fileError || styles.notice}
       changeItems={changeSheet.state.items} targetAgent={inspectorTargetAgent} onDirectDispatch={handleDirectDispatchElement} />
-    : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
-      <DraftRefresh styles={styles} />
-      <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
-        oversizedServices={oversizedServices} />
-    </InspectorPanel>;
+    : selectedList.length >= 2
+      ? <InspectorPanel title={`已选 ${selectedList.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
+        <BatchBoardProperties
+          data={data}
+          selectedIds={selectedList}
+          boards={model.boards}
+          history={history}
+          boardMoves={boardMoves}
+          canMoveBoards={scene.id !== overviewId}
+          onAfterDelete={() => handleSelectBoard(null, true)}
+        />
+      </InspectorPanel>
+      : board && <InspectorPanel title={board.title} notice={fileError || styles.notice || history.notice}>
+        <DraftRefresh styles={styles} />
+        <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
+          oversizedServices={oversizedServices} />
+      </InspectorPanel>;
   const scenePanelHeader = <ScenePanelHeader expanded={desktopScenesOpen} onToggle={drawerLayout || desktopScenesOpen ? toggleScenePanel : () => {
     setTemporaryScenes(false);
     if (!overlays) dispatchVisibility('show-workspace');
@@ -895,17 +974,10 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
         <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
-            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selected}
-            inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? selected : null}
-            onSelect={(id, user = true) => {
-            if (!id && styles.dismissSelection() && mode === 'edit') return;
-            selectBoard(id);
-            if (mode === 'preview') {
-              const next = selectBoardInspectorState({ pinned: inspectorPinned, open: inspectorOpen, showingBoard }, { id, mode, user });
-              setShowingBoard(next.showingBoard);
-              setInspectorOpen(next.open);
-            }
-          }}
+            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
+            inspectedBoardId={inspectorOpen && (mode !== 'preview' || showingBoard) ? (selectedList.length >= 2 ? selectedList : selected) : null}
+            onSelect={handleSelectBoard}
+            onDeleteSelected={handleDeleteSelectedBoards}
             onInspectBoard={id => {
               if (mode === 'comment') changeMode('preview');
               if (id !== selected) selectBoard(id);

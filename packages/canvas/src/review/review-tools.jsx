@@ -103,6 +103,17 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   return handled;
 }
 
+export function dispatchCanvasDeleteKeydown(event, { active, mode, hasGuideSelection, selectedCount, onDelete }) {
+  if (!active || mode !== 'preview' || hasGuideSelection || selectedCount < 2) return false;
+  if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
+  if (composingEvent(event) || editingEvent(event)) return false;
+  if (typeof document !== 'undefined' && openLayer()) return false;
+  event.preventDefault();
+  onDelete?.();
+  return true;
+}
+
 export function useReviewShortcuts(actions) {
   const latest = useRef(actions);
   latest.current = actions;

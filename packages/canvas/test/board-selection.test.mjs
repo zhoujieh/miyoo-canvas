@@ -1,0 +1,435 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
+import { createSceneModel } from '../src/workspace/scene-model.mjs';
+import {
+  alignBoards,
+  boardsInMarquee,
+  distributeBoards,
+  groupBounds,
+  marqueeRect,
+  mergeMarqueeSelection,
+  nearestGroupDelta,
+  normalizeSelection,
+  resolveAlignedOverlaps,
+  sameSelection,
+  screenRectToWorld,
+  selectSingleBoard,
+  snapGroupDrag,
+  toggleBoardSelection,
+} from '../src/canvas/board-selection.mjs';
+import {
+  commitPropertyHistory,
+  executeBatchDelete,
+  executeBatchPropertyCommit,
+  executePropertyRestore,
+  planPropertyRestore,
+  restoredSceneIds,
+} from '../src/canvas/property-history.mjs';
+import {
+  initialInspectorState,
+  selectBoardInspectorState,
+} from '../src/workspace/inspector-state.mjs';
+
+function applySceneChanges(target, changes) {
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === null) delete target[k];
+    else if (k === 'context' && typeof v === 'object') {
+      target.context ??= {};
+      for (const [ck, cv] of Object.entries(v)) {
+        if (cv === null) delete target.context[ck];
+        else target.context[ck] = cv;
+      }
+      if (!Object.keys(target.context).length) delete target.context;
+    } else target[k] = v;
+  }
+}
+
+function createMemoryHarness(initialCanvas, initialLayout, devices = {}) {
+  const state = {
+    data: {
+      canvas: structuredClone(initialCanvas),
+      view: structuredClone(initialCanvas),
+      layout: structuredClone(initialLayout),
+      devices,
+      etags: { canvas: 'c-1', layout: 'l-1' },
+    },
+  };
+  let seq = 1;
+  async function patchDocument(kind, body, expectedEtag) {
+    if (expectedEtag && expectedEtag !== state.data.etags[kind]) {
+      return { ok: false, status: 409, diagnostics: [{ level: 'error', message: 'ETAG_CONFLICT' }] };
+    }
+    if (kind === 'canvas') {
+      const next = structuredClone(state.data.canvas);
+      if (body.op === 'deleteScenes') {
+        const idSet = new Set(body.ids);
+        next.scenes = (next.scenes ?? []).filter(s => !idSet.has(s.id));
+        for (const s of next.scenes) {
+          if (idSet.has(s.variantOf)) delete s.variantOf;
+        }
+        next.links = (next.links ?? []).filter(l => !idSet.has(l.from) && !idSet.has(l.to));
+      } else if (body.op === 'restoreScenes') {
+        next.scenes ??= [];
+        for (const entry of [...body.scenes].sort((a, b) => a.index - b.index)) {
+          next.scenes.splice(Math.min(entry.index, next.scenes.length), 0, structuredClone(entry.item));
+        }
+        if (body.links?.length) {
+          next.links ??= [];
+          for (const entry of [...body.links].sort((a, b) => a.index - b.index)) {
+            next.links.splice(Math.min(entry.index, next.links.length), 0, structuredClone(entry.item));
+          }
+        }
+        for (const v of body.variants ?? []) {
+          const target = next.scenes.find(s => s.id === v.id);
+          if (target) target.variantOf = v.variantOf;
+        }
+      } else if (Array.isArray(body.scenes)) {
+        for (const { scene, changes } of body.scenes) {
+          const target = next.scenes.find(s => s.id === scene);
+          if (!target) return { ok: false, status: 404, diagnostics: [{ level: 'error', message: 'NOT_FOUND' }] };
+          applySceneChanges(target, changes);
+        }
+      } else if (body.scene) {
+        const target = next.scenes.find(s => s.id === body.scene);
+        if (!target) return { ok: false, status: 404, diagnostics: [{ level: 'error', message: 'NOT_FOUND' }] };
+        applySceneChanges(target, body.changes);
+      }
+      state.data = { ...state.data, canvas: next, view: next, etags: { ...state.data.etags, canvas: 'c-' + (++seq) } };
+      return { ok: true, status: 200, data: structuredClone(next) };
+    }
+    if (kind === 'layout') {
+      const next = structuredClone(state.data.layout);
+      next.nodes ??= {};
+      for (const [id, node] of Object.entries(body.nodes)) {
+        if (node === null) delete next.nodes[id];
+        else next.nodes[id] = { ...next.nodes[id], ...node };
+      }
+      state.data = { ...state.data, layout: next, etags: { ...state.data.etags, layout: 'l-' + (++seq) } };
+      return { ok: true, status: 200, data: structuredClone(next) };
+    }
+    throw new Error('unsupported kind: ' + kind);
+  }
+  return { state, patchDocument };
+}
+
+test('框选命中算法与摄像机反算准确识别多选画板（含标题区与追加框选）', () => {
+  const boards = [
+    { id: 'a', x: 0, y: 0, w: 390, h: 844 },
+    { id: 'b', x: 550, y: 0, w: 390, h: 844 },
+    { id: 'c', x: 0, y: 1000, w: 390, h: 844 },
+  ];
+  const camera = { x: 100, y: 80, zoom: 0.5 };
+  const screenBox = marqueeRect({ x: 400, y: 100 }, { x: 250, y: 260 });
+  assert.deepEqual(screenBox, { left: 250, top: 100, right: 400, bottom: 260, width: 150, height: 160 });
+
+  const worldBox = screenRectToWorld(screenBox, camera);
+  assert.deepEqual(worldBox, { left: 300, top: 40, right: 600, bottom: 360 });
+  assert.deepEqual(boardsInMarquee(boards, worldBox), ['a', 'b']);
+
+  const pointWorld = screenRectToWorld(marqueeRect({ x: 150, y: 150 }, { x: 150, y: 150 }), camera);
+  assert.deepEqual(boardsInMarquee(boards, pointWorld), []);
+
+  assert.deepEqual(boardsInMarquee(boards, { left: 10, top: -20, right: 50, bottom: -5 }, { heading: 0 }), []);
+  assert.deepEqual(boardsInMarquee(boards, { left: 10, top: -20, right: 50, bottom: -5 }, { heading: 30 }), ['a']);
+
+  assert.deepEqual(mergeMarqueeSelection(['c', 'a'], ['a', 'b'], { additive: true }), ['c', 'a', 'b']);
+  assert.deepEqual(mergeMarqueeSelection(['c', 'a'], ['b'], { additive: false }), ['b']);
+});
+
+test('Shift 加选/反选与单选/归一状态机，以及多选自动展开批量属性面板状态', () => {
+  const valid = new Set(['a', 'b', 'c']);
+  assert.deepEqual(normalizeSelection(['b', 'b', '', 'ghost', 'a'], valid), ['b', 'a']);
+  assert.equal(sameSelection(['a', 'b'], ['a', 'b']), true);
+  assert.equal(sameSelection(['a', 'b'], ['b', 'a']), false);
+
+  let sel = selectSingleBoard('a', valid);
+  assert.deepEqual(sel, ['a']);
+  sel = toggleBoardSelection(sel, 'b', valid);
+  assert.deepEqual(sel, ['a', 'b']);
+  sel = toggleBoardSelection(sel, 'a', valid);
+  assert.deepEqual(sel, ['b']);
+  sel = toggleBoardSelection(sel, 'c', valid);
+  assert.deepEqual(sel, ['b', 'c']);
+
+  let panel = initialInspectorState({ pinned: false, hasBoard: true });
+  panel = selectBoardInspectorState(panel, { id: 'b', count: 1, mode: 'preview', user: true });
+  assert.equal(panel.open, false);
+
+  panel = selectBoardInspectorState(panel, { id: null, count: 2, mode: 'preview', user: true });
+  assert.deepEqual(panel, { pinned: false, open: true, showingBoard: true });
+
+  panel = selectBoardInspectorState(panel, { id: 'b', count: 1, mode: 'preview', user: true });
+  assert.equal(panel.open, false);
+
+  panel = selectBoardInspectorState(panel, { id: null, count: 0, mode: 'preview', user: true });
+  assert.equal(panel.open, false);
+});
+
+test('多选同步平移保持相对位置、吸附对齐外部画板并防止碰撞穿透', () => {
+  const selected = [
+    { id: 'a', x: 0, y: 0, w: 300, h: 400 },
+    { id: 'b', x: 350, y: 50, w: 300, h: 400 },
+  ];
+  const bounds = groupBounds(selected);
+  assert.deepEqual({ x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h }, { x: 0, y: 0, w: 650, h: 450 });
+
+  const peers = [{ id: 'p', x: 200, y: 700, w: 300, h: 400 }];
+  const dragged = snapGroupDrag(selected, selected[0], { x: 199, y: 100 }, peers, 1, true);
+  assert.equal(dragged.positionsById.a.x, 200);
+  assert.equal(dragged.positionsById.b.x, 550);
+  assert.equal(dragged.positionsById.b.y - dragged.positionsById.a.y, 50);
+  assert.ok(dragged.alignment.some(line => line.axis === 'x' && line.value === 200));
+
+  const clamped = nearestGroupDelta({ x: 200, y: 550 }, selected, peers, true);
+  const movedA = { ...selected[0], x: selected[0].x + clamped.x, y: selected[0].y + clamped.y };
+  const movedB = { ...selected[1], x: selected[1].x + clamped.x, y: selected[1].y + clamped.y };
+  assert.ok(movedB.x - movedA.x === 350 && movedB.y - movedA.y === 50);
+  const p = peers[0];
+  const noOverlapWithPeer = m => (
+    m.x + m.w + 48 <= p.x || p.x + p.w + 48 <= m.x ||
+    m.y + m.h + 44 + 48 <= p.y || p.y + p.h + 44 + 48 <= m.y
+  );
+  assert.ok(noOverlapWithPeer(movedA) && noOverlapWithPeer(movedB));
+});
+
+test('6 向对齐与 2 向等距分布纯算法正确，≤2 画板分布无破坏且交叉重叠自动避让', () => {
+  const boards = [
+    { id: 'b1', x: 10, y: 20, w: 100, h: 200 },
+    { id: 'b2', x: 260, y: 100, w: 140, h: 300 },
+    { id: 'b3', x: 600, y: 60, w: 200, h: 100 },
+  ];
+  assert.deepEqual(alignBoards(boards, 'left'), { b1: { x: 10, y: 20 }, b2: { x: 10, y: 100 }, b3: { x: 10, y: 60 } });
+  assert.deepEqual(alignBoards(boards, 'right'), { b1: { x: 700, y: 20 }, b2: { x: 660, y: 100 }, b3: { x: 600, y: 60 } });
+  assert.deepEqual(alignBoards(boards, 'center-x'), { b1: { x: 355, y: 20 }, b2: { x: 335, y: 100 }, b3: { x: 305, y: 60 } });
+  assert.deepEqual(alignBoards(boards, 'top'), { b1: { x: 10, y: 20 }, b2: { x: 260, y: 20 }, b3: { x: 600, y: 20 } });
+  assert.deepEqual(alignBoards(boards, 'bottom'), { b1: { x: 10, y: 200 }, b2: { x: 260, y: 100 }, b3: { x: 600, y: 300 } });
+  assert.deepEqual(alignBoards(boards, 'center-y'), { b1: { x: 10, y: 110 }, b2: { x: 260, y: 60 }, b3: { x: 600, y: 160 } });
+
+  const leftAligned = resolveAlignedOverlaps(alignBoards(boards, 'left'), boards, boards, 'left');
+  assert.equal(leftAligned.b1.x, 10);
+  assert.equal(leftAligned.b2.x, 10);
+  assert.equal(leftAligned.b3.x, 10);
+  assert.ok(leftAligned.b3.y >= leftAligned.b1.y + 200 + 44 + 48);
+  assert.ok(leftAligned.b2.y >= leftAligned.b3.y + 100 + 44 + 48);
+
+  assert.deepEqual(distributeBoards(boards, 'horizontal'), {
+    b1: { x: 10, y: 20 },
+    b2: { x: 285, y: 100 },
+    b3: { x: 600, y: 60 },
+  });
+
+  const stacked = [
+    { id: 'v1', x: 0, y: 0, w: 100, h: 100 },
+    { id: 'v2', x: 0, y: 150, w: 100, h: 100 },
+    { id: 'v3', x: 0, y: 500, w: 100, h: 100 },
+  ];
+  assert.deepEqual(distributeBoards(stacked, 'vertical'), {
+    v1: { x: 0, y: 0 },
+    v2: { x: 0, y: 250 },
+    v3: { x: 0, y: 500 },
+  });
+
+  assert.deepEqual(distributeBoards(boards.slice(0, 2), 'horizontal'), {});
+  assert.deepEqual(distributeBoards([], 'vertical'), {});
+});
+
+test('批量修改设备尺寸触发多画板局部避让无重叠，并支持 Cmd+Z 一步完整撤销与重做', async () => {
+  const initialCanvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: '主流程' }],
+    pages: [],
+    scenes: [
+      { id: 's1', group: 'g1', title: '第一页', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/1' }, device: 'phone' },
+      { id: 's2', group: 'g1', title: '第二页', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/2' }, device: 'phone' },
+      { id: 's3', group: 'g1', title: '第三页', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/3' }, device: 'phone' },
+    ],
+  };
+  const initialLayout = { nodes: { s1: { x: 0, y: 0 }, s2: { x: 550, y: 0 } } };
+  const harness = createMemoryHarness(initialCanvas, initialLayout);
+
+  const commit = await executeBatchPropertyCommit({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    updates: [
+      { scene: 's1', changes: { device: 'tablet' } },
+      { scene: 's2', changes: { device: 'tablet' } },
+    ],
+    order: 10,
+  });
+  assert.equal(commit.ok, true);
+  assert.equal(commit.entry.kind, 'batchUpdate');
+
+  const modelAfter = createSceneModel(harness.state.data.view, harness.state.data.layout, harness.state.data.devices);
+  const b1 = modelAfter.boards.get('s1');
+  const b2 = modelAfter.boards.get('s2');
+  const b3 = modelAfter.boards.get('s3');
+  assert.ok(b2.x >= b1.x + b1.w + 48, `s2(${b2.x}) 避让 s1(${b1.x}+${b1.w})`);
+  assert.ok(b3.x >= b2.x + b2.w + 48, `s3(${b3.x}) 避让 s2(${b2.x}+${b2.w})`);
+
+  let stack = commitPropertyHistory({ past: [], future: [] }, commit.entry);
+  const undo = await executePropertyRestore({ entry: commit.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  stack = commitPropertyHistory(stack, commit.entry, false, 11);
+  assert.equal(harness.state.data.canvas.scenes[0].device, 'phone');
+  assert.equal(harness.state.data.canvas.scenes[1].device, 'phone');
+  assert.equal(Object.hasOwn(harness.state.data.layout.nodes, 's3'), false);
+
+  const redo = await executePropertyRestore({ entry: stack.future.at(-1), data: harness.state.data, patchDocument: harness.patchDocument, redo: true });
+  assert.equal(redo.ok, true);
+  assert.equal(harness.state.data.canvas.scenes[0].device, 'tablet');
+  assert.equal(harness.state.data.canvas.scenes[1].device, 'tablet');
+  assert.ok(Number.isFinite(harness.state.data.layout.nodes.s3?.x));
+});
+
+test('批量删除多画板清理连线与坐标，Cmd+Z 一步恢复全部画板、连线、变体引用及原始顺序', async () => {
+  const initialCanvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: '流程' }],
+    pages: [],
+    scenes: [
+      { id: 's1', group: 'g1', title: '首页', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/1' }, device: 'phone' },
+      { id: 's2', group: 'g1', title: '列表', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/2' }, device: 'phone' },
+      { id: 's3', group: 'g1', title: '详情', status: 'design', source: { kind: 'url', url: 'http://localhost:3000/3' }, variantOf: 's2' },
+    ],
+    links: [
+      { id: 'l1', from: 's1', to: 's2', kind: 'flow' },
+      { id: 'l2', from: 's2', to: 's3', kind: 'back' },
+    ],
+  };
+  const initialLayout = { nodes: { s1: { x: 40, y: 80 }, s2: { x: 600, y: 80 }, s3: { x: 1160, y: 80 } } };
+  const harness = createMemoryHarness(initialCanvas, initialLayout);
+
+  const deleted = await executeBatchDelete({
+    data: harness.state.data,
+    patchDocument: harness.patchDocument,
+    ids: ['s1', 's2'],
+    order: 20,
+  });
+  assert.equal(deleted.ok, true);
+  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['s3']);
+  assert.equal(harness.state.data.canvas.scenes[0].variantOf, undefined);
+  assert.deepEqual(harness.state.data.canvas.links, []);
+  assert.deepEqual(harness.state.data.layout.nodes, { s3: { x: 1160, y: 80 } });
+
+  assert.deepEqual(restoredSceneIds(deleted.entry, false), ['s1', 's2']);
+  const undo = await executePropertyRestore({ entry: deleted.entry, data: harness.state.data, patchDocument: harness.patchDocument, redo: false });
+  assert.equal(undo.ok, true);
+  assert.deepEqual(harness.state.data.canvas.scenes.map(s => s.id), ['s1', 's2', 's3']);
+  assert.equal(harness.state.data.canvas.scenes[2].variantOf, 's2');
+  assert.deepEqual(harness.state.data.canvas.links.map(l => l.id), ['l1', 'l2']);
+  assert.deepEqual(harness.state.data.layout.nodes.s1, { x: 40, y: 80 });
+  assert.deepEqual(harness.state.data.layout.nodes.s2, { x: 600, y: 80 });
+
+  const conflict = await harness.patchDocument('canvas', { scene: 's1', changes: { title: '改动' } }, harness.state.data.etags.canvas);
+  assert.equal(conflict.ok, true);
+  assert.deepEqual(planPropertyRestore(deleted.entry, harness.state.data, true).reason, 'stale');
+});
+
+test('Delete/Backspace 批量删除快捷键遵守输入框焦点保护与辅助线优先规则', async () => {
+  const { dispatchCanvasDeleteKeydown } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  const makeEl = (tag, matches = []) => {
+    const set = new Set([tag, ...matches]);
+    return {
+      tagName: tag.toUpperCase(),
+      localName: tag,
+      isContentEditable: false,
+      parentElement: null,
+      matches: sel => sel.split(',').some(p => set.has(p.trim())),
+      closest: sel => (set.has(sel) || sel.split(',').some(p => set.has(p.trim())) ? {} : null),
+    };
+  };
+  const makeEvent = (key, target) => {
+    let prevented = false;
+    return {
+      key,
+      target,
+      isComposing: false,
+      repeat: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      get defaultPrevented() { return prevented; },
+      preventDefault() { prevented = true; },
+      composedPath: () => [target],
+    };
+  };
+
+  let calls = 0;
+  const div = makeEl('div');
+  for (const key of ['Delete', 'Backspace']) {
+    const ev = makeEvent(key, div);
+    assert.equal(dispatchCanvasDeleteKeydown(ev, {
+      active: true, mode: 'preview', hasGuideSelection: false, selectedCount: 2, onDelete: () => { calls++; },
+    }), true);
+    assert.equal(ev.defaultPrevented, true);
+  }
+  assert.equal(calls, 2);
+
+  for (const el of [makeEl('input'), makeEl('textarea'), makeEl('div', ['[role="textbox"]'])]) {
+    const ev = makeEvent('Backspace', el);
+    assert.equal(dispatchCanvasDeleteKeydown(ev, {
+      active: true, mode: 'preview', hasGuideSelection: false, selectedCount: 3, onDelete: () => { calls++; },
+    }), false);
+    assert.equal(ev.defaultPrevented, false);
+  }
+  assert.equal(dispatchCanvasDeleteKeydown(makeEvent('Delete', div), {
+    active: true, mode: 'preview', hasGuideSelection: true, selectedCount: 2, onDelete: () => { calls++; },
+  }), false);
+  assert.equal(dispatchCanvasDeleteKeydown(makeEvent('Delete', div), {
+    active: true, mode: 'preview', hasGuideSelection: false, selectedCount: 1, onDelete: () => { calls++; },
+  }), false);
+  assert.equal(dispatchCanvasDeleteKeydown(makeEvent('Delete', div), {
+    active: true, mode: 'edit', hasGuideSelection: false, selectedCount: 2, onDelete: () => { calls++; },
+  }), false);
+  assert.equal(calls, 2);
+});
+
+test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰、3 个启用）及删除按钮', async () => {
+  const { BatchBoardProperties } = await loadBundledModule('src/board/batch-board-properties.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const canvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: 'G' }],
+    pages: [],
+    scenes: [
+      { id: 's1', group: 'g1', title: 'S1', device: 'phone' },
+      { id: 's2', group: 'g1', title: 'S2', device: 'tablet' },
+      { id: 's3', group: 'g1', title: 'S3', device: 'phone' },
+    ],
+  };
+  const model = createSceneModel(canvas, { nodes: {} }, {});
+  const noopHistory = { pending: false, saveBatch: async () => ({ ok: true }), removeBatch: async () => ({ ok: true }), report: () => {} };
+  const noopMoves = { pending: false, position: () => null, moveBatch: async () => {}, etag: 'l-1' };
+
+  const html2 = renderToStaticMarkup(React.createElement(BatchBoardProperties, {
+    data: { canvas, devices: {} },
+    selectedIds: ['s1', 's2'],
+    boards: model.boards,
+    history: noopHistory,
+    boardMoves: noopMoves,
+    canMoveBoards: true,
+  }));
+  assert.match(html2, /data-batch-arrange="left"/);
+  assert.match(html2, /<button[^>]*disabled=""[^>]*data-batch-arrange="horizontal"/);
+  assert.match(html2, /<button[^>]*disabled=""[^>]*data-batch-arrange="vertical"/);
+  assert.equal(html2.includes('混合设备'), true);
+  assert.match(html2, /placeholder="混合"/);
+  assert.match(html2, /data-batch-delete=""/);
+
+  const html3 = renderToStaticMarkup(React.createElement(BatchBoardProperties, {
+    data: { canvas, devices: {} },
+    selectedIds: ['s1', 's2', 's3'],
+    boards: model.boards,
+    history: noopHistory,
+    boardMoves: noopMoves,
+    canMoveBoards: true,
+  }));
+  assert.doesNotMatch(html3, /<button[^>]*disabled=""[^>]*data-batch-arrange="horizontal"/);
+  assert.doesNotMatch(html3, /<button[^>]*disabled=""[^>]*data-batch-arrange="vertical"/);
+});

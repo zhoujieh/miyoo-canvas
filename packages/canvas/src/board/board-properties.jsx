@@ -4,9 +4,12 @@ import { Button, HStack, IconButton, Selector, Text, VStack, redoKeys, undoKeys 
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import {
   commitPropertyHistory,
+  executeBatchDelete,
+  executeBatchPropertyCommit,
   executePropertyCommit,
   executePropertyRestore,
   planPropertyRestore,
+  restoredSceneIds,
 } from '../canvas/property-history.mjs';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { categoryForDevice, defaultDeviceForCategory, deviceGeometry, deviceSelectorCategory } from './devices.mjs';
@@ -30,34 +33,26 @@ const boardGroups = ['基本', '设备'];
 const asText = value => value && typeof value === 'object' ? value.w + ' × ' + value.h : value ?? '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-export function usePropertyHistory(data, patchDocument) {
+export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   const [history, setHistory] = useState({ past: [], future: [] });
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
 
-  async function commit({ target = null, changes = null, defaultsPatch = null, base = {} }) {
+  async function runCommit(executor, layoutWarningPrefix = '相邻画板避让未保存。') {
     if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
     busy.current = true;
     setPending(true);
     setNotice('');
     try {
-      const outcome = await executePropertyCommit({
-        data,
-        patchDocument,
-        target,
-        changes,
-        defaultsPatch,
-        base,
-        order: historyOrder(),
-      });
+      const outcome = await executor();
       if (outcome.ok && outcome.entry) {
         setHistory(old => commitPropertyHistory(old, outcome.entry));
       }
       if (outcome.layoutWarning) {
-        setNotice('相邻画板避让未保存。' + writeMessage(outcome.layoutWarning));
+        setNotice(layoutWarningPrefix + writeMessage(outcome.layoutWarning));
       }
-      return outcome.result;
+      return outcome.result ?? { ok: Boolean(outcome.ok) };
     } finally {
       busy.current = false;
       setPending(false);
@@ -65,16 +60,34 @@ export function usePropertyHistory(data, patchDocument) {
   }
 
   function save(target, changes, base) {
-    return commit({ target, changes, base });
+    return runCommit(() => executePropertyCommit({
+      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(),
+    }));
   }
 
   function saveDefaults(defaultsPatch, sceneClear, base) {
-    return commit({
+    return runCommit(() => executePropertyCommit({
+      data,
+      patchDocument,
       target: sceneClear ? { scene: sceneClear.scene } : null,
       changes: sceneClear?.changes ?? null,
       defaultsPatch,
       base,
-    });
+      order: historyOrder(),
+    }));
+  }
+
+  function saveBatch(updates) {
+    return runCommit(() => executeBatchPropertyCommit({
+      data, patchDocument, updates, order: historyOrder(),
+    }));
+  }
+
+  function removeBatch(ids) {
+    return runCommit(
+      () => executeBatchDelete({ data, patchDocument, ids, order: historyOrder() }),
+      '画板已删除，但清理布局失败。',
+    );
   }
 
   function restore(redo = false) {
@@ -92,6 +105,7 @@ export function usePropertyHistory(data, patchDocument) {
     void executePropertyRestore({ entry, data, patchDocument, redo }).then(outcome => {
       if (outcome.ok) {
         setHistory(old => commitPropertyHistory(old, entry, redo, historyOrder()));
+        onRestore?.(restoredSceneIds(entry, redo), entry, redo);
       } else if (outcome.reason === 'stale') {
         setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
       } else {
@@ -105,13 +119,13 @@ export function usePropertyHistory(data, patchDocument) {
   }
 
   return {
-    save, saveDefaults, restore, report: result => setNotice(writeMessage(result)),
+    save, saveDefaults, saveBatch, removeBatch, restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };
 }
 
-function deviceValue(text) {
+export function deviceValue(text) {
   const size = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*[×x]\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$/i.exec(text);
   if (!size) {
     if (text.includes('×')) throw new Error('请输入有效的宽 × 高。');

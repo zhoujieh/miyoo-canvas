@@ -2,7 +2,10 @@ import React, { useId, useLayoutEffect, useRef, useState, useSyncExternalStore }
 import { Icon } from '@astryxdesign/core/Icon';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import {
-  Activity, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
+  Activity, AlignCenter, AlignCenterHorizontal, AlignCenterVertical,
+  AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
+  AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
+  AlignStartVertical, AlignVerticalSpaceBetween, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
   BetweenHorizontalStart, Bold, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Code, Crosshair,
   Eraser, Eye, FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
   LockKeyhole, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Navigation,
@@ -19,7 +22,10 @@ import { buildBoardCoverLayout } from '../workspace/project-list-model.mjs';
 import './icons.css';
 
 export const icons = Object.freeze({
-  Activity, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeft,
+  Activity, AlignCenter, AlignCenterHorizontal, AlignCenterVertical,
+  AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
+  AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
+  AlignStartVertical, AlignVerticalSpaceBetween, ArrowDownUp, ArrowLeft,
   ArrowLeftRight, ArrowRight, ArrowUp: 'arrowUp', BetweenHorizontalStart, Bold, Check: 'check',
   ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Code,
   Copy: 'copy', Crosshair, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,

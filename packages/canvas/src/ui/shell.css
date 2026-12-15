@@ -805,3 +805,32 @@ html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-c
   padding-inline: var(--spacing-xs);
   padding-block: var(--spacing-xxs);
 }
+.canvas-plane[data-mode="preview"]:not([data-space-pan]) {
+  cursor: default;
+}
+.canvas-plane[data-marquee] {
+  cursor: crosshair;
+}
+.canvas-marquee {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1px solid var(--colors-inspect);
+  background: color-mix(in srgb, var(--colors-inspect) 12%, transparent);
+  border-radius: var(--rounded-sm);
+}
+.ui-board-align-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-xs);
+}
+.ui-board-align-btn {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.ui-board-batch-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-block: var(--spacing-xs);
+}

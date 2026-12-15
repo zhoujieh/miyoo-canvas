@@ -11,8 +11,13 @@ function readBoardMoves(key) {
   try {
     const data = JSON.parse(sessionStorage.getItem(key));
     const point = value => value === null || Number.isFinite(value?.x) && Number.isFinite(value?.y);
-    const stack = entries => Array.isArray(entries) && entries.every(entry =>
-      typeof entry?.id === 'string' && point(entry.before) && point(entry.after) && Number.isFinite(entry.order));
+    const validItem = item => typeof item?.id === 'string' && point(item.before) && point(item.after);
+    const validEntry = entry => Number.isFinite(entry?.order) && (
+      entry.kind === 'batch'
+        ? Array.isArray(entry.items) && entry.items.length > 0 && entry.items.every(validItem)
+        : validItem(entry)
+    );
+    const stack = entries => Array.isArray(entries) && entries.every(validEntry);
     if (stack(data?.past) && stack(data.future)) return data;
   } catch { /* 本机会话存储不可用时使用内存。 */ }
   return { past: [], future: [] };
@@ -26,14 +31,25 @@ export function useBoardMoves(data, model, patchDocument) {
   const busy = useRef(false);
   const { layout, etags } = data;
 
-  function fits(id, target) {
+  function fitsMany(updates) {
     const nodes = { ...layout?.nodes };
-    if (target) nodes[id] = { ...nodes[id], ...target };
-    else delete nodes[id];
-    const { boards } = createSceneModel(data.view, { ...layout, nodes }, data.devices);
-    const board = boards.get(id);
-    const others = [...boards.values()].filter(item => item.id !== id);
-    return sameBoardPosition(nearestBoardPosition(board, board, others, false), board);
+    for (const { id, target } of updates) {
+      if (target) nodes[id] = { ...nodes[id], ...target };
+      else delete nodes[id];
+    }
+    const nextModel = createSceneModel(data.view, { ...layout, nodes }, data.devices);
+    const all = [...nextModel.boards.values()];
+    for (const { id } of updates) {
+      const board = nextModel.boards.get(id);
+      if (!board) return false;
+      const others = all.filter(item => item.id !== id);
+      if (!sameBoardPosition(nearestBoardPosition(board, board, others, false), board)) return false;
+    }
+    return true;
+  }
+
+  function fits(id, target) {
+    return fitsMany([{ id, target }]);
   }
 
   async function save(entry, etag, redo) {
@@ -42,8 +58,10 @@ export function useBoardMoves(data, model, patchDocument) {
     setPending(true);
     setNotice('');
     try {
-      const node = redo === false ? entry.before : entry.after;
-      const result = await patchDocument('layout', { nodes: { [entry.id]: node } }, etag);
+      const nodes = entry.kind === 'batch'
+        ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
+        : { [entry.id]: redo === false ? entry.before : entry.after };
+      const result = await patchDocument('layout', { nodes }, etag);
       if (!result.ok) {
         setNotice('画板移动未保存。' + writeMessage(result));
         return;
@@ -74,16 +92,49 @@ export function useBoardMoves(data, model, patchDocument) {
     return save({ id: board.id, parent: board.parent, before: previous, after, order: historyOrder() }, etag);
   }
 
+  function moveBatch(boards, previousById, positionsById, etag, { requireClearance = true } = {}) {
+    if (!Array.isArray(boards) || !boards.length) return;
+    const movedItems = [];
+    for (const board of boards) {
+      const current = model.boards.get(board.id);
+      if (etags.layout !== etag || !current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
+          current.w !== board.w || current.h !== board.h) {
+        setNotice('画板布局已变化，请重新操作。');
+        return;
+      }
+      const targetPos = positionsById instanceof Map ? positionsById.get(board.id) : positionsById?.[board.id];
+      if (!targetPos) continue;
+      const before = previousById instanceof Map ? previousById.get(board.id) : (previousById?.[board.id] ?? null);
+      const after = boardLocalPosition(model, board, targetPos);
+      if (sameBoardPosition(before, after) || sameBoardPosition(board, targetPos)) continue;
+      movedItems.push({ id: board.id, parent: board.parent, before, after });
+    }
+    if (!movedItems.length) return;
+    if (requireClearance && !fitsMany(movedItems.map(item => ({ id: item.id, target: item.after })))) {
+      setNotice('此位置会与自动排布的画板重叠，本次移动已回退。');
+      return;
+    }
+    return save({ kind: 'batch', items: movedItems, skipFit: !requireClearance, order: historyOrder() }, etag);
+  }
+
   function restore(redo) {
     const entry = (redo ? history.future : history.past).at(-1);
     if (!entry) return false;
     if (busy.current) return true;
-    const node = layout?.nodes?.[entry.id];
-    const target = redo ? entry.after : entry.before;
-    const valid = model.boards.get(entry.id)?.parent === entry.parent && model.boards.has(entry.id) &&
-      sameBoardPosition(coordinate(node), redo ? entry.before : entry.after) &&
-      (target || !node || Object.keys(node).length === 2);
-    if (valid && fits(entry.id, target)) {
+    const validItem = item => {
+      const node = layout?.nodes?.[item.id];
+      const target = redo ? item.after : item.before;
+      return model.boards.get(item.id)?.parent === item.parent && model.boards.has(item.id) &&
+        sameBoardPosition(coordinate(node), redo ? item.before : item.after) &&
+        (target || !node || Object.keys(node).length === 2);
+    };
+    if (entry.kind === 'batch') {
+      const updates = entry.items.map(item => ({ id: item.id, target: redo ? item.after : item.before }));
+      if (entry.items.every(validItem) && (entry.skipFit || fitsMany(updates))) {
+        void save(entry, etags.layout, redo);
+        return true;
+      }
+    } else if (validItem(entry) && fits(entry.id, redo ? entry.after : entry.before)) {
       void save(entry, etags.layout, redo);
       return true;
     }
@@ -91,7 +142,7 @@ export function useBoardMoves(data, model, patchDocument) {
     return true;
   }
 
-  return { move, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
+  return { move, moveBatch, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
 }
 

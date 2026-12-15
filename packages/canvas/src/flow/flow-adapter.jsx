@@ -75,26 +75,33 @@ function showTruncatedBoardTitle(event) {
   else button.removeAttribute('title');
 }
 
+const toIdSet = value => (
+  value instanceof Set ? value
+    : Array.isArray(value) ? new Set(value.filter(Boolean))
+      : value ? new Set([value]) : new Set()
+);
+
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
-  const pressed = id === selected;
-  const inspected = id === inspectedBoardId;
+  const pressed = selectedSet.has(id);
+  const singlePressed = pressed && selectedSet.size === 1;
+  const inspected = inspectedSet.has(id);
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
-  const canGoBack = pressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
+  const canGoBack = singlePressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
   const display = live.get(id);
   const source = sources.get(id);
   const liveSurface = display === 'live' && Boolean(source) && !source.offline;
-  const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
+  const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
   const directInteractive = liveSurface && (mode === 'preview' || mode === 'edit');
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
       <div className="board-title-row">
-        <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
+        <button type="button" className="board-title" aria-pressed={pressed} onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })}
           onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
           <span className="board-title-label">{board.title}</span>
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
@@ -118,7 +125,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
       <DeviceFrame board={board} source={source} display={display}
-        interactive={active && (directInteractive || (pressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
+        interactive={active && (directInteractive || (singlePressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
         {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
         {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
         aria-label={'在画板上标注 ' + board.title} onClick={event => {
@@ -130,7 +137,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
         }} />}
       </DeviceFrame>
       {!pressed && !onAnnotate && !directInteractive && <button className="board-hit-target" type="button"
-        aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
+        aria-label={'选中 ' + board.title} onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
     <span className="ui-board-selection" aria-hidden="true" />
@@ -195,6 +202,8 @@ const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0
 
 const noLabel = () => undefined;
 function graphOf(scene, onFollow, moving, resolvedAnchors) {
+  const movingSet = moving ? toIdSet(moving) : null;
+  const isMoving = Boolean(movingSet?.size);
   const ports = new Map(scene.boards.map(board => [board.id, [
     port("in", "target", Position.Left, 0, board.h / 2),
     port("out", "source", Position.Right, board.w, board.h / 2),
@@ -218,7 +227,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   const edges = endpoints.map(endpoint => {
     const { edge, source, target, start, end, back, lead } = endpoint;
     const sharedEntry = entries.get(entryKey(endpoint)) > 1;
-    const route = moving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
+    const route = isMoving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
       : routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
     const sourceY = start.y - source.y, targetY = end.y - target.y;
     const sourceHandle = sourceY === source.h / 2 ? (back ? "back-out" : "out") : edge.id;
@@ -233,14 +242,14 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
       data: { ...edge, targetTitle: target.title, onFollow, route, hasLead: Boolean(lead) } };
   });
-  const labelAt = moving ? noLabel : flowLabelPositions(edges, scene.boards);
+  const labelAt = isMoving ? noLabel : flowLabelPositions(edges, scene.boards);
   for (const edge of edges) edge.data.labelAt = labelAt;
   const nodes = [
     ...scene.boards.map(board => ({
       id: board.id, type: 'board', width: board.w, height: board.h,
       measured: { width: board.w, height: board.h }, position: { x: board.x, y: board.y },
       handles: ports.get(board.id), data: board, ariaLabel: board.title,
-      ...(moving === board.id && { zIndex: 1 }),
+      ...(movingSet?.has(board.id) && { zIndex: 1 }),
     })),
     ...scene.captions.map(caption => ({
       id: caption.id, type: 'caption', width: 1, height: 1,
@@ -261,8 +270,10 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
-  const choice = useMemo(() => ({ active, selected, inspectedBoardId, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
-    [active, selected, inspectedBoardId, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
+  const selectedSet = useMemo(() => toIdSet(selected), [selected]);
+  const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

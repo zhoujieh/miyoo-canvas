@@ -22,6 +22,7 @@ const QUICK_SCRIPTS = [
   ['unified-change-sheet-b2.mjs'],
   ['inline-direct-dispatch.mjs'],
   ['shared-style-edit.mjs'],
+  ['board-selection.mjs'],
 ];
 
 const FULL_SCRIPTS = [
@@ -54,6 +55,7 @@ const FULL_SCRIPTS = [
   ['unified-change-sheet-b2.mjs'],
   ['inline-direct-dispatch.mjs'],
   ['shared-style-edit.mjs'],
+  ['board-selection.mjs'],
 ];
 
 function checkNodeVersion() {

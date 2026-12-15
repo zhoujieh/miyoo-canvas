@@ -25,6 +25,10 @@ const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${
  */
 export function DeviceSelector({
   device,
+  category: categoryOverride,
+  devicePlaceholder,
+  widthPlaceholder,
+  heightPlaceholder,
   customDevices = {},
   orientation = 'portrait',
   isPc = false,
@@ -46,10 +50,12 @@ export function DeviceSelector({
   onWidthKeyDown,
   onHeightKeyDown,
 }) {
-  const category = deviceSelectorCategory(device, customDevices, hasDraftSize);
+  const category = categoryOverride !== undefined
+    ? categoryOverride
+    : deviceSelectorCategory(device, customDevices, hasDraftSize);
   const showDeviceRow = category !== 'custom';
   const showOrientation = showDeviceRow && category !== 'pc' && !isPc;
-  const defaults = showDeviceRow ? listedPresetsForCategory(category) : [];
+  const defaults = showDeviceRow && category ? listedPresetsForCategory(category) : [];
   const profile = showDeviceRow
     ? Object.entries(customDevices).filter(([id]) => !Object.hasOwn(devicePresets, id))
     : [];
@@ -57,15 +63,17 @@ export function DeviceSelector({
     ...(!followingDefault && onFollowDefault
       ? [{ type: 'section', options: [{ label: '跟随画布默认', value: followDefaultOption }] }]
       : []),
-    { type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) },
+    ...(defaults.length
+      ? [{ type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) }]
+      : []),
     ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
   ] : [];
   const inOptions = showDeviceRow && typeof device === 'string' &&
     (defaults.some(([id]) => id === device) || profile.some(([id]) => id === device));
   const value = inOptions ? device : '';
-  const placeholder = typeof device === 'string'
+  const placeholder = devicePlaceholder ?? (typeof device === 'string'
     ? presetName(device)
-    : `${Math.round(Number(width) || 0)} × ${Math.round(Number(height) || 0)}`;
+    : `${Math.round(Number(width) || 0)} × ${Math.round(Number(height) || 0)}`);
   const nextOrientation = orientation === 'landscape' ? 'portrait' : 'landscape';
   const orientationLabel = orientation === 'landscape' ? '切换为竖屏' : '切换为横屏';
   const showFollowAction = !followingDefault && Boolean(onFollowDefault);
@@ -79,7 +87,7 @@ export function DeviceSelector({
         <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
           renderValue={option => presetName(option.value)}
           placeholder={placeholder}
-          isDisabled={disabled} onChange={next => (next === followDefaultOption ? onFollowDefault?.() : onSelect?.(next))} />
+          isDisabled={disabled || !sections.length} onChange={next => (next === followDefaultOption ? onFollowDefault?.() : onSelect?.(next))} />
       </Field>
       {showOrientation && <IconButton
         className="ui-board-orientation-btn"
@@ -96,9 +104,9 @@ export function DeviceSelector({
     </div>}
     <div className="ui-board-dimensions ui-panel-grid-row">
       <Field icon={<span aria-hidden="true">W</span>} aria-label="画板宽度" inputMode="decimal" value={width}
-        readOnly={readOnly} onChange={onWidthChange} onKeyDown={onWidthKeyDown} />
+        placeholder={widthPlaceholder} readOnly={readOnly} onChange={onWidthChange} onKeyDown={onWidthKeyDown} />
       <Field icon={<span aria-hidden="true">H</span>} aria-label="画板高度" inputMode="decimal" value={height}
-        readOnly={readOnly} onChange={onHeightChange} onKeyDown={onHeightKeyDown} />
+        placeholder={heightPlaceholder} readOnly={readOnly} onChange={onHeightChange} onKeyDown={onHeightKeyDown} />
     </div>
     {showDefaultActions && <div className="ui-board-default-actions ui-panel-grid-span-2">
       {showFollowAction && <Button size="sm" variant="ghost" data-board-follow-default="" isDisabled={disabled}
