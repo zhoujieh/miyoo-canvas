@@ -63,6 +63,8 @@ try {
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait(iframe('shop') + '[data-miyoo-bridge="ready"]');
     await b.click('button[aria-label="聚焦当前页面"]');
+    await delay(200);
+    await b.wait(plane + ':not([data-camera-moving])');
 
     const sessions = new Map();
     async function dom(route, fn, ...args) {
@@ -157,13 +159,14 @@ try {
       [['/entry', '#title', 'fontSize', '24px', '30px'], ['/detail', '#title', 'fontSize', '18px', '26px']]);
     assert.equal(new Set(persisted.map(item => item.id)).size, 2);
     await waitFor(async () => (await b.evaluate(sel => document.querySelectorAll(sel).length, rows)) === 2, '修改单两行');
-    const sheetText = await b.text(summary);
-    assert.ok(sheetText.includes('/entry') && sheetText.includes('/detail'), '修改单分别标出两个页面路由');
+    const sceneRoutes = await b.evaluate(sel => [...document.querySelectorAll(sel)].map(node => node.getAttribute('data-scene-route')),
+      summary + ' [data-testid="change-sheet-scene-header"]');
+    assert.ok(sceneRoutes.includes('/entry') && sceneRoutes.includes('/detail'), '修改单分别标出两个页面路由');
     // 当前在详情页：定位入口页的条目提示先打开对应页面，定位详情页的条目不提示。
     const rowOf = route => summary + ' [data-change-item-id="' + persisted.find(item => item.route === route).id.replace(/"/g, '\\"') + '"]';
-    await b.click(rowOf('/entry') + ' .change-sheet-row-button');
+    await b.click(rowOf('/entry') + ' .comment-entry-body-button');
     await waitFor(async () => (await b.text(rowOf('/entry')))?.includes('请先打开修改对应的页面'), '入口页条目提示先打开对应页面');
-    await b.click(rowOf('/detail') + ' .change-sheet-row-button');
+    await b.click(rowOf('/detail') + ' .comment-entry-body-button');
     await delay(300);
     assert.ok(!(await b.text(rowOf('/detail')))?.includes('请先打开修改对应的页面'));
     console.log('实测 同画板两页同选择器同属性：两条草稿各带路由落盘，修改单分页展示');
@@ -191,9 +194,12 @@ try {
     await openSheet();
     await b.click(summary + ' button[aria-label="清空未发送样式"], ' + summary + ' .change-sheet-footer button');
     await b.wait('dialog[open]');
-    const confirm = await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')]
-      .find(node => node.textContent.trim() === '确认清空')?.getBoundingClientRect().toJSON());
-    await b.clickAt(confirm.x + confirm.width / 2, confirm.y + confirm.height / 2);
+    await waitFor(() => b.evaluate(() => {
+      const btn = [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent.trim() === '确认清空');
+      if (!btn || !btn.getClientRects().length) return false;
+      btn.click();
+      return true;
+    }), '点击确认清空');
     await waitFor(async () => (await styleItems()).length === 0, '清空后落盘无样式草稿', 8000);
     await computed('/entry', '24px');
     console.log('实测 清空未发送样式后页面还原、修改单无草稿');

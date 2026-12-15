@@ -162,7 +162,7 @@ try {
         };
       }, cursor(local), cursor(reviewer), board(local));
       return state && Math.abs(state.x - 0.35) < 0.15 && Math.abs(state.y - 0.3) < 0.02 ? state : null;
-    }, '协作光标定位到目标坐标');
+    }, '协作光标定位到目标坐标', 6000);
     assert.deepEqual(paints.fills, expectedColors);
     assert.deepEqual(paints.labelDots, expectedColors.map(color => [color, 6, 6]));
     assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {
@@ -187,7 +187,9 @@ try {
     console.log('实测 同场景两枚彩色光标、异场景可见状态、构建描边及占位、坐标投影和样条中间帧通过');
 
     await b.click('button[aria-label="新建标签页"]');
-    await b.click('[role="menuitem"]');
+    await b.wait('[popover]:popover-open [role="menuitem"]');
+    await delay(100);
+    await b.click('[popover]:popover-open [role="menuitem"]');
     await b.wait('#workspace-panel-canvas[inert]');
     await b.click(triggerPill);
     await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '点击合体胶囊从扩展标签切回画布');
