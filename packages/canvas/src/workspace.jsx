@@ -175,6 +175,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     }
     return map;
   }, [changeSheet.state.items]);
+  const hasHistory = changeSheet.state.items.some(item => !item.removedFromSource)
+    || Boolean(data.annotations?.items?.some(item => item.status === 'orphaned'));
   const review = useCanvasReview({
     data,
     patchDocument,
@@ -185,8 +187,6 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     mode,
     selected,
     changeItemsByAnnotationId,
-    onOpenHistory: !changeSheet.summary.remaining && (changeSheet.state.items.some(item => !item.removedFromSource) ||
-      data.annotations?.items?.some(item => item.status === 'orphaned')) ? () => changeSheet.setOpen(true) : null,
   });
   const history = usePropertyHistory(data, patchDocument);
   const boardMoves = useBoardMoves(data, model, patchDocument);
@@ -558,7 +558,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       </Drawer>}
     </main>
     <StatusBar connected={connected} hasAgents={mergedAgents.length > 0} registry={slots} controlsRef={setStatusControls} message={browserStatus}
-      changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} loadError={Boolean(changeSheet.loadError)} onToggle={changeSheet.toggleOpen} /> : null}
+      changeSheetTrigger={canvasActive ? <ChangeSheetTriggerPill count={changeSheet.summary.remaining} open={changeSheet.open} loadError={Boolean(changeSheet.loadError)} hasHistory={hasHistory} onToggle={changeSheet.toggleOpen} /> : null}
       agents={<AgentStatusPill
         agents={mergedAgents.map(agent => {
           const activeScene = agentScene(agent);

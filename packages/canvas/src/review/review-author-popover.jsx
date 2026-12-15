@@ -31,25 +31,25 @@ export function ReviewAvatar({ name = '我', avatar, src, size = 28, className, 
     style={style} title={title ?? name} onError={() => setBroken(true)} />;
 }
 
-export function ReviewAuthorPopover({
+export function ReviewAuthorEditor({
   profile,
   onChangeName,
   onSelectPreset,
   onUploadFile,
   onResetAvatar,
-  triggerLabel = '设置评论作者与头像',
-  placement = 'below',
-  alignment = 'end',
-  showNameInTrigger = false,
   disabled = false,
+  error: controlledError,
+  onErrorChange,
+  showHeader = true,
 }) {
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState('');
+  const [internalError, setInternalError] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
   const name = normalizeAuthorName(profile?.name);
   const avatar = profile?.avatar;
   const isCustomUpload = avatar?.kind === 'upload';
+  const error = controlledError !== undefined ? controlledError : internalError;
+  const setError = onErrorChange ?? setInternalError;
 
   async function handleFileChange(event) {
     const file = event.target.files?.[0];
@@ -66,45 +66,67 @@ export function ReviewAuthorPopover({
     }
   }
 
+  return <VStack gap={1.5} className="review-author-popover" data-testid="review-author-popover">
+    {showHeader && <HStack gap={1} align="center">
+      <ReviewAvatar name={name} avatar={avatar} size={32} />
+      <VStack gap={0}>
+        <Text size="sm" weight="semibold">评论作者设置</Text>
+        <Text type="caption" color="secondary">标记、评论、回复与修改单保持同步</Text>
+      </VStack>
+    </HStack>}
+    <TextInput size="sm" label="昵称" value={name === '我' && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
+      placeholder="我" isDisabled={disabled} onChange={value => onChangeName?.(value)} />
+    <VStack gap={0.5}>
+      <Text type="caption" color="secondary">选择 MiYoo 头像</Text>
+      <div className="review-portrait-grid" role="group" aria-label="预设头像">
+        {PRESET_PORTRAITS.map(preset => {
+          const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
+          return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
+            data-portrait-id={preset.id} data-selected={selected || undefined}
+            aria-label={preset.label} aria-pressed={selected}
+            disabled={disabled || uploading}
+            onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
+            <ReviewAvatar name={name} src={preset.src} size={32} />
+          </button>;
+        })}
+      </div>
+    </VStack>
+    <HStack gap={1} align="center" justify="between">
+      <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
+        aria-label="上传自定义头像" onChange={handleFileChange} />
+      <Button size="sm" variant="secondary" label={uploading ? '处理中…' : (isCustomUpload ? '更换头像' : '上传头像')}
+        icon={<Glyph name="ImagePlus" />} isDisabled={disabled || uploading}
+        onClick={() => fileInputRef.current?.click()} />
+      {isCustomUpload && onResetAvatar && <Button size="sm" variant="ghost" label="恢复预设"
+        isDisabled={disabled || uploading}
+        onClick={() => { setError(''); onResetAvatar(); }} />}
+    </HStack>
+    {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
+  </VStack>;
+}
+
+export function ReviewAuthorPopover({
+  profile,
+  onChangeName,
+  onSelectPreset,
+  onUploadFile,
+  onResetAvatar,
+  triggerLabel = '设置评论作者与头像',
+  placement = 'below',
+  alignment = 'end',
+  showNameInTrigger = false,
+  disabled = false,
+}) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState('');
+  const name = normalizeAuthorName(profile?.name);
+  const avatar = profile?.avatar;
+
   return <Popover label={triggerLabel} placement={placement} alignment={alignment} width={276}
     isOpen={open} onOpenChange={next => { setOpen(next); if (!next) setError(''); }}
-    content={open && <VStack gap={1.5} className="review-author-popover" data-testid="review-author-popover">
-      <HStack gap={1} align="center">
-        <ReviewAvatar name={name} avatar={avatar} size={32} />
-        <VStack gap={0}>
-          <Text size="sm" weight="semibold">评论作者设置</Text>
-          <Text type="caption" color="secondary">标记、评论、回复与修改单保持同步</Text>
-        </VStack>
-      </HStack>
-      <TextInput size="sm" label="昵称" value={name === '我' && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
-        placeholder="我" isDisabled={disabled} onChange={value => onChangeName?.(value)} />
-      <VStack gap={0.5}>
-        <Text type="caption" color="secondary">选择 MiYoo 头像</Text>
-        <div className="review-portrait-grid" role="group" aria-label="预设头像">
-          {PRESET_PORTRAITS.map(preset => {
-            const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
-            return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
-              data-portrait-id={preset.id} data-selected={selected || undefined}
-              aria-label={preset.label} aria-pressed={selected}
-              disabled={disabled || uploading}
-              onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
-              <ReviewAvatar name={name} src={preset.src} size={32} />
-            </button>;
-          })}
-        </div>
-      </VStack>
-      <HStack gap={1} align="center" justify="between">
-        <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
-          aria-label="上传自定义头像" onChange={handleFileChange} />
-        <Button size="sm" variant="secondary" label={uploading ? '处理中…' : (isCustomUpload ? '更换头像' : '上传头像')}
-          icon={<Glyph name="ImagePlus" />} isDisabled={disabled || uploading}
-          onClick={() => fileInputRef.current?.click()} />
-        {isCustomUpload && onResetAvatar && <Button size="sm" variant="ghost" label="恢复预设"
-          isDisabled={disabled || uploading}
-          onClick={() => { setError(''); onResetAvatar(); }} />}
-      </HStack>
-      {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
-    </VStack>}>
+    content={open && <ReviewAuthorEditor profile={profile} onChangeName={onChangeName}
+      onSelectPreset={onSelectPreset} onUploadFile={onUploadFile} onResetAvatar={onResetAvatar}
+      disabled={disabled} error={error} onErrorChange={setError} />}>
     {showNameInTrigger ? <Button size="sm" variant="ghost" className="review-author-trigger"
       aria-label={triggerLabel} title={triggerLabel}>
       <HStack gap={0.5} align="center">

@@ -488,6 +488,8 @@ try {
     await b.wait(commentPointerAvatar);
 
     await b.click(`${commentAuthorChip} button`);
+    await b.wait('[data-testid="global-settings-profile-toggle"]');
+    await b.click('[data-testid="global-settings-profile-toggle"]');
     await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[popover]:popover-open input'))), '打开作者昵称输入框');
     await b.click('[popover]:popover-open input');
     await b.evaluate(() => document.querySelector('[popover]:popover-open input').select());
@@ -500,8 +502,8 @@ try {
       return [r.x + r.width / 2, r.y + r.height / 2];
     }), '找到头像预设按钮');
     await b.clickAt(...presetCoords);
+    await waitFor(async () => (await b.text('[data-testid="global-settings-menu"]'))?.includes('阿杰'), '作者昵称更新为阿杰');
     await b.key('Escape');
-    await waitFor(async () => (await b.text(commentAuthorChip))?.includes('阿杰'), '作者昵称更新为阿杰');
 
     await b.clickAt(ptCart[0], ptCart[1]);
     await b.wait(inlineComposer);
@@ -1001,8 +1003,8 @@ try {
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
     await clickButtonByText('标记已验证', '[data-change-item-id^="comment:"]');
-    await waitFor(async () => !(await b.query(triggerPill)) && !(await b.query(sheetPopover)),
-      '全部验证后 1 -> 0 胶囊隐藏且浮层自动收起');
+    await waitFor(async () => (await b.text(triggerPill))?.includes('查看历史') && !(await b.query(sheetPopover)),
+      '全部验证后 1 -> 0 胶囊切换为查看历史且浮层自动收起');
 
     // 7. 派单失败（definiteNotSent）与发送超时（unconfirmed）+ 校验回执 + 确认风险废止重发
     await b.key('c');
@@ -1105,6 +1107,8 @@ try {
       await count(0);
       await b.key('c');
       await b.click(commentAuthorChip + ' button');
+      await b.wait('[data-testid="global-settings-profile-toggle"]');
+      await b.click('[data-testid="global-settings-profile-toggle"]');
       const author = '[data-testid="review-author-popover"]';
       await b.wait(author + ' input');
       await b.fill(author + ' input', '测试作者');
@@ -1298,7 +1302,9 @@ try {
       assert.equal(sendCalls.length, 2);
       await shot('09-zero');
       await b.key('c');
-      await clickButtonByText('查看历史', commentAuthorChip);
+      assert.equal(await b.evaluate(sel => document.querySelector(sel)?.textContent?.includes('查看历史') ?? false, commentAuthorChip), false, '右上角不再显示查看历史按钮');
+      await waitFor(async () => (await b.text(triggerPill))?.includes('查看历史'), '左下角状态入口切换为查看历史');
+      await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
       await shot('10-history');
@@ -1306,11 +1312,12 @@ try {
       await b.wait(plane);
       await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
       await b.key('c');
-      await waitFor(async () => (await b.text(commentAuthorChip))?.includes('测试作者'), '刷新保留作者');
-      await clickButtonByText('查看历史', commentAuthorChip);
+      await b.click(commentAuthorChip + ' button');
+      await b.wait('[data-testid="global-settings-menu"]');
+      await waitFor(async () => (await b.text('[data-testid="global-settings-menu"]'))?.includes('测试作者'), '刷新保留作者');
+      await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
-      assert.equal(await b.query(triggerPill), false);
       assert.equal(sendCalls.length, 2);
       await b.click(style + ' .change-sheet-row-button');
       await b.wait(style + '[data-selected]');

@@ -357,7 +357,12 @@ test('非模态修改单浮层与左下角胶囊按状态机渲染各阶段界�
   const { ChangeSheetTriggerPill, UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
 
   assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0 })), '');
-  const pillHtml = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, open: true }));
+  const historyPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, hasHistory: true }));
+  assert.match(historyPill, /data-testid="change-sheet-trigger"/);
+  assert.match(historyPill, /data-mode="history"/);
+  assert.match(historyPill, /查看历史/);
+  const pillHtml = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, open: true, hasHistory: true }));
+  assert.match(pillHtml, /data-mode="changes"/);
   assert.match(pillHtml, /2 项修改/);
 
   let state = createChangeSheetState({ projectId: 'proj-mall' });
