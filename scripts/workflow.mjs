@@ -989,6 +989,13 @@ function classifyRole(git, tag, r, binding, entries, window, files, label, { val
 
 const roster = roles => hash(roles.map(r => r.proof));
 const implementationIds = roles => roles.filter(r => r.role === 'implement').map(r => r.dispatch);
+// 中途被 worker-stop 停止的实现派工，若同工作区其后已有成功实现覆盖则放行；
+// 该派工仍保留在 implementers 清单中，维持独立评审异构代理约束。
+const implementCovered = (roles, index) => {
+  const current = roles[index];
+  return current.succeeded || (current.stopped &&
+    roles.slice(0, index).some(next => next.role === 'implement' && next.succeeded && next.started >= current.completed));
+};
 
 function deliveryEvidence(entries, issue, base, roles) {
   const delivery = entries.findLast(e => e.data?.action === 'deliver');
@@ -1103,7 +1110,7 @@ function evidence(source, issue, action, runId, reviewer, auxiliary) {
   const example = { ...required };
   if (action === 'in-review') example.scene = '填写已实测的场景和结果';
   if (bound) {
-    requireFact(roles.every(r => r.role !== 'implement' || r.succeeded),
+    requireFact(roles.every((r, index) => r.role !== 'implement' || implementCovered(roles, index)),
       '存在未成功结束的实现派工，请先核实执行状态；下一步：确认实现派工成功完成或重新派工完成实现后再交付');
     example.implementations = implementationIds(roles);
   }
@@ -1248,7 +1255,7 @@ function validateReview(source, issue, data, last, prior, hint, roles, starting 
   const implementers = roles.filter(r => r.role === 'implement');
   const fields = { implementers, roleEvidence: roles, declared: ids, localOnly: !data.publishable,
     dependenciesMet: data.dependenciesMet, conflictFree: data.conflictFree };
-  requireFact(implementers.every(i => i.succeeded && i.completed <= record.created),
+  requireFact(roles.every((r, index) => r.role !== 'implement' || (implementCovered(roles, index) && r.completed <= record.created)),
     '实施派工未成功结束或晚于送审；下一步：等待实施派工完成后重新送审');
   const subject = passSubject(issue, record);
   const link = reviewLink(plan, record.id);
