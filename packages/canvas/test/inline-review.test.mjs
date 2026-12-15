@@ -382,6 +382,7 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
     draftPoint: { x: 240, y: 200 },
     bounds,
     authorProfile,
+    hasWakeableAgent: true,
     onSubmitDirect: () => {},
   }));
   const directBtnMatch = composerHtml.match(/<button[^>]*data-testid="comment-direct-dispatch"[^>]*>/);
@@ -391,6 +392,38 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(composerHtml, /aria-label="交给 Agent"/);
   assert.match(composerHtml, /aria-label="仅保存评论"/);
   assert.match(composerHtml, /添加评论，Enter 交给 Agent…/);
+  assert.doesNotMatch(composerHtml, /data-target-agent-brand=/);
+
+  const brandedComposerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-direct-brand', text: '把按钮改圆润' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    hasWakeableAgent: true,
+    targetAgent: { agentId: 'orca-claude', name: 'claude-code', brand: 'claude', brandLabel: 'Claude', displayName: 'Claude', canWake: true },
+    onSubmitDirect: () => {},
+  }));
+  assert.match(brandedComposerHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="claude"/);
+  assert.match(brandedComposerHtml, /class="agent-target-icon"[^>]*data-agent-brand="claude"[^>]*><svg class="agent-brand-svg"/);
+
+  const fallbackComposerHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    commentMode: true,
+    draft: { type: 'add', id: 'd-direct-fallback', text: '把按钮改圆润' },
+    draftPoint: { x: 240, y: 200 },
+    bounds,
+    authorProfile,
+    hasWakeableAgent: true,
+    targetAgent: { agentId: 'custom-bot', name: 'DesignBot', canWake: true },
+    onSubmitDirect: () => {},
+  }));
+  assert.match(fallbackComposerHtml, /data-testid="comment-direct-dispatch"[^>]*data-target-agent-brand="fallback"/);
+  assert.match(fallbackComposerHtml, /agent-target-icon--initial[^>]*data-agent-initial="D"/);
+
+  const inlineReviewSource = readFileSync(path.join(canvasRoot, 'src/review/inline-review.jsx'), 'utf8');
+  assert.match(inlineReviewSource, /hasWakeableAgent \? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单'/);
 
   const notes = [
     { id: 'n-q', scene: 'cart', text: '排队项', author: '阿杰' },

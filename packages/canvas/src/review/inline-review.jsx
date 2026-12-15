@@ -3,6 +3,7 @@ import { Glyph } from '../ui/icons';
 import { Button, DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
+import { AgentTargetIcon } from '../agents/agent-status-pill';
 import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
@@ -136,6 +137,8 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   text = '',
   pending = false,
   error = '',
+  hasWakeableAgent = true,
+  targetAgent = null,
   authorProfile,
   onChangeText,
   onSubmit,
@@ -188,9 +191,13 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
             data-testid="comment-save-only"
             icon={<Glyph name="MessageSquarePlus" />} isDisabled={!canSubmit}
             onClick={handleSubmit} />
-          <IconButton size="sm" variant="primary" type="submit" label="交给 Agent" tooltip="交给 Agent（Enter）"
+          <IconButton size="sm" variant="primary" type="submit" label="交给 Agent"
+            tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）` : (hasWakeableAgent ? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单')}
             data-testid="comment-direct-dispatch"
-            icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
+            data-target-agent-id={targetAgent?.agentId || undefined}
+            data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+            icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
+            isLoading={pending} isDisabled={!canSubmit} />
         </>
       ) : (
         <IconButton size="sm" variant="primary" type="submit" label="仅保存评论" tooltip="仅保存评论（Enter）"
@@ -484,6 +491,8 @@ export function InlineReviewOverlay({
   onHoverChange, rowHighlight,
   showPassivePins = true,
   commentMode = false,
+  hasWakeableAgent = true,
+  targetAgent = null,
   pointer = null,
   pins = emptyList,
   itemsById,
@@ -640,6 +649,7 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
+                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
                 onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}

@@ -81,8 +81,9 @@ export function Field({ icon, unit, changed, className, children, ...props }) {
   </span>;
 }
 
-export function Pill({ as: Element = 'span', className, children, disabled, ...props }) {
+export function Pill({ as: Element = 'span', className, children, disabled, label, ...props }) {
   if (Element === 'button') return <Button size="sm" variant="ghost" isDisabled={disabled}
+    label={label ?? props['aria-label']}
     className={classes('ui-pill', className)} {...props}>{children}</Button>;
   return <Element className={classes('ui-pill', className)} {...props}>{children}</Element>;
 }

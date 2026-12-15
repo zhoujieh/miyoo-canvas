@@ -313,7 +313,13 @@ try {
     async function clickButtonByText(text, container = summary) {
       const locate = () => b.evaluate((rootSel, targetText) => {
         const root = document.querySelector(rootSel);
-        const btn = [...(root?.querySelectorAll('button') ?? [])].find(node => node.textContent.trim() === targetText);
+        const visibleText = btn => {
+          const clone = btn.cloneNode(true);
+          clone.querySelectorAll('[aria-hidden="true"]').forEach(el => el.remove());
+          return clone.textContent.trim();
+        };
+        const btn = [...(root?.querySelectorAll('button') ?? [])].find(node =>
+          node.textContent.trim() === targetText || visibleText(node) === targetText);
         if (!btn) return null;
         btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const r = btn.getBoundingClientRect();
@@ -506,7 +512,9 @@ try {
     await clickButtonByText('标记已验证', `[data-change-item-id="${reworkHome.id}"]`);
     await waitFor(async () => (await b.text(trigger))?.includes('1 项修改'), '验证 1 项后剩余 1 项');
     await clickButtonByText('标记已验证', `[data-change-item-id="${detailItem.id}"]`);
-    await waitFor(async () => (await b.text(trigger))?.trim() === '历史修改单' && !(await b.query(summary)), '全部 verified 后入口切换为历史修改单且浮层收起');
+    await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, trigger)) === 'history'
+      && (await b.text(trigger))?.trim() === ''
+      && !(await b.query(summary)), '全部 verified 后入口切换为 history 正圆态且浮层收起');
 
     await b.call('Page.reload');
     await b.wait(iframe('home') + '[data-miyoo-bridge="ready"]');
@@ -514,7 +522,8 @@ try {
       const state = await titleState('/home').catch(() => null);
       return state?.fontSize === '30px' && !state.inlineFontSize;
     }, 'verified 状态刷新保持上游真实 30px 且无草稿叠加', 8000);
-    assert.equal((await b.text(trigger))?.trim(), '历史修改单');
+    assert.equal(await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, trigger), 'history');
+    assert.equal((await b.text(trigger))?.trim(), '');
     console.log('实测 done / 返修未交付 / verified 三态刷新与删除恢复全部通过');
   });
 } finally {

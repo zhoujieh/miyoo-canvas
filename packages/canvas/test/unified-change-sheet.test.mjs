@@ -358,18 +358,30 @@ test('完整闭环：主动通知→MCP ack→report(仅到待验证)→刷新�
   assert.equal(doneSummary.primaryAction, 'all_verified');
 });
 
-test('非模态修改单浮层与左下角胶囊按状态机渲染各阶段界面', async () => {
+test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶段界面与内嵌 Agent 槽', async () => {
   const { ChangeSheetTriggerPill, UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
 
-  assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0 })), '');
+  const idlePill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0 }));
+  assert.match(idlePill, /data-testid="change-sheet-trigger"/);
+  assert.match(idlePill, /agent-placeholder-circle/);
+  assert.match(idlePill, /data-single-icon="true"/);
+  assert.equal(/历史修改单|修改单/.test(idlePill), false);
+
   const historyPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, hasHistory: true }));
   assert.match(historyPill, /data-testid="change-sheet-trigger"/);
   assert.match(historyPill, /data-mode="history"/);
-  assert.match(historyPill, /历史修改单/);
-  assert.equal(/<svg/.test(historyPill), false);
-  const pillHtml = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, open: true, hasHistory: true }));
+  assert.match(historyPill, /agent-placeholder-circle/);
+  assert.equal(/历史修改单/.test(historyPill), false);
+
+  const pillHtml = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, {
+    count: 2,
+    open: true,
+    hasHistory: true,
+    agents: [{ agentId: 'claude-1', agentType: 'claude-code', name: 'Claude Code', canWake: true }],
+  }));
   assert.match(pillHtml, /data-mode="changes"/);
   assert.match(pillHtml, /2 项修改/);
+  assert.match(pillHtml, /data-agent-brand="claude"/);
 
   let state = createChangeSheetState({ projectId: 'proj-mall' });
   state = upsertStyleChanges(state, {
@@ -381,13 +393,35 @@ test('非模态修改单浮层与左下角胶囊按状态机渲染各阶段界�
     { id: 'a-count', scene: 'cart', text: '在按钮文字后显示商品件数', author: '阿杰', point: { x: 0.5, y: 0.8 } },
   ]);
 
-  const draftHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
+  const draftHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    agents: [],
+    connectGuideOpen: true,
+  }));
   assert.match(draftHtml, /通知修改/);
   assert.match(draftHtml, /4px/);
   assert.match(draftHtml, /12px/);
   assert.match(draftHtml, /在按钮文字后显示商品件数/);
+  assert.match(draftHtml, /data-testid="agent-connect-trigger"/);
+  assert.match(draftHtml, /data-testid="agent-connect-guide"/);
+  assert.match(draftHtml, /npm run mcp/);
+  assert.equal(/发送给：/.test(draftHtml), false, '分段切换行右侧不得出现多余「发送给：」文字');
   assert.doesNotMatch(draftHtml, /<header class="ui-panel-header"[\s\S]*(?:待办|已清零)[\s\S]*<\/header>/);
   assert.doesNotMatch(draftHtml, /change-sheet-weak-badge|待发送/);
+
+  const multiAgentHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    agents: [
+      { agentId: 'claude-1', agentType: 'claude-code', name: 'Claude', canWake: true },
+      { agentId: 'codex-1', agentType: 'codex', name: 'Codex', canWake: true },
+    ],
+    selectedTargetAgentId: 'codex-1',
+    connectGuideOpen: true,
+  }));
+  assert.match(multiAgentHtml, /data-agent-target="codex-1"[^>]*data-target-selected="true"/);
+  assert.equal(/agent-connect-trigger/.test(multiAgentHtml), false, '已连接 Agent 时应隐藏未连接虚线按钮');
 
   // 模拟 Agent 改完待验收态
   const sent = beginAgentDelivery(state, { projectId: 'proj-mall', bindings: validBindings, batchId: 'b-ui' });
@@ -723,12 +757,14 @@ test('#28 定位样式条目前核对路由，其他页面提示先打开对应�
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state })), /请先打开修改对应的页面/);
 });
 
-test('#38 修改单加载失败时入口保持可见且记录控制台错误，一致且清零后消失', async t => {
+test('#38 修改单加载失败时入口保持可见且记录控制台错误，一致且清零后继续保留合体胶囊', async t => {
   const { ChangeSheetTriggerPill } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
-  assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, loadError: false })), '');
+  const idlePill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, loadError: false }));
+  assert.match(idlePill, /data-testid="change-sheet-trigger"/);
+  assert.match(idlePill, /data-mode="idle"/);
   const fallbackPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 0, loadError: true }));
   assert.match(fallbackPill, /data-testid="change-sheet-trigger"/);
-  assert.match(fallbackPill, /修改单/);
+  assert.match(fallbackPill, /data-mode="error"/);
   assert.doesNotMatch(fallbackPill, /PROJECT_MISMATCH/);
   const countPill = renderToStaticMarkup(React.createElement(ChangeSheetTriggerPill, { count: 2, loadError: true }));
   assert.match(countPill, /2 项修改/);
@@ -912,6 +948,55 @@ test('#71 统一四态映射、攒批共存及 StyleInspector / UnifiedChangeShe
   assert.match(enabledInspector, /aria-label="交给 Agent"/);
   assert.doesNotMatch(enabledInspector, /data-testid="inspector-direct-dispatch"[^>]*aria-disabled="true"/);
   assert.match(disabledInspector, /data-testid="inspector-direct-dispatch"[^>]*aria-disabled="true"/);
+
+  const brandedInspector = renderToStaticMarkup(React.createElement(StyleInspector, {
+    styles: baseStyles,
+    changeItems: [pendingItem, queuedItem],
+    targetAgent: { agentId: 'orca-claude', name: 'claude-code', brand: 'claude', brandLabel: 'Claude', displayName: 'Claude', canWake: true },
+    onDirectDispatch: () => {},
+  }));
+  assert.match(brandedInspector, /data-testid="inspector-direct-dispatch"[^>]*data-target-agent-brand="claude"/);
+  assert.match(brandedInspector, /class="agent-target-icon"[^>]*data-agent-brand="claude"[^>]*><svg class="agent-brand-svg"/);
+
+  const { resolveDispatchTargetAgent } = await import('../src/agents/agent-target.mjs');
+  const claudeAgent = { agentId: 'orca-claude', name: 'claude-code', canWake: true };
+  const codexAgent = { agentId: 'orca-codex', name: 'codex-cli', canWake: true };
+  assert.equal(resolveDispatchTargetAgent({
+    agents: [claudeAgent],
+    sceneId: 'cart',
+  })?.brand, 'claude');
+  assert.equal(resolveDispatchTargetAgent({
+    agents: [claudeAgent, codexAgent],
+    sceneId: 'checkout',
+  }), null);
+  assert.equal(resolveDispatchTargetAgent({
+    agents: [claudeAgent, codexAgent],
+    boardOwners: { cart: { agentId: 'orca-claude' } },
+    sceneId: 'cart',
+  })?.agentId, 'orca-claude');
+  assert.equal(resolveDispatchTargetAgent({
+    agents: [claudeAgent, codexAgent],
+    selectedAgentId: 'orca-codex',
+    sceneId: 'checkout',
+  })?.brand, 'codex');
+
+  const sheetWithTargetHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: {
+      loaded: true,
+      projectId: 'proj-mall',
+      items: [pendingItem],
+      summary: deriveSheetSummary({ items: [pendingItem] }),
+      delivery: { phase: 'idle', message: '', inFlight: false },
+      bindingSummary: { bound: false },
+      selectedItemId: null,
+      styleReplies: new Map(),
+    },
+    targetMode: 'auto',
+    agents: [claudeAgent, codexAgent],
+    selectedTargetAgentId: 'orca-codex',
+  }));
+  assert.match(sheetWithTargetHtml, /data-target-agent-brand="codex"/);
+  assert.match(sheetWithTargetHtml, /class="agent-target-icon"[^>]*data-agent-brand="codex"[^>]*><svg class="agent-brand-svg"/);
 });
 
 test('#71 useChangeSheet 支持连发排队（isDirect 不被 waiting 阻塞）与 ETag 冲突自动重试撤回', async t => {

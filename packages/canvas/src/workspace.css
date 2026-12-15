@@ -348,11 +348,47 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: var(--spacing-sm);
+  justify-content: center;
+  gap: 6px;
   block-size: var(--field-height);
   min-block-size: var(--field-height);
   padding: 0 var(--spacing-sm);
   font: var(--typography-body-sm);
+}
+.workspace-connection[data-connected="false"] {
+  gap: var(--spacing-xs);
+  padding-inline: var(--spacing-sm);
+}
+.workspace-toast-anchor {
+  position: absolute;
+  inset-inline: var(--workspace-gutter);
+  inset-block-end: calc(100% + 12px);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.workspace-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  max-inline-size: min(440px, calc(100vw - 2 * var(--workspace-gutter)));
+  padding: 6px 14px;
+  font: var(--typography-body-sm);
+}
+.workspace-toast-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-toast-action.ui-button {
+  flex: none;
+  block-size: auto;
+  min-block-size: 20px;
+  padding: 0 var(--spacing-xs);
+  font: var(--typography-label);
+  white-space: nowrap;
 }
 
 .scene-nav-item .ui-list-icon { color: var(--colors-text-secondary); }
