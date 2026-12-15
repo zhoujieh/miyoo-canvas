@@ -587,6 +587,7 @@
 
   let canvas = false, canvasInteractive = false, canvasTool = 'preview', canvasZoomShortcuts = false, editTarget, editHit, canvasHover;
   let restoring = 0, locatingElement = false, mode = false, disclosureAction = 0;
+  let hostSpace = false, modifierPick = false, modifierPickPress = false, lastPointerClient = null, pendingEditTarget = null, pendingEnterEdit = false;
   let canvasMetrics={x:0,y:0,sx:1,sy:1,dpr:window.devicePixelRatio||1};
   function nestedMetrics(record) {
     const rect=record.frame.getBoundingClientRect(), sx=rect.width/record.frame.offsetWidth, sy=rect.height/record.frame.offsetHeight;
@@ -726,7 +727,9 @@
     const selectionStyle = document.createElement('style');
     selectionStyle.textContent = `
     :root[data-miyoo-comment-pointer], :root[data-miyoo-comment-pointer] * { cursor: none !important; }
-    :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-tool="comment"]) [data-miyoo-canvas-hover] { outline: 1px dashed #9533ec !important; outline-offset: -1px !important; }
+    :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-pick="true"]),
+    :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-pick="true"]) * { cursor: crosshair !important; }
+    :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-tool="comment"], [data-miyoo-canvas-pick="true"]) [data-miyoo-canvas-hover] { outline: 1px dashed #9533ec !important; outline-offset: -1px !important; }
   `;
     (document.head || document.documentElement).append(selectionStyle);
   }
@@ -913,6 +916,69 @@
     canvasHover = element;
     canvasHover?.setAttribute('data-miyoo-canvas-hover', '');
   }
+  const hasPickModifier = event => Boolean((event.metaKey || event.ctrlKey) && !event.altKey);
+  const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
+  const isZoomWheel = event => Boolean((event.metaKey || event.ctrlKey) && !event.altKey);
+  const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
+  function isEditableNode(node) {
+    if (!node || typeof node !== 'object') return false;
+    if (typeof node.isContentEditable === 'boolean') {
+      if (node.isContentEditable) return true;
+      return Boolean(node.matches?.(editableSelector));
+    }
+    return Boolean(node.matches?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
+  }
+  function isEditableEvent(event) {
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+    if (path?.length) {
+      const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
+      if (primary) {
+        if (typeof primary.isContentEditable === 'boolean') {
+          if (primary.isContentEditable) return true;
+          return path.some(node => node && Boolean(node.matches?.(editableSelector))) || Boolean(primary.closest?.(editableSelector));
+        }
+        return path.some(isEditableNode) || Boolean(primary.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
+      }
+    }
+    const target = event.target === window || event.target === document ? document.activeElement : event.target;
+    return isEditableNode(target) || Boolean(target?.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
+  }
+  function canvasPointToScreen(clientX, clientY) {
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || clientX < 0 || clientY < 0 || clientX >= innerWidth || clientY >= innerHeight) return null;
+    const x = canvasMetrics.x + clientX * canvasMetrics.sx;
+    const y = canvasMetrics.y + clientY * canvasMetrics.sy;
+    const clip = canvasMetrics.clip;
+    if (clip && (x < clip.left || x >= clip.right || y < clip.top || y >= clip.bottom)) return null;
+    return { x, y };
+  }
+  function setSpaceOverlay(active) {
+    hostSpace = Boolean(active);
+    if (hostSpace) {
+      modifierPickPress = false;
+      setCanvasPick(false);
+      setCanvasHover(null);
+      clearCommentPointer();
+    }
+    for (const record of nestedFrames.values()) nestedPost(record, 'canvas-space', { active: hostSpace });
+  }
+  function setCanvasPick(active) {
+    const next = Boolean(active && canvas && binding && canvasInteractive && canvasTool === 'preview' && !space && !hostSpace && !restoring);
+    if (modifierPick !== next) {
+      modifierPick = next;
+      if (next) document.documentElement?.setAttribute?.('data-miyoo-canvas-pick', 'true');
+      else document.documentElement?.removeAttribute?.('data-miyoo-canvas-pick');
+      for (const record of nestedFrames.values()) nestedPost(record, 'canvas-pick', { active: next });
+    }
+    if (!next) {
+      if (canvasTool === 'preview') setCanvasHover(null);
+      return;
+    }
+    if (lastPointerClient && !canvasHover) {
+      const hit = targetAt(lastPointerClient.x, lastPointerClient.y);
+      const picked = hit && !nestedFrames.has(hit) ? pickedElementFromNode(hit) : null;
+      setCanvasHover(picked);
+    }
+  }
   // 仅向已绑定的父画布发送当前文档的像素坐标。与元素级 inspect-hover 独立。
   let pointerFrame = 0, pointerOwner, pointerPoint;
   function clearCommentPointer() {
@@ -924,7 +990,7 @@
     signal('comment-pointer', { point: null });
   }
   function pointerEnabled() {
-    return canvas && binding && canvasInteractive && canvasTool === 'comment' && !space && !restoring &&
+    return canvas && binding && canvasInteractive && canvasTool === 'comment' && !space && !hostSpace && !restoring &&
       !document.hidden && canvasMetrics.clip;
   }
   // 镜头瞬移时，浏览器可能把按下交给父页 iframe 元素，只将松开发给子页。
@@ -978,17 +1044,33 @@
   document.addEventListener('visibilitychange', clearCommentPointer);
 
   function setCanvasTool(tool) {
-    if (canvasTool === tool) return;
+    if (canvasTool === tool) {
+      if (document.documentElement) document.documentElement.dataset.miyooCanvasTool = tool;
+      return;
+    }
     cancelRelease();
-    editTarget?.removeAttribute('data-miyoo-canvas-selected');
-    editTarget = null;
-    editHit = null;
-    clearSharedOutlines();
-    renderMeasurement();
+    const keepSelection = tool === 'edit' && ((pendingEditTarget && pendingEditTarget === editTarget) || (pendingEnterEdit && activeNested));
+    pendingEditTarget = null;
+    pendingEnterEdit = false;
+    modifierPickPress = false;
+    if (!keepSelection) {
+      editTarget?.removeAttribute('data-miyoo-canvas-selected');
+      editTarget = null;
+      editHit = null;
+      activeNested = null;
+      clearSharedOutlines();
+      renderMeasurement();
+    }
     setCanvasHover(null);
     clearCommentPointer();
     canvasTool = tool;
-    for (const record of nestedFrames.values()) nestedPost(record,'setCanvasTool',{tool});
+    if (tool !== 'preview') {
+      modifierPick = false;
+      document.documentElement?.removeAttribute?.('data-miyoo-canvas-pick');
+    }
+    for (const record of nestedFrames.values()) {
+      nestedPost(record, 'setCanvasTool', { tool, ...(keepSelection && record === activeNested ? { preserveSelection: true } : null) });
+    }
     mode = tool === 'comment';
     document.documentElement.dataset.miyooCanvasTool = tool;
     if (mode) {
@@ -999,23 +1081,35 @@
     }
   }
 
-  function changeCanvasTool(tool) {
-    if (canvasTool === tool) return;
+  function changeCanvasTool(tool, options) {
+    if (canvasTool === tool) {
+      if (document.documentElement) document.documentElement.dataset.miyooCanvasTool = tool;
+      return;
+    }
     disclosureAction += 1;
     locatingElement = false;
     suppressTouchClick = false;
+    if (options?.preserveSelection) {
+      if (editTarget) pendingEditTarget = editTarget;
+      if (activeNested) pendingEnterEdit = true;
+    }
     setCanvasTool(tool);
     renderOverlay();
   }
 
-  function pickedElement(event) {
-    const element = event.composedPath().find(node => node instanceof Element);
+  function pickedElementFromNode(element) {
+    if (!(element instanceof Element) || element.closest?.(miyooOverlaySelector)) return null;
     // Icons and inline spans inside a control are selected as their control.
-    return element?.closest('button,a,input,textarea,select,[role="button"]')
-      || element?.closest('svg') || element;
+    return element.closest?.('button,a,input,textarea,select,[role="button"]')
+      || element.closest?.('svg') || element;
   }
 
-  function selectForEdit(el, selector, locating = false) {
+  function pickedElement(event) {
+    const element = event.composedPath().find(node => node instanceof Element);
+    return pickedElementFromNode(element);
+  }
+
+  function selectForEdit(el, selector, locating = false, options = null) {
     if (!el?.style) return null;
     clearSharedOutlines();
     activeNested=null;
@@ -1024,10 +1118,12 @@
     editTarget = el;
     editTarget.setAttribute('data-miyoo-canvas-selected','');
     locatingElement = locating;
+    pendingEditTarget = options?.enterEdit ? el : null;
+    pendingEnterEdit = false;
     mountSurface();
     renderOverlay();
     const element = describe(el, selector);
-    signal('inspect-select',{ element });
+    signal('inspect-select', { element, ...(options?.enterEdit ? { enterEdit: true } : null) });
     return element;
   }
   function selectForHit(el) {
@@ -1561,8 +1657,23 @@
     signal('annotation-add', { anchor: context(el,x,y), point: { x,y,width:innerWidth,height:innerHeight } });
   }
 
+  let pinch = null, gestureScale, lastZoomWheel = -Infinity;
+  function zoomScreenPoint(clientX, clientY) {
+    if (canvasMetrics.clip) return canvasPointToScreen(clientX, clientY);
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+    return { x: canvasMetrics.x + clientX * canvasMetrics.sx, y: canvasMetrics.y + clientY * canvasMetrics.sy };
+  }
+  function pinchSample(event) {
+    if (event.touches?.length !== 2) return null;
+    const [a, b] = event.touches;
+    const point = zoomScreenPoint((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    if (point && distance > 0) return { ...point, distance };
+    return null;
+  }
+
   window.addEventListener('pointermove', event => {
-    if (!canvas || canvasTool === 'preview' || space || restoring || event.composedPath().includes(host)) return;
+    if (!canvas || canvasTool === 'preview' || space || hostSpace || restoring || event.composedPath().includes(host)) return;
     const el = canvasTool === 'comment' ? pickedElement(event) : event.composedPath().find(node => node instanceof Element);
     if (canvasHover === el) return;
     signal('inspect-hover', { element: el ? describe(el, undefined, false) : null });
@@ -1571,7 +1682,66 @@
   for (const type of ['pointerdown','pointerup','mousedown','mouseup',
     'pointermove','click','dblclick','auxclick','contextmenu','dragstart']) {
     window.addEventListener(type, event => {
-      if (!canvas || canvasTool === 'preview' || restoring || event.composedPath().includes(host)) return;
+      if (!canvas || restoring || event.composedPath().includes(host)) return;
+      if (space || hostSpace) {
+        setCanvasHover(null);
+        setCanvasPick(false);
+        block(event);
+        return;
+      }
+      if (canvasTool === 'preview') {
+        if (type === 'pointermove') {
+          lastPointerClient = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
+            ? { x: event.clientX, y: event.clientY } : null;
+          if (canvasInteractive && hasPickModifier(event) && (!canvasMetrics.clip || canvasPointToScreen(event.clientX, event.clientY))) {
+            setCanvasPick(true);
+            const hit = event.composedPath().find(node => node instanceof Element);
+            const el = hit && !nestedFrames.has(hit) ? pickedElementFromNode(hit) : null;
+            setCanvasHover(el);
+          } else {
+            setCanvasPick(false);
+          }
+          return;
+        }
+        const primary = event.button === 0 || (type === 'pointerup' && event.pointerType === 'touch');
+        const modifierActive = canvasInteractive && hasPickModifier(event);
+        if ((primary && modifierActive) || (modifierPickPress && type !== 'contextmenu')) {
+          if (type === 'pointerdown' || type === 'mousedown') {
+            modifierPickPress = true;
+            block(event);
+            return;
+          }
+          const picking = type === 'click' || type === 'auxclick' || (type === 'pointerup' && event.pointerType === 'touch');
+          if (!picking) {
+            block(event);
+            return;
+          }
+          if (type === 'click' && event.pointerType === 'touch') {
+            block(event);
+            return;
+          }
+          if (type === 'pointerup' && event.pointerType === 'touch') {
+            suppressTouchClick = true;
+            setTimeout(() => { suppressTouchClick = false; }, 700);
+          }
+          if (type === 'click' || type === 'auxclick' || type === 'pointerup') modifierPickPress = false;
+          block(event);
+          const el = pickedElement(event);
+          setCanvasHover(null);
+          setCanvasPick(false);
+          if (el) selectForEdit(el, undefined, false, { enterEdit: true });
+          return;
+        }
+        if (type === 'click' && event.button === 0 && !event.altKey && !event.shiftKey && !event.defaultPrevented && canvasInteractive) {
+          const target = event.composedPath().find(node => node instanceof Element);
+          const match = target && !target.closest?.(miyooOverlaySelector) ? findMatchingLinkAnchor(target) : null;
+          if (match) {
+            block(event);
+            signal('follow-link', { edgeId: match.id });
+          }
+        }
+        return;
+      }
       const picking = type === 'click' || (type === 'pointerup' && event.pointerType === 'touch');
       if (type !== 'pointermove' && !picking) { block(event); return; }
       if (type === 'click' && event.pointerType === 'touch') { block(event); return; }
@@ -1587,18 +1757,108 @@
     },{capture:true,passive:false});
   }
 
-  for (const type of ['touchstart','touchmove','touchend','touchcancel','wheel']) {
+  window.addEventListener('wheel', event => {
+    if (!canvas) return;
+    if (space || hostSpace) {
+      setCanvasHover(null);
+      block(event);
+      return;
+    }
+    if (canvasInteractive && isZoomWheel(event)) {
+      const point = zoomScreenPoint(event.clientX, event.clientY);
+      const now = performance.now();
+      if (point && !event.defaultPrevented && (event.cancelable || now - lastZoomWheel <= 160)) {
+        lastZoomWheel = now;
+        setCanvasHover(null);
+        for (const record of nestedFrames.values()) nestedPost(record, 'clearHover');
+        block(event);
+        signal('canvas-zoom', { x: point.x, y: point.y, deltaY: event.deltaY, deltaMode: event.deltaMode, pageHeight: innerHeight });
+        return;
+      }
+    } else {
+      lastZoomWheel = -Infinity;
+    }
+    if (canvasTool !== 'preview') block(event);
+  }, { capture: true, passive: false });
+
+  for (const type of ['touchstart','touchmove','touchend','touchcancel']) {
     window.addEventListener(type, event => {
-      if (canvas && canvasTool !== 'preview' && !space) block(event);
-    }, {capture:true,passive:false});
+      if (!canvas) return;
+      if (space || hostSpace) {
+        setCanvasHover(null);
+        block(event);
+        return;
+      }
+      if (canvasInteractive) {
+        if (type === 'touchstart') {
+          if (event.touches.length > 2) {
+            if (pinch) { block(event); suppressTouchClick = true; setTimeout(() => { suppressTouchClick = false; }, 700); pinch = null; }
+            return;
+          }
+          const sample = pinchSample(event);
+          if (sample) {
+            pinch = sample;
+            gestureScale = undefined;
+            setCanvasHover(null);
+            block(event);
+            return;
+          }
+        } else if (type === 'touchmove' && pinch) {
+          block(event);
+          const next = pinchSample(event);
+          if (next) {
+            signal('canvas-zoom', { x: pinch.x, y: pinch.y, factor: next.distance / pinch.distance, dx: next.x - pinch.x, dy: next.y - pinch.y });
+            pinch = next;
+          }
+          return;
+        } else if ((type === 'touchend' || type === 'touchcancel') && pinch) {
+          block(event);
+          suppressTouchClick = true;
+          setTimeout(() => { suppressTouchClick = false; }, 700);
+          pinch = null;
+          return;
+        }
+      }
+      if (canvasTool !== 'preview') block(event);
+    }, { capture: true, passive: false });
   }
+  window.addEventListener('gesturestart', event => {
+    if (!canvas || !canvasInteractive) return;
+    if (!zoomScreenPoint(event.clientX, event.clientY)) return;
+    setCanvasHover(null);
+    block(event);
+    if (!pinch) gestureScale = 1;
+  }, { capture: true, passive: false });
+  window.addEventListener('gesturechange', event => {
+    if (!canvas || !canvasInteractive) return;
+    if (pinch) { block(event); return; }
+    if (!gestureScale) return;
+    block(event);
+    const point = zoomScreenPoint(event.clientX, event.clientY);
+    if (!point || !Number.isFinite(event.scale) || event.scale <= 0) return;
+    signal('canvas-zoom', { x: point.x, y: point.y, factor: event.scale / gestureScale });
+    gestureScale = event.scale;
+  }, { capture: true, passive: false });
+  window.addEventListener('gestureend', event => {
+    if (!canvas || !canvasInteractive) return;
+    if (pinch || gestureScale) block(event);
+    gestureScale = undefined;
+  }, { capture: true, passive: false });
   window.addEventListener('pointerout', event => {
-    if (!event.relatedTarget) setCanvasHover(null);
-  },true);
+    if (!event.relatedTarget) {
+      lastPointerClient = null;
+      setCanvasPick(false);
+      setCanvasHover(null);
+    }
+  }, true);
 
   window.addEventListener('keydown', event => {
-    if (!canvasInteractive || event.code === 'Space') return;
-    forwardCanvasKey(event,signal);
+    if (!canvasInteractive || isSpaceKey(event)) return;
+    if (canvasTool === 'preview' && !space && !hostSpace && hasPickModifier(event) &&
+        (event.key === 'Meta' || event.key === 'Control')) {
+      setCanvasPick(true);
+    }
+    forwardCanvasKey(event, signal);
   }, true);
 
   function forwardCanvasKey(event,send) {
@@ -1614,8 +1874,7 @@
       return;
     }
     const picking=canvasTool!=='preview', key=event.key.toLowerCase();
-    const input=event.composedPath().some(node=>node.isContentEditable||
-      node.matches?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]'));
+    const input=isEditableEvent(event);
     if (input && key !== 'escape') return;
     if (canvasZoomShortcuts && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
       const zoom = key === '0' ? 'zoom-fit' : key === '-' || key === '−' ? 'zoom-out'
@@ -1633,7 +1892,7 @@
       return;
     }
     if (event.isTrusted && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
-      ((picking && key==='escape') || (!input && (key==='v'||key==='c'||(picking&&key==='z'))))) {
+      ((picking && key==='escape') || (!input && (key==='v'||key==='c')))) {
       block(event);
       send('shortcut',{key});
     } else if (picking && key!=='tab' && !event.metaKey && !event.ctrlKey) block(event);
@@ -1643,8 +1902,7 @@
     if (!canvas || !canvasInteractive || canvasTool !== 'edit' || event.defaultPrevented ||
         !event.isTrusted || event.isComposing || event.repeat || event.altKey || !event.shiftKey ||
         event.ctrlKey === event.metaKey || event.key.toLowerCase() !== 'z' ||
-        event.composedPath().some(node=>node.isContentEditable||
-          node.matches?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]'))) return;
+        isEditableEvent(event)) return;
     block(event);
     signal('shortcut',{key:'undo-style',redo:true});
   }, true);
@@ -1906,6 +2164,8 @@
     nestedPost(record,'setCanvasTool',{tool:canvasTool});
     nestedPost(record,'canvas-zoom-shortcuts',{active:canvasZoomShortcuts});
     nestedPost(record,'canvas-metrics',{active:canvasInteractive,metrics:nestedMetrics(record)});
+    nestedPost(record,'canvas-space',{active:space||hostSpace});
+    nestedPost(record,'canvas-pick',{active:modifierPick});
     nestedPost(record,'syncAnchors',{notes:nestedNotes(record)});
   }
 
@@ -2027,13 +2287,14 @@
         if (element?.selector) element.selector = nestedSelector(record, element.selector);
         pending.resolve(result);
       }
-    } else if (data.type === 'inspect-select' && canvasTool === 'edit') {
-      activeNested=record;
-      editTarget?.removeAttribute('data-miyoo-canvas-selected');editTarget=null;editHit=null;
+    } else if (data.type === 'inspect-select' && (canvasTool === 'edit' || data.enterEdit === true)) {
+      activeNested = record;
+      if (data.enterEdit === true) pendingEnterEdit = true;
+      editTarget?.removeAttribute('data-miyoo-canvas-selected'); editTarget = null; editHit = null;
       renderMeasurement();
-      for (const other of nestedFrames.values()) if (other !== record) nestedPost(other,'clearSelection');
+      for (const other of nestedFrames.values()) if (other !== record) nestedPost(other, 'clearSelection');
       const element = data.element && { ...data.element, selector: nestedSelector(record, data.element.selector) };
-      signal('inspect-select', { element });
+      signal('inspect-select', { element, ...(data.enterEdit === true ? { enterEdit: true } : null) });
     } else if (data.type === 'comment-pointer' && pointerEnabled() && record.synced) {
       const point = data.point;
       if (point === null) {
@@ -2057,8 +2318,15 @@
       scheduleAnchors();
     } else if (data.type === 'shortcut') {
       signal('shortcut', { key: data.key, redo: data.redo });
+    } else if (data.type === 'canvas-zoom') {
+      signal('canvas-zoom', {
+        x: data.x, y: data.y, deltaY: data.deltaY, deltaMode: data.deltaMode,
+        pageHeight: data.pageHeight, factor: data.factor, dx: data.dx, dy: data.dy,
+      });
+    } else if (data.type === 'follow-link') {
+      signal('follow-link', { edgeId: data.edgeId });
     } else if (data.type === 'space') {
-      signal('space', { active: data.active === true });
+      signal('space', { active: data.active === true, ...(data.reason ? { reason: data.reason } : null) });
     }
   }
 
@@ -2118,12 +2386,22 @@
     setInspectMode({ active }) {
       changeCanvasTool(active ? 'edit' : 'preview');
     },
-    setCanvasTool({ tool }) {
+    setCanvasTool({ tool, preserveSelection }) {
       if (!['preview','edit','comment'].includes(tool)) throw new Error('画布工具无效');
-      changeCanvasTool(tool);
+      changeCanvasTool(tool, { preserveSelection });
     },
     'canvas-zoom-shortcuts'({ active }) {
       setCanvasZoomShortcuts(active === true);
+    },
+    'canvas-space'({ active }) {
+      setSpaceOverlay(active === true);
+    },
+    'canvas-pick'({ active }) {
+      setCanvasPick(active === true);
+    },
+    clearHover() {
+      setCanvasHover(null);
+      for (const record of nestedFrames.values()) nestedPost(record, 'clearHover');
     },
     'canvas-metrics'({ active, metrics }) {
       if (!metrics || !(metrics.sx > 0 && metrics.sy > 0 && metrics.dpr > 0)) return;
@@ -2306,6 +2584,7 @@
 
       for (const node of root.querySelectorAll('script,noscript,iframe,picture > source,' + miyooOverlaySelector)) node.remove();
       root.removeAttribute('data-miyoo-comment-pointer');
+      root.removeAttribute('data-miyoo-canvas-pick');
       for (const node of root.querySelectorAll('[data-miyoo-canvas-hover],[data-miyoo-canvas-selected]')) {
         node.removeAttribute('data-miyoo-canvas-hover');
         node.removeAttribute('data-miyoo-canvas-selected');
@@ -2973,6 +3252,9 @@
     if (binding) send({ type, ...binding, ...detail });
   }
   window.addEventListener('pagehide', () => {
+    modifierPickPress = false;
+    setCanvasPick(false);
+    releaseSpace('hidden');
     changeCanvasTool('preview');
     resetAllStyles();
     clearLinkAnchors();
@@ -2981,21 +3263,46 @@
     canvas = false;
   });
   let space = false;
-  function releaseSpace() {
-    if (!space) return;
+  function releaseSpace(reason = 'keyup') {
+    const active = space || (reason === 'keyup' && hostSpace);
     space = false;
-    signal('space', { active: false });
+    if (reason === 'keyup') hostSpace = false;
+    for (const record of nestedFrames.values()) nestedPost(record, 'canvas-space', { active: false });
+    if (active) signal('space', { active: false, reason });
   }
   window.addEventListener('keydown', event => {
-    if (!binding || !canvasInteractive || event.code !== 'Space' || event.altKey || event.ctrlKey || event.metaKey ||
-        event.isComposing || event.defaultPrevented || event.target.closest?.('input,textarea,select,button,a,[contenteditable],[role="button"]')) return;
-    event.preventDefault();
+    if (!binding || !canvasInteractive || !isSpaceKey(event) || event.altKey || event.ctrlKey || event.metaKey ||
+        event.isComposing || event.defaultPrevented || isEditableEvent(event)) return;
+    block(event);
     clearCommentPointer();
-    space = true;
-    signal('space', { active: true });
+    setCanvasPick(false);
+    setCanvasHover(null);
+    if (!space) {
+      space = true;
+      for (const record of nestedFrames.values()) nestedPost(record, 'canvas-space', { active: true });
+      signal('space', { active: true });
+    }
   }, true);
-  window.addEventListener('keyup', event => { if (event.code === 'Space') releaseSpace(); });
-  window.addEventListener('blur', releaseSpace);
+  window.addEventListener('keyup', event => {
+    if (isSpaceKey(event)) releaseSpace('keyup');
+    if (canvasTool === 'preview' && (!hasPickModifier(event) || event.key === 'Meta' || event.key === 'Control')) {
+      modifierPickPress = false;
+      setCanvasPick(false);
+    }
+  }, true);
+  window.addEventListener('blur', () => {
+    modifierPickPress = false;
+    setCanvasPick(false);
+    setCanvasHover(null);
+    releaseSpace('blur');
+  });
+  document.addEventListener?.('visibilitychange', () => {
+    if (!document.hidden) return;
+    modifierPickPress = false;
+    setCanvasPick(false);
+    setCanvasHover(null);
+    releaseSpace('hidden');
+  });
 
   let pageObserver;
   window.addEventListener('message', async event => {
@@ -3196,6 +3503,39 @@
       out.push({ id: entry.id, anchor: { ...entry.anchor, selector: parsed.innerSelector, route: undefined } });
     }
     return out;
+  }
+
+  function resolveLinkElement(anchor) {
+    if (!anchor || typeof anchor !== 'object' || !anchorRouteMatches(anchor.route)) return null;
+    const selector = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
+    if (parseNestedLinkSelector(selector)) return null;
+    if (selector) return find(selector);
+    if (typeof anchor.text === 'string' && anchor.text.trim()) return resolveLinkByText(anchor.text);
+    if (anchor.point) return resolveLinkByPoint(anchor.point);
+    return null;
+  }
+
+  function findMatchingLinkAnchor(target) {
+    if (!(target instanceof Element) || !linkAnchorEntries.length) return null;
+    const matches = [];
+    for (const entry of linkAnchorEntries) {
+      if (typeof entry?.id !== 'string') continue;
+      const el = resolveLinkElement(entry.anchor);
+      if (!el || !isLinkTargetVisible(el)) continue;
+      if (el === target || el.contains(target)) matches.push({ id: entry.id, el });
+    }
+    if (!matches.length) return null;
+    if (matches.length === 1) return matches[0];
+    matches.sort((a, b) => {
+      if (a.el !== b.el) {
+        if (b.el.contains(a.el)) return -1;
+        if (a.el.contains(b.el)) return 1;
+      }
+      const ra = a.el.getBoundingClientRect();
+      const rb = b.el.getBoundingClientRect();
+      return (ra.width * ra.height) - (rb.width * rb.height);
+    });
+    return matches[0];
   }
 
   function measureLinkAnchor(entry, viewport) {

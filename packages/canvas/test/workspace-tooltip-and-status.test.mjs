@@ -72,6 +72,15 @@ test('右侧操作栏所有工具按钮统一使用全局 Tooltip 且不保留�
   for (const button of buttons) {
     assert.equal(/\btitle=/.test(button), false, `工具按钮不应保留原生 title：${button}`);
   }
+  assert.match(buttons[0], /aria-label="选择 \/ 交互"/);
+  assert.match(buttons[0], /aria-keyshortcuts="V"/);
+  assert.match(buttons[0], /aria-pressed="true"/);
+  assert.match(buttons[1], /aria-label="属性编辑"/);
+  assert.equal(/\baria-keyshortcuts=/.test(buttons[1]), false, '属性编辑开关不绑定快捷键');
+  assert.match(buttons[2], /aria-label="添加标注"/);
+  assert.match(buttons[2], /aria-keyshortcuts="C"/);
+  assert.match(markup, /data-glyph="MousePointer2"/);
+  assert.match(markup, /data-glyph="PaintbrushVertical"/);
   const source = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
   assert.equal(/keepFocus/.test(source), false, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
   assert.match(source, /<Tooltip\b[^>]*\bplacement="start"[^>]*\bcontent="聚焦当前页面"/);

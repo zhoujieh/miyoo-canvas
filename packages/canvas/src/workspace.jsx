@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, u
 import { createRoot } from 'react-dom/client';
 import { Center, Drawer, HStack, LayoutPanel, ResizeHandle, SegmentedControl, SegmentedControlItem, Text, Theme, VStack, neutralTheme, percent, pixel, useResizable } from './ui/controls';
 import { Canvas } from './canvas/canvas';
-import { useBoardBridges } from './board/board-bridge';
+import { subscribeAllBridgeInspections, useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { mergeConnectedAndPresence, resolveDispatchTargetAgent, selectChangeSheetTarget } from './agents/agent-target.mjs';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
@@ -245,13 +245,26 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
   const history = usePropertyHistory(data, patchDocument);
   const boardMoves = useBoardMoves(data, model, patchDocument);
   const board = model.boards.get(selected);
+  function handlePickElement({ boardId: pickedBoardId, enterEdit } = {}) {
+    if (pickedBoardId && pickedBoardId !== selected) {
+      if (selected) bridges.get(selected)?.request?.('clearSelection').catch(() => {});
+      selectBoard(pickedBoardId);
+    }
+    if (enterEdit || mode !== 'edit') {
+      review.leave();
+      setShowingBoard(false);
+      setMode('edit');
+    }
+    setInspectorOpen(true);
+  }
+
   const styles = useStyleDrafts({
     bridges,
     board,
     locateBoard,
     mode,
     active: canvasActive,
-    onPick: () => setInspectorOpen(true),
+    onPick: handlePickElement,
     onSyncDraftChange: changeSheet.syncStyleChange,
     onSyncNoteChange: changeSheet.syncStyleNote,
     onSyncClearDrafts: changeSheet.clearPendingStyleDrafts,
@@ -364,8 +377,6 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     return true;
   }
 
-  const frame = styles.frame;
-  const frameKey = frame?.documentKey;
   function restoreCanvas(redo) {
     const order = redo ? 'redoOrder' : 'undoOrder';
     if (history.pending || boardMoves.pending) return true;
@@ -379,17 +390,16 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (key === 'undo-style') return restoreCanvas(redo);
     if (key === 'escape' && (clearSelectedChangeItem() || styles.dismissSelection() || review.dismissExpanded())) return true;
     if (key === 'escape') return escapeInspector();
-    if (key === 'z' && mode !== 'preview') return changeMode('preview');
-    if (key === 'v') return changeMode('edit');
+    if (key === 'v' && mode !== 'preview') return changeMode('preview');
     if (key === 'c') return changeMode('comment');
     return false;
   };
   useEffect(() => {
-    if (!frameKey) return;
-    return frame.subscribeInspection(message => {
+    if (!canvasActive) return;
+    return subscribeAllBridgeInspections(bridges, (_boardId, _frame, message) => {
       if (message.type === 'shortcut') frameShortcut.current(message.key, message.redo);
     });
-  }, [frame, frameKey]);
+  }, [bridges, canvasActive]);
 
   const openHelp = () => setHelpOpen(true);
   useReviewShortcuts({

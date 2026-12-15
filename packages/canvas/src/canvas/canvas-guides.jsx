@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlignmentLayer } from '../ui/icons';
 import { MotionList } from '../ui/motion';
+import { editingEvent } from '../review/review-tools';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
 
 const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
@@ -101,7 +102,7 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
     const key = event => {
       if (event.key === 'Escape') { setSelected(null); return; }
       if (!selected || !['Delete', 'Backspace'].includes(event.key) || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
-      if (event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]')) return;
+      if (editingEvent(event)) return;
       event.preventDefault(); update(old => ({ ...old, lines: old.lines.filter(line => line.id !== selected) })); setSelected(null);
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);

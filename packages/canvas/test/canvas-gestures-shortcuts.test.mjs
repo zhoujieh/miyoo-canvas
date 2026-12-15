@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
+
+function makeNode({ tag = 'div', role = '', isContentEditable, matchesList = [], parent = null } = {}) {
+  const selectors = new Set(matchesList);
+  if (tag) selectors.add(tag.toLowerCase());
+  if (role) selectors.add(`[role="${role}"]`);
+  const node = {
+    tagName: tag.toUpperCase(),
+    localName: tag.toLowerCase(),
+    parentElement: parent,
+    ...(typeof isContentEditable === 'boolean' ? { isContentEditable } : {}),
+    matches(sel) {
+      return sel.split(',').some(part => {
+        const clean = part.trim();
+        if (clean === '[contenteditable]:not([contenteditable="false"])') return selectors.has('[contenteditable]:not([contenteditable="false"])');
+        return selectors.has(clean);
+      });
+    },
+    closest(sel) {
+      for (let cur = node; cur; cur = cur.parentElement) {
+        if (cur.matches(sel)) return cur;
+      }
+      return null;
+    },
+  };
+  return node;
+}
+
+function makeKeyEvent(key, { target = makeNode({ tag: 'div' }), path = null, metaKey = false, ctrlKey = false, shiftKey = false, altKey = false } = {}) {
+  let defaultPrevented = false;
+  return {
+    key,
+    metaKey,
+    ctrlKey,
+    shiftKey,
+    altKey,
+    isComposing: false,
+    repeat: false,
+    target,
+    get defaultPrevented() { return defaultPrevented; },
+    preventDefault() { defaultPrevented = true; },
+    ...(path ? { composedPath: () => path } : {}),
+  };
+}
+
+test('ReviewShortcuts 默认 V 常态与 Esc 回退，移除单键 Z 切换，并保护各类页面输入焦点', async () => {
+  const { dispatchReviewKeydown, editingEvent } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1. editingEvent 准确识别标准输入元素、ARIA 文本框与嵌套 contenteditable 岛
+  const input = makeNode({ tag: 'input', isContentEditable: false });
+  const textarea = makeNode({ tag: 'textarea', isContentEditable: false });
+  const select = makeNode({ tag: 'select', isContentEditable: false });
+  const ceTrue = makeNode({ tag: 'div', isContentEditable: true, matchesList: ['[contenteditable]:not([contenteditable="false"])'] });
+  const ceChild = makeNode({ tag: 'span', isContentEditable: true, parent: ceTrue });
+  const ceFalseIsland = makeNode({ tag: 'div', isContentEditable: false, parent: ceTrue });
+  const searchbox = makeNode({ tag: 'div', role: 'searchbox', isContentEditable: false });
+  const spinbutton = makeNode({ tag: 'div', role: 'spinbutton', isContentEditable: false });
+  const plainBtn = makeNode({ tag: 'button', isContentEditable: false });
+
+  for (const el of [input, textarea, select, ceTrue, ceChild, searchbox, spinbutton]) {
+    assert.equal(editingEvent({ target: el, composedPath: () => [el] }), true, el.localName);
+  }
+  assert.equal(editingEvent({ target: ceFalseIsland, composedPath: () => [ceFalseIsland, ceTrue] }), false);
+  assert.equal(editingEvent({ target: plainBtn, composedPath: () => [plainBtn] }), false);
+
+  // 2. V 回到默认常态、单键 Z 不再切换模式、Cmd+Z 仅 edit 态保留、Esc 逐层退出、输入框内屏蔽 V/C/Z
+  const calls = [];
+  const actions = (mode = 'edit') => ({
+    active: true,
+    mode,
+    changeMode: next => calls.push(['mode', next]),
+    togglePanels: () => calls.push(['panels']),
+    openHelp: () => calls.push(['help']),
+    dismissExpanded: () => false,
+    dismissInspector: () => false,
+    restore: redo => { calls.push(['restore', redo]); return true; },
+  });
+
+  const vFromEdit = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromEdit, actions('edit'), () => false), true);
+  assert.equal(vFromEdit.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'preview']);
+
+  const vFromPreview = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromPreview, actions('preview'), () => false), false);
+  assert.equal(vFromPreview.defaultPrevented, false);
+
+  const zPlain = makeKeyEvent('z');
+  assert.equal(dispatchReviewKeydown(zPlain, actions('edit'), () => false), false);
+  assert.equal(zPlain.defaultPrevented, false);
+  assert.equal(calls.length, 0);
+
+  const cmdZ = makeKeyEvent('z', { metaKey: true });
+  assert.equal(dispatchReviewKeydown(cmdZ, actions('edit'), () => false), true);
+  assert.deepEqual(calls.pop(), ['restore', false]);
+
+  const escFromComment = makeKeyEvent('Escape');
+  assert.equal(dispatchReviewKeydown(escFromComment, actions('comment'), () => false), true);
+  assert.deepEqual(calls.pop(), ['mode', 'preview']);
+
+  // 3. 输入框内按 V / C 不误触模式切换
+  for (const editableTarget of [input, textarea, ceChild, searchbox]) {
+    const ev = makeKeyEvent('v', { target: editableTarget, path: [editableTarget] });
+    assert.equal(dispatchReviewKeydown(ev, actions('edit'), () => false), false);
+    assert.equal(ev.defaultPrevented, false);
+    const ec = makeKeyEvent('c', { target: editableTarget, path: [editableTarget] });
+    assert.equal(dispatchReviewKeydown(ec, actions('preview'), () => false), false);
+    assert.equal(ec.defaultPrevented, false);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('ShortcutGuide 保持 22 行并与 V 常态、Cmd+点击拾取及工具栏一致', async () => {
+  const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const markup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
+  const rows = [...markup.matchAll(/class="ui-shortcut-row"/g)];
+  assert.equal(rows.length, 22, '快捷键一览保持 22 行');
+  assert.match(markup, /进入属性编辑，点选画板内元素/);
+  assert.match(markup, /回到选择 \/ 交互常态/);
+  assert.doesNotMatch(markup, /回到预览/);
+  assert.doesNotMatch(markup, /aria-label="Z"/);
+});
+
+test('subscribeAllBridgeInspections 自动跟踪所有已挂载画板并忽略未就绪帧', async () => {
+  const { subscribeAllBridgeInspections } = await loadBundledModule('src/board/board-bridge.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const listeners = new Set();
+  const frameListeners = new Map();
+  const makeFrame = key => {
+    const subs = new Set();
+    frameListeners.set(key, subs);
+    return {
+      documentKey: key,
+      subscribeInspection(fn) {
+        subs.add(fn);
+        return () => subs.delete(fn);
+      },
+      emit(msg) { for (const fn of subs) fn(msg); },
+    };
+  };
+  const f1 = makeFrame('k1');
+  const f2 = makeFrame('k2');
+  const pendingFrame = makeFrame(undefined);
+  const map = new Map([['b1', f1], ['pending', pendingFrame]]);
+  const bridges = {
+    entries: () => map.entries(),
+    subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const received = [];
+  const stop = subscribeAllBridgeInspections(bridges, (boardId, _frame, msg) => received.push([boardId, msg]));
+  f1.emit({ type: 'follow-link', edgeId: 'e1' });
+  pendingFrame.emit({ type: 'follow-link', edgeId: 'e0' });
+  assert.deepEqual(received, [['b1', { type: 'follow-link', edgeId: 'e1' }]]);
+
+  // 动态挂载第二块画板，应立即收到其消息
+  map.set('b2', f2);
+  for (const fn of listeners) fn();
+  f2.emit({ type: 'canvas-zoom', x: 10, y: 20, deltaY: -10 });
+  assert.equal(received.length, 2);
+  assert.equal(received[1][0], 'b2');
+
+  // 卸载 b1 后清理监听
+  map.delete('b1');
+  for (const fn of listeners) fn();
+  assert.equal(frameListeners.get('k1').size, 0);
+  stop();
+  assert.equal(frameListeners.get('k2').size, 0);
+});

@@ -6,6 +6,7 @@ import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
 import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
+import { subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, editingEvent } from '../review/review-tools';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
@@ -23,6 +24,13 @@ import { EmptyState } from '../ui';
 const zoomStep = 1.25;
 const defaultCamera = { x: 0, y: 0, s: 0.6 };
 const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
+
+function broadcastBridgeCommand(bridges, cmd, payload, excludeFrame = null) {
+  for (const [, targetFrame] of bridges.entries()) {
+    if (!targetFrame?.ready || targetFrame === excludeFrame) continue;
+    void targetFrame.request(cmd, payload).catch(() => {});
+  }
+}
 
 function commandZoom(event) {
   if (!event.metaKey || event.ctrlKey || event.altKey) return;
@@ -74,10 +82,34 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   const [pointer, setPointer] = useState(null);
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
+  const spacePanRef = useRef(false);
+  const hostPickRef = useRef(false);
   const stopCamera = useCallback(() => {
     cancelAnimationFrame(clusterZoom.current);
     area.current?.removeAttribute('data-camera-moving');
   }, []);
+  const setSpacePan = useCallback((next, sourceFrame = null) => {
+    const viewport = area.current;
+    const activeSpace = Boolean(next);
+    if (activeSpace) {
+      setPointer(null);
+      viewport?.setAttribute('data-space-pan', '');
+    } else {
+      viewport?.removeAttribute('data-space-pan');
+    }
+    if (spacePanRef.current === activeSpace && !sourceFrame) return;
+    spacePanRef.current = activeSpace;
+    broadcastBridgeCommand(bridges, 'canvas-space', { active: activeSpace }, activeSpace ? sourceFrame : null);
+  }, [bridges]);
+  const setHostPick = useCallback(next => {
+    const activePick = Boolean(next);
+    if (hostPickRef.current === activePick) return;
+    hostPickRef.current = activePick;
+    broadcastBridgeCommand(bridges, 'canvas-pick', { active: activePick });
+  }, [bridges]);
+  useEffect(() => {
+    if (!active || mode !== 'preview') setHostPick(false);
+  }, [active, mode, setHostPick]);
   const boardGesture = useRef(null);
   const suppressBoardClick = useRef(false);
   const restore = useRef(restoreCanvas);
@@ -268,12 +300,6 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
 
   const selectedFrame = live.get(selected) === 'live' ? bridges.get(selected) : null;
   const selectedDocument = selectedFrame?.documentKey;
-  useEffect(() => {
-    if (!active || !selectedDocument) return;
-    return selectedFrame.subscribeInspection(message => {
-      if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) runZoomCommand(message.key);
-    });
-  }, [active, selectedFrame, selectedDocument, runZoomCommand]);
 
   const select = useCallback((id, user = true) => {
     behavior.current = 'free';
@@ -284,6 +310,42 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     select(id, false);
     fitView('focus', id, animate ?? true);
   }, [select, fitView]);
+
+  const canvasBridgeRef = useRef(null);
+  canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan };
+  useEffect(() => {
+    if (!active) return;
+    return subscribeAllBridgeInspections(bridges, (boardId, frame, message) => {
+      const current = canvasBridgeRef.current;
+      const viewport = area.current;
+      if (!current || !viewport) return;
+      if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
+        current.runZoomCommand(message.key);
+      } else if (message.type === 'canvas-zoom' && Number.isFinite(message.x) && Number.isFinite(message.y)) {
+        const unit = message.deltaMode === 1 ? 16 : message.deltaMode === 2 ? (message.pageHeight || viewport.clientHeight) : 1;
+        const factor = Number.isFinite(message.factor)
+          ? message.factor
+          : Math.exp(Math.max(-4, Math.min(4, -message.deltaY * unit * 0.005)));
+        if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+        current.stopCamera();
+        broadcastBridgeCommand(bridges, 'clearHover', undefined, frame);
+        const rect = viewport.getBoundingClientRect();
+        current.zoomAt(previous => previous * factor, message.x - rect.left, message.y - rect.top, message.dx ?? 0, message.dy ?? 0);
+      } else if (message.type === 'follow-link' && typeof message.edgeId === 'string') {
+        if (current.mode !== 'preview' || viewport.hasAttribute('data-space-pan')) return;
+        const edge = current.edges.find(item => item.id === message.edgeId && item.from === boardId);
+        if (edge) current.follow(edge.to);
+      } else if (message.type === 'space' && typeof message.active === 'boolean') {
+        if (message.active) {
+          current.setSpacePan(true, frame);
+        } else {
+          const keep = message.reason === 'blur' && document.hasFocus?.() &&
+            (document.activeElement === viewport || Boolean(gesture.current?.space));
+          if (!keep) current.setSpacePan(false);
+        }
+      }
+    });
+  }, [active, bridges]);
 
   const focused = useRef(null);
   useLayoutEffect(() => {
@@ -346,7 +408,8 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     const viewport = area.current;
     const controller = new AbortController();
     const options = { capture: true, signal: controller.signal };
-    const releaseSpace = () => viewport.removeAttribute('data-space-pan');
+    const releaseSpace = () => setSpacePan(false);
+    const releaseModPick = () => setHostPick(false);
     window.addEventListener('keydown', event => {
       if (event.defaultPrevented || composingEvent(event) || editingEvent(event) ||
         document.querySelector('dialog[open]') || event.target.closest?.('[role="menu"]')) return;
@@ -367,16 +430,23 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         event.preventDefault();
         runZoomCommand(command);
       }
+      if ((event.key === 'Meta' || event.key === 'Control') && !event.altKey && (event.metaKey || event.ctrlKey) &&
+          viewport.dataset.mode === 'preview' && !viewport.hasAttribute('data-space-pan')) {
+        setHostPick(true);
+      }
       if (!isSpaceKey(event) || event.altKey || event.ctrlKey || event.metaKey ||
           (!viewport.matches(':hover') && !viewport.contains(event.target)) ||
-          event.target.closest?.('button,a,[role="button"]')) return;
+          (event.target.closest?.('button,a,[role="button"]') && !event.target.closest?.('.board-title, .board-hit-target'))) return;
       event.preventDefault();
-      setPointer(null);
-      viewport.setAttribute('data-space-pan', '');
+      releaseModPick();
+      setSpacePan(true);
     }, options);
-    window.addEventListener('keyup', event => { if (isSpaceKey(event)) releaseSpace(); }, options);
-    window.addEventListener('blur', releaseSpace, options);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) releaseSpace(); }, options);
+    window.addEventListener('keyup', event => {
+      if (isSpaceKey(event)) releaseSpace();
+      if (event.key === 'Meta' || event.key === 'Control') releaseModPick();
+    }, options);
+    window.addEventListener('blur', () => { releaseSpace(); releaseModPick(); }, options);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseSpace(); releaseModPick(); } }, options);
     viewport.addEventListener('pointermove', event => {
       lastPointer.current = { x: event.clientX, y: event.clientY };
     }, options);
@@ -391,6 +461,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       },
       zoom({ x, y, factor, dx, dy }) {
         stopCamera();
+        broadcastBridgeCommand(bridges, 'clearHover');
         const rect = viewport.getBoundingClientRect();
         zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
       },
@@ -404,11 +475,12 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       onOtherWheel(event) {
         if (event.target.closest?.('[data-canvas-controls]') || event.metaKey || event.ctrlKey) return;
         event.preventDefault();
+        if (viewport.hasAttribute('data-space-pan')) return;
         if (!boardGesture.current?.dragging) pan(-event.deltaX, -event.deltaY);
       },
     });
-    return () => { controller.abort(); stopZoom(); releaseSpace(); };
-  }, [active, pan, runZoomCommand, zoomAt]);
+    return () => { controller.abort(); stopZoom(); releaseSpace(); releaseModPick(); };
+  }, [active, bridges, pan, runZoomCommand, setHostPick, setSpacePan, stopCamera, zoomAt]);
 
   useEffect(() => {
     const updateAlt = event => {
@@ -527,7 +599,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
     if (space) event.preventDefault();
     if (review.draft?.type === 'add') stopCamera();
-    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, blank: !space };
+    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, blank: !space, space };
     event.currentTarget.setPointerCapture(event.pointerId);
     event.currentTarget.focus({ preventScroll: true });
   }

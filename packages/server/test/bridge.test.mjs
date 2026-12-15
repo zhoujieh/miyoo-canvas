@@ -1463,3 +1463,382 @@ test('容器桥 openPage 优先入参 urlPath、缺省/空串回退静态 url �
   assert.equal(pushSignals().length, countAfterLegacy);
   assert.equal(currentHref, 'https://example.com/external');
 });
+
+function gestureBridge() {
+  const origin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
+  const canvasOrigin = 'https://canvas.example';
+  const winListeners = new Map();
+  const docListeners = new Map();
+  const signals = [];
+  const replies = [];
+  const openCalls = [];
+  const parent = {
+    postMessage(msg) {
+      if (msg.type === 'response') replies.push(msg);
+      else signals.push(msg);
+    },
+  };
+
+  class MockElement {
+    constructor({ id = '', tag = 'div', attrs = {}, rect = { left: 10, top: 10, width: 100, height: 40 }, isContentEditable = false, role = '' } = {}) {
+      this.id = id;
+      this.localName = tag;
+      this.tagName = tag.toUpperCase();
+      this.classList = [];
+      this.children = [];
+      this.parentElement = null;
+      this.isConnected = true;
+      this.isContentEditable = isContentEditable;
+      this._attrs = new Map(Object.entries(attrs));
+      if (role) this._attrs.set('role', role);
+      this._rect = { ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height, x: rect.left, y: rect.top };
+      this.style = style();
+      this.scrollWidth = rect.width;
+      this.clientWidth = rect.width;
+      this.scrollHeight = rect.height;
+      this.clientHeight = rect.height;
+    }
+    set parent(node) { this.parentElement = node; }
+    append(...nodes) {
+      for (const node of nodes) {
+        if (node && typeof node === 'object') {
+          node.parentElement = this;
+          this.children.push(node);
+        }
+      }
+    }
+    hasAttribute(name) { return this._attrs.has(name); }
+    getAttribute(name) { return this._attrs.get(name) ?? null; }
+    setAttribute(name, val = '') { this._attrs.set(name, String(val)); }
+    removeAttribute(name) { this._attrs.delete(name); }
+    toggleAttribute(name, force) {
+      const next = force === undefined ? !this._attrs.has(name) : Boolean(force);
+      if (next) this._attrs.set(name, '');
+      else this._attrs.delete(name);
+      return next;
+    }
+    matches(selector) {
+      return selector.split(',').some(part => {
+        const s = part.trim();
+        if (!s) return false;
+        if (s === 'a[href]') return this.localName === 'a' && this._attrs.has('href');
+        if (s === '[contenteditable]:not([contenteditable="false"])') return this._attrs.has('contenteditable') && this._attrs.get('contenteditable') !== 'false';
+        if (s.startsWith('#')) return '#' + this.id === s;
+        const roleMatch = /^\[role="([^"]+)"\]$/.exec(s);
+        if (roleMatch) return this._attrs.get('role') === roleMatch[1];
+        const attrMatch = /^\[([^\]=]+)\]$/.exec(s);
+        if (attrMatch) return this._attrs.has(attrMatch[1]);
+        return this.localName === s;
+      });
+    }
+    closest(selector) {
+      for (let cur = this; cur; cur = cur.parentElement) {
+        if (cur.matches(selector)) return cur;
+      }
+      return null;
+    }
+    contains(other) {
+      for (let cur = other; cur; cur = cur.parentElement) {
+        if (cur === this) return true;
+      }
+      return false;
+    }
+    getBoundingClientRect() { return this._rect; }
+    getClientRects() { return [this._rect]; }
+    attachShadow() { return { append() {} }; }
+  }
+
+  const documentElement = new MockElement({ tag: 'html', rect: { left: 0, top: 0, width: 390, height: 844 } });
+  const body = new MockElement({ tag: 'body', rect: { left: 0, top: 0, width: 390, height: 844 } });
+  documentElement.append(body);
+  const normalBtn = new MockElement({ id: 'normal-btn', tag: 'button', rect: { left: 20, top: 20, width: 120, height: 40 } });
+  normalBtn.textContent = '普通按钮';
+  const linkedBtn = new MockElement({ id: 'linked-btn', tag: 'button', rect: { left: 20, top: 80, width: 120, height: 40 } });
+  linkedBtn.textContent = '去详情页';
+  const linkAnchor = new MockElement({ id: 'ext-link', tag: 'a', attrs: { href: '/detail', target: '_blank' }, rect: { left: 20, top: 140, width: 120, height: 40 } });
+  linkAnchor.textContent = '详情链接';
+  const textInput = new MockElement({ id: 'page-input', tag: 'input', rect: { left: 20, top: 200, width: 200, height: 36 } });
+  const textArea = new MockElement({ id: 'page-textarea', tag: 'textarea', rect: { left: 20, top: 250, width: 200, height: 60 } });
+  const selectEl = new MockElement({ id: 'page-select', tag: 'select', rect: { left: 20, top: 320, width: 200, height: 36 } });
+  const editableDiv = new MockElement({ id: 'page-ce', tag: 'div', attrs: { contenteditable: 'true' }, isContentEditable: true, rect: { left: 20, top: 370, width: 200, height: 40 } });
+  const ceFalseChild = new MockElement({ id: 'ce-island', tag: 'div', attrs: { contenteditable: 'false' }, isContentEditable: false, rect: { left: 25, top: 375, width: 40, height: 20 } });
+  editableDiv.append(ceFalseChild);
+  const roleTextbox = new MockElement({ id: 'role-textbox', tag: 'div', role: 'textbox', rect: { left: 20, top: 430, width: 200, height: 36 } });
+  const allElements = [normalBtn, linkedBtn, linkAnchor, textInput, textArea, selectEl, editableDiv, ceFalseChild, roleTextbox];
+  for (const el of [normalBtn, linkedBtn, linkAnchor, textInput, textArea, selectEl, editableDiv, roleTextbox]) body.append(el);
+
+  const hitAt = (x, y) => {
+    for (let i = allElements.length - 1; i >= 0; i -= 1) {
+      const r = allElements[i]._rect;
+      if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return allElements[i];
+    }
+    return body;
+  };
+
+  let hidden = false;
+  const documentObj = {
+    documentElement,
+    body,
+    get hidden() { return hidden; },
+    activeElement: body,
+    title: 'Gestures',
+    readyState: 'loading',
+    currentScript: { dataset: { miyooCanvasOrigin: canvasOrigin, miyooBoard: 'b1' } },
+    elementFromPoint: (x, y) => hitAt(x, y),
+    elementsFromPoint: (x, y) => [hitAt(x, y), body, documentElement],
+    querySelector: sel => allElements.find(el => el.matches(sel)) ?? null,
+    querySelectorAll: sel => allElements.filter(el => el.matches(sel)),
+    addEventListener(name, fn) {
+      if (!docListeners.has(name)) docListeners.set(name, []);
+      docListeners.get(name).push(fn);
+    },
+    createElement: tag => new MockElement({ tag }),
+    styleSheets: [],
+  };
+
+  const windowObj = {
+    parent,
+    origin,
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    open(url, target) { openCalls.push([url, target]); return null; },
+    addEventListener(name, fn) {
+      if (!winListeners.has(name)) winListeners.set(name, []);
+      winListeners.get(name).push(fn);
+    },
+    removeEventListener() {},
+  };
+
+  runInNewContext(source, {
+    Element: MockElement,
+    window: windowObj,
+    document: documentObj,
+    URL,
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    performance: globalThis.performance,
+    location: { href: `${origin}/home`, pathname: '/home', search: '', hash: '' },
+    history: { state: null, back() {}, forward() {}, go() {}, pushState() {}, replaceState() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: fn => { fn(); return 1; },
+    cancelAnimationFrame() {},
+    devicePixelRatio: 1,
+    CSS: { escape: s => s, supports: () => true },
+    crypto: globalThis.crypto,
+    getComputedStyle: el => el.style ?? style(),
+  });
+
+  const emitWindow = (name, props = {}) => {
+    const path = props.composedPath ? props.composedPath() : (props.target ? [props.target, body, documentElement] : [documentObj, windowObj]);
+    let defaultPrevented = false;
+    let stopped = false;
+    let stoppedImmediate = false;
+    const event = {
+      type: name,
+      button: 0,
+      isTrusted: true,
+      cancelable: true,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      repeat: false,
+      isComposing: false,
+      ...props,
+      get defaultPrevented() { return defaultPrevented; },
+      get propagationStopped() { return stopped; },
+      get immediateStopped() { return stoppedImmediate; },
+      preventDefault() { defaultPrevented = true; },
+      stopPropagation() { stopped = true; },
+      stopImmediatePropagation() { stoppedImmediate = true; },
+      composedPath: () => path,
+    };
+    for (const fn of winListeners.get(name) ?? []) {
+      fn(event);
+      if (stoppedImmediate) break;
+    }
+    return event;
+  };
+
+  let reqId = 0;
+  const send = data => {
+    for (const fn of winListeners.get('message') ?? []) {
+      fn({
+        source: parent,
+        origin: canvasOrigin,
+        data: { channel: 'miyoo-bridge/1', frameId: 'f1', token: 't1', ...data },
+      });
+    }
+  };
+  const request = async (cmd, payload) => {
+    const id = `r-${++reqId}`;
+    await send({ type: 'request', id, cmd, payload });
+    return replies.find(item => item.id === id);
+  };
+
+  return {
+    send,
+    request,
+    emitWindow,
+    signals,
+    openCalls,
+    documentObj,
+    documentElement,
+    setHidden(value) { hidden = value; },
+    elements: { normalBtn, linkedBtn, linkAnchor, textInput, textArea, selectEl, editableDiv, ceFalseChild, roleTextbox },
+  };
+}
+
+test('bridge #49: 默认 V 态支持 Cmd 悬停拾取与 Cmd+Click 拦截跳转进入编辑，普通点击仅命中连线入口时跳转', async () => {
+  const b = gestureBridge();
+  await b.send({ type: 'init' });
+  await b.send({ type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 0, left: 0 }, isPc: false, stackEnabled: true });
+  await b.request('canvas-metrics', {
+    active: true,
+    metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
+  });
+  await b.request('syncLinkAnchors', {
+    anchors: [{ id: 'edge-1', anchor: { route: '/home', selector: '#linked-btn' } }],
+  });
+
+  // 1. 普通点击未连线按钮：不阻止默认行为、不发 follow-link/inspect-select
+  const normalClick = b.emitWindow('click', { target: b.elements.normalBtn });
+  assert.equal(normalClick.defaultPrevented, false);
+  assert.equal(b.signals.filter(m => m.type === 'follow-link').length, 0);
+  assert.equal(b.signals.filter(m => m.type === 'inspect-select').length, 0);
+
+  // 2. 普通点击已连线按钮：拦截原事件并发出 follow-link
+  const linkedClick = b.emitWindow('click', { target: b.elements.linkedBtn });
+  assert.equal(linkedClick.defaultPrevented, true);
+  assert.equal(linkedClick.immediateStopped, true);
+  assert.equal(b.signals.filter(m => m.type === 'follow-link').at(-1).edgeId, 'edge-1');
+
+  // 3. Cmd 悬停高亮元素与十字拾取态，松开 Cmd 高亮和拾取态消失
+  b.emitWindow('pointermove', { target: b.elements.linkAnchor, clientX: 50, clientY: 150, metaKey: true });
+  assert.equal(b.documentElement.getAttribute('data-miyoo-canvas-pick'), 'true');
+  assert.equal(b.elements.linkAnchor.hasAttribute('data-miyoo-canvas-hover'), true);
+  b.emitWindow('keyup', { key: 'Meta', metaKey: false });
+  assert.equal(b.documentElement.hasAttribute('data-miyoo-canvas-pick'), false);
+  assert.equal(b.elements.linkAnchor.hasAttribute('data-miyoo-canvas-hover'), false);
+
+  // 4. Cmd+Click <a href target="_blank">：拦截全部鼠标阶段与链接跳转，直接 enterEdit，并在切 edit 时保留选中态
+  const down = b.emitWindow('pointerdown', { target: b.elements.linkAnchor, clientX: 50, clientY: 150, metaKey: true });
+  const mdown = b.emitWindow('mousedown', { target: b.elements.linkAnchor, clientX: 50, clientY: 150, metaKey: true });
+  const up = b.emitWindow('pointerup', { target: b.elements.linkAnchor, clientX: 50, clientY: 150, metaKey: true });
+  const clk = b.emitWindow('click', { target: b.elements.linkAnchor, clientX: 50, clientY: 150, metaKey: true });
+  for (const ev of [down, mdown, up, clk]) assert.equal(ev.defaultPrevented, true);
+  assert.equal(b.openCalls.length, 0);
+  assert.equal(b.signals.filter(m => m.type === 'push-page').length, 0);
+  assert.equal(b.signals.filter(m => m.type === 'follow-link').length, 1);
+  const picked = b.signals.filter(m => m.type === 'inspect-select').at(-1);
+  assert.equal(picked.enterEdit, true);
+  assert.equal(picked.element.selector, '#ext-link');
+  assert.equal(b.elements.linkAnchor.hasAttribute('data-miyoo-canvas-selected'), true);
+
+  // 宿主随即下发 setCanvasTool({ tool: 'edit' })，不能清掉刚刚 Cmd 点选的元素
+  await b.request('setCanvasTool', { tool: 'edit' });
+  assert.equal(b.elements.linkAnchor.hasAttribute('data-miyoo-canvas-selected'), true);
+
+  // 切回默认 preview 时，Cmd+Click 已连线按钮同样直接进入编辑而非跳转
+  await b.request('setCanvasTool', { tool: 'preview' });
+  assert.equal(b.elements.linkAnchor.hasAttribute('data-miyoo-canvas-selected'), false);
+  b.emitWindow('pointerdown', { target: b.elements.linkedBtn, clientX: 40, clientY: 90, ctrlKey: true });
+  b.emitWindow('click', { target: b.elements.linkedBtn, clientX: 40, clientY: 90, ctrlKey: true });
+  assert.equal(b.signals.filter(m => m.type === 'follow-link').length, 1);
+  assert.equal(b.signals.filter(m => m.type === 'inspect-select').at(-1).element.selector, '#linked-btn');
+});
+
+test('bridge #49: 空格抓手最高优先级、跨 iframe blur/hidden 恢复与 Cmd+滚轮缩放收起高亮', async () => {
+  const b = gestureBridge();
+  await b.send({ type: 'init' });
+  await b.request('canvas-metrics', {
+    active: true,
+    metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
+  });
+
+  // 1. 按下空格：阻止默认滚动，发出 space { active: true }，清理悬停高亮并拦截后续点击和滚轮
+  b.emitWindow('pointermove', { target: b.elements.normalBtn, clientX: 40, clientY: 30, metaKey: true });
+  assert.equal(b.elements.normalBtn.hasAttribute('data-miyoo-canvas-hover'), true);
+
+  const spaceDown = b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.documentObj.body });
+  assert.equal(spaceDown.defaultPrevented, true);
+  assert.deepEqual(b.signals.filter(m => m.type === 'space').at(-1).active, true);
+  assert.equal(b.elements.normalBtn.hasAttribute('data-miyoo-canvas-hover'), false);
+
+  const blockedClick = b.emitWindow('click', { target: b.elements.normalBtn });
+  const blockedZoomWheel = b.emitWindow('wheel', { target: b.elements.normalBtn, clientX: 40, clientY: 30, deltaY: -120, metaKey: true });
+  assert.equal(blockedClick.defaultPrevented, true);
+  assert.equal(blockedZoomWheel.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'canvas-zoom').length, 0);
+
+  // 松开空格：keyup 恢复
+  b.emitWindow('keyup', { key: ' ', code: 'Space' });
+  const spaceUp = b.signals.filter(m => m.type === 'space').at(-1);
+  assert.equal(spaceUp.active, false);
+  assert.equal(spaceUp.reason, 'keyup');
+
+  // 2. 失焦（blur）和页面隐藏（visibilitychange）不会卡死在抓手态
+  b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.documentObj.body });
+  b.emitWindow('blur');
+  const spaceBlur = b.signals.filter(m => m.type === 'space').at(-1);
+  assert.equal(spaceBlur.active, false);
+  assert.equal(spaceBlur.reason, 'blur');
+
+  b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.documentObj.body });
+  b.setHidden(true);
+  for (const fn of b.docListeners?.get('visibilitychange') ?? []) fn({});
+  b.emitWindow('blur');
+
+  // 3. preview 态普通滚轮透传页面滚动，Cmd/Ctrl+滚轮拦截浏览器缩放并转发坐标到宿主同时收起 hover
+  b.emitWindow('pointermove', { target: b.elements.normalBtn, clientX: 40, clientY: 30, metaKey: true });
+  assert.equal(b.elements.normalBtn.hasAttribute('data-miyoo-canvas-hover'), true);
+  const normalWheel = b.emitWindow('wheel', { target: b.elements.normalBtn, clientX: 40, clientY: 30, deltaY: 100 });
+  assert.equal(normalWheel.defaultPrevented, false);
+
+  const zoomWheel = b.emitWindow('wheel', { target: b.elements.normalBtn, clientX: 40, clientY: 30, deltaY: -100, deltaMode: 0, metaKey: true });
+  assert.equal(zoomWheel.defaultPrevented, true);
+  assert.equal(b.elements.normalBtn.hasAttribute('data-miyoo-canvas-hover'), false);
+  const zoomSignal = b.signals.filter(m => m.type === 'canvas-zoom').at(-1);
+  assert.equal(zoomSignal.x, 120);
+  assert.equal(zoomSignal.y, 95);
+  assert.equal(zoomSignal.deltaY, -100);
+});
+
+test('bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返回默认常态且编辑区不拦截空格/V/Backspace', async () => {
+  const b = gestureBridge();
+  await b.send({ type: 'init' });
+  await b.request('canvas-metrics', {
+    active: true,
+    metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
+  });
+
+  // 1. 非编辑焦点下：单键 Z 不再转发 shortcut；V / C 正常转发
+  const zEv = b.emitWindow('keydown', { key: 'z', code: 'KeyZ', target: b.elements.normalBtn });
+  assert.equal(zEv.defaultPrevented, false);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 0);
+
+  const vEv = b.emitWindow('keydown', { key: 'v', code: 'KeyV', target: b.elements.normalBtn });
+  assert.equal(vEv.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').at(-1).key, 'v');
+
+  // 2. 在 edit 模式下将焦点放到各类输入框时，空格/V/Backspace 全部放行给输入框
+  await b.request('setCanvasTool', { tool: 'edit' });
+  for (const el of [b.elements.textInput, b.elements.textArea, b.elements.selectEl, b.elements.editableDiv, b.elements.roleTextbox]) {
+    for (const [key, code] of [[' ', 'Space'], ['v', 'KeyV'], ['c', 'KeyC'], ['Backspace', 'Backspace']]) {
+      const ev = b.emitWindow('keydown', { key, code, target: el });
+      assert.equal(ev.defaultPrevented, false, `${el.id} 中的 ${key} 不得被拦截`);
+    }
+  }
+  assert.equal(b.signals.filter(m => m.type === 'space').length, 0);
+  assert.equal(b.signals.filter(m => m.type === 'shortcut').length, 1);
+
+  // 3. contenteditable="false" 非编辑孤岛中，快捷键仍然正常生效
+  const ceFalseSpace = b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.elements.ceFalseChild });
+  assert.equal(ceFalseSpace.defaultPrevented, true);
+  assert.equal(b.signals.filter(m => m.type === 'space').at(-1).active, true);
+});

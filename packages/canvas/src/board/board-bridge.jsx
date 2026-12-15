@@ -240,6 +240,36 @@ export function useBridgeShell(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
 
+/**
+ * Subscribe an inspection callback across all currently mounted ready frames
+ * and automatically attach/detach as frames mount or unmount.
+ */
+export function subscribeAllBridgeInspections(bridges, listener) {
+  const subscriptions = new Map();
+  const sync = () => {
+    const liveFrames = new Set();
+    for (const [boardId, frame] of bridges.entries()) {
+      if (!frame?.documentKey) continue;
+      liveFrames.add(frame);
+      if (subscriptions.has(frame)) continue;
+      subscriptions.set(frame, frame.subscribeInspection(message => listener(boardId, frame, message)));
+    }
+    for (const [frame, unsub] of subscriptions) {
+      if (!liveFrames.has(frame)) {
+        unsub();
+        subscriptions.delete(frame);
+      }
+    }
+  };
+  sync();
+  const stopBridges = bridges.subscribe(sync);
+  return () => {
+    stopBridges();
+    for (const unsub of subscriptions.values()) unsub();
+    subscriptions.clear();
+  };
+}
+
 function validState(state, sandboxed) {
   return state && state.sandboxed === sandboxed && typeof state.route === 'string' &&
     Number.isFinite(state.scrollX) && Number.isFinite(state.scrollY) &&
@@ -441,10 +471,12 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       }
       const type = data.released === true ? 'comment-pointer-release' : data.type;
       for (const listener of inspectionListeners) listener({ type, point });
-    } else if (['inspect-select', 'shortcut', 'annotation-add'].includes(data.type)) {
+    } else if (['inspect-select', 'shortcut', 'annotation-add', 'canvas-zoom', 'follow-link'].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {
-      setSpace(data.active);
+      const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;
+      if (!keepSpace) setSpace(data.active);
+      for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'contextmenu' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
       const rect = iframe.getBoundingClientRect();
       iframe.closest('[data-board-surface]')?.dispatchEvent(new MouseEvent('contextmenu', {

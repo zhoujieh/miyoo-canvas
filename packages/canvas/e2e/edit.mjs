@@ -128,14 +128,14 @@ try {
     assert.equal(await b.evaluate(() => document.querySelector('[data-slot="status-agents"]').getBoundingClientRect().width), 0);
     await shot('p5a-preview');
     const originalRect = await planeRect();
-    await b.key('v');
+    await b.click(action('属性编辑'));
     await b.wait(inspectorPanel + ':not([inert])');
     assert.deepEqual(await planeRect(), originalRect);
     await shot('p5a-inspector');
     await b.click(action('关闭检查器'));
     await b.wait(inspectorPanel + '[inert]');
     assert.deepEqual(await planeRect(), originalRect);
-    await b.key('z');
+    await b.key('v');
     await b.click(scene + ' [data-testid="board-title-info"]');
     await b.wait(inspectorPanel + ':not([inert])');
     await b.key('Escape');
@@ -391,7 +391,7 @@ try {
     await b.click(trigger);
     await waitFor(async () => !(await b.query(commentRow(localNote.id))), '恢复原评论夹具，缺失的历史记录可收起');
     await b.focus(plane);
-    await b.key('v');
+    await b.click(action('属性编辑'));
     await mode('edit');
     await b.wait(titleInput);
     await shot('edit');
@@ -494,7 +494,7 @@ try {
     await visibleText('.workspace-inspector', '无法安全地撤销');
     assert.equal(await rawRead(canvas), externalTheme);
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await mode('preview');
     console.log('属性局部写盘、输入诊断、撤销重做和 schema CLI 通过');
 

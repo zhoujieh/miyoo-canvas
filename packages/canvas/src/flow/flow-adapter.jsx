@@ -84,7 +84,11 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
   const canGoBack = pressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
+  const display = live.get(id);
+  const source = sources.get(id);
+  const liveSurface = display === 'live' && Boolean(source) && !source.offline;
   const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
+  const directInteractive = liveSurface && (mode === 'preview' || mode === 'edit');
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
@@ -113,8 +117,8 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
-      <DeviceFrame board={board} source={sources.get(id)} display={live.get(id)}
-        interactive={active && pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
+      <DeviceFrame board={board} source={source} display={display}
+        interactive={active && (directInteractive || (pressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
         {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
         {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
         aria-label={'在画板上标注 ' + board.title} onClick={event => {
@@ -125,7 +129,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           onAnnotate(board, point);
         }} />}
       </DeviceFrame>
-      {!pressed && !onAnnotate && <button className="board-hit-target" type="button"
+      {!pressed && !onAnnotate && !directInteractive && <button className="board-hit-target" type="button"
         aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />

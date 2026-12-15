@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useBridgeUpdates } from '../board/board-bridge';
+import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
 import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, listBoards, lookupBoard, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
 
@@ -115,7 +115,7 @@ export function useStyleDrafts({
   }
 
   useLayoutEffect(() => {
-    setSelection(null);
+    setSelection(previous => previous?.boardId === boardId ? previous : null);
     setLocation(previous => previous?.boardId === boardId ? previous : null);
     setSharedCount(1);
   }, [boardId]);
@@ -125,19 +125,31 @@ export function useStyleDrafts({
   }, [boardId, key, element?.selector]);
 
   const shortcuts = useRef(null);
-  shortcuts.current = { onPick };
-  function selectionAt(frame, key, element) {
-    return { boardId, key, element, route: frame.state?.route, scrollX: frame.state?.scrollX ?? 0, scrollY: frame.state?.scrollY ?? 0 };
+  shortcuts.current = { onPick, mode, active };
+  function selectionAt(targetFrame, targetKey, targetElement, targetBoardId = boardId) {
+    return {
+      boardId: targetBoardId,
+      key: targetKey,
+      element: targetElement,
+      route: targetFrame.state?.route,
+      scrollX: targetFrame.state?.scrollX ?? 0,
+      scrollY: targetFrame.state?.scrollY ?? 0,
+    };
   }
   useEffect(() => {
-    if (!key) return;
-    return frame.subscribeInspection(message => {
-      if (message.type === 'inspect-select' && wantsInspect) {
-        setSelection(selectionAt(frame, key, message.element));
-        if (message.element) shortcuts.current.onPick();
-      }
+    if (!active) return;
+    return subscribeAllBridgeInspections(bridges, (targetBoardId, targetFrame, message) => {
+      if (message.type !== 'inspect-select') return;
+      if (!shortcuts.current.active) return;
+      const enterEdit = message.enterEdit === true;
+      if (shortcuts.current.mode !== 'edit' && !enterEdit) return;
+      const targetKey = targetFrame.documentKey;
+      if (!targetKey) return;
+      setLocation(null);
+      setSelection(selectionAt(targetFrame, targetKey, message.element, targetBoardId));
+      if (message.element) shortcuts.current.onPick({ boardId: targetBoardId, enterEdit });
     });
-  }, [frame, key, wantsInspect]);
+  }, [active, bridges]);
 
   function locate(page, target) {
     dismissSelection();

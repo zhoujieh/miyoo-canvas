@@ -38,7 +38,7 @@ async function writeDocument(project, name, data) {
 async function openInspector(b) {
   if (!await b.query(inspector)) {
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(plane + '[data-mode="preview"]');
     await b.click(first + ' .board-title');
   }
@@ -127,7 +127,7 @@ async function verifyFollow(b, origin, inspect, context, evidence) {
   const ready = async () => {
     await b.wait(frame + '[data-miyoo-bridge="ready"]');
     await b.focus(plane);
-    await b.key('v');
+    await b.click(action('属性编辑'));
     await b.wait(plane + '[data-mode="edit"]');
   };
   await ready();
@@ -238,7 +238,7 @@ async function resolveFieldSelector(b, { selector, label }) {
 async function editDrafts(b, reopen) {
   await b.wait(frame + '[data-miyoo-bridge="ready"]');
   await b.focus(plane);
-  await b.key('v');
+  await b.click(action('属性编辑'));
   await b.wait(plane + '[data-mode="edit"]');
   for (let number = 1; number <= 6; number++) {
     await chooseElement(b, number);
@@ -254,7 +254,7 @@ async function editDrafts(b, reopen) {
     }
   }
   await b.focus(plane);
-  await b.key('z');
+  await b.key('v');
   await b.wait(plane + '[data-mode="preview"]');
   await b.click(sheetTrigger);
   const headings = () => b.evaluate(() => [...document.querySelectorAll('[data-draft-heading]')].map(row =>
@@ -454,7 +454,7 @@ export async function verifyBoardContent(b, { snapshotOnly = false } = {}) {
 
 async function verifyFirstPick(b) {
   await b.focus(plane);
-  await b.key('v');
+  await b.click(action('属性编辑'));
   await b.wait(plane + '[data-mode="edit"]');
   await b.evaluate(selector => { window.miyooBeforePick = document.querySelector(selector); }, frame);
   await b.click(first + ' .board-title');
@@ -462,7 +462,7 @@ async function verifyFirstPick(b) {
   assert.equal(await b.evaluate(selector => document.querySelector(selector) === window.miyooBeforePick, frame), true,
     '选中和第一次元素点击保持同一个 iframe');
   await b.focus(plane);
-  await b.key('z');
+  await b.key('v');
   await b.wait(plane + '[data-mode="preview"]');
   await waitFor(async () => !await b.query(inspector), '元素点选后恢复预览机位');
 }
@@ -790,7 +790,7 @@ async function runDesignSession(output, inspect, selected, {
           const board = '[data-board="board-1"]';
           await b.wait(board + ' .board-title');
           await b.click(board + ' .board-title');
-          await b.key('v');
+          await b.click(action('属性编辑'));
           await b.wait('.canvas-plane[data-mode="edit"]');
           await chooseElement(b, 1, { hover: false });
           await b.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
@@ -934,7 +934,7 @@ async function runDesignSession(output, inspect, selected, {
               continue;
             } else if (state === 'S10') {
               await b.focus(plane);
-              await b.key('v');
+              await b.click(action('属性编辑'));
               await b.wait('#canvas-inspector[data-floating-side]:not([inert])');
               const point = await canvasBackground(b);
               await b.clickAt(...point);
@@ -1017,7 +1017,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.wait('[popover]:popover-open [role="menu"]');
               await inspect(b, { ...context, variant: 'zoom-menu' });
               await b.key('Escape');
-              const tool = action('编辑元素');
+              const tool = action('选择 / 交互');
               await b.mouse('mouseMoved', ...await b.point(tool), 'none');
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"][popover]:popover-open')]
                 .some(tip => !tip.closest('[inert]') && Number(getComputedStyle(tip).opacity) === 1)), '工具提示入场结束');
@@ -1063,7 +1063,7 @@ async function runDesignSession(output, inspect, selected, {
             } else if (state === 'S4a' || state === 'S4b') {
               await b.wait(frame + '[data-miyoo-bridge="ready"]');
               await b.focus(plane);
-              await b.key('v');
+              await b.click(action('属性编辑'));
               await b.wait(plane + '[data-mode="edit"]');
               await chooseElement(b, 1);
               const changed = await resolveFieldSelector(b, { label: '字号' });
@@ -1094,7 +1094,7 @@ async function runDesignSession(output, inspect, selected, {
               }
             } else if (state === 'S4c' || state === 'S21' || state === 'S22') {
               await b.focus(plane);
-              await b.key('v');
+              await b.click(action('属性编辑'));
               await b.wait(plane + '[data-mode="edit"]');
               await openInspector(b);
               assert.equal(await b.text('.inspector-title-label'), '购物车');

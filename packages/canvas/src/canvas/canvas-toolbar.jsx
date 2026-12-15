@@ -40,9 +40,11 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, mobile, ov
     : (overlays ? '隐藏侧栏和画布辅助内容' : '显示侧栏和画布辅助内容');
   return <section className="canvas-controls" data-viewport-edge="right" data-canvas-controls="" aria-label="画布工具">
     <ToolCapsule groups={[{ id: 'mode', label: '模式', actions: <>
-      <ModeTool label="预览 / 抓手" shortcut="Z" selected={mode === 'preview'} icon="Hand" onClick={() => onMode('preview')} />
-      <ModeTool label="编辑元素" shortcut="V" selected={mode === 'edit'} icon="MousePointer2"
-        onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} />
+      <ModeTool label="选择 / 交互" shortcut="V" selected={mode === 'preview'} icon="MousePointer2" onClick={() => onMode('preview')} />
+      <Tooltip focusTrigger="always" hasHoverIndication={false} placement="start" content="属性编辑">
+        <ToolButton label="属性编辑" selected={mode === 'edit'} icon="PaintbrushVertical"
+          onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} />
+      </Tooltip>
       <ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
         selected={mode === 'comment'} icon="MessageSquarePlus"
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} />
