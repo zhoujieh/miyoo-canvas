@@ -296,7 +296,7 @@
   flex-direction: column;
 }
 
-.change-sheet-row {
+.change-sheet-popover .change-sheet-row {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -306,7 +306,7 @@
   overflow-wrap: anywhere;
 }
 
-.change-sheet-row .comment-composer-bar {
+.change-sheet-popover .change-sheet-row .comment-composer-bar {
   background: var(--colors-surface);
 }
 
@@ -314,7 +314,7 @@
   margin-inline: 0;
 }
 
-.change-sheet-row[data-selected="true"] {
+.change-sheet-popover .change-sheet-row[data-selected="true"] {
   background: var(--fill-selected);
 }
 
