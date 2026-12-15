@@ -372,7 +372,9 @@ test('右上角全局设置菜单仅保留头像入口，先展开组件化菜�
   assert.match(menuSource, /<Dialog[\s\S]*global-settings-dialog/);
 
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu/);
+  assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*sections=\{globalSettingsSections\}/);
+  assert.match(workspaceSource, /id:\s*'a11y'[\s\S]*label:\s*'无障碍模式'[\s\S]*global-settings-a11y/);
+  assert.match(workspaceSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
 });
 
 test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {

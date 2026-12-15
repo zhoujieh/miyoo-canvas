@@ -49,6 +49,7 @@
   --colors-cursor-shadow: rgb(0 0 0 / 24%);
   --canvas-highlight: var(--colors-inspect);
 
+  --ui-font-scale: 1;
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
   --typography-mono-family: ui-monospace, 'SF Mono', Menlo, monospace;
   --typography-title-lg: 600 15px/22px var(--typography-family);
@@ -106,6 +107,32 @@
   --inspect-marker-size: 6px;
   --presence-dot-size: 6px;
   --empty-state-max-height: 96px;
+}
+
+:root[data-font-size="large"] {
+  --ui-font-scale: 1.15;
+  font-size: 115%;
+  --typography-title-lg: 600 17.25px/25.3px var(--typography-family);
+  --typography-title: 600 14.95px/23px var(--typography-family);
+  --typography-body: 400 14.95px/23px var(--typography-family);
+  --typography-label: 500 13.8px/18.4px var(--typography-family);
+  --typography-label-strong: 600 13.8px/18.4px var(--typography-family);
+  --typography-body-sm: 400 13.8px/18.4px var(--typography-family);
+  --typography-caption: 500 12.65px/16.1px var(--typography-family);
+  --typography-mono-sm: 400 12.65px/16.1px var(--typography-mono-family);
+}
+
+:root[data-font-size="xlarge"] {
+  --ui-font-scale: 1.3;
+  font-size: 130%;
+  --typography-title-lg: 600 19.5px/28.6px var(--typography-family);
+  --typography-title: 600 16.9px/26px var(--typography-family);
+  --typography-body: 400 16.9px/26px var(--typography-family);
+  --typography-label: 500 15.6px/20.8px var(--typography-family);
+  --typography-label-strong: 600 15.6px/20.8px var(--typography-family);
+  --typography-body-sm: 400 15.6px/20.8px var(--typography-family);
+  --typography-caption: 500 14.3px/18.2px var(--typography-family);
+  --typography-mono-sm: 400 14.3px/18.2px var(--typography-mono-family);
 }
 
 :root[data-theme="dark"] {

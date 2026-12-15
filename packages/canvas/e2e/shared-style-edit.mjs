@@ -129,12 +129,18 @@ try {
     }
 
     async function pointOf(boardId, route, selector) {
-      const [x, y, w, h] = await dom(route, selector => {
-        const rect = document.querySelector(selector).getBoundingClientRect();
+      const coords = await dom(route, selector => {
+        const el = document.querySelector(selector);
+        if (!el) return null;
+        const rect = el.getBoundingClientRect();
         return [rect.x + rect.width / 2, rect.y + rect.height / 2, innerWidth, innerHeight];
       }, selector);
+      if (!coords) return null;
+      const [x, y, w, h] = coords;
       return b.evaluate((sel, x, y, w, h) => {
-        const rect = document.querySelector(sel).getBoundingClientRect();
+        const frame = document.querySelector(sel);
+        if (!frame) return null;
+        const rect = frame.getBoundingClientRect();
         return [rect.x + x * rect.width / w, rect.y + y * rect.height / h];
       }, iframe(boardId), x, y, w, h);
     }
@@ -144,8 +150,10 @@ try {
       await b.key('v');
       await b.wait(plane + '[data-mode="edit"]');
       await b.wait(iframe(boardId) + '[data-interactive="true"]');
+      await delay(150);
       await waitFor(async () => {
         const point = await pointOf(boardId, route, selector);
+        if (!point) return false;
         await b.mouse('mouseMoved', ...point, 'none');
         await delay(150);
         await b.clickAt(...point);

@@ -520,17 +520,60 @@ try {
     await b.wait(commentPointerAvatar);
 
     await b.click(`${commentAuthorChip} button`);
-    const openProfileDialog = async () => {
-      const pt = await waitFor(() => b.evaluate(() => {
-        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === '个人信息' && node.getBoundingClientRect().width > 0);
+    const openMenuSection = async (label, readySelector, readyDescription) => {
+      const pt = await waitFor(() => b.evaluate(targetLabel => {
+        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === targetLabel && node.getBoundingClientRect().width > 0);
         if (!el) return null;
         const r = el.getBoundingClientRect();
         return [r.x + r.width / 2, r.y + r.height / 2];
-      }), '展开全局设置菜单项「个人信息」');
+      }, label), `展开全局设置菜单项「${label}」`);
       await b.clickAt(...pt);
-      await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[data-testid="global-settings-profile-panel"] input'))), '打开个人信息弹窗');
+      await waitFor(() => b.evaluate(sel => Boolean(document.querySelector(sel)), readySelector), readyDescription);
     };
-    await openProfileDialog();
+
+    // Issue #75: 默认不显示聚焦环，无障碍模式与字体大小通过顶栏菜单进入弹窗配置且持久化
+    const defaultModality = await b.evaluate(() => document.documentElement.dataset.inputModality);
+    assert.equal(defaultModality, 'pointer', '点击打开菜单后默认应为 pointer 模式');
+    const pointerOutlineWidth = await b.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--focus-outline-width').trim());
+    assert.equal(pointerOutlineWidth, '0px', '默认 pointer 模式下应抑制聚焦环 token');
+
+    const baseFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
+    await openMenuSection('无障碍模式', '[data-testid="global-settings-a11y"]', '打开无障碍模式弹窗');
+    await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="on"]');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'true'), '无障碍模式开启生效');
+    const a11yOutlineWidth = await b.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--focus-outline-width').trim());
+    assert.notEqual(a11yOutlineWidth, '0px', '开启无障碍模式后聚焦环应始终启用');
+    await b.key('Escape');
+
+    await b.click(`${commentAuthorChip} button`);
+    await openMenuSection('字体大小', '[data-testid="global-settings-font-size"]', '打开字体大小弹窗');
+    await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="large"]');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.fontSize === 'large'), '大号字体生效');
+    const largeFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
+    assert.ok(largeFontSize > baseFontSize, `大号字体应放大界面字号 (${largeFontSize} > ${baseFontSize})`);
+    await b.key('Escape');
+
+    await b.call('Page.reload');
+    await b.wait(plane);
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'true' && document.documentElement.dataset.fontSize === 'large'),
+      '刷新页面后无障碍模式与字体大小持久化保持生效');
+
+    await b.key('c');
+    await b.wait(commentAuthorChip);
+    await b.click(`${commentAuthorChip} button`);
+    await openMenuSection('无障碍模式', '[data-testid="global-settings-a11y"]', '重新打开无障碍模式弹窗');
+    await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="off"]');
+    await b.key('Escape');
+
+    await b.click(`${commentAuthorChip} button`);
+    await openMenuSection('字体大小', '[data-testid="global-settings-font-size"]', '重新打开字体大小弹窗');
+    await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="standard"]');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'false' && document.documentElement.dataset.fontSize === 'standard'),
+      '恢复默认无障碍与字体设置');
+    await b.key('Escape');
+
+    await b.click(`${commentAuthorChip} button`);
+    await openMenuSection('个人信息', '[data-testid="global-settings-profile-panel"] input', '打开个人信息弹窗');
     await b.click('[data-testid="global-settings-profile-panel"] input');
     await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input').select());
     await b.insert('阿杰');

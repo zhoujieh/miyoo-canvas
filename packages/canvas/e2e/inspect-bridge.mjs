@@ -27,7 +27,7 @@ const board = '[data-board="inspect"]';
 const iframe = board + ' .board-live-frame';
 const plane = '.canvas-plane';
 const pin = id => '[data-annotation-pin-id="' + id + '"]';
-const row = id => '[data-annotation-id="' + id + '"] .change-sheet-row-button';
+const row = id => '[data-annotation-id="' + id + '"] .comment-entry-body-button';
 const old = { id: 'legacy', scene: 'inspect', point: { x: 0.12, y: 0.8 }, scrollY: 0, device: { w: 390, h: 650 },
   text: '旧坐标标注', author: '验收', createdAt: '2026-12-09T12:00:00.000Z', status: 'open' };
 const annotations = async () => JSON.parse(await readFile(path.join(files, 'annotations.json'), 'utf8')).items;
@@ -147,7 +147,10 @@ try {
       await waitFor(async () => {
         const [x,y] = await screen(selector);
         await b.mouse('mouseMoved', x + shift++ % 2, y, 'none');
-        return dom(selector => getComputedStyle(document.querySelector(selector)).outline === 'rgb(149, 51, 236) dashed 1px', selector);
+        return dom(selector => {
+          const style = getComputedStyle(document.querySelector(selector));
+          return style.outlineWidth === '1px' && style.outlineStyle === 'dashed' && style.outlineColor === 'rgb(149, 51, 236)';
+        }, selector);
       }, '紫色虚线 ' + selector);
     };
 
@@ -354,7 +357,18 @@ try {
       const moved = await b.point(pin(scrolled.id));
       return Math.abs(moved[1] - before[1]) > 8;
     }, '容器滚动后锚点跟随元素');
-    await b.click(row(scrolled.id));
+    const clickRow = async id => {
+      const sel = row(id);
+      await b.evaluate(s => document.querySelector(s)?.scrollIntoView({ block: 'center', inline: 'nearest' }), sel);
+      await waitFor(async () => {
+        const a = await b.point(sel);
+        await new Promise(r => setTimeout(r, 80));
+        const p = await b.point(sel);
+        return a && p && Math.abs(a[1] - p[1]) < 1;
+      }, '列表项位置稳定');
+      await b.click(sel);
+    };
+    await clickRow(scrolled.id);
     await waitFor(() => dom(() => document.querySelector('#scroll').scrollTop === 12), '恢复容器滚动位置');
     await b.wait('.ui-annotation-presence:not([inert]) .canvas-inline-card');
     await b.click('button[aria-label="收起讨论"]');
@@ -397,7 +411,7 @@ try {
       document.querySelector('#modal').close();
       document.querySelector('#modal-scroll').scrollTop = 0;
     });
-    await b.click(row(inside.id));
+    await clickRow(inside.id);
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '列表定位自动打开弹窗并恢复容器滚动');
     await b.wait(pin(inside.id));
@@ -409,7 +423,7 @@ try {
     await waitFor(async () => (await latest('state'))?.token !== previousFrame.token, '弹窗标注页重新加载');
     await mode('comment');
     assert.equal(await dom(() => document.querySelector('#modal').open), false);
-    await b.click(row(inside.id));
+    await clickRow(inside.id);
     await waitFor(() => dom(() => document.querySelector('#modal').matches(':modal') &&
       document.querySelector('#modal-scroll').scrollTop === 16), '重载后列表恢复弹窗和滚动位置');
     await b.wait(pin(inside.id));

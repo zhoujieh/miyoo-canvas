@@ -21,7 +21,8 @@
   background: var(--canvas-highlight); color: var(--colors-on-primary); font-family: inherit; line-height: 1.2;
   text-align: center; white-space: normal;
 }
-.flow-link-label:focus-visible {
+html:is([data-input-modality="keyboard"], [data-a11y="true"]) .flow-link-label:focus-visible,
+html[data-a11y="true"] .flow-link-label:focus {
   outline: var(--flow-link-focus) solid var(--canvas-highlight); outline-offset: var(--flow-link-focus);
 }
 [data-compact-link]:not(:hover):not(:focus-within) .flow-link-label-frame { opacity: 0; pointer-events: none; }
