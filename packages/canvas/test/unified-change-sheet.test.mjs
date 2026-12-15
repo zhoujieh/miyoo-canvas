@@ -840,11 +840,27 @@ test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽
         route: encodedRoute,
         device: { w: 390, h: 844 },
         elementText: '价格区',
+        selector: 'div.price-box > span.value',
         text: '调整字号层级',
         author: 'Jee',
         status: 'pending',
         revision: 1,
         deliveredRevision: 0,
+      },
+      {
+        id: 'comment:c-history',
+        kind: 'comment',
+        annotationId: 'c-history',
+        sceneId: 'detail',
+        sceneTitle: '商品详情页超长画板标题测试单行省略展示',
+        route: '/detail',
+        elementText: '页面标注',
+        text: '已处理的旧评论',
+        author: '阿杰',
+        legacyResolved: true,
+        status: 'pending',
+        createdAt: '2026-12-13T10:00:00.000Z',
+        updatedAt: '2026-12-13T12:00:00.000Z',
       },
     ],
   });
@@ -862,9 +878,20 @@ test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽
   assert.match(html, /\/页面\/详情\?tab=规格/);
   assert.doesNotMatch(html, /%E9%A1%B5%E9%9D%A2/);
   assert.match(html, /属性/);
-  assert.match(html, /评论/);
+  assert.match(html, /change-sheet-comment-body/);
+  assert.match(html, /调整字号层级/);
+  assert.doesNotMatch(html, /data-draft-identifier/);
+  assert.doesNotMatch(html, /页面标注/);
   assert.match(html, /ui-verify-button/);
   assert.match(html, /change-sheet-panel-body/);
+
+  const allHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({ projectId: 'proj-mall', items: [state.items[2]] }),
+    open: true,
+    authorProfile: { name: 'Jee' },
+  }));
+  assert.doesNotMatch(allHtml, /已处理 ·/);
+  assert.doesNotMatch(allHtml, /页面标注/);
 });
 
 test('#76 NOTIFIED 与 ACKED 条目保留「评论」追加入口且不显示「标记已验证」', async () => {
