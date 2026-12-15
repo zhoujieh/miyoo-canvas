@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isValidSemver, WORKSPACE_DIRS } from './release-bump.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
-const kebabFilePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:mjs|js|jsx|css|json|html|svg|mp4|woff2?|ttf|test\.mjs|schema\.json|d\.ts))?$/;
+const kebabFilePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:mjs|js|jsx|ts|tsx|css|json|html|svg|mp4|woff2?|ttf|test\.mjs|check\.ts|schema\.json|d\.ts))?$/;
 const headerPattern = /^X-Miyoo-(?:[A-Z][a-z0-9]*)(?:-[A-Z][a-z0-9]*)*$/;
 const channelPattern = /^miyoo-[a-z0-9-]+\/\d+$/;
 const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
