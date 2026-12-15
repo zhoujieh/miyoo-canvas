@@ -57,7 +57,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
-  cameraControlRef, changeItemsByAnnotationId, onMarkVerified, onCompleteComment }) {
+  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment }) {
   const cursorAgents = useMemo(
     () => deriveAgentCursors({ presenceAgents: agents, connectedAgents, changeItems, changeBatches }),
     [agents, connectedAgents, changeItems, changeBatches],
@@ -611,7 +611,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
-      overlays={overlays} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
+      overlays={overlays} suppressedBoardIds={suppressedBoardIds} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
       agents={sceneAgents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}

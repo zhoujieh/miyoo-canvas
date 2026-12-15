@@ -17,6 +17,7 @@ export const AgentElementGlow = memo(function AgentElementGlow({
     '--agent-world-y': `${box.y}px`,
     '--agent-glow-w': `${box.w}px`,
     '--agent-glow-h': `${box.h}px`,
+    '--agent-glow-radius': `${Number.isFinite(box.borderRadius) ? box.borderRadius : 10}px`,
     '--agent-color': color,
   } : undefined;
 

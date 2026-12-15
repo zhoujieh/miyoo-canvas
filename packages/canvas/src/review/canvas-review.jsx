@@ -570,6 +570,7 @@ export function CanvasAnnotations({
   area,
   visible,
   overlays = true,
+  suppressedBoardIds = null,
   mode = 'preview',
   hasWakeableAgent = true,
   directTargetAgent = null,
@@ -596,9 +597,16 @@ export function CanvasAnnotations({
     const { dx, dy } = markerCameraShift(projection.anchor, projection.bounds);
     onPositionMarker(dx, dy);
   }, [isAdding, review.draft?.id, projection, onPositionMarker]);
+  const suppressedBoards = useMemo(
+    () => (suppressedBoardIds instanceof Set ? suppressedBoardIds : (suppressedBoardIds ? new Set(suppressedBoardIds) : null)),
+    [suppressedBoardIds],
+  );
   const activeNote = isAdding ? null : review.note;
   const activeBoardBusy = Boolean(
-    activeNote && agents.some(agent => agent?.boardId === activeNote.scene && ACTIVE_AGENT_ACTIONS.has(agent.action)),
+    activeNote && (
+      suppressedBoards?.has(activeNote.scene)
+      || agents.some(agent => agent?.boardId === activeNote.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
+    ),
   );
   const activeItemStatus = activeNote ? changeItemsByAnnotationId?.get(activeNote.id)?.status : null;
   const activeItemBusy = activeItemStatus === 'notified' || activeItemStatus === 'acked';
@@ -639,6 +647,7 @@ export function CanvasAnnotations({
       onResolve={review.resolveComment}
       onCompleteComment={note => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
       showPassivePins={overlays}
+      suppressedBoardIds={suppressedBoards}
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}
       targetAgent={directTargetAgent}

@@ -108,9 +108,10 @@ export function deriveAgentCursors({
   return assignAgentColors(labeled, []);
 }
 
-export function resolveElementWorldBox({ rect, viewport, board, plane = null, contentNode = null } = {}) {
+export function resolveElementWorldBox({ rect, viewport, board, plane = null, contentNode = null, borderRadius } = {}) {
   if (!rect || !viewport || !(viewport.w > 0) || !(viewport.h > 0)) return null;
   let box = null;
+  let radiusScale = board ? board.w / viewport.w : 1;
   if (plane && contentNode) {
     const planeRect = plane.getBoundingClientRect();
     const contentRect = contentNode.getBoundingClientRect();
@@ -123,6 +124,7 @@ export function resolveElementWorldBox({ rect, viewport, board, plane = null, co
       const top = contentRect.top + (rect.y / viewport.h) * contentRect.height;
       const width = (rect.w / viewport.w) * contentRect.width;
       const height = (rect.h / viewport.h) * contentRect.height;
+      radiusScale = (contentRect.width / zoom) / viewport.w;
       box = {
         x: (left - planeRect.left - camX) / zoom,
         y: (top - planeRect.top - camY) / zoom,
@@ -140,7 +142,10 @@ export function resolveElementWorldBox({ rect, viewport, board, plane = null, co
       h: (rect.h / viewport.h) * board.h,
     };
   }
-  if (!board) return box;
+  const scaledRadius = Number.isFinite(borderRadius)
+    ? Math.max(0, Math.min(32, borderRadius * radiusScale))
+    : undefined;
+  if (!board) return scaledRadius !== undefined ? { ...box, borderRadius: scaledRadius } : box;
   const x1 = Math.max(board.x, box.x);
   const y1 = Math.max(board.y, box.y);
   const x2 = Math.min(board.x + board.w, box.x + box.w);
@@ -148,7 +153,7 @@ export function resolveElementWorldBox({ rect, viewport, board, plane = null, co
   const w = x2 - x1;
   const h = y2 - y1;
   if (!(w > 0 && h > 0)) return null;
-  return { x: x1, y: y1, w, h };
+  return scaledRadius !== undefined ? { x: x1, y: y1, w, h, borderRadius: scaledRadius } : { x: x1, y: y1, w, h };
 }
 
 export function resolveAgentCursorPosition({ agent, scene, board, elementBox = null } = {}) {

@@ -382,16 +382,9 @@ try {
 
     await waitFor(async () => {
       const sheetNow = await readSheet();
-      const pinClean = await b.evaluate(() => {
-        const pins = [...document.querySelectorAll('[data-testid="inline-screen-pin"]')];
-        return pins.length >= 1 && pins.every(pin =>
-          !pin.hasAttribute('data-unified-state')
-          && !pin.style.getPropertyValue('--agent-color')
-          && !pin.querySelector('.canvas-screen-pin-status')
-          && pin.textContent.trim() === '');
-      });
-      return pinClean && sheetNow.data.items.some(item => item.unifiedState === 'queued');
-    }, '画布图钉保持纯头像无状态角标，修改单记录排队中状态');
+      const pinsHidden = await b.evaluate(() => document.querySelectorAll('[data-testid="inline-screen-pin"]').length === 0);
+      return pinsHidden && sheetNow.data.items.some(item => item.unifiedState === 'queued');
+    }, '直发进入排队态后画板标注图钉彻底隐藏');
 
     // 第 1 条「未连接 Agent 时保留待发送」仍留在 pending，不被直发带走
     let sheet = await readSheet();
@@ -435,16 +428,9 @@ try {
     await claudeClient.tool('miyoo_ack_changes', { batchId: batch1 });
     await waitFor(async () => {
       const sheetNow = await readSheet();
-      const pinClean = await b.evaluate(() => {
-        const pins = [...document.querySelectorAll('[data-testid="inline-screen-pin"]')];
-        return pins.length > 0 && pins.every(pin =>
-          !pin.hasAttribute('data-unified-state')
-          && !pin.style.getPropertyValue('--agent-color')
-          && !pin.querySelector('.canvas-screen-pin-status')
-          && pin.textContent.trim() === '');
-      });
-      return pinClean && sheetNow.data.items.some(item => item.unifiedState === 'processing');
-    }, '接单后修改单进入处理中，画布图钉仍保持干净无状态角标');
+      const pinsHidden = await b.evaluate(() => document.querySelectorAll('[data-testid="inline-screen-pin"]').length === 0);
+      return pinsHidden && sheetNow.data.items.some(item => item.unifiedState === 'processing');
+    }, '接单后修改单进入处理中，画板标注图钉继续保持彻底隐藏');
 
     await b.focus(plane);
     await b.key('v');

@@ -1918,11 +1918,18 @@
       const cw = right - left;
       const ch = bottom - top;
       if (!(cw > 0 && ch > 0)) return null;
+      const computed = getComputedStyle(element);
+      const corners = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']
+        .map(key => parseFloat(computed[key]))
+        .filter(Number.isFinite);
+      const rawRadius = corners.length ? Math.max(...corners) : 0;
+      const borderRadius = Math.max(0, Math.min(32, Math.min(cw, ch) / 2, rawRadius));
       return {
         selector,
         route: cleanURL(),
         rect: { x: left, y: top, w: cw, h: ch },
         viewport: { w: vw, h: vh },
+        borderRadius,
       };
     }),
     clearSelection,

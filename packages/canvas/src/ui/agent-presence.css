@@ -61,15 +61,50 @@
 .agent-status-button[data-action="thinking"] .agent-status-dot { animation: agent-breathe 2.4s ease-in-out infinite; }
 .agent-cursor[data-action="idle"], .agent-status-button[data-action="idle"] .agent-status-dot { opacity: 0.65; }
 
+.canvas-board[data-agent-working] {
+  box-shadow:
+    0 0 calc(14 * var(--board-outline-width, 1px)) rgba(96, 165, 250, 0.16),
+    0 0 calc(26 * var(--board-outline-width, 1px)) rgba(167, 139, 250, 0.12);
+}
 .canvas-board[data-agent-working]::after {
   content: "";
   pointer-events: none;
   position: absolute;
-  inset: 0;
-  border-radius: var(--agent-board-radius);
-  outline: var(--board-outline-width, 1px) solid var(--agent-color, var(--canvas-highlight));
-  box-shadow: 0 0 calc(7 * var(--board-outline-width, 1px)) color-mix(in srgb, var(--agent-color, var(--canvas-highlight)) 44%, transparent);
-  animation: agent-breathe 2.2s ease-in-out infinite;
+  inset: calc(-1 * var(--board-outline-width, 1px));
+  padding: calc(1.5 * var(--board-outline-width, 1px));
+  border-radius: calc(var(--agent-board-radius, 0px) + var(--board-outline-width, 1px));
+  background: linear-gradient(
+    125deg,
+    rgba(96, 165, 250, 0.58),
+    rgba(129, 140, 248, 0.52),
+    rgba(167, 139, 250, 0.58),
+    rgba(192, 132, 252, 0.5),
+    rgba(56, 189, 248, 0.56),
+    rgba(96, 165, 250, 0.58)
+  );
+  background-size: 260% 260%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: agent-board-flow 4.2s ease-in-out infinite;
+}
+:root[data-theme="dark"] .canvas-board[data-agent-working] {
+  box-shadow:
+    0 0 calc(16 * var(--board-outline-width, 1px)) rgba(96, 165, 250, 0.22),
+    0 0 calc(30 * var(--board-outline-width, 1px)) rgba(167, 139, 250, 0.16);
+}
+:root[data-theme="dark"] .canvas-board[data-agent-working]::after {
+  background: linear-gradient(
+    125deg,
+    rgba(96, 165, 250, 0.68),
+    rgba(129, 140, 248, 0.62),
+    rgba(167, 139, 250, 0.68),
+    rgba(192, 132, 252, 0.6),
+    rgba(56, 189, 248, 0.66),
+    rgba(96, 165, 250, 0.68)
+  );
+  background-size: 260% 260%;
 }
 .agent-board-badge {
   flex-shrink: 0;
@@ -414,7 +449,18 @@ button.agent-avatar-button:hover {
   inset: 0 auto auto 0;
   width: calc(var(--agent-glow-w, 0px) * var(--miyoo-camera-zoom, 1));
   height: calc(var(--agent-glow-h, 0px) * var(--miyoo-camera-zoom, 1));
-  border-radius: 10px;
+  border-radius: calc(var(--agent-glow-radius, 10px) * var(--miyoo-camera-zoom, 1));
+  overflow: hidden;
+  background: linear-gradient(
+    135deg,
+    rgba(96, 165, 250, 0.11),
+    rgba(129, 140, 248, 0.1),
+    rgba(167, 139, 250, 0.14),
+    rgba(192, 132, 252, 0.11),
+    rgba(56, 189, 248, 0.12)
+  );
+  background-size: 220% 220%;
+  animation: agent-glow-mist 6s ease-in-out infinite;
   transform: translate3d(
     calc(var(--miyoo-camera-x, 0px) + var(--agent-world-x, 0px) * var(--miyoo-camera-zoom, 1)),
     calc(var(--miyoo-camera-y, 0px) + var(--agent-world-y, 0px) * var(--miyoo-camera-zoom, 1)),
@@ -425,60 +471,69 @@ button.agent-avatar-button:hover {
 .agent-element-glow::before {
   content: "";
   position: absolute;
-  inset: -2px;
-  padding: 2px;
+  inset: 0;
   border-radius: inherit;
-  background: conic-gradient(
-    from var(--agent-glow-angle, 0deg),
-    rgba(66, 133, 244, 0.72),
-    rgba(155, 114, 203, 0.68),
-    rgba(217, 101, 112, 0.62),
-    rgba(52, 168, 184, 0.68),
-    rgba(66, 133, 244, 0.72)
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.42) 48%,
+    rgba(167, 139, 250, 0.18) 56%,
+    transparent 80%
   );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  animation: agent-glow-spin 3.6s linear infinite;
+  background-size: 240% 100%;
+  animation: agent-glow-sweep 2.6s ease-in-out infinite;
 }
 .agent-element-glow::after {
   content: "";
   position: absolute;
-  inset: -3px;
+  inset: 0;
   border-radius: inherit;
   box-shadow:
-    0 0 12px 1px rgba(66, 133, 244, 0.22),
-    0 0 22px 2px rgba(155, 114, 203, 0.16);
-  opacity: 0.85;
+    inset 0 0 0 1px rgba(129, 140, 248, 0.22),
+    inset 0 0 12px rgba(96, 165, 250, 0.12);
+}
+:root[data-theme="dark"] .agent-element-glow {
+  background: linear-gradient(
+    135deg,
+    rgba(96, 165, 250, 0.17),
+    rgba(129, 140, 248, 0.16),
+    rgba(167, 139, 250, 0.21),
+    rgba(192, 132, 252, 0.17),
+    rgba(56, 189, 248, 0.18)
+  );
+  background-size: 220% 220%;
 }
 :root[data-theme="dark"] .agent-element-glow::before {
-  background: conic-gradient(
-    from var(--agent-glow-angle, 0deg),
-    rgba(104, 162, 255, 0.78),
-    rgba(179, 138, 228, 0.74),
-    rgba(232, 126, 138, 0.68),
-    rgba(86, 198, 214, 0.74),
-    rgba(104, 162, 255, 0.78)
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.24) 48%,
+    rgba(167, 139, 250, 0.22) 56%,
+    transparent 80%
   );
+  background-size: 240% 100%;
 }
 :root[data-theme="dark"] .agent-element-glow::after {
   box-shadow:
-    0 0 14px 1px rgba(104, 162, 255, 0.26),
-    0 0 24px 2px rgba(179, 138, 228, 0.18);
+    inset 0 0 0 1px rgba(129, 140, 248, 0.28),
+    inset 0 0 14px rgba(56, 189, 248, 0.16);
 }
-@property --agent-glow-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
+@keyframes agent-board-flow {
+  0%, 100% { background-position: 0% 50%; opacity: 0.88; }
+  50% { background-position: 100% 50%; opacity: 0.64; }
 }
-@keyframes agent-glow-spin {
-  to { --agent-glow-angle: 360deg; }
+@keyframes agent-glow-mist {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+@keyframes agent-glow-sweep {
+  0% { background-position: 130% 0%; }
+  100% { background-position: -130% 0%; }
 }
 @keyframes agent-breathe { 50% { opacity: 0.48; } }
 @media (prefers-reduced-motion: reduce) {
   .agent-cursors-layer *, .canvas-board[data-agent-working]::after, .agent-board-skeleton *, .agent-status-dot,
-  .agent-element-glow::before {
+  .agent-element-glow, .agent-element-glow::before {
     animation: none !important;
   }
 }

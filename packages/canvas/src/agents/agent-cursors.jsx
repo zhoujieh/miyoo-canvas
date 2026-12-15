@@ -29,7 +29,32 @@ export function pickCursorTitlePosition({
     ?? null;
 }
 
-const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, label, x, y }) {
+const WANDERING_ACTIONS = new Set(['editing', 'thinking', 'generating']);
+
+export function pickElementWanderPoint(elementBox, previousRatio = null, random = Math.random) {
+  if (!elementBox || !(elementBox.w >= 16) || !(elementBox.h >= 16)) return null;
+  const minX = 0.18;
+  const maxX = 0.82;
+  const minY = 0.22;
+  const maxY = 0.78;
+  let rx = minX + random() * (maxX - minX);
+  let ry = minY + random() * (maxY - minY);
+  if (previousRatio && Number.isFinite(previousRatio.rx) && Number.isFinite(previousRatio.ry)) {
+    for (let i = 0; i < 6; i += 1) {
+      if (Math.hypot(rx - previousRatio.rx, ry - previousRatio.ry) >= 0.18) break;
+      rx = minX + random() * (maxX - minX);
+      ry = minY + random() * (maxY - minY);
+    }
+  }
+  return {
+    rx,
+    ry,
+    x: elementBox.x + elementBox.w * rx,
+    y: elementBox.y + elementBox.h * ry,
+  };
+}
+
+const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, label, x, y, elementBox = null }) {
   const element = useRef(null);
   const pointer = useRef(null);
   const title = useRef(null);
@@ -106,6 +131,49 @@ const AgentCursor = memo(function AgentCursor({ id, name, brand, color, action, 
 
   useLayoutEffect(() => { smoothing.current([x, y]); }, [x, y]);
 
+  const isWandering = WANDERING_ACTIONS.has(action)
+    && Boolean(elementBox && elementBox.w >= 16 && elementBox.h >= 16);
+  const elementBoxRef = useRef(elementBox);
+  elementBoxRef.current = elementBox;
+  const wanderRatioRef = useRef(null);
+
+  useEffect(() => {
+    if (!isWandering) {
+      wanderRatioRef.current = null;
+      return;
+    }
+    const media = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    if (media?.matches) return;
+    let timer = null;
+    let cancelled = false;
+    function scheduleNext() {
+      if (cancelled) return;
+      const delayMs = 950 + Math.round(Math.random() * 600);
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        const next = pickElementWanderPoint(elementBoxRef.current, wanderRatioRef.current);
+        if (next && smoothing.current) {
+          wanderRatioRef.current = { rx: next.rx, ry: next.ry };
+          smoothing.current([next.x, next.y]);
+        }
+        scheduleNext();
+      }, delayMs);
+    }
+    scheduleNext();
+    function onMediaChange() {
+      if (media?.matches) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+    media?.addEventListener?.('change', onMediaChange);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      media?.removeEventListener?.('change', onMediaChange);
+    };
+  }, [isWandering, id]);
+
   return <div ref={element} className="agent-cursor" data-agent-cursor={id} data-action={action}
     data-agent-brand={brand || 'fallback'} style={{ '--agent-color': color }}>
     <Glyph name="MousePointer2" size={20} ref={pointer} className="agent-pointer" />
@@ -137,6 +205,7 @@ function boxesEqual(prev, next) {
       || a.box?.y !== b.box?.y
       || a.box?.w !== b.box?.w
       || a.box?.h !== b.box?.h
+      || a.box?.borderRadius !== b.box?.borderRadius
     ) {
       return false;
     }
@@ -192,6 +261,7 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
             board,
             plane,
             contentNode,
+            borderRadius: measured.borderRadius,
           });
           return [agent.agentId, box ? {
             agentId: agent.agentId,
@@ -251,7 +321,8 @@ export function AgentCursorsLayer({ agents, scene, elementBoxes = {} }) {
       const displayName = agent.displayName || agent.brandLabel || agent.name;
       return point && <AgentCursor key={agent.agentId} id={agent.agentId} name={displayName}
         brand={brand} color={agentDisplayColor(agent)}
-        action={agent.action} label={agent.label} x={point[0]} y={point[1]} />;
+        action={agent.action} label={agent.label} x={point[0]} y={point[1]}
+        elementBox={boxEntry?.active ? boxEntry.box : null} />;
     })}
   </div>;
 }

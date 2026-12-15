@@ -648,4 +648,43 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
 
   const workspaceSrc = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.match(workspaceSrc, /async function handleDirectDispatchComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/);
+  assert.match(workspaceSrc, /suppressedBoardIds=\{suppressedAnnotationBoardIds\}/);
+
+  // #69 实测打磨：suppressedBoardIds 按画板维度彻底隐藏图钉与展开气泡，非受抑画板不受影响，移出后恢复显示
+  const homeNote = { id: 'n-home', scene: 'home', text: '首页正常展示', status: 'open', author: '阿杰', createdAt: 3 };
+  const multiBoardItems = new Map([
+    ...notes.map(n => [n.id, n]),
+    [homeNote.id, homeNote],
+  ]);
+  const multiBoardPins = [
+    { id: 'n-q', scene: 'cart', x: 100, y: 120 },
+    { id: 'n-home', scene: 'home', x: 180, y: 160 },
+  ];
+  const suppressedCartHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    suppressedBoardIds: new Set(['cart']),
+    pins: multiBoardPins,
+    itemsById: multiBoardItems,
+    activeNote: notes[0],
+    activePoint: { x: 100, y: 120 },
+    bounds,
+    authorProfile,
+  }));
+  assert.doesNotMatch(suppressedCartHtml, /data-annotation-pin-id="n-q"/);
+  assert.doesNotMatch(suppressedCartHtml, /data-testid="inline-comment-bubble"|排队项/);
+  assert.match(suppressedCartHtml, /data-annotation-pin-id="n-home"/);
+
+  const restoredCartHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    suppressedBoardIds: new Set(),
+    pins: multiBoardPins,
+    itemsById: multiBoardItems,
+    activeNote: notes[0],
+    activePoint: { x: 100, y: 120 },
+    bounds,
+    authorProfile,
+  }));
+  assert.match(restoredCartHtml, /data-annotation-pin-id="n-q"/);
+  assert.match(restoredCartHtml, /data-annotation-pin-id="n-home"/);
+  assert.match(restoredCartHtml, /data-testid="inline-comment-bubble"/);
 });
