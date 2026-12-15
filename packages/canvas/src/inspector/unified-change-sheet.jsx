@@ -412,7 +412,7 @@ export function UnifiedChangeSheet({
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [copiedConnectPrompt, setCopiedConnectPrompt] = useState(false);
-  const [localGuideOpen, setLocalGuideOpen] = useState(false);
+  const [localGuideOpen, setLocalGuideOpen] = useState(() => agents.length === 0);
   const guideControlled = connectGuideOpen !== undefined;
   const effectiveGuideOpen = (guideControlled ? connectGuideOpen : localGuideOpen) && agents.length === 0;
   const summary = useMemo(() => deriveSheetSummary(state), [state]);

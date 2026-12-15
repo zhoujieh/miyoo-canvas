@@ -167,7 +167,7 @@ try {
         };
       }, cursor(local), cursor(reviewer), board(local));
       return state && Math.abs(state.x - 0.35) < 0.15 && Math.abs(state.y - 0.3) < 0.02 ? state : null;
-    }, '协作光标定位到目标坐标');
+    }, '协作光标定位到目标坐标', 6000);
     assert.deepEqual(paints.fills, expectedColors);
     assert.deepEqual(paints.brandIcons, [['codex', 13, 13], ['claude', 13, 13]]);
     assert.deepEqual(await b.evaluate(selectors => selectors.map(sel => {

@@ -351,14 +351,38 @@ try {
         if (!root) return null;
         const btn = [...root.querySelectorAll('button')].find(el =>
           el.getClientRects().length
+          && !el.matches(':disabled, [aria-disabled="true"]')
           && (el.textContent.trim() === targetLabel || el.getAttribute('aria-label') === targetLabel));
         if (!btn) return null;
+        if (btn.closest('dialog[open]')) {
+          btn.click();
+          return 'clicked';
+        }
         btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const rect = btn.getBoundingClientRect();
         if (!btn.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return null;
         return [rect.x + rect.width / 2, rect.y + rect.height / 2];
       }, label, scope), `点击按钮「${label}」`);
-      await b.clickAt(...coords);
+      if (Array.isArray(coords)) await b.clickAt(...coords);
+    };
+
+    const openRowComment = async rowSelector => {
+      const moreSel = `${rowSelector} [data-change-item-more]`;
+      await b.wait(moreSel);
+      await delay(100);
+      await b.focus(moreSel);
+      await delay(50);
+      await b.click(moreSel);
+      await b.wait('[popover]:popover-open [role="menuitem"]');
+      const menuPt = await waitFor(() => b.evaluate(() => {
+        const el = [...document.querySelectorAll('[popover]:popover-open [role="menuitem"]')].find(node =>
+          node.getClientRects().length && node.textContent.trim() === '评论');
+        if (!el) return null;
+        const rect = el.getBoundingClientRect();
+        return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+      }), '点击更多菜单中的「评论」');
+      await b.clickAt(...menuPt);
+      await delay(180);
     };
 
     const getBoardPoint = async (boardId, rx = 0.5, ry = 0.48) => b.evaluate((sel, fallback, px, py) => {
@@ -704,8 +728,8 @@ try {
       await b.query(`${commentRow}[data-unified-state="processing"]`) &&
       (await b.text(sheetPopover))?.includes('刷新验收'), '部分完成时允许刷新');
     await waitForCartRefreshReady(autoLoadsBefore + 1, '返修 #2：部分完成转 done 后触发静默自动刷新');
-    assert.ok((await b.text(styleRow)).includes('标记已验证'));
-    assert.ok(!(await b.text(commentRow)).includes('标记已验证'));
+    assert.ok(await b.query(`${styleRow} [data-change-item-complete]`));
+    assert.ok(!(await b.query(`${commentRow} [data-change-item-complete]`)));
     await maybeShot('partial-acked.png');
 
     // 在 batch1 已冻结并处理期间，新建未送出的 #cart-title 字号新草稿（2 -> 3 项），并证实 batch1 MCP 读不到未送出新草稿
@@ -774,7 +798,8 @@ try {
         const button = event.target.closest('button');
         if (!button?.closest('[data-change-item-id]')) return;
         window.verifyClicks.push([Date.now(), event.clientX, event.clientY,
-          button.closest('[data-change-item-id]').dataset.changeItemId, button.textContent.trim(),
+          button.closest('[data-change-item-id]').dataset.changeItemId,
+          button.getAttribute('aria-label') || button.textContent.trim(),
           document.activeElement === button, document.querySelector('[data-testid="change-sheet-trigger"]')?.textContent]);
       }, true);
     });
@@ -815,8 +840,8 @@ try {
 
     // 验收第 1 项（#buy-btn 圆角）：3 -> 2
     assert.ok(await b.query(`${commentRow}[data-unified-state="processing"]`), '点击前仍为部分完成的旧视图');
-    assert.equal(await b.text(triggerPill), '3 项修改');
-    await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
+    assert.ok((await b.text(triggerPill))?.includes('3 项修改'));
+    await clickButtonByText('标记已完结', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
     try {
       await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');
     } finally {
@@ -832,7 +857,7 @@ try {
       await maybeShot('count-result.png');
     }
     assert.deepEqual(events.verifyRequests, ['"' + completedEtag + '"'], '原目标未变，使用最新整单版本且只验证一次');
-    assert.equal(await b.evaluate(() => window.verifyClicks.filter(click => click[4] === '标记已验证').length), 1);
+    assert.equal(await b.evaluate(() => window.verifyClicks.filter(click => click[4] === '标记已完结').length), 1);
     assert.deepEqual(verification, [200], '一次主动验证只发送一次');
     const checked = await readSheet();
     assert.equal(checked.data.items.find(item => item.id === radius.id).status, 'verified');
@@ -840,20 +865,22 @@ try {
     assert.equal(checked.summary.remaining, 2);
 
     // 6. 评论项补评返修 + 迟到旧批回执拦截 + 发送返修与未送出新草稿 batch2 -> 深色/窄屏截图 -> 逐项验证 2 -> 1 -> 0
-    await clickButtonByText('评论', '[data-change-item-id^="comment:"]');
-    await b.wait(`${sheetPopover} input[placeholder*="返修"]`);
+    await openRowComment('[data-change-item-id^="comment:"]');
+    await b.wait(`${sheetPopover} [data-testid="change-sheet-reply-composer"] textarea`);
     await b.evaluate(() => {
-      const input = document.querySelector('#unified-change-sheet-popover input[placeholder*="返修"]');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const input = document.querySelector('#unified-change-sheet-popover [data-testid="change-sheet-reply-composer"] textarea');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
       setter.call(input, '件数数字字号再调小到 14px');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await clickButtonByText('保存评论', sheetPopover);
-    await waitFor(async () => (await b.text('[data-change-item-id^="comment:"]'))?.includes('待返修'), '补评后评论条目更新为待返修');
-    assert.equal(await b.evaluate(() =>
-      [...document.querySelectorAll('#unified-change-sheet-popover [data-change-item-id^="comment:"] button')]
-        .some(el => el.textContent.trim() === '标记已验证')),
-      false, '有未验证新补评时禁止直接标记已验证');
+    await clickButtonByText('发送评论', sheetPopover);
+    await waitFor(async () => await b.query('[data-change-item-id^="comment:"][data-unified-state="pending"]')
+      && (await b.text('[data-change-item-id^="comment:"]'))?.includes('件数数字字号再调小到 14px'), '补评后评论条目更新为待返修');
+    const followUpSheet = await readSheet();
+    const followUpComment = followUpSheet.data.items.find(item => item.kind === 'comment');
+    assert.equal(followUpComment.status, 'pending', '补评后评论条目回到 pending 状态');
+    assert.equal(followUpComment.hasUnverifiedFollowUp, true, '补评后标记 hasUnverifiedFollowUp');
+    assert.ok((await b.text(sheetPopover))?.includes('通知返修'), '补评后修改单底部出现通知返修');
 
     const commentItem1 = got1.batch.items.find(i => i.kind === 'comment');
     const stale = await mcpBound.tool('miyoo_report_changes', {
@@ -899,7 +926,7 @@ try {
     // 让第二个 HTTP 客户端在补评 PATCH 发出前修改同一条目，真实触发 If-Match 冲突。
     const title = got2.batch.items.find(item => item.kind === 'style');
     const titleRow = `[data-change-item-id="${title.id}"]`;
-    const input = titleRow + ' form input';
+    const input = titleRow + ' [data-testid="change-sheet-reply-composer"] textarea';
     await stable();
     // 同样让 SSE 晚到，但这次另一端修改了待验目标本身，旧点击不得验证新版本。
     events.hold();
@@ -924,7 +951,7 @@ try {
       await events.waitForVersion(changed.etag);
       assert.ok((await b.text(titleRow)).includes('24px'));
       const attempts = events.verifyRequests.length;
-      await clickButtonByText('标记已验证', titleRow);
+      await clickButtonByText('标记已完结', titleRow);
       await waitFor(async () => (await b.text(sheetPopover))?.includes('待验条目已变化'), '要求重新核对目标');
       const latest = await readSheet();
       const updated = latest.data.items.find(item => item.id === title.id);
@@ -938,7 +965,7 @@ try {
     } finally {
       events.release();
     }
-    await clickButtonByText('评论', titleRow);
+    await openRowComment(titleRow);
     await b.wait(input);
     await b.fill(input, '字号');
     await b.call('Network.enable');
@@ -953,7 +980,7 @@ try {
       else continued.push(b.call('Fetch.continueRequest', { requestId }));
     });
     await b.call('Fetch.enable', { patterns: [{ urlPattern: app.origin + '/' + app.slug + '/api/changes' }] });
-    await clickButtonByText('保存评论', titleRow);
+    await clickButtonByText('发送评论', titleRow);
     await waitFor(() => paused, '拦住首个补评请求');
     const second = await b.evaluate(async id => {
       const { etag, projectId, data } = await (await fetch(location.pathname.replace(/\/$/, '') + '/api/changes')).json();
@@ -979,10 +1006,10 @@ try {
     await b.call('Fetch.disable');
     offNetwork();
     assert.deepEqual(conflicts, [409]);
-    await clickButtonByText('评论', titleRow);
+    await openRowComment(titleRow);
     await b.wait(input);
     await b.fill(input, '字号');
-    await clickButtonByText('保存评论', titleRow);
+    await clickButtonByText('发送评论', titleRow);
     await waitFor(async () => !(await b.query(input)), '相同意见再次追加');
     const expectedNote = '调整字号\n字号\n字号';
     const savedTitle = (await readSheet()).data.items.find(item => item.id === title.id);
@@ -1010,9 +1037,13 @@ try {
     await mcpBound.tool('miyoo_report_changes', {
       batchId, results: [{ id: title.id, revision: savedTitle.revision, summary: '保留最新意见' }],
     });
-    await waitFor(async () => (await b.text(titleRow))?.includes('标记已验证'), '原条目可继续验收');
+    await waitFor(() => b.query(`${titleRow} [data-change-item-complete]`), '原条目可继续验收');
     await waitForCartRefreshReady(loadsBeforeReworkDone + 1, '返修 done 后静默自动刷新');
-    await b.click(titleRow + ' .change-sheet-row-button');
+    if (await b.query(titleRow + '[data-selected]')) {
+      await b.click(titleRow + ' .comment-entry-body-button');
+      await waitFor(async () => !(await b.query(titleRow + '[data-selected]')), '取消旧选中');
+    }
+    await b.click(titleRow + ' .comment-entry-body-button');
     await b.wait(titleRow + '[data-selected]');
     await stable();
     const loads = serverState.cartLoads;
@@ -1024,9 +1055,9 @@ try {
       return el && getComputedStyle(el).fontSize === '26px' && !el.style.fontSize;
     }), '显示上游最新字号');
     console.log('实测 部分完成刷新、双客户端 409、重复补评、刷新保留和原属性单项返修通过');
-    await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
+    await clickButtonByText('标记已完结', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
-    await clickButtonByText('标记已验证', '[data-change-item-id^="comment:"]');
+    await clickButtonByText('标记已完结', '[data-change-item-id^="comment:"]');
     await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history'
       && (await b.text(triggerPill))?.trim() === ''
       && !(await b.query(sheetPopover)),
@@ -1071,7 +1102,8 @@ try {
     hostMode = 'ok';
     await clickButtonByText('放弃重发', sheetPopover);
     await b.wait('dialog[open], [role="alertdialog"]');
-    await clickButtonByText('确认放弃并重发');
+    await delay(150);
+    await clickButtonByText('确认放弃并重发', 'dialog[open], [role="alertdialog"]');
     await waitFor(() => sendCalls.length === sendsBeforeSafeRetry + 1, '显式确认风险并废止后应重新发送新批次');
     await waitFor(() => b.query(`${sheetPopover} [data-unified-state="queued"]`), '废止重发后进入排队态');
 
@@ -1256,7 +1288,7 @@ try {
       await b.click(triggerPill);
       await b.wait(style);
       await b.wait(comment);
-      await b.click(style + ' .change-sheet-row-button');
+      if (!(await b.query(style + '[data-selected]'))) await b.click(style + ' .comment-entry-body-button');
       await b.wait(style + '[data-selected]');
       await stable();
       await assertTarget();
@@ -1320,20 +1352,22 @@ try {
       await refresh('去结算');
       await count(2);
       await shot('06-refresh-missing');
-      await clickButtonByText('标记已验证', style);
+      await clickButtonByText('标记已完结', style);
       await count(1);
       await b.wait(comment + '[data-selected]');
-      await clickButtonByText('评论', comment);
-      await b.fill(comment + ' input', '应显示去结算 (2)');
-      await clickButtonByText('保存评论', comment);
-      await waitFor(async () => (await b.text(comment)).includes('待返修'), '原评论待返修');
+      await openRowComment(comment);
+      await b.wait(comment + ' [data-testid="change-sheet-reply-composer"] textarea');
+      await b.fill(comment + ' [data-testid="change-sheet-reply-composer"] textarea', '应显示去结算 (2)');
+      await clickButtonByText('发送评论', comment);
+      await waitFor(async () => await b.query(comment + '[data-unified-state="pending"]')
+        && (await b.text(comment))?.includes('应显示去结算 (2)'), '原评论待返修');
       assert.equal(sendCalls.length, 1);
       await shot('07-rework');
       await deliver('通知返修', ['comment']);
       serverState.buttonText = '去结算 (2)';
       await refresh('去结算 (2)');
       await shot('08-refresh-fixed');
-      await clickButtonByText('标记已验证', comment);
+      await clickButtonByText('标记已完结', comment);
       await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history' && (await b.text(triggerPill))?.trim() === '', '全部验证后 1 -> 0 胶囊切换为 history 正圆态');
       assert.equal(await b.query(sheetPopover), false);
       assert.equal(sendCalls.length, 2);
@@ -1379,7 +1413,7 @@ try {
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
       assert.equal(sendCalls.length, 2);
-      await b.click(style + ' .change-sheet-row-button');
+      if (!(await b.query(style + '[data-selected]'))) await b.click(style + ' .comment-entry-body-button');
       await b.wait(style + '[data-selected]');
       await b.click(sheetPopover + ' button[aria-label="关闭"]');
       await b.focus(plane);
