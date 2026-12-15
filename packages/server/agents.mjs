@@ -74,6 +74,13 @@ function validateAgentInput(input, expectedProjectId) {
   };
 }
 
+function pushRecentId(list, value, max = 32) {
+  if (!value) return Array.isArray(list) ? list : [];
+  const prev = Array.isArray(list) ? list : [];
+  if (prev[0] === value) return prev;
+  return [value, ...prev.filter(item => item !== value)].slice(0, max);
+}
+
 function toPublicAgent(entry) {
   return {
     agentId: entry.agentId,
@@ -83,6 +90,8 @@ function toPublicAgent(entry) {
     canWake: Boolean(entry.sessionId),
     lastBoardId: entry.lastBoardId ?? null,
     lastSceneId: entry.lastSceneId ?? null,
+    recentBoardIds: Array.isArray(entry.recentBoardIds) ? [...entry.recentBoardIds] : [],
+    recentSceneIds: Array.isArray(entry.recentSceneIds) ? [...entry.recentSceneIds] : [],
     connectedAt: entry.connectedAt,
   };
 }
@@ -187,6 +196,8 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       sessionId: validated.sessionId,
       lastBoardId: existing?.lastBoardId ?? null,
       lastSceneId: existing?.lastSceneId ?? null,
+      recentBoardIds: Array.isArray(existing?.recentBoardIds) ? [...existing.recentBoardIds] : [],
+      recentSceneIds: Array.isArray(existing?.recentSceneIds) ? [...existing.recentSceneIds] : [],
       connectedAt: existing?.connectedAt ?? new Date(now).toISOString(),
       expiresAt: now + validated.ttlMs,
       leaseToken: nextLeaseToken,
@@ -215,6 +226,8 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
         sessionId: entry.sessionId,
         lastBoardId: entry.lastBoardId ?? null,
         lastSceneId: entry.lastSceneId ?? null,
+        recentBoardIds: Array.isArray(entry.recentBoardIds) ? [...entry.recentBoardIds] : [],
+        recentSceneIds: Array.isArray(entry.recentSceneIds) ? [...entry.recentSceneIds] : [],
         connectedAt: entry.connectedAt,
       }));
     },
@@ -244,9 +257,17 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       if (!entry || entry.expiresAt <= Date.now()) return false;
       const nextBoard = boardId ?? entry.lastBoardId;
       const nextScene = sceneId ?? entry.lastSceneId;
-      if (nextBoard === entry.lastBoardId && nextScene === entry.lastSceneId) return false;
+      const prevBoards = Array.isArray(entry.recentBoardIds) ? entry.recentBoardIds : [];
+      const prevScenes = Array.isArray(entry.recentSceneIds) ? entry.recentSceneIds : [];
+      const nextBoards = boardId ? pushRecentId(prevBoards, boardId) : prevBoards;
+      const nextScenes = sceneId ? pushRecentId(prevScenes, sceneId) : prevScenes;
+      const boardChanged = nextBoards.length !== prevBoards.length || nextBoards[0] !== prevBoards[0];
+      const sceneChanged = nextScenes.length !== prevScenes.length || nextScenes[0] !== prevScenes[0];
+      if (nextBoard === entry.lastBoardId && nextScene === entry.lastSceneId && !boardChanged && !sceneChanged) return false;
       entry.lastBoardId = nextBoard;
       entry.lastSceneId = nextScene;
+      entry.recentBoardIds = nextBoards;
+      entry.recentSceneIds = nextScenes;
       broadcast(snapshot());
       return true;
     },

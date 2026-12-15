@@ -461,7 +461,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     agents: mergedAgents,
     items: (changeSheet.state?.items ?? []).filter(item => !item.removedFromSource && !item.legacyResolved && item.status !== 'verified'),
     bindingSummary: changeSheet.state?.bindingSummary,
-  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary]);
+    boardOwners: changeSheet.state?.boardOwners,
+  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners]);
 
   function handleNotifyAgent() {
     if (targetResolution.mode === 'auto' && targetResolution.agentId) {

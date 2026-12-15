@@ -28,7 +28,7 @@ import {
   resolveProjectLocation,
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
-import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
+import { handleChangesRequest, readPersistedBoardOwners, reconcileInterruptedBatches } from './changes.mjs';
 import { collectBoundAgents, createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
@@ -675,6 +675,23 @@ export async function start(options = {}) {
         return collected.agents.get(agentId) ?? null;
       };
       const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin, { resolveBoundAgent });
+      if (status === 200 && request.method === 'GET' && Array.isArray(body?.agents) && body.agents.length) {
+        const boardOwners = await readPersistedBoardOwners({ projectDir: meta.projectDir, profileDir }).catch(() => ({}));
+        const ownedByAgent = new Map();
+        for (const [targetId, owner] of Object.entries(boardOwners)) {
+          for (const key of [owner?.agentId, owner?.sessionAgentId].filter(Boolean)) {
+            if (!ownedByAgent.has(key)) ownedByAgent.set(key, []);
+            ownedByAgent.get(key).push(targetId);
+          }
+        }
+        return json(response, status, {
+          ...body,
+          agents: body.agents.map(agent => {
+            const owned = ownedByAgent.get(agent.agentId) ?? [];
+            return owned.length ? { ...agent, ownedBoardIds: owned, ownedSceneIds: owned } : agent;
+          }),
+        }, headers);
+      }
       return json(response, status, body, headers);
     }
     if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {

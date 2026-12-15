@@ -572,6 +572,28 @@ async function ensureSafeProfileDeliveryFile(projectDir, profileDir) {
   return file;
 }
 
+export async function readAllDeliveryReceipts({ projectDir, profileDir } = {}) {
+  if (!profileDir) return {};
+  const profileStat = await lstat(profileDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (!profileStat) return {};
+  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
+    throw new Error('本机配置目录必须是普通目录');
+  }
+  const projectReal = await realpath(projectDir);
+  const profileReal = await realpath(profileDir);
+  if (within(projectReal, profileReal)) {
+    throw new Error('本机配置目录不得位于项目仓库内');
+  }
+  const file = path.join(profileReal, 'change-deliveries.json');
+  const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (!fileStat) return {};
+  if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+    throw new Error('宿主投递回执文件必须是普通文件');
+  }
+  const { data } = await read(file);
+  return isObject(data?.deliveries) ? data.deliveries : {};
+}
+
 export async function readDeliveryReceipt({ projectDir, profileDir, batchId }) {
   const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
   if (!file) return null;

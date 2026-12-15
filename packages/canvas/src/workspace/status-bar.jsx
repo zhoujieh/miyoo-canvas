@@ -9,18 +9,20 @@ import { Presence } from '../ui/motion';
 import { Pill } from '../ui';
 import { ThemeToggle } from './theme-toggle';
 
-export function ConnectionStatus({ connected }) {
+export function ConnectionStatus({ connected, agents = null }) {
   const connection = connected ? '服务已连接' : '服务连接中断';
-  return <Pill className="workspace-connection" data-connected={connected} role="status" aria-label={connection}><span key={connection}>{connection}</span></Pill>;
+  return <Pill className="workspace-connection" data-connected={connected}>
+    <span className="workspace-connection-label" key={connection} role="status" aria-label={connection}>{connection}</span>
+    {agents}
+  </Pill>;
 }
 
 export function StatusBar({ connected, registry, controlsRef, agents, message, changeSheetTrigger = null }) {
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
       <HStack align="center" gap={0.5}>
-        <ConnectionStatus connected={connected} />
+        <ConnectionStatus connected={connected} agents={agents} />
         {changeSheetTrigger}
-        {agents}
         <ThemeToggle />
       </HStack>
       <span role="status"><Presence show={Boolean(message)} as="span" motion="notice"><Pill className="workspace-pill">{message}</Pill></Presence></span>

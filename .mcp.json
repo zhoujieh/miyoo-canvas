@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "miyoo-canvas-dev": {
+      "command": "node",
+      "args": [
+        "packages/mcp/server.mjs"
+      ]
+    }
+  }
+}

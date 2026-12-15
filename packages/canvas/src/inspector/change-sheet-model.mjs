@@ -972,6 +972,7 @@ export function hydrateServerChangeSheet(payload, local = {}) {
     latestBatch,
     serverSummary: payload?.summary ?? null,
     bindingSummary: payload?.bindingSummary ?? null,
+    boardOwners: payload?.boardOwners ?? null,
     delivery: {
       phase,
       inFlight,

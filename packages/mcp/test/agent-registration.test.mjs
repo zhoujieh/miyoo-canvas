@@ -3,18 +3,18 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
-import { cp, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, cp, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { serve } from '../server.mjs';
+import { resolveMcpServerTarget, serve } from '../server.mjs';
 import { start } from '../../server/server.mjs';
 import { canvasOriginFor } from '../../server/control.mjs';
 import { mergeConnectedAndPresence, selectChangeSheetTarget } from '../../canvas/src/agents/agent-target.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
+import { lockFilePath, profileDirFor, projectIdFor } from '../../server/project-location.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -703,4 +703,100 @@ test('建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍�
   assert.ok(await waitUntil(() => presenceEvents.length === 3, 2000));
   assert.equal(presenceEvents[2].action, 'editing');
   assert.equal(presenceEvents[2].failed, true);
+});
+
+test('开发预览目标解析：托管当前项目时自动连向 47632，不误连未托管项目与 47631', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-target-'));
+  const homeDir = path.join(temp, 'user-home');
+  const devHomeDir = path.join(homeDir, '.miyoo-dev');
+  const devProject = path.join(temp, 'dev-proj');
+  const otherProject = path.join(temp, 'other-proj');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), devProject, { recursive: true });
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), otherProject, { recursive: true });
+  t.after(() => rm(temp, { recursive: true, force: true }));
+
+  const devProjectReal = await realpath(devProject);
+  const devProjectId = projectIdFor(devProjectReal);
+  const devProfile = profileDirFor(devProjectId, devHomeDir);
+  const devPort = await reserveEphemeralPort();
+  const installedPort = await reserveEphemeralPort();
+  const lockPath = lockFilePath(devPort, devHomeDir);
+  await mkdir(path.dirname(lockPath), { recursive: true });
+  await writeFile(lockPath, JSON.stringify({ port: devPort, pid: process.pid, projectDir: devProjectReal }));
+
+  const mockFetchStatus = async origin => {
+    if (origin === canvasOriginFor(devPort)) {
+      return {
+        ok: true,
+        port: devPort,
+        projectDir: devProjectReal,
+        profileDir: devProfile,
+        projects: [{ projectDir: devProjectReal, profileDir: devProfile, projectId: devProjectId }],
+      };
+    }
+    return null;
+  };
+
+  // 1) 未传端口/服务且当前项目正由开发预览托管 -> 自动连向开发预览端口并同步 miyooHomeDir / profileDir
+  const devResolved = await resolveMcpServerTarget({
+    project: devProject,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(devResolved.reason, 'dev-preview-lock');
+  assert.equal(devResolved.isDevPreview, true);
+  assert.equal(devResolved.server, canvasOriginFor(devPort));
+  assert.equal(devResolved.miyooHomeDir, devHomeDir);
+  assert.equal(devResolved.profileDir, devProfile);
+
+  // 2) 未开启开发预览的普通项目 -> 仍保持走安装端口 47631，不误连开发预览
+  const normalResolved = await resolveMcpServerTarget({
+    project: otherProject,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(normalResolved.reason, 'default-installed');
+  assert.equal(normalResolved.isDevPreview, false);
+  assert.equal(normalResolved.server, canvasOriginFor(installedPort));
+  assert.equal(normalResolved.miyooHomeDir, null);
+
+  // 3) 隔离测试或显式指定 MIYOO_HOME 到自定义目录 -> 不探测用户 .miyoo-dev，走安装端口
+  const isolatedResolved = await resolveMcpServerTarget({
+    project: devProject,
+    miyooHome: path.join(temp, 'isolated-home'),
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(isolatedResolved.reason, 'default-installed');
+  assert.equal(isolatedResolved.server, canvasOriginFor(installedPort));
+
+  // 4) 显式 --server 或 MIYOO_PORT 优先于自动发现
+  const explicitPort = await resolveMcpServerTarget({
+    project: devProject,
+    miyooPort: '49001',
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+  });
+  assert.equal(explicitPort.reason, 'explicit-port');
+  assert.equal(explicitPort.server, canvasOriginFor(49001));
+
+  // 5) 锁文件对应进程已退出 -> 安全回落到默认安装端口
+  const deadResolved = await resolveMcpServerTarget({
+    project: devProject,
+    homeDir,
+    devPort,
+    installedPort,
+    fetchStatus: mockFetchStatus,
+    isPidAlive: () => false,
+  });
+  assert.equal(deadResolved.reason, 'default-installed');
+  assert.equal(deadResolved.server, canvasOriginFor(installedPort));
 });

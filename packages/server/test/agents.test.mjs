@@ -53,9 +53,12 @@ test('createAgentRegistry 登记、心跳续期、超时清理与主动注销', 
     });
     assert.equal(snapshots.length, 1);
 
-    // 记录活动画板
+    // 记录活动画板与多画板最近历史
     registry.recordActivity(a1.agentId, { boardId: 'board-1', sceneId: 'scene-1' });
-    assert.equal(registry.snapshot().agents[0].lastBoardId, 'board-1');
+    registry.recordActivity(a1.agentId, { boardId: 'board-2', sceneId: 'scene-2' });
+    assert.equal(registry.snapshot().agents[0].lastBoardId, 'board-2');
+    assert.deepEqual(registry.snapshot().agents[0].recentBoardIds, ['board-2', 'board-1']);
+    assert.deepEqual(registry.snapshot().agents[0].recentSceneIds, ['scene-2', 'scene-1']);
 
     // 未到超时不清理
     assert.equal(registry.prune(Date.now() + 5_000), false);
@@ -814,4 +817,170 @@ test('建议2: profile.json 已绑定 agentId 禁止无会话或错会话抢先�
     method: 'DELETE',
     headers: { 'X-Miyoo-Agent-Token': manualToken },
   })).status, 200);
+});
+
+test('服务重启与短暂重连后依据持久化画板归属自动路由，并在多画板混发时不误猜', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-board-owners-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHomeDir = path.join(temp, 'home');
+  process.env.MIYOO_HOME = miyooHomeDir;
+  const proj = path.join(temp, 'proj');
+  const profileDir = path.join(temp, 'profile');
+  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  t.after(async () => {
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const projectReal = await realpath(proj);
+  const projectId = projectIdFor(projectReal);
+  const sessA = 'orca_session_id:11111111-1111-4111-8111-111111111111';
+  const sessB = 'orca_session_id:22222222-2222-4222-8222-222222222222';
+  const agentA = expectedOrcaAgentId(sessA);
+  const agentB = expectedOrcaAgentId(sessB);
+  const sent = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession({ sessionId }) { return { ok: true, verified: true, data: { id: sessionId } }; },
+    async send({ sessionId, text }) {
+      sent.push({ sessionId, text });
+      return { ok: true, requestId: `req-${sent.length}` };
+    },
+  };
+
+  // 1) 在 checkout-flow 画板创建样式修改并显式派发给 agentA 后完成回执
+  const d1 = await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: null,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'checkout-flow',
+      route: '/checkout',
+      selector: '.pay-btn',
+      changes: [{ prop: 'borderRadius', before: '4px', after: '10px', label: '圆角' }],
+    },
+  });
+  const firstNotify = await notifyChanges({
+    projectDir: proj,
+    profileDir,
+    body: { projectId, targetAgentId: agentA },
+    hostAdapter,
+    connectedAgents: [
+      { agentId: agentA, name: 'Claude', sessionId: sessA },
+      { agentId: agentB, name: 'Antigravity', sessionId: sessB },
+    ],
+  });
+  assert.equal(firstNotify.ok, true);
+  assert.equal(firstNotify.batch.agentId, agentA);
+  await agentAckChanges({ projectDir: proj, profileDir, agentId: agentA, trustedCaller: { sessionId: sessA }, projectId, batchId: firstNotify.batchId });
+  const item1 = firstNotify.data.items[0];
+  await agentReportChanges({
+    projectDir: proj,
+    profileDir,
+    agentId: agentA,
+    trustedCaller: { sessionId: sessA },
+    projectId,
+    batchId: firstNotify.batchId,
+    results: [{ id: item1.id, revision: item1.revision, outcome: 'done', summary: '已修改圆角' }],
+  });
+
+  // 2) 模拟服务重启：新登记两个会话均无 lastBoardId / workingBoardId
+  const freshRegistry = createAgentRegistry(() => {}, { expectedProjectId: projectId });
+  t.after(() => freshRegistry.close());
+  freshRegistry.upsert({ agentId: agentA, agentType: 'claude-code', name: 'Claude', sessionId: sessA, projectId });
+  freshRegistry.upsert({ agentId: agentB, agentType: 'antigravity', name: 'Antigravity', sessionId: sessB, projectId });
+  const sheet = await loadChangeSheet({ projectDir: proj, profileDir });
+  assert.equal(sheet.boardOwners['checkout-flow']?.agentId, agentA);
+
+  // 同画板新增后续修改，不传 targetAgentId 也应自动续派给原负责会话 agentA
+  await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: sheet.etag,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'checkout-flow',
+      route: '/checkout',
+      selector: '.pay-btn',
+      changes: [{ prop: 'borderRadius', before: '10px', after: '12px', label: '圆角' }],
+    },
+  });
+  const secondNotify = await notifyChanges({
+    projectDir: proj,
+    profileDir,
+    body: { projectId },
+    hostAdapter,
+    connectedAgents: freshRegistry.listRoutingCandidates(),
+  });
+  assert.equal(secondNotify.ok, true);
+  assert.equal(secondNotify.batch.agentId, agentA);
+  assert.equal(sent.at(-1).sessionId, sessA);
+
+  // 3) 另一个画板由 agentB 负责后，混发两个画板的修改单应因双归属冲突返回 ambiguous，不盲猜
+  await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: secondNotify.etag,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'cart-empty',
+      route: '/cart',
+      selector: '.empty-cta',
+      changes: [{ prop: 'color', before: '#111', after: '#222', label: '文字色' }],
+    },
+  });
+  const cartNotify = await notifyChanges({
+    projectDir: proj,
+    profileDir,
+    body: { projectId, sceneIds: ['cart-empty'], targetAgentId: agentB },
+    hostAdapter,
+    connectedAgents: freshRegistry.listRoutingCandidates(),
+  });
+  assert.equal(cartNotify.batch.agentId, agentB);
+
+  // 两个画板同时再改，未指定对象时应拒派并提示用户点选
+  const afterCart = await loadChangeSheet({ projectDir: proj, profileDir });
+  assert.equal(afterCart.boardOwners['checkout-flow']?.agentId, agentA);
+  assert.equal(afterCart.boardOwners['cart-empty']?.agentId, agentB);
+  const p1 = await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: afterCart.etag,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'checkout-flow',
+      route: '/checkout',
+      selector: '.pay-btn',
+      changes: [{ prop: 'borderRadius', before: '12px', after: '14px', label: '圆角' }],
+    },
+  });
+  await mutateChangeSheetDrafts({
+    projectDir: proj,
+    profileDir,
+    expectedEtag: p1.etag,
+    body: {
+      op: 'upsertStyle',
+      projectId,
+      sceneId: 'cart-empty',
+      route: '/cart',
+      selector: '.empty-cta',
+      changes: [{ prop: 'color', before: '#222', after: '#333', label: '文字色' }],
+    },
+  });
+  await assert.rejects(
+    () => notifyChanges({
+      projectDir: proj,
+      profileDir,
+      body: { projectId },
+      hostAdapter,
+      connectedAgents: freshRegistry.listRoutingCandidates(),
+    }),
+    err => err.code === 'AMBIGUOUS',
+  );
 });

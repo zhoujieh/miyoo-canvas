@@ -116,6 +116,7 @@ export async function initProject({
   serverScript,
   canvasDist,
   args = {},
+  miyooHomeDir,
   ensureServer = ensureProjectServer,
 }) {
   let targetBase = workspaceRoot;
@@ -129,7 +130,7 @@ export async function initProject({
   const location = await resolveProjectLocation(targetBase);
   const mainRoot = location.root;
   const projectId = projectIdFor(mainRoot);
-  const profileDir = profileDirFor(projectId);
+  const profileDir = profileDirFor(projectId, miyooHomeDir);
   if (within(mainRoot, profileDir)) {
     throw new Error('本机配置目录不得位于项目仓内');
   }
@@ -170,7 +171,7 @@ export async function initProject({
   const created = { profile: false, canvas: false, layout: false };
 
   let profileRead = hasProfile ? await read(profileFile) : null;
-  const recent = await readRecentProjects();
+  const recent = await readRecentProjects({ miyooHomeDir });
   let matchedRecent = null;
   const otherRecent = [];
   for (const item of recent.projects) {
@@ -257,6 +258,7 @@ export async function initProject({
       port,
       serverScript,
       canvasDist,
+      ...(miyooHomeDir && { extraEnv: { MIYOO_HOME: miyooHomeDir } }),
       trackRecent: port === DEFAULT_SERVER_PORT && !isBuiltinExample,
     });
   }

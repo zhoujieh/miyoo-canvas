@@ -105,6 +105,7 @@ async function main() {
     process.once(signal, () => void app.close());
   }
   console.log('画板服务 ' + app.origin + '/' + app.slug + '/');
+  console.log('开发态 MCP 入口：npm run mcp -- --project ' + (config.project ?? '.') + '（自动发现端口 ' + config.port + '）');
   if (fixtures) {
     console.log('演示上游 demo-web ' + fixtures.webOrigin + ' · demo-raw ' + fixtures.rawOrigin
       + ' · preview-a ' + fixtures.previewAOrigin + ' · preview-b ' + fixtures.previewBOrigin);

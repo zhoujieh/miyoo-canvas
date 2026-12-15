@@ -1,12 +1,65 @@
+const BRAND_RULES = [
+  { brand: 'claude', label: 'Claude', pattern: /claude|anthropic/i },
+  { brand: 'antigravity', label: 'Antigravity', pattern: /antigravity|\bagy\b|gemini/i },
+  { brand: 'codex', label: 'Codex', pattern: /codex|openai/i },
+  { brand: 'cursor', label: 'Cursor', pattern: /cursor/i },
+  { brand: 'copilot', label: 'Copilot', pattern: /copilot/i },
+];
+
+function sanitizeAgentLabel(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+}
+
+/**
+ * 根据 MCP clientInfo.name / agentType / name 识别 Agent 品牌，认不出时返回清洗后的名称兜底。
+ */
+export function resolveAgentBrand(agent) {
+  const candidates = [
+    agent?.clientInfo?.name,
+    agent?.agentType,
+    agent?.name,
+  ].map(sanitizeAgentLabel).filter(Boolean);
+
+  for (const candidate of candidates) {
+    const matched = BRAND_RULES.find(rule => rule.pattern.test(candidate));
+    if (matched) {
+      return { brand: matched.brand, label: matched.label };
+    }
+  }
+
+  const fallback = candidates[0] || sanitizeAgentLabel(agent?.agentId) || 'Agent';
+  return { brand: null, label: fallback };
+}
+
+function collectIdSet(primary, extraList) {
+  const set = new Set();
+  if (primary) set.add(primary);
+  if (Array.isArray(extraList)) {
+    for (const value of extraList) {
+      if (value) set.add(value);
+    }
+  }
+  return set;
+}
+
+function setsIntersect(a, b) {
+  for (const value of a) {
+    if (b.has(value)) return true;
+  }
+  return false;
+}
+
 /**
  * 根据当前已连接 Agent、在场光标及修改单条目自动选择发送对象。
- * 优先级：正在处理该画板的 > 上次处理该画板的 > 唯一连接的 > 弹出左下角头像点选；
+ * 优先级：正在处理该画板的 > 持久化/最近处理该画板的 > 唯一连接的 > 弹出左下角头像点选；
  * 若无可用连接且未配置传统 agentBindings，则降级为「复制修改说明」。
  */
 export function selectChangeSheetTarget({
   agents = [],
   items = [],
   bindingSummary = null,
+  boardOwners = null,
 } = {}) {
   if (bindingSummary?.bound && bindingSummary?.explicit) {
     return { mode: 'legacy_binding', agentId: bindingSummary.agentId ?? null, candidates: [] };
@@ -35,9 +88,31 @@ export function selectChangeSheetTarget({
     return { mode: 'auto', agentId: workingMatch[0].agentId, agent: workingMatch[0], candidates: wakeable };
   }
 
+  if (boardOwners && typeof boardOwners === 'object') {
+    const ownerIds = new Set();
+    for (const id of [...itemBoardIds, ...itemSceneIds]) {
+      const owner = boardOwners[id];
+      const ownerAgentId = typeof owner === 'string' ? owner : owner?.agentId;
+      if (ownerAgentId) ownerIds.add(ownerAgentId);
+      if (typeof owner === 'object' && owner?.sessionAgentId) ownerIds.add(owner.sessionAgentId);
+    }
+    const persistedMatches = wakeable.filter(agent => ownerIds.has(agent.agentId));
+    if (persistedMatches.length === 1) {
+      return { mode: 'auto', agentId: persistedMatches[0].agentId, agent: persistedMatches[0], candidates: wakeable };
+    }
+  }
+
+  const ownedMatch = wakeable.filter(agent =>
+    setsIntersect(collectIdSet(null, agent.ownedBoardIds), itemBoardIds)
+    || setsIntersect(collectIdSet(null, agent.ownedSceneIds), itemSceneIds),
+  );
+  if (ownedMatch.length === 1) {
+    return { mode: 'auto', agentId: ownedMatch[0].agentId, agent: ownedMatch[0], candidates: wakeable };
+  }
+
   const lastMatch = wakeable.filter(agent =>
-    (agent.lastBoardId && itemBoardIds.has(agent.lastBoardId))
-    || (agent.lastSceneId && itemSceneIds.has(agent.lastSceneId)),
+    setsIntersect(collectIdSet(agent.lastBoardId, agent.recentBoardIds), itemBoardIds)
+    || setsIntersect(collectIdSet(agent.lastSceneId, agent.recentSceneIds), itemSceneIds),
   );
   if (lastMatch.length === 1) {
     return { mode: 'auto', agentId: lastMatch[0].agentId, agent: lastMatch[0], candidates: wakeable };
@@ -88,25 +163,27 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
 }
 
 /**
- * 为同名多会话 Agent 补充区分用序号与当前/最近处理目标。
+ * 为同品牌多会话 Agent 补充区分用序号，并只保留品牌名与精简画板/状态目标（不展示会话标题）。
  */
 export function formatAgentSessionLabels(agents = []) {
-  const nameCounts = new Map();
-  for (const agent of agents) {
-    const base = agent?.name || agent?.agentId || 'Agent';
-    nameCounts.set(base, (nameCounts.get(base) ?? 0) + 1);
+  const resolved = agents.map(agent => resolveAgentBrand(agent));
+  const labelCounts = new Map();
+  for (const item of resolved) {
+    labelCounts.set(item.label, (labelCounts.get(item.label) ?? 0) + 1);
   }
   const seen = new Map();
-  return agents.map(agent => {
-    const base = agent?.name || agent?.agentId || 'Agent';
-    const count = nameCounts.get(base) ?? 0;
-    const nextIndex = (seen.get(base) ?? 0) + 1;
-    seen.set(base, nextIndex);
-    const displayName = count > 1 ? `${base} #${nextIndex}` : base;
+  return agents.map((agent, index) => {
+    const { brand, label } = resolved[index];
+    const count = labelCounts.get(label) ?? 0;
+    const nextIndex = (seen.get(label) ?? 0) + 1;
+    seen.set(label, nextIndex);
+    const displayName = count > 1 ? `${label} #${nextIndex}` : label;
     const activeTarget = agent?.boardTitle || agent?.sceneTitle || null;
     const recentTarget = agent?.lastBoardTitle || agent?.lastSceneTitle || null;
     return {
       ...agent,
+      brand,
+      brandLabel: label,
       displayName,
       sessionIndex: count > 1 ? nextIndex : null,
       activeTarget,

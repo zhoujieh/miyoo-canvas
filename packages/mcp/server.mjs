@@ -2,14 +2,15 @@
 import { createHash } from 'node:crypto';
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { lstat, readFile, realpath } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, readRecentProjects, samePath } from '../server/control.mjs';
+import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, pidAlive, readRecentProjects, samePath } from '../server/control.mjs';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '../server/changes.mjs';
-import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
+import { DEFAULT_SERVER_PORT, deriveBaseSlug, isValidSlug, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
 import { sanitizeDisplayName } from '../server/presence.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
@@ -527,8 +528,8 @@ async function readLayout(file) {
   }
 }
 
-async function readOptionalProfile(projectRoot, profile) {
-  const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
+async function readOptionalProfile(projectRoot, profile, miyooHomeDir) {
+  const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
   try {
     return { profileDir, profile: (await read(path.join(profileDir, 'profile.json'))).data };
   } catch {
@@ -590,7 +591,7 @@ async function getState(file) {
   };
 }
 
-async function resolveBoundSlug({ project, origin, profile }) {
+async function resolveBoundSlug({ project, origin, profile, miyooHomeDir }) {
   const location = await resolveProjectLocation(project);
   const projectRoot = location.root;
   const projectsRes = await localRequest(origin.href, '/api/projects', { timeoutMs: 1500 });
@@ -601,12 +602,12 @@ async function resolveBoundSlug({ project, origin, profile }) {
       }
     }
   }
-  const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
+  const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
   try {
     const profileData = (await read(path.join(profileDir, 'profile.json'))).data;
     if (isValidSlug(profileData?.slug)) return profileData.slug;
   } catch { /* profile.json 不存在或未设 slug。 */ }
-  const recent = await readRecentProjects();
+  const recent = await readRecentProjects({ miyooHomeDir });
   for (const item of recent.projects) {
     if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
       return item.slug;
@@ -615,10 +616,10 @@ async function resolveBoundSlug({ project, origin, profile }) {
   return deriveBaseSlug(projectRoot);
 }
 
-async function getStatus({ project, origin, profile }) {
+async function getStatus({ project, origin, profile, miyooHomeDir }) {
   const location = await resolveProjectLocation(project);
   const projectId = projectIdFor(location.root);
-  const profileDir = resolveEffectiveProfileDir(location.root, profile);
+  const profileDir = resolveEffectiveProfileDir(location.root, profile, miyooHomeDir);
   const descDir = path.join(location.root, 'canvas');
 
   const readOpt = async file => {
@@ -714,12 +715,12 @@ async function getStatus({ project, origin, profile }) {
   };
 }
 
-async function upsertBoard(file, args, profileOpt) {
+async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
   const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
-  const { profile } = await readOptionalProfile(file.projectRoot, profileOpt);
+  const { profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
 
   const result = await retryConflict(async () => {
@@ -1033,11 +1034,118 @@ function resolveTrustedCaller({ agentId, sessionId } = {}) {
   };
 }
 
-function resolveEffectiveProfileDir(projectRoot, profile) {
+export const DEFAULT_DEV_PORT = 47632;
+
+async function readDevLock(filePath) {
+  try {
+    return JSON.parse(await readFile(filePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析 MCP 连接目标：
+ * 1) 显式 --server / MIYOO_SERVER / MIYOO_PORT 优先；
+ * 2) 未传时仅当未隔离 MIYOO_HOME（或已指向 ~/.miyoo-dev）且 ~/.miyoo-dev 开发预览 47632
+ *    正在托管当前项目真实路径时，自动发现并连向 47632；
+ * 3) 普通未开启开发预览的项目一律保持走默认安装端口 47631，不误连。
+ */
+export async function resolveMcpServerTarget({
+  server,
+  miyooPort,
+  miyooHome,
+  profile,
+  project = process.cwd(),
+  homeDir = os.homedir(),
+  devPort = DEFAULT_DEV_PORT,
+  installedPort = DEFAULT_SERVER_PORT,
+  fetchStatus = fetchServerStatus,
+  readLockFile = readDevLock,
+  isPidAlive = pidAlive,
+} = {}) {
+  const explicitServer = typeof server === 'string' && server.trim() ? server.trim() : null;
+  const explicitProfile = typeof profile === 'string' && profile.trim() ? path.resolve(profile.trim()) : null;
+  const explicitHome = typeof miyooHome === 'string' && miyooHome.trim() ? path.resolve(miyooHome.trim()) : null;
+  if (explicitServer) {
+    return {
+      server: explicitServer,
+      port: null,
+      isDevPreview: false,
+      miyooHomeDir: explicitHome,
+      profileDir: explicitProfile,
+      reason: 'explicit-server',
+    };
+  }
+
+  const rawPort = typeof miyooPort === 'number'
+    ? String(miyooPort)
+    : (typeof miyooPort === 'string' && miyooPort.trim() ? miyooPort.trim() : null);
+  if (rawPort !== null) {
+    const parsedPort = Number(rawPort);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      throw new Error('端口无效：' + rawPort);
+    }
+    return {
+      server: canvasOriginFor(parsedPort),
+      port: parsedPort,
+      isDevPreview: parsedPort === devPort,
+      miyooHomeDir: explicitHome,
+      profileDir: explicitProfile,
+      reason: 'explicit-port',
+    };
+  }
+
+  const devHomeDir = path.join(homeDir, '.miyoo-dev');
+  const canProbeDevPreview = !explicitHome || await samePath(explicitHome, devHomeDir);
+  if (canProbeDevPreview) {
+    const devLock = await readLockFile(lockFilePath(devPort, devHomeDir));
+    const lockPortOk = devLock && (devLock.port === undefined || devLock.port === devPort);
+    const lockAlive = devLock && (!Number.isInteger(devLock.pid) || isPidAlive(devLock.pid));
+    if (lockPortOk && lockAlive) {
+      const devOrigin = canvasOriginFor(devPort);
+      const status = await fetchStatus(devOrigin).catch(() => null);
+      if (status?.ok && status.port === devPort) {
+        const location = await resolveProjectLocation(project).catch(() => ({
+          root: path.resolve(project),
+          inputDir: path.resolve(project),
+        }));
+        const candidates = [
+          ...(Array.isArray(status.projects) ? status.projects : []),
+          ...(status.projectDir ? [{ projectDir: status.projectDir, profileDir: status.profileDir ?? null }] : []),
+        ];
+        for (const item of candidates) {
+          if (!item?.projectDir) continue;
+          if (await samePath(item.projectDir, location.root) || await samePath(item.projectDir, location.inputDir)) {
+            return {
+              server: devOrigin,
+              port: devPort,
+              isDevPreview: true,
+              miyooHomeDir: devHomeDir,
+              profileDir: explicitProfile ?? (item.profileDir ? path.resolve(item.profileDir) : null),
+              reason: 'dev-preview-lock',
+            };
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    server: canvasOriginFor(installedPort),
+    port: installedPort,
+    isDevPreview: false,
+    miyooHomeDir: explicitHome,
+    profileDir: explicitProfile,
+    reason: 'default-installed',
+  };
+}
+
+function resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir) {
   const configured = typeof profile === 'string' && profile.trim()
     ? profile.trim()
     : (process.env.MIYOO_PROFILE?.trim() || null);
-  return configured ? path.resolve(configured) : profileDirFor(projectIdFor(projectRoot));
+  return configured ? path.resolve(configured) : profileDirFor(projectIdFor(projectRoot), miyooHomeDir);
 }
 
 function resolveRegisteredAgentId(trustedCaller) {
@@ -1053,6 +1161,7 @@ export function createCanvasTools({
   project,
   server,
   profile,
+  miyooHomeDir,
   agentId: trustedAgentId,
   sessionId: trustedSessionId,
   serverScript = defaultServerScript(),
@@ -1081,7 +1190,7 @@ export function createCanvasTools({
     }
     const effectiveAgentId = registeredAgentId ?? agent.agentId;
     const leaseToken = getLeaseToken?.() ?? null;
-    const slug = await resolveBoundSlug({ project, origin, profile });
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
     const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(effectiveAgentId) : '');
     const payload = remove ? undefined : {
       ...agent,
@@ -1109,7 +1218,7 @@ export function createCanvasTools({
     return result;
   }
   async function requestPreviews(pathname, options) {
-    const slug = await resolveBoundSlug({ project, origin, profile });
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
     const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
     const result = res.json ?? {};
@@ -1145,7 +1254,7 @@ export function createCanvasTools({
     }
     if (toolName === 'miyoo_status') {
       await pendingWrite;
-      return getStatus({ project, origin, profile });
+      return getStatus({ project, origin, profile, miyooHomeDir });
     }
     if (toolName === 'miyoo_init_project') {
       const writing = pendingWrite.then(() => initProject({
@@ -1154,6 +1263,7 @@ export function createCanvasTools({
         serverScript,
         canvasDist,
         args,
+        miyooHomeDir,
       }));
       pendingWrite = writing.catch(() => {});
       return writing;
@@ -1166,7 +1276,7 @@ export function createCanvasTools({
       await pendingWrite;
       const location = await resolveProjectLocation(project);
       const projectRoot = await realpath(location.root);
-      const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
+      const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
       return agentGetChanges({
         projectDir: projectRoot,
         profileDir,
@@ -1180,7 +1290,7 @@ export function createCanvasTools({
       const writing = pendingWrite.then(async () => {
         const location = await resolveProjectLocation(project);
         const projectRoot = await realpath(location.root);
-        const profileDir = resolveEffectiveProfileDir(projectRoot, profile);
+        const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
         if (toolName === 'miyoo_ack_changes') {
           return agentAckChanges({
             projectDir: projectRoot,
@@ -1207,7 +1317,7 @@ export function createCanvasTools({
     }
     const writing = pendingWrite.then(async () => {
       const file = await projectFiles(project);
-      if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args, profile);
+      if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args, profile, miyooHomeDir);
       if (toolName === 'miyoo_upsert_link') return upsertLink(file, args);
       if (toolName === 'miyoo_remove') return removeTarget(file, args);
       throw new Error('未知工具：' + toolName);
@@ -1245,6 +1355,7 @@ export function serve({
   project,
   server,
   profile,
+  miyooHomeDir,
   agentId: trustedAgentId,
   sessionId: trustedSessionId,
   serverScript,
@@ -1271,7 +1382,7 @@ export function serve({
   async function resolveRegistrationTarget() {
     const location = await resolveProjectLocation(project);
     const projectId = projectIdFor(location.root);
-    const slug = await resolveBoundSlug({ project, origin, profile });
+    const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
     return { slug, projectId };
   }
 
@@ -1344,6 +1455,7 @@ export function serve({
     project,
     server,
     profile,
+    miyooHomeDir,
     agentId: trustedAgentId,
     sessionId: trustedSessionId,
     serverScript,
@@ -1512,7 +1624,7 @@ function isMainEntry() {
 }
 
 if (isMainEntry()) {
-  try {
+  (async () => {
     const { values } = parseArgs({
       options: {
         project: { type: 'string' },
@@ -1522,18 +1634,26 @@ if (isMainEntry()) {
         'session-id': { type: 'string' },
       },
     });
-    const port = Number(process.env.MIYOO_PORT) || 47631;
+    const project = values.project ?? process.env.MIYOO_PROJECT ?? process.cwd();
+    const target = await resolveMcpServerTarget({
+      server: values.server ?? process.env.MIYOO_SERVER,
+      miyooPort: process.env.MIYOO_PORT,
+      miyooHome: process.env.MIYOO_HOME,
+      profile: values.profile ?? process.env.MIYOO_PROFILE,
+      project,
+    });
     serve({
       input: process.stdin,
       output: process.stdout,
-      project: values.project ?? process.env.MIYOO_PROJECT ?? process.cwd(),
-      server: values.server ?? process.env.MIYOO_SERVER ?? canvasOriginFor(port),
-      profile: values.profile ?? process.env.MIYOO_PROFILE,
+      project,
+      server: target.server,
+      profile: values.profile ?? process.env.MIYOO_PROFILE ?? target.profileDir ?? undefined,
+      miyooHomeDir: target.miyooHomeDir ?? undefined,
       agentId: values['agent-id'],
       sessionId: values['session-id'],
     });
-  } catch (error) {
+  })().catch(error => {
     console.error(error.message);
     process.exitCode = 1;
-  }
+  });
 }

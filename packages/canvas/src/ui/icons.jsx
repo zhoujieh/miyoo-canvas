@@ -97,3 +97,36 @@ export function LinkLeadLayer({ width, height, children }) {
   return <svg className="flow-link-leads" width={width} height={height}
     viewBox={`0 0 ${width} ${height}`} aria-hidden="true">{children}</svg>;
 }
+
+const brandPaths = {
+  // Claude starburst spark
+  claude: <g fill="currentColor">
+    <path d="M12 2.2c.55 0 1 .45 1 1v4.1l2.9-2.9a1 1 0 1 1 1.4 1.4L14.4 8.7h4.1a1 1 0 1 1 0 2h-4.1l2.9 2.9a1 1 0 1 1-1.4 1.4L13 12.1v4.1a1 1 0 1 1-2 0v-4.1l-2.9 2.9a1 1 0 1 1-1.4-1.4l2.9-2.9H5.5a1 1 0 1 1 0-2h4.1L6.7 5.8a1 1 0 1 1 1.4-1.4L11 7.3V3.2c0-.55.45-1 1-1Z" transform="translate(0 2.3)" />
+  </g>,
+  // Antigravity orbital delta mark
+  antigravity: <g fill="currentColor">
+    <path d="M12 3.2 4.3 20.2h2.7l1.8-4.2h6.4l1.8 4.2h2.7L12 3.2Zm0 5.3 2.2 5.3H9.8L12 8.5Z" />
+    <path d="M5.2 14.8c2.1-1.9 4.5-2.8 6.8-2.8 2.4 0 4.7.9 6.8 2.8-.6.6-1.3.9-2.1.6-1.5-.7-3.1-1.1-4.7-1.1s-3.2.4-4.7 1.1c-.8.3-1.5 0-2.1-.6Z" opacity="0.88" />
+  </g>,
+  // Codex / OpenAI geometric blossom
+  codex: <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="3.1" />
+    <path d="M12 3.5a3.5 3.5 0 0 1 3.5 3.5v2M19.4 7.75a3.5 3.5 0 0 1-1.28 4.78l-1.73 1M19.4 16.25a3.5 3.5 0 0 1-4.78 1.28l-1.73-1M12 20.5a3.5 3.5 0 0 1-3.5-3.5v-2M4.6 16.25a3.5 3.5 0 0 1 1.28-4.78l1.73-1M4.6 7.75a3.5 3.5 0 0 1 4.78-1.28l1.73 1" />
+  </g>,
+  // Cursor prism pointer
+  cursor: <g fill="currentColor">
+    <path d="M6.2 3.4 18.9 10.6c.7.4.6 1.4-.1 1.7l-5.3 2.1-2.1 5.3c-.3.7-1.3.8-1.7.1L5.1 4.9c-.4-.7.4-1.6 1.1-1.5Z" />
+  </g>,
+  // Copilot rounded visor
+  copilot: <g fill="currentColor">
+    <path d="M7.5 7A4.5 4.5 0 0 0 3 11.5v2A3.5 3.5 0 0 0 6.5 17h11a3.5 3.5 0 0 0 3.5-3.5v-2A4.5 4.5 0 0 0 16.5 7h-9Zm1.8 4a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8Zm5.4 0a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8Z" />
+  </g>,
+};
+
+export function AgentBrandGlyph({ brand, size = 13 }) {
+  const artwork = brandPaths[brand];
+  if (!artwork) return null;
+  return <svg className="agent-brand-svg" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+    {artwork}
+  </svg>;
+}
