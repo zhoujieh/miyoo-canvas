@@ -484,7 +484,10 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
   async function refreshScene(targetSceneId, { silent = false } = {}) {
     const frame = bridges.get(targetSceneId);
-    if (!frame?.ready) return;
+    if (!frame?.ready) {
+      bridges.invalidateSnapshots?.(targetSceneId);
+      return;
+    }
     setRefreshingBoardIds(prev => {
       if (prev.has(targetSceneId)) return prev;
       const next = new Set(prev);
