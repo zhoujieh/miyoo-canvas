@@ -57,7 +57,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
-  cameraControlRef, changeItemsByAnnotationId, onMarkVerified }) {
+  cameraControlRef, changeItemsByAnnotationId, onMarkVerified, onCompleteComment }) {
   const cursorAgents = useMemo(
     () => deriveAgentCursors({ presenceAgents: agents, connectedAgents, changeItems, changeBatches }),
     [agents, connectedAgents, changeItems, changeBatches],
@@ -614,6 +614,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
       overlays={overlays} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}
+      onCompleteComment={onCompleteComment}
       onPositionMarker={positionMarker} onZoomCluster={expandCluster} />
     {active && statusControls && createPortal(<CanvasStatusActions history={history} styleHistory={styleHistory}
       zoom={zoom} onZoom={level => zoomAroundCenter(() => level)} onZoomCommand={runZoomCommand} onHelp={onHelp} />, statusControls)}

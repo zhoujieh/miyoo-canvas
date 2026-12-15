@@ -324,13 +324,15 @@ export function useChangeSheet({
     }
   }), [enqueue, fetchChanges, applyServerPayload]);
 
-  const deleteStyleItem = useCallback(async itemId => {
+  const deleteStyleItem = useCallback(async (itemId, { allowDelivered = false } = {}) => {
     if (!itemId) return false;
     setError('');
     try {
       await mutateDraftWithRetry(current => {
         if (!current?.data?.items?.some(item => item.id === itemId)) return null;
-        return { op: 'deleteStyleDraft', id: itemId };
+        return allowDelivered
+          ? { op: 'deleteStyleDraft', id: itemId, allowDelivered: true }
+          : { op: 'deleteStyleDraft', id: itemId };
       });
       return true;
     } catch {
@@ -533,7 +535,7 @@ export function useChangeSheet({
     }
   }, [enqueue, fetchChanges, applyServerPayload]);
 
-  const verifyItems = useCallback(async itemIds => {
+  const verifyItems = useCallback(async (itemIds, { allowPending = false } = {}) => {
     const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
     if (!ids.length) return false;
     const reviewed = ids.map(id => state.items.find(item => item.id === id));
@@ -542,10 +544,12 @@ export function useChangeSheet({
       try {
         // MCP 的分项回报可能早于 SSE。只在用户刚核对的版本仍有效时使用最新整单 ETag。
         const current = await fetchChanges();
-        for (const item of reviewed) {
-          const latest = current.data.items.find(entry => entry.id === item?.id);
-          if (!sameReviewVersion(item, latest)) {
-            throw new Error('待验条目已变化，请重新核对后再验证');
+        if (!allowPending) {
+          for (const item of reviewed) {
+            const latest = current.data.items.find(entry => entry.id === item?.id);
+            if (!sameReviewVersion(item, latest)) {
+              throw new Error('待验条目已变化，请重新核对后再验证');
+            }
           }
         }
         const etag = etagRef.current ?? 'missing';
@@ -559,6 +563,7 @@ export function useChangeSheet({
             projectId: current.projectId,
             itemIds: ids,
             verifiedBy: 'user',
+            ...(allowPending ? { allowPending: true } : {}),
           }),
         });
         const result = await readJsonResponse(response);
@@ -679,6 +684,7 @@ export function useChangeSheet({
     retryBatch,
     supersedeBatch,
     verifyItem: id => verifyItems([id]),
+    completeItem: id => verifyItems([id], { allowPending: true }),
     verifyItems,
     reopenLegacyItem,
     addFollowUpReply,

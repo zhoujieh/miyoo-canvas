@@ -1484,7 +1484,56 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   const sheetSrc = readFileSync(new URL('../src/inspector/unified-change-sheet.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(sheetSrc, /onDirectSubmit=/, '修改单评论输入条不得保留直接发 Agent 入口');
   const workspaceSrc = readFileSync(new URL('../src/workspace.jsx', import.meta.url), 'utf8');
-  assert.match(workspaceSrc, /changeSheet\.state\.selectedItemId === item\.id[\s\S]*changeSheet\.selectItem\(null\)/);
+  assert.match(workspaceSrc, /function clearSelectedChangeItem\(\)[\s\S]*changeSheet\.selectItem\(null\)[\s\S]*clearSelection/);
+  assert.match(workspaceSrc, /dismissExpanded:\s*\(\)\s*=>\s*clearSelectedChangeItem\(\)/);
+  assert.match(sheetSrc, /data-change-item-complete=\{item\.id\}/);
+  assert.match(sheetSrc, /pinnedActions=\{completeAction\}/);
+  assert.match(sheetSrc, /deletableStyle \|\| deletableComment/);
+
+  // 待办评论与属性条目均在外部直接渲染 ✓ 一键完结按钮（不藏进 ... 菜单），... 菜单保留评论/删除等操作
+  const pendingActionsHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({
+      projectId: 'proj-mall',
+      items: [
+        {
+          id: 'style:home::#hero-btn::color',
+          kind: 'style',
+          sceneId: 'home',
+          sceneTitle: '首页',
+          route: '/',
+          selector: '#hero-btn',
+          elementText: '主按钮',
+          prop: 'color',
+          label: '文字颜色',
+          before: '#111',
+          after: '#222',
+          status: 'pending',
+        },
+        {
+          id: 'comment:c-1',
+          kind: 'comment',
+          annotationId: 'c-1',
+          sceneId: 'home',
+          sceneTitle: '首页',
+          route: '/',
+          selector: '#hero-btn',
+          elementText: '主按钮',
+          text: '按钮文字再醒目一点',
+          status: 'pending',
+          deliveredRevision: 1,
+          revision: 2,
+        },
+      ],
+    }),
+    open: true,
+    onCompleteItem: () => {},
+    onDeleteStyleItem: () => {},
+    onDeleteCommentItem: () => {},
+  }));
+  assert.match(pendingActionsHtml, /data-change-item-complete="style:home::#hero-btn::color"/);
+  assert.match(pendingActionsHtml, /data-change-item-complete="comment:c-1"/);
+  assert.match(pendingActionsHtml, /comment-entry-actions--hover[\s\S]*data-change-item-more="style:home::#hero-btn::color"[\s\S]*comment-entry-actions--pinned[\s\S]*data-change-item-complete="style:home::#hero-btn::color"/);
+  assert.match(pendingActionsHtml, /comment-entry-actions--hover[\s\S]*data-change-item-more="comment:c-1"[\s\S]*comment-entry-actions--pinned[\s\S]*data-change-item-complete="comment:c-1"/);
 
   // 未连接 Agent 降级为复制模式时，底部按钮文案为「复制给Agent」
   const copyModeHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {

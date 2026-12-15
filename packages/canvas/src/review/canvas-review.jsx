@@ -69,6 +69,7 @@ export function useCanvasReview({
   changeItemsByAnnotationId = null,
   onDirectDispatchComment,
   onRecallItem,
+  onDismissActive,
 }) {
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(
@@ -348,7 +349,7 @@ export function useCanvasReview({
     }
     if (remove) setRemove(null);
     else if (draft) closeDraft();
-    else { setActive(null); setSavedId(null); }
+    else { setActive(null); setSavedId(null); onDismissActive?.(); }
     setMessage('');
     return true;
   }
@@ -496,7 +497,7 @@ export function useCanvasReview({
 
   function resolveComment(id) {
     const item = changeItemsByAnnotationId?.get(id);
-    if (!item || item.status !== 'pending' || item.activeBatchId || item.deliveredRevision) return;
+    if (item && (item.status !== 'pending' || item.activeBatchId || item.deliveredRevision)) return;
     return update({ op: 'update', id, changes: { status: 'resolved' } }, data.etags.annotations, {
       saved() {
         if (active === id) { setDraft(null); setActive(null); }
@@ -571,6 +572,7 @@ export function CanvasAnnotations({
   pointer = null,
   changeItemsByAnnotationId = null,
   onMarkVerified,
+  onCompleteComment,
   onZoomCluster,
   onPositionMarker,
 }) {
@@ -619,8 +621,8 @@ export function CanvasAnnotations({
       visible={Boolean(visible)}
       onHoverChange={review.setPinHighlight}
       rowHighlight={review.rowHighlight}
-      onResolve={activeChangeItem?.status === 'pending' && !activeChangeItem.legacyResolved &&
-        !activeChangeItem.activeBatchId && !activeChangeItem.deliveredRevision ? review.resolveComment : undefined}
+      onResolve={review.resolveComment}
+      onCompleteComment={note => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
       showPassivePins={overlays}
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}

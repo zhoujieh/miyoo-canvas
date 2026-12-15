@@ -3,6 +3,7 @@ import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import {
   Button,
   Card,
+  IconButton,
   Text,
   TextInput,
   Tooltip,
@@ -159,8 +160,10 @@ function ChangeItemRow({
   otherPage,
   onLocate,
   onVerify,
+  onCompleteItem,
   onAddReply,
   onDeleteStyleItem,
+  onDeleteCommentItem,
   onRecall,
   styleReply,
   editStyleReply,
@@ -196,25 +199,33 @@ function ChangeItemRow({
   }
 
   const canResolve = review && comment && !legacyResolved && item.status === CHANGE_STATUS.PENDING && !item.deliveredRevision && !item.activeBatchId;
-  const deletableStyle = item.kind === 'style'
-    && item.status === CHANGE_STATUS.PENDING
-    && !(item.deliveredRevision > 0)
-    && !item.activeBatchId
-    && !item.removedFromSource;
+  const canComplete = Boolean(!isHistory && !isInFlight && !item.removedFromSource && (verifiable || onCompleteItem || canResolve));
+  const deletableStyle = Boolean(item.kind === 'style' && !isInFlight && !item.removedFromSource && (
+    (item.status === CHANGE_STATUS.PENDING && !(item.deliveredRevision > 0) && !item.activeBatchId)
+    || Boolean(onDeleteStyleItem)
+  ));
+  const deletableComment = Boolean(comment && !isInFlight && !item.removedFromSource && (onDeleteCommentItem || review?.requestDelete));
   const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource && !legacyResolved);
   const canRestoreLegacy = Boolean(comment && !isInFlight && !verifiable && legacyResolved);
-  const canResolveComment = Boolean(comment && !isInFlight && !verifiable && !legacyResolved && canResolve);
 
-  // 所有条目操作统一收敛进 hover 展示的 `...` 更多菜单，不再常驻状态或底部按钮
+  // 「标记已完结」外露常驻在卡片右上角最右侧，其余条目操作收敛进 hover 展示的 `...` 更多菜单
+  const completeAction = canComplete ? (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label="标记已完结"
+      tooltip="标记已完结"
+      data-change-item-complete={item.id}
+      icon={<Glyph name="Check" size={14} />}
+      onClick={() => {
+        if (verifiable) onVerify?.(item.id);
+        else if (onCompleteItem) onCompleteItem(item);
+        else if (canResolve) review.resolveComment(item.annotationId);
+      }}
+    />
+  ) : null;
+
   const menuItems = [];
-  if (!isHistory && verifiable) {
-    menuItems.push({
-      id: 'verify',
-      label: '标记已验证',
-      icon: <Glyph name="Check" size={14} />,
-      onClick: () => onVerify?.(item.id),
-    });
-  }
   if (!isHistory && canReply) {
     menuItems.push({
       id: 'reply',
@@ -231,14 +242,6 @@ function ChangeItemRow({
       onClick: () => onRecall?.(item.id),
     });
   }
-  if (canResolveComment) {
-    menuItems.push({
-      id: 'resolve',
-      label: '标记已处理',
-      icon: <Glyph name="Check" size={14} />,
-      onClick: () => review.resolveComment(item.annotationId),
-    });
-  }
   if (canRestoreLegacy) {
     menuItems.push({
       id: 'reopen',
@@ -247,13 +250,17 @@ function ChangeItemRow({
       onClick: () => onRestoreLegacy?.(item.id),
     });
   }
-  if (deletableStyle) {
+  if (deletableStyle || deletableComment) {
     menuItems.push({
       id: 'delete',
       label: '删除',
       icon: <Glyph name="Trash2" size={14} />,
       variant: 'destructive',
-      onClick: () => onDeleteStyleItem?.(item),
+      onClick: () => {
+        if (item.kind === 'style') onDeleteStyleItem?.(item);
+        else if (onDeleteCommentItem) onDeleteCommentItem(item);
+        else review?.requestDelete?.({ id: item.annotationId });
+      },
     });
   }
 
@@ -335,6 +342,7 @@ function ChangeItemRow({
       timeText={timeIso ? relativeAnnotationTime(timeIso) : ''}
       menuItems={menuItems}
       menuTestId={item.id}
+      pinnedActions={completeAction}
       hoverActions
       selected={selected}
       onBodyClick={() => onLocate?.(item)}
@@ -395,8 +403,10 @@ export function UnifiedChangeSheet({
   onSupersedeBatch,
   onRefreshCurrentPage,
   onVerifyItem,
+  onCompleteItem,
   onAddFollowUpReply,
   onDeleteStyleItem,
+  onDeleteCommentItem,
   onRestoreLegacyItem,
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
@@ -714,8 +724,10 @@ export function UnifiedChangeSheet({
                             otherPage={Boolean(otherPageIds?.has?.(item.id))}
                             onLocate={onLocateItem}
                             onVerify={onVerifyItem}
+                            onCompleteItem={onCompleteItem}
                             onAddReply={onAddFollowUpReply}
                             onDeleteStyleItem={onDeleteStyleItem}
+                            onDeleteCommentItem={onDeleteCommentItem}
                             onRecall={onRecallItems}
                             onRestoreLegacy={onRestoreLegacyItem}
                           />

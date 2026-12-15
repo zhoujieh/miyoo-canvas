@@ -1,8 +1,9 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
+import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
+import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
 import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { CommentComposerBar } from './comment-components';
@@ -213,6 +214,7 @@ export function InlineCommentBubble({
   hasWakeableAgent = true,
   targetAgent = null,
   onMarkVerified,
+  onCompleteComment,
   onResolve,
   onRecall,
   onDismiss,
@@ -240,7 +242,14 @@ export function InlineCommentBubble({
   const replyAttachments = replyDraft?.attachments ?? emptyList;
   const canSendReply = !pending && !replyDraft?.waiting
     && (Boolean(replyText.trim()) || replyAttachments.length > 0) && replyText.length <= 2000;
-  const isVerified = note.verificationStatus === 'verified' || note['x-verified'] === true;
+  const itemCanVerify = Boolean(canVerify || (changeItem && canVerifyItem(changeItem)));
+  const isInFlight = changeItem?.status === 'notified' || changeItem?.status === 'acked';
+  const isVerified = note.verificationStatus === 'verified'
+    || note['x-verified'] === true
+    || note.status === 'resolved'
+    || changeItem?.status === 'verified'
+    || Boolean(changeItem?.legacyResolved);
+  const canComplete = !isInFlight && !isVerified;
 
   function submitEdit(event) {
     event?.preventDefault?.();
@@ -299,13 +308,15 @@ export function InlineCommentBubble({
           data-testid="comment-recall-action" isDisabled={pending}
           icon={<Glyph name="Undo2" />} onClick={() => onRecall(changeItem.id)} />
       )}
-      {onResolve && <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
-        data-annotation-status-action="标记已处理" isDisabled={pending}
-        icon={<Glyph name="Check" />} onClick={() => onResolve(note.id)} />}
-      {canVerify && !isVerified && (
-        <Button size="sm" variant="secondary" className="ui-verify-button" label="标记已验证"
-          icon={<Glyph name="Check" size={14} />} isDisabled={pending}
-          onClick={() => onMarkVerified?.(note)} />
+      {canComplete && (
+        <IconButton size="sm" variant="ghost" label="标记已完结" tooltip="标记已完结"
+          data-testid="comment-complete-action" data-annotation-status-action="标记已完结"
+          isDisabled={pending} icon={<Glyph name="Check" />}
+          onClick={() => {
+            if (itemCanVerify) onMarkVerified?.(note);
+            else if (onCompleteComment) onCompleteComment(note);
+            else onResolve?.(note.id);
+          }} />
       )}
       <IconButton size="sm" variant="ghost" label="收起讨论" icon={<Glyph name="X" />} onClick={onDismiss} />
     </header>
@@ -508,6 +519,7 @@ export function InlineReviewOverlay({
   onSendReply,
   onSendReplyDirect,
   onMarkVerified,
+  onCompleteComment,
   onResolve,
   onDismiss,
   onChangeAuthorName,
@@ -644,7 +656,7 @@ export function InlineReviewOverlay({
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
                 onSendReplyDirect={onSendReplyDirect}
                 hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
-                onMarkVerified={onMarkVerified} onResolve={onResolve} onRecall={onRecallItem}
+                onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}
           </ExpandingSurface>
