@@ -11,6 +11,7 @@ import { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
 import { Dialog as AstryxDialog } from '@astryxdesign/core/Dialog';
 import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 
+export { Badge } from '@astryxdesign/core/Badge';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 export { ContextMenu } from '@astryxdesign/core/ContextMenu';
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
@@ -95,7 +96,6 @@ export function KbdCombo({ keys }) {
     </React.Fragment>)}
   </span>;
 }
-export const Badge = ({ label }) => <span className="ui-badge">{label}</span>;
 export const Card = ({ className, padding, ...props }) => <VStack className={['ui-card', className].filter(Boolean).join(' ')} padding={padding} {...props} />;
 export const Divider = () => <hr className="ui-divider astryx-divider" data-orientation="horizontal" />;
 export const Center = ({ axis, minHeight, padding, ...props }) => <VStack className="ui-loading" align="center" justify="center" padding={padding} {...props} />;

@@ -18,7 +18,7 @@ export const DELIVERY_PHASE = Object.freeze({
 
 const KIND_DESCRIPTORS = Object.freeze({
   style: Object.freeze({ kind: 'style', badgeLabel: '属性', iconName: 'PaintbrushVertical' }),
-  comment: Object.freeze({ kind: 'comment', badgeLabel: '备注', iconName: 'MessageSquare' }),
+  comment: Object.freeze({ kind: 'comment', badgeLabel: '评论', iconName: 'MessageSquare' }),
   layout: Object.freeze({ kind: 'layout', badgeLabel: '布局', iconName: 'Layers' }),
   content: Object.freeze({ kind: 'content', badgeLabel: '文案', iconName: 'FileText' }),
 });
@@ -950,7 +950,7 @@ export function hydrateServerChangeSheet(payload, local = {}) {
     message = latestBatch.errorMessage || '通知未能发出，原修改单已保留';
   } else if (latestBatch?.status === 'unconfirmed') {
     phase = DELIVERY_PHASE.UNCONFIRMED;
-    message = latestBatch.errorMessage || '通知已发往宿主，但暂未收到确认回执';
+    message = latestBatch.errorMessage || '消息已发出，但暂未收到确认回执';
   } else if (latestBatch?.status === 'notified') {
     phase = DELIVERY_PHASE.NOTIFIED;
     message = `已派发给 ${latestBatch.agentLabel || latestBatch.agentId || 'Agent'}，等待接单…`;

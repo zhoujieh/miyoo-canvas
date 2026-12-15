@@ -1035,18 +1035,18 @@ try {
 
     hostMode = 'send-timeout';
     await clickButtonByText('重试通知 Agent 修改', sheetPopover);
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('校验回执并安全重试'), '发送超时后出现 unconfirmed 恢复操作');
-    assert.ok((await b.text(sheetPopover))?.includes('确认重复风险并废止重发'));
+    await waitFor(async () => (await b.text(sheetPopover))?.includes('重新确认'), '发送超时后出现 unconfirmed 恢复操作');
+    assert.ok((await b.text(sheetPopover))?.includes('放弃重发'));
 
     const sendsBeforeSafeRetry = sendCalls.length;
-    await clickButtonByText('校验回执并安全重试', sheetPopover);
+    await clickButtonByText('重新确认', sheetPopover);
     await delay(150);
-    assert.equal(sendCalls.length, sendsBeforeSafeRetry, 'unconfirmed 安全重试不得盲重发');
+    assert.equal(sendCalls.length, sendsBeforeSafeRetry, 'unconfirmed 重新确认不得盲重发');
 
     hostMode = 'ok';
-    await clickButtonByText('确认重复风险并废止重发', sheetPopover);
+    await clickButtonByText('放弃重发', sheetPopover);
     await b.wait('dialog[open], [role="alertdialog"]');
-    await clickButtonByText('确认废止并重发');
+    await clickButtonByText('确认放弃并重发');
     await waitFor(() => sendCalls.length === sendsBeforeSafeRetry + 1, '显式确认风险并废止后应重新发送新批次');
     await waitFor(async () => (await b.text(sheetPopover))?.includes('待接单'), '废止重发后进入待接单');
 
