@@ -686,10 +686,15 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
 
   async function handleDirectDispatchComment(annotationId) {
     if (!annotationId) return false;
-    return dispatchTargetItems({
+    const ok = await dispatchTargetItems({
       itemIds: [`comment:${annotationId}`],
       refreshFirst: true,
     });
+    if (ok) {
+      if (review.active === annotationId) review.closeActive();
+      else review.leave();
+    }
+    return ok;
   }
 
   async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null } = {}) {
@@ -784,7 +789,8 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
       <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
         inert={!canvasActive}>
-        <Canvas key={scene.id} scene={scene} agents={agents} selected={selected} onSelect={(id, user = true) => {
+        <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
+            changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selected} onSelect={(id, user = true) => {
             if (!id && styles.dismissSelection() && mode === 'edit') return;
             selectBoard(id);
             if (user && mode === 'preview') {

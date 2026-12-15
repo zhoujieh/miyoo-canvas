@@ -1,15 +1,59 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { build, stop } from 'esbuild';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { agentDisplayColor, agentPalette, assignAgentColors } from '../src/agents/agent-palette.mjs';
+
+const nodeBundlePlugin = {
+  name: 'node-test-resolver',
+  setup(plugin) {
+    plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
+    plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
+    plugin.onResolve({ filter: /^(react|react-dom|lucide|lucide-react|morphicons)(\/|$)/ }, args => ({
+      path: import.meta.resolve(args.path),
+      external: true,
+    }));
+  },
+};
 
 const { outputFiles: [module] } = await build({
   entryPoints: [fileURLToPath(new URL('../src/agents/agent-presence.jsx', import.meta.url))],
   bundle: true, format: 'esm', write: false,
+  plugins: [nodeBundlePlugin],
 });
-const { readPresence, cursorWorldPoint, boardWork } = await import('data:text/javascript;base64,' +
-  Buffer.from(module.contents).toString('base64'));
+const {
+  readPresence,
+  cursorWorldPoint,
+  boardWork,
+  deriveAgentCursors,
+  resolveElementWorldBox,
+  resolveAgentCursorPosition,
+  agentAction,
+} = await import('data:text/javascript;base64,' + Buffer.from(module.contents).toString('base64'));
+
+const { outputFiles: [glowModule] } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/agents/agent-element-glow.jsx', import.meta.url))],
+  bundle: true, format: 'esm', write: false,
+  plugins: [nodeBundlePlugin],
+});
+const { AgentElementGlowLayer } = await import('data:text/javascript;base64,' +
+  Buffer.from(glowModule.contents).toString('base64'));
+
+const { outputFiles: [cursorsModule] } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/agents/agent-cursors.jsx', import.meta.url))],
+  bundle: true, format: 'esm', write: false,
+  plugins: [nodeBundlePlugin],
+});
+const { AgentCursorsLayer, pickCursorTitlePosition } = await import('data:text/javascript;base64,' +
+  Buffer.from(cursorsModule.contents).toString('base64'));
+
+const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
+const renderCursors = props => renderToStaticMarkup(React.createElement(AgentCursorsLayer, props));
+
+after(() => stop());
 
 test('Presence 快照解析与场景内的画板/世界坐标换算', () => {
   const scene = { id: 'page-flow' };
@@ -70,4 +114,175 @@ test('S5: 协作者色板使用 #D96B5C 替换低对比度 #F1A99E，白色对�
   assert.equal(agentPalette.includes('#F1A99E'), false);
   const contrastAgainstWhite = 1.05 / (relativeLuminance('#D96B5C') + 0.05);
   assert.ok(contrastAgainstWhite >= 3.0, `contrast=${contrastAgainstWhite}`);
+});
+
+test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流光与品牌图标渲染', async () => {
+  const scene = {
+    id: 'scene-1',
+    boards: [
+      { id: 'board-a', x: 100, y: 200, w: 300, h: 600 },
+      { id: 'board-b', x: 500, y: 200, w: 300, h: 600 },
+    ],
+  };
+  const connectedAgents = [
+    { agentId: 'orca-c1', agentType: 'claude', name: 'Claude Code', sessionTitle: '不该显示' },
+    { agentId: 'orca-c2', agentType: 'claude', name: 'Claude Desktop' },
+  ];
+  const item1 = {
+    id: 'item-1',
+    status: 'acked',
+    sceneId: 'scene-1',
+    boardId: 'board-a',
+    selector: '.btn-pay',
+    handledBy: 'orca-c1',
+  };
+  const item2 = {
+    id: 'item-2',
+    status: 'acked',
+    sceneId: 'scene-1',
+    boardId: 'board-b',
+    selector: '.card-title',
+    handledBy: 'orca-c1',
+  };
+  const batch = {
+    batchId: 'batch-1',
+    agentId: 'orca-c1',
+    status: 'acked',
+    frozenItems: [item1, item2],
+  };
+
+  // 1. 结合服务端 presence 与修改单条目补齐选择器，且同品牌多会话带 #1/#2 编号
+  const derived1 = deriveAgentCursors({
+    presenceAgents: [
+      { agentId: 'orca-c2', boardId: 'board-b', action: 'reviewing' },
+      { agentId: 'orca-c1', boardId: 'board-a', itemId: 'item-1', batchId: 'batch-1', action: 'editing' },
+    ],
+    connectedAgents,
+    changeItems: [item1, item2],
+    changeBatches: [batch],
+  });
+  const c2 = derived1.find(a => a.agentId === 'orca-c2');
+  const c1 = derived1.find(a => a.agentId === 'orca-c1');
+  assert.equal(c1.brand, 'claude');
+  assert.equal(c1.displayName, 'Claude #2');
+  assert.equal(c2.displayName, 'Claude #1');
+  assert.equal(c1.boardId, 'board-a');
+  assert.equal(c1.selector, '.btn-pay');
+  assert.notEqual(c1.displayColor, c2.displayColor);
+
+  // 2. 第 1 条目完成后，服务端 presence 切换到第 2 条目；若服务端 presence 清空，即使修改单仍有 acked 也不复活
+  const derived2 = deriveAgentCursors({
+    presenceAgents: [
+      { agentId: 'orca-c1', boardId: 'board-b', itemId: 'item-2', batchId: 'batch-1', action: 'editing' },
+    ],
+    connectedAgents,
+    changeItems: [{ ...item1, status: 'done' }, item2],
+    changeBatches: [batch],
+  });
+  assert.equal(derived2[0].boardId, 'board-b');
+  assert.equal(derived2[0].selector, '.card-title');
+  assert.equal(agentAction({ action: 'editing' }), '修改中');
+  assert.equal(agentAction({ action: 'done' }), '已完成');
+  assert.equal(agentAction({ action: 'queued' }), '排队中');
+
+  const cleared = deriveAgentCursors({
+    presenceAgents: [],
+    connectedAgents,
+    changeItems: [item1, item2],
+    changeBatches: [batch],
+  });
+  assert.deepEqual(cleared, []);
+  assert.equal(renderCursors({ agents: cleared, scene, elementBoxes: {} }), '');
+  assert.equal(renderGlow({ targets: [] }), '');
+
+  // 3. 元素边界换算与无锚点回落画板左上角安全位置
+  const box = resolveElementWorldBox({
+    rect: { x: 30, y: 60, w: 150, h: 60 },
+    viewport: { w: 300, h: 600 },
+    board: scene.boards[0],
+  });
+  assert.deepEqual(box, { x: 130, y: 260, w: 150, h: 60 });
+  const posFromBox = resolveAgentCursorPosition({ agent: derived1[0], scene, board: scene.boards[0], elementBox: box });
+  assert.ok(posFromBox[0] > 130 && posFromBox[1] > 260);
+  const fallbackPos = resolveAgentCursorPosition({
+    agent: { agentId: 'orca-c1', boardId: 'board-a', fromChangeSheet: true },
+    scene,
+    board: scene.boards[0],
+  });
+  assert.deepEqual(fallbackPos, [128, 228]);
+
+  // 4. 元素流光组件渲染与 CSS 降级规则检查
+  const glowHtml = renderGlow({
+    targets: [{ agentId: 'orca-c1', color: '#435AA8', boardId: 'board-a', itemId: 'item-1', selector: '.btn-pay', box, active: true }],
+  });
+  assert.match(glowHtml, /data-agent-glow="orca-c1"/);
+  assert.match(glowHtml, /data-agent-selector="\.btn-pay"/);
+  const glowOffHtml = renderGlow({
+    targets: [{ agentId: 'orca-c1', color: '#435AA8', boardId: 'board-a', itemId: 'item-1', selector: '.btn-pay', box, active: false }],
+  });
+  assert.equal(glowOffHtml.includes('data-agent-glow="orca-c1"'), false);
+
+  const cursorHtml = renderCursors({
+    agents: [c1],
+    scene,
+    elementBoxes: { 'orca-c1': { box } },
+  });
+  assert.match(cursorHtml, /data-agent-brand="claude"/);
+  assert.match(cursorHtml, /agent-brand-svg/);
+  assert.match(cursorHtml, /修改中/);
+
+  const css = await readFile(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
+  assert.match(css, /conic-gradient/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /\.agent-element-glow::before/);
+
+  // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
+  const outOfViewBox = resolveElementWorldBox({
+    rect: { x: 350, y: 100, w: 80, h: 40 },
+    viewport: { w: 300, h: 600 },
+    board: scene.boards[0],
+  });
+  assert.equal(outOfViewBox, null);
+  const clippedBox = resolveElementWorldBox({
+    rect: { x: -20, y: 580, w: 60, h: 60 },
+    viewport: { w: 300, h: 600 },
+    board: scene.boards[0],
+  });
+  assert.deepEqual(clippedBox, { x: 100, y: 780, w: 40, h: 20 });
+
+  // 6. boardWork 使用友好品牌名（而非原始 claude-code）并支持多会话 #1/#2 编号
+  const singleWork = boardWork({ id: 'board-a' }, [
+    { agentId: 'orca-c1', name: 'claude-code', agentType: 'claude', boardId: 'board-a', action: 'editing' },
+  ]);
+  assert.equal(singleWork.text, 'Claude · 修改中');
+  const multiWork = boardWork({ id: 'board-b' }, [
+    { agentId: 'orca-c1', name: 'claude-code', agentType: 'claude', boardId: 'board-a', action: 'editing' },
+    { agentId: 'orca-c2', name: 'claude-code', agentType: 'claude', boardId: 'board-b', action: 'thinking' },
+  ]);
+  assert.equal(multiWork.text, 'Claude #2 · 思考中');
+
+  // 7. 光标状态胶囊在所有候选位都与图钉重叠时回退视口内候选位（不因图钉重叠而隐藏）
+  const fallbackCapsule = pickCursorTitlePosition({
+    candidates: [[120, 120], [200, 200]],
+    width: 100,
+    height: 30,
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    pins: [{ left: 0, right: 400, top: 0, bottom: 400 }],
+  });
+  assert.deepEqual(fallbackCapsule, [120, 120]);
+  const cursorsSource = await readFile(new URL('../src/agents/agent-cursors.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(cursorsSource, /node\.style\.visibility\s*=\s*position\s*\?\s*''\s*:\s*'hidden'/);
+
+  // 8. deriveAgentCursors 支持真实评论 x-anchor.target.css 结构提取元素选择器
+  const cssDerived = deriveAgentCursors({
+    presenceAgents: [{ agentId: 'orca-c1', boardId: 'board-a', itemId: 'comment:c-1', action: 'editing' }],
+    connectedAgents,
+    changeItems: [{
+      id: 'comment:c-1',
+      sceneId: 'board-a',
+      anchor: { target: { css: 'body > header > h1', tag: 'H1', text: '购物车' }, x: 0.4, y: 0.2 },
+    }],
+  });
+  assert.equal(cssDerived[0].selector, 'body > header > h1');
 });

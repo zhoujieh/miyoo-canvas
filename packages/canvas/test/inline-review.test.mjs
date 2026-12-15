@@ -615,4 +615,37 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
     ['n-verified-sheet', { id: 'comment:n-verified-sheet', status: 'verified' }],
   ]));
   assert.deepEqual(visibleNotes.map(n => n.id), ['n-open']);
+
+  // #69 返修：画板处于 Agent 修改中/思考中或评论条目处于 notified/acked 时，自动隐藏评论气泡并临时隐藏活跃目标图钉
+  const activeAgentSuppressedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [
+      { id: 'n-q', scene: 'cart', x: 100, y: 120 },
+      { id: 'n-p', scene: 'cart', x: 200, y: 120 },
+    ],
+    itemsById: new Map(notes.map(n => [n.id, n])),
+    agents: [{ agentId: 'orca-1', boardId: 'cart', itemId: 'comment:n-p', action: 'editing' }],
+    activeNote: notes[0],
+    activePoint: { x: 100, y: 120 },
+    bounds,
+    authorProfile,
+  }));
+  assert.doesNotMatch(activeAgentSuppressedHtml, /data-testid="inline-comment-bubble"|排队项/);
+  assert.match(activeAgentSuppressedHtml, /data-annotation-pin-id="n-q"/);
+  assert.doesNotMatch(activeAgentSuppressedHtml, /data-annotation-pin-id="n-p"/);
+
+  const itemNotifiedSuppressedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    visible: true,
+    pins: [{ id: 'n-q', scene: 'cart', x: 100, y: 120 }],
+    itemsById: new Map(notes.map(n => [n.id, n])),
+    changeItemsByAnnotationId: new Map([['n-q', { id: 'comment:n-q', status: 'notified' }]]),
+    activeNote: notes[0],
+    activePoint: { x: 100, y: 120 },
+    bounds,
+    authorProfile,
+  }));
+  assert.doesNotMatch(itemNotifiedSuppressedHtml, /排队项/);
+
+  const workspaceSrc = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
+  assert.match(workspaceSrc, /async function handleDirectDispatchComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/);
 });

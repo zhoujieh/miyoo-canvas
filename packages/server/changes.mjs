@@ -4,6 +4,7 @@ import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
 import { projectIdFor, within } from './project-location.mjs';
 import { expectedOrcaAgentId } from './agents.mjs';
+import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import {
   canReplayHostDelivery,
   collectBoundAgents,
@@ -418,9 +419,9 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
         route: note.route ?? board?.source?.path ?? '/',
         device: note.device ?? null,
         serviceId,
-        selector: note['x-anchor']?.selector ?? '',
-        elementText: note['x-anchor']?.text ?? '页面标注',
-        elementKey: note['x-anchor']?.selector || note['x-anchor']?.text || `point:${note.id}`,
+        selector: note['x-anchor']?.selector || note['x-anchor']?.target?.css || '',
+        elementText: note['x-anchor']?.text || note['x-anchor']?.target?.text || '页面标注',
+        elementKey: note['x-anchor']?.selector || note['x-anchor']?.target?.css || note['x-anchor']?.text || note['x-anchor']?.target?.text || `point:${note.id}`,
         point: note.point ?? null,
         anchor: note['x-anchor'] ?? null,
         anchorState: 'located',
@@ -472,8 +473,8 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
       route: note.route ?? board?.source?.path ?? existing.route ?? '/',
       device: note.device ?? existing.device ?? null,
       serviceId: serviceId ?? existing.serviceId ?? null,
-      selector: note['x-anchor']?.selector ?? existing.selector ?? '',
-      elementText: note['x-anchor']?.text ?? existing.elementText ?? '页面标注',
+      selector: note['x-anchor']?.selector || note['x-anchor']?.target?.css || existing.selector || '',
+      elementText: note['x-anchor']?.text || note['x-anchor']?.target?.text || existing.elementText || '页面标注',
       point: note.point ?? existing.point ?? null,
       anchor: note['x-anchor'] ?? existing.anchor ?? null,
       anchorState: 'located',
@@ -1449,6 +1450,40 @@ function confirmedRetryResult(projectId, batch, etag) {
   };
 }
 
+function applyNotifiedBatchPresence({ presenceHub, doc, batch, connectedAgents = [] }) {
+  if (!presenceHub || !batch || batch.status !== BATCH_STATUS.NOTIFIED || !batch.agentId) return;
+  try {
+    const hasAckedBatch = (doc?.batches ?? []).some(
+      b => b.agentId === batch.agentId && b.batchId !== batch.batchId && b.status === BATCH_STATUS.ACKED,
+    );
+    if (hasAckedBatch) return;
+    const live = presenceHub.snapshot?.()?.agents?.find(a => a.agentId === batch.agentId);
+    if (live && live.batchId !== batch.batchId && ['editing', 'generating', 'reviewing'].includes(live.action)) {
+      return;
+    }
+    const liveById = new Map((doc?.items ?? []).map(item => [item.id, item]));
+    const batchItems = (batch.frozenItems ?? []).map(fi => {
+      const item = liveById.get(fi.id);
+      return {
+        ...fi,
+        status: item?.status ?? CHANGE_STATUS.NOTIFIED,
+        legacyResolved: Boolean(item?.legacyResolved),
+      };
+    });
+    const conn = connectedAgents.find(a => a.agentId === batch.agentId);
+    applyBatchPresence(presenceHub, {
+      agentId: batch.agentId,
+      name: conn?.name || batch.agentLabel || batch.agentId,
+      agentType: conn?.agentType ?? undefined,
+      color: conn?.color ?? undefined,
+      batchId: batch.batchId,
+      items: batchItems,
+      action: 'thinking',
+      ttlMs: PRESENCE_MAX_TTL_MS,
+    });
+  } catch {}
+}
+
 async function executeHostDeliveryAndSettle({
   projectReal,
   profileDir,
@@ -1471,6 +1506,7 @@ async function executeHostDeliveryAndSettle({
   replayMode = false,
   precomputedPreflight = null,
   connectedAgents = [],
+  presenceHub = null,
 }) {
   let hostResult = null;
   try {
@@ -1759,6 +1795,14 @@ async function executeHostDeliveryAndSettle({
     const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries });
 
     const isDelivered = [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(finalBatch.status);
+    if (finalBatch.status === BATCH_STATUS.NOTIFIED) {
+      applyNotifiedBatchPresence({
+        presenceHub,
+        doc: finalSaved.data,
+        batch: finalBatch,
+        connectedAgents,
+      });
+    }
     const statusCode = isDelivered
       ? 200
       : ((finalBatch.status === BATCH_STATUS.UNCONFIRMED)
@@ -1900,6 +1944,7 @@ export async function notifyChanges({
   mergeMaxAgeMs = DEFAULT_MERGE_MAX_AGE_MS,
   now = new Date().toISOString(),
   connectedAgents = [],
+  presenceHub = null,
 } = {}) {
   assertNoForbiddenCanvasFields(body);
   const allowedBodyKeys = new Set(['projectId', 'serviceId', 'sceneIds', 'itemIds', 'targetAgentId']);
@@ -2215,6 +2260,12 @@ export async function notifyChanges({
     const hydratedItems = hydrateItemsForView(lockResult.data, mergedResult.annotations, { connectedAgents });
     const updatedDeliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries);
     const boardOwners = derivePersistedBoardOwners({ doc: lockResult.data, deliveries: updatedDeliveries });
+    applyNotifiedBatchPresence({
+      presenceHub,
+      doc: lockResult.data,
+      batch: mergedBatch,
+      connectedAgents,
+    });
     return {
       ok: true,
       statusCode: 200,
@@ -2257,6 +2308,7 @@ export async function notifyChanges({
       ? (preflightCache.get(`${routing.sessionId}:${routing.environment ?? ''}`) ?? null)
       : null,
     connectedAgents,
+    presenceHub,
   });
 }
 
@@ -2276,6 +2328,7 @@ export async function retryBatchDelivery({
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
   now = new Date().toISOString(),
   connectedAgents = [],
+  presenceHub = null,
 } = {}) {
   assertNoForbiddenCanvasFields(body);
   const { projectId: reqProjectId, batchId } = body;
@@ -2569,6 +2622,7 @@ export async function supersedeUnconfirmedBatch({
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
   connectedAgents = [],
+  presenceHub = null,
   now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
@@ -2710,6 +2764,7 @@ export async function verifyChangeItems({
   expectedEtag,
   body = {},
   connectedAgents = [],
+  presenceHub = null,
   now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
@@ -2815,6 +2870,7 @@ export async function recallChangeItems({
   body = {},
   serverInstanceId = null,
   connectedAgents = [],
+  presenceHub = null,
   now = new Date().toISOString(),
 } = {}) {
   assertNoForbiddenCanvasFields(body);
@@ -2955,6 +3011,39 @@ export async function recallChangeItems({
 
   const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
   const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+  try {
+    if (presenceHub) {
+      const liveAgents = presenceHub.snapshot?.()?.agents ?? [];
+      for (const { batch, emptied } of touchedBatches) {
+        if (!batch?.agentId) continue;
+        const live = liveAgents.find(a => a.agentId === batch.agentId);
+        if (!live || live.batchId !== batch.batchId) continue;
+        if (emptied) {
+          presenceHub.removeIfPresent?.(batch.agentId);
+        } else {
+          const liveById = new Map((result.data.items ?? []).map(item => [item.id, item]));
+          const remainingItems = (batch.frozenItems ?? []).map(fi => {
+            const item = liveById.get(fi.id);
+            return {
+              ...fi,
+              status: item?.status ?? CHANGE_STATUS.NOTIFIED,
+              legacyResolved: Boolean(item?.legacyResolved),
+            };
+          });
+          const conn = connectedAgents.find(a => a.agentId === batch.agentId);
+          applyBatchPresence(presenceHub, {
+            agentId: batch.agentId,
+            name: conn?.name || batch.agentLabel || batch.agentId,
+            agentType: conn?.agentType ?? undefined,
+            color: conn?.color ?? undefined,
+            batchId: batch.batchId,
+            items: remainingItems,
+            action: live.action || 'thinking',
+          });
+        }
+      }
+    }
+  } catch {}
   return {
     ok: true,
     statusCode: 200,
@@ -3238,6 +3327,8 @@ export async function agentAckChanges({
   payloadHash,
   note = '',
   now = new Date().toISOString(),
+  presenceHub = null,
+  onPresence = null,
 } = {}) {
   if (typeof batchId !== 'string' || !batchId.trim()) {
     reject(422, 'PATCH_INVALID', 'miyoo_ack_changes 必须提供 batchId');
@@ -3341,6 +3432,28 @@ export async function agentAckChanges({
   }
 
   const ackedBatch = (saved.data.batches ?? []).find(entry => entry.batchId === batchId);
+  if (ackedBatch && ackedBatch.status !== BATCH_STATUS.DONE && (presenceHub || onPresence)) {
+    const liveById = new Map((saved.data.items ?? []).map(item => [item.id, item]));
+    const batchItems = (ackedBatch.frozenItems ?? []).map(fi => {
+      const live = liveById.get(fi.id);
+      return {
+        ...fi,
+        status: live?.status ?? CHANGE_STATUS.ACKED,
+        legacyResolved: Boolean(live?.legacyResolved),
+      };
+    });
+    const presenceInfo = {
+      agentId: bound.agentId,
+      name: bound.agentLabel || ackedBatch.agentLabel || bound.agentId,
+      agentType: bound.agentType,
+      batchId,
+      items: batchItems,
+    };
+    try {
+      if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+    } catch {}
+    if (onPresence) await onPresence(presenceInfo);
+  }
 
   return {
     ok: true,
@@ -3368,6 +3481,8 @@ export async function agentReportChanges({
   batchId,
   results = [],
   now = new Date().toISOString(),
+  presenceHub = null,
+  onPresence = null,
 } = {}) {
   if (typeof batchId !== 'string' || !batchId.trim()) {
     reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供 batchId');
@@ -3520,6 +3635,32 @@ export async function agentReportChanges({
     && [BATCH_STATUS.NOTIFIED, BATCH_STATUS.SENDING, BATCH_STATUS.UNCONFIRMED].includes(entry.status)
   ));
 
+  if (presenceHub || onPresence) {
+    const reportedBatch = (savedReport.data.batches ?? []).find(entry => entry.batchId === batchId);
+    if (reportedBatch) {
+      const liveById = new Map((savedReport.data.items ?? []).map(item => [item.id, item]));
+      const batchItems = (reportedBatch.frozenItems ?? []).map(fi => {
+        const live = liveById.get(fi.id);
+        return {
+          ...fi,
+          status: live?.status ?? (reportedBatch.status === BATCH_STATUS.DONE ? CHANGE_STATUS.DONE : CHANGE_STATUS.ACKED),
+          legacyResolved: Boolean(live?.legacyResolved),
+        };
+      });
+      const presenceInfo = {
+        agentId: bound.agentId,
+        name: bound.agentLabel || reportedBatch.agentLabel || bound.agentId,
+        agentType: bound.agentType,
+        batchId,
+        items: batchItems,
+      };
+      try {
+        if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
+      } catch {}
+      if (onPresence) await onPresence(presenceInfo);
+    }
+  }
+
   return {
     ok: applied.length > 0,
     projectId,
@@ -3626,6 +3767,7 @@ export async function handleChangesRequest(request, {
   requirePageToken = false,
   onMutated,
   connectedAgents = [],
+  presenceHub = null,
 }) {
   try {
     if (pathname === '/api/changes' && request.method === 'GET') {
@@ -3652,7 +3794,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/notify' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents });
+      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }
@@ -3693,6 +3835,7 @@ export async function handleChangesRequest(request, {
         body,
         serverInstanceId,
         connectedAgents,
+        presenceHub,
       });
       onMutated?.();
       return { status: result.statusCode, body: result };

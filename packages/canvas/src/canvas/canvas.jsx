@@ -12,8 +12,9 @@ import { createLiveScheduler } from '../board/live-scheduler.mjs';
 import { capacity, liveSource } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
-import { AgentCursorsLayer } from '../agents/agent-cursors';
-import { agentInScene, noAgents } from '../agents/agent-presence';
+import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
+import { AgentElementGlowLayer } from '../agents/agent-element-glow';
+import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, animateOffset } from '../ui/motion';
 
 import { canvasDensity } from '../ui/panel-state.mjs';
@@ -54,13 +55,20 @@ function fit(view, entries, ceiling) {
 
 export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
+  statusControls, history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
+  changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   cameraControlRef, changeItemsByAnnotationId, onMarkVerified, onCompleteComment }) {
+  const cursorAgents = useMemo(
+    () => deriveAgentCursors({ presenceAgents: agents, connectedAgents, changeItems, changeBatches }),
+    [agents, connectedAgents, changeItems, changeBatches],
+  );
   const sceneAgents = useMemo(() => {
-    const visible = agents.filter(agent => agentInScene(agent, scene));
+    const visible = cursorAgents.filter(agent => agentInScene(agent, scene));
     return visible.length ? visible : noAgents;
-  }, [agents, scene]);
+  }, [cursorAgents, scene]);
   const area = useRef(null);
+  const elementBoxes = useAgentElementBoxes({ agents: sceneAgents, scene, bridges, planeRef: area });
+  const glowTargets = useMemo(() => Object.values(elementBoxes), [elementBoxes]);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
   const [pointer, setPointer] = useState(null);
@@ -591,7 +599,8 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
-      <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} />
+      <AgentElementGlowLayer targets={glowTargets} />
+      <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
       {boardMoves.notice && <p className="board-move-notice" role="alert">{boardMoves.notice}</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
@@ -603,6 +612,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
       overlays={overlays} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
+      agents={sceneAgents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}
       onCompleteComment={onCompleteComment}

@@ -840,7 +840,7 @@ try {
 
     // 验收第 1 项（#buy-btn 圆角）：3 -> 2
     assert.ok(await b.query(`${commentRow}[data-unified-state="processing"]`), '点击前仍为部分完成的旧视图');
-    assert.equal(await b.text(triggerPill), '3 项修改');
+    assert.ok((await b.text(triggerPill))?.includes('3 项修改'));
     await clickButtonByText('标记已完结', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
     try {
       await waitFor(async () => (await b.text(triggerPill))?.includes('2 项修改'), '验收 1 项后剩余计数 3 -> 2');

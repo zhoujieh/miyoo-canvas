@@ -11,7 +11,7 @@ import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '
 import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, pidAlive, readRecentProjects, samePath } from '../server/control.mjs';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '../server/changes.mjs';
 import { DEFAULT_SERVER_PORT, deriveBaseSlug, isValidSlug, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
-import { sanitizeDisplayName } from '../server/presence.mjs';
+import { deriveBatchPresence, sanitizeDisplayName } from '../server/presence.mjs';
 import { RUNTIME_VERSION } from '../server/version.mjs';
 import { initProject } from './init-project.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from './layout-helper.mjs';
@@ -1218,6 +1218,7 @@ export function createCanvasTools({
   serverScript = defaultServerScript(),
   canvasDist = defaultCanvasDist(),
   getClientDisplayName = null,
+  getClientType = null,
   getLeaseToken = null,
   ensureRegistered = null,
 }) {
@@ -1243,10 +1244,12 @@ export function createCanvasTools({
     const leaseToken = getLeaseToken?.() ?? null;
     const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
     const endpoint = '/' + encodeURIComponent(slug) + '/api/presence' + (remove ? '/' + encodeURIComponent(effectiveAgentId) : '');
+    const clientType = getClientType?.();
     const payload = remove ? undefined : {
       ...agent,
       agentId: effectiveAgentId,
       name: sanitizeDisplayName(agent.name, 40) ?? getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
+      ...(agent.agentType === undefined && clientType ? { agentType: clientType } : {}),
     };
     const headers = {
       ...(!remove && { 'Content-Type': 'application/json' }),
@@ -1342,6 +1345,20 @@ export function createCanvasTools({
         const location = await resolveProjectLocation(project);
         const projectRoot = await realpath(location.root);
         const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
+        const syncPresence = async info => {
+          const effectiveId = registeredAgentId ?? info.agentId;
+          const derived = deriveBatchPresence({
+            ...info,
+            agentId: effectiveId,
+            name: getClientDisplayName?.() ?? info.name ?? effectiveId.slice(0, 40),
+            agentType: getClientType?.() ?? info.agentType,
+          });
+          if (derived.mode === 'clear') {
+            await enqueuePresence(() => report({ agentId: effectiveId }, true)).catch(() => {});
+          } else if (derived.payload) {
+            await enqueuePresence(() => report(derived.payload, false)).catch(() => {});
+          }
+        };
         if (toolName === 'miyoo_ack_changes') {
           return agentAckChanges({
             projectDir: projectRoot,
@@ -1352,6 +1369,7 @@ export function createCanvasTools({
             batchId: args.batchId,
             payloadHash: args.payloadHash,
             note: args.note,
+            onPresence: syncPresence,
           });
         }
         return agentReportChanges({
@@ -1362,6 +1380,7 @@ export function createCanvasTools({
           projectId: args.projectId,
           batchId: args.batchId,
           results: args.results,
+          onPresence: syncPresence,
         });
       });
       pendingWrite = writing.catch(() => {});
@@ -1386,6 +1405,7 @@ export function createCanvasTools({
         action: args['x-agent-status'] === 'building'
           ? 'generating'
           : (args['x-agent-status'] === 'ready' ? 'idle' : 'editing'),
+        ttlMs: 30_000,
       })).catch(() => {});
     }
     return result;
@@ -1498,7 +1518,7 @@ export function serve({
   }
 
   function ensureRegistered(force = false) {
-    if (!trustedCaller || closed) return Promise.resolve(false);
+    if (!trustedCaller || closed || !heartbeatTimer) return Promise.resolve(false);
     if (!force && registered && leaseToken) return Promise.resolve(true);
     return enqueueSync(() => {
       if (force) {
@@ -1519,6 +1539,7 @@ export function serve({
     serverScript,
     canvasDist,
     getClientDisplayName: () => formatClientDisplayName(clientType),
+    getClientType: () => clientType,
     getLeaseToken: () => leaseToken,
     ensureRegistered: autoRegister ? ensureRegistered : null,
   });
@@ -1538,8 +1559,9 @@ export function serve({
       heartbeatTimer = null;
     }
     if (trustedCaller) {
-      void enqueueSync(() => syncAgentRegistration(true));
+      return enqueueSync(() => syncAgentRegistration(true));
     }
+    return Promise.resolve(false);
   }
 
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -1680,12 +1702,13 @@ export function serve({
   return {
     close() {
       closed = true;
-      stopHeartbeatAndUnregister();
+      const cleanup = stopHeartbeatAndUnregister();
       input.off('data', onData);
       input.off('end', onEnd);
       chunks = [];
       lineBytes = 0;
       dropping = false;
+      return cleanup;
     },
   };
 }
@@ -1719,7 +1742,7 @@ if (isMainEntry()) {
       profile: values.profile ?? process.env.MIYOO_PROFILE,
       project,
     });
-    serve({
+    const instance = serve({
       input: process.stdin,
       output: process.stdout,
       project: target.project ?? project,
@@ -1730,6 +1753,17 @@ if (isMainEntry()) {
       sessionId: values['session-id'],
       autoRegister: shouldAutoRegisterAgent({ devOnly: values['dev-only'], target }),
     });
+    let exiting = false;
+    const shutdownOnSignal = signal => {
+      if (exiting) return;
+      exiting = true;
+      void Promise.race([
+        Promise.resolve(instance.close()).catch(() => {}),
+        delay(400),
+      ]).finally(() => process.exit(signal === 'SIGINT' ? 130 : 143));
+    };
+    process.once('SIGINT', () => shutdownOnSignal('SIGINT'));
+    process.once('SIGTERM', () => shutdownOnSignal('SIGTERM'));
   })().catch(error => {
     console.error(error.message);
     process.exitCode = 1;

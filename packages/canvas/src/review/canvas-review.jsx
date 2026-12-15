@@ -555,9 +555,13 @@ export function useCanvasReview({
     closeActive: () => {
       setActive(null);
       setDraft(null);
+      setSavedId(null);
+      setReplying(false);
     },
   };
 }
+
+const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
 
 export function CanvasAnnotations({
   scene,
@@ -569,6 +573,7 @@ export function CanvasAnnotations({
   mode = 'preview',
   hasWakeableAgent = true,
   directTargetAgent = null,
+  agents = emptyItems,
   pointer = null,
   changeItemsByAnnotationId = null,
   onMarkVerified,
@@ -592,6 +597,16 @@ export function CanvasAnnotations({
     onPositionMarker(dx, dy);
   }, [isAdding, review.draft?.id, projection, onPositionMarker]);
   const activeNote = isAdding ? null : review.note;
+  const activeBoardBusy = Boolean(
+    activeNote && agents.some(agent => agent?.boardId === activeNote.scene && ACTIVE_AGENT_ACTIONS.has(agent.action)),
+  );
+  const activeItemStatus = activeNote ? changeItemsByAnnotationId?.get(activeNote.id)?.status : null;
+  const activeItemBusy = activeItemStatus === 'notified' || activeItemStatus === 'acked';
+  useEffect(() => {
+    if (activeNote && (activeBoardBusy || activeItemBusy)) {
+      review.closeActive();
+    }
+  }, [activeNote?.id, activeBoardBusy, activeItemBusy]);
   const displayed = activeNote ?? itemsById.get(review.pinHighlight);
   const activeBoard = displayed ? scene.boards.find(entry => entry.id === displayed.scene) : null;
   const activeState = activeBoard ? bridges.get(activeBoard.id)?.state : null;
@@ -630,6 +645,7 @@ export function CanvasAnnotations({
       pointer={pointer}
       pins={anchoredPins}
       itemsById={itemsById}
+      agents={agents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       activeNote={activeNote} replying={review.replying}
       activePoint={!isAdding && activeNote ? projection?.anchor : null}

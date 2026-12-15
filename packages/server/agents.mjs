@@ -96,14 +96,17 @@ function toPublicAgent(entry) {
   };
 }
 
-export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = null } = {}) {
+export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = null, onRemove = null } = {}) {
   const agents = new Map();
 
   function prune(now = Date.now()) {
     let changed = false;
     for (const [id, entry] of agents) {
       if (entry.expiresAt <= now) {
-        if (agents.delete(id)) changed = true;
+        if (agents.delete(id)) {
+          changed = true;
+          onRemove?.(id);
+        }
       }
     }
     return changed;
@@ -132,7 +135,9 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       }
     }
     if (!victimId) return false;
-    return agents.delete(victimId);
+    const deleted = agents.delete(victimId);
+    if (deleted) onRemove?.(victimId);
+    return deleted;
   }
 
   function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false, boundAgent = null } = {}) {
@@ -286,6 +291,7 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
         throw new AgentRegistryError(403, 'Agent 租约令牌缺失或无效');
       }
       const existed = agents.delete(id);
+      if (existed) onRemove?.(id);
       if (existed || pruned) broadcast(snapshot());
       return existed;
     },
