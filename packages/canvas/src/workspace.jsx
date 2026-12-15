@@ -25,6 +25,7 @@ import { DraftRefresh, StyleInspector } from './inspector/style-inspector';
 import { buildRefreshAcceptanceSnapshot, sameStyleRoute, selectDeliverableItems, styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { ChangeSheetTriggerPill, UnifiedChangeSheet } from './inspector/unified-change-sheet';
 import { createDebouncedSceneRefresher, createDoneSceneTracker, useChangeSheet } from './inspector/use-change-sheet';
+import { mountedFrames } from './inspector/draft-playback.mjs';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
 import { Glyph } from './ui/icons';
@@ -945,11 +946,14 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
           const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
           if (ok && item.sceneId) {
             if (!allowDelivered && item.selector && item.prop) {
-              bridges.get(item.sceneId)?.request?.('applyStyles', {
-                selector: item.selector,
-                route: item.route,
-                changes: { [item.prop]: null },
-              }).catch(() => {});
+              const targetRoute = item.route || '/';
+              for (const targetFrame of mountedFrames(bridges, item.sceneId)) {
+                if ((targetFrame.state?.route || '/') !== targetRoute) continue;
+                targetFrame.request?.('applyStyles', {
+                  selector: item.selector,
+                  patch: { [item.prop]: null },
+                }).catch(() => {});
+              }
             }
             const remaining = changeSheet.getLatestItems().filter(entry =>
               entry.kind === 'style' && entry.sceneId === item.sceneId && entry.id !== item.id && entry.status === 'pending' && !(entry.deliveredRevision > 0));

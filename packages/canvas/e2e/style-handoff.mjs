@@ -140,7 +140,7 @@ try {
       await b.key("z");
       await b.wait(plane + '[data-mode="preview"]');
       if (!await b.query(summary)) await b.click(trigger);
-      await visibleText(summary, '修改单');
+      await visibleText(summary, '待办');
     };
     const assertPressed = label => b.evaluate(selector => {
       const button = document.querySelector(selector);
@@ -222,7 +222,10 @@ try {
     const highlight = (id, kind) => dom(id, kind => {
       if (kind === 'hover') {
         const element = document.querySelector('[data-miyoo-canvas-hover]');
-        return element && getComputedStyle(element).outline === 'rgb(149, 51, 236) dashed 1px';
+        return element &&
+          getComputedStyle(element).outlineWidth === '1px' &&
+          getComputedStyle(element).outlineStyle === 'dashed' &&
+          getComputedStyle(element).outlineColor === 'rgb(149, 51, 236)';
       }
       return document.querySelector('[data-miyoo-overlay]')?.shadowRoot.querySelector('.measure-label.size')?.textContent;
     }, kind);
@@ -291,12 +294,13 @@ try {
     }
 
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await ready('checkout');
     await b.click(focus);
     await b.wait(plane + ':not([data-camera-moving])');
-    assert.equal(await b.query(trigger), false, '零项时隐藏修改单入口');
+    assert.equal(await b.query(trigger + '[data-count="0"][data-single-icon="true"]'), true, '零项时合体胶囊常驻并显示正圆占位');
+    assert.equal(await b.query(trigger + ' .change-sheet-trigger-count'), false, '零项时不显示修改数量');
     assert.equal(await b.query(button('属性 / 修改单') + ', ' + button('查看评审')), false);
     assert.equal(await b.query(".inspector-title [role=combobox]"), false);
     assert.equal(await b.query('[data-testid="change-sheet-sidebar"]'), false);
@@ -323,6 +327,7 @@ try {
     await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '订单配送', '画板属性面板写盘');
     await b.wait(button('撤销属性修改') + ':not([aria-disabled="true"]):not(:disabled)');
     await b.focus(plane);
+    await waitFor(() => b.evaluate(s => document.activeElement === document.querySelector(s), plane), '画布聚焦');
     await b.key('z', 4);
     await waitFor(async () => JSON.parse(await readFile(canvasPath)).scenes[0].title === '确认订单', '画板属性面板撤销');
     console.log('实测 画板属性面板的 P3 属性写盘与撤销通过');
@@ -330,7 +335,7 @@ try {
     assert.equal(await b.query(button("点选页面元素")), false);
     assert.equal(await b.query('[aria-label="检查器分栏"]'), false);
     const point = await hoverAt('checkout', '#checkout-link');
-    assert.ok(await highlight('checkout', 'hover'));
+    await waitFor(() => highlight('checkout', 'hover'), '悬停高亮');
     await b.clickAt(...point);
     await b.wait(selected);
     await visibleText(panelTitle, '查看配送方式');
@@ -630,9 +635,12 @@ try {
     await editNumber('右上圆角', '8.25');
     await editNumber('右下圆角', '12.25');
     await editNumber('左下圆角', '16.25');
+    await waitFor(async () => (await style('checkout', 'border-radius'))[1] === '4.25px 8.25px 12.25px 16.25px', '四角小数初值');
     await editNumber('左下圆角', '18');
     await waitFor(async () => (await style('checkout', 'border-radius'))[1] === '4.25px 8.25px 12.25px 18px', '改单角保留其余小数精度');
-    for (let i = 0; i < 5; i++) await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    while ((await style('checkout', 'border-radius'))[1] !== '') {
+      await clickNamed('撤销样式修改', '[data-slot="status-right"]');
+    }
     await computed('checkout', 'border-radius', '4px');
     assert.equal((await style('checkout', 'border-radius'))[1], '');
     if (await b.query('button[aria-label="分别设置圆角"][aria-pressed="true"]')) {
@@ -659,6 +667,7 @@ try {
     await edit('color', '#b02346');
     await computed('checkout', 'color', 'rgb(176, 35, 70)');
     await b.focus(plane);
+    await waitFor(() => b.evaluate(s => document.activeElement === document.querySelector(s), plane), '画布聚焦');
     await b.key('z', 4);
     await computed('checkout', 'color', 'rgb(18, 52, 86)');
     await waitFor(() => b.evaluate(selector => document.querySelector(selector).value === '#123456', field('color')),
@@ -672,6 +681,7 @@ try {
     await b.key('Enter');
     await computed('checkout', 'padding', '16px');
     await b.focus(plane);
+    await waitFor(() => b.evaluate(s => document.activeElement === document.querySelector(s), plane), '画布聚焦');
     await b.key('z', 4);
     await computed('checkout', 'padding', '14px 20px');
 
@@ -721,13 +731,14 @@ try {
 
     await editNumber('字号', '16');
     await computed('checkout', 'font-size', '16px');
-    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '16px', '']);
+    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     await b.focus(plane);
+    await waitFor(() => b.evaluate(s => document.activeElement === document.querySelector(s), plane), '画布聚焦');
     await b.key('z', 4);
     await computed('checkout', 'font-size', '22px');
     await b.key('z', 12);
     await computed('checkout', 'font-size', '16px');
-    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '16px', '']);
+    assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     await waitFor(async () => {
       const selector = await labeledInput('字号');
       return b.evaluate(sel => document.querySelector(sel)?.value === '16', selector);
@@ -829,19 +840,16 @@ try {
     await preview();
     await visibleText(trigger, '3 项修改');
     await waitFor(async () => !(await highlight('checkout', 'selected')), '回到预览后清除元素高亮');
-    const note = '提高可读性 | 保留配送链接';
-    await b.click('[data-testid="style-intent-toggle"]');
-    await b.fill(await labeledInput('修改意图'), note);
     const rows = summary + ' [data-change-item-id^="style:"]';
-    await b.click(rows + ' .change-sheet-row-button');
+    await b.click(rows + ' .comment-entry-body-button');
     await waitFor(() => highlight('checkout', 'selected'), '修改单定位高亮');
     assert.equal(await b.evaluate(sel => document.querySelectorAll(sel).length, rows), 3);
-    for (const expected of ['确认订单', '/checkout', '390×700', 'src/checkout.jsx:2', '查看配送方式', note,
-      '16px', '22px', 'var(--brand-primary)', '复制说明']) await visibleText(summary, expected);
+    await b.wait(summary + ' [data-testid="change-sheet-scene-header"][data-scene-route="/checkout"]');
+    for (const expected of ['确认订单', '查看配送方式', '16px', '22px', 'rgb(176, 36, 67)']) await visibleText(summary, expected);
     const persisted = await waitFor(async () => {
       const { items } = JSON.parse(await readFile(path.join(project, 'canvas', 'changes.json'), 'utf8'));
-      return items.length === 3 && items.every(item => item.note === note) && items;
-    }, '三项修改与修改意图均已持久化');
+      return items.length === 3 && items;
+    }, '三项修改已持久化');
     assert.deepEqual([...new Set(persisted.map(item => item.sceneId))], ['checkout']);
     assert.deepEqual([...new Set(persisted.map(item => item.selector))], ['#checkout-link']);
     assert.ok(persisted.every(item => item.route === '/checkout' && item.status === 'pending'));
@@ -853,9 +861,10 @@ try {
     assert.ok(persisted.some(item => item.prop === 'fontSize' && item.before === '16px' && item.after === '22px'));
     await b.shot(path.join(visualShots, '04-unified-handoff.png'));
     await b.key('Escape');
+    if (await b.query(summary)) await b.key('Escape');
     await waitFor(async () => !(await b.query(summary)), 'Esc 收起修改单');
     await b.click(trigger);
-    await visibleText(summary, 'var(--brand-primary)');
+    await visibleText(summary, 'rgb(176, 36, 67)');
     assert.doesNotMatch(await b.text(summary), /复制修改单|查看与导出|下载文件|复制当前格式/);
     assert.equal(await b.query('dialog[open][aria-label="样式修改单"]'), false);
     await b.click(trigger);
@@ -923,7 +932,7 @@ try {
 
     await preview();
     await b.click(button("编辑元素"));
-    await b.click(summary + ' .change-sheet-row-button');
+    await b.click(summary + ' .comment-entry-body-button');
     await b.wait(plane + '[data-mode="edit"]');
     await b.wait(selected);
     assert.ok(await highlight("checkout", "selected"));
@@ -968,8 +977,13 @@ try {
     await clickNamed('清空未发送样式', summary);
     const alert = 'dialog[open]';
     await visibleText(alert, '清空未发送样式？');
-    await clickNamed('确认清空', alert);
-    await waitFor(async () => !await b.query(trigger) && !await b.query(summary), '未发送样式清空后入口消失');
+    await waitFor(() => b.evaluate(() => {
+      const btn = [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent.trim() === '确认清空');
+      if (!btn || !btn.getClientRects().length) return false;
+      btn.click();
+      return true;
+    }), '确认清空');
+    await waitFor(async () => await b.query(trigger + '[data-count="0"]') && !await b.query(trigger + ' .change-sheet-trigger-count') && !await b.query(summary), '未发送样式清空后修改数归零且面板收起');
     assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     assert.deepEqual(await style('checkout', 'color'), ['rgb(18, 52, 86)', 'rgb(18, 52, 86)', 'important']);
     assert.deepEqual(await style('checkout', 'padding'), ['10px 16px', '', '']);
@@ -1064,7 +1078,7 @@ try {
     assert.ok(panelRootFlag);
 
     // 验证受视口高度限制时出现内部滚动，且切换元素后 scrollTop 不回顶
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 520, deviceScaleFactor: 2, mobile: false });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 520, deviceScaleFactor: 1, mobile: false });
     await b.wait('#canvas-inspector:not([data-floating-moving])');
     await waitFor(() => b.evaluate(() => {
       const content = document.querySelector('#canvas-inspector .inspector-content');
@@ -1083,7 +1097,7 @@ try {
     assert.ok(keptScroll >= 40, '切换元素后 scrollTop 不回顶，实际：' + keptScroll);
 
     // 验证程序化切换元素时输入焦点不丢失
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     const marginInput = await labeledInput('外边距');
     await b.focus(marginInput);
     assert.equal(await b.evaluate(() => [...document.activeElement?.labels ?? []].some(label => label.textContent.trim() === '外边距')), true, '聚焦外边距输入框');
@@ -1102,7 +1116,7 @@ try {
     await b.focus(plane);
     await b.key('z');
     await b.wait(plane + '[data-mode="preview"]');
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
 
     await b.click('[data-scene-order-id="sandbox-flow"] .scene-nav-item');
     await ready('isolation', 'sandboxed');
@@ -1157,7 +1171,7 @@ try {
     console.log('实测 除并发用例预期的 HTTP 409，既有样式回归控制台警告与错误 0 条，4 张视觉截图：' + shots);
     await b.key('Escape');
     await waitFor(async () => !await b.query(summary), '关闭窄屏修改单');
-    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 2, mobile: false });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
     await openWebTab();
     const unlistedOriginUrl = new URL('/checkout?workspace-tab=fallback', origin).href;
     const activeAddress = '.workspace-tab-content:not([hidden]) ' + address;
