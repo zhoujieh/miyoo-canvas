@@ -1322,3 +1322,144 @@ test('连续二次编辑同一属性仍保持共享规则且一次撤销全还�
   assert.equal(noClassRes.mode, 'single');
   assert.equal(noClassRes.reason, 'no-classes');
 });
+
+test('容器桥 openPage 优先入参 urlPath、缺省/空串回退静态 url 并拦截危险协议', async () => {
+  const origin = appOrigin;
+  const canvasOrigin = 'https://canvas.example';
+  const signals = [];
+  const listeners = new Map();
+  let currentHref = `${origin}/home`;
+  const location = {
+    get href() { return currentHref; },
+    set href(val) { currentHref = val; },
+    get pathname() { return new URL(currentHref).pathname; },
+    get search() { return new URL(currentHref).search; },
+    get hash() { return new URL(currentHref).hash; },
+    origin,
+  };
+  const container = {
+    kind: 'app',
+    vars: { clientType: 'ios' },
+    bridge: {
+      global: 'WebViewJavascriptBridge',
+      handlers: {
+        nav: {
+          methodPath: 'method',
+          methods: {
+            openWithFallback: { action: 'openPage', urlPath: 'url', url: '/login?from=bridge', presentation: 'present' },
+            openStaticOnly: { action: 'openPage', url: '/static-only' },
+            openNoUrl: { action: 'openPage', urlPath: 'url' },
+            openDangerousStatic: { action: 'openPage', url: 'javascript:alert(1)' },
+          },
+        },
+      },
+      legacy: {
+        webkitHandler: 'nativeBridge',
+        calls: {
+          legacyLogin: { action: 'openPage', urlPath: 'url', url: '/legacy-login' },
+          legacyDangerous: { action: 'openPage', url: 'data:text/html,1' },
+        },
+      },
+    },
+  };
+  const windowObj = {
+    parent: { postMessage: message => signals.push(message) },
+    origin,
+    name: '',
+    innerWidth: 390,
+    innerHeight: 844,
+    scrollX: 0,
+    scrollY: 0,
+    addEventListener: (n, fn) => listeners.set(n, fn),
+    removeEventListener() {},
+  };
+  const documentObj = {
+    documentElement: { hasAttribute: () => false, setAttribute() {}, append() {}, style: style(), scrollWidth: 390, scrollHeight: 844 },
+    body: { style: style(), append() {} },
+    title: 'App',
+    readyState: 'loading',
+    currentScript: {
+      dataset: {
+        miyooCanvasOrigin: canvasOrigin,
+        miyooBoard: 'b1',
+        miyooContainer: JSON.stringify(container),
+      },
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {} }),
+    styleSheets: [],
+  };
+  runInNewContext(source, {
+    window: windowObj, document: documentObj, URL, location,
+    history: { state: null, back() {}, forward() {}, go() {}, pushState() {}, replaceState() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    devicePixelRatio: 1,
+    CSS: { supports: () => true },
+    crypto: globalThis.crypto,
+    getComputedStyle: () => style(),
+  });
+
+  // 绑定帧鉴权以开启压栈导航（stackEnabled && binding）
+  const send = data => listeners.get('message')({
+    source: windowObj.parent,
+    origin: canvasOrigin,
+    data: { channel: 'miyoo-bridge/1', frameId: 'frame', token: 'secret', ...data },
+  });
+  await send({ type: 'init' });
+  await send({ type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 0, left: 0 }, isPc: false, stackEnabled: true });
+
+  const bridgeApi = windowObj.WebViewJavascriptBridge;
+  const legacyApi = windowObj.webkit.messageHandlers.nativeBridge;
+  const pushSignals = () => signals.filter(m => m.type === 'push-page');
+
+  // 1. 入参含有效 URL 时优先使用入参，覆盖静态 url
+  bridgeApi.callHandler('nav', { method: 'openWithFallback', url: '/detail?id=42' });
+  assert.equal(pushSignals().at(-1).url, `${origin}/detail?id=42`);
+  assert.equal(pushSignals().at(-1).presentation, 'present');
+
+  // 2. 入参为空串或缺失时回退使用 spec.url
+  bridgeApi.callHandler('nav', { method: 'openWithFallback', url: '' });
+  assert.equal(pushSignals().at(-1).url, `${origin}/login?from=bridge`);
+  assert.equal(pushSignals().at(-1).presentation, 'present');
+
+  bridgeApi.callHandler('nav', { method: 'openWithFallback' });
+  assert.equal(pushSignals().at(-1).url, `${origin}/login?from=bridge`);
+
+  // 3. 仅配置静态 url（未配 urlPath）时，即使 data 含 id 字段也不误取 data.id
+  bridgeApi.callHandler('nav', { method: 'openStaticOnly', id: 'should-not-be-used' });
+  assert.equal(pushSignals().at(-1).url, `${origin}/static-only`);
+
+  // 4. 二者皆空时拦截，不压栈也不改写 location.href
+  const countBeforeEmpty = pushSignals().length;
+  bridgeApi.callHandler('nav', { method: 'openNoUrl', url: '' });
+  assert.equal(pushSignals().length, countBeforeEmpty);
+  assert.equal(currentHref, `${origin}/home`);
+
+  // 5. 危险协议在运行时被拦截（来自入参及来自静态 url 均拦截）
+  for (const bad of ['javascript:alert(1)', 'data:text/html,<script>1</script>', '//evil.com/x', '/bad\npath', 'http://u:p@127.0.0.1/x']) {
+    bridgeApi.callHandler('nav', { method: 'openWithFallback', url: bad });
+    assert.equal(pushSignals().length, countBeforeEmpty, bad);
+    assert.equal(currentHref, `${origin}/home`, bad);
+  }
+  bridgeApi.callHandler('nav', { method: 'openDangerousStatic' });
+  assert.equal(pushSignals().length, countBeforeEmpty);
+  assert.equal(currentHref, `${origin}/home`);
+
+  // 6. legacy.calls 同样支持回退静态 url 与拦截危险协议
+  legacyApi.postMessage({ type: 'legacyLogin', shareData: {} });
+  assert.equal(pushSignals().at(-1).url, `${origin}/legacy-login`);
+  const countAfterLegacy = pushSignals().length;
+  legacyApi.postMessage({ type: 'legacyDangerous', shareData: {} });
+  assert.equal(pushSignals().length, countAfterLegacy);
+  assert.equal(currentHref, `${origin}/home`);
+
+  // 7. 跨源 https 地址不走 push-page 压栈，直接通过 location.href 跳转
+  bridgeApi.callHandler('nav', { method: 'openWithFallback', url: 'https://example.com/external' });
+  assert.equal(pushSignals().length, countAfterLegacy);
+  assert.equal(currentHref, 'https://example.com/external');
+});

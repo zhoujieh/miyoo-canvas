@@ -472,3 +472,63 @@ test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举'
   check(validateDocument('canvas', { ...canvas, defaults: { orientation: 123 } }),
     'STRUCTURE_INVALID', 'error', '/canvas.json/defaults/orientation');
 });
+
+test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {
+  const makeProfile = (methodSpec, legacySpec) => ({
+    ...profile,
+    services: [{
+      id: 'app-web',
+      origin: 'http://127.0.0.1:5173',
+      container: {
+        kind: 'app',
+        bridge: {
+          global: 'WebViewJavascriptBridge',
+          handlers: {
+            nav: {
+              methodPath: 'method',
+              methods: {
+                open: { action: 'openPage', ...methodSpec },
+              },
+            },
+          },
+          legacy: {
+            webkitHandler: 'nativeBridge',
+            calls: {
+              openLogin: { action: 'openPage', ...legacySpec },
+            },
+          },
+        },
+      },
+    }],
+  });
+
+  for (const validUrl of ['/login', '/login?next=/home#top', 'http://127.0.0.1:5173/login', 'https://example.com/login']) {
+    const issues = await validate({
+      profile: makeProfile({ urlPath: 'url', url: validUrl }, { url: validUrl }),
+      canvas,
+    }, local);
+    assert.deepEqual(issues, [], validUrl);
+  }
+
+  const invalidCases = [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '//evil.com/login',
+    '/login space',
+    '/login\n',
+    '/\\evil',
+    'https://user:pass@example.com/login',
+    'login',
+    '',
+    '/' + 'a'.repeat(2048),
+    123,
+  ];
+  for (const badUrl of invalidCases) {
+    const issues = await validate({
+      profile: makeProfile({ url: badUrl }, { url: badUrl }),
+      canvas,
+    }, local);
+    check(issues, 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/container/bridge/handlers/nav/methods/open/url');
+    check(issues, 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/container/bridge/legacy/calls/openLogin/url');
+  }
+});

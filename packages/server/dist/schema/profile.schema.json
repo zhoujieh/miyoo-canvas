@@ -205,6 +205,9 @@
                               "urlPath": {
                                 "type": "string"
                               },
+                              "url": {
+                                "$ref": "#/$defs/bridgeUrl"
+                              },
                               "presentation": {
                                 "type": "string",
                                 "enum": [
@@ -246,6 +249,9 @@
                             },
                             "urlPath": {
                               "type": "string"
+                            },
+                            "url": {
+                              "$ref": "#/$defs/bridgeUrl"
                             },
                             "label": {
                               "type": "string"
@@ -370,6 +376,12 @@
     ]
   },
   "$defs": {
+    "bridgeUrl": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "format": "miyoo-bridge-url"
+    },
     "agentBindingTarget": {
       "type": "object",
       "additionalProperties": false,
