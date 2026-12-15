@@ -8,8 +8,8 @@ export function isImeComposingKeyEvent(event) {
 /**
  * 评论输入框统一按键处理：
  * - 中文输入法选词（isComposing / keyCode 229）期间绝不误触发提交；
- * - Enter 提交（仅非空白内容），Shift+Enter 保留换行；
- * - Cmd/Ctrl+Enter 保存并直接交给 Agent（仅当提供 onDirectSubmit）；
+ * - 当提供 onDirectSubmit 时：纯 Enter 直接交给 Agent，Cmd/Ctrl+Enter 仅保存评论，Shift+Enter 换行；
+ * - 未提供 onDirectSubmit（如行内编辑/回复）时：纯 Enter 提交，Shift+Enter 换行；
  * - Escape 触发就地收起。
  */
 export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, onDismiss, canSubmit = true, canDirectSubmit = true } = {}) {
@@ -27,8 +27,8 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, 
   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
     if (!onDirectSubmit) return false;
     event.preventDefault?.();
-    if (canDirectSubmit && canSubmit) {
-      onDirectSubmit(event);
+    if (canSubmit && onSubmit) {
+      onSubmit(event);
       return true;
     }
     return false;
@@ -36,6 +36,13 @@ export function handleCommentTextareaKeyDown(event, { onSubmit, onDirectSubmit, 
 
   if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
     event.preventDefault?.();
+    if (onDirectSubmit) {
+      if (canDirectSubmit && canSubmit) {
+        onDirectSubmit(event);
+        return true;
+      }
+      return false;
+    }
     if (canSubmit && onSubmit) {
       onSubmit(event);
       return true;

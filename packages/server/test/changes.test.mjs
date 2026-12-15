@@ -2864,3 +2864,71 @@ test('#71 S1/S4：itemIds 空数组返回 422；超龄或会话已关闭的僵�
   assert.equal(afterDead.data.items.find(i => i.id === 'comment:s-3').status, 'pending');
   assert.equal(afterDead.data.batches.find(b => b.batchId === n2Expired.batchId).frozenItems.length, 1);
 });
+
+test('返修 #3：评论验证通过后同步将 annotations.json 标为 resolved + x-verified，重载后保留历史记录不降级为已处理', async t => {
+  const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c-verify', scene: 'home', point: { x: 0.2, y: 0.3 }, text: '修好后同步隐藏标点', status: 'open' },
+    ],
+    profileOverrides: {
+      'x-agent-bindings': {
+        defaultAgent: {
+          agentId: 'agent-shop',
+          label: '商城前端 Agent',
+          host: 'orca',
+          sessionId,
+        },
+      },
+    },
+  });
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() {
+      return { ok: true, verified: true };
+    },
+    async send() {
+      return { ok: true, accepted: true, requestId: 'orca-verify-1' };
+    },
+  };
+  const app = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter })).get();
+
+  const initial = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const item = initial.data.items.find(entry => entry.annotationId === 'c-verify');
+  const notifyRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    headers: { 'If-Match': `"${initial.etag}"` },
+    body: { itemIds: [item.id] },
+  });
+  assert.equal(notifyRes.status, 200);
+
+  const caller = { agentId: 'agent-shop', sessionId };
+  await agentAckChanges({ projectDir: env.projectDir, profileDir: env.profileDir, trustedCaller: caller, batchId: notifyRes.json.batchId });
+  await agentReportChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: caller,
+    batchId: notifyRes.json.batchId,
+    results: [{ id: item.id, revision: item.revision, summary: '已修复' }],
+  });
+
+  const awaiting = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const verifyRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/verify', {
+    method: 'POST',
+    headers: { 'If-Match': `"${awaiting.etag}"` },
+    body: { itemIds: [item.id] },
+  });
+  assert.equal(verifyRes.status, 200);
+
+  const annotationsDoc = JSON.parse(await readFile(path.join(env.descDir, 'annotations.json'), 'utf8'));
+  const note = annotationsDoc.items.find(entry => entry.id === 'c-verify');
+  assert.equal(note.status, 'resolved');
+  assert.equal(note['x-verified'], true);
+
+  // 重载视图后，该评论必须保持 verified（不降级成 legacyResolved=true），仅保留在历史修改单
+  const reloaded = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
+  const reloadedItem = reloaded.data.items.find(entry => entry.id === item.id);
+  assert.equal(reloadedItem.status, 'verified');
+  assert.equal(reloadedItem.unifiedState, 'verified');
+  assert.equal(reloadedItem.legacyResolved, false);
+});

@@ -1,9 +1,9 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, DropdownMenu, HStack, IconButton, Text, VStack } from '../ui/controls';
+import { Button, DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
-import { UnifiedStateBadge, resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
+import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
 import { resolveAuthorIdentity } from './review-author.mjs';
@@ -82,8 +82,6 @@ export function InlinePinLayer({
       const pin = layout.lead;
       const item = itemsById?.get(pin.id);
       if (!item) return null;
-      const changeItem = changeItemsByAnnotationId?.get(pin.id) ?? null;
-      const stateDisplay = resolveItemUnifiedDisplay(changeItem);
       const identity = resolveAuthorIdentity(item, authorProfile);
       const selected = activeId === pin.id;
       return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
@@ -91,13 +89,11 @@ export function InlinePinLayer({
         data-nudge={rowHighlight === pin.id || undefined}
         data-selected={selected || undefined}
         data-avoided={layout.avoided || undefined}
-        data-unified-state={stateDisplay?.unifiedState || undefined}
         aria-label={'查看 ' + identity.name + ' 的评论'}
         aria-pressed={selected}
         style={{
           left: layout.displayX + 'px',
           top: layout.displayY + 'px',
-          ...(stateDisplay?.color ? { '--agent-color': stateDisplay.color } : {}),
         }}
         onPointerEnter={event => { if (event.pointerType !== 'touch') onHoverChange?.(pin.id, layout); }}
         onPointerLeave={onPinLeave}
@@ -108,7 +104,6 @@ export function InlinePinLayer({
           onOpen?.(item);
         }}>
         <ReviewAvatar name={identity.name} avatar={identity.avatar} src={identity.src} size={PIN_SIZE - 4} />
-        {stateDisplay && <UnifiedStateBadge item={changeItem} className="canvas-screen-pin-status" size={10} />}
       </button>;
     }} />
 
@@ -135,7 +130,7 @@ export function InlinePinLayer({
 /**
  * 轻量磨砂圆角就地输入条（~320×44px，去掉「新建标注」标题、关闭栏与蓝色水滴）：
  * - 自动聚焦、多行自适应、固定屏幕尺寸；
- * - 空白禁止发送，Enter 提交，Shift+Enter 换行，中文输入选词不误发。
+ * - 空白禁止发送；提供 onDirectSubmit 时 Enter 直接交给 Agent、Cmd/Ctrl+Enter 仅保存评论；Shift+Enter 换行，中文输入选词不误发。
  */
 export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   text = '',
@@ -150,10 +145,11 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   onSelectAuthorPreset,
   onUploadAuthorAvatar,
   onResetAuthorAvatar,
-  placeholder = '添加评论…',
+  placeholder,
 }) {
   const trimmed = String(text ?? '').trim();
   const canSubmit = Boolean(trimmed) && trimmed.length <= 2000 && !pending;
+  const resolvedPlaceholder = placeholder ?? (onDirectSubmit ? '添加评论，Enter 交给 Agent…' : '添加评论…');
 
   function handleSubmit(event) {
     event?.preventDefault?.();
@@ -168,7 +164,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   }
 
   return <form className="canvas-inline-composer" data-testid="inline-comment-composer"
-    onSubmit={handleSubmit}
+    onSubmit={onDirectSubmit ? handleDirectSubmit : handleSubmit}
     onClick={event => event.stopPropagation()}
     onKeyDown={event => handleCommentTextareaKeyDown(event, {
       canSubmit,
@@ -182,18 +178,25 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
       placement="below" alignment="start" triggerLabel="设置评论头像与昵称" />}
     <div className="canvas-inline-composer-field">
-      <AnnotationInput label="评论内容" placeholder={placeholder} value={text}
+      <AnnotationInput label="评论内容" placeholder={resolvedPlaceholder} value={text}
         hasAutoFocus isReadOnly={pending} onChange={value => onChangeText?.(value)} />
     </div>
     <div className="canvas-inline-composer-actions">
-      {onDirectSubmit && (
-        <IconButton size="sm" variant="secondary" type="button" label="交给 Agent" tooltip="交给 Agent"
-          data-testid="comment-direct-dispatch"
-          icon={<Glyph name="SendHorizontal" />} isDisabled={!canSubmit}
-          onClick={handleDirectSubmit} />
+      {onDirectSubmit ? (
+        <>
+          <IconButton size="sm" variant="secondary" type="button" label="仅保存评论" tooltip="仅保存评论（⌘/Ctrl+Enter）"
+            data-testid="comment-save-only"
+            icon={<Glyph name="MessageSquarePlus" />} isDisabled={!canSubmit}
+            onClick={handleSubmit} />
+          <IconButton size="sm" variant="primary" type="submit" label="交给 Agent" tooltip="交给 Agent（Enter）"
+            data-testid="comment-direct-dispatch"
+            icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
+        </>
+      ) : (
+        <IconButton size="sm" variant="primary" type="submit" label="仅保存评论" tooltip="仅保存评论（Enter）"
+          data-testid="comment-save-only"
+          icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
       )}
-      <IconButton size="sm" variant="primary" type="submit" label="发送评论" tooltip="发送评论"
-        icon={<Glyph name="ArrowUp" />} isLoading={pending} isDisabled={!canSubmit} />
     </div>
     {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
   </form>;
@@ -338,14 +341,12 @@ export function InlineCommentBubble({
             onSubmit: submitEdit,
             onDismiss: onCancelEdit,
           })}>
-          <HStack gap={1} align="end">
-            <div className="canvas-inline-composer-field">
-              <AnnotationInput label="编辑评论内容" value={editingDraft.text} hasAutoFocus
-                isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
-            </div>
-            <IconButton size="sm" variant="primary" type="submit" label="保存修改"
-              icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() || pending} />
-          </HStack>
+          <div className="canvas-inline-composer-field">
+            <AnnotationInput label="编辑评论内容" value={editingDraft.text} hasAutoFocus
+              isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
+          </div>
+          <IconButton size="sm" variant="primary" type="submit" label="保存修改"
+            icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() || pending} />
         </form>
       ) : (
         <Text type="body" className="canvas-annotation-message">{note.text}</Text>
@@ -384,14 +385,12 @@ export function InlineCommentBubble({
                     onSubmit: submitEdit,
                     onDismiss: onCancelEdit,
                   })}>
-                  <HStack gap={1} align="end">
-                    <div className="canvas-inline-composer-field">
-                      <AnnotationInput label="编辑回复内容" value={editingDraft.text} hasAutoFocus
-                        isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
-                    </div>
-                    <IconButton size="sm" variant="primary" type="submit" label="保存回复"
-                      icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() && !itemAttachments.length} />
-                  </HStack>
+                  <div className="canvas-inline-composer-field">
+                    <AnnotationInput label="编辑回复内容" value={editingDraft.text} hasAutoFocus
+                      isDisabled={pending} onChange={value => onChangeEditText?.(value)} />
+                  </div>
+                  <IconButton size="sm" variant="primary" type="submit" label="保存回复"
+                    icon={<Glyph name="ArrowUp" />} isDisabled={!String(editingDraft?.text ?? '').trim() && !itemAttachments.length} />
                 </form>
               ) : (
                 reply.text && <Text type="body" className="canvas-annotation-message">{reply.text}</Text>
@@ -406,7 +405,7 @@ export function InlineCommentBubble({
     {replying && <>
       <AttachmentChips attachments={replyAttachments} onPreview={setPreviewAttachment}
         disabled={pending} onRemove={id => onRemoveReplyAttachment?.(note.id, id)} />
-      <form ref={field} className="ui-pill canvas-inline-reply-bar" data-testid="inline-reply-form"
+      <form ref={field} className="canvas-inline-reply-bar" data-testid="inline-reply-form"
         onSubmit={submitReply}
         onKeyDown={event => handleCommentTextareaKeyDown(event, {
           canSubmit: canSendReply,
@@ -556,9 +555,11 @@ export function InlineReviewOverlay({
     if (preview && pointer) leavePin();
   }, [pointer]);
   useLayoutEffect(() => {
-    if (activeNote || draft || !visible || !showPassivePins) setPreview(null);
+    if (activeNote || draft || !visible || !showPassivePins || (preview && !itemsById?.has(preview.id))) {
+      setPreview(null);
+    }
     return cancelLeave;
-  }, [activeNote?.id, draft?.id, visible, showPassivePins]);
+  }, [activeNote?.id, draft?.id, visible, showPassivePins, preview?.id, itemsById]);
   useLayoutEffect(() => {
     if (!preview) return;
     function escape(event) {

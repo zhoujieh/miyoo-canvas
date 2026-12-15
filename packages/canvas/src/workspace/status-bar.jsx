@@ -10,10 +10,11 @@ import { Pill } from '../ui';
 import { ThemeToggle } from './theme-toggle';
 
 export function ConnectionStatus({ connected, hasAgents = false, agents = null }) {
-  const connection = connected ? '服务已连接' : '服务连接中断';
+  const isConnected = Boolean(connected);
+  const connection = isConnected ? '服务已连接' : '服务连接中断';
   const anyAgents = hasAgents || Boolean(agents?.props?.agents?.length);
-  const compact = Boolean(connected && anyAgents);
-  return <Pill className="workspace-connection" data-connected={connected} data-compact-agents={compact || undefined}
+  const compact = Boolean(isConnected && anyAgents);
+  return <Pill className="workspace-connection" data-connected={isConnected} data-compact-agents={compact || undefined}
     aria-label={compact ? `${connection}，已连接 Agent` : undefined}>
     <span className={compact ? 'ui-sr-only' : 'workspace-connection-label'} key={connection} role="status" aria-label={connection}>{connection}</span>
     {agents}

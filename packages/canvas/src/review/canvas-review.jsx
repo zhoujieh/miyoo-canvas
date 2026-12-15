@@ -45,6 +45,18 @@ export function waitForFrame(bridges, scene, route, previousKey) {
   });
 }
 
+export function filterVisibleReviewItems(stored = emptyItems, changeItemsByAnnotationId = null) {
+  return (stored ?? emptyItems).filter(item => {
+    const sheetItem = changeItemsByAnnotationId?.get(item.id);
+    if (sheetItem) {
+      if (sheetItem.status === 'verified' || sheetItem.removedFromSource) return false;
+      if (sheetItem.legacyResolved) return false;
+      return true;
+    }
+    return item.status !== 'resolved' && item['x-verified'] !== true && item.verificationStatus !== 'verified';
+  });
+}
+
 export function useCanvasReview({
   data,
   storage,
@@ -59,15 +71,10 @@ export function useCanvasReview({
   onRecallItem,
 }) {
   const stored = data.annotations?.items ?? emptyItems;
-  const items = useMemo(() => stored.filter(item => {
-    const sheetItem = changeItemsByAnnotationId?.get(item.id);
-    if (sheetItem) {
-      if (sheetItem.status === 'verified' || sheetItem.removedFromSource) return false;
-      if (sheetItem.legacyResolved) return false;
-      return true;
-    }
-    return item.status !== 'resolved';
-  }), [stored, changeItemsByAnnotationId]);
+  const items = useMemo(
+    () => filterVisibleReviewItems(stored, changeItemsByAnnotationId),
+    [stored, changeItemsByAnnotationId],
+  );
   const replies = useReplyDrafts(stored);
   const [authorProfile, setAuthorProfile] = useState(() => loadAuthorProfile(storage));
   const [pinHighlight, setPinHighlight] = useState(null);
@@ -84,10 +91,12 @@ export function useCanvasReview({
   const busy = useRef(false);
   const frame = bridges.get(selected);
   const documentKey = frame?.documentKey;
-  const note = stored.find(item => item.id === active) ?? null;
+  const rawNote = stored.find(item => item.id === active) ?? null;
+  const note = items.find(item => item.id === active) ?? null;
   const identity = normalizeAuthorName(authorProfile?.name);
-  const noteMissing = Boolean(active && (!note || !boards.has(note.scene)));
-  const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !repliesOf(note).some(reply => reply.id === draft.replyId));
+  const noteResolvedOrVerified = Boolean(active && rawNote && !note);
+  const noteMissing = Boolean(active && (!rawNote || !boards.has(rawNote.scene)));
+  const editedReplyMissing = Boolean(draft?.replyId && !noteMissing && !noteResolvedOrVerified && !repliesOf(note).some(reply => reply.id === draft.replyId));
 
   // 等回执和本地数据都到齐，再一次提交正文，避免先卸载输入条造成空帧。
   if (savedId && stored.some(item => item.id === savedId)) {
@@ -98,7 +107,11 @@ export function useCanvasReview({
   }
 
   useEffect(() => {
-    if (noteMissing) {
+    if (noteResolvedOrVerified) {
+      setActive(null);
+      setDraft(null);
+      setReplying(false);
+    } else if (noteMissing) {
       setActive(null);
       setDraft(null);
       setInspectorMessage('目标标注已删除，草稿已关闭。');
@@ -106,7 +119,7 @@ export function useCanvasReview({
       setDraft(null);
       setMessage('目标回复已删除，编辑已关闭。');
     }
-  }, [noteMissing, editedReplyMissing]);
+  }, [noteResolvedOrVerified, noteMissing, editedReplyMissing]);
 
   const persistProfile = useCallback((next, rawName = undefined) => {
     const normalized = {
@@ -544,8 +557,8 @@ export function CanvasAnnotations({
 }) {
   const projection = useReviewProjection({ scene, review, bridges, area, visible });
   const itemsById = useMemo(
-    () => new Map(review.stored.map(item => [item.id, item])),
-    [review.stored],
+    () => new Map(review.items.map(item => [item.id, item])),
+    [review.items],
   );
   const isAdding = review.draft?.type === 'add';
   const positioned = useRef(null);

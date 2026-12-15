@@ -518,8 +518,7 @@ async function draftHistory(b, detailFirst, project) {
       { key, route: entry + '#detail', before: '16px', after: '22px' },
     ].filter(row => !firstOnly || row.route.endsWith('#detail') === detailFirst);
     assert.deepEqual(rows.toSorted((a, b) => a.route.length - b.route.length), expected);
-    const sidebar = await b.evaluate(sel => [...document.querySelectorAll(sel + ' .change-sheet-list code')]
-      .filter(node => !node.closest('.change-sheet-row'))
+    const sidebar = await b.evaluate(sel => [...document.querySelectorAll(sel + ' .change-sheet-scene-card .change-sheet-scene-route')]
       .map(node => node.textContent.trim()).sort(), sheet);
     assert.deepEqual(sidebar, expected.map(row => row.route), '修改单按路由各保留一条');
     const duplicateKeys = b.consoleIssues.filter(issue => /same key|unique.*key/i.test(issue.text));
@@ -644,7 +643,10 @@ async function restoreEntryDraft(b, _requests, project) {
     const label = property ? '删除字号' : '删除颜色';
     const targetProp = property ? 'fontSize' : 'color';
     const targetItem = await waitFor(async () => (await readItems()).find(item => item.route === '/page-0' && item.prop === targetProp), label);
-    await b.click(`[data-change-item-delete="${targetItem.id}"]`);
+    await b.focus(`[data-change-item-more="${targetItem.id}"]`);
+    await b.click(`[data-change-item-more="${targetItem.id}"]`);
+    await b.wait('[popover]:popover-open [role="menuitem"]');
+    await b.click('[popover]:popover-open [role="menuitem"]');
     const expected = property ? ['16px', '', '', ...blue] : plain;
     const check = async values => {
       await waitFor(async () => JSON.stringify(await style(0)) === JSON.stringify(values), label + '入口样式');

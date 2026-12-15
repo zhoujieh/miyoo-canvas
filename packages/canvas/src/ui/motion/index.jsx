@@ -73,7 +73,7 @@ export function ExpandingSurface({ width, capsule, preview, onMeasure, children,
       // 定位和外框动画共享内层的一次测量，不再从动画写入后的页面同步读第二遍。
       if (showing) onMeasure?.(height);
       animation?.stop();
-      const radius = token(node, capsule ? 'rounded-full' : 'rounded-lg');
+      const radius = token(node, capsule ? 'rounded-capsule' : 'rounded-lg');
       const target = {
         width: (showing ? width : 0) + 'px',
         height: (showing ? height : 28) + 'px',

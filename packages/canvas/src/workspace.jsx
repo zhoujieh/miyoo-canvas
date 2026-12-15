@@ -25,7 +25,7 @@ import { canvasTabId } from './workspace/workspace-registry.mjs';
 import { DraftRefresh, StyleInspector } from './inspector/style-inspector';
 import { buildRefreshAcceptanceSnapshot, sameStyleRoute, selectDeliverableItems, styleItemOnOtherPage } from './inspector/change-sheet-model.mjs';
 import { ChangeSheetTriggerPill, UnifiedChangeSheet } from './inspector/unified-change-sheet';
-import { useChangeSheet } from './inspector/use-change-sheet';
+import { createDebouncedSceneRefresher, createDoneSceneTracker, useChangeSheet } from './inspector/use-change-sheet';
 import { useStyleDrafts } from './inspector/style-drafts';
 import { PanelShell, PanelClose, ToolButton } from './ui';
 import { Glyph } from './ui/icons';
@@ -435,41 +435,85 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     if (dx || dy) cameraControlRef.current?.pan(dx, dy);
   }
 
-  async function handleRefreshCurrentPage() {
-    const targetSceneId = board?.id
-      ?? scene.boards.find(entry => changeSheet.state.items.some(item => item.sceneId === entry.id && item.status === 'done'))?.id
-      ?? scene.boards[0]?.id;
+  async function refreshScene(targetSceneId, { silent = false } = {}) {
     const frame = bridges.get(targetSceneId);
     if (!frame?.ready) return;
     const { scrollX: x, scrollY: y } = frame.state;
     const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
     styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
     const previousKey = frame.documentKey;
-    const selector = styles.element?.selector;
+    const selector = targetSceneId === board?.id ? styles.element?.selector : null;
+    const activeBefore = silent && typeof document !== 'undefined' ? document.activeElement : null;
+    const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
+    const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
     bridges.invalidateSnapshots?.(targetSceneId);
     await frame.request('navigate', { action: 'reload' }).catch(() => {});
     const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
     if (!next) return;
     if (selector) await next.request('selectElement', { selector }).catch(() => {});
     await next.request('scrollTo', { x, y }).catch(() => {});
+    if (silent && editingBefore && activeBefore && document.contains(activeBefore) && document.activeElement !== activeBefore) {
+      activeBefore.focus?.({ preventScroll: true });
+    }
   }
+
+  async function handleRefreshCurrentPage() {
+    const targetSceneId = board?.id
+      ?? scene.boards.find(entry => changeSheet.state.items.some(item => item.sceneId === entry.id && item.status === 'done'))?.id
+      ?? scene.boards[0]?.id;
+    await refreshScene(targetSceneId);
+  }
+
+  const refreshSceneRef = useRef(null);
+  refreshSceneRef.current = refreshScene;
+  const doneSceneTrackerRef = useRef(null);
+  const sceneRefresherRef = useRef(null);
+
+  useEffect(() => {
+    const refresher = createDebouncedSceneRefresher(
+      targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true }),
+      300,
+    );
+    sceneRefresherRef.current = refresher;
+    return () => {
+      refresher.clear();
+      if (sceneRefresherRef.current === refresher) sceneRefresherRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!changeSheet.loaded) return;
+    doneSceneTrackerRef.current ??= createDoneSceneTracker();
+    const sceneIds = doneSceneTrackerRef.current({
+      loaded: changeSheet.loaded,
+      items: changeSheet.state.items,
+    });
+    for (const targetSceneId of sceneIds) {
+      sceneRefresherRef.current?.schedule(targetSceneId);
+    }
+  }, [changeSheet.loaded, changeSheet.state.items]);
 
   async function handleVerifyItem(id) {
     const target = changeSheet.state.items.find(entry => entry.id === id);
     const ok = await changeSheet.verifyItem(id);
-    if (ok && target?.annotationId && review.active === target.annotationId) {
-      review.closeActive();
+    if (ok && target?.annotationId) {
+      if (review.active === target.annotationId) review.closeActive();
+      if (review.pinHighlight === target.annotationId) review.setPinHighlight(null);
+      if (review.rowHighlight === target.annotationId) review.setRowHighlight(null);
     }
     return ok;
   }
 
   async function handleVerifyNote(note) {
     const item = changeItemsByAnnotationId.get(note?.id);
-    if (!item) return;
+    if (!item) return false;
     const ok = await changeSheet.verifyItem(item.id);
-    if (ok && review.active === note.id) {
-      review.closeActive();
+    if (ok) {
+      if (review.active === note.id) review.closeActive();
+      if (review.pinHighlight === note.id) review.setPinHighlight(null);
+      if (review.rowHighlight === note.id) review.setRowHighlight(null);
     }
+    return ok;
   }
 
   const targetResolution = useMemo(() => selectChangeSheetTarget({

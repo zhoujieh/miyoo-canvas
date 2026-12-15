@@ -178,8 +178,9 @@ test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 I
   }
 });
 
-test('左下角状态栏根据状态切换显示修改单与历史修改单入口，且历史入口纯文字与连接胶囊一致', async () => {
+test('左下角状态栏根据状态切换显示修改单与历史修改单入口，且胶囊纯文字无多余圆点/箭头，仅未连接显示红点', async () => {
   const { ConnectionStatus } = await loadComponent('src/workspace/status-bar.jsx');
+  const { AgentStatusPill } = await loadComponent('src/agents/agent-status-pill.jsx');
   const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
   const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
   assert.match(statusBarSource, /<WorkspaceSlot name="status-left"[\s\S]*<ConnectionStatus[\s\S]*\{changeSheetTrigger\}/);
@@ -193,26 +194,45 @@ test('左下角状态栏根据状态切换显示修改单与历史修改单入�
   assert.match(historyMarkup, /data-testid="change-sheet-trigger"/);
   assert.match(historyMarkup, /data-mode="history"/);
   assert.match(historyMarkup, /历史修改单/);
+  assert.match(historyMarkup, /data-connected="true"/);
   assert.equal(/data-mode="history"[\s\S]*<svg/.test(historyMarkup), false, '历史修改单入口不应包含左右多余图标');
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
   const connection = blockFor(workspaceCss, '.workspace-connection');
   const trigger = blockFor(sheetCss, '.workspace .change-sheet-trigger');
   assert.equal(trigger.get('block-size'), connection.get('block-size'));
   assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
   assert.equal(trigger.get('font'), connection.get('font'));
-  assert.equal(blockFor(shellCss, '.change-sheet-trigger[data-mode="history"] .change-sheet-trigger-count::before').get('content'), 'none');
+  assert.doesNotMatch(shellCss, /\.change-sheet-trigger-count::before/);
+  assert.doesNotMatch(shellCss, /\.review-row\[data-selected\]::before/);
+  assert.doesNotMatch(primitivesCss, /\.scene-nav-item\[data-selected\]::before/);
+  assert.doesNotMatch(workspaceCss, /\.workspace-connection\[data-connected="true"\]::before/);
+  assert.equal(blockFor(shellCss, '.workspace-connection[data-connected="false"]::before').get('background'), 'var(--colors-danger)');
 
   const activeMarkup = renderToStaticMarkup(React.createElement(
     React.Fragment,
     null,
-    React.createElement(ConnectionStatus, { connected: true }),
+    React.createElement(ConnectionStatus, {
+      connected: true,
+      hasAgents: true,
+      agents: React.createElement(AgentStatusPill, {
+        agents: [{ agentId: 'a1', agentType: 'claude-code', name: 'Claude Code', working: true }],
+      }),
+    }),
     React.createElement(ChangeSheetTriggerPill, { count: 3, hasHistory: true }),
   ));
   assert.match(activeMarkup, /data-mode="changes"/);
   assert.match(activeMarkup, /3 项修改/);
+  assert.equal(/data-mode="changes"[\s\S]*<svg/.test(activeMarkup), false, '修改单入口胶囊不得包含展开/收起箭头图标');
+  assert.match(activeMarkup, /data-connected="true"/);
+  assert.match(activeMarkup, /data-agent-brand="claude"/);
+
+  const disconnectedMarkup = renderToStaticMarkup(React.createElement(ConnectionStatus, { connected: false }));
+  assert.match(disconnectedMarkup, /data-connected="false"/);
+  assert.match(disconnectedMarkup, /服务连接中断/);
 });
 
 test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与地球图标同行对齐', async () => {

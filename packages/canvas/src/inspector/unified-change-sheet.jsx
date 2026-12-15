@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Glyph, MorphGlyph } from '../ui/icons';
+import { Glyph } from '../ui/icons';
 import {
-  Badge,
   Button,
   Card,
   Code,
+  DropdownMenu,
   HStack,
   IconButton,
   Text,
@@ -32,14 +32,6 @@ import { formatChangeSheetCopyText } from '../agents/agent-target.mjs';
 import { UnifiedStateBadge } from './change-state-badge';
 import './unified-change-sheet.css';
 
-const STATUS_META = Object.freeze({
-  [CHANGE_STATUS.PENDING]: Object.freeze({ label: '待发送', variant: 'neutral' }),
-  [CHANGE_STATUS.NOTIFIED]: Object.freeze({ label: '待接单', variant: 'info' }),
-  [CHANGE_STATUS.ACKED]: Object.freeze({ label: '处理中', variant: 'info' }),
-  [CHANGE_STATUS.DONE]: Object.freeze({ label: '待验证', variant: 'warning' }),
-  [CHANGE_STATUS.VERIFIED]: Object.freeze({ label: '已验证', variant: 'success' }),
-});
-
 function decodeDisplayRoute(route) {
   if (!route) return '/';
   try {
@@ -49,24 +41,15 @@ function decodeDisplayRoute(route) {
   }
 }
 
-function resolveItemStatusMeta(item, { isUnconfirmedItem = false } = {}) {
-  if (item.removedFromSource) return { label: '源评论已删除', variant: 'neutral' };
-  if (item.legacyResolved && item.status !== CHANGE_STATUS.VERIFIED) return { label: '已处理', variant: 'success' };
-  if (item.hasUnverifiedFollowUp) return { label: '待返修', variant: 'warning' };
-  if (isUnconfirmedItem) return { label: '待确认', variant: 'warning' };
-  return STATUS_META[item.status] ?? STATUS_META[CHANGE_STATUS.PENDING];
-}
-
 /**
  * 左下角状态合并入口胶囊：
  * - 有待处理修改或读取失败时显示「N 项修改」/「修改单」；
- * - 无待处理修改但存在历史记录时切换为「历史修改单」（纯文字，无图标/角标）；
- * - 均为空时自动隐藏；点击切换上方非模态修改单浮层显隐。
+ * - 无待处理修改但存在历史记录时切换为「历史修改单」；
+ * - 均为空时自动隐藏；胶囊内仅展示干净文字，无多余圆点或展开箭头。
  */
 export function ChangeSheetTriggerPill({ count, open = false, loadError = false, hasHistory = false, onToggle }) {
   if (!(count > 0) && !loadError && !hasHistory) return null;
   const mode = count > 0 ? 'changes' : loadError ? 'error' : 'history';
-  const isHistory = mode === 'history';
   const label = mode === 'changes' ? `${count} 项修改` : mode === 'error' ? '修改单' : '历史修改单';
   return <Pill as="button" type="button" className="workspace-pill change-sheet-trigger"
     data-testid="change-sheet-trigger"
@@ -75,13 +58,12 @@ export function ChangeSheetTriggerPill({ count, open = false, loadError = false,
     aria-controls="unified-change-sheet-popover"
     onClick={onToggle}>
     <span className="change-sheet-trigger-count">{label}</span>
-    {!isHistory && <MorphGlyph kind="sheet" name={open ? 'ChevronDown' : 'ChevronRight'} size={16} />}
   </Pill>;
 }
 
 function StyleSummary({ item }) {
   return <VStack gap={0.5}>
-    <Text size="sm" weight="medium">{item.label || item.prop}</Text>
+    <Text type="body" className="change-sheet-comment-text">{item.label || item.prop}</Text>
     <HStack gap={0.5} align="center" wrap="wrap">
       <Code>{item.before || '—'}</Code>
       <Text type="caption" color="secondary">→</Text>
@@ -90,6 +72,25 @@ function StyleSummary({ item }) {
     </HStack>
     {item.note && <Text type="caption" color="secondary">{item.note}</Text>}
   </VStack>;
+}
+
+function StyleIntentNoteEditor({ value = '', onChange }) {
+  const hasValue = Boolean(String(value ?? '').trim());
+  const [expanded, setExpanded] = useState(hasValue);
+  const isOpen = expanded || hasValue;
+  if (!isOpen) {
+    return <div className="change-sheet-intent-row">
+      <Button size="sm" variant="ghost" className="change-sheet-intent-trigger"
+        data-testid="style-intent-toggle"
+        icon={<Glyph name="MessageSquarePlus" size={14} />}
+        label="补充修改意图"
+        onClick={() => setExpanded(true)} />
+    </div>;
+  }
+  return <div className="change-sheet-intent-editor">
+    <TextInput size="sm" label="修改意图" width="100%" placeholder="补充说明修改意图…"
+      value={value} onChange={onChange} />
+  </div>;
 }
 
 function GenericSummary({ item }) {
@@ -127,6 +128,7 @@ function ChangeItemRow({
   review,
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [localText, setLocalText] = useState('');
   const isStyle = item.kind === 'style' && Boolean(editStyleReply);
   const replyText = isStyle ? styleReply?.text ?? '' : localText;
@@ -139,7 +141,6 @@ function ChangeItemRow({
   const isInFlight = item.status === CHANGE_STATUS.NOTIFIED || item.status === CHANGE_STATUS.ACKED;
   const verifiable = canVerifyItem(item);
   const canReply = canReplyToItem(item);
-  const statusMeta = resolveItemStatusMeta(item, { isUnconfirmedItem });
 
   async function submitReply(event) {
     event?.preventDefault?.();
@@ -164,9 +165,19 @@ function ChangeItemRow({
     && !item.activeBatchId
     && !item.removedFromSource;
   const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource && !legacyResolved);
+  const canRestoreLegacy = Boolean(comment && !isInFlight && !verifiable && legacyResolved);
+  const canResolveComment = Boolean(comment && !isInFlight && !verifiable && !legacyResolved && canResolve);
+  const hasHoverActions = recallable || deletableStyle || canRestoreLegacy || canResolveComment;
   const statusBadge = !item.removedFromSource && !legacyResolved
     ? <UnifiedStateBadge item={item} className="ui-change-state-badge" size={12} />
     : null;
+  const weakStatusNote = isUnconfirmedItem
+    ? { label: '待确认', className: 'change-sheet-status-warning' }
+    : item.hasUnverifiedFollowUp
+      ? { label: '待返修', className: 'change-sheet-status-warning' }
+      : (showStatus && verified)
+        ? { label: '已验证', className: 'change-sheet-weak-tag' }
+        : null;
   const rawTarget = elementLabel || item.elementText || '';
   const targetSummary = rawTarget && rawTarget !== '页面标注' && rawTarget !== '页面元素' ? rawTarget : '';
   const commentIdentity = comment
@@ -180,13 +191,14 @@ function ChangeItemRow({
   const latestReply = replyCount > 0 ? item.replies[replyCount - 1] : null;
 
   return <Card
-    padding={0}
     className={comment ? 'change-sheet-row review-row' : 'change-sheet-row'}
     data-change-item-id={item.id}
     data-annotation-id={item.annotationId}
     data-resolved={legacyResolved || undefined}
     data-unified-state={item.unifiedState || undefined}
     data-review-highlighted={comment && review?.pinHighlight === item.annotationId || undefined}
+    data-has-hover-actions={hasHoverActions || undefined}
+    data-actions-open={actionsOpen || undefined}
     onPointerEnter={() => review?.setRowHighlight(item.annotationId)}
     onPointerLeave={() => review?.setRowHighlight(null)}
     data-selected={selected || undefined}
@@ -211,41 +223,69 @@ function ChangeItemRow({
             </div>
           </>
         ) : (
-          <>
-            <Badge variant={item.kind === 'style' ? 'purple' : 'info'} label={descriptor.badgeLabel} />
-            {targetSummary && (
+          <div className="change-sheet-comment-meta">
+            {targetSummary ? (
               <Tooltip content={targetSummary}>
-                <Text type="caption" color="secondary" maxLines={1} className="change-sheet-item-target">
+                <Text size="sm" weight="semibold" maxLines={1} className="change-sheet-item-target">
                   {targetSummary}
                 </Text>
               </Tooltip>
+            ) : (
+              <Text size="sm" weight="semibold" maxLines={1}>{descriptor.badgeLabel}</Text>
             )}
-          </>
+            <Text type="caption" color="tertiary" className="change-sheet-weak-tag">{descriptor.badgeLabel}</Text>
+            {(item.updatedAt || item.createdAt) && (
+              <Text type="caption" color="tertiary">{relativeAnnotationTime(item.updatedAt || item.createdAt)}</Text>
+            )}
+          </div>
         )}
       </div>
       <div className="change-sheet-item-top-right">
-        {statusBadge}
-        <Badge variant={statusMeta.variant} label={statusMeta.label} />
-        {recallable && (
-          <IconButton size="sm" variant="ghost" label="撤回" tooltip="撤回"
-            data-change-item-recall={item.id}
-            icon={<Glyph name="Undo2" size={14} />} onClick={() => onRecall(item.id)} />
+        {(statusBadge || weakStatusNote) && (
+          <div className="change-sheet-row-status">
+            {statusBadge}
+            {weakStatusNote && (
+              <Text type="caption" className={weakStatusNote.className}>{weakStatusNote.label}</Text>
+            )}
+          </div>
         )}
-        {deletableStyle && (
-          <IconButton size="sm" variant="ghost" label="删除" tooltip="删除"
-            data-change-item-delete={item.id}
-            icon={<Glyph name="Trash2" size={14} />} onClick={() => onDeleteStyleItem?.(item)} />
-        )}
-        {comment && !isInFlight && !verifiable && (
-          legacyResolved ? (
-            <IconButton size="sm" variant="ghost" label="转为待改" tooltip="转为待改"
-              icon={<Glyph name="RotateCcw" size={14} />} onClick={() => onRestoreLegacy?.(item.id)} />
-          ) : canResolve ? (
-            <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
-              data-annotation-status-action="标记已处理"
-              icon={<Glyph name="Check" size={14} />}
-              onClick={() => review.resolveComment(item.annotationId)} />
-          ) : null
+        {hasHoverActions && (
+          <div className="change-sheet-row-hover-actions">
+            {recallable && (
+              <IconButton size="sm" variant="ghost" label="撤回" tooltip="撤回"
+                data-change-item-recall={item.id}
+                icon={<Glyph name="Undo2" size={14} />} onClick={() => onRecall(item.id)} />
+            )}
+            {canRestoreLegacy && (
+              <IconButton size="sm" variant="ghost" label="转为待改" tooltip="转为待改"
+                icon={<Glyph name="RotateCcw" size={14} />} onClick={() => onRestoreLegacy?.(item.id)} />
+            )}
+            {canResolveComment && (
+              <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
+                data-annotation-status-action="标记已处理"
+                icon={<Glyph name="Check" size={14} />}
+                onClick={() => review.resolveComment(item.annotationId)} />
+            )}
+            {deletableStyle && (
+              <DropdownMenu placement="below" alignment="end" presentation="popover"
+                onOpenChange={setActionsOpen}
+                renderTrigger={trigger => (
+                  <IconButton {...trigger} size="sm" variant="ghost"
+                    label="更多操作" tooltip="更多操作"
+                    data-change-item-more={item.id}
+                    icon={<Glyph name="Ellipsis" size={14} />} />
+                )}
+                items={[
+                  {
+                    id: 'delete',
+                    label: '删除',
+                    icon: <Glyph name="Trash2" size={14} />,
+                    variant: 'destructive',
+                    onClick: () => onDeleteStyleItem?.(item),
+                  },
+                ]} />
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -287,7 +327,8 @@ function ChangeItemRow({
       </Text>
     )}
     {item.agentSummary && (
-      <Text type="caption" color="secondary" maxLines={2}>
+      <Text type="caption" color="secondary" maxLines={2}
+        className={comment ? 'change-sheet-agent-summary change-sheet-comment-body' : 'change-sheet-agent-summary'}>
         结果摘要：{item.agentSummary}
       </Text>
     )}
@@ -392,33 +433,33 @@ export function UnifiedChangeSheet({
       case 'notify_agent':
         return <div className="change-sheet-footer-actions">
           {targetMode === 'copy' ? (
-            <Button size="sm" variant="primary" width="100%"
+            <Button size="sm" variant="primary"
               data-testid="copy-change-instructions"
               icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-              label={copiedInstructions ? '已复制修改说明' : '复制修改说明'}
+              label={copiedInstructions ? '已复制' : '复制说明'}
               onClick={handleCopyInstructions} />
           ) : (
-            <Button size="sm" variant="primary" width="100%"
-              label={hasError ? '重试通知 Agent 修改' : '通知 Agent 修改'}
+            <Button size="sm" variant="primary"
+              label={hasError ? '重试通知' : '通知修改'}
               isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
               onClick={() => onNotifyAgent?.('initial')} />
           )}
           {summary.done > 0 && onRefreshCurrentPage && (
-            <Button size="sm" variant="secondary" width="100%"
-              label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
+            <Button size="sm" variant="secondary"
+              label="刷新验收" icon={<Glyph name="RefreshCw" />}
               onClick={() => onRefreshCurrentPage()} />
           )}
         </div>;
       case 'unconfirmed_batch':
         return <div className="change-sheet-footer-actions">
           {unconfirmedBatch && onRetryBatch && (
-            <Button size="sm" variant="primary" width="100%"
+            <Button size="sm" variant="primary"
               label="重新确认"
               isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
               onClick={() => onRetryBatch(unconfirmedBatch.batchId)} />
           )}
           {unconfirmedBatch && onSupersedeBatch && (
-            <Button size="sm" variant="secondary" width="100%"
+            <Button size="sm" variant="secondary"
               label="放弃重发"
               isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
               onClick={() => setConfirmSupersede(unconfirmedBatch)} />
@@ -430,25 +471,25 @@ export function UnifiedChangeSheet({
           isDisabled />;
       case 'refresh_verify':
         return <Button size="sm" variant="primary" width="100%"
-          label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
+          label="刷新验收" icon={<Glyph name="RefreshCw" />}
           onClick={() => onRefreshCurrentPage?.()} />;
       case 'notify_rework':
         return <div className="change-sheet-footer-actions">
           {targetMode === 'copy' ? (
-            <Button size="sm" variant="primary" width="100%"
+            <Button size="sm" variant="primary"
               data-testid="copy-change-instructions"
               icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-              label={copiedInstructions ? '已复制修改说明' : '复制修改说明'}
+              label={copiedInstructions ? '已复制' : '复制说明'}
               onClick={handleCopyInstructions} />
           ) : (
-            <Button size="sm" variant="primary" width="100%"
-              label="发送评论并通知 Agent 返修"
+            <Button size="sm" variant="primary"
+              label="通知返修"
               isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
               onClick={() => onNotifyAgent?.('rework')} />
           )}
           {summary.done > 0 && onRefreshCurrentPage && (
-            <Button size="sm" variant="secondary" width="100%"
-              label="刷新当前页并验收" icon={<Glyph name="RefreshCw" />}
+            <Button size="sm" variant="secondary"
+              label="刷新验收" icon={<Glyph name="RefreshCw" />}
               onClick={() => onRefreshCurrentPage()} />
           )}
         </div>;
@@ -470,9 +511,7 @@ export function UnifiedChangeSheet({
       bodyClassName="change-sheet-panel-body"
       data-viewport-edge={narrow ? undefined : 'left'}
       role="region" aria-label="修改单" data-testid="unified-change-sheet"
-      header={<PanelHeader title="修改单"
-        badge={<Badge variant={summary.remaining > 0 ? 'info' : 'neutral'} label={summary.remaining > 0 ? `${summary.remaining} 待办` : '已清零'} />}
-        onClose={onClose} />}>
+      header={<PanelHeader title="修改单" onClose={onClose} />}>
       {/* L1 头部控制区：分段切换 + 全局提示 */}
       <div className="change-sheet-toolbar">
         <Segmented label="修改状态" value={currentFilter} onChange={setFilter}
@@ -481,7 +520,7 @@ export function UnifiedChangeSheet({
       </div>
 
       {/* L2 + L3 独立滚动列表区 */}
-      <div className="change-sheet-scroll review-scroll" onScroll={event => {
+      <div className="change-sheet-scroll" onScroll={event => {
         const list = event.currentTarget;
         list.toggleAttribute('data-list-scrolled', list.scrollTop > 0);
       }}>
@@ -490,7 +529,7 @@ export function UnifiedChangeSheet({
           onChange={text => state.editStyleReply(draft, text)} />)}
 
         {targetMode === 'legacy_binding' && bindingSummary && bindingSummary.bound === false && summary.remaining > 0 && (
-          <Card padding={1} className="change-sheet-banner" role="status">
+          <Card className="change-sheet-banner" role="status">
             <Text type="caption" className="change-sheet-status-warning">
               {bindingSummary.message || '尚未配置可用的 Agent 绑定，派单前请确认本地绑定设置'}
             </Text>
@@ -508,7 +547,7 @@ export function UnifiedChangeSheet({
           </Text>
         )}
 
-        <Crossfade key={currentFilter} className="change-sheet-list review-sidebar-list">
+        <Crossfade key={currentFilter} className="change-sheet-list">
           {pages.map(page => {
             const draft = styles && pageDraft(styles.drafts, page.sceneId, page.route);
             const device = draft?.device || page.device;
@@ -526,7 +565,7 @@ export function UnifiedChangeSheet({
                     </Tooltip>
                   </div>
                   {device?.w && device?.h && (
-                    <Badge variant="neutral" label={`${device.w}×${device.h}`} />
+                    <Text type="caption" color="tertiary" className="change-sheet-weak-tag">{device.w}×{device.h}</Text>
                   )}
                 </HStack>
                 <Tooltip content={decodedRoute}>
@@ -548,14 +587,7 @@ export function UnifiedChangeSheet({
                 const target = draft?.elements.find(entry => entry.selector === element.selector);
                 const editable = target && element.items.some(item => item.kind === 'style') &&
                   element.items.every(item => item.kind !== 'style' || item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
-                const showElementHeading = Boolean(
-                  editable || (element.elementText && element.elementText !== '页面标注' && element.elementText !== '页面元素'),
-                );
                 return <div className="change-sheet-element-group">
-                  {showElementHeading && <div className="ui-draft-heading" data-draft-heading={element.selector || undefined}>
-                    <span className="ui-text" data-draft-name="" data-type="title">{element.elementText || '页面元素'}</span>
-                    <span className="ui-badge" data-draft-count="">{element.items.length}</span>
-                  </div>}
                   <VStack gap={0.5} className="change-sheet-items">
                     {element.items.map(item => (
                       <ChangeItemRow
@@ -580,8 +612,11 @@ export function UnifiedChangeSheet({
                       />
                     ))}
                   </VStack>
-                  {editable && <TextInput size="sm" label="修改意图" value={target.note ?? ''}
-                    onChange={value => styles.note(draft, target, value)} />}
+                  {editable && (
+                    <StyleIntentNoteEditor
+                      value={target.note ?? ''}
+                      onChange={value => styles.note(draft, target, value)} />
+                  )}
                 </div>;
               }} />
             </VStack>;
