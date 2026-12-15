@@ -1,29 +1,11 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import { build, stop } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { agentDisplayColor, agentPalette, assignAgentColors } from '../src/agents/agent-palette.mjs';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
 
-const nodeBundlePlugin = {
-  name: 'node-test-resolver',
-  setup(plugin) {
-    plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
-    plugin.onResolve({ filter: /^(react|react-dom|lucide|lucide-react|morphicons)(\/|$)/ }, args => ({
-      path: import.meta.resolve(args.path),
-      external: true,
-    }));
-  },
-};
-
-const { outputFiles: [module] } = await build({
-  entryPoints: [fileURLToPath(new URL('../src/agents/agent-presence.jsx', import.meta.url))],
-  bundle: true, format: 'esm', write: false,
-  plugins: [nodeBundlePlugin],
-});
 const {
   readPresence,
   cursorWorldPoint,
@@ -32,28 +14,16 @@ const {
   resolveElementWorldBox,
   resolveAgentCursorPosition,
   agentAction,
-} = await import('data:text/javascript;base64,' + Buffer.from(module.contents).toString('base64'));
+} = await loadBundledModule('src/agents/agent-presence.jsx');
 
-const { outputFiles: [glowModule] } = await build({
-  entryPoints: [fileURLToPath(new URL('../src/agents/agent-element-glow.jsx', import.meta.url))],
-  bundle: true, format: 'esm', write: false,
-  plugins: [nodeBundlePlugin],
-});
-const { AgentElementGlowLayer } = await import('data:text/javascript;base64,' +
-  Buffer.from(glowModule.contents).toString('base64'));
+const { AgentElementGlowLayer } = await loadBundledModule('src/agents/agent-element-glow.jsx');
 
-const { outputFiles: [cursorsModule] } = await build({
-  entryPoints: [fileURLToPath(new URL('../src/agents/agent-cursors.jsx', import.meta.url))],
-  bundle: true, format: 'esm', write: false,
-  plugins: [nodeBundlePlugin],
-});
-const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = await import('data:text/javascript;base64,' +
-  Buffer.from(cursorsModule.contents).toString('base64'));
+const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = await loadBundledModule(
+  'src/agents/agent-cursors.jsx',
+);
 
 const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
 const renderCursors = props => renderToStaticMarkup(React.createElement(AgentCursorsLayer, props));
-
-after(() => stop());
 
 test('Presence 快照解析与场景内的画板/世界坐标换算', () => {
   const scene = { id: 'page-flow' };

@@ -2,13 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const canvasRoot = path.resolve(here, '..');
+import { canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 
 function blockFor(text, selector) {
   const clean = text.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -22,35 +18,8 @@ function blockFor(text, selector) {
   return result;
 }
 
-async function loadComponent(entry) {
-  const result = await build({
-    absWorkingDir: canvasRoot,
-    entryPoints: [entry],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'node',
-    jsx: 'automatic',
-    loader: { '.jsx': 'jsx', '.css': 'empty' },
-    plugins: [{
-      name: 'node-test-resolver',
-      setup(plugin) {
-        plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
-        plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
-        plugin.onResolve({ filter: /^react-dom$/ }, () => ({ path: 'react-dom-shim', namespace: 'react-dom-shim' }));
-        plugin.onLoad({ filter: /.*/, namespace: 'react-dom-shim' }, () => ({
-          contents: 'export const createPortal = node => node; export const flushSync = fn => fn();',
-          loader: 'js',
-        }));
-        plugin.onResolve({ filter: /^(react|react-dom\/.*|lucide|lucide-react|morphicons)(\/|$)/ }, args => ({
-          path: import.meta.resolve(args.path),
-          external: true,
-        }));
-      },
-    }],
-  });
-  const code = result.outputFiles[0].text;
-  return import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+function loadComponent(entry) {
+  return loadBundledModule(entry, { shimReactDom: true, jsx: 'automatic' });
 }
 
 test('状态栏连接状态 Pill 与图标按钮使用相同的 --field-height 高度', () => {
