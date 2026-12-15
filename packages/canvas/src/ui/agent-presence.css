@@ -233,7 +233,7 @@
   background: var(--agent-color, var(--colors-surface-sunken));
   color: #fff;
   font: var(--typography-label);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
@@ -257,7 +257,8 @@ button.agent-avatar-button:hover {
   box-shadow: 0 0 0 1.5px var(--glass-surface-opaque, var(--colors-surface)),
     0 0 0 2.5px var(--edge-weak);
 }
-.agent-avatar-button:focus-visible {
+html:is([data-input-modality="keyboard"], [data-a11y="true"]) .agent-avatar-button:focus-visible,
+html[data-a11y="true"] .agent-avatar-button:focus {
   z-index: 3;
   outline: 2px solid var(--colors-focus, var(--canvas-highlight));
   outline-offset: 2px;
@@ -266,7 +267,7 @@ button.agent-avatar-button:hover {
   inline-size: 20px;
   block-size: 20px;
   min-block-size: 20px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-font-scale, 1));
   box-shadow: none;
 }
 .agent-avatar-button[data-agent-brand]:not([data-agent-brand="fallback"]),

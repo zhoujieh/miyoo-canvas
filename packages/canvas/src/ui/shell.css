@@ -281,7 +281,7 @@
   --color-border-emphasized: var(--colors-border-strong);
   --radius-element: var(--rounded-md);
   --radius-full: var(--rounded-full);
-  --font-size-base: 13px;
+  --font-size-base: calc(13px * var(--ui-font-scale, 1));
   color: var(--colors-text);
   font: var(--typography-body);
 }
@@ -502,7 +502,7 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   flex: none;
   color: var(--colors-text-secondary);
   font: var(--typography-mono-sm);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
 }
 .ui-shortcut-key {
   box-sizing: border-box;
@@ -515,7 +515,7 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   background: var(--fill-control);
   box-shadow: none;
   font: var(--typography-mono-sm);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-font-scale, 1));
   color: var(--colors-text-secondary);
 }
 @media (max-width: 600px) {
@@ -551,11 +551,13 @@ dialog[role="alertdialog"] .ui-dialog-actions { justify-content: flex-end; }
   .ui-segmented, .ui-segmented button, .astryx-slider, .astryx-code-block) {
   border: 0;
 }
-html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible) {
+:is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]), textarea):focus-visible),
+html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible),
+html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :focus-visible {
+:is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :is(:focus, :focus-visible) {
   outline: none;
 }
 
@@ -781,4 +783,8 @@ html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-toke
 .ui-button.ui-verify-button:not(:disabled, [aria-disabled="true"]):hover {
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
+}
+.global-settings-row {
+  padding-inline: var(--spacing-xs);
+  padding-block: var(--spacing-xxs);
 }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme, percent, pixel, useResizable } from './ui/controls';
+import { Center, Drawer, HStack, LayoutPanel, ResizeHandle, SegmentedControl, SegmentedControlItem, Text, Theme, VStack, neutralTheme, percent, pixel, useResizable } from './ui/controls';
 import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
@@ -18,6 +18,7 @@ import { ScenePanelHeader, WorkspaceHeader, sceneFromAddress } from './workspace
 import { GlobalSettingsMenu } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
+import { preferencesStore } from './workspace/preferences.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
 import { TabRegistry, WorkspaceTabPanels, WorkspaceTabs, useWorkspaceTabs } from './workspace/workspace-tabs';
 import { canvasTabId } from './workspace/workspace-registry.mjs';
@@ -39,6 +40,10 @@ import './ui/shell.css';
 
 const matchDrawerLayout = '(max-width: 600px), (pointer: coarse) and (hover: none), (any-pointer: coarse) and (any-hover: none)';
 const ACTIVE_AGENT_ACTIONS = new Set(['thinking', 'editing', 'generating', 'queued']);
+const defaultPreferences = { a11y: false, fontSize: 'standard' };
+const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferences);
+const getPreferencesServerSnapshot = () => defaultPreferences;
 const sidebarWidths = {
   scene: { defaultSize: 240, minSize: 200, maxSize: percent(100, { max: pixel(360) }) },
   inspector: { defaultSize: 280, minSize: 240, maxSize: percent(100, { max: pixel(400) }) },
@@ -812,6 +817,45 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     <div className="workspace-scene-directory">{scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
+  const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getPreferencesServerSnapshot);
+  const globalSettingsSections = useMemo(() => [
+    {
+      id: 'a11y',
+      label: '无障碍模式',
+      icon: <Glyph name="Focus" size={14} />,
+      content: <VStack gap={0.5} className="global-settings-row">
+        <HStack gap={1} align="center" justify="between">
+          <VStack gap={0} align="start">
+            <Text size="sm" weight="medium">无障碍模式</Text>
+            <Text type="caption" color="secondary">始终显示聚焦环</Text>
+          </VStack>
+          <SegmentedControl size="sm" label="无障碍模式" data-testid="global-settings-a11y"
+            value={preferences.a11y ? 'on' : 'off'}
+            onChange={value => preferencesStore?.setA11y(value === 'on')}>
+            <SegmentedControlItem value="off" label="关闭" />
+            <SegmentedControlItem value="on" label="开启" />
+          </SegmentedControl>
+        </HStack>
+      </VStack>,
+    },
+    {
+      id: 'font-size',
+      label: '字体大小',
+      icon: <Glyph name="Type" size={14} />,
+      content: <VStack gap={0.5} className="global-settings-row">
+        <HStack gap={1} align="center" justify="between">
+          <Text size="sm" weight="medium">字体大小</Text>
+          <SegmentedControl size="sm" label="字体大小" data-testid="global-settings-font-size"
+            value={preferences.fontSize}
+            onChange={value => preferencesStore?.setFontSize(value)}>
+            <SegmentedControlItem value="standard" label="标准" />
+            <SegmentedControlItem value="large" label="大号" />
+            <SegmentedControlItem value="xlarge" label="超大" />
+          </SegmentedControl>
+        </HStack>
+      </VStack>,
+    },
+  ], [preferences.a11y, preferences.fontSize]);
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
@@ -822,6 +866,7 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
           <GlobalSettingsMenu profile={review.authorProfile}
             onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
             onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
+            sections={globalSettingsSections}
             placement="below" alignment="end" />
         </div>} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} />
@@ -1020,12 +1065,24 @@ function App() {
   </Theme>;
 }
 
+if (!document.documentElement.dataset.inputModality) {
+  document.documentElement.dataset.inputModality = 'pointer';
+}
 document.addEventListener('pointerdown', () => { document.documentElement.dataset.inputModality = 'pointer'; }, true);
 document.addEventListener('keydown', event => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  const isTextEntry = target instanceof HTMLElement && (
+    target.tagName === 'TEXTAREA' ||
+    (target.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image'].includes(target.type)) ||
+    target.isContentEditable
+  );
+  if (isTextEntry && event.key !== 'Tab' && event.key !== 'Escape') return;
   if (['Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '].includes(event.key)) {
     document.documentElement.dataset.inputModality = 'keyboard';
   }
 }, true);
+void preferencesStore;
 document.addEventListener('DOMContentLoaded', () => {
   createRoot(document.getElementById('workspace')).render(<App />);
 }, { once: true });
