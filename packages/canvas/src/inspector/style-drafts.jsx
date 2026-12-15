@@ -526,7 +526,7 @@ export function useStyleDrafts({
           ...(sharedMeta ? {
             ruleSelector: sharedMeta.ruleSelector,
             fallbackSignature: sharedMeta.fallbackSignature,
-            highlightShared: true,
+            highlightShared: (value?.changes ?? []).length > 0,
           } : {}),
         });
         if (!result) throw new Error('当前页面找不到元素：' + target.selector);

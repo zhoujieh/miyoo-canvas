@@ -220,6 +220,32 @@ export function commentItemKey(annotationId) {
   return `comment:${annotationId}`;
 }
 
+export function buildSharedStyleGuidance(item) {
+  if (!item || (item.scopeMode !== 'rule' && item.scopeMode !== 'fallback')) return null;
+  const rule = item.ruleSelector || item.fallbackSignature || '同类降级匹配';
+  const count = Number.isInteger(item.affectedCount) && item.affectedCount > 0 ? item.affectedCount : 1;
+  const scenes = Array.isArray(item.affectedScenes) && item.affectedScenes.length
+    ? item.affectedScenes.join('、')
+    : (item.sceneId || '当前画板');
+  return `改共享源头（组件、样式类或设计变量，勿在元素上硬写）；命中规则：${rule}；受影响个数：${count}；涉及画板：${scenes}。若备注/说明要求只改这一个，以说明为准。`;
+}
+
+function withSharedStyleGuidance(item) {
+  if (!item || typeof item !== 'object') return item;
+  const copy = structuredClone(item);
+  const sharedGuidance = buildSharedStyleGuidance(copy);
+  if (sharedGuidance) {
+    copy.sharedGuidance = sharedGuidance;
+  } else {
+    delete copy.sharedGuidance;
+  }
+  return copy;
+}
+
+function attachSharedStyleGuidance(items) {
+  return (items ?? []).map(withSharedStyleGuidance);
+}
+
 function annotationDigest(note) {
   return createHash('sha256').update(JSON.stringify({
     text: note.text ?? '',
@@ -2246,6 +2272,7 @@ export async function notifyChanges({
         batchId,
         agentId: routing.agentId,
         itemCount: frozenItems.length,
+        sharedGuidances: frozenItems.map(buildSharedStyleGuidance).filter(Boolean),
       });
       textHash = hashDeliveryText(messageText);
 
@@ -2522,12 +2549,14 @@ export async function retryBatchDelivery({
   } else {
     // failed_not_sent：确认先前未曾发出，必须在同一原子事务内校验整批归属、状态、版本及是否有更新批次认领。
     runPreflight = true;
+    const batchFrozenItems = batch.frozenItems ?? [];
     messageText = formatWakeupBatchMessage({
       projectId,
       projectName: profile?.name ?? null,
       batchId,
       agentId: routing.agentId,
-      itemCount: (batch.frozenItems ?? []).length,
+      itemCount: batchFrozenItems.length,
+      sharedGuidances: batchFrozenItems.map(buildSharedStyleGuidance).filter(Boolean),
     });
     textHash = hashDeliveryText(messageText);
 
@@ -3343,7 +3372,7 @@ export async function agentGetChanges({
         sceneIds: batch.sceneIds ?? [],
         frozenAt: batch.frozenAt,
         payloadHash: batch.payloadHash,
-        items: structuredClone(batch.frozenItems ?? []),
+        items: attachSharedStyleGuidance(batch.frozenItems),
       },
     };
   }
@@ -3365,7 +3394,7 @@ export async function agentGetChanges({
       sceneIds: batch.sceneIds ?? [],
       frozenAt: batch.frozenAt,
       payloadHash: batch.payloadHash,
-      items: structuredClone(batch.frozenItems ?? []),
+      items: attachSharedStyleGuidance(batch.frozenItems),
     }));
 
   return {
@@ -3435,7 +3464,7 @@ export async function agentAckChanges({
           reject(409, 'BATCH_PAYLOAD_CHANGED', '批次内容已在接单前变更，请重新调用 miyoo_get_changes 核对最新 items 与 payloadHash 后再接单', {
             batchId: batch.batchId,
             payloadHash: batch.payloadHash,
-            items: structuredClone(batch.frozenItems ?? []),
+            items: attachSharedStyleGuidance(batch.frozenItems),
           });
         }
       }
@@ -3525,7 +3554,7 @@ export async function agentAckChanges({
     agentId: bound.agentId,
     ackedCount,
     status: 'acked',
-    items: structuredClone(ackedBatch?.frozenItems ?? []),
+    items: attachSharedStyleGuidance(ackedBatch?.frozenItems),
   };
 }
 
