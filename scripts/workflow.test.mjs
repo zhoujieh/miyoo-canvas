@@ -2644,3 +2644,71 @@ test('#64 单条格式错误的 miyoo-role 标记可走 action=role 补登通过
     assert.throws(() => conflict.f.run('deliver'), /标记冲突/);
   }
 });
+
+test('worker-stop 中断的实现派工被后续成功实现覆盖后允许交付与合入，未覆盖或同代理评审仍拒绝', t => {
+  const makeStoppedScenario = ({ pool, times }) => {
+    const { f } = gitFixture(t);
+    f.agents.ctx_stop = 'antigravity';
+    f.pool = pool;
+    f.times = times;
+    const origRead = f.read;
+    f.read = (bin, args) => {
+      const raw = origRead(bin, args);
+      if (bin === 'orca' && args[1] === 'task-list') {
+        const parsed = JSON.parse(raw);
+        for (const task of parsed.result.tasks) {
+          if (task.id === 'task_stop') {
+            task.status = 'blocked';
+            task.result = null;
+          }
+        }
+        return JSON.stringify(parsed);
+      }
+      if (bin === 'orca' && args[1] === 'worker-show' && args[args.indexOf('--dispatch') + 1] === 'ctx_stop') {
+        const parsed = JSON.parse(raw);
+        parsed.result.dispatch.status = 'failed';
+        parsed.result.worker.state = 'stopped';
+        return JSON.stringify(parsed);
+      }
+      return raw;
+    };
+    return f;
+  };
+
+  // 1. 仅存在 stopped 实现派工（无后续成功实现覆盖）仍被拒绝
+  const uncovered = makeStoppedScenario({
+    pool: [{ ...worker('ctx_stop'), state: 'stopped' }],
+    times: { ctx_stop: ['2026-12-10 09:00:00', '2026-12-10T09:30:00Z'] },
+  });
+  assert.throws(() => uncovered.run('deliver'), /存在未成功结束的实现派工/);
+
+  // 2. stopped 实现派工晚于唯一成功实现（未被后续成功实现覆盖）仍被拒绝
+  const lateStop = makeStoppedScenario({
+    pool: [{ ...worker('ctx_stop'), state: 'stopped' }, worker('ctx_a')],
+    times: {
+      ctx_a: ['2026-12-10 09:00:00', '2026-12-10T09:30:00Z'],
+      ctx_stop: ['2026-12-10 09:35:00', '2026-12-10T09:40:00Z'],
+    },
+  });
+  assert.throws(() => lateStop.run('deliver'), /存在未成功结束的实现派工/);
+
+  // 3. stopped 实现派工之后已有同工作区成功实现覆盖 -> 放行 deliver / review / merge，且仍禁止与 stopped 实现同代理的评审
+  const covered = makeStoppedScenario({
+    pool: [worker('ctx_a'), { ...worker('ctx_stop'), state: 'stopped' }],
+    times: {
+      ctx_stop: ['2026-12-10 09:00:00', '2026-12-10T09:30:00Z'],
+      ctx_a: ['2026-12-10 09:35:00', '2026-12-10T10:00:00Z'],
+    },
+  });
+  assert.deepEqual(covered.record('deliver').implementations, ['ctx_a', 'ctx_stop']);
+  const deliverEntry = covered.comments.pop();
+  deliverEntry.id = 10;
+  deliverEntry.created_at = deliverEntry.updated_at = '2026-12-10T10:00:05Z';
+  covered.extra.push(deliverEntry);
+  assert.match(covered.run('deliver'), /核对通过/);
+  covered.record('review', { passedTests: 25 }, '--agent', 'antigravity');
+  assert.throws(() => covered.run('review', '--agent', 'antigravity'), /评审不独立/);
+  covered.comments.pop();
+  covered.approve();
+  assert.match(covered.run('merge'), /核对通过/);
+});
