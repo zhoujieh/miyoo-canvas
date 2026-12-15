@@ -262,7 +262,8 @@ async function editTitle(b, top, detail, size = 22, blue = false) {
   await b.key('Enter');
   await waitFor(async () => await detail("getComputedStyle(document.querySelector('a')).fontSize") === size + 'px', '样式草稿');
   if (blue) {
-    await b.click('button[aria-label="编辑 CSS 值"]');
+    const fill = '.canvas-inspector-section[aria-label="填充"] .ui-section-header[aria-expanded="false"]';
+    if (await b.query(fill)) await b.click(fill);
     const color = 'input[data-style-property="color"]';
     await b.wait(color);
     await b.fill(color, 'blue');
@@ -643,10 +644,23 @@ async function restoreEntryDraft(b, _requests, project) {
     const label = property ? '删除字号' : '删除颜色';
     const targetProp = property ? 'fontSize' : 'color';
     const targetItem = await waitFor(async () => (await readItems()).find(item => item.route === '/page-0' && item.prop === targetProp), label);
-    await b.focus(`[data-change-item-more="${targetItem.id}"]`);
-    await b.click(`[data-change-item-more="${targetItem.id}"]`);
-    await b.wait('[popover]:popover-open [role="menuitem"]');
-    await b.click('[popover]:popover-open [role="menuitem"]');
+    const moreSel = `[data-change-item-more="${targetItem.id}"]`;
+    await waitFor(async () => {
+      if (await b.query('[popover]:popover-open [role="menuitem"]')) return true;
+      if (!await b.query(moreSel)) return false;
+      await b.focus(moreSel);
+      await b.key('Enter');
+      await delay(80);
+      return Boolean(await b.query('[popover]:popover-open [role="menuitem"]'));
+    }, '打开更多操作菜单');
+    await waitFor(() => b.evaluate(() => {
+      const item = [...document.querySelectorAll('[popover]:popover-open [role="menuitem"]')]
+        .find(node => node.textContent.trim().includes('删除'));
+      if (!item) return false;
+      item.focus();
+      return document.activeElement === item;
+    }), '聚焦删除菜单项');
+    await b.key('Enter');
     const expected = property ? ['16px', '', '', ...blue] : plain;
     const check = async values => {
       await waitFor(async () => JSON.stringify(await style(0)) === JSON.stringify(values), label + '入口样式');

@@ -24,8 +24,11 @@ const sheetTrigger = '[data-testid="change-sheet-trigger"]';
 const sheet = '#unified-change-sheet-popover';
 const inspector = '#canvas-inspector:not([inert]), .workspace-review-drawer[open]';
 const draftFields = [
-  ['borderRadius', '10px'], ['color', '#344858'], ['backgroundColor', '#E2EEE8'],
-  ['fontSize', '15px'], ['letterSpacing', '0.2px'],
+  { section: '外观', label: '圆角', value: '10', name: 'borderRadius' },
+  { section: '填充', selector: 'input[data-style-property="color"]', value: '#344858', name: 'color' },
+  { section: '填充', selector: 'input[data-style-property="backgroundColor"]', value: '#E2EEE8', name: 'backgroundColor' },
+  { section: '排版', label: '字号', value: '15', name: 'fontSize' },
+  { section: '排版', label: '字距', value: '0.2', name: 'letterSpacing' },
 ];
 
 async function writeDocument(project, name, data) {
@@ -215,17 +218,21 @@ async function verifyFollow(b, origin, inspect, context, evidence) {
   });
 }
 
-async function setCssMode(b, enabled) {
-  const button = action('编辑 CSS 值');
-  const pressed = button + `[aria-pressed="${enabled}"]`;
-  if (await b.query(pressed)) return;
-  await waitFor(() => b.evaluate(selector => {
-    const control = document.querySelector(selector);
-    control?.focus({ preventScroll: true });
-    return document.activeElement === control;
-  }, button), 'CSS 模式按钮已聚焦');
-  await b.key('Enter');
-  await b.wait(pressed);
+async function expandSection(b, title) {
+  const closed = `.canvas-inspector-section[aria-label="${title}"] button.ui-section-header[aria-expanded="false"]`;
+  if (await b.query(closed)) {
+    await b.click(closed);
+    await b.wait(`.canvas-inspector-section[aria-label="${title}"] button.ui-section-header[aria-expanded="true"]`);
+  }
+}
+
+async function resolveFieldSelector(b, { selector, label }) {
+  if (selector) return selector;
+  return waitFor(() => b.evaluate(expected => {
+    const input = [...document.querySelectorAll('input')].find(node =>
+      [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === expected));
+    return input?.id && '#' + CSS.escape(input.id);
+  }, label), label + ' 输入框');
 }
 
 async function editDrafts(b, reopen) {
@@ -235,15 +242,15 @@ async function editDrafts(b, reopen) {
   await b.wait(plane + '[data-mode="edit"]');
   for (let number = 1; number <= 6; number++) {
     await chooseElement(b, number);
-    await setCssMode(b, true);
     const fields = number < 6 ? draftFields.slice(0, 4) : draftFields;
-    for (const [prop, value] of fields) {
-      const input = `input[data-style-property="${prop}"]`;
+    for (const entry of fields) {
+      await expandSection(b, entry.section);
+      const input = await resolveFieldSelector(b, entry);
       await b.wait(input);
       await b.point(input);
-      await b.fill(input, value);
+      await b.fill(input, entry.value);
       await b.key('Tab');
-      await waitFor(() => b.evaluate((input, value) => document.querySelector(input)?.value === value, input, value), prop);
+      await waitFor(() => b.evaluate((input, value) => document.querySelector(input)?.value === value, input, entry.value), entry.name);
     }
   }
   await b.focus(plane);
@@ -1059,13 +1066,11 @@ async function runDesignSession(output, inspect, selected, {
               await b.key('v');
               await b.wait(plane + '[data-mode="edit"]');
               await chooseElement(b, 1);
-              await setCssMode(b, true);
-              const changed = 'input[data-style-property="fontSize"]';
+              const changed = await resolveFieldSelector(b, { label: '字号' });
               await b.point(changed);
-              await b.fill(changed, '15px');
+              await b.fill(changed, '15');
               await b.key('Tab');
               await b.wait('.canvas-inspector-section[aria-label="排版"] .ui-section-count');
-              await setCssMode(b, false);
               const toggles = '.canvas-inspector-section button.ui-section-header[aria-expanded][aria-controls]';
               const group = title => `.canvas-inspector-section[aria-label="${title}"] button.ui-section-header`;
               await b.wait(group('布局') + '[aria-expanded="true"]');
