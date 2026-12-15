@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -14,12 +14,15 @@ const oldHome = process.env.MIYOO_HOME;
 process.env.MIYOO_HOME = path.join(temporary, 'home');
 let app;
 await cp(new URL('../../../examples/schema-v0/', import.meta.url), project, { recursive: true });
+await writeFile(path.join(project, 'canvas', 'annotations.json'), JSON.stringify({ schema: 'miyoo/0', items: [] }, null, 2));
 const local = { agentId: 'codex-checkout', name: 'Codex', color: agentPalette[0], boardId: 'incremental-checkout', sceneId: 'checkout-flow' };
 const remote = { agentId: 'gemini-state', name: 'Gemini', color: agentPalette[4], boardId: 'incremental-state', sceneId: 'checkout-states' };
 const reviewer = { agentId: 'claude-review', name: 'Claude', color: agentPalette[5], boardId: local.boardId, sceneId: local.sceneId };
 const cursor = agent => '[data-agent-cursor="' + agent.agentId + '"]';
 const board = agent => '[data-board="' + agent.boardId + '"]';
-const pill = agent => '[data-agent-follow="' + agent.agentId + '"]';
+const pill = agent => '[data-slot="status-left"] [data-testid="change-sheet-trigger"] [data-agent-avatar="' + agent.agentId + '"]';
+const sheetAgent = agent => '#unified-change-sheet-popover [data-agent-target="' + agent.agentId + '"]';
+const triggerPill = '[data-testid="change-sheet-trigger"]';
 const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
 
 try {
@@ -31,6 +34,7 @@ try {
     await b.call('Page.navigate', { url: app.origin + '/' + app.slug + '/' });
     await b.wait('[data-board="cart-ready"]');
     assert.equal(await b.query('[data-agent-status-pill]'), false);
+    await b.wait(triggerPill + '[data-connected="true"][data-agent-count="0"][data-single-icon="true"] .agent-placeholder-circle');
     await Promise.all([
       tools('miyoo_upsert_board', { boardId: local.boardId, parent: local.sceneId, title: '增量结算页',
         x: 2180, y: 130, device: { w: 340, h: 630 }, 'x-agent-status': 'building', agentId: local.agentId,
@@ -47,20 +51,22 @@ try {
       ]);
       await delay(65);
     }
-    const status = '[data-slot="status-left"] [data-agent-avatar-stack]';
+    const status = '[data-slot="status-left"] [data-testid="change-sheet-trigger"] [data-agent-avatar-stack]';
     for (const agent of [local, remote, reviewer]) await b.wait(pill(agent));
-    assert.equal(await b.evaluate(sel => document.querySelectorAll(sel + ' [data-agent-follow]').length, status), 3);
+    assert.equal(await b.evaluate(sel => document.querySelectorAll(sel + ' [data-agent-avatar]').length, status), 3);
     const toRgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(value => parseInt(value, 16)).join(', ') + ')';
     const expectedColors = [local, reviewer].map(agent => toRgb(agentDisplayColor(agent)));
     const expectedRemoteColor = toRgb(agentDisplayColor(remote));
-    assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), pill(remote)), /异常与补充状态/);
 
-    const compactDesktop = await b.evaluate((selectors, remoteSel) => {
-      const conn = document.querySelector('.workspace-connection');
-      const role = conn.querySelector('[role="status"]');
-      const divider = conn.querySelector('.agent-avatar-divider');
+    await b.click(triggerPill);
+    await b.wait('#unified-change-sheet-popover');
+    assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), sheetAgent(remote)), /异常与补充状态/);
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '关闭修改单');
+
+    const compactDesktop = await b.evaluate((selectors, remoteSel, triggerSel) => {
+      const conn = document.querySelector(triggerSel);
       const connRect = conn.getBoundingClientRect();
-      const roleRect = role.getBoundingClientRect();
       const remoteBtn = document.querySelector(remoteSel);
       const brandAvatars = selectors.map(sel => {
         const btn = document.querySelector(sel);
@@ -75,29 +81,28 @@ try {
       });
       return {
         connected: conn.getAttribute('data-connected'),
+        iconOnly: conn.getAttribute('data-icon-only'),
+        agentCount: conn.getAttribute('data-agent-count'),
         compact: conn.getAttribute('data-compact-agents'),
         ariaLabel: conn.getAttribute('aria-label'),
         connHeight: Math.round(connRect.height),
-        roleClass: role.className,
-        roleText: role.textContent,
-        roleAria: role.getAttribute('aria-label'),
-        roleSize: [Math.round(roleRect.width), Math.round(roleRect.height)],
-        dividerDisplay: getComputedStyle(divider).display,
+        hasSrOnly: Boolean(conn.querySelector('.ui-sr-only')),
+        hasDivider: Boolean(conn.querySelector('.agent-avatar-divider')),
         remoteBrand: remoteBtn.getAttribute('data-agent-brand'),
         remoteText: remoteBtn.textContent,
         remoteBg: getComputedStyle(remoteBtn).backgroundColor,
         brandAvatars,
       };
-    }, [pill(local), pill(reviewer)], pill(remote));
+    }, [pill(local), pill(reviewer)], pill(remote), triggerPill);
     assert.equal(compactDesktop.connected, 'true');
-    assert.equal(compactDesktop.compact, 'true');
-    assert.equal(compactDesktop.ariaLabel, '服务已连接，已连接 Agent');
+    assert.equal(compactDesktop.iconOnly, 'true');
+    assert.equal(compactDesktop.agentCount, '3');
+    assert.equal(compactDesktop.compact, null);
+    assert.match(compactDesktop.ariaLabel, /Codex/);
+    assert.match(compactDesktop.ariaLabel, /Claude/);
     assert.equal(compactDesktop.connHeight, 28);
-    assert.equal(compactDesktop.roleClass, 'ui-sr-only');
-    assert.equal(compactDesktop.roleText, '服务已连接');
-    assert.equal(compactDesktop.roleAria, '服务已连接');
-    assert.ok(compactDesktop.roleSize[0] <= 2 && compactDesktop.roleSize[1] <= 2);
-    assert.equal(compactDesktop.dividerDisplay, 'none');
+    assert.equal(compactDesktop.hasSrOnly, false);
+    assert.equal(compactDesktop.hasDivider, false);
     assert.equal(compactDesktop.remoteBrand, 'fallback');
     assert.equal(compactDesktop.remoteText, 'G');
     assert.equal(compactDesktop.remoteBg, expectedRemoteColor);
@@ -184,38 +189,21 @@ try {
     await b.click('button[aria-label="新建标签页"]');
     await b.click('[role="menuitem"]');
     await b.wait('#workspace-panel-canvas[inert]');
-    await b.click(pill(local));
-    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '点击 Agent 胶囊从扩展标签切回画布');
-    await waitFor(() => b.evaluate(sel => document.querySelector(sel + ' button')?.getAttribute('aria-pressed') === 'true', board(local)), '同场景选中');
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '点击合体胶囊从扩展标签切回画布');
+    await b.wait('#unified-change-sheet-popover [data-agent-status-pill]');
+    assert.equal(await b.evaluate(() => document.querySelectorAll('#unified-change-sheet-popover [data-agent-target]').length), 3);
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '再次点击合体胶囊收起修改单');
+
     await b.evaluate(() => {
-      window.agentCameraFrames = [];
-      let count = 0;
-      function collect() {
-        window.agentCameraFrames.push(document.querySelector('.canvas-plane')?.style.getPropertyValue('--miyoo-camera-x'));
-        if (++count < 45) requestAnimationFrame(collect);
-      }
-      requestAnimationFrame(collect);
+      [...document.querySelectorAll('button.scene-nav-item')].find(item => item.textContent.trim() === '异常与补充状态')?.click();
     });
-    await b.click(pill(remote));
-    const positioned = async () => b.evaluate(sel => {
-      const node = document.querySelector(sel);
-      const title = node?.querySelector('button');
-      if (title?.getAttribute('aria-pressed') !== 'true') return false;
-      const plane = document.querySelector('.canvas-plane').getBoundingClientRect();
-      const visible = edge => [...document.querySelectorAll('[data-viewport-edge="' + edge + '"]')]
-        .filter(item => !item.closest('[hidden], [inert]') && getComputedStyle(item).visibility === 'visible')
-        .map(item => item.getBoundingClientRect());
-      const left = Math.max(plane.left, ...visible('left').map(item => item.right));
-      const right = Math.min(plane.right, ...visible('right').map(item => item.left));
-      const box = node.getBoundingClientRect();
-      return Math.abs(box.x + box.width / 2 - (left + right) / 2) < 35 && box.y > 35;
-    }, board(remote));
-    await waitFor(positioned, '跨场景平滑聚焦');
+    await b.wait(board(remote));
     await b.wait(cursor(remote));
     assert.equal(await b.query(cursor(local)), false);
     assert.equal(await b.query(cursor(reviewer)), false);
-    assert.ok(await b.evaluate(() => new Set(window.agentCameraFrames.filter(Boolean)).size >= 4), '跨场景相机有多个中间帧');
-    console.log('实测 点击胶囊在当前场景选中，并跨场景平滑定位目标画板');
+    console.log('实测 点击合体胶囊从扩展标签切回画布并开关修改单，切换场景后仅展示当前场景协作光标');
 
     await tools('miyoo_upsert_board', { boardId: remote.boardId, 'x-agent-status': 'ready',
       source: { kind: 'image', src: 'assets/payment-timeout.svg' } });
@@ -224,18 +212,32 @@ try {
     const before = await snapshot();
     await Promise.all([clear(local), clear(reviewer), set(remote, { x: 0.35, y: 0.3, ttlMs: 1000 })]);
     await waitFor(async () => !await b.query(pill(local)) && !await b.query(pill(reviewer)), 'DELETE 清除两位 Agent');
-    await waitFor(async () => !await b.query(status) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与胶囊', 3500);
+    await waitFor(async () => !await b.query(status) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与头像', 3500);
     await waitFor(async () => !await b.query(board(remote) + '[data-agent-working]'), '就绪画板撤下描边');
-    const idleStatus = await b.evaluate(() => {
-      const conn = document.querySelector('.workspace-connection');
-      const label = conn.querySelector('.workspace-connection-label');
+    const idleStatus = await b.evaluate(sel => {
+      const conn = document.querySelector(sel);
+      const rect = conn.getBoundingClientRect();
       return {
-        compact: conn.hasAttribute('data-compact-agents'),
-        visible: Boolean(label?.checkVisibility({ opacityProperty: true })),
-        text: label?.textContent,
+        agentCount: conn.getAttribute('data-agent-count'),
+        singleIcon: conn.getAttribute('data-single-icon'),
+        mode: conn.getAttribute('data-mode'),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        hasPlaceholder: Boolean(conn.querySelector('.agent-placeholder-circle svg')),
+        hasLabel: Boolean(conn.querySelector('.workspace-connection-label')),
+        text: conn.textContent.trim(),
       };
+    }, triggerPill);
+    assert.deepEqual(idleStatus, {
+      agentCount: '0',
+      singleIcon: 'true',
+      mode: 'idle',
+      width: 28,
+      height: 28,
+      hasPlaceholder: true,
+      hasLabel: false,
+      text: '',
     });
-    assert.deepEqual(idleStatus, { compact: false, visible: true, text: '服务已连接' });
     assert.deepEqual(await snapshot(), before);
     for (const file of before) assert.doesNotMatch(file, /agentId|expiresAt|codex-checkout|gemini-state|claude-review/);
     assert.deepEqual(b.consoleIssues.filter(issue => issue.source === 'console'), []);

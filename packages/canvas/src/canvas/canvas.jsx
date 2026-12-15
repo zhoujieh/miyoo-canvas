@@ -54,7 +54,7 @@ function fit(view, entries, ceiling) {
 
 export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = noAgents, boardMoves, restoreCanvas, canMoveBoards,
+  statusControls, history, styleHistory, onHelp, agents = noAgents, hasWakeableAgent = true, directTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   cameraControlRef, changeItemsByAnnotationId, onMarkVerified }) {
   const sceneAgents = useMemo(() => {
     const visible = agents.filter(agent => agentInScene(agent, scene));
@@ -602,7 +602,7 @@ export function Canvas({ scene, selected, onSelect, active, overlays, onToggleOv
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}
       visible={active && mode !== 'edit' && (overlays || mode === 'comment' || Boolean(review.draft || review.active || review.remove))}
-      overlays={overlays} mode={mode} pointer={pointer}
+      overlays={overlays} mode={mode} pointer={pointer} hasWakeableAgent={hasWakeableAgent} directTargetAgent={directTargetAgent}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       onMarkVerified={onMarkVerified}
       onPositionMarker={positionMarker} onZoomCluster={expandCluster} />

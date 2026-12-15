@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Glyph } from '../ui/icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
 import {
   Button,
   Card,
@@ -13,7 +13,8 @@ import {
   VStack,
 } from '../ui/controls';
 import { PanelAlertDialog, PanelHeader, PanelShell, Pill, Segmented } from '../ui';
-import { MotionList, Crossfade } from '../ui/motion';
+import { Collapse, MotionList, Crossfade } from '../ui/motion';
+import { AgentAvatarStack, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { ReviewAvatar } from '../review/review-author-popover';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
@@ -28,7 +29,7 @@ import {
   groupChangeItems,
 } from './change-sheet-model.mjs';
 import { pageDraft, stylePageKey } from './style-handoff-model.mjs';
-import { formatChangeSheetCopyText } from '../agents/agent-target.mjs';
+import { formatAgentSessionLabels, formatChangeSheetCopyText, resolveDispatchTargetAgent } from '../agents/agent-target.mjs';
 import { UnifiedStateBadge } from './change-state-badge';
 import './unified-change-sheet.css';
 
@@ -42,23 +43,82 @@ function decodeDisplayRoute(route) {
 }
 
 /**
- * 左下角状态合并入口胶囊：
- * - 有待处理修改或读取失败时显示「N 项修改」/「修改单」；
- * - 无待处理修改但存在历史记录时切换为「历史修改单」；
- * - 均为空时自动隐藏；胶囊内仅展示干净文字，无多余圆点或展开箭头。
+ * 左下角合体状态胶囊按钮（固定 28px 高）：
+ * - 服务断开（connected=false）：[ ●红点 服务连接中断 ]
+ * - 已连接 + 有修改：[ 品牌头像(组)  N 项修改 ]
+ * - 已连接 + 0 修改：[ 品牌头像(组) ]（单 Agent 为 28×28 正圆）
+ * - 未连接 + 有修改：[ 虚线占位圆  N 项修改 ]
+ * - 未连接 + 0 修改：[ 虚线占位圆 ]（28×28 正圆）
  */
-export function ChangeSheetTriggerPill({ count, open = false, loadError = false, hasHistory = false, onToggle }) {
-  if (!(count > 0) && !loadError && !hasHistory) return null;
-  const mode = count > 0 ? 'changes' : loadError ? 'error' : 'history';
-  const label = mode === 'changes' ? `${count} 项修改` : mode === 'error' ? '修改单' : '历史修改单';
-  return <Pill as="button" type="button" className="workspace-pill change-sheet-trigger"
-    data-testid="change-sheet-trigger"
-    data-mode={mode}
-    aria-expanded={open}
-    aria-controls="unified-change-sheet-popover"
-    onClick={onToggle}>
-    <span className="change-sheet-trigger-count">{label}</span>
-  </Pill>;
+export function ChangeSheetTriggerPill({
+  connected = true,
+  agents = [],
+  count = 0,
+  open = false,
+  loadError = false,
+  hasHistory = false,
+  onToggle,
+}) {
+  const isConnected = Boolean(connected);
+  const hasChanges = count > 0;
+  const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
+  const agentCount = labeledAgents.length;
+  const agentSummary = useMemo(() => formatAgentsSummary(agents), [agents]);
+  const iconOnly = isConnected && !hasChanges;
+  const singleIcon = iconOnly && agentCount <= 1;
+  const mode = !isConnected
+    ? 'disconnected'
+    : hasChanges
+      ? 'changes'
+      : agentCount > 0
+        ? 'connected'
+        : loadError
+          ? 'error'
+          : hasHistory
+            ? 'history'
+            : 'idle';
+  const tooltipText = !isConnected
+    ? '服务连接中断'
+    : agentCount > 0
+      ? agentSummary
+      : '未连接 Agent · 点击查看连接方式';
+  const ariaLabel = !isConnected
+    ? '服务连接中断'
+    : agentCount > 0
+      ? (hasChanges ? `${agentSummary} · ${count} 项修改` : `${agentSummary} · 打开修改单`)
+      : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
+
+  return <Tooltip placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false} content={tooltipText}>
+    <Pill as="button" type="button"
+      className="workspace-pill workspace-connection change-sheet-trigger"
+      data-testid="change-sheet-trigger"
+      data-connected={isConnected ? 'true' : 'false'}
+      data-agent-count={agentCount}
+      data-count={count}
+      data-has-count={hasChanges ? 'true' : undefined}
+      data-icon-only={iconOnly ? 'true' : undefined}
+      data-single-icon={singleIcon ? 'true' : undefined}
+      data-mode={mode}
+      aria-label={ariaLabel}
+      aria-expanded={open}
+      aria-controls="unified-change-sheet-popover"
+      onClick={onToggle}>
+      {!isConnected ? (
+        <span className="workspace-connection-label">服务连接中断</span>
+      ) : (
+        <span className="change-sheet-trigger-content">
+          {agentCount > 0 ? (
+            <AgentAvatarStack agents={agents} interactive={false} />
+          ) : (
+            <span className="agent-placeholder-circle" aria-hidden="true">
+              <AgentPlaceholderGlyph size={22} />
+            </span>
+          )}
+          {hasChanges && <span className="change-sheet-trigger-count">{count} 项修改</span>}
+        </span>
+      )}
+    </Pill>
+  </Tooltip>;
 }
 
 function StyleSummary({ item }) {
@@ -357,6 +417,22 @@ function ChangeItemRow({
   </Card>;
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard?.writeText(text);
+  } catch {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand?.('copy');
+    textarea.remove();
+  }
+}
+
 /**
  * 唯一非模态修改单浮层（约 340px 宽，可由左下角胶囊开关，验收期间支持保持展开）。
  */
@@ -366,6 +442,12 @@ export function UnifiedChangeSheet({
   authorProfile,
   projectName = '',
   targetMode = 'legacy_binding',
+  agents = [],
+  selectedTargetAgentId = null,
+  onSelectTargetAgent = null,
+  connectGuideOpen,
+  onToggleConnectGuide = null,
+  pickingTarget = false,
   missingTargetIds = null,
   otherPageIds = null,
   onClose,
@@ -382,10 +464,30 @@ export function UnifiedChangeSheet({
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
+  const [copiedConnectCommand, setCopiedConnectCommand] = useState(false);
+  const [localGuideOpen, setLocalGuideOpen] = useState(false);
+  const guideControlled = connectGuideOpen !== undefined;
+  const effectiveGuideOpen = (guideControlled ? connectGuideOpen : localGuideOpen) && agents.length === 0;
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
   const [filter, setFilter] = useState('open');
   const [confirmClear, setConfirmClear] = useState(false);
   const currentFilter = summary.remaining ? filter : (filter === 'all' ? 'all' : 'resolved');
+
+  useEffect(() => {
+    if (agents.length > 0) {
+      if (guideControlled) {
+        if (connectGuideOpen) onToggleConnectGuide?.(false);
+      } else if (localGuideOpen) {
+        setLocalGuideOpen(false);
+      }
+    }
+  }, [agents.length, guideControlled, connectGuideOpen, localGuideOpen, onToggleConnectGuide]);
+
+  function handleToggleConnectGuide() {
+    const next = !effectiveGuideOpen;
+    if (guideControlled) onToggleConnectGuide?.(next);
+    else setLocalGuideOpen(next);
+  }
   const pages = useMemo(() => groupChangeItems((state?.items ?? []).filter(item => {
     if (item.removedFromSource) return false;
     const history = Boolean(item.legacyResolved) || item.status === CHANGE_STATUS.VERIFIED;
@@ -400,6 +502,16 @@ export function UnifiedChangeSheet({
     item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
 
   const { delivery, bindingSummary } = state;
+  const activeItems = useMemo(() => (state?.items ?? []).filter(item =>
+    !item.removedFromSource && !item.legacyResolved && item.status !== CHANGE_STATUS.VERIFIED), [state?.items]);
+  const dispatchTargetAgent = useMemo(() => (targetMode === 'copy' ? null : resolveDispatchTargetAgent({
+    agents,
+    items: activeItems,
+    bindingSummary,
+    boardOwners: state?.boardOwners,
+    selectedAgentId: selectedTargetAgentId,
+  })), [targetMode, agents, activeItems, bindingSummary, state?.boardOwners, selectedTargetAgentId]);
+  const targetIcon = dispatchTargetAgent ? <AgentTargetIcon agent={dispatchTargetAgent} size={14} /> : undefined;
   const hasError = delivery?.phase === DELIVERY_PHASE.ERROR && delivery?.message;
   const unconfirmedBatch = summary.unconfirmedBatch;
   const isUnconfirmed = delivery?.phase === DELIVERY_PHASE.UNCONFIRMED || Boolean(unconfirmedBatch);
@@ -411,21 +523,15 @@ export function UnifiedChangeSheet({
       projectId: state?.projectId ?? '',
       items: state?.items ?? [],
     });
-    try {
-      await navigator.clipboard?.writeText(text);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand?.('copy');
-      textarea.remove();
-    }
+    await copyText(text);
     setCopiedInstructions(true);
     setTimeout(() => setCopiedInstructions(false), 2000);
+  }
+
+  async function handleCopyConnectCommand() {
+    await copyText('npm run mcp');
+    setCopiedConnectCommand(true);
+    setTimeout(() => setCopiedConnectCommand(false), 2000);
   }
 
   function renderFooterAction() {
@@ -441,8 +547,11 @@ export function UnifiedChangeSheet({
           ) : (
             <Button size="sm" variant="primary"
               label={hasError ? '重试通知' : '通知修改'}
+              icon={targetIcon}
+              data-target-agent-id={dispatchTargetAgent?.agentId || undefined}
+              data-target-agent-brand={dispatchTargetAgent ? (dispatchTargetAgent.brand || 'fallback') : undefined}
               isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
-              onClick={() => onNotifyAgent?.('initial')} />
+              onClick={() => onNotifyAgent?.('initial', selectedTargetAgentId)} />
           )}
           {summary.done > 0 && onRefreshCurrentPage && (
             <Button size="sm" variant="secondary"
@@ -484,8 +593,11 @@ export function UnifiedChangeSheet({
           ) : (
             <Button size="sm" variant="primary"
               label="通知返修"
+              icon={targetIcon}
+              data-target-agent-id={dispatchTargetAgent?.agentId || undefined}
+              data-target-agent-brand={dispatchTargetAgent ? (dispatchTargetAgent.brand || 'fallback') : undefined}
               isLoading={delivery.inFlight} isDisabled={delivery.inFlight}
-              onClick={() => onNotifyAgent?.('rework')} />
+              onClick={() => onNotifyAgent?.('rework', selectedTargetAgentId)} />
           )}
           {summary.done > 0 && onRefreshCurrentPage && (
             <Button size="sm" variant="secondary"
@@ -512,10 +624,55 @@ export function UnifiedChangeSheet({
       data-viewport-edge={narrow ? undefined : 'left'}
       role="region" aria-label="修改单" data-testid="unified-change-sheet"
       header={<PanelHeader title="修改单" onClose={onClose} />}>
-      {/* L1 头部控制区：分段切换 + 全局提示 */}
+      {/* L1 头部控制区：分段切换 + 右侧已连接 Agent / 未连接占位 + 可折叠连接指引 */}
       <div className="change-sheet-toolbar">
-        <Segmented label="修改状态" value={currentFilter} onChange={setFilter}
-          options={[{ value: 'open', label: '待办' }, { value: 'resolved', label: '历史' }, { value: 'all', label: '全部' }]} />
+        <div className="change-sheet-toolbar-row" data-picking={pickingTarget ? 'true' : undefined}>
+          <Segmented label="修改状态" value={currentFilter} onChange={setFilter}
+            options={[{ value: 'open', label: '待办' }, { value: 'resolved', label: '历史' }, { value: 'all', label: '全部' }]} />
+          <div className="change-sheet-agent-slot">
+            {agents.length > 0 ? (
+              <AgentAvatarStack
+                agents={agents}
+                maxVisible={4}
+                interactive
+                selectedAgentId={selectedTargetAgentId}
+                onSelectAgent={agent => onSelectTargetAgent?.(agent)}
+              />
+            ) : (
+              <Tooltip placement="above" alignment="end" focusTrigger="always" content="未连接 Agent，点击查看连接方式">
+                <button
+                  type="button"
+                  className="agent-connect-trigger"
+                  data-testid="agent-connect-trigger"
+                  aria-label="未连接 Agent，点击查看连接方式"
+                  aria-expanded={effectiveGuideOpen}
+                  onClick={handleToggleConnectGuide}>
+                  <AgentPlaceholderGlyph size={22} />
+                </button>
+              </Tooltip>
+            )}
+          </div>
+        </div>
+        <Collapse open={effectiveGuideOpen}>
+          <Card className="change-sheet-connect-guide" data-testid="agent-connect-guide">
+            <ol className="change-sheet-connect-steps">
+              <li>
+                <Text type="caption" color="secondary">
+                  在当前项目目录打开 Claude Code / Antigravity / Codex 等会话（已装 MiYoo 插件会自动连接）
+                </Text>
+              </li>
+              <li className="change-sheet-connect-step-action">
+                <Text type="caption" color="secondary">启动接入命令：</Text>
+                <Button size="sm" variant="secondary"
+                  className="change-sheet-connect-copy"
+                  data-testid="copy-connect-command"
+                  icon={<Glyph name={copiedConnectCommand ? 'Check' : 'Copy'} size={14} />}
+                  label={copiedConnectCommand ? '已复制 npm run mcp' : '复制 npm run mcp'}
+                  onClick={handleCopyConnectCommand} />
+              </li>
+            </ol>
+          </Card>
+        </Collapse>
         {review?.inspectorMessage && <Text role="status" type="caption" color="secondary">{review.inspectorMessage}</Text>}
       </div>
 

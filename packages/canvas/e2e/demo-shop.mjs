@@ -41,7 +41,7 @@ try {
     await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
     await b.wait(plane + ':not([data-camera-moving])');
 
-    assert.equal(await b.query('[data-testid="change-sheet-trigger"]'), false, '干净起点：没有评论与属性修改时不显示修改单入口');
+    assert.equal(await b.query('[data-testid="change-sheet-trigger"][data-count="0"][data-single-icon="true"]'), true, '干净起点：没有评论与属性修改时显示正圆合体胶囊');
 
     const sessions = new Map();
     const boardFrameDom = (boardId, fn, ...args) => waitFor(async () => {

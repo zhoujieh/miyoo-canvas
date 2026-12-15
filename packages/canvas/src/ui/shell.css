@@ -604,6 +604,18 @@ html:not([data-input-modality="pointer"]) :is(.ui-field, .ui-input, .canvas-toke
   border-radius: var(--rounded-full);
   background: var(--colors-danger);
 }
+.workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--fill-hover), var(--glass-surface));
+  box-shadow: var(--elevation-float);
+  transform: none;
+}
+.workspace-toast-action.ui-button {
+  color: var(--colors-inspect);
+}
+.workspace-toast-action.ui-button:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: var(--fill-hover);
+  color: var(--colors-inspect);
+}
 .scene-nav-group-heading { border-radius: var(--rounded-md); }
 .review-avatar {
   position: relative;

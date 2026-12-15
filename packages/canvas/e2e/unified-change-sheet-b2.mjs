@@ -462,7 +462,7 @@ try {
     assert.equal(authProbe.tokenLen, 64, '主画布必须注入 64 hex miyoo-page-token');
     assert.equal(authProbe.spoofStatus, 403, '携带 X-Miyoo-Agent 调用 notify 必须被服务端 403 拒绝');
 
-    assert.equal(await b.query(triggerPill), false, '0 项时左下角胶囊应隐藏');
+    assert.equal(await b.query(`${triggerPill}[data-count="0"][data-single-icon="true"]`), true, '0 项时左下角合体胶囊显示为正圆图标入口');
     assert.equal(await b.query('button[aria-label="属性 / 修改单"]'), false, '旧属性/修改单按钮必须移除');
     assert.equal(await b.query('button[aria-label="查看评审"]'), false, '旧查看评审按钮必须移除');
     assert.equal(await b.query('#canvas-inspector[inert]'), true, '首次加载属性面板应保持收起');
@@ -1019,8 +1019,10 @@ try {
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#cart-title::fontSize"]');
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '逐项验证 2 -> 1');
     await clickButtonByText('标记已验证', '[data-change-item-id^="comment:"]');
-    await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单' && !(await b.query(sheetPopover)),
-      '全部验证后 1 -> 0 胶囊切换为历史修改单且浮层自动收起');
+    await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history'
+      && (await b.text(triggerPill))?.trim() === ''
+      && !(await b.query(sheetPopover)),
+      '全部验证后 1 -> 0 胶囊切换为 history 正圆态且浮层自动收起');
 
     // 7. 派单失败（definiteNotSent）与发送超时（unconfirmed）+ 校验回执 + 确认风险废止重发
     await b.key('c');
@@ -1077,11 +1079,15 @@ try {
       const style = '[data-change-item-id="style:cart::#buy-btn::borderRadius"]';
       const comment = '[data-change-item-id^="comment:"]';
       const count = async expected => {
-        await waitFor(async () => expected ? (await b.text(triggerPill)) === expected + ' 项修改' : !await b.query(triggerPill), '待办数 ' + expected);
+        await waitFor(async () => {
+          const text = (await b.text(triggerPill))?.trim() ?? '';
+          const mode = await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill);
+          return expected ? text === expected + ' 项修改' : text === '' && mode !== 'changes';
+        }, '待办数 ' + expected);
         await stable();
         const info = await b.evaluate(() => {
           const result = [];
-          for (const node of document.querySelectorAll('.workspace-connection > span[role="status"],.change-sheet-trigger-count')) {
+          for (const node of document.querySelectorAll('.change-sheet-trigger-count')) {
             const range = new Range();
             range.selectNodeContents(node);
             const r = range.getBoundingClientRect();
@@ -1093,7 +1099,7 @@ try {
           }
           return result;
         });
-        assert.deepEqual(info, [['服务已连接', true], ...(expected ? [[expected + ' 项修改', true]] : [])]);
+        assert.deepEqual(info, expected ? [[expected + ' 项修改', true]] : []);
         console.log(name, JSON.stringify(info));
       };
       const assertTarget = async () => {
@@ -1315,34 +1321,28 @@ try {
       await refresh('去结算 (2)');
       await shot('08-refresh-fixed');
       await clickButtonByText('标记已验证', comment);
-      await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单', '全部验证后 1 -> 0 胶囊切换为历史修改单');
+      await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history' && (await b.text(triggerPill))?.trim() === '', '全部验证后 1 -> 0 胶囊切换为 history 正圆态');
       assert.equal(await b.query(sheetPopover), false);
       assert.equal(sendCalls.length, 2);
       await shot('09-zero');
       await b.key('c');
       assert.equal(await b.evaluate(sel => document.querySelector(sel)?.textContent?.includes('查看历史') ?? false, commentAuthorChip), false, '右上角不再显示查看历史按钮');
-      await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单', '左下角状态入口切换为历史修改单');
+      await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history' && (await b.text(triggerPill))?.trim() === '', '左下角合体胶囊切换为 history 正圆态');
       const alignment = await b.evaluate(() => {
-        const conn = document.querySelector('.workspace-connection');
         const hist = document.querySelector('[data-testid="change-sheet-trigger"]');
         const globe = document.querySelector('.workspace-top-actions button[aria-label="在系统浏览器打开"]');
         const avatar = document.querySelector('.workspace-top-actions [data-testid="comment-author-chip"] button');
-        const connStyle = getComputedStyle(conn);
-        const histStyle = getComputedStyle(hist);
-        const dotStyle = getComputedStyle(hist.querySelector('.change-sheet-trigger-count'), '::before');
-        const connBox = conn.getBoundingClientRect();
         const histBox = hist.getBoundingClientRect();
         const globeBox = globe.getBoundingClientRect();
         const avatarBox = avatar.getBoundingClientRect();
         return {
-          hasSvg: Boolean(hist.querySelector('svg')),
-          dotContent: dotStyle.content,
-          heightMatch: Math.abs(connBox.height - histBox.height) <= 1,
-          fontMatch: connStyle.fontSize === histStyle.fontSize && connStyle.fontFamily === histStyle.fontFamily && connStyle.fontWeight === histStyle.fontWeight,
+          hasPlaceholderSvg: Boolean(hist.querySelector('.agent-placeholder-circle svg')),
+          hasCount: Boolean(hist.querySelector('.change-sheet-trigger-count')),
+          squareCircle: Math.abs(histBox.width - 28) <= 1 && Math.abs(histBox.height - 28) <= 1,
           topAligned: Math.abs(globeBox.top - avatarBox.top) <= 2 && Boolean(avatar.closest('.workspace-top-actions')),
         };
       });
-      assert.deepEqual(alignment, { hasSvg: false, dotContent: 'none', heightMatch: true, fontMatch: true, topAligned: true }, JSON.stringify(alignment));
+      assert.deepEqual(alignment, { hasPlaceholderSvg: true, hasCount: false, squareCircle: true, topAligned: true }, JSON.stringify(alignment));
       await b.click(triggerPill);
       await b.wait(comment + '[data-verified]');
       await b.wait(style + '[data-verified]');
@@ -1378,7 +1378,7 @@ try {
       }, inlineComposer), '边缘输入完整可见，避开头像和工具条');
       await shot('11-edge');
       await b.key('Escape');
-      await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单', '边缘输入取消后仍保持历史修改单入口');
+      await waitFor(async () => (await b.evaluate(sel => document.querySelector(sel)?.dataset.mode, triggerPill)) === 'history' && (await b.text(triggerPill))?.trim() === '', '边缘输入取消后仍保持 history 正圆态入口');
       console.log('实测', name, '隐藏辅助购物车闭环、真实隔离 stdio MCP 两次取单、返修只交付原评论、人工验证归零与历史可查');
     }
   });

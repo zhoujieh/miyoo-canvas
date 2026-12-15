@@ -123,7 +123,7 @@ try {
     const planeRect = () => b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().toJSON(), plane);
     const selectedBoard = () => b.evaluate(() => document.querySelector('[data-board-surface][data-selected="true"]')?.closest('[data-board]').dataset.board);
     await b.wait(inspectorPanel + '[inert]');
-    await b.wait('[data-slot="status-left"] [aria-label="服务已连接"]');
+    await b.wait('[data-slot="status-left"] [data-testid="change-sheet-trigger"][data-connected="true"]');
     assert.equal(await b.evaluate(() => document.querySelector('[data-slot="right-dock"]').getBoundingClientRect().width), 0);
     assert.equal(await b.evaluate(() => document.querySelector('[data-slot="status-agents"]').getBoundingClientRect().width), 0);
     await shot('p5a-preview');
@@ -195,7 +195,8 @@ try {
     await b.click(trigger);
     await visibleText(sheet, '孤立标注（1）');
     assert.equal(await b.query(sheet + ' input[placeholder="我"]'), false);
-    await b.click(sheet + " .review-author-trigger");
+    await b.click('[data-testid="comment-author-chip"] .review-author-trigger');
+    await b.click('[data-testid="global-settings-profile-toggle"]');
     await b.fill('input[placeholder="我"]', "本机作者");
     await b.key("Escape");
     await b.click(trigger);
@@ -376,7 +377,7 @@ try {
     assert.equal(await rawRead(annotations), openBytes);
     console.log('⑤ 编辑区标记已处理后消失，落盘的字节差异仅是该条状态，外部恢复后须明确转为待改才重新出现');
 
-    await b.click(commentRow(remoteNote.id) + ' button');
+    await b.click(commentRow(remoteNote.id) + ' button.change-sheet-row-button');
     await b.wait(replyComposer);
     await b.fill(replyComposer, '目标将被外部删除的回复');
     await externalNotes(items => items.splice(items.findIndex(item => item.id === remoteNote.id), 1));
@@ -507,7 +508,7 @@ try {
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
     assert.equal(await b.evaluate(() => [...document.querySelectorAll('dialog[open] .ui-shortcut-row')]
-      .filter(row => row.getClientRects().length && row.querySelector('kbd')).length), 21);
+      .filter(row => row.getClientRects().length && row.querySelector('kbd')).length), 22);
     await shot('shortcuts');
     await b.key('Escape');
     await waitFor(async () => !(await b.query('dialog[open]')), '快捷键面板关闭');

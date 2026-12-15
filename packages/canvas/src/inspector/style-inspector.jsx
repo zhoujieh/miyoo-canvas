@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
+import { AgentTargetIcon } from '../agents/agent-status-pill';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 import { sameStyleRoute, selectDeliverableItems } from './change-sheet-model.mjs';
@@ -350,7 +351,7 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
-export function StyleInspector({ styles, notice, changeItems = [], onDirectDispatch }) {
+export function StyleInspector({ styles, notice, changeItems = [], targetAgent = null, onDirectDispatch }) {
   const [css, setCss] = useState(false);
   const [dispatching, setDispatching] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
@@ -395,9 +396,12 @@ export function StyleInspector({ styles, notice, changeItems = [], onDirectDispa
     className="canvas-style-inspector" notice={notice} actions={
     <HStack gap={0.5} align="center">
       {onDirectDispatch && (
-        <IconButton size="sm" variant="secondary" label="交给 Agent" tooltip="交给 Agent"
+        <IconButton size="sm" variant="secondary" label="交给 Agent"
+          tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent'}
           data-testid="inspector-direct-dispatch"
-          icon={<Glyph name="SendHorizontal" />}
+          data-target-agent-id={targetAgent?.agentId || undefined}
+          data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+          icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
           isLoading={dispatching}
           isDisabled={!canDirectDispatch || dispatching}
           onClick={handleDirectDispatch} />

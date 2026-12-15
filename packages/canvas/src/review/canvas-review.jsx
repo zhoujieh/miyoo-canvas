@@ -549,6 +549,8 @@ export function CanvasAnnotations({
   visible,
   overlays = true,
   mode = 'preview',
+  hasWakeableAgent = true,
+  directTargetAgent = null,
   pointer = null,
   changeItemsByAnnotationId = null,
   onMarkVerified,
@@ -604,6 +606,8 @@ export function CanvasAnnotations({
         !activeChangeItem.activeBatchId && !activeChangeItem.deliveredRevision ? review.resolveComment : undefined}
       showPassivePins={overlays}
       commentMode={mode === 'comment'}
+      hasWakeableAgent={hasWakeableAgent}
+      targetAgent={directTargetAgent}
       pointer={pointer}
       pins={anchoredPins}
       itemsById={itemsById}

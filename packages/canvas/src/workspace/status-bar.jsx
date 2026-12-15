@@ -1,6 +1,6 @@
 import React from 'react';
-import { Glyph } from '../ui/icons';
-import { HStack, IconButton } from '../ui/controls';
+import { AgentPlaceholderGlyph, Glyph } from '../ui/icons';
+import { Button, HStack, IconButton } from '../ui/controls';
 import { HistoryActions } from '../board/board-properties';
 import { ShortcutTooltip } from './shortcut-tooltip';
 import { ZoomMenu } from '../canvas/canvas-toolbar';
@@ -11,30 +11,55 @@ import { ThemeToggle } from './theme-toggle';
 
 export function ConnectionStatus({ connected, hasAgents = false, agents = null }) {
   const isConnected = Boolean(connected);
-  const connection = isConnected ? '服务已连接' : '服务连接中断';
-  const anyAgents = hasAgents || Boolean(agents?.props?.agents?.length);
-  const compact = Boolean(isConnected && anyAgents);
-  return <Pill className="workspace-connection" data-connected={isConnected} data-compact-agents={compact || undefined}
-    aria-label={compact ? `${connection}，已连接 Agent` : undefined}>
-    <span className={compact ? 'ui-sr-only' : 'workspace-connection-label'} key={connection} role="status" aria-label={connection}>{connection}</span>
-    {agents}
+  if (!isConnected) {
+    return <Pill className="workspace-connection" data-connected="false" role="status" aria-label="服务连接中断">
+      <span className="workspace-connection-label">服务连接中断</span>
+    </Pill>;
+  }
+  return <Pill className="workspace-connection" data-connected="true" data-icon-only="true"
+    data-single-icon={!hasAgents || undefined}
+    role="status"
+    aria-label={hasAgents ? '已连接 Agent' : '未连接 Agent'}>
+    {agents ?? (
+      <span className="agent-placeholder-circle" aria-hidden="true">
+        <AgentPlaceholderGlyph size={22} />
+      </span>
+    )}
   </Pill>;
 }
 
 export function StatusBar({ connected, hasAgents = false, registry, controlsRef, agents, message, changeSheetTrigger = null }) {
+  const toast = typeof message === 'string'
+    ? (message ? { text: message } : null)
+    : (message?.text ? message : null);
+
   return <footer className="workspace-statusbar" aria-label="工作区状态">
     <WorkspaceSlot name="status-left" registry={registry}>
       <HStack align="center" gap={0.5}>
-        <ConnectionStatus connected={connected} hasAgents={hasAgents} agents={agents} />
-        {changeSheetTrigger}
+        {changeSheetTrigger ?? <ConnectionStatus connected={connected} hasAgents={hasAgents} agents={agents} />}
         <ThemeToggle />
       </HStack>
-      <span role="status"><Presence show={Boolean(message)} as="span" motion="notice"><Pill className="workspace-pill">{message}</Pill></Presence></span>
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry} />
     <WorkspaceSlot name="status-right" registry={registry}>
       <div ref={controlsRef} className="workspace-status-controls" data-viewport-edge="bottom" />
     </WorkspaceSlot>
+    <div className="workspace-toast-anchor" role="status" aria-live="polite" data-testid="workspace-toast-region">
+      <Presence show={Boolean(toast)} as="div" motion="notice">
+        {toast && (
+          <Pill className="workspace-pill workspace-toast" data-testid="workspace-toast">
+            <span className="workspace-toast-text">{toast.text}</span>
+            {toast.action && (
+              <Button size="sm" variant="ghost" className="workspace-toast-action"
+                data-testid="workspace-toast-action"
+                onClick={toast.action.onClick}>
+                {toast.action.label}
+              </Button>
+            )}
+          </Pill>
+        )}
+      </Presence>
+    </div>
   </footer>;
 }
 

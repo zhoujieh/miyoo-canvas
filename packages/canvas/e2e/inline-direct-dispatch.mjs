@@ -339,12 +339,18 @@ try {
     await b.wait(inlineComposer);
     await stable();
     await verifyZeroOverflow([inlineComposer, directCommentBtn]);
+    assert.equal(await b.query(`${directCommentBtn} .agent-brand-svg`), false, '未连接 Agent 时入口按钮回退通用图标');
     await b.insert('未连接 Agent 时保留待发送');
     await stable();
     await b.click(directCommentBtn);
     await b.wait(inlineBubble);
-    await waitFor(async () => (await b.evaluate(() => document.body.textContent))?.includes('当前未连接可唤醒的 Agent'),
-      '无可用连接时显示轻提示');
+    await waitFor(async () => (await b.text('[data-testid="workspace-toast"]'))?.includes('已存到修改单，暂未连接 Agent'),
+      '无可用连接时在底部居中轻 Toast 显示提示');
+    await b.wait('[data-testid="workspace-toast-action"]');
+    await b.click('[data-testid="workspace-toast-action"]');
+    await b.wait(`${sheetPopover} [data-testid="agent-connect-guide"]`);
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
     assert.equal(sendCalls.length, 0);
     assert.equal((await readSheet()).summary.unifiedCounts.pending, 1);
     await b.key('Escape');
@@ -360,11 +366,13 @@ try {
     });
     mcpClients.push(claudeClient);
     await claudeClient.init();
-    await waitFor(() => b.query(`[data-agent-follow="${claudeAgentId}"]`), '左下角出现已连接 Claude 会话');
+    await waitFor(() => b.query(`${triggerPill} [data-agent-avatar="${claudeAgentId}"]`), '左下角合体胶囊出现已连接 Claude 会话');
 
     const pt2 = await getBoardPoint(0.65, 0.35);
     await b.clickAt(...pt2);
     await b.wait(inlineComposer + ' textarea');
+    await waitFor(() => b.query(`${directCommentBtn}[data-target-agent-brand="claude"] .agent-brand-svg`),
+      '已知接单 Agent 时评论直发按钮直接展示 Claude 图标');
     await b.insert('快捷键直接交给 Agent');
     await stable();
     await b.key('Enter');
@@ -447,6 +455,8 @@ try {
     await waitFor(async () => (await readSheet()).summary.unifiedCounts.pending === 4, '新增圆角修改进左下角');
 
     await b.wait(`${directStyleBtn}:not([disabled]):not([aria-disabled="true"])`);
+    await waitFor(() => b.query(`${directStyleBtn}[data-target-agent-brand="claude"] .agent-brand-svg`),
+      '已知接单 Agent 时属性直发按钮直接展示 Claude 图标');
     await verifyZeroOverflow(['#canvas-inspector', directStyleBtn]);
     await b.click(directStyleBtn);
 
@@ -497,7 +507,7 @@ try {
     });
     mcpClients.push(codexClient);
     await codexClient.init();
-    await waitFor(() => b.query(`[data-agent-follow="${codexAgentId}"]`), '左下角出现第二个已连接 Agent');
+    await waitFor(() => b.query(`${triggerPill} [data-agent-avatar="${codexAgentId}"]`), '左下角合体胶囊出现第二个已连接 Agent');
 
     await b.focus(plane);
     await b.key('c');
@@ -512,10 +522,12 @@ try {
     await stable();
     await b.click(directCommentBtn);
     await b.wait(inlineBubble);
-    await waitFor(() => b.query('[data-picking="true"]'), '多会话无归属时弹出左下角 Agent 点选');
-    await b.click(`[data-picking="true"] [data-agent-follow="${codexAgentId}"]`);
+    await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时打开修改单并进入分段行右侧 Agent 点选');
+    await b.click(`${sheetPopover} [data-picking="true"] [data-agent-target="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');
+    await b.click(triggerPill);
+    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
     await b.key('Escape');
 
     // 验证 Cmd/Ctrl+Enter 在已连接 Agent 时仅保存评论、不触发直发唤醒
@@ -536,6 +548,8 @@ try {
     await b.key('z');
     await b.click(triggerPill);
     await b.wait(sheetPopover);
+    await waitFor(() => b.query(`${sheetPopover} button[data-target-agent-brand="codex"] .agent-brand-svg`),
+      '修改单发送按钮直接展示当前选中的 Codex 图标');
     await verifyZeroOverflow([sheetPopover, triggerPill]);
 
     await b.call('Emulation.setDeviceMetricsOverride', {
