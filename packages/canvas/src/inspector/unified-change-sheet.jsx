@@ -683,7 +683,7 @@ export function UnifiedChangeSheet({
           <Crossfade key={currentFilter} className="change-sheet-list">
             <MotionList items={pages} itemKey={page => stylePageKey(page)} className="change-sheet-motion-item" renderItem={page => {
               const decodedRoute = decodeDisplayRoute(page.route);
-              return <VStack gap={1} className="change-sheet-scene-group">
+              return <VStack gap={0} className="change-sheet-scene-group">
                 {/* L2 弱化画板分组标题（无背景、仅显示单行画板标题） */}
                 <div className="change-sheet-scene-header" data-testid="change-sheet-scene-header" data-scene-route={decodedRoute}>
                   <Tooltip content={page.sceneTitle}>
