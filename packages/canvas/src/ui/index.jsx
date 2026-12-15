@@ -21,13 +21,14 @@ export function PanelBody({ className, children }) {
 
 export const PanelClose = createContext(null);
 
-export function PanelHeader({ as: Element = 'h2', title, subtitle, actions, className, titleClassName, titleId, onClose }) {
+export function PanelHeader({ as: Element = 'h2', title, badge, subtitle, actions, className, titleClassName, titleId, onClose }) {
   const close = useContext(PanelClose);
   const closeButton = onClose === undefined ? close : onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />;
   return <header className={classes('ui-panel-header', className)} data-design-panel-header="">
     <div className="ui-panel-heading">
       <Element id={titleId} className={classes('ui-panel-title', titleClassName)} title={title}
         tabIndex={onClose ? -1 : undefined} data-autofocus={onClose ? 'dialog-title' : undefined}>{title}</Element>
+      {badge}
       {subtitle && <code className="ui-panel-subtitle" title={subtitle}>{subtitle}</code>}
     </div>
     {(actions || closeButton) && <div className="ui-panel-actions">{actions}{closeButton}</div>}
