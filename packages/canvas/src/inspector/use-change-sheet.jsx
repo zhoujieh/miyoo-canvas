@@ -83,8 +83,9 @@ export function createDoneSceneTracker() {
       if (!item?.id) continue;
       const doneNow = isAwaitingVerifyItem(item);
       nextDoneById.set(item.id, doneNow);
-      if (initialized && doneNow && !prevDoneById.get(item.id) && item.sceneId) {
-        newlyDoneScenes.add(item.sceneId);
+      if (initialized && doneNow && !prevDoneById.get(item.id)) {
+        if (item.sceneId) newlyDoneScenes.add(item.sceneId);
+        for (const sId of item.affectedScenes ?? []) newlyDoneScenes.add(sId);
       }
     }
     initialized = true;
@@ -257,10 +258,13 @@ export function useChangeSheet({
     }
   }), [enqueue, fetchChanges, applyServerPayload]);
 
-  const syncStyleChange = useCallback(async ({ page, element, beforeDraft, afterDraft }) => {
+  const syncStyleChange = useCallback(async ({ page, element, beforeDraft, afterDraft, sharedMeta }) => {
     if (!page?.sceneId || !element?.selector) return null;
     const changes = buildStyleDiffChanges(beforeDraft, afterDraft);
     if (!changes.length) return null;
+    const sharedNote = sharedMeta
+      ? `改共享源头（组件/样式类/设计变量，勿硬写元素）；命中规则：${sharedMeta.ruleSelector || '同类降级匹配'}；受影响个数：${sharedMeta.affectedCount ?? 1}；涉及画板：${(sharedMeta.affectedScenes ?? [page.sceneId]).join('、')}`
+      : null;
     return mutateDraftWithRetry(current => ({
       op: 'upsertStyle',
       sceneId: page.sceneId,
@@ -272,10 +276,17 @@ export function useChangeSheet({
       elementText: element.text ?? null,
       tag: element.tag ?? null,
       changes,
+      ...(sharedMeta ? {
+        scopeMode: sharedMeta.scopeMode,
+        ruleSelector: sharedMeta.ruleSelector ?? null,
+        fallbackSignature: sharedMeta.fallbackSignature ?? null,
+        affectedCount: sharedMeta.affectedCount ?? 1,
+        affectedScenes: sharedMeta.affectedScenes ?? [page.sceneId],
+      } : {}),
       // 交付后的意见归修改单所有。普通属性编辑只提交值，不覆盖其他端的补评。
-      ...(afterDraft?.note && !current.data.items.some(item => item.kind === 'style'
+      ...((afterDraft?.note || sharedNote) && !current.data.items.some(item => item.kind === 'style'
         && item.sceneId === page.sceneId && item.selector === element.selector && sameStyleRoute(item, page.route)
-        && changes.some(change => change.prop === item.prop)) ? { note: afterDraft.note } : {}),
+        && changes.some(change => change.prop === item.prop)) ? { note: afterDraft?.note || sharedNote } : {}),
     }));
   }, [mutateDraftWithRetry]);
 

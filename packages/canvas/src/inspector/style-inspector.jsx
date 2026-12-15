@@ -395,6 +395,11 @@ export function StyleInspector({ styles, notice, changeItems = [], targetAgent =
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
     <HStack gap={0.5} align="center">
+      {styles.sharedCount > 1 && (
+        <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
+          {styles.sharedCount}
+        </span>
+      )}
       {onDirectDispatch && (
         <IconButton size="sm" variant="secondary" label="交给 Agent"
           tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent'}
