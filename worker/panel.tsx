@@ -6,6 +6,7 @@ import {
   Card,
   CodeView,
   Heading,
+  Image,
   KeyValue,
   Markdown,
   plugin,
@@ -167,7 +168,10 @@ export default function MiyooStatusPanel() {
     <Stack gap="md">
       <Stack gap="xs">
         <Row justify="between" align="center" wrap>
-          <Heading level={2}>MiYoo ux Canvas</Heading>
+          <Row gap="xs" align="center">
+            <Image src="assets/icon-512.png" alt="MiYoo" size="xs" fit="contain" rounded />
+            <Heading level={2}>MiYoo ux Canvas</Heading>
+          </Row>
           {hasUpdate ? (
             <Badge tone="accent">{`有新版 v${remote.latestVersion}`}</Badge>
           ) : remote?.checking ? (
