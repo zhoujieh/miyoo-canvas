@@ -221,6 +221,12 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
     changeItemsByAnnotationId,
     onDirectDispatchComment: handleDirectDispatchComment,
     onRecallItem: id => changeSheet.recallItems([id]),
+    onDismissActive: () => {
+      if (changeSheet.state.selectedItemId) {
+        ++locating.current;
+        changeSheet.selectItem(null);
+      }
+    },
   });
   const history = usePropertyHistory(data, patchDocument);
   const boardMoves = useBoardMoves(data, model, patchDocument);

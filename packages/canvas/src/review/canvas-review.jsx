@@ -69,6 +69,7 @@ export function useCanvasReview({
   changeItemsByAnnotationId = null,
   onDirectDispatchComment,
   onRecallItem,
+  onDismissActive,
 }) {
   const stored = data.annotations?.items ?? emptyItems;
   const items = useMemo(
@@ -348,7 +349,7 @@ export function useCanvasReview({
     }
     if (remove) setRemove(null);
     else if (draft) closeDraft();
-    else { setActive(null); setSavedId(null); }
+    else { setActive(null); setSavedId(null); onDismissActive?.(); }
     setMessage('');
     return true;
   }
