@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import {
   access,
@@ -27,9 +27,17 @@ import {
   readServerLock,
   recordRecentProject,
   samePath,
+  stopRunningServer,
 } from '../packages/server/control.mjs';
 import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/project-location.mjs';
 import { RUNTIME_VERSION } from '../packages/server/version.mjs';
+import {
+  checkRemoteLatestVersion,
+  DEFAULT_PLUGIN_KEY,
+  formatStatusBarState,
+  parseOrcaPluginList,
+  REMOTE_CHECK_INTERVAL_MS,
+} from './update-helper.mjs';
 
 export const SERVER_PORT = DEFAULT_SERVER_PORT;
 const CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
@@ -448,6 +456,7 @@ export function createServerController({
   canvasDist,
   expectedVersion = RUNTIME_VERSION,
   extraEnv = {},
+  getUpdateState = null,
 } = {}) {
   const origin = canvasOriginFor(port);
   const scopedHome = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : miyooHome();
@@ -483,18 +492,18 @@ export function createServerController({
     const label = count > 1
       ? `${count} 个项目`
       : (status?.projectDir ? path.basename(status.projectDir) : 'idle');
-    const text = status?.ok ? 'MiYoo ●' : 'MiYoo ○';
-    const tooltip = status?.ok
-      ? `MiYoo Canvas ${origin} (${label}, v${status.version})`
-      : `MiYoo Canvas 未运行 (端口 ${port})`;
+    const updateState = typeof getUpdateState === 'function' ? getUpdateState() : null;
+    const bar = formatStatusBarState({
+      status,
+      port,
+      label,
+      currentVersion: expectedVersion,
+      latestVersion: updateState?.latestVersion ?? null,
+      hasUpdate: Boolean(updateState?.hasUpdate),
+    });
     if (orca?.host?.call) {
       try {
-        await orca.host.call('statusBar.update', {
-          id: 'miyoo-status',
-          text,
-          tone: status?.ok ? 'success' : 'warning',
-          tooltip,
-        });
+        await orca.host.call('statusBar.update', bar);
       } catch (error) {
         orca.log?.(`statusBar.update failed: ${error?.message ?? error}`);
       }
@@ -511,10 +520,74 @@ export function createServerController({
   };
 }
 
+const activeTimers = new Set();
+
+async function runOrcaCli(args, opts = {}) {
+  const attempts = [];
+  for (const cmd of ['orca', ORCA_FALLBACK]) {
+    const result = await runExec(cmd, args, opts);
+    attempts.push(result);
+    if (result.ok || result.code !== 'ENOENT') {
+      return { ...result, attempts };
+    }
+  }
+  const last = attempts[attempts.length - 1] ?? { ok: false, code: 'ENOENT', stdout: '', stderr: 'orca not found' };
+  return { ...last, attempts };
+}
+
+async function resolveInstalledPluginInfo() {
+  const res = await runOrcaCli(['plugin', 'list', '--json']);
+  if (!res.ok) return null;
+  return parseOrcaPluginList(res.stdout);
+}
+
+async function resolvePluginKey() {
+  const fromEnv = process.env.ORCA_PLUGIN_KEY?.trim();
+  if (fromEnv) {
+    return { pluginKey: fromEnv, fromEnv: true, info: null };
+  }
+  const info = await resolveInstalledPluginInfo();
+  if (info?.pluginKey) {
+    return { pluginKey: info.pluginKey, fromEnv: false, info };
+  }
+  return { pluginKey: DEFAULT_PLUGIN_KEY, fromEnv: false, info: null };
+}
+
+async function readUpdateReceipt(receiptPath) {
+  try {
+    const raw = await readFile(receiptPath, 'utf8');
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return null;
+    if (data.status === 'running' && typeof data.startedAt === 'number' && Date.now() - data.startedAt > 3 * 60 * 1000) {
+      return { ...data, status: 'failed', code: 'timeout', message: '上次更新进程超时或已中断，请重试。' };
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export default async function activate(orca) {
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
   const serverScript = path.join(runtimeInfo.runtime, 'server', 'server.mjs');
   const canvasDist = path.join(runtimeInfo.runtime, 'canvas-dist');
+
+  const remoteState = {
+    checking: false,
+    checkedAt: null,
+    latestVersion: null,
+    latestTag: null,
+    notes: '',
+    releaseUrl: null,
+    source: null,
+    hasUpdate: false,
+    error: null,
+  };
+  let remoteCheckPromise = null;
+  let updateInFlight = false;
+  let pluginInfoCache = null;
+  const receiptPath = path.join(miyooHome(), 'plugin-update-receipt.json');
+
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
@@ -522,7 +595,79 @@ export default async function activate(orca) {
     serverScript,
     canvasDist,
     expectedVersion: runtimeInfo.version,
+    getUpdateState: () => remoteState,
   });
+
+  async function buildPanelState(statusOverride = null) {
+    const status = statusOverride ?? await fetchServerStatus(CANVAS_ORIGIN);
+    if (!pluginInfoCache) {
+      pluginInfoCache = await resolveInstalledPluginInfo().catch(() => null);
+    }
+    const receipt = await readUpdateReceipt(receiptPath);
+    const activeUpdating = updateInFlight || receipt?.status === 'running';
+    return {
+      currentVersion: RUNTIME_VERSION,
+      pluginKey: process.env.ORCA_PLUGIN_KEY?.trim() || pluginInfoCache?.pluginKey || DEFAULT_PLUGIN_KEY,
+      isDev: Boolean(pluginInfoCache?.isDev),
+      server: {
+        ok: Boolean(status?.ok),
+        port: SERVER_PORT,
+        origin: CANVAS_ORIGIN,
+        version: status?.version ?? null,
+        projectDir: status?.projectDir ?? null,
+        projectName: status?.projectDir ? path.basename(status.projectDir) : null,
+        projects: Array.isArray(status?.projects) ? status.projects : [],
+      },
+      remote: { ...remoteState },
+      updating: activeUpdating,
+      receipt,
+    };
+  }
+
+  async function notifyPanelState(statusOverride = null) {
+    if (!orca?.panels?.post) return;
+    try {
+      const payload = await buildPanelState(statusOverride);
+      await orca.panels.post('miyoo.stateChanged', payload);
+    } catch (error) {
+      orca.log?.(`panels.post failed: ${error?.message ?? error}`);
+    }
+  }
+
+  async function refreshRemoteVersion() {
+    if (remoteCheckPromise) return remoteCheckPromise;
+    remoteCheckPromise = (async () => {
+      remoteState.checking = true;
+      await notifyPanelState();
+      try {
+        const res = await checkRemoteLatestVersion({
+          currentVersion: RUNTIME_VERSION,
+          execImpl: runExec,
+        });
+        remoteState.checkedAt = res.checkedAt ?? Date.now();
+        if (res.ok) {
+          remoteState.latestVersion = res.version;
+          remoteState.latestTag = res.tag;
+          remoteState.notes = res.notes ?? '';
+          remoteState.releaseUrl = res.url ?? null;
+          remoteState.source = res.source ?? null;
+          remoteState.hasUpdate = Boolean(res.hasUpdate);
+          remoteState.error = null;
+        } else {
+          remoteState.error = res.error ?? 'check_failed';
+        }
+      } catch (error) {
+        remoteState.error = error?.message ?? String(error);
+      } finally {
+        remoteState.checking = false;
+        remoteCheckPromise = null;
+      }
+      const status = await controller.refreshStatusBar();
+      await notifyPanelState(status);
+      return { ...remoteState };
+    })();
+    return remoteCheckPromise;
+  }
 
   try {
     await controller.ensureServerRunning();
@@ -540,6 +685,31 @@ export default async function activate(orca) {
     }
   }, 60000);
   heartbeat.unref?.();
+  activeTimers.add(heartbeat);
+
+  const initialRemoteTimer = setTimeout(() => {
+    void refreshRemoteVersion();
+  }, 0);
+  initialRemoteTimer.unref?.();
+  activeTimers.add(initialRemoteTimer);
+
+  const remoteCheckTimer = setInterval(() => {
+    void refreshRemoteVersion();
+  }, REMOTE_CHECK_INTERVAL_MS);
+  remoteCheckTimer.unref?.();
+  activeTimers.add(remoteCheckTimer);
+
+  orca.commands.register('miyoo.canvas.openPanel', async () => {
+    const resolved = await resolvePluginKey();
+    let res = await runOrcaCli(['plugin', 'open', resolved.pluginKey, '--panel', 'miyoo-status', '--json']);
+    if (!res.ok && resolved.fromEnv) {
+      const info = await resolveInstalledPluginInfo();
+      if (info?.pluginKey && info.pluginKey !== resolved.pluginKey) {
+        res = await runOrcaCli(['plugin', 'open', info.pluginKey, '--panel', 'miyoo-status', '--json']);
+      }
+    }
+    return JSON.stringify({ ok: Boolean(res.ok), pluginKey: resolved.pluginKey, attempts: res.attempts }, null, 2);
+  });
 
   orca.commands.register('miyoo.canvas.status', async () => {
     const [status, workspace] = await Promise.all([controller.refreshStatusBar(), readActiveWorkspace(orca)]);
@@ -549,6 +719,7 @@ export default async function activate(orca) {
       runtimeDir: runtimeInfo.runtime,
       server: status,
       workspace,
+      remote: { ...remoteState },
     }, null, 2);
   });
 
@@ -567,7 +738,7 @@ export default async function activate(orca) {
     return CANVAS_ORIGIN + '/';
   }
 
-  orca.commands.register('miyoo.canvas.openOrcaTab', async () => {
+  async function openCanvasInOrcaTab() {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (!status?.ok) {
       await controller.ensureServerRunning().catch(() => null);
@@ -576,16 +747,11 @@ export default async function activate(orca) {
     const workspace = await readActiveWorkspace(orca);
     const targetUrl = await resolveOpenUrl(workspace);
     const selector = workspace?.workspaceId || 'active';
-    const attempts = [];
-    for (const cmd of ['orca', ORCA_FALLBACK]) {
-      const result = await runExec(cmd, ['tab', 'create', '--url', targetUrl, '--worktree', selector, '--json']);
-      attempts.push(result);
-      if (result.ok) break;
-    }
-    return JSON.stringify({ origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts }, null, 2);
-  });
+    const res = await runOrcaCli(['tab', 'create', '--url', targetUrl, '--worktree', selector, '--json']);
+    return { ok: Boolean(res.ok), origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts: res.attempts };
+  }
 
-  orca.commands.register('miyoo.canvas.openSystem', async () => {
+  async function openCanvasInSystemBrowser() {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (!status?.ok) {
       await controller.ensureServerRunning().catch(() => null);
@@ -594,8 +760,120 @@ export default async function activate(orca) {
     const workspace = await readActiveWorkspace(orca);
     const targetUrl = await resolveOpenUrl(workspace);
     const result = await openSystemUrl(targetUrl);
-    return JSON.stringify({ origin: CANVAS_ORIGIN, url: targetUrl, result }, null, 2);
+    return { ok: Boolean(result?.ok), origin: CANVAS_ORIGIN, url: targetUrl, result };
+  }
+
+  orca.commands.register('miyoo.canvas.openOrcaTab', async () => {
+    const res = await openCanvasInOrcaTab();
+    return JSON.stringify(res, null, 2);
   });
+
+  orca.commands.register('miyoo.canvas.openSystem', async () => {
+    const res = await openCanvasInSystemBrowser();
+    return JSON.stringify(res, null, 2);
+  });
+
+  if (orca?.panels?.handle) {
+    orca.panels.handle('miyoo.getState', async () => buildPanelState());
+
+    orca.panels.handle('miyoo.checkUpdate', async () => {
+      await refreshRemoteVersion();
+      return buildPanelState();
+    });
+
+    orca.panels.handle('miyoo.ensureServer', async () => {
+      await controller.ensureServerRunning().catch(() => null);
+      const status = await controller.refreshStatusBar();
+      return buildPanelState(status);
+    });
+
+    orca.panels.handle('miyoo.restartServer', async () => {
+      await stopRunningServer({ origin: CANVAS_ORIGIN, port: SERVER_PORT, miyooHomeDir: miyooHome() }).catch(() => null);
+      await controller.ensureServerRunning().catch(() => null);
+      const status = await controller.refreshStatusBar();
+      return buildPanelState(status);
+    });
+
+    orca.panels.handle('miyoo.openOrcaTab', async () => openCanvasInOrcaTab());
+    orca.panels.handle('miyoo.openSystem', async () => openCanvasInSystemBrowser());
+
+    orca.panels.handle('miyoo.runUpdate', async (input) => {
+      if (updateInFlight) {
+        return { ok: false, status: 'in_progress', message: '正在更新中，请勿重复操作。' };
+      }
+      const existingReceipt = await readUpdateReceipt(receiptPath);
+      if (existingReceipt?.status === 'running') {
+        return { ok: false, status: 'in_progress', message: '后台更新任务正在运行中，请稍候。', receipt: existingReceipt };
+      }
+
+      const resolved = await resolvePluginKey();
+      const info = resolved.info ?? await resolveInstalledPluginInfo();
+      pluginInfoCache = info ?? pluginInfoCache;
+      if (info?.isDev) {
+        return {
+          ok: false,
+          status: 'dev_plugin',
+          isDev: true,
+          pluginKey: resolved.pluginKey,
+          message: '当前为开发态插件（isDev），请直接在源码工作区拉取并构建，不支持一键自更新。',
+        };
+      }
+
+      updateInFlight = true;
+      const targetVersion = typeof input?.targetVersion === 'string' && input.targetVersion
+        ? input.targetVersion
+        : (remoteState.latestVersion ?? null);
+      const initialReceipt = {
+        status: 'running',
+        pluginKey: resolved.pluginKey,
+        fromVersion: RUNTIME_VERSION,
+        targetVersion,
+        startedAt: Date.now(),
+      };
+      await mkdir(path.dirname(receiptPath), { recursive: true });
+      await writeFile(receiptPath, JSON.stringify(initialReceipt, null, 2) + '\n', 'utf8');
+      await notifyPanelState();
+
+      try {
+        const runnerScript = path.join(HERE, 'update-runner.mjs');
+        const args = [
+          runnerScript,
+          '--plugin-key', resolved.pluginKey,
+          '--receipt', receiptPath,
+          '--from', RUNTIME_VERSION,
+        ];
+        if (targetVersion) {
+          args.push('--target', targetVersion);
+        }
+        const child = spawn(process.execPath, args, {
+          detached: true,
+          stdio: 'ignore',
+          env: { ...process.env },
+        });
+        child.unref();
+
+        // 等待脱离进程落盘结果（如遇自更新重启 Worker，旧进程会退出而脱离进程继续完成并写入回执）
+        const deadline = Date.now() + 20000;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 250));
+          const current = await readUpdateReceipt(receiptPath);
+          if (current && current.status !== 'running') {
+            return current;
+          }
+        }
+        return await readUpdateReceipt(receiptPath) ?? initialReceipt;
+      } finally {
+        updateInFlight = false;
+        await notifyPanelState();
+      }
+    });
+  }
 }
 
-export async function deactivate() {}
+export async function deactivate() {
+  for (const timer of activeTimers) {
+    clearInterval(timer);
+    clearTimeout(timer);
+  }
+  activeTimers.clear();
+}
