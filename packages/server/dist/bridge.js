@@ -1909,14 +1909,20 @@
       if (!element || !element.isConnected) return null;
       const { x, y, width: w, height: h } = element.getBoundingClientRect();
       if (!(w > 0 && h > 0)) return null;
+      const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+      const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1);
+      const left = Math.max(0, x);
+      const top = Math.max(0, y);
+      const right = Math.min(vw, x + w);
+      const bottom = Math.min(vh, y + h);
+      const cw = right - left;
+      const ch = bottom - top;
+      if (!(cw > 0 && ch > 0)) return null;
       return {
         selector,
         route: cleanURL(),
-        rect: { x, y, w, h },
-        viewport: {
-          w: Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1),
-          h: Math.max(1, window.innerHeight || document.documentElement.clientHeight || 1),
-        },
+        rect: { x: left, y: top, w: cw, h: ch },
+        viewport: { w: vw, h: vh },
       };
     }),
     clearSelection,
