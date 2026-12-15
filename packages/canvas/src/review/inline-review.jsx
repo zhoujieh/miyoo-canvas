@@ -323,8 +323,8 @@ export function InlineCommentBubble({
         data-annotation-status-action="标记已处理" isDisabled={pending}
         icon={<Glyph name="Check" />} onClick={() => onResolve(note.id)} />}
       {canVerify && !isVerified && (
-        <Button size="sm" variant="secondary" label="标记已验证"
-          icon={<Glyph name="Check" />} isDisabled={pending}
+        <Button size="sm" variant="secondary" className="ui-verify-button" label="标记已验证"
+          icon={<Glyph name="Check" size={14} />} isDisabled={pending}
           onClick={() => onMarkVerified?.(note)} />
       )}
       <IconButton size="sm" variant="ghost" label="收起讨论" icon={<Glyph name="X" />} onClick={onDismiss} />
