@@ -437,6 +437,13 @@ try {
       await delay(80);
       await b.clickAt(...coords);
     };
+    const waitForCartRefreshReady = async (minLoads, label) => {
+      await waitFor(() => serverState.cartLoads >= minLoads, label);
+      await waitFor(async () => {
+        const loads = await frameDom('cart', () => Number(document.querySelector('main')?.dataset.loads || 0)).catch(() => 0);
+        return loads >= minLoads && await b.query(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
+      }, `${label}（桥接就绪）`);
+    };
 
     // 1. 初始 0 项状态：验证页面令牌、旧按钮移除、#9 浮动属性面板保留、浏览器伪造 Agent 头被拒
     const authProbe = await b.evaluate(async () => {
@@ -519,7 +526,7 @@ try {
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await b.insert('在按钮文字后显示件数');
-    await b.key('Enter');
+    await b.key('Enter', 4);
     await b.wait(inlineBubble);
     await waitFor(async () => (await b.text(triggerPill))?.includes('1 项修改'), '胶囊应更新为 1 项修改');
     await b.key('Escape');
@@ -657,10 +664,10 @@ try {
     });
     mcpClients.push(mcpBound, mcpOtherProject, mcpWrongSession, mcpUnboundAgent);
 
-    await clickButtonByText('通知 Agent 修改', sheetPopover);
+    await clickButtonByText('通知修改', sheetPopover);
     await waitFor(() => sendCalls.length === 1, '应通过宿主适配器派单 1 次');
     const batch1 = sendCalls[0].wokenBatchId;
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('待接单'), '派单后显示待接单');
+    await waitFor(() => b.query(`${sheetPopover} [data-unified-state="queued"]`), '派单后显示排队状态图标');
 
     // 真实 stdio MCP 安全边界验证：跨项目、错误会话与未绑定 Agent 一律拒绝
     const crossProjErr = await mcpOtherProject.tool('miyoo_get_changes', { projectId, batchId: batch1 }, { fail: true });
@@ -674,19 +681,21 @@ try {
     const got1 = await mcpBound.tool('miyoo_get_changes', { batchId: batch1 });
     assert.equal(got1.batch.items.length, 2, 'MCP miyoo_get_changes 应读取到冻结的 2 项');
     await mcpBound.tool('miyoo_ack_changes', { batchId: batch1 });
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('处理中'), 'ack 后显示处理中');
+    await waitFor(() => b.query(`${sheetPopover} [data-unified-state="processing"]`), 'ack 后显示处理中状态图标');
 
-    // 同批只报告圆角。此时没有任何新草稿，刷新入口不能依赖另一项可交付。
+    // 同批只报告圆角。done 后 300ms 静默自动刷新应先完成，且刷新入口依然可用。
     const radius = got1.batch.items.find(item => item.kind === 'style');
+    const autoLoadsBefore = serverState.cartLoads;
     serverState.buttonRadius = '16px';
     await mcpBound.tool('miyoo_report_changes', {
       batchId: batch1, results: [{ id: radius.id, revision: radius.revision, summary: '圆角先完成' }],
     });
     const styleRow = `[data-change-item-id="${radius.id}"]`;
     const commentRow = '[data-change-item-id^="comment:"]';
-    await waitFor(async () => (await b.text(styleRow))?.includes('待验证') &&
-      (await b.text(commentRow))?.includes('处理中') &&
-      (await b.text(sheetPopover))?.includes('刷新当前页并验收'), '部分完成时允许刷新');
+    await waitFor(async () => await b.query(`${styleRow}[data-unified-state="awaiting_verify"]`) &&
+      await b.query(`${commentRow}[data-unified-state="processing"]`) &&
+      (await b.text(sheetPopover))?.includes('刷新验收'), '部分完成时允许刷新');
+    await waitForCartRefreshReady(autoLoadsBefore + 1, '返修 #2：部分完成转 done 后触发静默自动刷新');
     assert.ok((await b.text(styleRow)).includes('标记已验证'));
     assert.ok(!(await b.text(commentRow)).includes('标记已验证'));
     await maybeShot('partial-acked.png');
@@ -709,7 +718,7 @@ try {
     const beforePartial = await readSheet();
     const previousHome = serverState.homeLoads;
     const previousCart = serverState.cartLoads;
-    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await clickButtonByText('刷新验收', sheetPopover);
     await waitFor(() => serverState.cartLoads === previousCart + 1, '部分完成仅刷新购物车');
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
     await waitFor(() => frameDom('cart', () => {
@@ -719,7 +728,7 @@ try {
     }), '部分完成刷新显示真实 16px 且保留未发送的 24px 字号');
     assert.equal(serverState.homeLoads, previousHome);
     assert.deepEqual((await readSheet()).data.items, beforePartial.data.items);
-    assert.ok((await b.text(commentRow)).includes('处理中'));
+    assert.ok(await b.query(`${commentRow}[data-unified-state="processing"]`));
     assert.equal(sendCalls.length, 1);
     await maybeShot('partial-refresh.png');
 
@@ -775,12 +784,12 @@ try {
     assert.notEqual(completedEtag, beforePartial.etag);
     await events.waitForVersion(completedEtag);
     trace.push(['SSE held', Date.now(), completedEtag]);
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'report 后同时提供刷新当前页并验收');
+    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新验收'), 'report 后同时提供刷新验收');
 
     // 单页刷新验收：只重载 cart；已交付 12px 圆角草稿不得覆盖上游 16px，未送出 #cart-title 24px 字号新草稿必须保留！
     const homeLoadsBefore = serverState.homeLoads;
     const cartLoadsBefore = serverState.cartLoads;
-    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await clickButtonByText('刷新验收', sheetPopover);
     await waitFor(() => serverState.cartLoads === cartLoadsBefore + 1, '仅当前页 cart 应重载');
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
     assert.equal(serverState.homeLoads, homeLoadsBefore, '相邻页面 home 不得被重载');
@@ -797,7 +806,7 @@ try {
     assert.ok((await b.text(sheetPopover))?.includes('24px'), '修改单仍保留未送出新草稿 24px');
 
     // 验收第 1 项（#buy-btn 圆角）：3 -> 2
-    assert.ok((await b.text(commentRow)).includes('处理中'), '点击前仍为部分完成的旧视图');
+    assert.ok(await b.query(`${commentRow}[data-unified-state="processing"]`), '点击前仍为部分完成的旧视图');
     assert.equal(await b.text(triggerPill), '3 项修改');
     await clickButtonByText('标记已验证', '[data-change-item-id="style:cart::#buy-btn::borderRadius"]');
     try {
@@ -846,21 +855,25 @@ try {
     assert.equal(stale.ok, false);
     assert.equal(stale.ignored[0].reason, 'stale_revision');
 
-    await clickButtonByText('发送评论并通知 Agent 返修', sheetPopover);
+    await clickButtonByText('通知返修', sheetPopover);
     await waitFor(() => sendCalls.length === 2, '返修应发出第 2 个批次');
     const batch2 = sendCalls[1].wokenBatchId;
     const got2 = await mcpBound.tool('miyoo_get_changes', { batchId: batch2 });
     assert.equal(got2.batch.items.length, 2, 'batch2 应冻结返修评论与待送出样式新草稿共 2 项');
     await mcpBound.tool('miyoo_ack_changes', { batchId: batch2 });
 
+    const loadsBeforeB2Report = serverState.cartLoads;
     serverState.buttonCountStyle = '14px';
     serverState.titleFontSize = '24px';
     await mcpBound.tool('miyoo_report_changes', {
       batchId: batch2,
       results: got2.batch.items.map(item => ({ id: item.id, revision: item.revision, summary: '返修与字号调整已完成' })),
     });
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新当前页并验收'), 'batch2 完成后进入待验收');
-    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await waitFor(async () => (await b.text(sheetPopover))?.includes('刷新验收'), 'batch2 完成后进入待验收');
+    await waitForCartRefreshReady(loadsBeforeB2Report + 1, 'batch2 完成后触发静默自动刷新');
+    const loadsBeforeManualB2Refresh = serverState.cartLoads;
+    await clickButtonByText('刷新验收', sheetPopover);
+    await waitFor(() => serverState.cartLoads === loadsBeforeManualB2Refresh + 1, '手动刷新验收仍可执行');
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill] });
     await maybeShot('03-dark-desktop-rework-verify.png');
@@ -976,7 +989,7 @@ try {
     await b.wait(titleRow);
     assert.equal((await readSheet()).data.items.find(item => item.id === title.id).note, expectedNote);
     await maybeShot('style-conflict-saved.png');
-    await clickButtonByText('发送评论并通知 Agent 返修', sheetPopover);
+    await clickButtonByText('通知返修', sheetPopover);
     await waitFor(() => sendCalls.length === 3, '属性补评仅主动交付一次');
     const batchId = sendCalls.at(-1).wokenBatchId;
     const followUp = await mcpBound.tool('miyoo_get_changes', { batchId });
@@ -984,16 +997,18 @@ try {
       { id: title.id, after: '26px', token: 'var(--title-size)', note: expectedNote },
     ]);
     await mcpBound.tool('miyoo_ack_changes', { batchId });
+    const loadsBeforeReworkDone = serverState.cartLoads;
     serverState.titleFontSize = '26px';
     await mcpBound.tool('miyoo_report_changes', {
       batchId, results: [{ id: title.id, revision: savedTitle.revision, summary: '保留最新意见' }],
     });
     await waitFor(async () => (await b.text(titleRow))?.includes('标记已验证'), '原条目可继续验收');
+    await waitForCartRefreshReady(loadsBeforeReworkDone + 1, '返修 done 后静默自动刷新');
     await b.click(titleRow + ' .change-sheet-row-button');
     await b.wait(titleRow + '[data-selected]');
     await stable();
     const loads = serverState.cartLoads;
-    await clickButtonByText('刷新当前页并验收', sheetPopover);
+    await clickButtonByText('刷新验收', sheetPopover);
     await waitFor(() => serverState.cartLoads === loads + 1, '刷新返修后的购物车');
     await b.wait(`${iframe('cart')}[data-miyoo-bridge="ready"]`);
     await waitFor(() => frameDom('cart', () => {
@@ -1019,7 +1034,7 @@ try {
     await b.clickAt(...ptHome);
     await b.wait(inlineComposer);
     await b.insert('首页标题再加粗一点');
-    await b.key('Enter');
+    await b.key('Enter', 4);
     await b.wait(inlineBubble);
     await b.key('Escape');
     await b.key('z');
@@ -1029,12 +1044,12 @@ try {
 
     hostMode = 'preflight-fail';
     const sendsBeforeFail = sendCalls.length;
-    await clickButtonByText('通知 Agent 修改', sheetPopover);
+    await clickButtonByText('通知修改', sheetPopover);
     await waitFor(async () => (await b.text(sheetPopover))?.includes('模拟宿主离线'), '预检失败提示保留');
     assert.equal(sendCalls.length, sendsBeforeFail, '预检失败不得调用 hostAdapter.send');
 
     hostMode = 'send-timeout';
-    await clickButtonByText('重试通知 Agent 修改', sheetPopover);
+    await clickButtonByText('重试通知', sheetPopover);
     await waitFor(async () => (await b.text(sheetPopover))?.includes('重新确认'), '发送超时后出现 unconfirmed 恢复操作');
     assert.ok((await b.text(sheetPopover))?.includes('放弃重发'));
 
@@ -1048,7 +1063,7 @@ try {
     await b.wait('dialog[open], [role="alertdialog"]');
     await clickButtonByText('确认放弃并重发');
     await waitFor(() => sendCalls.length === sendsBeforeSafeRetry + 1, '显式确认风险并废止后应重新发送新批次');
-    await waitFor(async () => (await b.text(sheetPopover))?.includes('待接单'), '废止重发后进入待接单');
+    await waitFor(() => b.query(`${sheetPopover} [data-unified-state="queued"]`), '废止重发后进入排队态');
 
     const batch3 = sendCalls.at(-1).wokenBatchId;
     const got3 = await mcpBound.tool('miyoo_get_changes', { batchId: batch3 });
@@ -1138,12 +1153,12 @@ try {
         for (const index of [1, 2]) {
           await upload(fileURLToPath(new URL('../assets/portraits/miyoo-' + index + '.png', import.meta.url)));
           await waitFor(() => b.evaluate(sel => {
-            const image = document.querySelector(sel + ' img');
+            const image = document.querySelector('[data-testid="global-settings-menu"] img');
             return image?.naturalWidth === 128 && image.offsetWidth === image.offsetHeight &&
               document.querySelector(sel).textContent.includes('更换头像');
           }, author), '上传圆头像');
           await stable();
-          uploaded.add(await b.evaluate(sel => document.querySelector(sel + ' img').src, author));
+          uploaded.add(await b.evaluate(() => document.querySelector('[data-testid="global-settings-menu"] img').src));
         }
         assert.equal(uploaded.size, 2, '两次上传须实际替换头像');
         await shot('01-upload');
@@ -1195,7 +1210,7 @@ try {
       }
       await hidden();
       await shot('03-inline-hidden');
-      await b.key('Enter');
+      await b.key('Enter', 4);
       await b.wait(inlineBubble);
       await count(2);
       assert.match(await b.text(inlineBubble), /测试作者.*显示已选件数/);
@@ -1256,9 +1271,11 @@ try {
           assert.deepEqual([radius.before, radius.after], ['4px', '12px']);
         }
         await client.tool('miyoo_ack_changes', { batchId });
+        const loadsBeforeDeliverDone = serverState.cartLoads;
         await client.tool('miyoo_report_changes', {
           batchId, results: batch.items.map(({ id, revision }) => ({ id, revision, summary: '请核对' })),
         });
+        await waitForCartRefreshReady(loadsBeforeDeliverDone + 1, 'done 后触发静默自动刷新');
         assert.equal(sendCalls.length, previous + 1);
       }
       async function refresh(text) {
@@ -1266,7 +1283,7 @@ try {
         const other = serverState.homeLoads;
         const camera = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
         const view = await camera();
-        await clickButtonByText('刷新当前页并验收', sheetPopover);
+        await clickButtonByText('刷新验收', sheetPopover);
         await waitFor(() => serverState.cartLoads === previous + 1, '刷新当前页');
         await waitFor(async () => await frameDom('cart', (text, loads) => {
           const button = document.querySelector('#buy-btn');
@@ -1279,7 +1296,7 @@ try {
         assert.equal(serverState.homeLoads, other);
         await assertTarget();
       }
-      await deliver('通知 Agent 修改', ['comment', 'style']);
+      await deliver('通知修改', ['comment', 'style']);
       serverState.buttonRadius = '12px';
       await refresh('去结算');
       await count(2);
@@ -1293,12 +1310,12 @@ try {
       await waitFor(async () => (await b.text(comment)).includes('待返修'), '原评论待返修');
       assert.equal(sendCalls.length, 1);
       await shot('07-rework');
-      await deliver('发送评论并通知 Agent 返修', ['comment']);
+      await deliver('通知返修', ['comment']);
       serverState.buttonText = '去结算 (2)';
       await refresh('去结算 (2)');
       await shot('08-refresh-fixed');
       await clickButtonByText('标记已验证', comment);
-      await count(0);
+      await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单', '全部验证后 1 -> 0 胶囊切换为历史修改单');
       assert.equal(await b.query(sheetPopover), false);
       assert.equal(sendCalls.length, 2);
       await shot('09-zero');
@@ -1361,7 +1378,7 @@ try {
       }, inlineComposer), '边缘输入完整可见，避开头像和工具条');
       await shot('11-edge');
       await b.key('Escape');
-      await count(0);
+      await waitFor(async () => (await b.text(triggerPill))?.trim() === '历史修改单', '边缘输入取消后仍保持历史修改单入口');
       console.log('实测', name, '隐藏辅助购物车闭环、真实隔离 stdio MCP 两次取单、返修只交付原评论、人工验证归零与历史可查');
     }
   });

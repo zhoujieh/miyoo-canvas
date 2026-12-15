@@ -305,13 +305,14 @@ function syncCommentResolutions(doc, annotations, now, event = null) {
   let changed = false;
   const items = (doc.items ?? []).map(item => {
     if (item.kind !== 'comment' || item.removedFromSource) return item;
+    if (item.status === CHANGE_STATUS.VERIFIED) return item;
     const note = notes.get(item.annotationId);
     if (!note) return item;
     const reopened = item['x-miyoo-reopened'] === true;
     const explicit = event?.id === note.id && event.status === note.status;
     // 外部处理后立刻从标注入口重开，中间可能还没有任何一次修改单读取。
     const wasResolved = explicit && event.previousStatus === 'resolved' && !reopened;
-    if (!item.legacyResolved && (wasResolved || (note.status === 'resolved' && (!reopened || explicit)))) {
+    if (!item.legacyResolved && note['x-verified'] !== true && (wasResolved || (note.status === 'resolved' && (!reopened || explicit)))) {
       changed = true;
       return {
         ...item,
@@ -405,7 +406,8 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
     const currentHash = annotationDigest(note);
 
     if (!existing) {
-      const isLegacyResolved = note.status === 'resolved';
+      const isVerifiedNote = note['x-verified'] === true;
+      const isLegacyResolved = !isVerifiedNote && note.status === 'resolved';
       nextComments.push({
         id,
         kind: 'comment',
@@ -428,7 +430,7 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
         legacyResolved: isLegacyResolved,
         sourceHash: currentHash,
         syncedReplyCount: replies.length,
-        status: CHANGE_STATUS.PENDING,
+        status: isVerifiedNote ? CHANGE_STATUS.VERIFIED : CHANGE_STATUS.PENDING,
         revision: 1,
         deliveredRevision: 0,
         pendingDeliveredRevision: null,
@@ -2724,6 +2726,7 @@ export async function verifyChangeItems({
   const canvas = canvasRes?.data ?? null;
   const idSet = new Set(itemIds);
   const verifiedIds = [];
+  const verifiedAnnotationIds = new Set();
 
   const result = await saveChangesWithEtag({
     changesFile,
@@ -2731,11 +2734,15 @@ export async function verifyChangeItems({
     expectedEtag,
     mutator: current => {
       verifiedIds.length = 0;
+      verifiedAnnotationIds.clear();
       const synced = syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now });
       const byId = new Map(synced.items.map(item => [item.id, item]));
       for (const targetId of idSet) {
         const item = byId.get(targetId);
         if (!item) reject(404, 'ITEM_NOT_FOUND', `找不到待验证条目：${targetId}`);
+        if (item.kind === 'comment' && item.annotationId) {
+          verifiedAnnotationIds.add(item.annotationId);
+        }
         if (item.status === CHANGE_STATUS.VERIFIED) continue;
         if (item.legacyResolved || item.status !== CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
           reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 尚未完成改完或存在新补评，不能跳过待验证直接核验通过`);
@@ -2758,7 +2765,24 @@ export async function verifyChangeItems({
     },
   });
 
-  const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
+  // 评论条目验证通过后同步将 annotations.json 中对应标注标为已解决/已验证，使画板气泡与弹窗同步隐藏，同时在修改单「历史」保留完整记录。
+  let nextAnnotations = annotations;
+  if (verifiedAnnotationIds.size > 0 && annotationsRes) {
+    try {
+      await withLockedAnnotations(annotationsFile, async annotationsDoc => {
+        for (const note of annotationsDoc.items ?? []) {
+          if (!note || !verifiedAnnotationIds.has(note.id)) continue;
+          note.status = 'resolved';
+          note['x-verified'] = true;
+        }
+        nextAnnotations = annotationsDoc;
+      });
+    } catch (error) {
+      if (error?.code !== 'FILE_MISSING') throw error;
+    }
+  }
+
+  const hydratedItems = hydrateItemsForView(result.data, nextAnnotations, { connectedAgents });
   return {
     projectId,
     verifiedIds,

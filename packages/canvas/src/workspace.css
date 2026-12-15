@@ -354,7 +354,6 @@ html[data-input-modality="pointer"] .canvas-token-search:focus-within { outline:
   padding: 0 var(--spacing-sm);
   font: var(--typography-body-sm);
 }
-.workspace-connection[data-connected="true"]::before { background: var(--colors-success); }
 
 .scene-nav-item .ui-list-icon { color: var(--colors-text-secondary); }
 .panel-title { font-size: var(--font-size-base); }

@@ -130,16 +130,6 @@ button.ui-section-header { cursor: pointer; }
 .ui-list-text { flex: 1; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ui-list-meta { color: var(--colors-text-tertiary); font: var(--typography-body-sm); text-align: end; font-variant-numeric: tabular-nums; }
 .ui-list-row.scene-nav-overview-item, .ui-list-row.scene-nav-item[data-selected] { font: var(--typography-title); }
-.ui-list-row.scene-nav-item[data-selected] { position: relative; }
-.ui-list-row.scene-nav-item[data-selected]::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block: var(--spacing-xs);
-  inline-size: var(--spacing-xxs);
-  border-radius: var(--rounded-full);
-  background: var(--colors-primary);
-}
 .scene-nav-overview-item .ui-list-meta, .scene-nav-group-heading .ui-section-count {
   font: var(--typography-caption);
 }

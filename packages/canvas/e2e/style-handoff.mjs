@@ -843,13 +843,14 @@ try {
     await visibleText(trigger, '3 项修改');
     await waitFor(async () => !(await highlight('checkout', 'selected')), '回到预览后清除元素高亮');
     const note = '提高可读性 | 保留配送链接';
+    await b.click('[data-testid="style-intent-toggle"]');
     await b.fill(await labeledInput('修改意图'), note);
     const rows = summary + ' [data-change-item-id^="style:"]';
     await b.click(rows + ' .change-sheet-row-button');
     await waitFor(() => highlight('checkout', 'selected'), '修改单定位高亮');
     assert.equal(await b.evaluate(sel => document.querySelectorAll(sel).length, rows), 3);
-    for (const expected of ['确认订单', '/checkout', '390 × 700', 'src/checkout.jsx:2', '#checkout-link', note,
-      '16px', '22px', 'var(--brand-primary)', '通知 Agent 修改']) await visibleText(summary, expected);
+    for (const expected of ['确认订单', '/checkout', '390×700', 'src/checkout.jsx:2', '查看配送方式', note,
+      '16px', '22px', 'var(--brand-primary)', '复制说明']) await visibleText(summary, expected);
     const persisted = await waitFor(async () => {
       const { items } = JSON.parse(await readFile(path.join(project, 'canvas', 'changes.json'), 'utf8'));
       return items.length === 3 && items.every(item => item.note === note) && items;

@@ -75,7 +75,7 @@
 .canvas-inline-surface[data-placement="top"] > [data-motion-surface] { position: absolute; bottom: 0; }
 .canvas-pin-bridge { position: absolute; }
 
-.canvas-inline-composer, .canvas-inline-reply-bar {
+.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form {
   box-sizing: border-box;
   display: flex;
   align-items: flex-end;
@@ -87,7 +87,7 @@
   flex: 0 0 28px;
   margin: 0;
 }
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar) .ui-icon-button {
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form) .ui-icon-button {
   width: 28px;
   height: 28px;
   flex-shrink: 0;
@@ -154,7 +154,10 @@
   padding-inline-start: calc(24px + var(--spacing-sm));
 }
 
-.canvas-inline-reply-bar { background: var(--fill-hover); }
+.canvas-inline-reply-bar, .annotation-edit-form {
+  background: var(--fill-hover);
+  width: 100%;
+}
 .canvas-inline-card > .canvas-inline-reply-list {
   flex: 0 1 auto;
   min-height: 0;
@@ -209,7 +212,7 @@
 }
 .canvas-inline-stage .canvas-inline-surface .canvas-inline-composer-field :is(.ui-field, .ui-input, .canvas-comment-input):has(:focus-visible) { outline: none; }
 .canvas-inline-composer > :first-child { align-self: flex-start; }
-.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar):focus-within {
+.canvas-inline-stage :is(.canvas-inline-composer, .canvas-inline-reply-bar, .annotation-edit-form):focus-within {
   outline: 1px solid var(--edge-weak);
   outline-offset: -1px;
 }
