@@ -16,6 +16,7 @@ import { InspectorPanel } from './inspector/inspector-panel';
 import { createSceneModel, overviewId } from './workspace/scene-model.mjs';
 import { Scenes, useSceneOrder } from './workspace/scene-nav';
 import { ScenePanelHeader, WorkspaceHeader, sceneFromAddress } from './workspace/workspace-header';
+import { GlobalSettingsMenu } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
 import { RightDock, WorkspaceSlot, workspaceSlots } from './workspace/workspace-slots';
@@ -605,6 +606,13 @@ function Workspace({ data, patchDocument, fileError, connected, changesEventKey 
       onResetAuthorAvatar={review.resetAuthorAvatar}
     />}
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
+    <div className="canvas-inline-author-chip ui-pill ui-glass" data-testid="comment-author-chip"
+      onClick={event => event.stopPropagation()}>
+      <GlobalSettingsMenu profile={review.authorProfile}
+        onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
+        onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
+        placement="below" alignment="end" />
+    </div>
   </div>;
 }
 

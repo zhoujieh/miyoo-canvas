@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -273,7 +274,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.match(bubbleMarkup, /继续回复/);
   assert.match(bubbleMarkup, /更多操作/);
 
-  // 3. overlays===false（showPassivePins=false）时隐藏被动图钉，保留评论模式作者设置芯片与指针头像
+  // 3. overlays===false（showPassivePins=false）时隐藏被动图钉，保留评论模式指针头像；全局设置入口已常驻工作区右上角
   const hiddenPassiveMarkup = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
     showPassivePins: false,
@@ -286,10 +287,8 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
     authorProfile,
     onChangeAuthorName: () => {},
   }));
-  assert.match(hiddenPassiveMarkup, /data-testid="comment-author-chip"/);
-  assert.match(hiddenPassiveMarkup, /aria-label="全局设置"/);
+  assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="comment-author-chip"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /查看历史/);
-  assert.doesNotMatch(hiddenPassiveMarkup, />阿杰</);
   assert.match(hiddenPassiveMarkup, /data-testid="comment-pointer-avatar"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-screen-pin"/);
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
@@ -304,6 +303,9 @@ test('右上角全局设置菜单仅保留头像入口并预留扩展位', async
   assert.match(triggerMarkup, /class="[^"]*global-settings-trigger[^"]*"/);
   assert.match(triggerMarkup, /aria-label="全局设置"/);
   assert.doesNotMatch(triggerMarkup, />阿杰</);
+
+  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
+  assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu/);
 });
 
 test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {
