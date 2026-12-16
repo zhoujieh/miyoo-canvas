@@ -679,9 +679,9 @@
       393
     ],
     "target": [
-      "packages/canvas/src/workspace.jsx",
-      169,
-      179
+      "packages/canvas/src/workspace/use-panel-toggles.jsx",
+      206,
+      216
     ],
     "change": "协议适配",
     "kind": "adapter",

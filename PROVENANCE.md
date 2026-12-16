@@ -218,6 +218,16 @@
 - `packages/canvas/src/board/device-selector.jsx`
 - `packages/canvas/src/board/batch-board-properties.jsx`
 - `packages/canvas/src/workspace/inspector-state.mjs`
+- `packages/canvas/src/workspace/scene-navigation-model.mjs`
+- `packages/canvas/src/workspace/selection-mode-model.mjs`
+- `packages/canvas/src/workspace/panel-toggles-model.mjs`
+- `packages/canvas/src/workspace/agent-selection-model.mjs`
+- `packages/canvas/src/workspace/board-refresh-model.mjs`
+- `packages/canvas/src/workspace/use-scene-navigation.jsx`
+- `packages/canvas/src/workspace/use-selection-mode.jsx`
+- `packages/canvas/src/workspace/use-panel-toggles.jsx`
+- `packages/canvas/src/workspace/use-agent-selection.jsx`
+- `packages/canvas/src/workspace/use-board-refresh.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
