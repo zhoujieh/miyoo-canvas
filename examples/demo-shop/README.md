@@ -77,8 +77,7 @@ npm run preview -- --project .demo/project --profile .demo/profile
 ```sh
 node packages/schema/src/cli.mjs examples/demo-shop/canvas
 node --test scripts/demo-project.test.mjs
-node packages/canvas/e2e/demo-profile.mjs
-node packages/canvas/e2e/demo-shop.mjs
+npm run test:e2e:only -- demo
 ```
 
 仍需人工在浏览器里核对：实时预算休眠与唤醒、多预览 TTL 超时下线、跨源 iframe 嵌套连线回退。

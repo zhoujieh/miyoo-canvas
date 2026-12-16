@@ -126,35 +126,193 @@ function assignFields(target, changes) {
   }
 }
 
+function validateDeviceChange(value, at) {
+  if (value !== undefined && value !== null && (typeof value !== 'string' || value === '')) {
+    requireDevice(value, at);
+  }
+}
+
+function applySceneChanges(target, rawChanges, at) {
+  requireObject(rawChanges, sceneFields, at);
+  // 自定义设备尺寸的局部修改保留该设备对象里的扩展字段。
+  const changes = { ...rawChanges };
+  if (Object.hasOwn(changes, 'x-agent-status') && ![null, 'building', 'ready'].includes(changes['x-agent-status'])) {
+    reject(422, 'PATCH_INVALID', at, '画板构建状态无效');
+  }
+  validateDeviceChange(changes.device, at + '/device');
+  if (object(target.device) && object(changes.device)) {
+    changes.device = { ...target.device, ...changes.device };
+  }
+  if (Object.hasOwn(changes, 'context') && changes.context !== null) {
+    changes.context = mergeContext(target, changes.context, at + '/context');
+  }
+  assignFields(target, changes);
+}
+
+function resolveRestoredItems(entries, list, existingIds, at) {
+  if (!Array.isArray(entries)) reject(422, 'PATCH_INVALID', at, '恢复列表格式无效');
+  const sorted = [...entries].sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
+  for (const entry of sorted) {
+    if (!object(entry) || !object(entry.item) || !Number.isInteger(entry.index) || entry.index < 0) {
+      reject(422, 'PATCH_INVALID', at, '恢复条目格式无效');
+    }
+    requireId(entry.item.id, at + '/id');
+    if (existingIds.has(entry.item.id)) {
+      reject(422, 'ID_DUPLICATE', at, '恢复的目标 ID 已存在');
+    }
+    existingIds.add(entry.item.id);
+  }
+  for (const entry of sorted) {
+    const index = Math.min(entry.index, list.length);
+    list.splice(index, 0, structuredClone(entry.item));
+  }
+}
+
 function editCanvas(data, body) {
-  requireObject(body, ['scene', 'link', 'changes'], '/canvas.json');
-  const scene = Object.hasOwn(body, 'scene');
+  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'scenes', 'op', 'ids', 'links', 'variants'], '/canvas.json');
+  const hasScene = Object.hasOwn(body, 'scene');
+  const hasLink = Object.hasOwn(body, 'link');
+  const hasDefaults = Object.hasOwn(body, 'defaults');
+  const hasScenes = Object.hasOwn(body, 'scenes');
+  const hasOp = Object.hasOwn(body, 'op');
+
+  if (hasOp) {
+    if (hasScene || hasLink || hasDefaults || Object.hasOwn(body, 'changes')) {
+      reject(422, 'PATCH_INVALID', '/canvas.json', '批量操作不能与单目标修改混用');
+    }
+    if (body.op === 'deleteScenes') {
+      requireObject(body, ['op', 'ids'], '/canvas.json');
+      if (!Array.isArray(body.ids) || !body.ids.length) {
+        reject(422, 'PATCH_INVALID', '/canvas.json/scenes', '请指定要删除的画板 ID');
+      }
+      if (data.scenes !== undefined && !Array.isArray(data.scenes)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/scenes', '现有场景列表格式无效');
+      }
+      const deletedIds = new Set();
+      for (const id of body.ids) {
+        requireId(id, '/canvas.json/scenes');
+        deletedIds.add(id);
+      }
+      const existing = new Set((data.scenes ?? []).map(item => item?.id).filter(Boolean));
+      for (const id of deletedIds) {
+        if (!existing.has(id)) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/scenes', '目标已不存在');
+      }
+      data.scenes = (data.scenes ?? []).filter(item => !deletedIds.has(item?.id));
+      for (const item of data.scenes) {
+        if (item?.variantOf && deletedIds.has(item.variantOf)) delete item.variantOf;
+      }
+      if (Array.isArray(data.links)) {
+        data.links = data.links.filter(link => !deletedIds.has(link?.from) && !deletedIds.has(link?.to));
+      }
+      return;
+    }
+    if (body.op === 'restoreScenes') {
+      requireObject(body, ['op', 'scenes', 'links', 'variants'], '/canvas.json');
+      if (!Array.isArray(body.scenes) || !body.scenes.length) {
+        reject(422, 'PATCH_INVALID', '/canvas.json/scenes', '请指定要恢复的画板列表');
+      }
+      if (data.scenes !== undefined && !Array.isArray(data.scenes)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/scenes', '现有场景列表格式无效');
+      }
+      if (data.links !== undefined && !Array.isArray(data.links)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/links', '现有连线列表格式无效');
+      }
+      data.scenes ??= [];
+      const existingIds = new Set();
+      for (const type of ['groups', 'pages', 'scenes', 'links']) {
+        for (const entry of data[type] ?? []) {
+          if (entry?.id) existingIds.add(entry.id);
+        }
+      }
+      resolveRestoredItems(body.scenes, data.scenes, existingIds, '/canvas.json/scenes');
+      if (Object.hasOwn(body, 'links')) {
+        data.links ??= [];
+        resolveRestoredItems(body.links, data.links, existingIds, '/canvas.json/links');
+      }
+      if (Object.hasOwn(body, 'variants')) {
+        if (!Array.isArray(body.variants)) reject(422, 'PATCH_INVALID', '/canvas.json/scenes', '变体关联格式无效');
+        for (const entry of body.variants) {
+          if (!object(entry)) reject(422, 'PATCH_INVALID', '/canvas.json/scenes', '变体关联格式无效');
+          requireId(entry.id, '/canvas.json/scenes');
+          requireId(entry.variantOf, '/canvas.json/scenes');
+          const target = data.scenes.find(item => item?.id === entry.id);
+          if (target) target.variantOf = entry.variantOf;
+        }
+      }
+      return;
+    }
+    reject(422, 'PATCH_INVALID', '/canvas.json', '画布操作无效');
+  }
+
+  if (hasScenes) {
+    requireObject(body, ['scenes'], '/canvas.json');
+    if (!Array.isArray(body.scenes) || !body.scenes.length) {
+      reject(422, 'PATCH_INVALID', '/canvas.json/scenes', '请提供批量修改的场景列表');
+    }
+    if (data.scenes !== undefined && !Array.isArray(data.scenes)) {
+      reject(422, 'STRUCTURE_INVALID', '/canvas.json/scenes', '目标列表格式无效');
+    }
+    const seen = new Set();
+    for (const [index, entry] of body.scenes.entries()) {
+      const at = '/canvas.json/scenes/' + index;
+      requireObject(entry, ['scene', 'changes'], at);
+      requireId(entry.scene, at + '/scene');
+      if (seen.has(entry.scene)) reject(422, 'PATCH_INVALID', at + '/scene', '批量修改包含重复场景 ID');
+      seen.add(entry.scene);
+      const sceneIndex = data.scenes?.findIndex(item => item?.id === entry.scene) ?? -1;
+      const target = data.scenes?.[sceneIndex];
+      if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/scenes', '目标已不存在');
+      applySceneChanges(target, entry.changes, '/canvas.json/scenes/' + sceneIndex);
+    }
+    return;
+  }
+
+  if (!hasScene && !hasLink && !hasDefaults) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '请指定要修改的画布目标');
+  }
+  if (hasScene && hasLink) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '每次只能修改一个目标');
+  }
+  if ((hasScene || hasLink) && !Object.hasOwn(body, 'changes')) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '补丁缺少 changes 字段');
+  }
+  if (!hasScene && !hasLink && Object.hasOwn(body, 'changes')) {
+    reject(422, 'PATCH_INVALID', '/canvas.json', '补丁字段无效');
+  }
+
+  if (hasDefaults) {
+    const defaultsAt = '/canvas.json/defaults';
+    requireObject(body.defaults, ['device', 'orientation'], defaultsAt, true);
+    if (data.defaults !== undefined && !object(data.defaults)) {
+      reject(422, 'STRUCTURE_INVALID', defaultsAt, '现有默认值格式无效');
+    }
+    const defaultsChanges = { ...body.defaults };
+    validateDeviceChange(defaultsChanges.device, defaultsAt + '/device');
+    if (Object.hasOwn(defaultsChanges, 'orientation') && defaultsChanges.orientation !== null &&
+        !['portrait', 'landscape'].includes(defaultsChanges.orientation)) {
+      reject(422, 'PATCH_INVALID', defaultsAt + '/orientation', '屏幕方向必须是 portrait 或 landscape');
+    }
+    if (object(data.defaults?.device) && object(defaultsChanges.device)) {
+      defaultsChanges.device = { ...data.defaults.device, ...defaultsChanges.device };
+    }
+    data.defaults ??= {};
+    assignFields(data.defaults, defaultsChanges);
+    if (!Object.keys(data.defaults).length) delete data.defaults;
+  }
+
+  if (!hasScene && !hasLink) return;
+  const scene = hasScene;
   const list = scene ? 'scenes' : 'links';
   const id = scene ? body.scene : body.link;
   const at = '/canvas.json/' + list;
   requireId(id, at);
-  if (scene && Object.hasOwn(body, 'link')) reject(422, 'PATCH_INVALID', at, '每次只能修改一个目标');
   requireObject(body.changes, scene ? sceneFields : ['label'], at);
   if (data[list] !== undefined && !Array.isArray(data[list])) reject(422, 'STRUCTURE_INVALID', at, '目标列表格式无效');
   const index = data[list]?.findIndex(item => item?.id === id) ?? -1;
   const target = data[list]?.[index];
   if (!target) reject(422, 'PATCH_TARGET_MISSING', at, '目标已不存在');
-  // 自定义设备尺寸的局部修改保留该设备对象里的扩展字段。
-  const changes = { ...body.changes };
-  if (Object.hasOwn(changes, 'x-agent-status') && ![null, 'building', 'ready'].includes(changes['x-agent-status'])) {
-    reject(422, 'PATCH_INVALID', at, '画板构建状态无效');
-  }
-  if (changes.device !== undefined && changes.device !== null &&
-      (typeof changes.device !== 'string' || changes.device === '')) {
-    requireDevice(changes.device, at + '/' + index + '/device');
-  }
-  if (object(target.device) && object(changes.device)) {
-    changes.device = { ...target.device, ...changes.device };
-  }
-  if (Object.hasOwn(changes, 'context') && changes.context !== null) {
-    changes.context = mergeContext(target, changes.context, at + '/' + index + '/context');
-  }
-  assignFields(target, changes);
+  if (scene) applySceneChanges(target, body.changes, at + '/' + index);
+  else assignFields(target, body.changes);
 }
 
 function editLayout(data, body) {
@@ -364,7 +522,10 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
           console.error('无法清理未引用的视频', error.message);
         }
       }
-      const targets = name === 'canvas' && body.scene ? [body.scene]
+      const targets = name === 'canvas'
+        ? (body.scene ? [body.scene]
+          : Array.isArray(body.scenes) ? body.scenes.map(item => item?.scene ?? item?.item?.id).filter(Boolean)
+          : undefined)
         : name === 'layout' ? Object.keys(body.nodes).filter(id => body.nodes[id] !== null) : undefined;
       const deletedNote = name === 'annotations' && body.op === 'delete'
         ? previous?.items?.find(entry => entry?.id === body.id) ?? null

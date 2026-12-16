@@ -4,7 +4,7 @@ import { Dialog, KbdCombo, redoKeys, undoKeys } from '../ui/controls';
 
 const shortcutGroups = [
   ['编辑', [
-    [['V'], '编辑元素，直接在页面内点选'],
+    [[['⌘', '点击'], ['⌃', '点击']], '进入属性编辑，点选画板内元素'],
     [undoKeys, '撤销当前的属性或样式修改（输入框外）'],
     [redoKeys, '重做当前的属性或样式修改（输入框外）'],
     [[['Delete'], ['⌫']], '删除选中的辅助线'],
@@ -17,7 +17,7 @@ const shortcutGroups = [
     [['⇧', '⏎'], '在评论中换行'],
   ]],
   ['视图', [
-    [['Z'], '回到预览'],
+    [['V'], '回到选择 / 交互常态'],
     [['⌘', '0'], '显示全部'],
     [[['⌘', '+'], ['⌘', '=']], '放大画布'],
     [['⌘', '−'], '缩小画布'],
@@ -37,8 +37,29 @@ const shortcutGroups = [
   ]],
 ];
 
+const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
+
 export function editingEvent(event) {
-  return Boolean(event.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]'));
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+  if (path?.length) {
+    const primary = path.find(node => node && (typeof node.matches === 'function' || typeof node.closest === 'function' || typeof node.isContentEditable === 'boolean'));
+    if (primary) {
+      if (typeof primary.isContentEditable === 'boolean') {
+        if (primary.isContentEditable) return true;
+        return path.some(node => Boolean(node?.matches?.(editableSelector))) || Boolean(primary.closest?.(editableSelector));
+      }
+      return path.some(node => Boolean(node?.matches?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'))) ||
+        Boolean(primary.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
+    }
+  }
+  const target = (typeof window !== 'undefined' && event.target === window) || (typeof document !== 'undefined' && event.target === document)
+    ? document.activeElement
+    : event.target;
+  if (typeof target?.isContentEditable === 'boolean') {
+    if (target.isContentEditable) return true;
+    return Boolean(target.closest?.(editableSelector));
+  }
+  return Boolean(target?.closest?.(editableSelector + ',[contenteditable]:not([contenteditable="false"])'));
 }
 
 export function composingEvent(event) {
@@ -50,38 +71,54 @@ function openLayer() {
   return document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role);
 }
 
+export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boolean(openLayer())) {
+  if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey || hasOpenLayer()) return false;
+  const { active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore } = actions;
+  const key = event.key.toLowerCase();
+  const editable = editingEvent(event);
+  let handled = true;
+  if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
+    handled = restore(event.shiftKey);
+  } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
+    togglePanels();
+  } else if (event.metaKey || event.ctrlKey) return false;
+  else if (key === 'tab' && !event.shiftKey && !editable && !event.target.closest?.('button,a,summary,[tabindex]:not([tabindex="-1"])')) {
+    togglePanels();
+  } else if (!active) return false;
+  else if (key === 'escape' && !event.shiftKey) {
+    if (!dismissExpanded() && !dismissInspector()) {
+      if (mode === 'preview') return false;
+      changeMode('preview');
+    }
+  } else if (editable) return false;
+  else if (key === '?') openHelp();
+  else if (event.shiftKey) return false;
+  else if (key === 'v') {
+    if (mode === 'preview') handled = false;
+    else changeMode('preview');
+  }
+  else if (key === 'c') changeMode('comment');
+  else handled = false;
+  if (handled) event.preventDefault();
+  return handled;
+}
+
+export function dispatchCanvasDeleteKeydown(event, { active, mode, hasGuideSelection, selectedCount, onDelete }) {
+  if (!active || mode !== 'preview' || hasGuideSelection || selectedCount < 2) return false;
+  if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
+  if (composingEvent(event) || editingEvent(event)) return false;
+  if (typeof document !== 'undefined' && openLayer()) return false;
+  event.preventDefault();
+  onDelete?.();
+  return true;
+}
+
 export function useReviewShortcuts(actions) {
   const latest = useRef(actions);
   latest.current = actions;
   useEffect(() => {
-    function keydown(event) {
-      if (event.defaultPrevented || composingEvent(event) || event.repeat || event.altKey || openLayer()) return;
-      const { active, mode, changeMode, togglePanels, openHelp, dismissExpanded, dismissInspector, restore } = latest.current;
-      const key = event.key.toLowerCase();
-      const editable = editingEvent(event);
-      let handled = true;
-      if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
-        handled = restore(event.shiftKey);
-      } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
-        togglePanels();
-      } else if (event.metaKey || event.ctrlKey) return;
-      else if (key === 'tab' && !event.shiftKey && !editable && !event.target.closest?.('button,a,summary,[tabindex]:not([tabindex="-1"])')) {
-        togglePanels();
-      } else if (!active) return;
-      else if (key === 'escape' && !event.shiftKey) {
-        if (!dismissExpanded() && !dismissInspector()) {
-          if (mode === 'preview') return;
-          changeMode('preview');
-        }
-      } else if (editable) return;
-      else if (key === '?') openHelp();
-      else if (event.shiftKey) return;
-      else if (key === 'v') changeMode('edit');
-      else if (key === 'c') changeMode('comment');
-      else if (key === 'z' && mode !== 'preview') changeMode('preview');
-      else handled = false;
-      if (handled) event.preventDefault();
-    }
+    const keydown = event => dispatchReviewKeydown(event, latest.current);
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
   }, []);

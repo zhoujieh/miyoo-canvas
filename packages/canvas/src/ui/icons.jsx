@@ -1,31 +1,40 @@
-import React, { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import {
-  Activity, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
+  Activity, AlignCenter, AlignCenterHorizontal, AlignCenterVertical,
+  AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
+  AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
+  AlignStartVertical, AlignVerticalSpaceBetween, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
   BetweenHorizontalStart, Bold, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Code, Crosshair,
-  Eraser, Eye, FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Layers, LayoutGrid, Link, Link2, List,
+  Eraser, Eye, FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
   LockKeyhole, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Navigation,
   PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Plus,
-  Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, SquareDashed,
+  RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, SquareDashed,
   SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users, Workflow,
 } from 'lucide-react';
 import {
   Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Moon as MoonData,
-  Pin as PinData, PinOff as PinOffData, Sun as SunData, X,
+  Pin as PinData, PinOff as PinOffData, RectangleHorizontal as RectangleHorizontalData,
+  RectangleVertical as RectangleVerticalData, Sun as SunData, X,
 } from 'lucide';
+import { animate } from 'motion/mini';
 import { MorphIcon } from 'morphicons/react';
+import { buildBoardCoverLayout } from '../workspace/project-list-model.mjs';
 import './icons.css';
 
 export const icons = Object.freeze({
-  Activity, AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownUp, ArrowLeft,
+  Activity, AlignCenter, AlignCenterHorizontal, AlignCenterVertical,
+  AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
+  AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
+  AlignStartVertical, AlignVerticalSpaceBetween, ArrowDownUp, ArrowLeft,
   ArrowLeftRight, ArrowRight, ArrowUp: 'arrowUp', BetweenHorizontalStart, Bold, Check: 'check',
   ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Code,
   Copy: 'copy', Crosshair, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
-  EyeOff: 'eyeSlash', FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Layers, LayoutGrid, Link, Link2, List,
+  EyeOff: 'eyeSlash', FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
   LockKeyhole, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
   MousePointer2, Navigation, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, PictureInPicture2,
-  Pencil, Pin, PinOff, Plus, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search', SendHorizontal,
+  Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search', SendHorizontal,
   SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Square: 'stop', SquareDashed, SquareSquare, Sun,
   Tags, Trash2, Type, Undo2, User, Users, Workflow, X: 'close',
 });
@@ -37,7 +46,8 @@ export const iconTheme = {
 
 const morphIcons = {
   Check, ChevronDown, ChevronRight, Copy, Eye: EyeData, EyeOff, Menu, Moon: MoonData,
-  Pin: PinData, PinOff: PinOffData, Sun: SunData, X,
+  Pin: PinData, PinOff: PinOffData, RectangleHorizontal: RectangleHorizontalData,
+  RectangleVertical: RectangleVerticalData, Sun: SunData, X,
 };
 
 export function Glyph({ name, size = 16, className, ref }) {
@@ -81,9 +91,108 @@ function AnimatedGlyph({ name, size }) {
 
 export function MorphGlyph({ name, kind, size = 16 }) {
   const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia(motionQuery).matches, () => true);
-  return <span className="ui-morph-glyph" data-morph={kind} data-motion={reduced ? 'reduce' : 'animate'}
+  return <span className="ui-morph-glyph" data-morph={kind || undefined} data-motion={reduced ? 'reduce' : 'animate'}
     aria-hidden="true">
     {reduced ? <Glyph name={name} size={size} /> : <AnimatedGlyph name={name} size={size} />}
+  </span>;
+}
+
+const pathSelector = 'svg:not([data-morph-frame]) :is(path, circle, rect, line, polyline, polygon)';
+
+function clearPathStyles(root) {
+  if (!root) return;
+  for (const shape of root.querySelectorAll(pathSelector)) {
+    shape.removeAttribute('pathLength');
+    shape.style.removeProperty('stroke-dasharray');
+    shape.style.removeProperty('stroke-dashoffset');
+  }
+}
+
+export function PathGlyph({ name, size = 16, morph = false, morphKind, active = false, trigger = 0, className }) {
+  const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia(motionQuery).matches, () => true);
+  const hostRef = useRef(null);
+  const mounted = useRef(false);
+  const prevName = useRef(name);
+  const prevActive = useRef(active);
+  const prevTrigger = useRef(trigger);
+  const runIdRef = useRef(0);
+  const animationsRef = useRef([]);
+  const canMorph = Boolean(morph && morphIcons[name]);
+
+  const stopAnimations = useCallback(() => {
+    for (const animation of animationsRef.current) animation.stop();
+    animationsRef.current = [];
+    clearPathStyles(hostRef.current);
+  }, []);
+
+  useLayoutEffect(() => () => {
+    runIdRef.current += 1;
+    stopAnimations();
+  }, [stopAnimations]);
+
+  useLayoutEffect(() => {
+    if (reduced) {
+      prevName.current = name;
+      prevActive.current = active;
+      prevTrigger.current = trigger;
+      runIdRef.current += 1;
+      stopAnimations();
+      return;
+    }
+    if (!mounted.current) {
+      mounted.current = true;
+      prevName.current = name;
+      prevActive.current = active;
+      prevTrigger.current = trigger;
+      return;
+    }
+    const nameChanged = prevName.current !== name;
+    const activeChanged = prevActive.current !== active;
+    const triggerChanged = prevTrigger.current !== trigger;
+    prevName.current = name;
+    prevActive.current = active;
+    prevTrigger.current = trigger;
+    if (!triggerChanged && !activeChanged) return;
+    if (nameChanged && canMorph) return;
+
+    const root = hostRef.current;
+    if (!root) return;
+    const shapes = [...root.querySelectorAll(pathSelector)];
+    if (!shapes.length) return;
+
+    const runId = ++runIdRef.current;
+    stopAnimations();
+
+    const started = [];
+    shapes.forEach((shape, index) => {
+      shape.setAttribute('pathLength', '1');
+      shape.style.strokeDasharray = '1.05 1.05';
+      shape.style.strokeDashoffset = '1.05';
+      try {
+        started.push(animate(
+          shape,
+          { strokeDashoffset: ['1.05', '0'] },
+          { duration: 0.26, delay: index * 0.024, ease: [0.2, 0.8, 0.2, 1] },
+        ));
+      } catch {
+        shape.removeAttribute('pathLength');
+        shape.style.removeProperty('stroke-dasharray');
+        shape.style.removeProperty('stroke-dashoffset');
+      }
+    });
+    animationsRef.current = started;
+    if (started.length) {
+      void Promise.allSettled(started.map(item => item.finished)).then(() => {
+        if (runIdRef.current !== runId) return;
+        animationsRef.current = [];
+        clearPathStyles(hostRef.current);
+      });
+    }
+  }, [name, active, trigger, canMorph, reduced, stopAnimations]);
+
+  return <span ref={hostRef} className={['ui-path-glyph', className].filter(Boolean).join(' ')}
+    data-path-motion={reduced ? 'reduce' : 'animate'} aria-hidden="true">
+    {canMorph ? <MorphGlyph kind={morphKind} name={name} size={size} /> : <Glyph name={name} size={size} />}
   </span>;
 }
 
@@ -227,4 +336,161 @@ export function AgentPlaceholderGlyph({ size = 22, className }) {
     <circle cx="11" cy="11" r="9.25" stroke="currentColor" strokeWidth="1.25"
       strokeDasharray="3 3" strokeLinecap="round" />
   </svg>;
+}
+
+/**
+ * Pure frontend vector SVG cover illustrating staggered device boards and canvas grid.
+ * Automatically adapts to light/dark themes via CSS design tokens.
+ */
+export function ProjectBoardCover({ boardCount = 0, loaded = false }) {
+  const patternId = useId();
+  const layout = buildBoardCoverLayout(boardCount, loaded);
+  const accentColor = layout.loaded ? 'var(--colors-success)' : 'var(--colors-border-strong)';
+
+  return (
+    <div className="project-card-cover" data-loaded={layout.loaded || undefined} aria-hidden="true">
+      <svg
+        className="project-card-cover-svg"
+        viewBox="0 0 320 180"
+        width="100%"
+        height="100%"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <pattern id={patternId} width="16" height="16" patternUnits="userSpaceOnUse">
+            <circle cx="2" cy="2" r="1" fill="var(--colors-border-strong)" opacity="0.45" />
+          </pattern>
+        </defs>
+
+        <rect width="320" height="180" fill="var(--colors-canvas)" />
+        <rect width="320" height="180" fill={`url(#${patternId})`} />
+
+        {layout.connectors.map(connector => (
+          <path
+            key={connector.id}
+            d={connector.d}
+            stroke={layout.loaded ? 'var(--colors-inspect)' : 'var(--colors-border-strong)'}
+            strokeWidth="1.5"
+            strokeDasharray="3 3"
+            strokeLinecap="round"
+            opacity={layout.loaded ? 0.65 : 0.75}
+          />
+        ))}
+
+        {layout.frames.map(frame => (
+          <g key={frame.id} data-cover-frame={frame.kind}>
+            <rect
+              x={frame.x}
+              y={frame.y}
+              width={frame.w}
+              height={frame.h}
+              rx={frame.rx}
+              fill="var(--colors-surface)"
+              stroke="var(--colors-border-strong)"
+              strokeWidth="1.25"
+              strokeDasharray={frame.dashed ? '4 4' : undefined}
+            />
+            {frame.kind === 'placeholder' ? (
+              <>
+                <line
+                  x1={frame.x + frame.w / 2 - 10}
+                  y1={frame.y + frame.h / 2}
+                  x2={frame.x + frame.w / 2 + 10}
+                  y2={frame.y + frame.h / 2}
+                  stroke="var(--colors-text-tertiary)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  opacity="0.5"
+                />
+                <line
+                  x1={frame.x + frame.w / 2}
+                  y1={frame.y + frame.h / 2 - 10}
+                  x2={frame.x + frame.w / 2}
+                  y2={frame.y + frame.h / 2 + 10}
+                  stroke="var(--colors-text-tertiary)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  opacity="0.5"
+                />
+              </>
+            ) : frame.kind === 'mobile' ? (
+              <>
+                <rect
+                  x={frame.x + frame.w / 2 - 10}
+                  y={frame.y + 6}
+                  width="20"
+                  height="3"
+                  rx="1.5"
+                  fill="var(--colors-border-strong)"
+                />
+                <rect
+                  x={frame.x + 10}
+                  y={frame.y + 18}
+                  width={frame.w - 20}
+                  height="22"
+                  rx="4"
+                  fill="var(--fill-hover)"
+                />
+                <rect
+                  x={frame.x + 10}
+                  y={frame.y + 46}
+                  width={frame.w - 26}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+                <rect
+                  x={frame.x + 10}
+                  y={frame.y + 58}
+                  width={frame.w - 34}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+              </>
+            ) : (
+              <>
+                <line
+                  x1={frame.x}
+                  y1={frame.y + 18}
+                  x2={frame.x + frame.w}
+                  y2={frame.y + 18}
+                  stroke="var(--colors-border)"
+                  strokeWidth="1"
+                />
+                <circle cx={frame.x + 10} cy={frame.y + 9} r="2.2" fill={accentColor} />
+                <circle cx={frame.x + 18} cy={frame.y + 9} r="2.2" fill="var(--colors-border-strong)" />
+                <circle cx={frame.x + 26} cy={frame.y + 9} r="2.2" fill="var(--colors-border-strong)" />
+                <rect
+                  x={frame.x + 12}
+                  y={frame.y + 28}
+                  width={frame.w - 24}
+                  height={Math.max(18, Math.round(frame.h * 0.28))}
+                  rx="4"
+                  fill="var(--fill-hover)"
+                />
+                <rect
+                  x={frame.x + 12}
+                  y={frame.y + 28 + Math.max(18, Math.round(frame.h * 0.28)) + 8}
+                  width={Math.round((frame.w - 24) * 0.62)}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+                <rect
+                  x={frame.x + 12}
+                  y={frame.y + 28 + Math.max(18, Math.round(frame.h * 0.28)) + 19}
+                  width={Math.round((frame.w - 24) * 0.42)}
+                  height="6"
+                  rx="3"
+                  fill="var(--colors-border)"
+                />
+              </>
+            )}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
 }

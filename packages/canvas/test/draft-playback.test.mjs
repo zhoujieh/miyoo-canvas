@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, isOverlayableStyleItem, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey } from '../src/inspector/draft-playback.mjs';
-import { buildHandoff, draftPatch, historyPatch, replaceDraft, stylePageKey } from '../src/inspector/style-handoff-model.mjs';
+import { buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, stylePageKey } from '../src/inspector/style-handoff-model.mjs';
 
 test('同文档切换路由和被回收后重建允许回放，显式刷新和其它层不自动回放', () => {
   const id = 'board-1';
@@ -325,4 +325,38 @@ test('hydrateDraftsFromSheet 为同服务下未打开画板生成共享样式延
   assert.equal(detailPage.elements[0].changes[0].ruleSelector, '.card');
   assert.equal(detailPage.elements[0].changes[0].value, '16px');
   assert.equal(drafts.has('admin'), false);
+});
+
+test('跨页草稿按路由独立撤销、重做与统一清空，不相互覆盖且清空同步重置挂载层', async () => {
+  const { bridges, lower, upper } = twoLayers();
+  const entryPage = { sceneId: 'board', route: '/entry' };
+  const detailPage = { sceneId: 'board', route: '/entry#detail' };
+  const target = { selector: '#title', tag: 'h1', text: '标题' };
+  let drafts = replaceDraft(new Map(), entryPage, target, [{ prop: 'fontSize', before: '24px', after: '30px' }]);
+  drafts = replaceDraft(drafts, detailPage, target, [{ prop: 'fontSize', before: '18px', after: '26px' }]);
+  let history = recordHistory({ undo: [], redo: [] }, {
+    page: detailPage, target, owner: 'detail', documentKey: upper.documentKey,
+    before: undefined, after: elementDraft(drafts, 'board', '#title', '/entry#detail'),
+  });
+
+  // 撤销仅回滚详情页草稿，入口页草稿保留
+  const undone = moveHistory(history, false);
+  history = undone.history;
+  drafts = replaceDraft(drafts, detailPage, target, []);
+  await historyFrame(bridges, detailPage, undone.action.owner, undone.action.documentKey)
+    ?.request('applyStyles', { selector: '#title', patch: historyPatch(undone.action.after, undone.action.before) });
+  assert.deepEqual([lower.size, upper.size], ['22px', null]);
+  assert.equal(buildHandoff(drafts).pages.map(p => p.route).join(','), '/entry');
+
+  // 重做恢复详情页草稿
+  const redone = moveHistory(history, true);
+  drafts = replaceDraft(drafts, detailPage, target, redone.action.after.changes);
+  await historyFrame(bridges, detailPage, redone.action.owner, redone.action.documentKey)
+    ?.request('applyStyles', { selector: '#title', patch: historyPatch(redone.action.before, redone.action.after) });
+  assert.equal(buildHandoff(drafts).pages.map(p => p.route).join(','), '/entry,/entry#detail');
+
+  // 清空未发送样式还原同板两页预览并清空整板草稿
+  await resetBoardStyles(bridges, 'board');
+  assert.deepEqual([lower.size, upper.size], [null, null]);
+  assert.equal(pruneDeliveredDrafts(drafts, 'board', []).drafts.has('board'), false);
 });

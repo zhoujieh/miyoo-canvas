@@ -1,11 +1,20 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, HStack, IconButton, Selector, Text, TextInput, VStack, redoKeys, undoKeys } from '../ui/controls';
+import { Button, HStack, IconButton, Selector, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
+import {
+  commitPropertyHistory,
+  executeBatchDelete,
+  executeBatchPropertyCommit,
+  executePropertyCommit,
+  executePropertyRestore,
+  planPropertyRestore,
+  restoredSceneIds,
+} from '../canvas/property-history.mjs';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
-import { categoryForDevice, defaultDeviceForCategory, deviceCategoryLabels, devicePresets, listedPresetsForCategory } from './devices.mjs';
-import { PreviewDialog } from '../workspace/preview-dialog';
-import { Field, Segmented } from '../ui';
+import { categoryForDevice, defaultDeviceForCategory, deviceGeometry, deviceSelectorCategory } from './devices.mjs';
+import { DeviceSelector } from './device-selector';
+import { Field } from '../ui';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
 import { useAppStackState } from './board-bridge';
@@ -18,94 +27,105 @@ const scenesFields = {
   status: { label: '状态', icon: 'Activity', options: boardStatusLabels },
   theme: { label: '主题', icon: 'Palette', options: { light: '浅色', dark: '深色' } },
 };
-const linkFields = { label: { label: '连线标签', placeholder: '添加连线标签', icon: 'Link2' } };
 const customProperty = ':custom-property';
-const boardGroups = ['基本', '设备', '连线'];
+const boardGroups = ['基本', '设备'];
 
 const asText = value => value && typeof value === 'object' ? value.w + ' × ' + value.h : value ?? '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const targetOf = (canvas, target) => target.scene
-  ? canvas.scenes?.find(item => item.id === target.scene)
-  : canvas.links?.find(item => item.id === target.link);
 
-export function usePropertyHistory(data, patchDocument) {
+export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   const [history, setHistory] = useState({ past: [], future: [] });
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
 
-  async function write(target, changes, expected) {
+  async function runCommit(executor, layoutWarningPrefix = '相邻画板避让未保存。') {
+    if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
     busy.current = true;
     setPending(true);
     setNotice('');
     try {
-      return await patchDocument('canvas', { ...target, changes }, expected);
-    } catch {
-      return { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] };
+      const outcome = await executor();
+      if (outcome.ok && outcome.entry) {
+        setHistory(old => commitPropertyHistory(old, outcome.entry));
+      }
+      if (outcome.layoutWarning) {
+        setNotice(layoutWarningPrefix + writeMessage(outcome.layoutWarning));
+      }
+      return outcome.result ?? { ok: Boolean(outcome.ok) };
     } finally {
       busy.current = false;
       setPending(false);
     }
   }
 
-  async function save(target, changes, base) {
-    if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };
-    const before = Object.fromEntries(Object.keys(changes).map(key => [key, base.item[key] ?? null]));
-    const order = historyOrder();
-    const result = await write(target, changes, base.etag);
-    if (result.ok) {
-      const saved = targetOf(result.data, target);
-      const after = Object.fromEntries(Object.keys(changes).map(key => [key, saved[key] ?? null]));
-      if (!same(before, after)) {
-        setHistory(old => ({ past: [...old.past, { target, before, after, order }], future: [] }));
-      }
-    }
-    return result;
+  function save(target, changes, base) {
+    return runCommit(() => executePropertyCommit({
+      data, patchDocument, target, changes, defaultsPatch: null, base, order: historyOrder(),
+    }));
+  }
+
+  function saveDefaults(defaultsPatch, sceneClear, base) {
+    return runCommit(() => executePropertyCommit({
+      data,
+      patchDocument,
+      target: sceneClear ? { scene: sceneClear.scene } : null,
+      changes: sceneClear?.changes ?? null,
+      defaultsPatch,
+      base,
+      order: historyOrder(),
+    }));
+  }
+
+  function saveBatch(updates) {
+    return runCommit(() => executeBatchPropertyCommit({
+      data, patchDocument, updates, order: historyOrder(),
+    }));
+  }
+
+  function removeBatch(ids) {
+    return runCommit(
+      () => executeBatchDelete({ data, patchDocument, ids, order: historyOrder() }),
+      '画板已删除，但清理布局失败。',
+    );
   }
 
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
     if (!entry || busy.current) return false;
-    const current = targetOf(data.canvas, entry.target);
-    const expected = redo ? entry.before : entry.after;
-    if (!current || Object.entries(expected).some(([key, value]) => !same(value, current[key] ?? null))) {
+    const check = planPropertyRestore(entry, data, redo);
+    if (!check.ok) {
       setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
       return true;
     }
-    const changes = { ...(redo ? entry.after : entry.before) };
-    if (changes.device && typeof changes.device === 'object' && current.device && typeof current.device === 'object') {
-      // 旧设备对象里的未知键会在服务端合并时保留，无需重新送入白名单校验。
-      changes.device = Object.fromEntries(Object.entries(changes.device).filter(([key, value]) =>
-        key === 'w' || key === 'h' || key.startsWith('x-') || !same(value, current.device[key])));
-    }
-    if (Object.hasOwn(changes, 'context') && changes.context && typeof changes.context === 'object' &&
-        current.context && typeof current.context === 'object') {
-      const nextContext = {};
-      for (const [key, value] of Object.entries(changes.context)) {
-        if (!same(value, current.context[key])) nextContext[key] = value;
+    busy.current = true;
+    setPending(true);
+    setNotice('');
+    void executePropertyRestore({ entry, data, patchDocument, redo }).then(outcome => {
+      if (outcome.ok) {
+        setHistory(old => commitPropertyHistory(old, entry, redo, historyOrder()));
+        onRestore?.(restoredSceneIds(entry, redo), entry, redo);
+      } else if (outcome.reason === 'stale') {
+        setNotice('文件已变化，无法安全地' + (redo ? '重做' : '撤销') + '这项修改。');
+      } else {
+        setNotice(writeMessage(outcome.result));
       }
-      for (const key of Object.keys(current.context)) {
-        if (!Object.hasOwn(changes.context, key)) nextContext[key] = null;
-      }
-      changes.context = nextContext;
-    }
-    void write(entry.target, changes, data.etags.canvas).then(result => {
-      if (!result.ok) setNotice(writeMessage(result));
-      else setHistory({
-        past: redo ? [...past, entry] : past.slice(0, -1),
-        future: redo ? future.slice(0, -1) : [...future, { ...entry, undone: historyOrder() }],
-      });
+    }).finally(() => {
+      busy.current = false;
+      setPending(false);
     });
     return true;
   }
 
   return {
-    save, restore, report: result => setNotice(writeMessage(result)), canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
-    undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone };
+    save, saveDefaults, saveBatch, removeBatch, restore, report: result => setNotice(writeMessage(result)),
+    canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
+    undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
+  };
 }
 
-function deviceValue(text) {
+export function deviceValue(text) {
   const size = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*[×x]\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$/i.exec(text);
   if (!size) {
     if (text.includes('×')) throw new Error('请输入有效的宽 × 高。');
@@ -184,9 +204,19 @@ function PropertyForm({ target, item, fields, etag, history, className, children
   }
 
   const value = key => draft?.values[key] ?? asText(draft?.base.item[key] ?? item[key]);
-  function field(key, { span } = {}) {
+  function clearKey(key) {
+    setErrors(old => ({ ...old, [key]: undefined, form: undefined }));
+    setDraft(old => {
+      if (!old?.values || !Object.hasOwn(old.values, key)) return old;
+      const values = { ...old.values };
+      delete values[key];
+      return Object.keys(values).length ? { ...old, values } : null;
+    });
+  }
+  function field(key, { span, showLabel } = {}) {
     const errorId = (target.scene ?? target.link) + '-' + key + '-error';
-    return <VStack gap={1} className={span === 2 ? 'ui-panel-grid-span-2' : undefined}>
+    return <VStack gap={showLabel ? 0.5 : 1} className={span === 2 ? 'ui-panel-grid-span-2' : undefined}>
+      {showLabel && <Text type="caption" color="tertiary" maxLines={1}>{fields[key].label}</Text>}
       <BoardField field={fields[key]} value={value(key)} onChange={next => change(key, next)}
         pending={history.pending} error={errors[key]} describedBy={errors[key] ? errorId : undefined} />
       {errors[key] && <Text id={errorId} type="caption" role="alert">{errors[key]}</Text>}
@@ -201,23 +231,45 @@ function PropertyForm({ target, item, fields, etag, history, className, children
     if (!Number.isFinite(base)) return;
     apply(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 }));
   }
-  function device({ board, data, stack, onSelect, onCategory, onOrientation }) {
+  function device({ board, data, stack, followingDefault, onSelect, onCategory, onOrientation, onFollowDefault, onSetAsDefault }) {
     const raw = draft?.values.device;
+    const hasDraftSize = raw !== undefined;
     const [w, h] = raw?.split('×').map(part => part.trim()) ?? [board.w, board.h];
+    const nonDeviceDirty = Boolean(draft && Object.keys(draft.values).some(key => key !== 'device'));
+    const defaultDevice = data.canvas.defaults?.device ?? 'phone';
+    const defaultGeometry = deviceGeometry({}, null, data.canvas.defaults, data.devices);
+    const canSetAsDefault = !history.pending && !nonDeviceDirty && (
+      hasDraftSize || (
+        !followingDefault && (
+          !same(item.device ?? defaultDevice, defaultDevice) ||
+          board.device.orientation !== defaultGeometry.orientation
+        )
+      )
+    );
     return <>
-      <DeviceSelector board={board} data={data} device={item.device ?? data.canvas.defaults?.device ?? 'phone'}
-        orientation={board.device.orientation} disabled={history.pending || dirty}
-        onSelect={onSelect} onCategory={onCategory} onOrientation={onOrientation} />
-      <div className="ui-board-dimensions ui-panel-grid-row">
-        <Field icon={<span aria-hidden="true">W</span>} aria-label="画板宽度" inputMode="decimal" value={w}
-          readOnly={history.pending}
-          onChange={event => change('device', event.target.value + ' × ' + h)}
-          onKeyDown={event => stepDimension(event, w, next => change('device', next + ' × ' + h))} />
-        <Field icon={<span aria-hidden="true">H</span>} aria-label="画板高度" inputMode="decimal" value={h ?? board.h}
-          readOnly={history.pending}
-          onChange={event => change('device', w + ' × ' + event.target.value)}
-          onKeyDown={event => stepDimension(event, h ?? board.h, next => change('device', w + ' × ' + next))} />
-      </div>
+      <DeviceSelector
+        device={item.device ?? defaultDevice}
+        customDevices={data.devices}
+        orientation={board.device.orientation}
+        isPc={board.device.isPc}
+        orientationLocked={board.device.orientationLocked}
+        width={w}
+        height={h ?? board.h}
+        hasDraftSize={hasDraftSize}
+        followingDefault={followingDefault}
+        canSetAsDefault={canSetAsDefault}
+        disabled={history.pending || nonDeviceDirty}
+        readOnly={history.pending}
+        onCategory={nextCategory => onCategory(nextCategory, () => clearKey('device'))}
+        onSelect={onSelect}
+        onOrientation={onOrientation}
+        onFollowDefault={() => onFollowDefault(() => clearKey('device'))}
+        onSetAsDefault={() => onSetAsDefault(raw, () => clearKey('device'), setErrors)}
+        onWidthChange={event => change('device', event.target.value + ' × ' + (h ?? board.h))}
+        onHeightChange={event => change('device', w + ' × ' + event.target.value)}
+        onWidthKeyDown={event => stepDimension(event, w, next => change('device', next + ' × ' + (h ?? board.h)))}
+        onHeightKeyDown={event => stepDimension(event, h ?? board.h, next => change('device', w + ' × ' + next))}
+      />
       {stack?.tabNotice && !(item.source?.kind === 'url' && item.context?.host !== 'browser' && isAppDevice(board?.device) &&
         data.runtime?.services?.find(s => s.id === item.source.service)?.container?.kind === 'app') &&
         <Text type="caption" className="ui-panel-grid-span-2" data-testid="tab-diagnostic">{stack.tabNotice}</Text>}
@@ -255,44 +307,97 @@ export function HistoryActions({ history, subject = '属性修改' }) {
 
 export function BoardProperties({ data, id, boards, bridges, history, oversizedServices }) {
   const [expanded, setExpanded] = usePanelState('miyoo-board-property-groups', boardGroups);
-  const [customPreset, setCustomPreset] = useState(false);
-  const [sizeDialog, setSizeDialog] = useState(null);
   const stack = useAppStackState(bridges, id);
   const item = data.canvas.scenes?.find(scene => scene.id === id);
   if (!item) return null;
   const etag = data.etags.canvas;
   const board = boards.get(id);
-  const links = (data.canvas.links ?? []).filter(link => link.from === id || link.to === id);
+  const followingDefault = !item.device && !item.context?.orientation;
   const section = (title, content) => <InspectorSection title={title} expanded={expanded.includes(title)}
     onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}>
     {content}
   </InspectorSection>;
   async function saveDevice(device, base) {
     const result = await history.save({ scene: id }, { device }, base);
-    setSizeDialog(null);
     if (!result.ok) history.report(result);
   }
   async function saveOrientation(orientation) {
     if (orientation === board.device.orientation) return;
     const base = { item, etag };
     const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
-    const next = orientation === defaultOrientation && !item.context?.orientation ? null : orientation;
+    if (!item.device) {
+      const currentDevice = data.canvas.defaults?.device ?? 'phone';
+      const changes = {
+        device: currentDevice,
+        context: { orientation: orientation === defaultOrientation ? null : orientation },
+      };
+      const result = await history.save({ scene: id }, changes, base);
+      if (!result.ok) history.report(result);
+      return;
+    }
+    const next = orientation === defaultOrientation ? null : orientation;
     const result = await history.save({ scene: id }, { context: { orientation: next } }, base);
     if (!result.ok) history.report(result);
   }
-  function selectDevice(next) {
-    const base = { item, etag };
-    setCustomPreset(next === customPresetOption);
-    if (next === customPresetOption) return;
-    if (next === customSize) setSizeDialog(base);
-    else void saveDevice(next, base);
+  async function followDefault(clearDeviceDraft) {
+    clearDeviceDraft?.();
+    if (followingDefault) return;
+    const changes = { device: null };
+    if (item.context?.orientation !== undefined) changes.context = { orientation: null };
+    const result = await history.save({ scene: id }, changes, { item, etag });
+    if (!result.ok) history.report(result);
   }
-  async function selectCategory(nextCategory) {
-    const currentCategory = categoryForDevice(item.device ?? data.canvas.defaults?.device ?? 'phone', data.devices);
+  async function setAsDefault(rawDraftDevice, clearDeviceDraft, setDeviceErrors) {
+    let nextDevice = item.device ?? data.canvas.defaults?.device ?? 'phone';
+    let nextOrientation;
+    if (rawDraftDevice !== undefined) {
+      const trimmed = rawDraftDevice.trim();
+      if (!trimmed) {
+        setDeviceErrors?.({ device: '请输入有效的宽 × 高。' });
+        return;
+      }
+      try {
+        nextDevice = deviceValue(trimmed);
+      } catch (error) {
+        setDeviceErrors?.({ device: error.message });
+        return;
+      }
+      nextOrientation = null;
+    } else {
+      const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
+      nextOrientation = (board.device.isPc || board.device.orientationLocked)
+        ? null
+        : (board.device.orientation === defaultOrientation ? null : board.device.orientation);
+    }
+    const sceneClear = followingDefault ? null : {
+      scene: id,
+      changes: {
+        device: null,
+        ...(item.context?.orientation !== undefined ? { context: { orientation: null } } : {}),
+      },
+    };
+    const result = await history.saveDefaults({ device: nextDevice, orientation: nextOrientation }, sceneClear, { item, etag });
+    if (result.ok) clearDeviceDraft?.();
+    else history.report(result);
+  }
+  function selectDevice(next) {
+    void saveDevice(next, { item, etag });
+  }
+  async function selectCategory(nextCategory, clearDeviceDraft) {
+    const currentDevice = item.device ?? data.canvas.defaults?.device ?? 'phone';
+    const currentCategory = deviceSelectorCategory(currentDevice, data.devices);
+    clearDeviceDraft?.();
     if (nextCategory === currentCategory) return;
-    setCustomPreset(false);
+    if (nextCategory === 'custom') {
+      const changes = { device: { w: Math.round(board.w), h: Math.round(board.h) } };
+      if (item.context?.orientation) changes.context = { orientation: null };
+      const result = await history.save({ scene: id }, changes, { item, etag });
+      if (!result.ok) history.report(result);
+      return;
+    }
+    const prevBaseCategory = categoryForDevice(currentDevice, data.devices);
     const changes = { device: defaultDeviceForCategory(nextCategory) };
-    if (currentCategory === 'pc' && nextCategory !== 'pc' && item.context?.orientation) {
+    if (prevBaseCategory === 'pc' && nextCategory !== 'pc' && item.context?.orientation) {
       changes.context = { orientation: null };
     }
     const result = await history.save({ scene: id }, changes, { item, etag });
@@ -301,92 +406,15 @@ export function BoardProperties({ data, id, boards, bridges, history, oversizedS
   return <VStack gap={0} className="inspector-fields ui-board-properties">
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device }) => <>
-        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status')}{field('theme')}</div></>)}
-        {section('设备', <>{device({ board, data, stack, onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation })}{customPreset && field('device', { span: 2 })}</>)}
+        {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div></>)}
+        {section('设备', device({
+          board, data, stack, followingDefault,
+          onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,
+          onFollowDefault: followDefault, onSetAsDefault: setAsDefault,
+        }))}
       </>}
     </PropertyForm>
-    {section('连线', links.length ? links.map(link => <PropertyForm key={link.id} className="ui-panel-grid-span-2" target={{ link: link.id }}
-      item={link} fields={linkFields} etag={etag} history={history}>
-      {({ field }) => <>
-        <Text type="caption" color="tertiary">{(boards.get(link.from)?.title ?? link.from) + ' → ' + (boards.get(link.to)?.title ?? link.to)}</Text>
-        {field('label')}
-      </>}
-    </PropertyForm>) : <Text type="caption" className="ui-panel-grid-span-2" color="tertiary">暂无连线</Text>)}
-    {sizeDialog && <SizeDialog size={board} pending={history.pending} onClose={() => setSizeDialog(null)}
-      onApply={next => saveDevice(next, sizeDialog)} />}
   </VStack>;
 }
 
-const customSize = ':custom';
-const customPresetOption = ':custom-preset';
-const deviceCategories = [
-  { value: 'mobile', label: '移动端' },
-  { value: 'tablet', label: '平板' },
-  { value: 'pc', label: 'PC' },
-];
-const orientationOptions = [
-  { value: 'portrait', label: '竖屏' },
-  { value: 'landscape', label: '横屏' },
-];
-const presetName = id => Object.hasOwn(devicePresets, id) ? devicePresets[id].label : id;
-const optionFor = ([id, { w, h }]) => ({ label: `${presetName(id)} · ${w} × ${h}`, value: id });
-const isSize = value => /^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 4096;
-
-function SizeDialog({ size, pending, onClose, onApply }) {
-  const id = useId();
-  const [width, setWidth] = useState(() => String(Math.round(size.w)));
-  const [height, setHeight] = useState(() => String(Math.round(size.h)));
-  const [validate, setValidate] = useState(false);
-  const status = { type: 'error', message: '请输入 1 到 4096 的整数。' };
-  return <PreviewDialog title="自定义画板尺寸" onClose={onClose} purpose="form" width={360}
-    footer={<>
-      <Button label="取消" size="sm" onClick={onClose} />
-      <Button label="应用尺寸" size="sm" type="submit" form={id} variant="primary" isLoading={pending} />
-    </>}>
-    <form id={id} onSubmit={event => {
-      event.preventDefault();
-      setValidate(true);
-      if (!pending && isSize(width) && isSize(height)) void onApply({ w: Number(width), h: Number(height) });
-    }}>
-      <HStack gap={2} align="start">
-        <TextInput label="宽度（px）" inputMode="numeric" width="100%" value={width} onChange={setWidth}
-          status={validate && !isSize(width) ? status : undefined} statusVariant="detached" />
-        <TextInput label="高度（px）" inputMode="numeric" width="100%" value={height} onChange={setHeight}
-          status={validate && !isSize(height) ? status : undefined} statusVariant="detached" />
-      </HStack>
-    </form>
-  </PreviewDialog>;
-}
-
-function DeviceSelector({ board, data, device, orientation, disabled, onSelect, onCategory, onOrientation }) {
-  const category = categoryForDevice(device, data.devices);
-  const defaults = listedPresetsForCategory(category);
-  const profile = Object.entries(data.devices).filter(([id]) => !Object.hasOwn(devicePresets, id));
-  const sections = [
-    { type: 'section', title: deviceCategoryLabels[category] + '机型', options: defaults.map(optionFor) },
-    ...(profile.length ? [{ type: 'section', title: '项目预设', options: profile.map(optionFor) }] : []),
-    { type: 'divider' },
-    { value: customSize, label: '自定义尺寸…' },
-    { value: customPresetOption, label: '输入预设名…' },
-  ];
-  const inOptions = typeof device === 'string' &&
-    (defaults.some(([id]) => id === device) || profile.some(([id]) => id === device));
-  const value = inOptions ? device : '';
-  const placeholder = typeof device === 'string'
-    ? presetName(device)
-    : `${Math.round(device.w)} × ${Math.round(device.h)}`;
-  return <>
-    <Segmented label="设备类别" layout="fill" className="ui-panel-grid-span-2" options={deviceCategories} value={category}
-      isDisabled={disabled} onChange={onCategory} />
-    <Field icon={<Glyph name="Monitor" />} className="ui-board-select ui-panel-grid-span-2">
-      <Selector label="设备尺寸" isLabelHidden size="sm" variant="ghost" width="100%" value={value} options={sections}
-        renderValue={option => presetName(option.value)}
-        placeholder={placeholder}
-        isDisabled={disabled} onChange={onSelect} />
-    </Field>
-    {category !== 'pc' && !board.device.isPc && <div className="ui-panel-grid-span-2" title={board.device.orientationLocked ? 'iPhone Duo 不支持横竖屏切换' : undefined}>
-      <Segmented label="屏幕方向" layout="fill" options={orientationOptions}
-        value={orientation} isDisabled={disabled || Boolean(board.device.orientationLocked)} onChange={onOrientation} />
-    </div>}
-  </>;
-}
+export { DeviceSelector };

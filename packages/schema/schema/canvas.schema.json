@@ -21,6 +21,9 @@
         "device": {
           "$ref": "#/$defs/device"
         },
+        "orientation": {
+          "type": "string"
+        },
         "theme": {
           "type": "string"
         }

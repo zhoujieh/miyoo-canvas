@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useId, useRef } from 'react';
-import { Glyph, MorphGlyph } from './icons';
+import React, { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Glyph, MorphGlyph, PathGlyph } from './icons';
 import { Button, Dialog, HStack, IconButton, Text, Tooltip } from './controls';
 import './primitives.css';
 
@@ -98,17 +98,50 @@ export function ToolCapsule({ className, groups }) {
   </div>;
 }
 
-export function ToolButton({ label, icon, morph, size = 20, selected, className, ...props }) {
+export function ToolButton({ label, icon, morph, pathAnimate = false, animateState, size = 20, selected, className, onPointerEnter, ...props }) {
+  const [hoverTick, setHoverTick] = useState(0);
+  const disabled = Boolean(props.disabled || props['aria-disabled']);
+  const handlePointerEnter = event => {
+    onPointerEnter?.(event);
+    if (pathAnimate && !disabled && event.pointerType !== 'touch') {
+      setHoverTick(count => count + 1);
+    }
+  };
   const glyph = typeof icon === 'string'
-    ? (morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />)
+    ? (pathAnimate
+      ? <PathGlyph name={icon} size={size} morph={Boolean(morph)} morphKind={typeof morph === 'string' ? morph : undefined}
+          active={animateState ?? Boolean(selected)} trigger={hoverTick} />
+      : (morph ? <MorphGlyph kind={morph} name={icon} size={size} /> : <Glyph name={icon} size={size} />))
     : icon;
   return <IconButton tool className={className} label={label} aria-pressed={selected}
-    icon={glyph} {...props} />;
+    icon={glyph} onPointerEnter={pathAnimate || onPointerEnter ? handlePointerEnter : undefined} {...props} />;
 }
 
 export function Segmented({ label, options, value, onChange, isDisabled, layout, className }) {
   const ref = useRef(null);
   const selected = options.findIndex(option => option.value === value);
+  useLayoutEffect(() => {
+    const container = ref.current;
+    if (!container) return;
+    const syncThumb = () => {
+      const buttons = container.querySelectorAll('button[role="radio"]');
+      const active = selected >= 0 ? buttons[selected] : null;
+      if (!active || active.offsetWidth <= 0) {
+        container.style.removeProperty('--segment-thumb-offset');
+        container.style.removeProperty('--segment-thumb-width');
+        return;
+      }
+      const padStart = parseFloat(getComputedStyle(container).paddingInlineStart || getComputedStyle(container).paddingLeft || '0') || 0;
+      container.style.setProperty('--segment-thumb-offset', `${active.offsetLeft - padStart}px`);
+      container.style.setProperty('--segment-thumb-width', `${active.offsetWidth}px`);
+    };
+    syncThumb();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(syncThumb);
+    observer.observe(container);
+    for (const button of container.querySelectorAll('button[role="radio"]')) observer.observe(button);
+    return () => observer.disconnect();
+  }, [selected, options]);
   const select = index => {
     onChange(options[index].value);
     ref.current.querySelectorAll('button')[index]?.focus();

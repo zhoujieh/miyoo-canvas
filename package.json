@@ -1,6 +1,6 @@
 {
   "name": "miyoo-ux-canvas",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -19,6 +19,8 @@
     "test:e2e": "npm run test:e2e:full",
     "test:e2e:quick": "npm run build && node packages/canvas/e2e/runner.mjs --quick",
     "test:e2e:full": "npm run build && node packages/canvas/e2e/runner.mjs --full",
+    "test:e2e:only": "npm run build && node packages/canvas/e2e/runner.mjs --only",
+    "test:e2e:tier": "npm run build && node packages/canvas/e2e/runner.mjs --tier",
     "start": "node packages/server/server.mjs",
     "mcp": "node packages/mcp/server.mjs",
     "preview": "node scripts/preview.mjs",

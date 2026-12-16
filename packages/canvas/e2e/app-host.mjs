@@ -146,12 +146,12 @@ try {
         document.querySelector('[data-board="b-app"] .board-title')?.click();
       });
       await b.focus(plane);
-      await b.key('v');
+      if (!await b.query(plane + '[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
       await b.wait(plane + '[data-mode="edit"]');
       await b.wait(inspector);
       await b.wait('.ui-board-properties [aria-label="画板宽度"]');
       await b.focus(plane);
-      await b.key('z');
+      await b.key('v');
       await b.wait(plane + '[data-mode="preview"]');
       await b.wait(topFrameSelector + '[data-interactive="true"]');
     };
@@ -227,7 +227,7 @@ try {
 
     const readPropertiesStatus = async () => {
       await b.focus(plane);
-      await b.key('v');
+      if (!await b.query(plane + '[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
       await b.wait(plane + '[data-mode="edit"]');
       await b.wait(inspector);
       await b.wait('.ui-board-properties [aria-label="画板宽度"]');
@@ -236,7 +236,7 @@ try {
         tab: document.querySelector('[data-testid="tab-diagnostic"]')?.textContent ?? null,
       }));
       await b.focus(plane);
-      await b.key('z');
+      await b.key('v');
       await b.wait(plane + '[data-mode="preview"]');
       await b.wait(topFrameSelector + '[data-interactive="true"]');
       return info;

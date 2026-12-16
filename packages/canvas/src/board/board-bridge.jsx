@@ -18,6 +18,27 @@ export const PageRecovery = createContext(null);
 
 const channel = 'miyoo-bridge/1';
 const noopSubscribe = () => () => {};
+const CANVAS_ZOOM_MIN_FACTOR = 0.25;
+const CANVAS_ZOOM_MAX_FACTOR = 4;
+
+/**
+ * 校验并归一化来自被代理画板的 canvas-zoom 消息，防止非有限数值污染相机状态。
+ */
+export function sanitizeCanvasZoomMessage(data) {
+  if (!data || typeof data !== 'object') return null;
+  if (!Number.isFinite(data.x) || !Number.isFinite(data.y)) return null;
+  const dx = Number.isFinite(data.dx) ? data.dx : 0;
+  const dy = Number.isFinite(data.dy) ? data.dy : 0;
+  if (data.factor !== undefined) {
+    if (!Number.isFinite(data.factor) || data.factor <= 0) return null;
+    const factor = Math.max(CANVAS_ZOOM_MIN_FACTOR, Math.min(CANVAS_ZOOM_MAX_FACTOR, data.factor));
+    return { type: 'canvas-zoom', x: data.x, y: data.y, factor, dx, dy };
+  }
+  if (!Number.isFinite(data.deltaY)) return null;
+  const deltaMode = data.deltaMode === 1 || data.deltaMode === 2 ? data.deltaMode : 0;
+  const pageHeight = Number.isFinite(data.pageHeight) && data.pageHeight > 0 ? data.pageHeight : 0;
+  return { type: 'canvas-zoom', x: data.x, y: data.y, deltaY: data.deltaY, deltaMode, pageHeight, dx, dy };
+}
 
 function toStackSnapshot(stack) {
   if (!stack) return null;
@@ -240,6 +261,36 @@ export function useBridgeShell(bridges, id) {
   return useSyncExternalStore(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
 
+/**
+ * Subscribe an inspection callback across all currently mounted ready frames
+ * and automatically attach/detach as frames mount or unmount.
+ */
+export function subscribeAllBridgeInspections(bridges, listener) {
+  const subscriptions = new Map();
+  const sync = () => {
+    const liveFrames = new Set();
+    for (const [boardId, frame] of bridges.entries()) {
+      if (!frame?.documentKey) continue;
+      liveFrames.add(frame);
+      if (subscriptions.has(frame)) continue;
+      subscriptions.set(frame, frame.subscribeInspection(message => listener(boardId, frame, message)));
+    }
+    for (const [frame, unsub] of subscriptions) {
+      if (!liveFrames.has(frame)) {
+        unsub();
+        subscriptions.delete(frame);
+      }
+    }
+  };
+  sync();
+  const stopBridges = bridges.subscribe(sync);
+  return () => {
+    stopBridges();
+    for (const unsub of subscriptions.values()) unsub();
+    subscriptions.clear();
+  };
+}
+
 function validState(state, sandboxed) {
   return state && state.sandboxed === sandboxed && typeof state.route === 'string' &&
     Number.isFinite(state.scrollX) && Number.isFinite(state.scrollY) &&
@@ -441,10 +492,16 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       }
       const type = data.released === true ? 'comment-pointer-release' : data.type;
       for (const listener of inspectionListeners) listener({ type, point });
-    } else if (['inspect-select', 'shortcut', 'annotation-add'].includes(data.type)) {
+    } else if (data.type === 'canvas-zoom') {
+      const sanitized = sanitizeCanvasZoomMessage(data);
+      if (!sanitized) return;
+      for (const listener of inspectionListeners) listener(sanitized);
+    } else if (['inspect-select', 'shortcut', 'annotation-add', 'follow-link'].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'space' && typeof data.active === 'boolean') {
-      setSpace(data.active);
+      const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;
+      if (!keepSpace) setSpace(data.active);
+      for (const listener of inspectionListeners) listener(data);
     } else if (data.type === 'contextmenu' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
       const rect = iframe.getBoundingClientRect();
       iframe.closest('[data-board-surface]')?.dispatchEvent(new MouseEvent('contextmenu', {

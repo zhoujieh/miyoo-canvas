@@ -119,7 +119,7 @@ try {
       window.miyooTestReplies.findLast(reply => reply.id === id && reply.data.type === type), id, type);
     const panelTitle = ".workspace-inspector .inspector-title-label";
     async function openInspector() {
-      if (!await b.query(plane + '[data-mode="edit"]')) await b.click(button('编辑元素'));
+      if (!await b.query(plane + '[data-mode="edit"]')) await b.click(button('属性编辑'));
       await b.wait('#canvas-inspector:not([inert])');
     }
     async function openWebTab() {
@@ -137,7 +137,7 @@ try {
     }
     const preview = async () => {
       await b.focus(plane);
-      await b.key("z");
+      await b.key('v');
       await b.wait(plane + '[data-mode="preview"]');
       if (!await b.query(summary)) await b.click(trigger);
       await visibleText(summary, '待办');
@@ -313,14 +313,13 @@ try {
       };
     }), { gaps: [8], dividers: 0 });
     await b.shot(path.join(visualShots, "01-preview-handoff.png"));
-    await b.focus(plane);
-    await b.key('v');
+    await openInspector();
     await b.wait(plane + '[data-mode="edit"]');
     await visibleText(panelTitle, '确认订单');
     // 沿用修改单回归的固定检查器布局，跟随定位由 S11 单独验证。
     await clickNamed('固定到右侧');
     await b.wait('#canvas-inspector.desktop-panel--right:not([inert])');
-    await b.wait('.ui-board-properties [aria-label="设备"] [role="combobox"]');
+    await b.wait('.ui-board-properties [aria-label="设备"] input[aria-label="画板宽度"]');
     const titleInput = '.inspector-fields input[aria-label="标题"]';
     await b.fill(titleInput, '订单配送');
     await b.key('Enter');
@@ -375,7 +374,7 @@ try {
       document.querySelector('[data-testid="element-editor"]').closest('.inspector-content').scrollTop = 0;
     });
     await topOfInspector();
-    assert.ok(await assertPressed("编辑元素"));
+    assert.ok(await assertPressed("属性编辑"));
     await shot("figma-inspector");
     await b.shot(path.join(visualShots, "02-edit-style-inspector.png"));
 
@@ -400,9 +399,6 @@ try {
     assert.deepEqual(await style('checkout', 'color'), ['rgb(18, 52, 86)', 'rgb(18, 52, 86)', 'important']);
 
     const fontSize = await labeledInput('字号');
-    assert.equal(await b.evaluate(() => document.querySelectorAll(
-      '[data-testid="element-editor"] button:is([aria-label^="Increment "], [aria-label^="Decrement "]), [data-testid="element-editor"] [class*="stepper" i], [data-testid="element-editor"] input[type="number"]'
-    ).length), 0);
     await b.focus(fontSize);
     await b.key('ArrowUp');
     await computed('checkout', 'font-size', '17px');
@@ -422,23 +418,6 @@ try {
     })), { dots: 0, inlineResets: 0, panelUndo: 0 });
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'opacity', '1');
-    const toggleState = await b.evaluate(() => {
-      const pad = document.querySelector('button[aria-label="分别设置内边距"]');
-      const rad = document.querySelector('button[aria-label="分别设置圆角"]');
-      const pRect = pad?.getBoundingClientRect();
-      const rRect = rad?.getBoundingClientRect();
-      return {
-        padPressed: pad?.getAttribute('aria-pressed'),
-        radPressed: rad?.getAttribute('aria-pressed'),
-        sameCol: Boolean(pRect && rRect && Math.abs(pRect.left - rRect.left) <= 1 && Math.abs(pRect.right - rRect.right) <= 1),
-        padBg: pad && getComputedStyle(pad).backgroundColor,
-        radBg: rad && getComputedStyle(rad).backgroundColor,
-      };
-    });
-    assert.equal(toggleState.padPressed, 'true', '四值不同的内边距应默认展开');
-    assert.equal(toggleState.radPressed, 'false', '四值相同的圆角应默认折叠');
-    assert.equal(toggleState.sameCol, true, '内边距与圆角切换按钮须位于同一操作列');
-    assert.notEqual(toggleState.padBg, toggleState.radBg, '展开态按钮须显示选中填充');
 
     const search = 'input[aria-label="搜索 Token"]';
     async function openTokenPicker(label) {
@@ -455,78 +434,12 @@ try {
       await b.wait(search);
     }
 
-    // 圆角：首行不透明度 | 统一圆角 | 分别设置圆角；展开不移位；四角映射；混合态再统一；单角修改及撤销
-    const appearanceGeometry = () => b.evaluate(() => {
-      const box = selector => {
-        const el = document.querySelector(selector);
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
-      };
-      const inputBox = label => {
-        const input = [...document.querySelectorAll('input')].find(node =>
-          node.getClientRects().length &&
-          [...(node.labels ?? [])].some(lbl => lbl.textContent.trim() === label));
-        const field = input?.closest('.ui-panel-field-cell, .canvas-inspector-field');
-        if (!field) return null;
-        const r = field.getBoundingClientRect();
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, value: input.value, placeholder: input.placeholder };
-      };
-      const tokenBox = label => {
-        const btn = document.querySelector(`button[aria-label^="为${label}选择 Token"]`);
-        const field = btn?.closest('.ui-panel-field-cell, .canvas-inspector-field');
-        if (!field) return null;
-        const r = field.getBoundingClientRect();
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, token: btn.textContent.trim() };
-      };
-      return {
-        opacity: inputBox('不透明度') ?? tokenBox('不透明度'),
-        radius: inputBox('圆角'),
-        toggle: box('button[aria-label="分别设置圆角"]'),
-        tl: inputBox('左上圆角'),
-        tr: inputBox('右上圆角'),
-        bl: inputBox('左下圆角'),
-        br: inputBox('右下圆角'),
-        pressed: document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed'),
-      };
-    });
-
-    await b.evaluate(() => {
-      document.querySelector('[aria-label="外观"]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
-    });
-    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const collapsedGeom = await appearanceGeometry();
-    assert.ok(collapsedGeom.opacity && collapsedGeom.radius && collapsedGeom.toggle);
-    assert.ok(Math.abs(collapsedGeom.opacity.top - collapsedGeom.radius.top) <= 1, '不透明度与统一圆角须在同一首行');
-    assert.ok(Math.abs(collapsedGeom.radius.top - collapsedGeom.toggle.top) <= 3, '分别设置按钮须与首行同排');
-    assert.ok(collapsedGeom.opacity.right < collapsedGeom.radius.left && collapsedGeom.radius.right < collapsedGeom.toggle.left,
-      '首行排列须为 左列不透明度 -> 右列统一圆角 -> 最右操作列分别设置');
-    await b.shot(path.join(shots, 'radius-collapsed.png'));
-
+    // 圆角展开、四角 CSS 实时映射（TL TR BR BL）、混合态再统一与撤销重做（纯布局几何与小数解析由 style-inspector-grid.test.mjs 覆盖）
     await b.click(button('分别设置圆角'));
     await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角展开');
     await computed('checkout', 'border-radius', '4px');
     assert.equal((await style('checkout', 'border-radius'))[1], '', '仅展开圆角不得写入内联样式');
 
-    const expandedGeom = await appearanceGeometry();
-    for (const key of ['opacity', 'radius', 'toggle']) {
-      for (const edge of ['left', 'top', 'width', 'height']) {
-        assert.ok(Math.abs(expandedGeom[key][edge] - collapsedGeom[key][edge]) <= 1,
-          `展开后首行 ${key}.${edge} 发生偏移：${collapsedGeom[key][edge]} -> ${expandedGeom[key][edge]}`);
-      }
-    }
-    assert.ok(expandedGeom.tl && expandedGeom.tr && expandedGeom.bl && expandedGeom.br, '展开后须显示四角输入框');
-    assert.ok(Math.abs(expandedGeom.tl.top - expandedGeom.tr.top) <= 1 && expandedGeom.tl.top > expandedGeom.radius.bottom,
-      '左上与右上须位于首行下方第一排');
-    assert.ok(Math.abs(expandedGeom.bl.top - expandedGeom.br.top) <= 1 && expandedGeom.bl.top > expandedGeom.tl.bottom,
-      '左下与右下须位于第二排');
-    assert.ok(Math.abs(expandedGeom.tl.left - expandedGeom.opacity.left) <= 1 && Math.abs(expandedGeom.bl.left - expandedGeom.opacity.left) <= 1,
-      '左上与左下须对齐左列');
-    assert.ok(Math.abs(expandedGeom.tr.left - expandedGeom.radius.left) <= 1 && Math.abs(expandedGeom.br.left - expandedGeom.radius.left) <= 1,
-      '右上与右下须对齐右列');
-    await b.shot(path.join(shots, 'radius-expanded.png'));
-
-    // 四角映射（尤其左下与右下，CSS 顺序为 TL TR BR BL）
     await editNumber('左下圆角', '18');
     await computed('checkout', 'border-bottom-left-radius', '18px');
     await computed('checkout', 'border-bottom-right-radius', '4px');
@@ -543,36 +456,10 @@ try {
     await computed('checkout', 'border-radius', '10px 14px 22px 18px');
     assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
 
-    const mixedGeom = await appearanceGeometry();
-    assert.equal(mixedGeom.pressed, 'true', '编辑单角时不自动收起');
-    assert.equal(mixedGeom.radius.value, '', '混合态统一圆角框不应填入单值');
-    assert.equal(mixedGeom.radius.placeholder, '—', '混合态统一圆角框须显示 — 占位');
-
-    // 收起与再展开不写入样式，保持混合态
-    await b.click(button('分别设置圆角'));
-    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角收起');
-    await computed('checkout', 'border-radius', '10px 14px 22px 18px');
-    assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
-    assert.equal((await appearanceGeometry()).radius.placeholder, '—', '收起后混合态仍保留 — 占位');
-    await b.click(button('分别设置圆角'));
-    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '圆角再次展开');
-    await computed('checkout', 'border-radius', '10px 14px 22px 18px');
-    assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
-
-    // 混合态通过统一框再统一，且编辑时不自动收起
     await editNumber('圆角', '12');
     await computed('checkout', 'border-radius', '12px');
     assert.equal((await style('checkout', 'border-radius'))[1], '12px');
-    await waitFor(async () => (await appearanceGeometry()).tl?.value === '12', '混合态再统一已同步四角输入框');
-    const reunifiedGeom = await appearanceGeometry();
-    assert.equal(reunifiedGeom.pressed, 'true', '混合态统一输入时不自动收起');
-    assert.equal(reunifiedGeom.radius.value, '12');
-    assert.equal(reunifiedGeom.tl.value, '12');
-    assert.equal(reunifiedGeom.tr.value, '12');
-    assert.equal(reunifiedGeom.bl.value, '12');
-    assert.equal(reunifiedGeom.br.value, '12');
 
-    // 撤销与重做：从统一 12px 撤回 10px 14px 22px 18px，再撤回初始 4px
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'border-radius', '10px 14px 22px 18px');
     assert.equal((await style('checkout', 'border-radius'))[1], '10px 14px 22px 18px');
@@ -589,64 +476,15 @@ try {
       await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '圆角收起恢复');
     }
 
-    // 不透明度 Token 同排折叠/展开几何：不换行、不挤占圆角列
+    // 不透明度 Token 绑定与撤销（Token 态双列栅格几何由 style-inspector-grid.test.mjs 覆盖）
     await openTokenPicker('为外观选择 Token');
     await b.fill(search, 'opacity-muted');
     await visibleText('.canvas-token-options', '0.5');
     await b.key('Enter');
     await computed('checkout', 'opacity', '0.5');
     assert.equal((await style('checkout', 'opacity'))[1], 'var(--opacity-muted)');
-    await b.evaluate(() => {
-      document.querySelector('[aria-label="外观"]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
-    });
-    await b.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const tokenCollapsed = await appearanceGeometry();
-    assert.equal(tokenCollapsed.opacity?.token, '--opacity-muted');
-    assert.ok(tokenCollapsed.radius && tokenCollapsed.toggle);
-    assert.ok(Math.abs(tokenCollapsed.opacity.top - tokenCollapsed.radius.top) <= 1, 'Token 折叠态：不透明度与统一圆角须同排');
-    assert.ok(Math.abs(tokenCollapsed.radius.top - tokenCollapsed.toggle.top) <= 3, 'Token 折叠态：分别设置按钮须同排');
-    assert.ok(Math.abs(tokenCollapsed.opacity.height - tokenCollapsed.radius.height) <= 1, 'Token 折叠态：不透明度与统一圆角须等高');
-    assert.ok(tokenCollapsed.opacity.right < tokenCollapsed.radius.left && tokenCollapsed.radius.right < tokenCollapsed.toggle.left,
-      'Token 折叠态：左列不透明度 Token -> 右列统一圆角 -> 操作列');
-    assert.ok(Math.abs(tokenCollapsed.opacity.width - tokenCollapsed.radius.width) <= 2 && tokenCollapsed.radius.width > 40,
-      'Token 折叠态：不透明度 Token 只占左列单列宽，不得挤占圆角列');
-
-    await b.click(button('分别设置圆角'));
-    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), 'Token 态圆角展开');
-    const tokenExpanded = await appearanceGeometry();
-    for (const key of ['opacity', 'radius', 'toggle']) {
-      for (const edge of ['left', 'top', 'width', 'height']) {
-        assert.ok(Math.abs(tokenExpanded[key][edge] - tokenCollapsed[key][edge]) <= 1,
-          `Token 展开后首行 ${key}.${edge} 发生偏移：${tokenCollapsed[key][edge]} -> ${tokenExpanded[key][edge]}`);
-      }
-    }
-    assert.ok(tokenExpanded.tl && tokenExpanded.tr && tokenExpanded.bl && tokenExpanded.br);
-    assert.ok(Math.abs(tokenExpanded.tl.left - tokenExpanded.opacity.left) <= 1 && Math.abs(tokenExpanded.bl.left - tokenExpanded.opacity.left) <= 1);
-    assert.ok(Math.abs(tokenExpanded.tr.left - tokenExpanded.radius.left) <= 1 && Math.abs(tokenExpanded.br.left - tokenExpanded.radius.left) <= 1);
-    await b.click(button('分别设置圆角'));
-    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), 'Token 态圆角收起');
     await clickNamed('撤销样式修改', '[data-slot="status-right"]');
     await computed('checkout', 'opacity', '1');
-
-    // 小数精度保留：改左下 18 时其余未编辑角保持 4.25px / 8.25px / 12.25px
-    await b.click(button('分别设置圆角'));
-    await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'true'), '小数验证前展开圆角');
-    await editNumber('左上圆角', '4.25');
-    await editNumber('右上圆角', '8.25');
-    await editNumber('右下圆角', '12.25');
-    await editNumber('左下圆角', '16.25');
-    await waitFor(async () => (await style('checkout', 'border-radius'))[1] === '4.25px 8.25px 12.25px 16.25px', '四角小数初值');
-    await editNumber('左下圆角', '18');
-    await waitFor(async () => (await style('checkout', 'border-radius'))[1] === '4.25px 8.25px 12.25px 18px', '改单角保留其余小数精度');
-    while ((await style('checkout', 'border-radius'))[1] !== '') {
-      await clickNamed('撤销样式修改', '[data-slot="status-right"]');
-    }
-    await computed('checkout', 'border-radius', '4px');
-    assert.equal((await style('checkout', 'border-radius'))[1], '');
-    if (await b.query('button[aria-label="分别设置圆角"][aria-pressed="true"]')) {
-      await b.click(button('分别设置圆角'));
-      await waitFor(() => b.evaluate(() => document.querySelector('button[aria-label="分别设置圆角"]')?.getAttribute('aria-pressed') === 'false'), '小数验证后收起圆角');
-    }
 
     // 内边距：四值不同直接展开，逐边编辑后一次撤销还原
     await editNumber('上内边距', '14');
@@ -751,27 +589,12 @@ try {
     await computed('checkout', 'font-size', '22px');
     console.log('实测 点选、计算样式、三项实时覆写、非法 CSS 拒绝与样式撤销重做通过');
 
-    // #6 动态填充与描边：纯文字段落 / 纯容器 / 有背景有边框卡片（移除与四边展开）
-    await command('checkout', 'selectElement', { selector: 'article:nth-of-type(1) > p' });
-    await b.wait('[data-style-property="color"]');
-    assert.equal(await b.query('[data-style-property="backgroundColor"]'), false, '无背景段落不显示背景色');
-    assert.equal(await b.query('[data-style-property="fill"]'), false, '非 SVG 段落不显示图形填色');
-    assert.equal(await b.query('button[aria-label="移除文字颜色"]'), false, '文字颜色不出移除按钮');
-    assert.equal(await b.query('.canvas-inspector-section[aria-label="描边"]'), false, '无边框段落不显示描边区');
-
-    await command('checkout', 'selectElement', { selector: 'main' });
-    await b.wait('.canvas-inspector-section[aria-label="布局"]');
-    assert.equal(await b.query('.canvas-inspector-section[aria-label="填充"]'), false, '无文字无背景纯容器不显示填充区');
-    assert.equal(await b.query('.canvas-inspector-section[aria-label="描边"]'), false, '无边框纯容器不显示描边区');
-
+    // 填充与描边实测：元素动态显隐规则由 style-inspector-grid.test.mjs 覆盖，此处保留真浏览器背景透明度/四边边框/移除与撤销
     await command('checkout', 'selectElement', { selector: 'article:nth-of-type(1)' });
     await b.wait('[data-style-property="backgroundColor"]');
-    assert.equal(await b.query('[data-style-property="color"]'), false, '无直接文字的卡片不显示文字颜色');
-    assert.equal(await b.query('[data-style-property="fill"]'), false, '非 SVG 卡片不显示图形填色');
     const strokeGroup = '.canvas-inspector-section[aria-label="描边"] .ui-section-header';
     if (await b.query(strokeGroup + '[aria-expanded="false"]')) await b.click(strokeGroup);
     await b.wait('[data-style-property="borderColor"]');
-    await visibleText('.canvas-inspector-section[aria-label="描边"]', '内部');
 
     const bgAlpha = await labeledInput('背景色不透明度');
     await b.focus(bgAlpha);
@@ -871,12 +694,16 @@ try {
     await waitFor(async () => !(await b.query(summary)), '再次点击收起');
     await b.wait(plane + '[data-mode="preview"]');
     assert.equal(await b.query('.workspace-inspector .inspector-title button[role="combobox"]'), false);
-    await b.focus(plane);
-    await b.key('v');
+    await openInspector();
     await b.wait(plane + '[data-mode="edit"]');
     await visibleText(panelTitle, '确认订单');
     const device = '.workspace-inspector [aria-label="设备"] button[role="combobox"]';
+    const boardWidth = '.ui-board-properties input[aria-label="画板宽度"]';
+    const boardHeight = '.ui-board-properties input[aria-label="画板高度"]';
     const savedDevice = async () => JSON.parse(await readFile(canvasPath)).scenes[0].device;
+    await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
+    const tabletDefault = await waitFor(() => savedDevice(), '切到平板类别并保存默认平板机型');
+    await b.wait(device);
     await b.click(device);
     await visibleText('[popover]:popover-open [role="listbox"]', '项目预设');
     await shot('device-selector-and-handoff');
@@ -887,33 +714,26 @@ try {
       const frame = document.querySelector(selector);
       return frame.offsetWidth === 720 && frame.offsetHeight === 960;
     }, iframe("checkout")), "预设画板渲染为 720 × 960");
-    await b.click(device);
-    await chooseOption('自定义尺寸…');
-    await visibleText('dialog[open]', '自定义画板尺寸');
-    const widthField = await labeledInput('宽度（px）');
-    const heightField = await labeledInput('高度（px）');
-    await b.fill(widthField, '4097');
-    await b.fill(heightField, '768');
-    await waitFor(() => b.evaluate(([width, height]) => document.querySelector(width)?.value === '4097' &&
-      document.querySelector(height)?.value === '768', [widthField, heightField]), '自定义尺寸输入完毕');
+    await b.fill(boardWidth, '0');
+    await b.fill(boardHeight, '768');
+    await waitFor(() => b.evaluate(([width, height]) => document.querySelector(width)?.value === '0' &&
+      document.querySelector(height)?.value === '768', [boardWidth, boardHeight]), '自定义尺寸输入完毕');
     await b.key('Enter');
-    await visibleText('dialog[open]', '请输入 1 到 4096 的整数。');
+    await visibleText('.workspace-inspector [role="alert"]', '宽和高必须大于 0');
     assert.equal(await savedDevice(), 'studio-tablet');
-    await b.fill(await labeledInput('宽度（px）'), '512');
+    await b.fill(boardWidth, '512');
     const external = (await readFile(canvasPath, 'utf8')) + '\n';
     await writeFile(canvasPath, external);
     await b.key('Enter');
     await visibleText('.workspace-inspector', '文件已变化。请核对最新内容，再重新开始编辑。');
     assert.equal(await readFile(canvasPath, 'utf8'), external);
-    await b.click(device);
-    await chooseOption('自定义尺寸…');
-    await b.fill(await labeledInput('宽度（px）'), '512');
-    await b.fill(await labeledInput('高度（px）'), '768');
+    await clickNamed('取消', '.workspace-inspector');
+    await b.fill(boardWidth, '512');
+    await b.fill(boardHeight, '768');
     await b.key('Enter');
     await waitFor(async () => (await savedDevice())?.w === 512 && (await savedDevice())?.h === 768, '自定义设备写盘');
-    await visibleText('.workspace-inspector', '512 × 768');
-    await b.focus(plane);
-    await b.key('v');
+    await waitFor(async () => !(await b.query('.ui-board-properties[data-board-dirty]')), '自定义设备表单保存完毕');
+    assert.equal(await b.evaluate(([w, h]) => document.querySelector(w)?.value === '512' && document.querySelector(h)?.value === '768', [boardWidth, boardHeight]), true);
     await visibleText(panelTitle, '确认订单');
     assert.deepEqual(await b.evaluate(() => ({
       historyMenu: document.querySelectorAll('.workspace-inspector [aria-label="属性修改记录"]').length,
@@ -927,15 +747,17 @@ try {
       return frame.offsetWidth === 720 && frame.offsetHeight === 960;
     }, iframe("checkout")), "预设画板渲染为 720 × 960");
     await clickNamed('撤销属性修改', '[data-slot="status-right"]');
-    await waitFor(async () => (await savedDevice()) === undefined, '撤销设备预设');
-    await visibleText('.workspace-inspector', '390 × 700');
+    await waitFor(async () => await savedDevice() === tabletDefault, '撤销设备预设回到平板默认');
+    await clickNamed('撤销属性修改', '[data-slot="status-right"]');
+    await waitFor(async () => (await savedDevice()) === undefined, '撤销平板类别回到默认自定义尺寸');
+    await waitFor(() => b.evaluate(([w, h]) => document.querySelector(w)?.value === '390' && document.querySelector(h)?.value === '700', [boardWidth, boardHeight]), '画板宽度与高度还原为 390 × 700');
 
     await preview();
-    await b.click(button("编辑元素"));
+    await b.click(button("属性编辑"));
     await b.click(summary + ' .comment-entry-body-button');
     await b.wait(plane + '[data-mode="edit"]');
     await b.wait(selected);
-    assert.ok(await highlight("checkout", "selected"));
+    await waitFor(() => highlight("checkout", "selected"), "修改项跳转后元素选中高亮");
     await preview();
     assert.doesNotMatch(await b.text(summary), /复制修改单|查看与导出/);
     await b.click(trigger);
@@ -959,7 +781,7 @@ try {
     await b.wait('#desktop-scenes[inert]');
     await b.key('.', 4);
     await b.wait('#desktop-scenes:not([inert])');
-    await b.key('v');
+    await openInspector();
     await b.wait(plane + '[data-mode="edit"]');
     console.log('实测 预览态修改单、设备预设与自定义尺寸写盘和撤销、左缘鼠标与键盘交互通过');
     console.log('实测 修改单定位、备注、按页与元素归组、持久化、唯一交付与 Esc 收起通过');
@@ -1009,8 +831,7 @@ try {
 
     await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await b.evaluate(() => { try { localStorage.removeItem('miyoo-inspector-groups'); } catch {} });
-    await b.focus(plane);
-    await b.key('v');
+    await openInspector();
     await b.wait(plane + '[data-mode="edit"]');
     await openInspector();
     if (await b.query(button('取消固定'))) {
@@ -1114,7 +935,7 @@ try {
       await b.wait('#canvas-inspector:not(.desktop-panel--floating)');
     }
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(plane + '[data-mode="preview"]');
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
 

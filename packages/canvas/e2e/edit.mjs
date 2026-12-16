@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { start } from '../../server/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
+const smoke = process.argv.includes('--smoke');
 const artifacts = path.join(tmpdir(), 'miyoo-p3');
 const shots = path.join(artifacts, 'shots');
 const fixShots = path.join(tmpdir(), 'miyoo-p3-fix', 'shots');
@@ -27,7 +28,8 @@ const needle = item => item.scene === 'review-order' && item.id !== 'check-total
 const rawRead = file => readFile(file, 'utf8');
 const parse = async file => JSON.parse(await rawRead(file));
 
-await Promise.all([mkdir(shots, { recursive: true }), mkdir(fixShots, { recursive: true })]);
+await mkdir(artifacts, { recursive: true });
+if (!smoke) await Promise.all([mkdir(shots, { recursive: true }), mkdir(fixShots, { recursive: true })]);
 const temporary = await mkdtemp(path.join(artifacts, 'e2e-'));
 const project = path.join(temporary, 'project');
 const canvas = path.join(project, 'canvas', 'canvas.json');
@@ -47,8 +49,8 @@ const app = await start({ project, port: 0 });
 
 try {
   await withBrowser(path.join(temporary, 'chrome'), async b => {
-    const shot = name => b.shot(path.join(shots, name + '.png'));
-    const fixShot = (name, clip) => b.shot(path.join(fixShots, name + '.png'), clip);
+    const shot = name => smoke ? Promise.resolve() : b.shot(path.join(shots, name + '.png'));
+    const fixShot = (name, clip) => smoke ? Promise.resolve() : b.shot(path.join(fixShots, name + '.png'), clip);
     const replaceFile = async (file, raw) => {
       await writeFile(file + '.tmp', raw);
       await rename(file + '.tmp', file);
@@ -128,15 +130,15 @@ try {
     assert.equal(await b.evaluate(() => document.querySelector('[data-slot="status-agents"]').getBoundingClientRect().width), 0);
     await shot('p5a-preview');
     const originalRect = await planeRect();
-    await b.key('v');
+    await b.click(action('属性编辑'));
     await b.wait(inspectorPanel + ':not([inert])');
     assert.deepEqual(await planeRect(), originalRect);
     await shot('p5a-inspector');
     await b.click(action('关闭检查器'));
     await b.wait(inspectorPanel + '[inert]');
     assert.deepEqual(await planeRect(), originalRect);
-    await b.key('z');
-    await b.click(titleButton);
+    await b.key('v');
+    await b.click(scene + ' [data-testid="board-title-info"]');
     await b.wait(inspectorPanel + ':not([inert])');
     await b.key('Escape');
     await b.wait(inspectorPanel + '[inert]');
@@ -152,32 +154,34 @@ try {
     await b.wait('#desktop-scenes[inert]');
     await b.click(menuTrigger);
     await b.wait('#desktop-scenes:not([inert])');
-    await b.click(action('新建标签页'));
-    await selectMenuItem('需求文档');
-    await b.wait(canvasPanel + '[inert]');
-    assert.equal(await b.query(statusHelp), false);
-    assert.equal(await b.evaluate(sel => document.querySelector(sel) === window.miyooTestCanvasNode
-      && getComputedStyle(document.querySelector(sel).parentNode).opacity === '0', plane), true);
-    const documentPanel = '.workspace-tab-content:not([hidden])';
-    const tabById = '#workspace-tab-extension-1';
-    await b.fill('input[aria-label="文档标题"]', '本机需求');
-    await b.fill(documentPanel + ' textarea', '# Markdown 验收');
-    await b.click(documentPanel + ' button[data-variant="secondary"]');
-    await visibleText(documentPanel + ' .workspace-markdown h1', 'Markdown 验收');
-    await visibleText(tabById, '本机需求');
-    await shot('p5a-markdown');
-    await b.click(canvasTab);
-    assert.equal(await camera(), tabCamera);
-    assert.equal(await selectedBoard(), tabSelection);
-    await b.click(tabById);
-    await visibleText(documentPanel + ' .workspace-markdown h1', 'Markdown 验收');
-    const localMd = path.join(temporary, '本地需求.md');
-    await writeFile(localMd, '# 从本地读取');
-    const { root: dom } = await b.call('DOM.getDocument');
-    const { nodeId: fileInput } = await b.call('DOM.querySelector', { nodeId: dom.nodeId, selector: documentPanel + ' input[type="file"]' });
-    await b.call('DOM.setFileInputFiles', { files: [localMd], nodeId: fileInput });
-    await visibleText(documentPanel + ' .workspace-markdown h1', '从本地读取');
-    await visibleText(tabById, '本地需求');
+    if (!smoke) {
+      await b.click(action('新建标签页'));
+      await selectMenuItem('需求文档');
+      await b.wait(canvasPanel + '[inert]');
+      assert.equal(await b.query(statusHelp), false);
+      assert.equal(await b.evaluate(sel => document.querySelector(sel) === window.miyooTestCanvasNode
+        && getComputedStyle(document.querySelector(sel).parentNode).opacity === '0', plane), true);
+      const documentPanel = '.workspace-tab-content:not([hidden])';
+      const tabById = '#workspace-tab-extension-1';
+      await b.fill('input[aria-label="文档标题"]', '本机需求');
+      await b.fill(documentPanel + ' textarea', '# Markdown 验收');
+      await b.click(documentPanel + ' button[data-variant="secondary"]');
+      await visibleText(documentPanel + ' .workspace-markdown h1', 'Markdown 验收');
+      await visibleText(tabById, '本机需求');
+      await shot('p5a-markdown');
+      await b.click(canvasTab);
+      assert.equal(await camera(), tabCamera);
+      assert.equal(await selectedBoard(), tabSelection);
+      await b.click(tabById);
+      await visibleText(documentPanel + ' .workspace-markdown h1', 'Markdown 验收');
+      const localMd = path.join(temporary, '本地需求.md');
+      await writeFile(localMd, '# 从本地读取');
+      const { root: dom } = await b.call('DOM.getDocument');
+      const { nodeId: fileInput } = await b.call('DOM.querySelector', { nodeId: dom.nodeId, selector: documentPanel + ' input[type="file"]' });
+      await b.call('DOM.setFileInputFiles', { files: [localMd], nodeId: fileInput });
+      await visibleText(documentPanel + ' .workspace-markdown h1', '从本地读取');
+      await visibleText(tabById, '本地需求');
+    }
     const configuredIcon = '[data-scene-order-id="secondary-flow"] [data-glyph="LockKeyhole"]';
     await b.wait(configuredIcon);
     await b.click('[data-scene-order-id="secondary-flow"] .scene-nav-item');
@@ -185,9 +189,13 @@ try {
     await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
     await b.click('[data-scene-order-id="checkout-flow"] .scene-nav-item');
     await b.wait(titleButton);
-    await b.click(action('关闭 本地需求'));
-    assert.equal(await b.query(tabById), false);
-    console.log('实测 场景菜单收放和跨标签切场景、Markdown 粘贴与本地读取、画布节点与相机及选中状态保留、状态栏入口和按需检查器通过');
+    if (!smoke) {
+      await b.click(action('关闭 本地需求'));
+      assert.equal(await b.query('#workspace-tab-extension-1'), false);
+    }
+    console.log('实测 场景菜单收放和跨标签切场景' + (smoke ? '' : '、Markdown 粘贴与本地读取、画布节点与相机及选中状态保留') + '、状态栏入口和按需检查器通过');
+    let outsideBoard, titleRaw, addedRaw, editedRaw;
+    if (!smoke) {
     await focusBoard();
     await b.focus(plane);
     await b.key('c');
@@ -230,7 +238,7 @@ try {
     const added = await waitFor(async () => (await parse(annotations)).items.find(needle), '评论写盘');
     assert.deepEqual([added.text, added.author], ['P3 首行\n第二行', '本机作者']);
     assert.ok(Math.abs(added.point.x - 0.5) < 0.01 && Math.abs(added.point.y - 0.5) < 0.01);
-    const addedRaw = await rawRead(annotations);
+    addedRaw = await rawRead(annotations);
     const addedPin = '[data-annotation-pin-id="' + added.id + '"]';
     await b.wait(addedPin);
     const pinOffset = () => b.evaluate((pin, board) => {
@@ -250,7 +258,7 @@ try {
     await b.key('Enter');
     await waitFor(async () => (await parse(annotations)).items.find(needle).text === 'P3 已编辑', '编辑评论写盘');
     await waitFor(async () => !(await b.query(composer)), '编辑评论收起输入框');
-    const editedRaw = await rawRead(annotations);
+    editedRaw = await rawRead(annotations);
     assert.equal(editedRaw, addedRaw.replace('"P3 首行\\n第二行"', '"P3 已编辑"'));
     assert.equal(await b.query(replyComposer), false);
     await b.click('.canvas-inline-card .canvas-annotation-message');
@@ -289,7 +297,7 @@ try {
     const previousCamera = await camera();
     const previousSelection = await b.evaluate(() => document.querySelector('[data-selected="true"][data-board-surface]').closest('[data-board]').dataset.board);
     const started = performance.now();
-    const outsideBoard = testRaw.replace('"title": "异常与补充状态"', '"title": "来自外部的更新"');
+    outsideBoard = testRaw.replace('"title": "异常与补充状态"', '"title": "来自外部的更新"');
     await writeFile(canvas + '.tmp', outsideBoard);
     await rename(canvas + '.tmp', canvas);
     await visibleText('.workspace-scene-directory .scene-nav', '来自外部的更新');
@@ -391,14 +399,14 @@ try {
     await b.click(trigger);
     await waitFor(async () => !(await b.query(commentRow(localNote.id))), '恢复原评论夹具，缺失的历史记录可收起');
     await b.focus(plane);
-    await b.key('v');
+    await b.click(action('属性编辑'));
     await mode('edit');
     await b.wait(titleInput);
     await shot('edit');
     await b.fill(titleInput, 'P3 属性修改');
     await b.key('Enter');
     await visibleText(titleButton, 'P3 属性修改');
-    const titleRaw = await rawRead(canvas);
+    titleRaw = await rawRead(canvas);
     assert.equal(titleRaw, outsideBoard.replace('"title": "确认订单"', '"title": "P3 属性修改"'));
     await b.focus(plane);
     await propertyShortcut(meta);
@@ -484,24 +492,20 @@ try {
     await waitFor(async () => (await parse(canvas)).scenes.some(item => item.id === 'review-order' &&
       item.status === 'archived' && item.theme === 'contrast'), '开放枚举写盘');
     await waitFor(async () => !(await b.query('[data-board-dirty]')), '枚举表单提交完毕');
-    const label = await b.evaluate(() => [...document.querySelectorAll('.inspector-fields input')].find(input => input.value === '去结算').id);
-    await b.fill('#' + CSSescape(label), '新连线标签');
-    await b.key('Enter');
-    await waitFor(async () => (await parse(canvas)).links.some(link => link.label === '新连线标签'), '连线标签写盘');
     const cli = execFileSync(process.execPath, ['packages/schema/src/cli.mjs', path.dirname(canvas)], { encoding: 'utf8' });
     assert.doesNotMatch(cli, /(^|\n)error\b/i);
-    const externalLink = (await rawRead(canvas)).replace('"label": "新连线标签"', '"label": "外部连线修改"');
-    await replaceFile(canvas, externalLink);
-    await waitFor(() => b.evaluate(sel => document.querySelector(sel).value === '外部连线修改',
-      '#' + CSSescape(label)), '外部修改同一个待撤销字段');
+    const externalTheme = (await rawRead(canvas)).replace('"theme": "contrast"', '"theme": "dark"');
+    await replaceFile(canvas, externalTheme);
+    await waitFor(() => b.evaluate(() => document.querySelector('.ui-board-properties [role="combobox"][aria-label="主题"]')?.textContent?.includes('深色')), '外部修改同一个待撤销字段');
     await b.focus(plane);
     await b.key('z', meta);
     await visibleText('.workspace-inspector', '无法安全地撤销');
-    assert.equal(await rawRead(canvas), externalLink);
+    assert.equal(await rawRead(canvas), externalTheme);
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await mode('preview');
-    console.log('属性局部写盘、输入诊断、连线标签、撤销重做和 schema CLI 通过');
+    console.log('属性局部写盘、输入诊断、撤销重做和 schema CLI 通过');
+    }
 
     await b.key('?', shift);
     await b.wait('dialog[open][aria-label="快捷键一览"]');
@@ -519,6 +523,7 @@ try {
     const fittedBefore = await camera();
     await b.key('0', meta);
     const fitted = await waitFor(async () => {
+      if (await b.query(plane + '[data-camera-moving]')) return false;
       const value = await camera();
       return value !== fittedBefore && value;
     }, '⌘0 显示全部');
@@ -622,6 +627,74 @@ try {
     await b.click(titleButton, 'right');
     await openMenu();
     await shot('context-board');
+
+    // 从 drag-boards 承接：标题带拖动落盘 + 刷新保留 + Cmd+Z 撤销 / Cmd+Shift+Z 重做
+    await b.key('Escape');
+    await closeMenu();
+    await b.wait(plane + '[data-board-move-enabled]');
+    const boardPos = () => b.evaluate(() => {
+      const el = document.querySelector('.react-flow__node[data-id="review-order"]');
+      if (!el) return null;
+      const { e, f } = new DOMMatrix(el.style.transform);
+      return { x: e, y: f };
+    });
+    const moveHistory = () => b.evaluate(() => Object.keys(sessionStorage)
+      .filter(name => name.startsWith('miyoo-board-moves:'))
+      .sort()
+      .map(name => `${name}=${sessionStorage.getItem(name)}`)
+      .join('\n'));
+    const origPos = (await parse(layout)).nodes['review-order'];
+    const origDom = await waitFor(() => boardPos(), '读取画板初始坐标');
+    const dragDelta = { x: 0, y: 120 };
+    const waitBoardAt = (domExpected, diskExpected, checkDisk = true) => waitFor(async () => {
+      const domPos = await boardPos();
+      if (!domPos || domPos.x !== domExpected.x || domPos.y !== domExpected.y) return false;
+      if (!checkDisk) return true;
+      const disk = (await parse(layout)).nodes['review-order'];
+      return disk?.x === diskExpected.x && disk?.y === diskExpected.y;
+    }, '画板位置与落盘 ' + JSON.stringify(diskExpected));
+    await waitBoardAt(origDom, origPos);
+    const scale = await b.evaluate(sel => Number(document.querySelector(sel).style.getPropertyValue('--miyoo-camera-zoom')), plane);
+    const dragStart = await waitFor(async () => {
+      const xy = await b.point(titleButton);
+      await b.mouse('mouseMoved', ...xy, 'none');
+      return await b.evaluate((x, y) => Boolean(document.elementFromPoint(x, y)?.closest('[data-board-move-handle]')), ...xy) && xy;
+    }, '画板标题带可拖动手柄');
+    const lastHistory = await moveHistory();
+    await b.mouse('mousePressed', dragStart[0], dragStart[1], 'left', 1);
+    await b.wait(plane + '[data-board-press]');
+    const dropPoint = [dragStart[0] + dragDelta.x * scale, dragStart[1] + dragDelta.y * scale];
+    await b.mouse('mouseMoved', dropPoint[0], dropPoint[1], 'left', 1);
+    await b.wait(plane + '[data-board-moving]');
+    await waitFor(async () => {
+      const domPos = await boardPos();
+      return domPos && Math.abs(domPos.y - origDom.y) >= 80;
+    }, '拖动预览位移生效');
+    assert.deepEqual((await parse(layout)).nodes['review-order'], origPos, '松手前不写入 layout.json');
+    await b.mouse('mouseReleased', dropPoint[0], dropPoint[1]);
+    await waitFor(async () => !(await b.query(plane + '[data-board-moving]')), '退出拖动预览');
+    const movedDisk = await waitFor(async () => {
+      const disk = (await parse(layout)).nodes['review-order'];
+      return disk && (disk.x !== origPos.x || disk.y !== origPos.y) && disk;
+    }, '松手后拖动坐标落盘');
+    const movedDom = { x: origDom.x + (movedDisk.x - origPos.x), y: origDom.y + (movedDisk.y - origPos.y) };
+    await waitBoardAt(movedDom, movedDisk, true);
+    await waitFor(async () => (await moveHistory()) !== lastHistory, '移动历史已记录');
+    await b.call('Page.reload');
+    await b.wait(titleButton);
+    await waitBoardAt(movedDom, movedDisk, true);
+    await b.focus(plane);
+    await b.key('z', meta);
+    await waitBoardAt(origDom, origPos, true);
+    await b.key('z', meta | shift);
+    await waitBoardAt(movedDom, movedDisk, true);
+    await b.key('z', meta);
+    await waitBoardAt(origDom, origPos, true);
+    console.log('画板标题带拖动落盘、刷新保留与 ⌘Z 撤销重做通过');
+
+    if (!smoke) {
+    await b.click(titleButton, 'right');
+    await openMenu();
     const disabled = await b.evaluate(sel => [...document.querySelector(sel).querySelectorAll('[role="menuitem"]')].filter(
       node => node.matches('[aria-disabled="true"], :disabled')).map(node => node.textContent.trim()), liveMenu);
     assert.deepEqual(disabled, ['返回上一页', '前进', '刷新当前画板', '在新标签页打开页面']);
@@ -761,8 +834,9 @@ try {
     await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
     await waitFor(async () => !await b.query(drawer), '导航抽屉选中后关闭');
     console.log('实测 鼠标拖动、折叠刷新记忆、触摸拖动、窄屏抽屉切场景和配置图标通过');
+    }
   });
-  console.log('截图与字节比对样本：' + artifacts);
+  if (!smoke) console.log('截图与字节比对样本：' + artifacts);
 } finally {
   app.server.closeAllConnections();
   await app.close();

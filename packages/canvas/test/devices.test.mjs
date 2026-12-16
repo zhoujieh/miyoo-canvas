@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 import {
   categoryForDevice,
   contrastTone,
@@ -7,6 +12,8 @@ import {
   deviceCategoryLabels,
   deviceGeometry,
   devicePresets,
+  deviceSelectorCategory,
+  isCustomDevice,
   listedPresetsForCategory,
   parseStatusBarColor,
 } from '../src/board/devices.mjs';
@@ -141,4 +148,76 @@ test('parseStatusBarColor 与 contrastTone 符合 WCAG 阈值判断', () => {
   assert.equal(contrastTone([28, 32, 38]), 'light');
   assert.equal(contrastTone([245, 245, 245]), 'dark');
   assert.equal(contrastTone([15, 23, 42]), 'light');
+});
+
+test('deviceCategoryLabels 与 deviceSelectorCategory 正确识别 手机/平板/PC/自定义 与手动修改尺寸切换', () => {
+  assert.equal(deviceCategoryLabels.mobile, '手机');
+  assert.equal(isCustomDevice({ w: 500, h: 900 }), true);
+  assert.equal(isCustomDevice('iphone-14'), false);
+  assert.equal(isCustomDevice({ w: 390, h: 844, kind: 'phone' }), false);
+
+  assert.equal(deviceSelectorCategory('iphone-14'), 'mobile');
+  assert.equal(deviceSelectorCategory('ipad-air-11'), 'tablet');
+  assert.equal(deviceSelectorCategory('desktop'), 'pc');
+  assert.equal(deviceSelectorCategory({ w: 500, h: 900 }), 'custom');
+  assert.equal(deviceSelectorCategory('iphone-14', {}, true), 'custom');
+});
+
+test('未单独覆盖的画板跟随画布全局默认设备与方向，显式设置则独立保留，PC 不随全局方向旋转', () => {
+  const defaults = { device: 'iphone-16-pro', orientation: 'landscape' };
+  const inherited = deviceGeometry({ id: 'b1' }, null, defaults);
+  assert.deepEqual([inherited.w, inherited.h, inherited.orientation], [874, 402, 'landscape']);
+
+  // 单独设置设备后不再跟随全局默认设备与方向
+  const customBoard = deviceGeometry({ id: 'b2', device: 'iphone-14' }, null, defaults);
+  assert.deepEqual([customBoard.w, customBoard.h, customBoard.orientation], [390, 844, 'portrait']);
+
+  // 单独设置方向也优先生效
+  const customOrient = deviceGeometry({ id: 'b3', device: 'iphone-14', context: { orientation: 'landscape' } }, null, defaults);
+  assert.deepEqual([customOrient.w, customOrient.h, customOrient.orientation], [844, 390, 'landscape']);
+
+  // 全局默认设为 PC 时忽略横竖屏方向，保持锁定横向尺寸
+  const pcInherited = deviceGeometry({ id: 'b4' }, null, { device: 'desktop', orientation: 'landscape' });
+  assert.deepEqual([pcInherited.w, pcInherited.h, pcInherited.isPc, pcInherited.orientation], [1440, 900, true, 'portrait']);
+});
+
+test('DeviceSelector 分段保持单行、横竖屏按钮带填充背景且随横竖屏切换 MorphGlyph', async () => {
+  const { DeviceSelector } = await loadBundledModule('src/board/device-selector.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+
+  const portraitMarkup = renderToStaticMarkup(React.createElement(DeviceSelector, {
+    device: 'iphone-14',
+    orientation: 'portrait',
+    width: '390',
+    height: '844',
+    onCategory: () => {},
+    onSelect: () => {},
+    onOrientation: () => {},
+    onWidthChange: () => {},
+    onHeightChange: () => {},
+  }));
+  for (const label of ['手机', '平板', 'PC', '自定义']) {
+    assert.ok(portraitMarkup.includes(`>${label}<`), `应渲染设备大类 ${label}`);
+  }
+  assert.match(portraitMarkup, /ui-board-orientation-btn[\s\S]*data-glyph="RectangleVertical"/);
+  assert.equal(/RotateCcw/.test(portraitMarkup), false, '横竖屏按钮不得再使用 RotateCcw 图标');
+
+  const landscapeMarkup = renderToStaticMarkup(React.createElement(DeviceSelector, {
+    device: 'iphone-14',
+    orientation: 'landscape',
+    width: '844',
+    height: '390',
+    onCategory: () => {},
+    onSelect: () => {},
+    onOrientation: () => {},
+    onWidthChange: () => {},
+    onHeightChange: () => {},
+  }));
+  assert.match(landscapeMarkup, /ui-board-orientation-btn[\s\S]*data-glyph="RectangleHorizontal"/);
+
+  assert.match(shellCss, /\.ui-segmented\s+button\[role="radio"\][^}]*white-space:\s*nowrap/);
+  assert.match(shellCss, /\.ui-board-properties\s+\.ui-segmented\s+button\[role="radio"\][^}]*flex:\s*1 0 auto/);
+  assert.match(shellCss, /\.ui-board-properties\s+\.ui-board-orientation-btn[^}]*background-color:\s*var\(--fill-control\)/);
+  assert.match(motionCss, /\.ui-segment-thumb[^}]*--segment-thumb-offset/);
 });

@@ -155,8 +155,96 @@ try {
     };
 
     await b.click('button[aria-label="聚焦当前页面"]');
+    await mode('preview');
     await dom(() => document.body.focus());
-    await key('v', 'v', 'edit');
+    // #49 实测：默认 V 常态下 Cmd 悬停拾取、Cmd+Click 进入属性编辑并拦截 <a> 跳转、Cmd+滚轮缩放收起高亮、裸 Z 不切换
+    await dom(() => {
+      const link = document.createElement('a');
+      link.id = 'cmd-link';
+      link.href = '/component';
+      link.target = '_blank';
+      link.textContent = '外链';
+      link.addEventListener('click', () => { window.linkClicked = (window.linkClicked ?? 0) + 1; });
+      document.querySelector('#card').append(link);
+    });
+    const meta = process.platform === 'darwin' ? 4 : 2;
+    const metaKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+    const metaCode = process.platform === 'darwin' ? 'MetaLeft' : 'ControlLeft';
+    const metaVk = process.platform === 'darwin' ? 91 : 17;
+    const sendMeta = type => b.call('Input.dispatchKeyEvent', { type, key: metaKey, code: metaCode, windowsVirtualKeyCode: metaVk, modifiers: type === 'keyUp' ? 0 : meta });
+    const [lx, ly] = await screen('#cmd-link');
+    await sendMeta('rawKeyDown');
+    await waitFor(() => dom(() => document.documentElement.getAttribute('data-miyoo-canvas-pick') === 'true'), 'Cmd 悬停开启拾取');
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: lx, y: ly, button: 'none', buttons: 0, modifiers: meta });
+    await waitFor(() => dom(() => {
+      const style = getComputedStyle(document.querySelector('#cmd-link'));
+      return style.outlineWidth === '1px' && style.outlineStyle === 'dashed' && style.outlineColor === 'rgb(149, 51, 236)';
+    }), 'Cmd 悬停高亮链接元素');
+    await sendMeta('keyUp');
+    await waitFor(() => dom(() => !document.documentElement.hasAttribute('data-miyoo-canvas-pick') &&
+      getComputedStyle(document.querySelector('#cmd-link')).outlineStyle === 'none'), '松开 Cmd 收起悬停高亮');
+
+    // Cmd + 滚轮缩放：悬停立刻收起且缩放生效、内部不滚动
+    const widthBeforeCmdWheel = await b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().width, iframe);
+    const [sx, sy] = await screen('#scrolled');
+    await sendMeta('rawKeyDown');
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: sx, y: sy, button: 'none', buttons: 0, modifiers: meta });
+    await waitFor(() => dom(() => {
+      const style = getComputedStyle(document.querySelector('#scrolled'));
+      return style.outlineStyle === 'dashed';
+    }), 'Cmd 悬停高亮滚动区');
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: sx, y: sy, deltaX: 0, deltaY: -120, modifiers: meta });
+    await waitFor(() => dom(() => getComputedStyle(document.querySelector('#scrolled')).outlineStyle === 'none'), 'Cmd+滚轮开始立即收起悬停高亮');
+    await sendMeta('keyUp');
+    await waitFor(async () => Math.abs(await b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().width, iframe) - widthBeforeCmdWheel) > 2, '画板内 Cmd+滚轮缩放画布');
+    assert.equal(await dom(() => document.querySelector('#scroll').scrollTop), 0, 'Cmd+滚轮不滚动内部容器');
+    await b.focus(plane);
+    await b.key('0', 4);
+    await waitFor(async () => Math.abs(await b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().width, iframe) - widthBeforeCmdWheel) < 2, '恢复 100% 缩放');
+
+    // Cmd + Click 点击 <a> 拦截新页跳转并切入 edit 模式选中该元素
+    await dom(() => document.body.focus());
+    const targetsBefore = (await b.call('Target.getTargets')).targetInfos.length;
+    const [cxLink, cyLink] = await screen('#cmd-link');
+    await sendMeta('rawKeyDown');
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cxLink, y: cyLink, button: 'none', buttons: 0, modifiers: meta });
+    await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: cxLink, y: cyLink, button: 'left', buttons: 1, clickCount: 1, modifiers: meta });
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: cxLink, y: cyLink, button: 'left', buttons: 0, clickCount: 1, modifiers: meta });
+    await sendMeta('keyUp');
+    await mode('edit');
+    await waitFor(async () => (await latest('inspect-select'))?.element?.selector.endsWith('#cmd-link'), 'Cmd+Click 选中链接元素');
+    assert.equal(await dom(() => window.linkClicked ?? 0), 0, 'Cmd+Click 拦截 <a> 点击处理器');
+    assert.equal((await b.call('Target.getTargets')).targetInfos.length, targetsBefore, 'Cmd+Click 不打开新标签页');
+    await dom(() => document.querySelector('#cmd-link')?.remove());
+
+    await b.focus(plane);
+    await b.key('z');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await mode('edit');
+    await b.click('button[aria-label="预览 / 抓手"]');
+    await mode('preview');
+    assert.equal(await b.query('.canvas-controls button[aria-label="预览 / 抓手"]'), true, '右侧工具栏应渲染抓手按钮');
+    assert.equal(await b.query('.canvas-controls button[aria-pressed="true"]'), false, '默认常态下右侧工具栏所有按钮均不选中');
+    // 画板 iframe 聚焦时按住空格：立刻激活抓手并高亮抓手按钮、屏蔽画板内部点击、拖动平移画布、松开立即退出并取消高亮
+    await dom(() => document.body.focus());
+    const [pxStart, pyStart] = await screen('#card');
+    const transformBefore = await b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform);
+    await b.keyEvent(' ');
+    await b.wait(plane + '[data-space-pan]');
+    await b.wait('button[aria-label="预览 / 抓手"][aria-pressed="true"]');
+    await b.mouse('mouseMoved', pxStart, pyStart, 'none');
+    await b.mouse('mousePressed', pxStart, pyStart, 'left', 1);
+    await b.mouse('mouseMoved', pxStart + 40, pyStart + 20, 'left', 1);
+    await waitFor(async () => (await b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform)) !== transformBefore, '画板内按住空格拖动平移画布');
+    await b.mouse('mouseReleased', pxStart + 40, pyStart + 20);
+    await b.keyEvent(' ', 0, 'keyUp');
+    await waitFor(async () => !await b.query(plane + '[data-space-pan]'), '松开空格恢复常态');
+    await b.wait('button[aria-label="预览 / 抓手"][aria-pressed="false"]');
+    assert.equal(await dom(() => window.clickCount), 0, '空格抓手期间屏蔽画板点击');
+    await b.click('button[aria-label="聚焦当前页面"]');
+    await b.click('button[aria-label="属性编辑"]');
+    await mode('edit');
+    await dom(() => document.body.focus());
     await select('#card', '#card');
     const padding = await measure();
     assert.match(padding.size, /^\d+(\.\d+)? Fill × \d+(\.\d+)? Hug$/);
@@ -197,12 +285,16 @@ try {
     await hover('#card');
     await dom(() => document.querySelector('#input').focus());
     const count = await b.evaluate(() => window.miyooInspectMessages.filter(message => message.type === 'shortcut').length);
+    await b.key(' ');
     await b.key('v');
     await b.key('c');
-    assert.equal(await dom(() => document.querySelector('#input').value), 'vc');
+    await b.key('Backspace');
+    assert.equal(await dom(() => document.querySelector('#input').value), ' vc'.slice(0, 2));
+    assert.equal(await b.query(plane + '[data-space-pan]'), false, '输入框内按空格不触发画布抓手');
     assert.equal(await b.evaluate(() => window.miyooInspectMessages.filter(message => message.type === 'shortcut').length), count);
+    await mode('comment');
     await dom(() => document.body.focus());
-    await key('z', 'z', 'preview');
+    await key('v', 'v', 'preview');
     await clickFrame('#icon');
     assert.equal(await dom(() => window.clickCount), 1);
     await wheel();
@@ -211,7 +303,7 @@ try {
     console.log('实测 测量、两种工具紫色虚线、点选归并与选父、键盘、输入隔离、同源子页改样式通过', padding.size);
 
     await dom(() => document.body.focus());
-    await b.key('v');
+    await b.click('button[aria-label="属性编辑"]');
     await mode('edit');
     await select('#card', '#card');
     await dom(() => document.querySelector('#modal').showModal());
@@ -382,7 +474,7 @@ try {
     await settleLegacyPin();
     const legacy = await b.point(pin(old.id));
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await mode('preview');
     await waitFor(async () => !await b.query(cursor), '退出评论移除指针');
     assert.notEqual(await dom(() => getComputedStyle(document.querySelector('#open')).cursor), 'none');
@@ -438,7 +530,7 @@ try {
     assert.deepEqual((await annotations()).find(item => item.id === old.id), old);
     console.log('实测 x-anchor 写盘、容器滚动跟随与恢复、遮挡隐藏、重载前后列表自动打开弹窗、同源子页标注、旧标注仍按坐标通过');
 
-    await b.key('v');
+    await b.click('button[aria-label="属性编辑"]');
     await mode('edit');
     await dom(() => {
       const box = document.createElement('div');

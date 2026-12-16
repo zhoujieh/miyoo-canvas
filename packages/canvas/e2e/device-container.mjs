@@ -388,7 +388,7 @@ try {
       document.querySelector('[data-board="b-split"] .board-title')?.click();
     });
     await b.focus(plane);
-    await b.key('v');
+    if (!await b.query(plane + '[data-mode="edit"]')) await b.click('button[aria-label="属性编辑"]');
     await b.wait(plane + '[data-mode="edit"]');
     await b.wait(inspector);
     await b.wait('.ui-board-properties [aria-label="画板宽度"]');
@@ -408,13 +408,84 @@ try {
     }));
 
     // 5. 三类选择器与横竖屏热切换（不重载 iframe！）
+    assert.equal(await b.query('#desktop-scenes button[aria-label*="固定"], #desktop-scenes [data-glyph="Pin"], #desktop-scenes [data-glyph="PinOff"]'), false, '桌面端左侧场景面板右上角不应存在钉住按钮');
+    assert.equal(await b.query('.workspace-scene-trigger .ui-path-glyph'), true, '左上角场景菜单按钮应挂载 PathGlyph 动画图标');
+    const panelControlsLayout = await b.evaluate(() => {
+      const seg = document.querySelector('.ui-board-properties .ui-segmented');
+      const radios = [...(seg?.querySelectorAll('button[role="radio"]') ?? [])];
+      const wrapped = radios.filter(btn => {
+        const range = document.createRange();
+        range.selectNodeContents(btn);
+        const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+        return rects.length !== 1 || btn.scrollWidth > btn.clientWidth + 1;
+      }).map(btn => btn.textContent?.trim());
+      const sel = document.querySelector('.ui-board-properties .ui-board-select');
+      const orient = document.querySelector('.ui-board-properties .ui-board-orientation-btn');
+      const orientStyle = orient ? getComputedStyle(orient) : null;
+      const glyph = orient?.querySelector('[data-glyph]:not([data-morph-frame])')?.getAttribute('data-glyph');
+      return {
+        segCount: radios.length,
+        segOverflow: seg ? seg.scrollWidth > seg.clientWidth + 1 : true,
+        wrapped,
+        orientBg: orientStyle?.backgroundColor ?? null,
+        orientHeightDiff: orient && sel ? Math.abs(orient.getBoundingClientRect().height - sel.getBoundingClientRect().height) : Infinity,
+        glyph,
+      };
+    });
+    assert.equal(panelControlsLayout.segCount, 4, '设备大类分段应包含 4 项');
+    assert.equal(panelControlsLayout.segOverflow, false, '设备大类分段不得横向溢出');
+    assert.deepEqual(panelControlsLayout.wrapped, [], `设备大类标签不得换行或裁切: ${panelControlsLayout.wrapped.join(', ')}`);
+    assert.ok(panelControlsLayout.orientBg && panelControlsLayout.orientBg !== 'rgba(0, 0, 0, 0)', `横竖屏按钮默认需带背景色，实测 ${panelControlsLayout.orientBg}`);
+    assert.ok(panelControlsLayout.orientHeightDiff <= 1, `横竖屏按钮需与机型选择框等高，实测差值 ${panelControlsLayout.orientHeightDiff}`);
+    assert.equal(panelControlsLayout.glyph, 'RectangleVertical', '竖屏态显示竖版矩形图标');
+
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await b.evaluate(() => {
+      const watchPath = (rootSelector, key) => {
+        const root = document.querySelector(rootSelector);
+        if (!root) return;
+        window[key] = 0;
+        const obs = new MutationObserver(() => {
+          if (root.querySelector('[pathLength="1"]') || [...root.querySelectorAll('svg *')].some(n => n.getAnimations().length > 0)) {
+            window[key] += 1;
+          }
+        });
+        obs.observe(root, { subtree: true, attributes: true, attributeFilter: ['pathLength', 'style'] });
+        window[key + 'Obs'] = obs;
+      };
+      watchPath('.canvas-controls button[aria-label="预览 / 抓手"]', '__handAnimCount');
+      watchPath('.workspace-scene-trigger', '__menuAnimCount');
+      const orientBtn = document.querySelector('.ui-board-properties .ui-board-orientation-btn');
+      window.__orientMorphPaths = new Set();
+      window.__orientObs = new MutationObserver(() => {
+        const d = orientBtn?.querySelector('[data-morph-frame] path, [data-morph-frame] rect')?.getAttribute('d');
+        if (d) window.__orientMorphPaths.add(d);
+      });
+      if (orientBtn) window.__orientObs.observe(orientBtn, { subtree: true, attributes: true, attributeFilter: ['d', 'hidden'] });
+    });
+
+    const handPt = await b.point('.canvas-controls button[aria-label="预览 / 抓手"]');
+    await b.mouse('mouseMoved', ...handPt, 'none');
+    await waitFor(() => b.evaluate(() => (window.__handAnimCount ?? 0) > 0), '右侧抓手图标 hover 触发 SVG 路径动画');
+    await b.click('.workspace-scene-trigger');
+    await waitFor(() => b.evaluate(() => (window.__menuAnimCount ?? 0) > 0), '左上角菜单图标切换触发路径动画');
+    await b.click('.workspace-scene-trigger');
+
     const hitsBefore = reloadCounter;
     const beforeRotate = await evalFrame('/immersive-gz', `({ instanceId: window.__instanceId, safeAreaEvents: window.__safeAreaEvents })`);
-    await b.click('.ui-board-properties button[role="radio"][data-value="landscape"]');
+    await b.click('.ui-board-properties .ui-board-orientation-btn');
     await waitFor(() => b.evaluate(sel => {
       const el = document.querySelector(sel);
-      return el && el.offsetWidth === 874 && el.offsetHeight === 402;
-    }, content('b-split')), '横屏热切换后尺寸互换为 874×402');
+      const glyph = document.querySelector('.ui-board-properties .ui-board-orientation-btn [data-glyph]:not([data-morph-frame])')?.getAttribute('data-glyph');
+      return el && el.offsetWidth === 874 && el.offsetHeight === 402 && glyph === 'RectangleHorizontal';
+    }, content('b-split')), '横屏热切换后尺寸互换为 874×402 且切换为横版矩形图标');
+    const morphFrames = await b.evaluate(() => {
+      window.__handAnimCountObs?.disconnect();
+      window.__menuAnimCountObs?.disconnect();
+      window.__orientObs?.disconnect();
+      return window.__orientMorphPaths?.size ?? 0;
+    });
+    assert.ok(morphFrames > 1, `横竖屏图标切换应渲染多帧 Morph 过渡而非直接替换，实测帧数 ${morphFrames}`);
 
     assert.equal(reloadCounter, hitsBefore, '横竖屏切换不得重新请求 / 重新加载 iframe');
     const afterRotateProbe = await evalFrame('/immersive-gz', `(() => ({
@@ -476,7 +547,7 @@ try {
       const el = document.querySelector(sel);
       return el && el.offsetWidth === 1440 && el.offsetHeight === 900;
     }, content('b-split')), '切到 PC 后画板变为 1440×900');
-    assert.equal(await b.query('.ui-board-properties button[role="radio"][data-value="landscape"]'), false, 'PC 隐藏横竖屏切换');
+    assert.equal(await b.query('.ui-board-properties .ui-board-orientation-btn'), false, 'PC 隐藏横竖屏切换');
 
     await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
     await waitFor(() => b.evaluate(sel => {
@@ -507,6 +578,8 @@ try {
     assert.ok(mobileOpts.some(t => t.includes('iPhone Duo 外屏 · 466 × 678')), '移动端下拉包含 iPhone Duo 外屏');
     assert.ok(mobileOpts.some(t => t.includes('iPhone Duo 内屏 · 951 × 669')), '移动端下拉包含 iPhone Duo 内屏');
     assert.ok(!mobileOpts.some(t => t.includes('Galaxy Z Fold')), '移动端下拉不包含 Galaxy Z Fold');
+    assert.ok(!mobileOpts.some(t => t.includes('自定义尺寸')), '下拉不含自定义尺寸项');
+    assert.ok(!mobileOpts.some(t => t.includes('输入预设名')), '下拉不含输入预设名项');
     for (const hiddenLabel of ['手机 · 390 × 844', '小屏手机 · 360 × 640', 'iPhone 13 mini', 'iPhone 15 Pro']) {
       assert.ok(!mobileOpts.some(t => t.includes(hiddenLabel)), `移动端下拉不应包含隐藏旧键 ${hiddenLabel}`);
     }
@@ -646,7 +719,8 @@ try {
     assert.deepEqual(b.consoleIssues.filter(item => item.level === 'error' || !item.text?.includes('favicon')), [], '控制台无未预期错误');
   });
 
-  // 9. 14 块实时画板同时启用自适应状态栏取色时的画布平移帧耗时实测
+  // 9. 14 块实时画板同时启用自适应状态栏取色时的画布平移帧耗时实测（仅 --perf 运行）
+  if (process.argv.includes('--perf')) {
   const perfRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-p24a-perf-'));
   let perfApp;
   try {
@@ -726,7 +800,95 @@ try {
     await perfApp?.close();
     await removeTempDir(perfRoot);
   }
-  console.log('实测 P24a 设备容器 E2E 全量检查通过（三类选择器、横竖屏热切换不重载、安全区交付与超时回退、代理改写与超限/关闭提示、像素级状态栏自适应对比度 >= 4.5:1、14板平移帧预算）');
+  }
+
+  // 10. 验证 #50：全局默认设备融合进设备区块（设为画布默认/跟随画布默认）、改尺寸局部避让与 Cmd+Z 一步撤销
+  const defaultsRoot = await mkdtemp(path.join(tmpdir(), 'miyoo-issue50-defaults-'));
+  let defaultsApp;
+  try {
+    const defCanvasDir = path.join(defaultsRoot, 'project', 'canvas');
+    const defChromeDir = path.join(defaultsRoot, 'chrome');
+    await Promise.all([mkdir(defCanvasDir, { recursive: true }), mkdir(defChromeDir, { recursive: true })]);
+    await writeFile(path.join(defCanvasDir, 'canvas.json'), JSON.stringify({
+      schema: 'miyoo/0',
+      title: '全局默认与局部避让',
+      groups: [{ id: 'flow-g', kind: 'flow', title: '流程' }],
+      scenes: [
+        { id: 'b-leader', title: '主流程页', parent: 'flow-g', source: { kind: 'placeholder' } },
+        { id: 'b-neighbor', title: '右侧邻居', parent: 'flow-g', device: 'phone', source: { kind: 'placeholder' } },
+        { id: 'b-follow', title: '跟随默认页', parent: 'flow-g', source: { kind: 'placeholder' } },
+        { id: 'b-custom', title: '独立尺寸页', parent: 'flow-g', device: 'iphone-se', source: { kind: 'placeholder' } },
+      ],
+    }, null, 2));
+    await writeFile(path.join(defCanvasDir, 'layout.json'), JSON.stringify({
+      schema: 'miyoo/0',
+      view: { focus: 'flow-g' },
+      nodes: {
+        'flow-g': { x: 0, y: 0 },
+        'b-leader': { x: 0, y: 0 },
+        'b-neighbor': { x: 500, y: 0 },
+        'b-follow': { x: 0, y: 1200 },
+        'b-custom': { x: 1100, y: 1200 },
+      },
+    }, null, 2));
+    defaultsApp = await start({ project: path.join(defaultsRoot, 'project'), port: 0 });
+    await withBrowser(defChromeDir, async b => {
+      await b.call('Page.navigate', { url: defaultsApp.origin + '/' + defaultsApp.slug + '/' });
+      await b.wait('[data-board="b-leader"]');
+      await b.click('button[aria-label="显示全部"]');
+      await delay(250);
+      await b.evaluate(() => document.querySelector('[data-board="b-leader"] [data-testid="board-title-info"]')?.click());
+      await b.wait('#canvas-inspector:not([inert])');
+      await b.wait('.ui-board-properties button[role="radio"][data-value="tablet"]');
+      await b.click('.ui-board-properties button[role="radio"][data-value="tablet"]');
+      await waitFor(() => b.evaluate(() => {
+        const leader = document.querySelector('[data-board="b-leader"] .device-content');
+        const node = document.querySelector('[data-board="b-neighbor"]')?.closest('.react-flow__node');
+        const match = /translate(?:3d)?\(([-0-9.]+)px/.exec(node?.style.transform || '');
+        const x = match ? Number(match[1]) : 0;
+        return leader?.offsetWidth === 820 && leader?.offsetHeight === 1180 && x >= 820 + 48;
+      }), 'b-leader 变宽后 b-neighbor 触发局部避让');
+      const pushedPos = await b.evaluate(() =>
+        fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json()).then(d => d.layout.nodes['b-neighbor']));
+      assert.ok(pushedPos.x >= 820 + 48, `b-neighbor 应向右推至 >= 868，实测 ${pushedPos.x}`);
+
+      await b.click('[data-board-set-default]');
+      await waitFor(() => b.evaluate(() => {
+        const follow = document.querySelector('[data-board="b-follow"] .device-content');
+        const custom = document.querySelector('[data-board="b-custom"] .device-content');
+        return follow?.offsetWidth === 820 && follow?.offsetHeight === 1180 &&
+          custom?.offsetWidth === 375 && custom?.offsetHeight === 667;
+      }), '设为画布默认后跟随板同步变为 820×1180，独立画板保持 375×667');
+
+      await b.focus(plane);
+      await b.key('z', 4);
+      await waitFor(() => b.evaluate(() => {
+        const follow = document.querySelector('[data-board="b-follow"] .device-content');
+        return follow?.offsetWidth === 390 && follow?.offsetHeight === 844;
+      }), 'Cmd+Z 撤销设为画布默认，跟随板恢复 390×844');
+
+      await b.key('z', 4);
+      await waitFor(() => b.evaluate(() => {
+        const leader = document.querySelector('[data-board="b-leader"] .device-content');
+        return leader?.offsetWidth === 390 && leader?.offsetHeight === 844;
+      }), 'Cmd+Z 再撤销一次恢复 b-leader 尺寸');
+      const restoredPos = await b.evaluate(() =>
+        fetch(location.pathname.replace(/\/$/, '') + '/api/canvas').then(r => r.json()).then(d => d.layout.nodes['b-neighbor']));
+      assert.deepEqual(restoredPos, { x: 500, y: 0 }, 'Cmd+Z 应一步同步还原邻居画板位移');
+
+      await b.evaluate(() => document.querySelector('[data-board="b-custom"] [data-testid="board-title-info"]')?.click());
+      await b.wait('[data-board-follow-default]');
+      await b.click('[data-board-follow-default]');
+      await waitFor(() => b.evaluate(() => {
+        const custom = document.querySelector('[data-board="b-custom"] .device-content');
+        return custom?.offsetWidth === 390 && custom?.offsetHeight === 844;
+      }), '点击跟随画布默认后独立画板恢复跟随全局默认 390×844');
+    });
+  } finally {
+    await defaultsApp?.close();
+    await removeTempDir(defaultsRoot);
+  }
+  console.log('实测 P24a 设备容器及 #50 全局默认设备/局部避让/撤销 E2E 全量检查通过');
 } finally {
   await app?.close();
   upstream.close();

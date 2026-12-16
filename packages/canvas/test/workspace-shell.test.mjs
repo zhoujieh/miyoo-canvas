@@ -98,16 +98,34 @@ test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完�
   assert.ok(header.includes('placement="below" alignment="center" content="在系统浏览器打开"'));
 });
 
-test('左侧场景菜单收起入口使用向右箭头，顶部钉住按钮使用 Pin/PinOff 且选中态前景对比不受覆盖', () => {
+test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右面板选中态对比度不受覆盖且画板标题去底色右对齐', () => {
   const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
   const workspace = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.jsx'), 'utf8');
   const header = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-header.jsx'), 'utf8');
   const shellCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/ui/shell.css'), 'utf8');
+  const workspaceCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
 
   assert.ok(workspace.includes('className="scene-edge-mark" aria-hidden="true"><Glyph name="ChevronRight" size={16} />'));
-  assert.ok(header.includes("expanded ? 'PinOff' : 'Pin'"));
-  assert.ok(header.includes("morph={narrow ? undefined : 'pin'}"));
+  assert.equal(header.includes("PinOff"), false, '左侧场景面板应移除 Pin/PinOff 按钮');
+  assert.equal(header.includes("'Pin'"), false, '左侧场景面板应移除 Pin 按钮');
+  assert.ok(header.includes('pathAnimate'), '左上角场景菜单按钮应接入路径动画过渡');
+  assert.ok(workspace.includes("inspectorPinned ? 'PinOff' : 'Pin'"), '右侧检查器仍保留钉住按钮');
   assert.equal(header.includes('PanelLeftClose'), false);
   assert.equal(header.includes('PanelLeftOpen'), false);
   assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"])'));
+  assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]'));
+
+  const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
+  assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
+  assert.ok(flowAdapter.includes('className="board-title-actions"'));
+  assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
+  assert.equal(flowAdapter.includes('board-subtitle'), false);
+  assert.equal(flowAdapter.includes('board-detail'), false);
+  assert.match(workspaceCss, /\.board-heading\s*\{[^}]*padding-block-end:\s*var\(--spacing-sm\)/);
+  assert.match(workspaceCss, /\.board-heading\s*\{[^}]*background:\s*transparent/);
+  assert.match(workspaceCss, /\.board-title-row\s*\{[^}]*justify-content:\s*space-between/);
+
+  const boardProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/board-properties.jsx'), 'utf8');
+  assert.equal(boardProps.includes("section('连线'"), false);
+  assert.equal(boardProps.includes('SizeDialog'), false);
 });

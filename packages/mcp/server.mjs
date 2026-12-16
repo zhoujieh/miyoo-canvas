@@ -716,13 +716,35 @@ async function getStatus({ project, origin, profile, miyooHomeDir }) {
   };
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function parseHttpUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s\p{Cc}\\]/u.test(value)) return null;
+  const parsed = URL.parse(value);
+  return parsed && !parsed.username && !parsed.password ? parsed : null;
+}
+
+function findMatchingProxiedService(profile, urlOrigin) {
+  if (!profile || !Array.isArray(profile.services)) return null;
+  for (const service of profile.services) {
+    if (!service || service.proxy === false) continue;
+    const candidates = [service.origin, ...(service.aliases ?? [])];
+    for (const candidate of candidates) {
+      const parsed = parseHttpUrl(candidate);
+      if (parsed && parsed.origin === urlOrigin) return service;
+    }
+  }
+  return null;
+}
+
 async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
   const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
-  const { profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
+  let warnings = [];
 
   const result = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
@@ -731,8 +753,9 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
     const parentChanged = fields.parent !== undefined && fields.parent !== existingScene?.parent;
     shouldAutoPlace = !explicitPosition && (!existingPos || parentChanged);
+    let attemptWarnings = [];
 
-    return patch(canvasFile, async canvas => {
+    const written = await patch(canvasFile, async canvas => {
       checkDiagnostics(validateDocument('canvas', canvas));
       canvas.scenes ??= [];
       if (fields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
@@ -757,6 +780,36 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
       }
       if (preview === null) delete board['x-preview'];
       else if (preview !== undefined) board['x-preview'] = preview;
+
+      let normalizedWarning = null;
+      const targetIndex = index < 0 ? canvas.scenes.length : index;
+      const scenePath = `/canvas.json/scenes/${targetIndex}`;
+      if (fields.source?.kind === 'url' &&
+          fields.source.url !== undefined &&
+          fields.source.service === undefined &&
+          fields.source.path === undefined) {
+        const parsedSourceUrl = parseHttpUrl(fields.source.url);
+        const matchedService = parsedSourceUrl ? findMatchingProxiedService(profile, parsedSourceUrl.origin) : null;
+        if (matchedService) {
+          const normalizedPath = `${parsedSourceUrl.pathname}${parsedSourceUrl.search}${parsedSourceUrl.hash}`;
+          const extensionFields = Object.fromEntries(
+            Object.entries(board.source).filter(([key]) => key.startsWith('x-')),
+          );
+          board.source = {
+            ...extensionFields,
+            kind: 'url',
+            service: matchedService.id,
+            path: normalizedPath,
+          };
+          normalizedWarning = {
+            level: 'warning',
+            path: `${scenePath}/source/url`,
+            code: 'SOURCE_URL_MATCHES_SERVICE',
+            message: `source.url（${parsedSourceUrl.origin}）已命中本机已登记服务「${matchedService.id}」，已自动规整为 { kind: "url", service: "${matchedService.id}", path: "${normalizedPath}" } 走画布代理`,
+          };
+        }
+      }
+
       if (index < 0) canvas.scenes.push(board);
       else canvas.scenes[index] = board;
 
@@ -779,9 +832,50 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
         layoutPreview = updatePosition(draft, { boardId: id, ...autoPos });
       }
 
-      checkDiagnostics(await validate({ canvas, ...(layoutPreview && { layout: layoutPreview }) },
-        { descDir: path.dirname(canvasFile), realpath }));
+      const diagnostics = await validate(
+        {
+          canvas,
+          ...(layoutPreview && { layout: layoutPreview }),
+          ...(profile !== undefined && { profile }),
+        },
+        {
+          origin: profile !== undefined ? 'local' : 'repo',
+          profileDir: profileDir ?? '.',
+          descDir: path.dirname(canvasFile),
+          realpath,
+        },
+      );
+      checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
+
+      const collected = [];
+      if (normalizedWarning) collected.push(normalizedWarning);
+      for (const item of diagnostics) {
+        if (item.level !== 'warning') continue;
+        if (item.path !== scenePath && !item.path.startsWith(scenePath + '/')) continue;
+        if (item.code === 'SOURCE_DIRECT_URL') {
+          const parsedDirect = parseHttpUrl(board.source?.url);
+          if (parsedDirect && parsedDirect.protocol === 'http:' && LOOPBACK_HOSTS.has(parsedDirect.hostname)) {
+            collected.push({
+              ...item,
+              message: '绝对 URL 指向未登记的本机回环地址，当前使用无桥直连；请在本机 profile.json 登记对应服务，或在画布进入元素编辑模式后点击「一键接入代理」确认接入',
+            });
+            continue;
+          }
+        }
+        collected.push(item);
+      }
+      if (board.source?.kind === 'url' && typeof board.source.service === 'string' && Array.isArray(profile?.services)) {
+        const svcIndex = profile.services.findIndex(item => item?.id === board.source.service && item.proxy === false);
+        if (svcIndex >= 0) {
+          const proxyPath = `/profile.json/services/${svcIndex}/proxy`;
+          const proxyWarning = diagnostics.find(item => item.level === 'warning' && item.path === proxyPath && item.code === 'DIRECT_LOSES_LAX_COOKIES');
+          if (proxyWarning) collected.push(proxyWarning);
+        }
+      }
+      attemptWarnings = collected;
     }, { expectedEtag: etag });
+    warnings = attemptWarnings;
+    return written;
   });
 
   let layout;
@@ -816,6 +910,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
   return {
     board: result.data.scenes.find(board => board.id === id),
     ...(layout && { position: layout.data.nodes[id] }),
+    ...(warnings.length && { warnings }),
   };
 }
 

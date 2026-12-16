@@ -453,3 +453,124 @@ test('P24b context.navigation 与 tabBar（path/icon/id/active）及 overrides �
   check(overrideWarned, 'TAB_ITEM_PATH_INVALID', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/items/0/path');
   check(overrideWarned, 'TAB_ACTIVE_UNKNOWN', 'warning', '/overrides.json/scenes/scene-one/context/tabBar/active');
 });
+
+test('canvas.defaults.orientation 支持横竖屏合法值并警告未知枚举', async () => {
+  for (const orientation of ['portrait', 'landscape']) {
+    const valid = await validate({
+      profile,
+      canvas: { ...canvas, defaults: { device: 'iphone-14', orientation } },
+    }, local);
+    assert.deepEqual(valid, []);
+  }
+  const warned = await validate({
+    profile,
+    canvas: { ...canvas, defaults: { device: 'iphone-14', orientation: 'diagonal' } },
+  }, local);
+  assert.deepEqual(errors(warned), []);
+  check(warned, 'ENUM_UNKNOWN', 'warning', '/canvas.json/defaults/orientation');
+
+  check(validateDocument('canvas', { ...canvas, defaults: { orientation: 123 } }),
+    'STRUCTURE_INVALID', 'error', '/canvas.json/defaults/orientation');
+});
+
+test('container.bridge methods 与 legacy.calls 的静态 url 校验', async () => {
+  const makeProfile = (methodSpec, legacySpec) => ({
+    ...profile,
+    services: [{
+      id: 'app-web',
+      origin: 'http://127.0.0.1:5173',
+      container: {
+        kind: 'app',
+        bridge: {
+          global: 'WebViewJavascriptBridge',
+          handlers: {
+            nav: {
+              methodPath: 'method',
+              methods: {
+                open: { action: 'openPage', ...methodSpec },
+              },
+            },
+          },
+          legacy: {
+            webkitHandler: 'nativeBridge',
+            calls: {
+              openLogin: { action: 'openPage', ...legacySpec },
+            },
+          },
+        },
+      },
+    }],
+  });
+
+  for (const validUrl of ['/login', '/login?next=/home#top', 'http://127.0.0.1:5173/login', 'https://example.com/login']) {
+    const issues = await validate({
+      profile: makeProfile({ urlPath: 'url', url: validUrl }, { url: validUrl }),
+      canvas,
+    }, local);
+    assert.deepEqual(issues, [], validUrl);
+  }
+
+  const invalidCases = [
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '//evil.com/login',
+    '/login space',
+    '/login\n',
+    '/\\evil',
+    'https://user:pass@example.com/login',
+    'login',
+    '',
+    '/' + 'a'.repeat(2048),
+    123,
+  ];
+  for (const badUrl of invalidCases) {
+    const issues = await validate({
+      profile: makeProfile({ url: badUrl }, { url: badUrl }),
+      canvas,
+    }, local);
+    check(issues, 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/container/bridge/handlers/nav/methods/open/url');
+    check(issues, 'STRUCTURE_INVALID', 'error', '/profile.json/services/0/container/bridge/legacy/calls/openLogin/url');
+  }
+});
+
+test('跨站外部 source.url 与 app-* 宿主上下文输出 Cookie 隔离与无桥诊断告警', async () => {
+  const externalIssues = await validate({
+    profile,
+    canvas: urlScene({ url: 'https://example.invalid/checkout' }, { context: { host: 'app-ios' } }),
+  }, local);
+  assert.deepEqual(errors(externalIssues), []);
+  check(externalIssues, 'SOURCE_DIRECT_URL', 'warning', '/canvas.json/scenes/0/source/url');
+  check(externalIssues, 'DIRECT_LOSES_LAX_COOKIES', 'warning', '/canvas.json/scenes/0/source/url');
+  check(externalIssues, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/canvas.json/scenes/0/context/host');
+
+  const loopbackIssues = await validate({
+    profile,
+    canvas: urlScene({ url: 'http://127.0.0.1:5173/checkout' }, { context: { host: 'app-android' } }),
+  }, local);
+  assert.deepEqual(errors(loopbackIssues), []);
+  check(loopbackIssues, 'SOURCE_DIRECT_URL', 'warning', '/canvas.json/scenes/0/source/url');
+  assert.ok(!loopbackIssues.some(item => item.code === 'DIRECT_LOSES_LAX_COOKIES'), JSON.stringify(loopbackIssues));
+  check(loopbackIssues, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/canvas.json/scenes/0/context/host');
+
+  const proxiedIssues = await validate({
+    profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173' }] },
+    canvas: urlScene({ service: 'sample-web', path: '/checkout' }, { context: { host: 'app-ios' } }),
+  }, local);
+  assert.deepEqual(proxiedIssues, []);
+
+  const unbridgedOverride = await validate({
+    profile: { ...profile, services: [{ id: 'sample-web', origin: 'http://127.0.0.1:5173' }] },
+    canvas: urlScene({ service: 'sample-web', path: '/checkout' }),
+    overrides: {
+      ...header,
+      scenes: {
+        [first.id]: {
+          source: { kind: 'url', url: 'https://example.invalid/override' },
+          context: { host: 'app-ios' },
+        },
+      },
+    },
+  }, local);
+  check(unbridgedOverride, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/overrides.json/scenes/scene-one/context/host');
+  check(unbridgedOverride, 'DIRECT_LOSES_LAX_COOKIES', 'warning', '/overrides.json/scenes/scene-one/source/url');
+});

@@ -1,4 +1,5 @@
 import { devicePresets } from '../canvas/src/board/devices.mjs';
+import { findFlowPlacement } from '../canvas/src/flow/flow-layout.mjs';
 
 export const COL_GAP = 160;
 export const ROW_GAP = 120;
@@ -22,22 +23,19 @@ export function resolveBoardSize(board, canvas, profile) {
   const isPc = resolved.kind === 'pc' || resolved.category === 'pc';
   const orientationLocked = Boolean(isPc || resolved.orientationLocked);
   const defaultOrientation = resolved.defaultOrientation === 'landscape' ? 'landscape' : 'portrait';
+  const inheritedOrientation = !board?.device &&
+    (canvas?.defaults?.orientation === 'landscape' || canvas?.defaults?.orientation === 'portrait')
+    ? canvas.defaults.orientation
+    : defaultOrientation;
   const requestedOrientation = board?.context?.orientation === 'landscape' || board?.context?.orientation === 'portrait'
     ? board.context.orientation
-    : defaultOrientation;
+    : inheritedOrientation;
   const orientation = orientationLocked ? defaultOrientation : requestedOrientation;
   const rotated = orientation !== defaultOrientation;
   return {
     w: rotated ? resolved.h : resolved.w,
     h: rotated ? resolved.w : resolved.h,
   };
-}
-
-function boxesOverlap(a, b) {
-  return a.x < b.x + b.w &&
-    a.x + a.w > b.x &&
-    a.y < b.y + b.h + HEADING_HEIGHT &&
-    a.y + a.h + HEADING_HEIGHT > b.y;
 }
 
 export function computeAutoPosition({ boardId, parent, w, h, canvas, layout, profile }) {
@@ -54,51 +52,15 @@ export function computeAutoPosition({ boardId, parent, w, h, canvas, layout, pro
     siblings.push({ id: scene.id, x: pos.x, y: pos.y, w: pos.w ?? size.w, h: pos.h ?? size.h });
   }
 
-  const overlaps = (x, y) => siblings.some(sibling => boxesOverlap({ x, y, w, h }, sibling));
-
-  // 若新板被连线指向且源板已有位置，优先摆在源板右侧。
-  const incomingLinks = (canvas?.links ?? []).filter(link => link.to === boardId);
-  for (const link of incomingLinks) {
-    const sourceScene = scenes.find(scene => scene.id === link.from);
-    const sourcePos = sourceScene && Object.hasOwn(nodes, sourceScene.id) ? nodes[sourceScene.id] : null;
-    if (!sourceScene || !sourcePos || !Number.isFinite(sourcePos.x) || !Number.isFinite(sourcePos.y)) continue;
-    const sourceSize = resolveBoardSize(sourceScene, canvas, profile);
-    const sourceW = sourcePos.w ?? sourceSize.w;
-    const sourceH = sourcePos.h ?? sourceSize.h;
-    const candidateX = sourcePos.x + sourceW + COL_GAP;
-    let candidateY = sourcePos.y;
-    for (let guard = 0; guard < 100; guard++) {
-      if (!overlaps(candidateX, candidateY)) {
-        return { x: candidateX, y: candidateY };
-      }
-      candidateY += Math.max(h, sourceH) + HEADING_HEIGHT + ROW_GAP;
-    }
-  }
-
-  if (!siblings.length) {
-    return { x: 0, y: 0 };
-  }
-
-  const maxRowY = Math.max(...siblings.map(item => item.y));
-  const rowItems = siblings.filter(item => Math.abs(item.y - maxRowY) < HEADING_HEIGHT + ROW_GAP);
-  const baseRowY = Math.min(...rowItems.map(item => item.y));
-  const rightmost = rowItems.reduce((best, item) => (item.x + item.w > best.x + best.w ? item : best), rowItems[0]);
-
-  const nextX = rightmost.x + rightmost.w + COL_GAP;
-  if (nextX + w <= MAX_ROW_WIDTH && !overlaps(nextX, baseRowY)) {
-    return { x: nextX, y: baseRowY };
-  }
-
-  const maxBottom = Math.max(...siblings.map(item => item.y + item.h));
-  let wrapY = maxBottom + HEADING_HEIGHT + ROW_GAP;
-  let wrapX = 0;
-  for (let guard = 0; guard < 100; guard++) {
-    if (!overlaps(wrapX, wrapY)) return { x: wrapX, y: wrapY };
-    wrapX += w + COL_GAP;
-    if (wrapX + w > MAX_ROW_WIDTH) {
-      wrapX = 0;
-      wrapY += h + HEADING_HEIGHT + ROW_GAP;
-    }
-  }
-  return { x: wrapX, y: wrapY };
+  return findFlowPlacement({
+    boardId,
+    w,
+    h,
+    siblings,
+    links: canvas?.links,
+    colGap: COL_GAP,
+    rowGap: ROW_GAP,
+    headingHeight: HEADING_HEIGHT,
+    maxRowWidth: MAX_ROW_WIDTH,
+  });
 }

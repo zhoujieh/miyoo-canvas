@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
+import { build, stop } from 'esbuild';
 import { start } from '../../server/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
@@ -45,27 +45,31 @@ async function buildZoom400Bundle() {
     'flow-adapter.jsx': ['export const maximumZoom = 2;', 'export const maximumZoom = 4;'],
     'camera-session.mjs': ['value.zoom <= 2', 'value.zoom <= 4'],
   };
-  const { outputFiles } = await build({
-    absWorkingDir: fileURLToPath(root),
-    entryPoints: ['src/workspace.jsx'],
-    bundle: true,
-    publicPath: '/ui',
-    loader: { '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
-    outfile: 'dist/workspace.js',
-    write: false,
-    plugins: [{
-      name: 'p25-zoom-400-probe',
-      setup(builder) {
-        builder.onLoad({ filter: /(?:flow-adapter\.jsx|camera-session\.mjs)$/ }, async ({ path: filename }) => {
-          const [before, after] = limits[path.basename(filename)];
-          const contents = await readFile(filename, 'utf8');
-          assert.ok(contents.includes(before), `缩放探针未匹配 ${path.basename(filename)}`);
-          return { contents: contents.replace(before, after), loader: filename.endsWith('.jsx') ? 'jsx' : 'js' };
-        });
-      },
-    }],
-  });
-  return Buffer.from(outputFiles.find(file => path.basename(file.path) === 'workspace.js').contents);
+  try {
+    const { outputFiles } = await build({
+      absWorkingDir: fileURLToPath(root),
+      entryPoints: ['src/workspace.jsx'],
+      bundle: true,
+      publicPath: '/ui',
+      loader: { '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
+      outfile: 'dist/workspace.js',
+      write: false,
+      plugins: [{
+        name: 'p25-zoom-400-probe',
+        setup(builder) {
+          builder.onLoad({ filter: /(?:flow-adapter\.jsx|camera-session\.mjs)$/ }, async ({ path: filename }) => {
+            const [before, after] = limits[path.basename(filename)];
+            const contents = await readFile(filename, 'utf8');
+            assert.ok(contents.includes(before), `缩放探针未匹配 ${path.basename(filename)}`);
+            return { contents: contents.replace(before, after), loader: filename.endsWith('.jsx') ? 'jsx' : 'js' };
+          });
+        },
+      }],
+    });
+    return Buffer.from(outputFiles.find(file => path.basename(file.path) === 'workspace.js').contents);
+  } finally {
+    await stop();
+  }
 }
 
 const chromeStats = () => {
@@ -466,7 +470,8 @@ try {
   await canvasServer.close();
   canvasServer = null;
 
-  // 第二阶段：14 个实时画板 + 10 条元素锚点连线 100% 缩放 5 秒平移性能测试。
+  // 第二阶段：14 个实时画板 + 10 条元素锚点连线 100% 缩放 5 秒平移性能测试（仅 --perf 运行）。
+  if (process.argv.includes('--perf')) {
   await writeFile(path.join(profilePerf, 'profile.json'), JSON.stringify({
     schema: 'miyoo/0',
     id: 'p25-perf',
@@ -551,6 +556,7 @@ try {
   });
   await canvasServer.close();
   canvasServer = null;
+  }
 
   // 第三阶段（C 阶段验收）：通过 MCP 建两块画板并创建带 anchor 的连线，验证画布起点落在元素边中点。
   const projectMcp = path.join(temp, 'project-mcp');

@@ -1,4 +1,5 @@
 import { deviceGeometry } from '../board/devices.mjs';
+import { findFlowPlacement } from '../flow/flow-layout.mjs';
 
 export const overviewId = ':overview';
 const ungroupedId = ':ungrouped';
@@ -38,18 +39,36 @@ export function createSceneModel(canvas, layout, devices) {
     let cursor = 0, w = 0, h = 0;
     const placedItems = measured.filter(item => item.placed).toSorted((left, right) =>
       vertical ? left.placed.y - right.placed.y : left.placed.x - right.placed.x);
+    const placedRects = placedItems.map(item => ({
+      id: item.id, x: item.placed.x, y: item.placed.y, w: item.w, h: item.h,
+    }));
     for (const item of measured) {
-      if (!item.placed) {
+      if (item.placed) {
+        item.x = item.placed.x;
+        item.y = item.placed.y;
+      } else if (!root && !vertical && item.type === 'board') {
+        const pos = findFlowPlacement({
+          boardId: item.id,
+          w: item.w,
+          h: item.h,
+          siblings: placedRects,
+          links: canvas.links,
+        });
+        item.x = pos.x;
+        item.y = pos.y;
+        placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
+      } else {
         // 缺省位置按数组顺序，并避开同一容器内已手工指定的位置。
         for (const existing of placedItems) {
           const start = vertical ? existing.placed.y : existing.placed.x;
           const end = start + (vertical ? existing.h : existing.w);
           if (cursor < end + spacing && cursor + (vertical ? item.h : item.w) + spacing > start) cursor = end + spacing;
         }
+        item.x = vertical ? 0 : cursor;
+        item.y = vertical ? cursor : 0;
+        cursor += (vertical ? item.h : item.w) + spacing;
+        if (!root && !vertical) placedRects.push({ id: item.id, x: item.x, y: item.y, w: item.w, h: item.h });
       }
-      item.x = item.placed?.x ?? (vertical ? 0 : cursor);
-      item.y = item.placed?.y ?? (vertical ? cursor : 0);
-      if (!item.placed) cursor += (vertical ? item.h : item.w) + spacing;
       w = Math.max(w, item.x + item.w);
       h = Math.max(h, item.y + item.h);
     }

@@ -74,6 +74,7 @@ await mergePatchLayout(layoutFile, {
 | warning | `OVERRIDE_SCENE_MISSING` | 覆盖项找不到匹配的场景 |
 | warning | `ENUM_UNKNOWN` | 枚举取值保留，消费方使用兼容回退 |
 | warning | `MOCK_WITHOUT_BRIDGE` | 模拟状态缺少桥 |
+| warning | `APP_HOST_WITHOUT_BRIDGE` | App 宿主上下文在直连或无桥模式下无法注入容器桥 |
 | warning | `DEVICE_PRESET_UNKNOWN` | 设备预设未登记 |
 | info | `UNKNOWN_FIELD` | 保留未知字段，扩展建议使用 `x-` |
 | info | `LOCAL_PROFILE_MISSING` | 缺少可信 profile，跳过本机登记检查 |

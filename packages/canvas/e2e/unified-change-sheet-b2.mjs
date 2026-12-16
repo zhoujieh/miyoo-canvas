@@ -491,7 +491,7 @@ try {
     assert.equal(await b.query('button[aria-label="查看评审"]'), false, '旧查看评审按钮必须移除');
     assert.equal(await b.query('#canvas-inspector[inert]'), true, '首次加载属性面板应保持收起');
 
-    await b.click(`${board('cart')} .board-title`);
+    await b.click(`${board('cart')} [data-testid="board-title-info"]`);
     await b.wait('#canvas-inspector.desktop-panel--floating:not([inert])');
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
     await b.click('#canvas-inspector button[aria-label="关闭检查器"]');
@@ -607,8 +607,8 @@ try {
     await b.key('Escape');
     await stable();
 
-    // 3. V 编辑元素模式修改 #buy-btn 圆角 4px -> 8px -> 12px（同属性不重复计项，总数 2 项）
-    await b.key('v');
+    // 3. 点击「属性编辑」模式修改 #buy-btn 圆角 4px -> 8px -> 12px（同属性不重复计项，总数 2 项）
+    await b.click('button[aria-label="属性编辑"]');
     await b.wait(`${plane}[data-mode="edit"]`);
     await b.wait(`${iframe('cart')}[data-interactive="true"]`);
     await clickChildInFrame('cart', '#buy-btn');
@@ -621,7 +621,7 @@ try {
 
     // 4. 检验浅色桌面与 overlays === false 行为 + 深色桌面截图
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
     await b.click(triggerPill);
     await b.wait(sheetPopover);
@@ -702,9 +702,9 @@ try {
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill, commentAuthorChip, commentPointerAvatar] });
     await maybeShot('02-dark-desktop-overlays-hidden.png');
 
-    await b.key('z');
+    await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
-    assert.equal(await b.query('#desktop-scenes[inert]'), true, '退回 Z 模式不自动恢复侧栏');
+    assert.equal(await b.query('#desktop-scenes[inert]'), true, '退回 V 常态不自动恢复侧栏');
     await b.key('.', 4);
     await b.wait('#desktop-scenes:not([inert])');
 
@@ -776,14 +776,14 @@ try {
     await maybeShot('partial-acked.png');
 
     // 在 batch1 已冻结并处理期间，新建未送出的 #cart-title 字号新草稿（2 -> 3 项），并证实 batch1 MCP 读不到未送出新草稿
-    await b.key('v');
+    await b.click('button[aria-label="属性编辑"]');
     await b.wait(`${plane}[data-mode="edit"]`);
     await clickChildInFrame('cart', '#cart-title');
     await b.wait('#canvas-inspector [data-testid="selected-element"]');
     await editStyleNumericInput('排版', '字号', '24');
     await waitFor(async () => (await b.text(triggerPill))?.includes('3 项修改'), '新增未送出草稿后胶囊变为 3 项修改');
     await b.focus(plane);
-    await b.key('z');
+    await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
 
     const gotWhileDrafting = await mcpBound.tool('miyoo_get_changes', { batchId: batch1 });
@@ -1121,7 +1121,7 @@ try {
     await b.key('Enter', 4);
     await b.wait(inlineBubble);
     await b.key('Escape');
-    await b.key('z');
+    await b.key('v');
 
     await b.click(triggerPill);
     await b.wait(sheetPopover);
@@ -1261,7 +1261,7 @@ try {
       await shot('01-avatar');
       await b.key('Escape');
       await b.focus(plane);
-      await b.key('v');
+      await b.click('button[aria-label="属性编辑"]');
       await b.wait(iframe('cart') + '[data-interactive="true"]');
       await stable();
       await assertTarget();
@@ -1326,7 +1326,7 @@ try {
       }), '落点、作者和回复为同一圆头像');
       await b.click('button[aria-label="收起讨论"]');
       await b.focus(plane);
-      await b.key('z');
+      await b.key('v');
       await hidden();
       await b.click(triggerPill);
       await b.wait(style);

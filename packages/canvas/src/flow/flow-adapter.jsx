@@ -6,7 +6,7 @@ import { PageRecovery, useAppStackState, useBridgeDocument } from '../board/boar
 import { IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
-import { boardStatusLabels, previewBadge } from '../board/board-status.mjs';
+import { previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
@@ -75,45 +75,57 @@ function showTruncatedBoardTitle(event) {
   else button.removeAttribute('title');
 }
 
+const toIdSet = value => (
+  value instanceof Set ? value
+    : Array.isArray(value) ? new Set(value.filter(Boolean))
+      : value ? new Set([value]) : new Set()
+);
+
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, previews, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents);
   const preview = previewBadge(board, previews);
-  const pressed = id === selected;
+  const pressed = selectedSet.has(id);
+  const singlePressed = pressed && selectedSet.size === 1;
+  const inspected = inspectedSet.has(id);
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
-  const canGoBack = pressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
-  const bridgedComment = mode === 'comment' && pressed && Boolean(frameDocument);
+  const canGoBack = singlePressed && Boolean(stack?.stackActive && (stack.depth > 1 || bridges.get(id)?.resumedRoute));
+  const display = live.get(id);
+  const source = sources.get(id);
+  const liveSurface = display === 'live' && Boolean(source) && !source.offline;
+  const bridgedComment = mode === 'comment' && singlePressed && Boolean(frameDocument);
+  const unbridgedDirect = board.source?.kind === 'url' && !source?.bridgeOrigin;
+  const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
+  const directInteractive = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
       <div className="board-title-row">
-        <button type="button" className="board-title" aria-pressed={pressed} onClick={() => onSelect(id)}
+        <button type="button" className="board-title" aria-pressed={pressed} onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })}
           onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
           <span className="board-title-label">{board.title}</span>
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
           {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
         </button>
-        {canGoBack
-          ? <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
-              data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
-              onPointerDown={event => event.stopPropagation()}
-              onClick={event => { event.stopPropagation(); bridges.back(id); }} />
-          : <IconButton className="board-title-back board-title-back-placeholder" size="sm" variant="ghost" label=""
-              icon={<Glyph name="ArrowLeft" />} aria-hidden="true" tabIndex={-1}
-              style={{ visibility: 'hidden', pointerEvents: 'none' }} />}
+        {(canGoBack || onInspectBoard) && <div className="board-title-actions">
+          {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+            data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
+          {onInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
+            title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
+        </div>}
       </div>
-      {board.data?.note && <span className="board-subtitle" title={board.data.note}>{board.data.note}</span>}
-      <span className="board-detail">{board.device.w} × {board.device.h} px
-        {board.status && <span> · {Object.hasOwn(boardStatusLabels, board.status) ? boardStatusLabels[board.status] : board.status}</span>}
-      </span>
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}
       style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
-      <DeviceFrame board={board} source={sources.get(id)} display={live.get(id)}
-        interactive={active && pressed && (mode === 'preview' || inspecting || bridgedComment)} mode={mode} bridges={bridges}>
+      <DeviceFrame board={board} source={source} display={display}
+        interactive={active && (directInteractive || (singlePressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
         {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
         {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"
         aria-label={'在画板上标注 ' + board.title} onClick={event => {
@@ -124,8 +136,14 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           onAnnotate(board, point);
         }} />}
       </DeviceFrame>
-      {!pressed && !onAnnotate && <button className="board-hit-target" type="button"
-        aria-label={'选中 ' + board.title} onClick={() => onSelect(id)} />}
+      {((!pressed && !onAnnotate && !directInteractive) || (unbridgedElementAttempt && !onAnnotate)) && <button className="board-hit-target" type="button"
+        data-unbridged-pick={unbridgedElementAttempt || undefined}
+        aria-label={'选中 ' + board.title} onClick={event => {
+          onSelect(id, true, { shiftKey: event.shiftKey });
+          if (unbridgedElementAttempt || (unbridgedDirect && mode === 'preview' && (event.metaKey || event.ctrlKey))) {
+            onUnbridgedEditAttempt?.(id, mode === 'preview' ? 'host-pick' : 'edit');
+          }
+        }} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
     <span className="ui-board-selection" aria-hidden="true" />
@@ -190,6 +208,8 @@ const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0
 
 const noLabel = () => undefined;
 function graphOf(scene, onFollow, moving, resolvedAnchors) {
+  const movingSet = moving ? toIdSet(moving) : null;
+  const isMoving = Boolean(movingSet?.size);
   const ports = new Map(scene.boards.map(board => [board.id, [
     port("in", "target", Position.Left, 0, board.h / 2),
     port("out", "source", Position.Right, board.w, board.h / 2),
@@ -213,7 +233,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   const edges = endpoints.map(endpoint => {
     const { edge, source, target, start, end, back, lead } = endpoint;
     const sharedEntry = entries.get(entryKey(endpoint)) > 1;
-    const route = moving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
+    const route = isMoving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
       : routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
     const sourceY = start.y - source.y, targetY = end.y - target.y;
     const sourceHandle = sourceY === source.h / 2 ? (back ? "back-out" : "out") : edge.id;
@@ -228,14 +248,14 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
       data: { ...edge, targetTitle: target.title, onFollow, route, hasLead: Boolean(lead) } };
   });
-  const labelAt = moving ? noLabel : flowLabelPositions(edges, scene.boards);
+  const labelAt = isMoving ? noLabel : flowLabelPositions(edges, scene.boards);
   for (const edge of edges) edge.data.labelAt = labelAt;
   const nodes = [
     ...scene.boards.map(board => ({
       id: board.id, type: 'board', width: board.w, height: board.h,
       measured: { width: board.w, height: board.h }, position: { x: board.x, y: board.y },
       handles: ports.get(board.id), data: board, ariaLabel: board.title,
-      ...(moving === board.id && { zIndex: 1 }),
+      ...(movingSet?.has(board.id) && { zIndex: 1 }),
     })),
     ...scene.captions.map(caption => ({
       id: caption.id, type: 'caption', width: 1, height: 1,
@@ -249,15 +269,17 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, onSelect, onFollow, overlays, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
   const [hovered, setHovered] = useState(null);
   const hover = useMemo(() => [hovered, setHovered], [hovered]);
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
-  const choice = useMemo(() => ({ active, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
-    [active, selected, onSelect, onAnnotate, mode, inspecting, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
+  const selectedSet = useMemo(() => toIdSet(selected), [selected]);
+  const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

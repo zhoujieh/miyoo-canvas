@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { projectIdFor } from '../../server/project-location.mjs';
 import { start } from '../../server/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
@@ -12,6 +13,25 @@ const spacing = 1550;
 const board = i => '[data-board="page-' + i + '"]';
 const ready = i => board(i) + ' iframe[data-miyoo-bridge="ready"]';
 const plane = '.canvas-plane';
+const appScript = `<script>
+  const root = document.documentElement;
+  root.dataset.native = typeof window.WebViewJavascriptBridge?.callHandler;
+  root.dataset.safe = getComputedStyle(root).getPropertyValue('--miyoo-safe-top').trim();
+  const title = document.querySelector('a');
+  title.id = 'title';
+  const hydrated = location.hash === '#detail' && !localStorage.getItem('expired');
+  function render(detail) {
+    title.textContent = detail ? '详情确认' : '收款设置';
+    document.body.style.background = root.dataset.native !== 'function' ? '#df7620' : detail ? '#1a984a' : '#2460be';
+  }
+  render(hydrated);
+  window.addEventListener('popstate', () => render(location.hash === '#detail'));
+  title.onclick = event => {
+    event.preventDefault();
+    history.pushState({}, '', '#detail');
+    render(true);
+  };
+</script>`;
 
 async function pageValue(b, route, expression) {
   const { frameTree } = await b.call('Page.getFrameTree');
@@ -48,6 +68,7 @@ function wheel(b, steps, zoom = 1) {
 }
 
 const requests = [];
+const appRequests = [];
 const upstream = createServer((req, res) => {
   if (!req.url.startsWith('/page-')) return res.writeHead(204).end();
   requests.push(req.url);
@@ -55,6 +76,16 @@ const upstream = createServer((req, res) => {
   res.end(`<!doctype html><meta charset="utf-8"><style>body{height:2400px}</style>
     <main>页面 ${req.url}</main>
     <script>document.body.dataset.instance = crypto.randomUUID()</script>`);
+});
+const appUpstream = createServer((req, res) => {
+  if (!req.url.startsWith('/app-')) return res.writeHead(204).end();
+  appRequests.push(req.url);
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(`<!doctype html><meta charset="utf-8"><style>body{height:3000px}
+    section{position:fixed;inset:30px auto auto 20px}a{display:block;font-size:16px;padding:16px}</style>
+    <section><a href="/page-detail">收款设置</a></section>
+    <script>document.body.dataset.instance = crypto.randomUUID()</script>
+    ${appScript}`);
 });
 
 const root = await mkdtemp(path.join(tmpdir(), 'miyoo-no-reload-'));
@@ -66,7 +97,8 @@ let app;
 
 try {
   upstream.listen(0, '127.0.0.1');
-  await once(upstream, 'listening');
+  appUpstream.listen(0, '127.0.0.1');
+  await Promise.all([once(upstream, 'listening'), once(appUpstream, 'listening')]);
   for (const dir of [canvas, profile, browser]) await mkdir(dir, { recursive: true });
   const scenes = Array.from({ length: 12 }, (_, i) => ({
     id: 'page-' + i, title: '页面 ' + i, parent: 'flow', device: 'iphone-14',
@@ -74,9 +106,13 @@ try {
   }));
   const write = (dir, name, data) =>
     writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
+  const container = await (await import('../../../examples/safe-area-matrix/project.mjs')).loadDemoAppContainer();
   await write(profile, 'profile', {
-    id: 'no-reload-test',
-    services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true }],
+    id: projectIdFor(await realpath(project)),
+    services: [
+      { id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true },
+      { id: 'app-fixture', origin: 'http://127.0.0.1:' + appUpstream.address().port, proxy: true, container },
+    ],
     policy: { liveBudget: { maxFrames: 8 } },
   });
   await write(canvas, 'canvas', {
@@ -84,15 +120,22 @@ try {
     groups: [
       { id: 'flow', title: '流程', kind: 'flow' },
       { id: 'extra', title: '附加', kind: 'flow' },
+      { id: 'app', title: 'App 容器', kind: 'flow' },
     ],
     scenes: [
       ...scenes,
       { id: 'extra-0', title: '附加页', parent: 'extra', device: 'iphone-14', source: { kind: 'url', service: 'fixture', path: '/extra-0' } },
+      { id: 'app-0', title: 'App 入口 0', parent: 'app', device: 'iphone-14', source: { kind: 'url', service: 'app-fixture', path: '/app-0' } },
+      { id: 'app-1', title: 'App 入口 1', parent: 'app', device: 'iphone-14', source: { kind: 'url', service: 'app-fixture', path: '/app-1' } },
     ],
   });
   await write(canvas, 'layout', {
     view: { x: -550, y: -70, zoom: 1, focus: 'page-0' },
-    nodes: Object.fromEntries(scenes.map(({ id }, i) => [id, { x: spacing * i, y: 0 }])),
+    nodes: {
+      ...Object.fromEntries(scenes.map(({ id }, i) => [id, { x: spacing * i, y: 0 }])),
+      'app-0': { x: 0, y: 0 },
+      'app-1': { x: spacing, y: 0 },
+    },
   });
 
   app = await start({ project, profile, port: 0 });
@@ -200,11 +243,43 @@ try {
     assert.ok(afterReloadSrc);
     assert.notEqual(afterReloadSrc, beforeReloadSrc, '显式刷新应同步更新客户端快照');
     assert.equal(requests.filter(url => url === '/page-0').length, 4);
-    console.log('实测 100% 与缩略态切标签、短暂/长时间低缩放、平移、全览切换均不后台重复加载，放大与显式刷新次数一致', requests);
+
+    // 8. App 容器画板快照（#62 回归防线）：从 live-scheduler.mjs 搬运冷/热入口快照渲染与蓝底像素断言
+    await b.evaluate(() => document.querySelector('[data-scene-order-id="app"] .scene-nav-item').click());
+    await b.wait('.canvas-plane[aria-label="App 容器 · 场景画布"]');
+    await b.wait('[data-board="app-0"] .board-title');
+    await b.click('[data-board="app-0"] .board-title');
+    await b.click('button[aria-label="聚焦当前页面"]');
+    await b.wait('[data-board="app-0"] iframe[data-miyoo-bridge="ready"]');
+    await b.wait(plane + ':not([data-camera-moving])');
+    assert.equal(await b.evaluate(async () =>
+      (await fetch(location.pathname.replace(/\/$/, '') + '/api/board-snapshot?id=app-0', { method: 'POST' })).status), 200);
+    await wheel(b, 0, 0.24);
+    await waitFor(async () => !(await b.query('[data-board="app-0"] iframe')), 'App 实时画板实际卸载', 4000);
+    await waitFor(() => b.evaluate(ids => ids.every(sel =>
+      document.querySelector(sel + ' img[data-content-state="snapshot"]')?.naturalWidth > 0),
+      ['[data-board="app-1"]']), '相邻 App 入口快照', 8000);
+    const appImage = await b.evaluate(sel => {
+      const img = document.querySelector(sel);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      return [canvas.width, canvas.height, ...ctx.getImageData(234, 506, 1, 1).data];
+    }, '[data-board="app-1"] img[data-content-state="snapshot"]');
+    assert.deepEqual(appImage.slice(0, 2), [390, 844]);
+    assert.ok(appImage[2] < 60 && appImage[4] > 165, '快照需显示 App 入口蓝底 ' + appImage);
+    assert.ok(appRequests.some(url => url.startsWith('/app-1')), '冷相邻 App 画板触发一次入口快照渲染');
+    console.log('实测 100% 与缩略态切标签、短暂/长时间低缩放、平移、全览切换及 App 容器快照均通过', requests, appRequests);
   });
 } finally {
   await app?.close();
   upstream.closeAllConnections();
-  await new Promise(resolve => upstream.close(resolve));
+  appUpstream.closeAllConnections();
+  await Promise.all([
+    new Promise(resolve => upstream.close(resolve)),
+    new Promise(resolve => appUpstream.close(resolve)),
+  ]);
   await removeTempDir(root);
 }

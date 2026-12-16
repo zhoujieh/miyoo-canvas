@@ -259,7 +259,7 @@ try {
     await closeAnnotation();
     await waitGone(overlay);
     await b.focus(plane);
-    await b.key('v');
+    if (!await b.query(plane + '[data-mode="edit"]')) await b.click(action('属性编辑'));
     await waitGone('.canvas-pin-layer');
     if (await b.query(sheet)) await b.click(trigger);
     const clip = await b.evaluate(selector => {
@@ -413,7 +413,7 @@ try {
     assert.ok(background, '画布空白可点击');
     await b.clickAt(...background);
     await waitGone(overlay);
-    await b.key('v');
+    if (!await b.query(plane + '[data-mode="edit"]')) await b.click(action('属性编辑'));
     await b.wait(plane + '[data-mode="edit"]');
     await waitGone('.canvas-pin-layer');
     console.log('实测 R 无采集行为，点画布空白收起详情，编辑态隐藏评注钉');

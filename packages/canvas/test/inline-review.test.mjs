@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -15,36 +13,7 @@ import {
   markerCameraShift,
   resolveDensePinLayouts,
 } from '../src/review/review-geometry.mjs';
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const canvasRoot = path.resolve(here, '..');
-
-const nodeBundlePlugin = {
-  name: 'node-test-resolver',
-  setup(plugin) {
-    plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
-    plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
-    plugin.onResolve({ filter: /^(react|react-dom|lucide|lucide-react|morphicons)(\/|$)/ }, args => ({
-      path: import.meta.resolve(args.path),
-      external: true,
-    }));
-  },
-};
-
-async function loadBundledModule(entry) {
-  const result = await build({
-    absWorkingDir: canvasRoot,
-    entryPoints: [entry],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'node',
-    plugins: [nodeBundlePlugin],
-    loader: { '.jsx': 'jsx', '.css': 'empty' },
-  });
-  const code = result.outputFiles[0].text;
-  return import('data:text/javascript;base64,' + Buffer.from(code, 'utf8').toString('base64'));
-}
+import { canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 
 test('对齐虚线保留 CSS 透明度过渡，标记和共享提示由 Motion 驱动', async () => {
   const { useGuides } = await loadBundledModule('src/canvas/canvas-guides.jsx');

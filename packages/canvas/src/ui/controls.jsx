@@ -12,6 +12,11 @@ import { Dialog as AstryxDialog } from '@astryxdesign/core/Dialog';
 import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
 
 export { Badge } from '@astryxdesign/core/Badge';
+export { ClickableCard } from '@astryxdesign/core/ClickableCard';
+export { EmptyState as LibraryEmptyState } from '@astryxdesign/core/EmptyState';
+export { Grid } from '@astryxdesign/core/Grid';
+export { AspectRatio } from '@astryxdesign/core/AspectRatio';
+export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 export { ContextMenu } from '@astryxdesign/core/ContextMenu';
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';

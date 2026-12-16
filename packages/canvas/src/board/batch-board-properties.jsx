@@ -1,0 +1,293 @@
+import React, { useState } from 'react';
+import { Button, HStack, IconButton, Text, VStack } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
+import { usePanelState } from '../ui/use-panel-state';
+import { alignBoards, distributeBoards, resolveAlignedOverlaps } from '../canvas/board-selection.mjs';
+import { categoryForDevice, defaultDeviceForCategory, deviceSelectorCategory } from './devices.mjs';
+import { DeviceSelector } from './device-selector';
+import { deviceValue } from './board-properties';
+
+const batchGroups = ['排列', '设备'];
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const allEqual = list => list.length > 0 && list.every(value => value === list[0]);
+const allEqualJson = list => list.length > 0 && list.every(value => same(value, list[0]));
+
+const arrangeActions = [
+  { id: 'left', kind: 'align', label: '左对齐', icon: 'AlignStartVertical' },
+  { id: 'center-x', kind: 'align', label: '水平居中', icon: 'AlignCenterVertical' },
+  { id: 'right', kind: 'align', label: '右对齐', icon: 'AlignEndVertical' },
+  { id: 'horizontal', kind: 'distribute', label: '水平等距分布', icon: 'AlignHorizontalSpaceBetween', minCount: 3 },
+  { id: 'top', kind: 'align', label: '顶对齐', icon: 'AlignStartHorizontal' },
+  { id: 'center-y', kind: 'align', label: '垂直居中', icon: 'AlignCenterHorizontal' },
+  { id: 'bottom', kind: 'align', label: '底对齐', icon: 'AlignEndHorizontal' },
+  { id: 'vertical', kind: 'distribute', label: '垂直等距分布', icon: 'AlignVerticalSpaceBetween', minCount: 3 },
+];
+
+export function BatchBoardProperties({
+  data,
+  selectedIds,
+  boards,
+  history,
+  boardMoves,
+  canMoveBoards,
+  onAfterDelete,
+}) {
+  const [expanded, setExpanded] = usePanelState('miyoo-batch-board-groups', batchGroups);
+  const [sizeDraft, setSizeDraft] = useState(null);
+  const [error, setError] = useState('');
+
+  const selectedBoards = selectedIds.map(id => boards.get(id)).filter(Boolean);
+  const sceneById = new Map((data.canvas?.scenes ?? []).map(scene => [scene.id, scene]));
+  const selectedPairs = selectedBoards
+    .map(board => ({ board, scene: sceneById.get(board.id) }))
+    .filter(pair => Boolean(pair.scene));
+
+  if (selectedPairs.length < 2) return null;
+
+  const defaultDevice = data.canvas?.defaults?.device ?? 'phone';
+  const categories = selectedPairs.map(({ scene }) => deviceSelectorCategory(scene.device ?? defaultDevice, data.devices));
+  const sharedCategory = sizeDraft ? 'custom' : (allEqual(categories) ? categories[0] : '');
+  const resolvedDevices = selectedPairs.map(({ scene }) => scene.device ?? defaultDevice);
+  const sharedDevice = allEqualJson(resolvedDevices) ? resolvedDevices[0] : null;
+  const followingDefault = selectedPairs.every(({ scene }) => !scene.device && !scene.context?.orientation);
+  const orientations = selectedPairs.map(({ board }) => board.device.orientation);
+  const sharedOrientation = allEqual(orientations) ? orientations[0] : 'portrait';
+  const allPc = selectedPairs.every(({ board }) => board.device.isPc);
+  const orientationLocked = selectedPairs.every(({ board }) => board.device.orientationLocked);
+
+  const widths = selectedPairs.map(({ board }) => Math.round(board.w));
+  const heights = selectedPairs.map(({ board }) => Math.round(board.h));
+  const sharedWidth = allEqual(widths) ? String(widths[0]) : '';
+  const sharedHeight = allEqual(heights) ? String(heights[0]) : '';
+
+  const widthValue = sizeDraft ? sizeDraft.w : sharedWidth;
+  const heightValue = sizeDraft ? sizeDraft.h : sharedHeight;
+  const count = selectedPairs.length;
+
+  const section = (title, content) => (
+    <InspectorSection
+      title={title}
+      expanded={expanded.includes(title)}
+      onToggle={() => setExpanded(expanded.includes(title) ? expanded.filter(group => group !== title) : [...expanded, title])}
+    >
+      {content}
+    </InspectorSection>
+  );
+
+  async function handleArrange(action) {
+    if (!canMoveBoards || boardMoves.pending) return;
+    if (action.minCount && count < action.minCount) return;
+    const movingBoards = selectedPairs.map(pair => pair.board);
+    const previousById = Object.fromEntries(movingBoards.map(board => [board.id, boardMoves.position(board.id)]));
+    const allBoards = [...boards.values()];
+    const raw = action.kind === 'align'
+      ? alignBoards(movingBoards, action.id)
+      : distributeBoards(movingBoards, action.id);
+    const nextPositions = action.kind === 'align'
+      ? resolveAlignedOverlaps(raw, movingBoards, allBoards, action.id)
+      : raw;
+    await boardMoves.moveBatch(movingBoards, previousById, nextPositions, boardMoves.etag, { requireClearance: false });
+  }
+
+  async function commitUpdates(updates) {
+    if (!updates.length) return;
+    const result = await history.saveBatch(updates);
+    if (!result?.ok) history.report(result);
+    else setSizeDraft(null);
+  }
+
+  async function selectCategory(nextCategory) {
+    setError('');
+    setSizeDraft(null);
+    if (nextCategory === sharedCategory) return;
+    if (nextCategory === 'custom') {
+      const updates = selectedPairs.map(({ board, scene }) => {
+        const changes = { device: { w: Math.round(board.w), h: Math.round(board.h) } };
+        if (scene.context?.orientation) changes.context = { orientation: null };
+        return { scene: scene.id, changes };
+      });
+      await commitUpdates(updates);
+      return;
+    }
+    const nextDevice = defaultDeviceForCategory(nextCategory);
+    const updates = selectedPairs.map(({ scene }) => {
+      const prevBaseCategory = categoryForDevice(scene.device ?? defaultDevice, data.devices);
+      const changes = { device: nextDevice };
+      if (prevBaseCategory === 'pc' && nextCategory !== 'pc' && scene.context?.orientation) {
+        changes.context = { orientation: null };
+      }
+      return { scene: scene.id, changes };
+    });
+    await commitUpdates(updates);
+  }
+
+  async function selectDevice(nextDevice) {
+    setError('');
+    setSizeDraft(null);
+    const updates = selectedPairs.map(({ scene }) => ({ scene: scene.id, changes: { device: nextDevice } }));
+    await commitUpdates(updates);
+  }
+
+  async function saveOrientation(nextOrientation) {
+    setError('');
+    const updates = [];
+    for (const { board, scene } of selectedPairs) {
+      if (board.device.isPc || board.device.orientationLocked) continue;
+      if (board.device.orientation === nextOrientation) continue;
+      const defaultOrientation = board.device.defaultOrientation ?? 'portrait';
+      const targetOrientation = nextOrientation === defaultOrientation ? null : nextOrientation;
+      if (!scene.device) {
+        updates.push({
+          scene: scene.id,
+          changes: { device: defaultDevice, context: { orientation: targetOrientation } },
+        });
+      } else {
+        updates.push({
+          scene: scene.id,
+          changes: { context: { orientation: targetOrientation } },
+        });
+      }
+    }
+    await commitUpdates(updates);
+  }
+
+  async function followDefault() {
+    setError('');
+    setSizeDraft(null);
+    const updates = selectedPairs
+      .filter(({ scene }) => Boolean(scene.device || scene.context?.orientation))
+      .map(({ scene }) => ({
+        scene: scene.id,
+        changes: {
+          device: null,
+          ...(scene.context?.orientation !== undefined ? { context: { orientation: null } } : {}),
+        },
+      }));
+    await commitUpdates(updates);
+  }
+
+  function updateDraft(patch) {
+    setError('');
+    setSizeDraft(old => ({
+      w: old ? old.w : sharedWidth,
+      h: old ? old.h : sharedHeight,
+      ...patch,
+    }));
+  }
+
+  function stepDimension(event, currentText, fallback, apply) {
+    if (history.pending || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const typed = Number(event.currentTarget.value);
+    const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed)
+      ? typed
+      : (currentText !== '' && Number.isFinite(Number(currentText)) ? Number(currentText) : fallback);
+    if (!Number.isFinite(base)) return;
+    apply(String(stepNumericValue(base, event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 1, max: 4096 })));
+  }
+
+  async function submitSize(event) {
+    event.preventDefault();
+    if (!sizeDraft || history.pending) return;
+    const rawW = sizeDraft.w.trim();
+    const rawH = sizeDraft.h.trim();
+    if (!rawW && !rawH) {
+      setError('请输入有效的宽或高。');
+      return;
+    }
+    try {
+      const updates = selectedPairs.map(({ board, scene }) => {
+        const wText = rawW || String(Math.round(board.w));
+        const hText = rawH || String(Math.round(board.h));
+        const parsed = deviceValue(`${wText} × ${hText}`);
+        const changes = { device: parsed };
+        if (scene.context?.orientation) changes.context = { orientation: null };
+        return { scene: scene.id, changes };
+      });
+      await commitUpdates(updates);
+    } catch (caught) {
+      setError(caught.message || '请输入有效的宽 × 高。');
+    }
+  }
+
+  async function handleDelete() {
+    if (history.pending) return;
+    const result = await history.removeBatch(selectedPairs.map(({ scene }) => scene.id));
+    if (result?.ok) onAfterDelete?.();
+    else if (result) history.report(result);
+  }
+
+  return (
+    <VStack gap={0} className="inspector-fields ui-board-properties" data-batch-board-panel="">
+      {section('排列', (
+        <div className="ui-board-align-grid ui-panel-grid-span-2" role="group" aria-label="对齐与分布">
+          {arrangeActions.map(action => (
+            <IconButton
+              key={action.id}
+              size="sm"
+              variant="secondary"
+              className="ui-board-align-btn"
+              data-batch-arrange={action.id}
+              label={action.label}
+              title={action.label}
+              icon={<Glyph name={action.icon} />}
+              isDisabled={!canMoveBoards || boardMoves.pending || Boolean(action.minCount && count < action.minCount)}
+              onClick={() => { void handleArrange(action); }}
+            />
+          ))}
+        </div>
+      ))}
+      <form onSubmit={submitSize} onKeyDown={event => {
+        if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
+      }}>
+        <VStack gap={1}>
+          {section('设备', (
+            <>
+              <DeviceSelector
+                device={sharedDevice}
+                category={sharedCategory}
+                devicePlaceholder={sharedDevice ? undefined : '混合设备'}
+                widthPlaceholder={sharedWidth ? undefined : '混合'}
+                heightPlaceholder={sharedHeight ? undefined : '混合'}
+                customDevices={data.devices}
+                orientation={sharedOrientation}
+                isPc={allPc}
+                orientationLocked={orientationLocked}
+                width={widthValue}
+                height={heightValue}
+                hasDraftSize={Boolean(sizeDraft)}
+                followingDefault={followingDefault}
+                canSetAsDefault={false}
+                disabled={history.pending}
+                readOnly={history.pending}
+                onCategory={next => { void selectCategory(next); }}
+                onSelect={next => { void selectDevice(next); }}
+                onOrientation={next => { void saveOrientation(next); }}
+                onFollowDefault={() => { void followDefault(); }}
+                onWidthChange={event => updateDraft({ w: event.target.value })}
+                onHeightChange={event => updateDraft({ h: event.target.value })}
+                onWidthKeyDown={event => stepDimension(event, widthValue, widths[0], next => updateDraft({ w: next }))}
+                onHeightKeyDown={event => stepDimension(event, heightValue, heights[0], next => updateDraft({ h: next }))}
+              />
+              {error && <Text type="caption" className="ui-panel-grid-span-2" role="alert">{error}</Text>}
+              {sizeDraft && (
+                <HStack gap={1} className="ui-panel-grid-span-2">
+                  <Button size="sm" type="submit" variant="primary" isDisabled={history.pending}>保存</Button>
+                  <Button size="sm" variant="ghost" isDisabled={history.pending} onClick={() => { setSizeDraft(null); setError(''); }}>取消</Button>
+                </HStack>
+              )}
+            </>
+          ))}
+          <div className="ui-board-batch-actions ui-panel-grid-span-2">
+            <Button size="sm" variant="destructive" data-batch-delete="" isDisabled={history.pending}
+              onClick={() => { void handleDelete(); }}>
+              删除所选画板
+            </Button>
+          </div>
+        </VStack>
+      </form>
+    </VStack>
+  );
+}

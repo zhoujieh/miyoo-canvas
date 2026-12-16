@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlignmentLayer } from '../ui/icons';
 import { MotionList } from '../ui/motion';
+import { editingEvent } from '../review/review-tools';
 import { guideScreenPosition, guideWorldPosition, readGuides, writeGuides } from './canvas-guides.mjs';
 
 const getStorage = () => { try { return window.localStorage; } catch { return undefined; } };
 
-export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment }) {
+export function useGuides({ scope, scene, camera, area, overlaysVisible, alignment, spacing }) {
   const [state, setState] = useState(() => readGuides(getStorage(), scope, scene));
   const [selected, setSelected] = useState(null);
   const layer = useRef(null);
@@ -46,8 +47,41 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
         mark.setAttribute('cy', vertical ? edge : position);
       });
     }
+    for (const guide of spacing ?? []) {
+      const node = layer.current?.querySelector(`[data-spacing-id="${guide.id}"]`);
+      if (!node) continue;
+      const horizontal = guide.axis === 'x';
+      const toX = value => guideScreenPosition({ axis: 'x', value }, camera.current, 0, ratio, rect.left);
+      const toY = value => guideScreenPosition({ axis: 'y', value }, camera.current, 0, ratio, rect.top);
+      const x1 = horizontal ? toX(guide.from) : toX(guide.cross);
+      const x2 = horizontal ? toX(guide.to) : x1;
+      const y1 = horizontal ? toY(guide.cross) : toY(guide.from);
+      const y2 = horizontal ? y1 : toY(guide.to);
+      const spanLine = node.querySelector('line[data-board-spacing]');
+      for (const [attr, val] of Object.entries({ x1, x2, y1, y2 })) spanLine?.setAttribute(attr, val);
+      const startCap = node.querySelector('line[data-board-spacing-cap="start"]');
+      const endCap = node.querySelector('line[data-board-spacing-cap="end"]');
+      if (horizontal) {
+        for (const [attr, val] of Object.entries({ x1, x2: x1, y1: y1 - 4, y2: y1 + 4 })) startCap?.setAttribute(attr, val);
+        for (const [attr, val] of Object.entries({ x1: x2, x2, y1: y1 - 4, y2: y1 + 4 })) endCap?.setAttribute(attr, val);
+      } else {
+        for (const [attr, val] of Object.entries({ x1: x1 - 4, x2: x1 + 4, y1, y2: y1 })) startCap?.setAttribute(attr, val);
+        for (const [attr, val] of Object.entries({ x1: x1 - 4, x2: x1 + 4, y1: y2, y2 })) endCap?.setAttribute(attr, val);
+      }
+      const cx = (x1 + x2) / 2;
+      const cy = (y1 + y2) / 2;
+      const box = node.querySelector('rect');
+      const text = node.querySelector('text');
+      const labelWidth = Math.max(26, guide.label.length * 7 + 10);
+      box?.setAttribute('x', cx - labelWidth / 2);
+      box?.setAttribute('y', cy - 9);
+      box?.setAttribute('width', labelWidth);
+      box?.setAttribute('height', 18);
+      text?.setAttribute('x', cx);
+      text?.setAttribute('y', cy);
+    }
   };
-  useLayoutEffect(paint, [state, selected, overlaysVisible, alignment]);
+  useLayoutEffect(paint, [state, selected, overlaysVisible, alignment, spacing]);
   const paintRef = useRef(paint); paintRef.current = paint;
   useEffect(() => {
     let media, lastRatio = window.devicePixelRatio || 1;
@@ -68,7 +102,7 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
     const key = event => {
       if (event.key === 'Escape') { setSelected(null); return; }
       if (!selected || !['Delete', 'Backspace'].includes(event.key) || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
-      if (event.target?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]')) return;
+      if (editingEvent(event)) return;
       event.preventDefault(); update(old => ({ ...old, lines: old.lines.filter(line => line.id !== selected) })); setSelected(null);
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
@@ -110,6 +144,15 @@ export function useGuides({ scope, scene, camera, area, overlaysVisible, alignme
         <line data-board-alignment="" vectorEffect="non-scaling-stroke" />
         <circle r={1.5} /><circle r={1.5} />
       </g>} />
+    {(spacing ?? []).map(guide => (
+      <g key={guide.id} data-spacing-id={guide.id} className="canvas-spacing-guide">
+        <line data-board-spacing="" vectorEffect="non-scaling-stroke" />
+        <line data-board-spacing-cap="start" vectorEffect="non-scaling-stroke" />
+        <line data-board-spacing-cap="end" vectorEffect="non-scaling-stroke" />
+        <rect rx={4} ry={4} />
+        <text textAnchor="middle" dominantBaseline="central">{guide.label}</text>
+      </g>
+    ))}
   </AlignmentLayer></section>;
   return { state, selected, setSelected, add, remove, clear: () => { update(old => ({ ...old, lines: [] })); setSelected(null); },
     toggle: () => update(old => ({ ...old, visible: !old.visible })), paint, move, end, guideLayer };

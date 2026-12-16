@@ -1013,3 +1013,105 @@ test('Duo 内屏与外屏在未设方向、显式横屏、显式竖屏下 MCP �
     }
   }
 });
+
+test('MCP resolveBoardSize 继承 canvas.defaults 设备与方向，computeAutoPosition 处理较高遮挡分支不重叠', () => {
+  const canvas = {
+    defaults: { device: 'iphone-16-pro', orientation: 'landscape' },
+    groups: [{ id: 'g', kind: 'flow', title: '流程' }],
+    scenes: [
+      { id: 'root', parent: 'g' },
+      { id: 'tall-branch', parent: 'g', device: { w: 390, h: 1300 } },
+    ],
+    links: [
+      { id: 'l1', from: 'root', to: 'tall-branch' },
+      { id: 'l2', from: 'root', to: 'branch-2' },
+    ],
+  };
+  assert.deepEqual(resolveBoardSize({ id: 'new-board' }, canvas, undefined), { w: 874, h: 402 });
+  assert.deepEqual(resolveBoardSize({ id: 'custom-board', device: 'iphone-14' }, canvas, undefined), { w: 390, h: 844 });
+
+  const pos = computeAutoPosition({
+    canvas,
+    layout: { nodes: { root: { x: 0, y: 0 }, 'tall-branch': { x: 874 + 160, y: 0 } } },
+    boardId: 'branch-2',
+    parent: 'g',
+    w: 874,
+    h: 402,
+  });
+  assert.deepEqual(pos, { x: 874 + 160, y: 1300 + 44 + 120 });
+});
+
+test('miyoo_upsert_board 自动规整已登记服务 URL 并透出直连/未登记/跨站 app-* warnings', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-mcp-url-'));
+  const home = await mkdtemp(path.join(tmpdir(), 'miyoo-home-url-'));
+  t.after(() => Promise.all([rm(dir, { recursive: true, force: true }), rm(home, { recursive: true, force: true })]));
+
+  const port = await getFreePort();
+  const c = launch(t, ['--project', dir, '--server', `http://miyoo.localhost:${port}`], { ...cleanAnonEnv(), MIYOO_HOME: home });
+  await c.tool('miyoo_init_project', {
+    title: 'URL 规整测试',
+    slug: 'url-norm',
+    serviceOrigin: 'http://127.0.0.1:5173',
+    serviceId: 'web',
+    startServer: false,
+  });
+
+  // 1) source.url 命中本机 profile 已登记代理服务时，自动规整为 { kind: 'url', service, path }（保留 pathname + search + hash）。
+  const normalized = await c.tool('miyoo_upsert_board', {
+    boardId: 'checkout-confirm',
+    title: '结算确认',
+    source: { kind: 'url', url: 'http://127.0.0.1:5173/checkout/step-2?coupon=vip&tab=pay#summary' },
+  });
+  assert.deepEqual(normalized.board.source, {
+    kind: 'url',
+    service: 'web',
+    path: '/checkout/step-2?coupon=vip&tab=pay#summary',
+  });
+  assert.ok(
+    normalized.warnings?.some(item => item.code === 'SOURCE_URL_MATCHES_SERVICE' && item.level === 'warning' && item.message.includes('web')),
+    JSON.stringify(normalized),
+  );
+
+  // 2) 未登记本机回环地址返回 SOURCE_DIRECT_URL warning，提示无桥直连与一键接入代理方式。
+  const unregisteredLoopback = await c.tool('miyoo_upsert_board', {
+    boardId: 'local-admin',
+    title: '未登记管理端',
+    source: { kind: 'url', url: 'http://localhost:4173/admin?view=all' },
+  });
+  assert.deepEqual(unregisteredLoopback.board.source, {
+    kind: 'url',
+    url: 'http://localhost:4173/admin?view=all',
+  });
+  assert.ok(
+    unregisteredLoopback.warnings?.some(item =>
+      item.code === 'SOURCE_DIRECT_URL' &&
+      item.level === 'warning' &&
+      item.message.includes('无桥直连') &&
+      item.message.includes('一键接入代理'),
+    ),
+    JSON.stringify(unregisteredLoopback),
+  );
+
+  // 3) 外部跨站 URL + context.host: 'app-*' 透出 SOURCE_DIRECT_URL、DIRECT_LOSES_LAX_COOKIES 与 APP_HOST_WITHOUT_BRIDGE。
+  const externalApp = await c.tool('miyoo_upsert_board', {
+    boardId: 'ext-app-page',
+    title: '外部 App 页面',
+    source: { kind: 'url', url: 'https://example.invalid/landing?from=ads' },
+    context: { host: 'app-ios' },
+  });
+  const extCodes = new Set((externalApp.warnings ?? []).map(item => item.code));
+  assert.ok(extCodes.has('SOURCE_DIRECT_URL'), JSON.stringify(externalApp));
+  assert.ok(extCodes.has('DIRECT_LOSES_LAX_COOKIES'), JSON.stringify(externalApp));
+  assert.ok(extCodes.has('APP_HOST_WITHOUT_BRIDGE'), JSON.stringify(externalApp));
+
+  // 4) 引用 profile 中未登记的 service 时透出 SERVICE_UNREGISTERED。
+  const missingService = await c.tool('miyoo_upsert_board', {
+    boardId: 'ghost-svc-page',
+    title: '未登记服务引用',
+    source: { kind: 'url', service: 'missing-svc', path: '/' },
+  });
+  assert.ok(
+    missingService.warnings?.some(item => item.code === 'SERVICE_UNREGISTERED' && item.level === 'warning'),
+    JSON.stringify(missingService),
+  );
+});

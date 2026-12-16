@@ -5,11 +5,137 @@ import { overviewId } from '../workspace/scene-model.mjs';
 export const alignWorld = value => Math.round(value);
 export const boardGrid = 4;
 export const boardClearance = 48;
+export const boardHeadingHeight = 44;
+export const standardColGap = 160;
+export const standardRowGap = 120;
+const horizontalSnapGaps = [boardClearance, standardColGap];
+const verticalSnapGaps = [boardClearance, standardRowGap];
 
 export function boardDragPosition(origin, delta, zoom, snap) {
   if (delta.x === 0 && delta.y === 0) return { x: origin.x, y: origin.y };
   const align = value => snap ? Math.round(value / boardGrid) * boardGrid : value;
   return { x: align(origin.x + delta.x / zoom), y: align(origin.y + delta.y / zoom) };
+}
+
+/**
+ * 自由拖动时按当前缩放提供轻量磁吸（同排/同列边界对齐 + 标准间距 48/160/120），
+ * 仅在垂直交叠轴不重叠时吸边对齐，避免重叠拖动时抢占目标坐标。
+ */
+export function snapBoardDrag(desired, board, others, zoom, snap) {
+  if (!snap || !others?.length) return { position: desired, spacing: [] };
+  const tolerance = Math.min(10, 4 / (zoom > 0 ? zoom : 1));
+  let bestX = desired.x;
+  let distX = Infinity;
+  let bestY = desired.y;
+  let distY = Infinity;
+
+  const tryX = candidate => {
+    const d = Math.abs(candidate - desired.x);
+    if (d <= tolerance && d < distX) {
+      distX = d;
+      bestX = candidate;
+    }
+  };
+  const tryY = candidate => {
+    const d = Math.abs(candidate - desired.y);
+    if (d <= tolerance && d < distY) {
+      distY = d;
+      bestY = candidate;
+    }
+  };
+
+  for (const peer of others) {
+    const yOverlap = desired.y - boardHeadingHeight < peer.y + peer.h &&
+      desired.y + board.h + boardHeadingHeight > peer.y;
+    if (yOverlap) {
+      for (const gap of horizontalSnapGaps) {
+        tryX(peer.x + peer.w + gap);
+        tryX(peer.x - board.w - gap);
+      }
+    } else {
+      tryX(peer.x);
+      tryX(peer.x + (peer.w - board.w) / 2);
+      tryX(peer.x + peer.w - board.w);
+    }
+
+    const xOverlap = desired.x < peer.x + peer.w && desired.x + board.w > peer.x;
+    if (xOverlap) {
+      for (const gap of verticalSnapGaps) {
+        tryY(peer.y + peer.h + boardHeadingHeight + gap);
+        tryY(peer.y - boardHeadingHeight - board.h - gap);
+      }
+    } else {
+      tryY(peer.y);
+      tryY(peer.y + (peer.h - board.h) / 2);
+      tryY(peer.y + peer.h - board.h);
+    }
+  }
+
+  const position = { x: bestX, y: bestY };
+  return { position, spacing: boardSpacing({ ...board, ...position }, others) };
+}
+
+/**
+ * 计算与相邻画板恰好命中标准间距（48/160/120）的轻量间距提示线。
+ */
+export function boardSpacing(board, others) {
+  if (!others?.length) return [];
+  const gapEpsilon = 1;
+  const candidates = { left: null, right: null, top: null, bottom: null };
+
+  const pick = (side, dist, guide) => {
+    if (!candidates[side] || dist < candidates[side].dist) {
+      candidates[side] = { dist, guide };
+    }
+  };
+
+  for (const peer of others) {
+    const yStart = Math.max(board.y, peer.y);
+    const yEnd = Math.min(board.y + board.h, peer.y + peer.h);
+    if (yEnd > yStart) {
+      if (board.x >= peer.x + peer.w) {
+        const gap = Math.round(board.x - (peer.x + peer.w));
+        if (horizontalSnapGaps.some(target => Math.abs(gap - target) <= gapEpsilon)) {
+          pick('left', gap, {
+            id: 'spacing-left', axis: 'x', cross: (yStart + yEnd) / 2,
+            from: peer.x + peer.w, to: board.x, label: String(gap),
+          });
+        }
+      } else if (peer.x >= board.x + board.w) {
+        const gap = Math.round(peer.x - (board.x + board.w));
+        if (horizontalSnapGaps.some(target => Math.abs(gap - target) <= gapEpsilon)) {
+          pick('right', gap, {
+            id: 'spacing-right', axis: 'x', cross: (yStart + yEnd) / 2,
+            from: board.x + board.w, to: peer.x, label: String(gap),
+          });
+        }
+      }
+    }
+
+    const xStart = Math.max(board.x, peer.x);
+    const xEnd = Math.min(board.x + board.w, peer.x + peer.w);
+    if (xEnd > xStart) {
+      if (board.y - boardHeadingHeight >= peer.y + peer.h) {
+        const gap = Math.round(board.y - boardHeadingHeight - (peer.y + peer.h));
+        if (verticalSnapGaps.some(target => Math.abs(gap - target) <= gapEpsilon)) {
+          pick('top', gap, {
+            id: 'spacing-top', axis: 'y', cross: (xStart + xEnd) / 2,
+            from: peer.y + peer.h, to: board.y - boardHeadingHeight, label: String(gap),
+          });
+        }
+      } else if (peer.y - boardHeadingHeight >= board.y + board.h) {
+        const gap = Math.round(peer.y - boardHeadingHeight - (board.y + board.h));
+        if (verticalSnapGaps.some(target => Math.abs(gap - target) <= gapEpsilon)) {
+          pick('bottom', gap, {
+            id: 'spacing-bottom', axis: 'y', cross: (xStart + xEnd) / 2,
+            from: board.y + board.h, to: peer.y - boardHeadingHeight, label: String(gap),
+          });
+        }
+      }
+    }
+  }
+
+  return Object.values(candidates).filter(Boolean).map(entry => entry.guide);
 }
 
 export function boardLocalPosition(model, board, position) {
