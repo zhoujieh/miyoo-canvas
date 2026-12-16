@@ -540,6 +540,8 @@ try {
 
     await b.focus(plane);
     await b.key('v');
+    await b.wait(`${plane}[data-mode="edit"]`);
+    await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
     await b.click(triggerPill);
     await b.wait(sheetPopover);

@@ -71,3 +71,31 @@ export function resolveCanvasRestoreTarget({
   }
   return boardMovesOrder > (historyOrder ?? -Infinity) ? 'boardMoves' : 'history';
 }
+
+/**
+ * 分发来自画板内桥转发的快捷键动作，保持与宿主窗口一致的模式切换规则。
+ */
+export function dispatchBridgeShortcut(key, redo, {
+  canvasActive,
+  mode,
+  togglePanels,
+  restoreCanvas,
+  dismissExpanded,
+  escapeInspector,
+  changeMode,
+}) {
+  if (!canvasActive) return false;
+  if (key === 'toggle-panels') return togglePanels();
+  if (key === 'undo-style') return restoreCanvas(redo);
+  if (key === 'escape' && dismissExpanded?.()) return true;
+  if (key === 'escape') return escapeInspector();
+  if (key === 'v') {
+    changeMode(mode === 'edit' ? 'preview' : 'edit');
+    return true;
+  }
+  if (key === 'c') {
+    changeMode('comment');
+    return true;
+  }
+  return false;
+}

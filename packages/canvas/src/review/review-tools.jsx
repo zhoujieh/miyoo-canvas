@@ -4,6 +4,7 @@ import { Dialog, KbdCombo, redoKeys, undoKeys } from '../ui/controls';
 
 const shortcutGroups = [
   ['编辑', [
+    [['V'], '进入／切换元素编辑模式'],
     [[['⌘', '点击'], ['⌃', '点击']], '进入属性编辑，点选画板内元素'],
     [undoKeys, '撤销当前的属性或样式修改（输入框外）'],
     [redoKeys, '重做当前的属性或样式修改（输入框外）'],
@@ -17,7 +18,6 @@ const shortcutGroups = [
     [['⇧', '⏎'], '在评论中换行'],
   ]],
   ['视图', [
-    [['V'], '回到选择 / 交互常态'],
     [['⌘', '0'], '显示全部'],
     [[['⌘', '+'], ['⌘', '=']], '放大画布'],
     [['⌘', '−'], '缩小画布'],
@@ -93,10 +93,7 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   } else if (editable) return false;
   else if (key === '?') openHelp();
   else if (event.shiftKey) return false;
-  else if (key === 'v') {
-    if (mode === 'preview') handled = false;
-    else changeMode('preview');
-  }
+  else if (key === 'v') changeMode(mode === 'edit' ? 'preview' : 'edit');
   else if (key === 'c') changeMode('comment');
   else handled = false;
   if (handled) event.preventDefault();

@@ -47,11 +47,12 @@ function makeKeyEvent(key, { target = makeNode({ tag: 'div' }), path = null, met
   };
 }
 
-test('ReviewShortcuts 默认 V 常态与 Esc 回退，移除单键 Z 切换，并保护各类页面输入焦点', async () => {
+test('ReviewShortcuts 支持 V 进出编辑态、Esc 逐层回退，移除单键 Z 切换，并保护各类页面输入焦点', async () => {
   const { dispatchReviewKeydown, editingEvent } = await loadBundledModule('src/review/review-tools.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
+  const { dispatchBridgeShortcut } = await loadBundledModule('src/workspace/panel-toggles-model.mjs');
 
   // 1. editingEvent 准确识别标准输入元素、ARIA 文本框与嵌套 contenteditable 岛
   const input = makeNode({ tag: 'input', isContentEditable: false });
@@ -89,8 +90,28 @@ test('ReviewShortcuts 默认 V 常态与 Esc 回退，移除单键 Z 切换，�
   assert.deepEqual(calls.pop(), ['mode', 'preview']);
 
   const vFromPreview = makeKeyEvent('v');
-  assert.equal(dispatchReviewKeydown(vFromPreview, actions('preview'), () => false), false);
-  assert.equal(vFromPreview.defaultPrevented, false);
+  assert.equal(dispatchReviewKeydown(vFromPreview, actions('preview'), () => false), true);
+  assert.equal(vFromPreview.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'edit']);
+
+  const vFromComment = makeKeyEvent('v');
+  assert.equal(dispatchReviewKeydown(vFromComment, actions('comment'), () => false), true);
+  assert.equal(vFromComment.defaultPrevented, true);
+  assert.deepEqual(calls.pop(), ['mode', 'edit']);
+
+  // iframe 内桥转发的 V 与宿主窗口一致：preview/comment -> edit，edit -> preview
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'preview', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'edit']);
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'comment', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'edit']);
+  assert.equal(dispatchBridgeShortcut('v', false, {
+    canvasActive: true, mode: 'edit', changeMode: next => calls.push(['bridge-mode', next]),
+  }), true);
+  assert.deepEqual(calls.pop(), ['bridge-mode', 'preview']);
 
   const zPlain = makeKeyEvent('z');
   assert.equal(dispatchReviewKeydown(zPlain, actions('edit'), () => false), false);
@@ -117,7 +138,7 @@ test('ReviewShortcuts 默认 V 常态与 Esc 回退，移除单键 Z 切换，�
   assert.equal(calls.length, 0);
 });
 
-test('ShortcutGuide 保持 22 行并与 V 常态、Cmd+点击拾取及工具栏一致', async () => {
+test('ShortcutGuide 保持 22 行并与 V 切换编辑态、Cmd+点击拾取及工具栏一致', async () => {
   const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -125,8 +146,9 @@ test('ShortcutGuide 保持 22 行并与 V 常态、Cmd+点击拾取及工具栏�
   const markup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
   const rows = [...markup.matchAll(/class="ui-shortcut-row"/g)];
   assert.equal(rows.length, 22, '快捷键一览保持 22 行');
+  assert.match(markup, /进入／切换元素编辑模式/);
   assert.match(markup, /进入属性编辑，点选画板内元素/);
-  assert.match(markup, /回到选择 \/ 交互常态/);
+  assert.doesNotMatch(markup, /回到选择 \/ 交互常态/);
   assert.doesNotMatch(markup, /回到预览/);
   assert.doesNotMatch(markup, /aria-label="Z"/);
 });

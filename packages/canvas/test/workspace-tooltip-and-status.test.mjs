@@ -79,7 +79,7 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(buttons[0], /aria-keyshortcuts="Space"/);
   assert.match(buttons[0], /aria-pressed="false"/);
   assert.match(buttons[1], /aria-label="属性编辑"/);
-  assert.equal(/\baria-keyshortcuts=/.test(buttons[1]), false, '属性编辑开关不绑定快捷键');
+  assert.match(buttons[1], /aria-keyshortcuts="V"/);
   assert.match(buttons[1], /aria-pressed="false"/);
   assert.match(buttons[2], /aria-label="添加标注"/);
   assert.match(buttons[2], /aria-keyshortcuts="C"/);

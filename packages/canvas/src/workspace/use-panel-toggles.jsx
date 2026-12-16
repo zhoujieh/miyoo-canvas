@@ -11,6 +11,7 @@ import {
   togglePinInspectorState,
 } from './inspector-state.mjs';
 import {
+  dispatchBridgeShortcut,
   resolveCanvasRestoreTarget,
   resolveEscapeInspectorPlan,
   resolveOverlayVisibilityAction,
@@ -205,14 +206,15 @@ export function usePanelToggles({
   const frameShortcut = useRef(null);
   frameShortcut.current = function runShortcut(key, redo) {
     const { mode, clearSelectedChangeItem, styles, review, changeMode } = actionsRef.current;
-    if (!canvasActive) return false;
-    if (key === 'toggle-panels') return togglePanels();
-    if (key === 'undo-style') return restoreCanvas(redo);
-    if (key === 'escape' && (clearSelectedChangeItem?.() || styles.dismissSelection() || review.dismissExpanded())) return true;
-    if (key === 'escape') return escapeInspector();
-    if (key === 'v' && mode !== 'preview') return changeMode('preview');
-    if (key === 'c') return changeMode('comment');
-    return false;
+    return dispatchBridgeShortcut(key, redo, {
+      canvasActive,
+      mode,
+      togglePanels,
+      restoreCanvas,
+      dismissExpanded: () => clearSelectedChangeItem?.() || styles.dismissSelection() || review.dismissExpanded(),
+      escapeInspector,
+      changeMode,
+    });
   };
   useEffect(() => {
     if (!canvasActive) return;

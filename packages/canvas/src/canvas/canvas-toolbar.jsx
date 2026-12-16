@@ -43,10 +43,8 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, spacePanni
     <ToolCapsule groups={[{ id: 'mode', label: '模式', actions: <>
       <ModeTool label="预览 / 抓手" shortcut="␣" ariaKeyShortcuts="Space" selected={Boolean(spacePanning)}
         icon="Hand" pathAnimate onClick={() => onMode('preview')} />
-      <Tooltip focusTrigger="always" hasHoverIndication={false} placement="start" content="属性编辑">
-        <ToolButton label="属性编辑" selected={!spacePanning && mode === 'edit'} icon="MousePointer2" pathAnimate
-          onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} />
-      </Tooltip>
+      <ModeTool label="属性编辑" shortcut="V" selected={!spacePanning && mode === 'edit'} icon="MousePointer2"
+        pathAnimate onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} />
       <ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
         selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus" pathAnimate
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} />
