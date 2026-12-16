@@ -11,6 +11,7 @@ import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { BoardTitleAgent } from '../agents/agent-status-pill';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
+import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
@@ -151,6 +152,9 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
         onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
+    {work && <div className="agent-board-aurora" aria-hidden="true">
+      <AgentAuroraGlow active variant="board" borderRadius={board.device.radius} amplitude={1.15} blend={0.6} speed={1.0} />
+    </div>}
     <span className="ui-board-selection" aria-hidden="true" />
     {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
       {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}

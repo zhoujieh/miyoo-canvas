@@ -1,5 +1,6 @@
 import React, { memo } from 'react';
 import { Presence } from '../ui/motion';
+import { AgentAuroraGlow } from './agent-aurora-glow';
 import '../ui/agent-presence.css';
 
 export const AgentElementGlow = memo(function AgentElementGlow({
@@ -29,7 +30,17 @@ export const AgentElementGlow = memo(function AgentElementGlow({
       data-agent-selector={selector || undefined}
       data-board-id={boardId || undefined}
       style={style}
-    />}
+    >
+      <div className="agent-element-aurora-inner" aria-hidden="true">
+        <AgentAuroraGlow
+          active={show}
+          variant="element"
+          amplitude={1.1}
+          blend={0.58}
+          speed={1.05}
+        />
+      </div>
+    </div>}
   </Presence>;
 });
 
