@@ -5,6 +5,7 @@ import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from
 import { projectIdFor, within } from './project-location.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
+import { DEFAULT_UNACKED_TIMEOUT_MS, reconcileAndUnlockChanges, runMarkChangeItemsHandled } from './changes-recovery.mjs';
 import { resolveAutoBatchIdForAck, resolveAutoBatchIdForReport } from './wakeup-message.mjs';
 import {
   createDefaultHostAdapter,
@@ -1146,22 +1147,12 @@ export async function readPersistedBoardOwners({ projectDir, profileDir, hostAda
   return derivePersistedBoardOwners({ doc: changesRes.data, deliveries, hostAdapter });
 }
 
-export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null } = {}) {
+export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null, now = new Date().toISOString(), unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS, presenceHub = null } = {}) {
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   let changesRes = await readOptionalDoc(changesFile);
-  if (changesRes?.data) {
-    if (changesRes.data.projectId !== projectId) {
-      reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
-    }
-    const checkStale = reconcileInFlightDoc(changesRes.data, { serverInstanceId });
-    if (checkStale.changed) {
-      changesRes = await retryAtomicChanges({
-        changesFile,
-        projectId,
-        mutator: current => reconcileInFlightDoc(current, { serverInstanceId }).doc,
-      });
-    }
-  }
+  const reconciledRes = await reconcileAndUnlockChanges({ reject, reconcileInFlightDoc, retryAtomicChanges }, { changesRes, changesFile, projectId, serverInstanceId, now, unackedTimeoutMs, presenceHub });
+  changesRes = reconciledRes.changesRes;
+  const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
   const [annotationsRes, canvasRes, profile, deliveries] = await Promise.all([
     readOptionalDoc(annotationsFile),
     readOptionalDoc(canvasFile),
@@ -1207,6 +1198,7 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
       batches: reconciled.batches,
     },
     summary: summarizeView(items, reconciled.batches),
+    ...(autoUnlockedNotice ? { autoUnlockedNotice } : {}),
     boardOwners,
     bindingSummary: explicitBinding.ok
       ? { bound: true, explicit: true, agentId: explicitBinding.agentId, agentLabel: explicitBinding.agentLabel, host: explicitBinding.host }
@@ -1651,6 +1643,10 @@ export async function verifyChangeItems({
  * - 若原批次仍有其余未接单条目，仅从 frozenItems 中安全摘除并重算 payloadHash；
  * - 若原批次已被全部撤空，将该批次标为 superseded（recalled_by_user）并同步本机账本。
  */
+export async function markChangeItemsHandled(opts = {}) {
+  return runMarkChangeItemsHandled({ reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView }, opts);
+}
+
 export async function recallChangeItems({
   projectDir,
   profileDir,
@@ -2548,10 +2544,19 @@ export async function handleChangesRequest(request, {
       return { status: 200, body: result };
     }
 
+    if (pathname === '/api/changes/mark-handled' && request.method === 'POST') {
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+      const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
+      const body = await readChangesJsonBody(request);
+      const result = await markChangeItemsHandled({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
+      onMutated?.();
+      return { status: 200, body: result };
+    }
+
     if (pathname === '/api/changes') {
       return { status: 405, headers: { Allow: 'GET, PATCH' }, body: { message: '请求方法不受支持' } };
     }
-    if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/recall', '/api/changes/verify'].includes(pathname)) {
+    if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/recall', '/api/changes/verify', '/api/changes/mark-handled'].includes(pathname)) {
       return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
     }
     return { status: 404, body: { message: '修改单路径不存在' } };

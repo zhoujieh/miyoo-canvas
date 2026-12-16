@@ -161,6 +161,7 @@ function ChangeItemRow({
   onLocate,
   onVerify,
   onCompleteItem,
+  onMarkHandled,
   onAddReply,
   onDeleteStyleItem,
   onDeleteCommentItem,
@@ -223,7 +224,17 @@ function ChangeItemRow({
         else if (canResolve) review.resolveComment(item.annotationId);
       }}
     />
-  ) : null;
+  ) : (isInFlight && onMarkHandled && !isHistory ? (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label="标记已处理"
+      tooltip="标记已处理"
+      data-change-item-mark-handled={item.id}
+      icon={<Glyph name="Check" size={14} />}
+      onClick={() => onMarkHandled(item.id)}
+    />
+  ) : null);
 
   const menuItems = [];
   if (!isHistory && canReply) {
@@ -404,6 +415,7 @@ export function UnifiedChangeSheet({
   onRefreshCurrentPage,
   onVerifyItem,
   onCompleteItem,
+  onMarkHandled,
   onAddFollowUpReply,
   onDeleteStyleItem,
   onDeleteCommentItem,
@@ -725,6 +737,7 @@ export function UnifiedChangeSheet({
                             onLocate={onLocateItem}
                             onVerify={onVerifyItem}
                             onCompleteItem={onCompleteItem}
+                            onMarkHandled={onMarkHandled}
                             onAddReply={onAddFollowUpReply}
                             onDeleteStyleItem={onDeleteStyleItem}
                             onDeleteCommentItem={onDeleteCommentItem}

@@ -215,6 +215,7 @@ export function InlineCommentBubble({
   targetAgent = null,
   onMarkVerified,
   onCompleteComment,
+  onMarkHandled,
   onResolve,
   onRecall,
   onDismiss,
@@ -317,6 +318,11 @@ export function InlineCommentBubble({
             else if (onCompleteComment) onCompleteComment(note);
             else onResolve?.(note.id);
           }} />
+      )}
+      {isInFlight && onMarkHandled && changeItem && (
+        <IconButton size="sm" variant="ghost" label="标记已处理" tooltip="标记已处理"
+          data-testid="comment-mark-handled-action" isDisabled={pending}
+          icon={<Glyph name="Check" />} onClick={() => onMarkHandled(note)} />
       )}
       <IconButton size="sm" variant="ghost" label="收起讨论" icon={<Glyph name="X" />} onClick={onDismiss} />
     </header>
@@ -524,6 +530,7 @@ export function InlineReviewOverlay({
   onSendReplyDirect,
   onMarkVerified,
   onCompleteComment,
+  onMarkHandled,
   onResolve,
   onDismiss,
   onChangeAuthorName,
@@ -575,7 +582,6 @@ export function InlineReviewOverlay({
     viewing && (
       suppressedBoards?.has(viewing.scene)
       || (agents ?? emptyList).some(agent => agent?.boardId === viewing.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
-      || ['notified', 'acked'].includes(changeItemsByAnnotationId?.get(viewing.id)?.status)
     ),
   );
   const surfacePoint = isAdding ? draftPoint : activeNote ? activePoint : previewNote ? preview : null;
@@ -688,7 +694,7 @@ export function InlineReviewOverlay({
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
                 onSendReplyDirect={onSendReplyDirect}
                 hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
-                onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onResolve={onResolve} onRecall={onRecallItem}
+                onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}
           </ExpandingSurface>

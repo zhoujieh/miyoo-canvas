@@ -135,6 +135,7 @@ export function useChangeSheet({
   agents = [],
 }) {
   const [serverPayload, setServerPayload] = useState(null);
+  const [autoUnlockedNotice, setAutoUnlockedNotice] = useState('');
   const [open, setOpen] = useState(false);
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState('');
@@ -170,6 +171,9 @@ export function useChangeSheet({
     payloadRef.current = payload;
     if (Object.hasOwn(payload, 'etag')) {
       etagRef.current = payload.etag ?? null;
+    }
+    if (payload.autoUnlockedNotice) {
+      setAutoUnlockedNotice(payload.autoUnlockedNotice);
     }
     setServerPayload(payload);
   }, []);
@@ -609,6 +613,33 @@ export function useChangeSheet({
     });
   }, [enqueue, fetchChanges, applyServerPayload, state.items]);
 
+  const markHandled = useCallback(async itemIds => {
+    const ids = Array.isArray(itemIds) ? itemIds.filter(Boolean) : [itemIds].filter(Boolean);
+    if (!ids.length) return false;
+    return enqueue(async () => {
+      setError('');
+      try {
+        const current = await fetchChanges();
+        const etag = etagRef.current ?? 'missing';
+        const response = await fetch(projectUrl('/api/changes/mark-handled'), {
+          method: 'POST',
+          headers: writeAuthHeaders({
+            'Content-Type': 'application/json',
+            'If-Match': `"${etag}"`,
+          }),
+          body: JSON.stringify({ projectId: current.projectId, itemIds: ids }),
+        });
+        const result = await readJsonResponse(response);
+        applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
+        return true;
+      } catch (err) {
+        setError(err.message);
+        await fetchChanges().catch(() => {});
+        return false;
+      }
+    });
+  }, [enqueue, fetchChanges, applyServerPayload]);
+
   const reopenLegacyItem = useCallback(async itemId => {
     if (!itemId) return null;
     return mutateDraftWithRetry(() => ({
@@ -672,7 +703,14 @@ export function useChangeSheet({
 
   return {
     loaded: Boolean(serverPayload),
-    state: { ...state, styleReplies, editStyleReply },
+    state: {
+      ...state,
+      styleReplies,
+      editStyleReply,
+      ...(autoUnlockedNotice && !state.delivery?.message
+        ? { delivery: { ...state.delivery, message: autoUnlockedNotice } }
+        : {}),
+    },
     summary,
     open,
     setOpen,
@@ -699,6 +737,7 @@ export function useChangeSheet({
     verifyItem: id => verifyItems([id]),
     completeItem: id => verifyItems([id], { allowPending: true }),
     verifyItems,
+    markHandled,
     reopenLegacyItem,
     addFollowUpReply,
   };

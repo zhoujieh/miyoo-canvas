@@ -605,17 +605,20 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(activeAgentSuppressedHtml, /data-annotation-pin-id="n-q"/);
   assert.doesNotMatch(activeAgentSuppressedHtml, /data-annotation-pin-id="n-p"/);
 
-  const itemNotifiedSuppressedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+  // #105 阶段3：仅 notified 且无 Agent 正在工作时，不再把评论气泡死锁隐藏，保留「标记已处理」出口
+  const itemNotifiedUnlockedHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true,
     pins: [{ id: 'n-q', scene: 'cart', x: 100, y: 120 }],
     itemsById: new Map(notes.map(n => [n.id, n])),
     changeItemsByAnnotationId: new Map([['n-q', { id: 'comment:n-q', status: 'notified' }]]),
+    onMarkHandled: () => {},
     activeNote: notes[0],
     activePoint: { x: 100, y: 120 },
     bounds,
     authorProfile,
   }));
-  assert.doesNotMatch(itemNotifiedSuppressedHtml, /排队项/);
+  assert.match(itemNotifiedUnlockedHtml, /data-testid="inline-comment-bubble"/);
+  assert.match(itemNotifiedUnlockedHtml, /data-testid="comment-mark-handled-action"/);
 
   const workspaceSrc = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.match(workspaceSrc, /async function handleDirectDispatchComment[\s\S]*if \(ok\)[\s\S]*review\.closeActive\(\)/);
@@ -694,4 +697,12 @@ test('删除评论与删除回复确认弹窗在 pointer-events: none 舞台内�
     motionCss,
     /:is\(\[popover\]:popover-open,\s*dialog\.ui-dialog\[open\],\s*dialog\.ui-drawer\[open\]\)\s*\{[^}]*pointer-events:\s*auto;/,
   );
+
+  // #105 阶段3：notified/acked 评论气泡可展开并显示手动「标记已处理」按钮
+  const inFlightBubble = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    ...baseProps,
+    changeItemsByAnnotationId: new Map([['n-del', { id: 'comment:n-del', kind: 'comment', status: 'notified', revision: 1 }]]),
+    onMarkHandled: () => {},
+  }));
+  assert.match(inFlightBubble, /data-testid="comment-mark-handled-action"/);
 });

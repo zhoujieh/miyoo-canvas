@@ -713,6 +713,16 @@ export function createOrcaHostAdapter({
             message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒',
           };
         }
+        const mcpMissing = payload.hasMiyooMcp === false || payload.mcpAvailable === false
+          || payload.capabilities?.mcp === false
+          || (Array.isArray(payload.mcpServers)
+            && !payload.mcpServers.some(s => String(typeof s === 'string' ? s : s?.name ?? '').toLowerCase().includes('miyoo')));
+        if (mcpMissing) {
+          return {
+            ok: false, definiteNotSent: true, unconfirmed: false, reason: 'mcp_unavailable',
+            message: '目标 Agent 会话未挂载 MiYoo 画板工具，无法领取修改单；请确认该会话已启用 miyoo MCP 后再试',
+          };
+        }
         const title = extractOrcaSessionTitle(payload, sessionId);
         return { ok: true, verified: true, ...(title ? { title } : {}), data: payload };
       } catch (error) {

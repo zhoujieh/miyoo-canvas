@@ -1552,4 +1552,24 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   }));
   assert.match(defaultGuideHtml, /data-testid="agent-connect-guide"/);
   assert.match(workspaceSrc, /if \(!changeSheet\.open && mergedAgents\.length === 0\) \{\s*setConnectGuideOpen\(true\);/);
+
+  // #105 阶段3：处于 notified/acked 状态的条目渲染手动「标记已处理」入口
+  const stuckHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({
+      projectId: 'proj-mall',
+      items: [{
+        id: 'comment:stuck-1',
+        kind: 'comment',
+        sceneId: 'home',
+        sceneTitle: '首页',
+        annotationId: 'stuck-1',
+        text: '卡住的评论',
+        status: 'notified',
+        revision: 1,
+      }],
+    }),
+    open: true,
+    onMarkHandled: () => {},
+  }));
+  assert.match(stuckHtml, /data-change-item-mark-handled="comment:stuck-1"/);
 });

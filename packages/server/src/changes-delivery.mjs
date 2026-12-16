@@ -46,7 +46,12 @@ export function resolveDispatchRouting({
   const adapter = resolveHostAdapter(hostAdapter);
   if (targetAgentId) {
     const connected = connectedAgents.find(agent => agent.agentId === targetAgentId);
-    if (connected) return adapter.resolveConnectedTarget(connected);
+    if (connected) {
+      if (connected.hasMiyooMcp === false || connected.mcpCapable === false) {
+        return { ok: false, reason: 'mcp_unavailable', message: '目标 Agent 会话未挂载 MiYoo 画板工具，无法领取修改单；请确认该会话已启用 miyoo MCP 后再试' };
+      }
+      return adapter.resolveConnectedTarget(connected);
+    }
     const bound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
     if (bound.ok && bound.agentId === targetAgentId) return bound;
     return { ok: false, reason: 'unbound', message: `未找到已连接的 Agent (${targetAgentId})` };
@@ -516,7 +521,7 @@ export function createChangesDelivery(deps) {
         ? 200
         : ((finalBatch.status === BATCH_STATUS.UNCONFIRMED)
             ? (replayMode ? 409 : 202)
-            : (['terminal_unsupported', 'offline'].includes(finalBatch.errorReason) ? 422 : 502));
+            : (['terminal_unsupported', 'offline', 'mcp_unavailable'].includes(finalBatch.errorReason) ? 422 : 502));
 
       return {
         ok: isDelivered,

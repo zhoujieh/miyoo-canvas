@@ -580,6 +580,7 @@ export function CanvasAnnotations({
   changeItemsByAnnotationId = null,
   onMarkVerified,
   onCompleteComment,
+  onMarkHandled,
   onZoomCluster,
   onPositionMarker,
 }) {
@@ -609,13 +610,11 @@ export function CanvasAnnotations({
       || agents.some(agent => agent?.boardId === activeNote.scene && ACTIVE_AGENT_ACTIONS.has(agent.action))
     ),
   );
-  const activeItemStatus = activeNote ? changeItemsByAnnotationId?.get(activeNote.id)?.status : null;
-  const activeItemBusy = activeItemStatus === 'notified' || activeItemStatus === 'acked';
   useEffect(() => {
-    if (activeNote && (activeBoardBusy || activeItemBusy)) {
+    if (activeNote && activeBoardBusy) {
       review.closeActive();
     }
-  }, [activeNote?.id, activeBoardBusy, activeItemBusy]);
+  }, [activeNote?.id, activeBoardBusy]);
   const displayed = activeNote ?? itemsById.get(review.pinHighlight);
   const activeBoard = displayed ? scene.boards.find(entry => entry.id === displayed.scene) : null;
   const activeState = activeBoard ? bridges.get(activeBoard.id)?.state : null;
@@ -647,6 +646,7 @@ export function CanvasAnnotations({
       rowHighlight={review.rowHighlight}
       onResolve={review.resolveComment}
       onCompleteComment={note => (onCompleteComment ? onCompleteComment(note) : review.resolveComment(note?.id))}
+      onMarkHandled={onMarkHandled}
       showPassivePins={overlays}
       suppressedBoardIds={suppressedBoards}
       commentMode={mode === 'comment'}

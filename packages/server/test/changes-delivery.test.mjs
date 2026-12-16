@@ -10,6 +10,8 @@ import {
   agentGetChanges,
   agentReportChanges,
   derivePersistedBoardOwners,
+  loadChangeSheet,
+  markChangeItemsHandled,
   notifyChanges,
 } from '../src/changes.mjs';
 import { resolveDispatchRouting } from '../src/changes-delivery.mjs';
@@ -680,4 +682,110 @@ test('#105 阶段2：连续多批派单只发 1 条唤醒、空闲且仍有队�
   assert.equal(r4.ok, true);
   assert.equal(sends.length, 2, 'Agent 空闲且有队列时应补发 1 条合并提醒');
   assert.match(sends[1], /等 4 处修改/);
+});
+
+test('#105 阶段3：卡单双出口（手动标记已处理 + 无人接单超时自动解锁）与 MCP 能力检查', async t => {
+  const sessionId = 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  const agentId = expectedOrcaAgentId(sessionId);
+
+  // 1) 能力检查：目标会话未挂载 miyoo MCP 时拒绝发送，不盲目发出导致卡死
+  const envCap = await setupIsolatedDeliveryEnv(t);
+  await writeFile(path.join(envCap.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: envCap.projectId,
+    name: 'Capability Check Test',
+    agentBindings: {
+      defaultAgent: { agentId, host: 'orca', sessionId, label: 'No-MCP Agent' },
+    },
+  }, null, 2));
+  let sendCount = 0;
+  const capRes = await notifyChanges({
+    projectDir: envCap.projectDir,
+    profileDir: envCap.profileDir,
+    hostAdapter: createOrcaHostAdapter({
+      execFileImpl: async (_bin, args) => {
+        if (args[1] === 'show') {
+          return {
+            stdout: JSON.stringify({ ok: true, result: { kind: 'chat', hasMiyooMcp: false, places: [{ paneId: 'p1' }] } }),
+            stderr: '',
+          };
+        }
+        sendCount += 1;
+        return { stdout: '{}', stderr: '' };
+      },
+    }),
+  });
+  assert.equal(capRes.ok, false);
+  assert.equal(capRes.statusCode, 422);
+  assert.equal(capRes.batch.errorReason, 'mcp_unavailable');
+  assert.match(capRes.batch.errorMessage, /MiYoo 画板工具/);
+  assert.equal(sendCount, 0, 'MCP 不可用时不得调用 send');
+
+  // 2) 手动「标记已处理」：notified 条目直接转入 done（待验收）并完结对应批次
+  const envManual = await setupIsolatedDeliveryEnv(t);
+  const presenceManual = createPresenceHub();
+  await writeFile(path.join(envManual.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: envManual.projectId,
+    name: 'Manual Mark Handled Test',
+    agentBindings: {
+      defaultAgent: { agentId, host: 'orca', sessionId, label: 'Poster Agent' },
+    },
+  }, null, 2));
+  const delivered = await notifyChanges({
+    projectDir: envManual.projectDir,
+    profileDir: envManual.profileDir,
+    presenceHub: presenceManual,
+    hostAdapter: {
+      name: 'orca',
+      async inspectSession() { return { ok: true, verified: true }; },
+      async send() { return { ok: true, accepted: true, requestId: 'req-manual-1' }; },
+    },
+  });
+  assert.equal(delivered.batch.status, 'notified');
+  const marked = await markChangeItemsHandled({
+    projectDir: envManual.projectDir,
+    profileDir: envManual.profileDir,
+    body: { itemIds: ['comment:ann-1'] },
+    presenceHub: presenceManual,
+  });
+  assert.deepEqual(marked.markedIds, ['comment:ann-1']);
+  assert.equal(marked.data.items[0].status, 'done');
+  assert.equal(marked.data.batches[0].status, 'done');
+  assert.equal(presenceManual.snapshot().agents.length, 0);
+
+  // 3) 无人接单超时自动解锁：超过 unackedTimeoutMs 自动将 notified 恢复为 pending 并返回中文提示
+  const envTimeout = await setupIsolatedDeliveryEnv(t);
+  await writeFile(path.join(envTimeout.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: envTimeout.projectId,
+    name: 'Timeout Unlock Test',
+    agentBindings: {
+      defaultAgent: { agentId, host: 'orca', sessionId, label: 'Poster Agent' },
+    },
+  }, null, 2));
+  const tSent = '2026-12-16T01:00:00.000Z';
+  const tExpired = '2026-12-16T01:15:00.000Z';
+  await notifyChanges({
+    projectDir: envTimeout.projectDir,
+    profileDir: envTimeout.profileDir,
+    now: tSent,
+    hostAdapter: {
+      name: 'orca',
+      async inspectSession() { return { ok: true, verified: true }; },
+      async send() { return { ok: true, accepted: true, requestId: 'req-timeout-1' }; },
+    },
+  });
+  const loaded = await loadChangeSheet({
+    projectDir: envTimeout.projectDir,
+    profileDir: envTimeout.profileDir,
+    now: tExpired,
+    unackedTimeoutMs: 10 * 60 * 1000,
+  });
+  assert.ok(loaded.autoUnlockedNotice);
+  assert.match(loaded.autoUnlockedNotice, /超时无人接单，已自动解锁/);
+  assert.equal(loaded.data.items[0].status, 'pending');
+  assert.equal(loaded.data.items[0].activeBatchId, null);
+  assert.equal(loaded.data.batches[0].status, 'superseded');
+  assert.equal(loaded.data.batches[0].errorReason, 'unacked_timeout');
 });
