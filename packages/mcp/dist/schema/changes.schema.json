@@ -387,6 +387,18 @@
               { "type": "null" }
             ]
           },
+          "queueReleasedAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "lastReminderAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
           "frozenItems": {
             "type": "array",
             "items": {

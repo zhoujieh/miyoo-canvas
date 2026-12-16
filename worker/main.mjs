@@ -1,5 +1,5 @@
 // src/main.mjs
-import { execFile as execFile3, spawn as spawn2 } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import { constants as constants2, existsSync } from "node:fs";
 import {
   access,
@@ -7,7 +7,7 @@ import {
   lstat as lstat3,
   mkdir as mkdir2,
   readdir,
-  readFile as readFile2,
+  readFile as readFile3,
   readlink as readlink2,
   rename as rename2,
   rm,
@@ -15,7 +15,7 @@ import {
   symlink,
   writeFile as writeFile2
 } from "node:fs/promises";
-import path3 from "node:path";
+import path4 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // ../server/src/control.mjs
@@ -208,7 +208,7 @@ async function resolveProjectLocation(rawProject) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.3.2";
+var RUNTIME_VERSION = "0.3.3";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -224,6 +224,8 @@ var LockLostError = class extends Error {
 };
 function resolveRepoExampleDirs() {
   const candidates = [
+    fileURLToPath(new URL("../../../assets/starter-project/", import.meta.url)),
+    fileURLToPath(new URL("../../assets/starter-project/", import.meta.url)),
     fileURLToPath(new URL("../test/fixtures/schema-v0/", import.meta.url)),
     fileURLToPath(new URL("../../examples/schema-v0/", import.meta.url)),
     fileURLToPath(new URL("../../../examples/schema-v0/", import.meta.url))
@@ -557,8 +559,9 @@ async function samePath(a, b) {
     return path2.resolve(a) === path2.resolve(b);
   }
 }
-var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/examples(?:\/|$)/i;
+var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
 var BUNDLED_EXAMPLE_SUBDIR = "schema-v0";
+var BUNDLED_STARTER_SUBDIR = "starter-project";
 var cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
   if (cachedInstalledPluginRoot !== void 0) return cachedInstalledPluginRoot;
@@ -577,11 +580,23 @@ async function readInstalledPluginRoot() {
 }
 async function hasBundledPluginExampleMarker(targetPath) {
   const resolvedTarget = path2.resolve(targetPath);
-  if (path2.basename(resolvedTarget) !== BUNDLED_EXAMPLE_SUBDIR) return false;
-  const examplesDir = path2.dirname(resolvedTarget);
-  if (path2.basename(examplesDir) !== "examples") return false;
-  const pluginDir = path2.dirname(examplesDir);
-  if (pluginDir === examplesDir) return false;
+  const baseName = path2.basename(resolvedTarget);
+  const parentDir = path2.dirname(resolvedTarget);
+  const parentName = path2.basename(parentDir);
+  if (baseName === BUNDLED_STARTER_SUBDIR && parentName === "assets") {
+    const pluginDir2 = path2.dirname(parentDir);
+    if (pluginDir2 === parentDir) return false;
+    try {
+      const parsed = JSON.parse(await readFile(path2.join(pluginDir2, "orca-plugin.json"), "utf8"));
+      return parsed?.id === "miyoo-ux-canvas";
+    } catch {
+      return false;
+    }
+  }
+  if (baseName !== BUNDLED_EXAMPLE_SUBDIR) return false;
+  if (parentName !== "examples") return false;
+  const pluginDir = path2.dirname(parentDir);
+  if (pluginDir === parentDir) return false;
   if (await lstat2(path2.join(pluginDir, ".git")).catch(() => null)) return false;
   try {
     const parsed = JSON.parse(await readFile(path2.join(pluginDir, "orca-plugin.json"), "utf8"));
@@ -606,7 +621,11 @@ async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   const installedRoot = await readInstalledPluginRoot();
   for (const root of [pluginRoot, installedRoot]) {
     if (typeof root === "string" && root.trim()) {
-      candidates.push(path2.join(root.trim(), "examples", BUNDLED_EXAMPLE_SUBDIR));
+      const trimmedRoot = root.trim();
+      candidates.push(
+        path2.join(trimmedRoot, "assets", BUNDLED_STARTER_SUBDIR),
+        path2.join(trimmedRoot, "examples", BUNDLED_EXAMPLE_SUBDIR)
+      );
     }
   }
   for (const candidate of candidates) {
@@ -1443,23 +1462,119 @@ function normalizeUpdateReceipt(receipt, {
   return receipt;
 }
 
-// src/main.mjs
-var SERVER_PORT = DEFAULT_SERVER_PORT;
-var CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
-var ORCA_FALLBACK = "/Applications/Orca.app/Contents/Resources/bin/orca";
-var HERE = path3.dirname(fileURLToPath2(import.meta.url));
-function resolvePluginRoot(here = HERE) {
-  const parent = path3.resolve(here, "..");
-  if (existsSync(path3.join(parent, "orca-plugin.json")) || existsSync(path3.join(parent, "packages", "mcp", "dist"))) {
-    return parent;
+// src/changelog-helper.mjs
+import { readFile as readFile2 } from "node:fs/promises";
+import path3 from "node:path";
+var VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*-\s*([^\s]+))?\s*$/;
+var SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
+var BULLET_RE = /^[-*]\s+(.+)$/;
+var FIX_PREFIX_RE = /^(?:修复|解决|优化|恢复|改进|修正|完善|避免|防止|消除|拿掉|去掉|清理|缓解|兼容)/;
+var FEATURE_PREFIX_RE = /^(?:新增|支持|升级|合并|重构|统一|分离|建立|首个|提供|接入|实现|引入|开放|改用|改为|项目|画板|容器|流程|评论|元素|右侧|开发|画布|插件|根地址|安装版|验证)/;
+var UPGRADE_TIP_RE = /^(?:升级提示|升级须知)[：:]/;
+function classifyChangelogItem(text, sectionHint = null) {
+  const cleaned = String(text ?? "").trim();
+  if (!cleaned) return null;
+  if (UPGRADE_TIP_RE.test(cleaned)) {
+    return { bucket: "upgradeTips", text: cleaned.replace(UPGRADE_TIP_RE, "").trim() || cleaned };
   }
-  const workspaceRoot = path3.resolve(here, "..", "..", "..");
-  if (existsSync(path3.join(workspaceRoot, "orca-plugin.json")) || existsSync(path3.join(workspaceRoot, "packages", "mcp", "dist"))) {
-    return workspaceRoot;
+  if (sectionHint === "features" || sectionHint === "fixes") {
+    return { bucket: sectionHint, text: cleaned };
   }
-  return parent;
+  if (FIX_PREFIX_RE.test(cleaned)) {
+    return { bucket: "fixes", text: cleaned };
+  }
+  if (FEATURE_PREFIX_RE.test(cleaned)) {
+    return { bucket: "features", text: cleaned };
+  }
+  if (/(?:修复|解决|优化|恢复|改进)/.test(cleaned)) {
+    return { bucket: "fixes", text: cleaned };
+  }
+  return { bucket: "features", text: cleaned };
 }
-var PLUGIN_ROOT = resolvePluginRoot(HERE);
+function detectSectionHint(heading) {
+  const normalized = String(heading ?? "").trim();
+  if (/(?:修复|优化|改进|bug|fix)/i.test(normalized)) return "fixes";
+  if (/(?:新增|功能|特性|feature)/i.test(normalized)) return "features";
+  return null;
+}
+function categorizeReleaseNotes(markdown) {
+  if (typeof markdown !== "string" || !markdown.trim()) {
+    return { features: [], fixes: [], upgradeTips: [] };
+  }
+  const features = [];
+  const fixes = [];
+  const upgradeTips = [];
+  let sectionHint = null;
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const subMatch = SUB_HEADING_RE.exec(line);
+    if (subMatch) {
+      sectionHint = detectSectionHint(subMatch[1]);
+      continue;
+    }
+    const bulletMatch = BULLET_RE.exec(line);
+    if (!bulletMatch) continue;
+    const classified = classifyChangelogItem(bulletMatch[1], sectionHint);
+    if (!classified) continue;
+    if (classified.bucket === "features") features.push(classified.text);
+    else if (classified.bucket === "fixes") fixes.push(classified.text);
+    else upgradeTips.push(classified.text);
+  }
+  return { features, fixes, upgradeTips };
+}
+function parseChangelogEntries(markdown) {
+  if (typeof markdown !== "string" || !markdown.trim()) return [];
+  const entries = [];
+  let current = null;
+  let sectionHint = null;
+  const flush = () => {
+    if (!current) return;
+    entries.push({
+      version: current.version,
+      date: current.date,
+      ...categorizeReleaseNotes(current.lines.join("\n"))
+    });
+    current = null;
+    sectionHint = null;
+  };
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const headerMatch = VERSION_HEADER_RE.exec(rawLine.trim());
+    if (headerMatch) {
+      flush();
+      current = {
+        version: headerMatch[1],
+        date: headerMatch[2] || null,
+        lines: []
+      };
+      continue;
+    }
+    if (!current) continue;
+    const subMatch = SUB_HEADING_RE.exec(rawLine.trim());
+    if (subMatch) {
+      sectionHint = detectSectionHint(subMatch[1]);
+    }
+    if (sectionHint || rawLine.trim()) {
+      current.lines.push(rawLine);
+    }
+  }
+  flush();
+  return entries;
+}
+async function loadPluginChangelog(pluginRoot, currentVersion) {
+  try {
+    const content = await readFile2(path3.join(pluginRoot, "CHANGELOG.md"), "utf8");
+    const entries = parseChangelogEntries(content);
+    const current = entries.find((item) => item.version === currentVersion) ?? entries[0] ?? null;
+    const history = entries.filter((item) => item !== current);
+    return { current, history };
+  } catch {
+    return { current: null, history: [] };
+  }
+}
+
+// src/canvas-open-helper.mjs
+import { execFile as execFile3 } from "node:child_process";
 function runExec(cmd, args, opts = {}) {
   const { maxOutputBytes = 2e3, maxBuffer = 2 * 1024 * 1024, ...execOpts } = opts;
   const sliceOutput = (text) => maxOutputBytes === null || maxOutputBytes === Infinity ? String(text) : String(text).slice(0, maxOutputBytes);
@@ -1476,6 +1591,53 @@ function runExec(cmd, args, opts = {}) {
     });
   });
 }
+function openSystemUrl(url) {
+  if (process.platform === "darwin") return runExec("open", [url]);
+  if (process.platform === "win32") return runExec("cmd.exe", ["/d", "/c", "start", '""', url], { windowsVerbatimArguments: true });
+  return runExec("xdg-open", [url]);
+}
+function extractCliError(res, fallbackMsg) {
+  const raw = (res?.stderr || res?.stdout || "").trim();
+  if (!raw) return fallbackMsg;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed?.error?.message || parsed?.message || fallbackMsg;
+  } catch {
+    return raw.split(/\r?\n/)[0].slice(0, 180) || fallbackMsg;
+  }
+}
+async function ensureServerForOpen({ origin, fetchStatus, controller }) {
+  const status = await fetchStatus(origin);
+  if (status?.ok) return { ok: true, status };
+  try {
+    const started = await controller.ensureServerRunning();
+    const refreshed = await controller.refreshStatusBar();
+    if (started?.action === "skipped" || !refreshed?.ok) {
+      return { ok: false, error: "\u65E0\u6CD5\u542F\u52A8\u672C\u5730\u753B\u5E03\u670D\u52A1\uFF1A\u672A\u627E\u5230\u53EF\u7528\u7684\u753B\u5E03\u9879\u76EE\u6216\u5185\u7F6E\u542F\u52A8\u793A\u4F8B\u3002" };
+    }
+    return { ok: true, status: refreshed };
+  } catch (error) {
+    return { ok: false, error: `\u542F\u52A8\u672C\u5730\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${error?.message ?? error}` };
+  }
+}
+
+// src/main.mjs
+var SERVER_PORT = DEFAULT_SERVER_PORT;
+var CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
+var ORCA_FALLBACK = "/Applications/Orca.app/Contents/Resources/bin/orca";
+var HERE = path4.dirname(fileURLToPath2(import.meta.url));
+function resolvePluginRoot(here = HERE) {
+  const parent = path4.resolve(here, "..");
+  if (existsSync(path4.join(parent, "orca-plugin.json")) || existsSync(path4.join(parent, "packages", "mcp", "dist"))) {
+    return parent;
+  }
+  const workspaceRoot = path4.resolve(here, "..", "..", "..");
+  if (existsSync(path4.join(workspaceRoot, "orca-plugin.json")) || existsSync(path4.join(workspaceRoot, "packages", "mcp", "dist"))) {
+    return workspaceRoot;
+  }
+  return parent;
+}
+var PLUGIN_ROOT = resolvePluginRoot(HERE);
 var CORE_RUNTIME_FILES = [
   "mcp-stdio.mjs",
   "guide.md",
@@ -1530,8 +1692,8 @@ async function copyDirFiles(srcDir, dstDir) {
   await mkdir2(dstDir, { recursive: true });
   const entries = await readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
-    const src = path3.join(srcDir, entry.name);
-    const dst = path3.join(dstDir, entry.name);
+    const src = path4.join(srcDir, entry.name);
+    const dst = path4.join(dstDir, entry.name);
     if (entry.isDirectory()) {
       await copyDirFiles(src, dst);
     } else if (entry.isFile()) {
@@ -1545,7 +1707,7 @@ async function listRelativeFiles(dir, prefix = "", exclude = /* @__PURE__ */ new
   for (const entry of entries) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (exclude.has(rel)) continue;
-    const full = path3.join(dir, entry.name);
+    const full = path4.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...await listRelativeFiles(full, rel, exclude));
     } else if (entry.isFile()) {
@@ -1555,9 +1717,9 @@ async function listRelativeFiles(dir, prefix = "", exclude = /* @__PURE__ */ new
   return files;
 }
 async function atomicSymlink(target, linkPath, type = void 0) {
-  const dir = path3.dirname(linkPath);
-  const name = path3.basename(linkPath);
-  const tmpLink = path3.join(dir, `.link.tmp-${name}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  const dir = path4.dirname(linkPath);
+  const name = path4.basename(linkPath);
+  const tmpLink = path4.join(dir, `.link.tmp-${name}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   const existing = await lstat3(linkPath).catch(() => null);
   if (existing?.isSymbolicLink()) {
     const currentTarget = await readlink2(linkPath).catch(() => null);
@@ -1584,7 +1746,7 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
   for (const entry of topEntries) {
     const ownerPid = parseTempRuntimeOwnerPid(entry.name);
     if (!ownerPid) continue;
-    const full = path3.join(runtime, entry.name);
+    const full = path4.join(runtime, entry.name);
     const info = await lstat3(full).catch(() => null);
     if (!info) continue;
     if (!pidAlive(ownerPid) || now - info.mtimeMs > 5e3) {
@@ -1592,14 +1754,14 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
       });
     }
   }
-  const releasesDir = path3.join(runtime, "releases");
-  const activeTarget = await readlink2(path3.join(runtime, "current")).catch(() => null);
-  const activeFromLink = activeTarget ? path3.basename(activeTarget) : activeReleaseName;
+  const releasesDir = path4.join(runtime, "releases");
+  const activeTarget = await readlink2(path4.join(runtime, "current")).catch(() => null);
+  const activeFromLink = activeTarget ? path4.basename(activeTarget) : activeReleaseName;
   const releases = await readdir(releasesDir, { withFileTypes: true }).catch(() => []);
   const releaseEntries = [];
   for (const entry of releases) {
     if (!entry.isDirectory()) continue;
-    const full = path3.join(releasesDir, entry.name);
+    const full = path4.join(releasesDir, entry.name);
     const info = await lstat3(full).catch(() => null);
     if (!info) continue;
     releaseEntries.push({ name: entry.name, full, mtimeMs: info.mtimeMs });
@@ -1617,11 +1779,11 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
 }
 async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const runtime = runtimeDir();
-  const mcpDist = path3.join(pluginRoot, "packages", "mcp", "dist");
-  const serverDist = path3.join(pluginRoot, "packages", "server", "dist");
-  const canvasDist = path3.join(pluginRoot, "packages", "canvas", "dist");
-  const manifestPath = path3.join(mcpDist, "runtime-manifest.json");
-  const manifest = await readFile2(manifestPath, "utf8").then(JSON.parse).catch(() => null);
+  const mcpDist = path4.join(pluginRoot, "packages", "mcp", "dist");
+  const serverDist = path4.join(pluginRoot, "packages", "server", "dist");
+  const canvasDist = path4.join(pluginRoot, "packages", "canvas", "dist");
+  const manifestPath = path4.join(mcpDist, "runtime-manifest.json");
+  const manifest = await readFile3(manifestPath, "utf8").then(JSON.parse).catch(() => null);
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
   const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
   const releaseMaxAgeMs = options.releaseMaxAgeMs ?? DEFAULT_RELEASE_MAX_AGE_MS;
@@ -1635,47 +1797,47 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     ...Array.isArray(manifest?.requiredFiles) ? manifest.requiredFiles : [],
     ...discoveredFiles
   ]));
-  const versionFile = path3.join(runtime, "version.json");
-  const currentLink = path3.join(runtime, "current");
+  const versionFile = path4.join(runtime, "version.json");
+  const currentLink = path4.join(runtime, "current");
   let installedVersion = null;
   try {
-    installedVersion = JSON.parse(await readFile2(versionFile, "utf8")).version;
+    installedVersion = JSON.parse(await readFile3(versionFile, "utf8")).version;
   } catch {
   }
   const currentStat = await lstat3(currentLink).catch(() => null);
-  const allPresent = Boolean(currentStat?.isSymbolicLink()) && (await Promise.all(requiredRelatives.map((rel) => existsNonEmptyReadable(path3.join(runtime, rel))))).every(Boolean);
+  const allPresent = Boolean(currentStat?.isSymbolicLink()) && (await Promise.all(requiredRelatives.map((rel) => existsNonEmptyReadable(path4.join(runtime, rel))))).every(Boolean);
   if (installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };
   }
   await mkdir2(runtime, { recursive: true });
-  const releasesDir = path3.join(runtime, "releases");
+  const releasesDir = path4.join(runtime, "releases");
   await mkdir2(releasesDir, { recursive: true });
   const token = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
   const safeVer = String(targetVersion).replace(/[^a-zA-Z0-9._-]+/g, "_") || "v0";
   const releaseName = `${safeVer}-${token}`;
-  const stagingDir = path3.join(runtime, `.staging-${token}`);
-  const releaseDir = path3.join(releasesDir, releaseName);
+  const stagingDir = path4.join(runtime, `.staging-${token}`);
+  const releaseDir = path4.join(releasesDir, releaseName);
   try {
     await mkdir2(stagingDir, { recursive: true });
     await Promise.all([
-      copyFile(path3.join(mcpDist, "mcp-stdio.mjs"), path3.join(stagingDir, "mcp-stdio.mjs")),
-      copyFile(path3.join(mcpDist, "guide.md"), path3.join(stagingDir, "guide.md")),
-      ...manifest ? [copyFile(manifestPath, path3.join(stagingDir, "runtime-manifest.json"))] : [],
-      copyDirFiles(path3.join(mcpDist, "schema"), path3.join(stagingDir, "schema")),
-      copyDirFiles(serverDist, path3.join(stagingDir, "server")),
-      copyDirFiles(canvasDist, path3.join(stagingDir, "canvas-dist"))
+      copyFile(path4.join(mcpDist, "mcp-stdio.mjs"), path4.join(stagingDir, "mcp-stdio.mjs")),
+      copyFile(path4.join(mcpDist, "guide.md"), path4.join(stagingDir, "guide.md")),
+      ...manifest ? [copyFile(manifestPath, path4.join(stagingDir, "runtime-manifest.json"))] : [],
+      copyDirFiles(path4.join(mcpDist, "schema"), path4.join(stagingDir, "schema")),
+      copyDirFiles(serverDist, path4.join(stagingDir, "server")),
+      copyDirFiles(canvasDist, path4.join(stagingDir, "canvas-dist"))
     ]);
     const checks = await Promise.all(requiredRelatives.map(async (rel) => ({
       rel,
-      ok: await existsNonEmptyReadable(path3.join(stagingDir, rel))
+      ok: await existsNonEmptyReadable(path4.join(stagingDir, rel))
     })));
     const missing = checks.filter((item) => !item.ok).map((item) => item.rel);
     if (missing.length) {
       throw new Error(`\u8FD0\u884C\u65F6\u843D\u76D8\u6821\u9A8C\u5931\u8D25\uFF0C\u7F3A\u5C11\u6216\u4E3A\u7A7A\u7684\u6587\u4EF6: ${missing.join(", ")}`);
     }
     await writeFile2(
-      path3.join(stagingDir, "version.json"),
-      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path3.resolve(pluginRoot) }, null, 2) + "\n",
+      path4.join(stagingDir, "version.json"),
+      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path4.resolve(pluginRoot) }, null, 2) + "\n",
       "utf8"
     );
     await rename2(stagingDir, releaseDir);
@@ -1685,9 +1847,9 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     throw error;
   }
   const symlinkType = process.platform === "win32" ? "junction" : void 0;
-  const tmpCurrent = path3.join(runtime, `.current.tmp-${token}`);
+  const tmpCurrent = path4.join(runtime, `.current.tmp-${token}`);
   try {
-    await symlink(path3.join("releases", releaseName), tmpCurrent, symlinkType);
+    await symlink(path4.join("releases", releaseName), tmpCurrent, symlinkType);
     await rename2(tmpCurrent, currentLink);
   } catch (error) {
     await rm(tmpCurrent, { force: true }).catch(() => {
@@ -1695,9 +1857,9 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     throw error;
   }
   for (const name of RUNTIME_ENTRYPOINTS) {
-    const target = path3.join("current", name);
+    const target = path4.join("current", name);
     const linkType = process.platform === "win32" && !name.includes(".") ? "junction" : void 0;
-    await atomicSymlink(target, path3.join(runtime, name), linkType);
+    await atomicSymlink(target, path4.join(runtime, name), linkType);
   }
   await cleanupRuntimeLeftovers(runtime, releaseName, { keepReleases, releaseMaxAgeMs });
   return { runtime, updated: true, version: targetVersion, release: releaseName };
@@ -1705,12 +1867,12 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
 async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
   const projectId = projectIdFor(projectRoot);
   const profileDir = profileDirFor(projectId, miyooHomeDir);
-  const entry = await lstat3(path3.join(profileDir, "profile.json")).catch(() => null);
+  const entry = await lstat3(path4.join(profileDir, "profile.json")).catch(() => null);
   return entry?.isFile() ? profileDir : null;
 }
 async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHomeDir) {
   if (candidateProfileDir) {
-    const entry = await lstat3(path3.join(candidateProfileDir, "profile.json")).catch(() => null);
+    const entry = await lstat3(path4.join(candidateProfileDir, "profile.json")).catch(() => null);
     if (entry?.isFile()) return candidateProfileDir;
   }
   return resolveProfileIfPresent(projectRoot, miyooHomeDir);
@@ -1729,7 +1891,7 @@ async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
   return null;
 }
 async function hasCanvasProject(projectRoot) {
-  const entry = await lstat3(path3.join(projectRoot, "canvas", "canvas.json")).catch(() => null);
+  const entry = await lstat3(path4.join(projectRoot, "canvas", "canvas.json")).catch(() => null);
   return Boolean(entry?.isFile());
 }
 async function readActiveWorkspace(orca) {
@@ -1801,8 +1963,9 @@ async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooH
     };
   }
   for (const fallback of [
-    path3.join(pluginRoot, "packages", "server", "test", "fixtures", "schema-v0"),
-    path3.join(pluginRoot, "examples", "schema-v0")
+    path4.join(pluginRoot, "assets", "starter-project"),
+    path4.join(pluginRoot, "packages", "server", "test", "fixtures", "schema-v0"),
+    path4.join(pluginRoot, "examples", "schema-v0")
   ]) {
     if (await hasCanvasProject(fallback)) {
       return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
@@ -1826,11 +1989,6 @@ async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooH
   }
   return null;
 }
-function openSystemUrl(url) {
-  if (process.platform === "darwin") return runExec("open", [url]);
-  if (process.platform === "win32") return runExec("cmd.exe", ["/d", "/c", "start", '""', url], { windowsVerbatimArguments: true });
-  return runExec("xdg-open", [url]);
-}
 function createServerController({
   orca = null,
   pluginRoot = PLUGIN_ROOT,
@@ -1842,7 +2000,7 @@ function createServerController({
   getUpdateState = null
 } = {}) {
   const origin = canvasOriginFor(port);
-  const scopedHome = extraEnv.MIYOO_HOME ? path3.resolve(extraEnv.MIYOO_HOME) : miyooHome();
+  const scopedHome = extraEnv.MIYOO_HOME ? path4.resolve(extraEnv.MIYOO_HOME) : miyooHome();
   const scopedEnv = { MIYOO_HOME: scopedHome, ...extraEnv };
   async function ensureServerRunning() {
     const target = await resolveInitialTarget(orca, pluginRoot, port, scopedHome);
@@ -1869,7 +2027,7 @@ function createServerController({
   async function refreshStatusBar() {
     const status = await fetchServerStatus(origin);
     const count = Array.isArray(status?.projects) ? status.projects.length : 0;
-    const label = count > 1 ? `${count} \u4E2A\u9879\u76EE` : status?.projectDir ? path3.basename(status.projectDir) : "idle";
+    const label = count > 1 ? `${count} \u4E2A\u9879\u76EE` : status?.projectDir ? path4.basename(status.projectDir) : "idle";
     const updateState = typeof getUpdateState === "function" ? getUpdateState() : null;
     const bar = formatStatusBarState({
       status,
@@ -1929,7 +2087,7 @@ async function resolvePluginKey() {
 }
 async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION, hasUpdate = false } = {}) {
   try {
-    const raw = await readFile2(receiptPath, "utf8");
+    const raw = await readFile3(receiptPath, "utf8");
     const data = JSON.parse(raw);
     return normalizeUpdateReceipt(data, { currentVersion, hasUpdate });
   } catch {
@@ -1938,8 +2096,9 @@ async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION
 }
 async function activate(orca) {
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
-  const serverScript = path3.join(runtimeInfo.runtime, "server", "server.mjs");
-  const canvasDist = path3.join(runtimeInfo.runtime, "canvas-dist");
+  const serverScript = path4.join(runtimeInfo.runtime, "server", "server.mjs");
+  const canvasDist = path4.join(runtimeInfo.runtime, "canvas-dist");
+  const changelogData = await loadPluginChangelog(PLUGIN_ROOT, RUNTIME_VERSION);
   const remoteState = {
     checking: false,
     checkedAt: null,
@@ -1954,7 +2113,7 @@ async function activate(orca) {
   let remoteCheckPromise = null;
   let updateInFlight = false;
   let pluginInfoCache = null;
-  const receiptPath = path3.join(miyooHome(), "plugin-update-receipt.json");
+  const receiptPath = path4.join(miyooHome(), "plugin-update-receipt.json");
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
@@ -1984,12 +2143,17 @@ async function activate(orca) {
         origin: CANVAS_ORIGIN,
         version: status?.version ?? null,
         projectDir: status?.projectDir ?? null,
-        projectName: status?.projectDir ? path3.basename(status.projectDir) : null,
+        projectName: status?.projectDir ? path4.basename(status.projectDir) : null,
         projects: Array.isArray(status?.projects) ? status.projects : []
       },
       remote: { ...remoteState },
       updating: activeUpdating,
-      receipt
+      receipt,
+      changelog: {
+        current: changelogData.current,
+        history: changelogData.history,
+        remote: remoteState.notes ? categorizeReleaseNotes(remoteState.notes) : null
+      }
     };
   }
   async function notifyPanelState(statusOverride = null) {
@@ -2098,27 +2262,44 @@ async function activate(orca) {
     return CANVAS_ORIGIN + "/";
   }
   async function openCanvasInOrcaTab() {
-    const status = await fetchServerStatus(CANVAS_ORIGIN);
-    if (!status?.ok) {
-      await controller.ensureServerRunning().catch(() => null);
-      await controller.refreshStatusBar();
+    const prep = await ensureServerForOpen({ origin: CANVAS_ORIGIN, fetchStatus: fetchServerStatus, controller });
+    if (!prep.ok) {
+      return { ok: false, error: prep.error, origin: CANVAS_ORIGIN };
     }
     const workspace = await readActiveWorkspace(orca);
     const targetUrl = await resolveOpenUrl(workspace);
     const selector = workspace?.workspaceId || "active";
-    const res = await runOrcaCli(["tab", "create", "--url", targetUrl, "--worktree", selector, "--json"]);
-    return { ok: Boolean(res.ok), origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts: res.attempts };
+    const res = await runOrcaCli(["tab", "create", "--url", targetUrl, "--worktree", selector, "--focus", "--json"]);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extractCliError(res, "\u5728 Orca \u4E2D\u6253\u5F00\u753B\u5E03\u6807\u7B7E\u9875\u5931\u8D25\u3002"),
+        origin: CANVAS_ORIGIN,
+        url: targetUrl,
+        workspace,
+        attempts: res.attempts
+      };
+    }
+    return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts: res.attempts };
   }
   async function openCanvasInSystemBrowser() {
-    const status = await fetchServerStatus(CANVAS_ORIGIN);
-    if (!status?.ok) {
-      await controller.ensureServerRunning().catch(() => null);
-      await controller.refreshStatusBar();
+    const prep = await ensureServerForOpen({ origin: CANVAS_ORIGIN, fetchStatus: fetchServerStatus, controller });
+    if (!prep.ok) {
+      return { ok: false, error: prep.error, origin: CANVAS_ORIGIN };
     }
     const workspace = await readActiveWorkspace(orca);
     const targetUrl = await resolveOpenUrl(workspace);
     const result = await openSystemUrl(targetUrl);
-    return { ok: Boolean(result?.ok), origin: CANVAS_ORIGIN, url: targetUrl, result };
+    if (!result?.ok) {
+      return {
+        ok: false,
+        error: extractCliError(result, "\u65E0\u6CD5\u5524\u8D77\u7CFB\u7EDF\u6D4F\u89C8\u5668\u6253\u5F00\u753B\u5E03\u3002"),
+        origin: CANVAS_ORIGIN,
+        url: targetUrl,
+        result
+      };
+    }
+    return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, result };
   }
   orca.commands.register("miyoo.canvas.openOrcaTab", async () => {
     const res = await openCanvasInOrcaTab();
@@ -2135,15 +2316,12 @@ async function activate(orca) {
       return buildPanelState();
     });
     orca.panels.handle("miyoo.ensureServer", async () => {
-      await controller.ensureServerRunning().catch(() => null);
+      const started = await controller.ensureServerRunning();
       const status = await controller.refreshStatusBar();
-      return buildPanelState(status);
-    });
-    orca.panels.handle("miyoo.restartServer", async () => {
-      await stopRunningServer({ origin: CANVAS_ORIGIN, port: SERVER_PORT, miyooHomeDir: miyooHome() }).catch(() => null);
-      await controller.ensureServerRunning().catch(() => null);
-      const status = await controller.refreshStatusBar();
-      return buildPanelState(status);
+      if (started?.action === "skipped" || !status?.ok) {
+        return { ok: false, error: "\u65E0\u6CD5\u542F\u52A8\u672C\u5730\u753B\u5E03\u670D\u52A1\uFF1A\u672A\u627E\u5230\u53EF\u7528\u7684\u753B\u5E03\u9879\u76EE\u6216\u5185\u7F6E\u542F\u52A8\u793A\u4F8B\u3002", state: await buildPanelState(status) };
+      }
+      return { ok: true, state: await buildPanelState(status) };
     });
     orca.panels.handle("miyoo.openOrcaTab", async () => openCanvasInOrcaTab());
     orca.panels.handle("miyoo.openSystem", async () => openCanvasInSystemBrowser());
@@ -2179,11 +2357,11 @@ async function activate(orca) {
         targetVersion,
         startedAt: Date.now()
       };
-      await mkdir2(path3.dirname(receiptPath), { recursive: true });
+      await mkdir2(path4.dirname(receiptPath), { recursive: true });
       await writeFile2(receiptPath, JSON.stringify(initialReceipt, null, 2) + "\n", "utf8");
       await notifyPanelState();
       try {
-        const runnerScript = path3.join(HERE, "update-runner.mjs");
+        const runnerScript = path4.join(HERE, "update-runner.mjs");
         const args = [
           runnerScript,
           "--plugin-key",

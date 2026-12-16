@@ -1,0 +1,18 @@
+{
+  "schema": "miyoo/0",
+  "nodes": {
+    "welcome-flow": {
+      "x": 0,
+      "y": 0
+    },
+    "welcome-page": {
+      "x": 40,
+      "y": 80
+    }
+  },
+  "view": {
+    "x": 0,
+    "y": 0,
+    "zoom": 1
+  }
+}

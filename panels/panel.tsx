@@ -1,17 +1,19 @@
 import {
   atom,
   Badge,
+  Box,
   Button,
   Callout,
   Card,
   CodeView,
+  Collapsible,
   Heading,
   Image,
-  KeyValue,
   Markdown,
   plugin,
   read,
   Row,
+  Separator,
   set,
   Spinner,
   Stack,
@@ -48,6 +50,22 @@ type UpdateReceipt = {
   approval?: ApprovalInfo;
 };
 
+type CategorizedNotes = {
+  features: string[];
+  fixes: string[];
+  upgradeTips: string[];
+};
+
+type ChangelogEntry = CategorizedNotes & {
+  version: string;
+  date: string | null;
+};
+
+type OpenActionResult = {
+  ok?: boolean;
+  error?: string;
+};
+
 type PanelState = {
   currentVersion: string;
   pluginKey: string;
@@ -64,12 +82,16 @@ type PanelState = {
   remote: RemoteInfo;
   updating: boolean;
   receipt: UpdateReceipt | null;
+  changelog?: {
+    current: ChangelogEntry | null;
+    history: ChangelogEntry[];
+    remote: CategorizedNotes | null;
+  };
 };
 
 const stateAtom = atom<PanelState | null>(null);
 const loadingAtom = atom<boolean>(true);
 const busyAtom = atom<boolean>(false);
-const notesExpandedAtom = atom<boolean>(false);
 const errorAtom = atom<string | null>(null);
 const localReceiptAtom = atom<UpdateReceipt | null>(null);
 
@@ -118,11 +140,54 @@ async function runAction(fn: () => Promise<void>) {
   }
 }
 
+async function handleOpenCanvas(requestName: 'miyoo.openOrcaTab' | 'miyoo.openSystem') {
+  const res = (await plugin.request(requestName)) as OpenActionResult | null;
+  if (!res || res.ok === false) {
+    throw new Error(res?.error || '打开画布失败，请检查本地画布服务状态后重试。');
+  }
+  await refreshState().catch(() => null);
+}
+
+function formatBulletMarkdown(items: string[]) {
+  return items.map(item => `- ${item}`).join('\n');
+}
+
+function CategorizedNotesBlock({ notes, showTips = true }: { notes: CategorizedNotes; showTips?: boolean }) {
+  const hasFeatures = notes.features.length > 0;
+  const hasFixes = notes.fixes.length > 0;
+  const hasTips = showTips && notes.upgradeTips.length > 0;
+
+  if (!hasFeatures && !hasFixes && !hasTips) {
+    return <Text size="xs" muted>暂无更新条目说明。</Text>;
+  }
+
+  return (
+    <Stack gap="sm">
+      {hasFeatures && (
+        <Stack gap="xs">
+          <Text size="xs" weight="semibold" tone="accent">新增功能</Text>
+          <Markdown content={formatBulletMarkdown(notes.features)} />
+        </Stack>
+      )}
+      {hasFixes && (
+        <Stack gap="xs">
+          <Text size="xs" weight="semibold">优化与修复</Text>
+          <Markdown content={formatBulletMarkdown(notes.fixes)} />
+        </Stack>
+      )}
+      {hasTips && (
+        <Callout tone="neutral" icon="info" title="升级提示">
+          <Text size="xs">{notes.upgradeTips.join(' ')}</Text>
+        </Callout>
+      )}
+    </Stack>
+  );
+}
+
 export default function MiyooStatusPanel() {
   const loading = read(loadingAtom);
   const state = read(stateAtom);
   const busy = read(busyAtom);
-  const notesExpanded = read(notesExpandedAtom);
   const actionError = read(errorAtom);
   const localReceipt = read(localReceiptAtom);
 
@@ -156,39 +221,49 @@ export default function MiyooStatusPanel() {
   const projectCount = state.server.projects?.length ?? 0;
   const projectLabel = projectCount > 1
     ? `${projectCount} 个项目`
-    : (state.server.projectName || '未加载');
+    : (state.server.projectName || '待打开');
 
-  const releaseNotes = (remote?.notes || '').trim();
-  const hasLongNotes = releaseNotes.length > 260 || releaseNotes.split('\n').length > 6;
-  const displayedNotes = !releaseNotes
-    ? '暂无更新日志说明。'
-    : (hasLongNotes && !notesExpanded ? `${releaseNotes.slice(0, 260).trim()}…` : releaseNotes);
+  const currentChangelog = state.changelog?.current ?? null;
+  const historyChangelog = state.changelog?.history ?? [];
+  const remoteCategorized = state.changelog?.remote ?? null;
+  const hasRemoteCategorized = Boolean(
+    remoteCategorized &&
+      (remoteCategorized.features.length > 0 ||
+        remoteCategorized.fixes.length > 0 ||
+        remoteCategorized.upgradeTips.length > 0),
+  );
 
   return (
     <Stack gap="md">
-      <Stack gap="xs">
-        <Row justify="between" align="center" wrap>
-          <Row gap="xs" align="center">
+      <Box padding="sm" radius="md" background="card" border>
+        <Row justify="between" align="center" gap="sm" wrap>
+          <Row gap="sm" align="center">
             <Image src="assets/icon-512.png" alt="MiYoo" size="xs" fit="contain" rounded />
-            <Heading level={2}>MiYoo ux Canvas</Heading>
+            <Stack gap="none">
+              <Heading level={2}>MiYoo ux Canvas</Heading>
+              {state.isDev && (
+                <Text size="xs" muted>开发模式 (isDev)</Text>
+              )}
+            </Stack>
           </Row>
           {hasUpdate ? (
             <Badge tone="accent">{`有新版 v${remote.latestVersion}`}</Badge>
           ) : remote?.checking ? (
-            <Badge tone="neutral">检查更新中</Badge>
+            <Badge tone="neutral">检查中</Badge>
           ) : (
-            <Badge tone="success">{`v${state.currentVersion}`}</Badge>
+            <Badge tone="success">{`v${state.currentVersion} · 已是最新`}</Badge>
           )}
         </Row>
-        <Text size="xs" muted>
-          {`当前版本 v${state.currentVersion}${state.isDev ? ' · 开发模式 (isDev)' : ''}`}
-        </Text>
-      </Stack>
+      </Box>
 
       {hasUpdate && (
         <Callout tone="accent" icon="download" title={`发现新版本 v${remote.latestVersion}`}>
           <Stack gap="sm">
-            <Markdown content={displayedNotes} />
+            {hasRemoteCategorized && remoteCategorized ? (
+              <CategorizedNotesBlock notes={remoteCategorized} />
+            ) : (
+              <Markdown content={(remote?.notes || '').trim() || '暂无新版本更新说明。'} />
+            )}
             <Row gap="sm" wrap>
               <Button
                 tone="accent"
@@ -229,16 +304,6 @@ export default function MiyooStatusPanel() {
               >
                 {`更新到 v${remote.latestVersion}`}
               </Button>
-              {hasLongNotes && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={notesExpanded ? 'collapse' : 'expand'}
-                  onPress={() => set(notesExpandedAtom, !notesExpanded)}
-                >
-                  {notesExpanded ? '收起日志' : '展开日志'}
-                </Button>
-              )}
             </Row>
             {state.isDev && (
               <Text size="xs" tone="warning">
@@ -282,7 +347,11 @@ export default function MiyooStatusPanel() {
       )}
 
       {(receipt?.status === 'failed' || receipt?.status === 'dev_plugin') && (
-        <Callout tone={receipt.status === 'dev_plugin' ? 'warning' : 'danger'} icon="warning" title={receipt.status === 'dev_plugin' ? '开发态插件提示' : '更新未完成'}>
+        <Callout
+          tone={receipt.status === 'dev_plugin' ? 'warning' : 'danger'}
+          icon="warning"
+          title={receipt.status === 'dev_plugin' ? '开发态插件提示' : '更新未完成'}
+        >
           <Text size="sm">{receipt.message || '请稍后重试。'}</Text>
         </Callout>
       )}
@@ -293,31 +362,8 @@ export default function MiyooStatusPanel() {
         </Callout>
       )}
 
-      <Card title="本地画布服务">
+      <Card title="画布快捷入口">
         <Stack gap="sm">
-          <KeyValue
-            items={[
-              {
-                label: '服务状态',
-                value: state.server.ok ? '运行中' : '未运行',
-                tone: state.server.ok ? 'success' : 'warning',
-              },
-              {
-                label: '服务端口',
-                value: String(state.server.port),
-                code: true,
-              },
-              {
-                label: '当前项目',
-                value: projectLabel,
-              },
-              {
-                label: '远端版本',
-                value: remote?.latestVersion ? `v${remote.latestVersion}` : (remote?.error ? '检测失败（已降级）' : '未检测'),
-                tone: hasUpdate ? 'accent' : 'neutral',
-              },
-            ]}
-          />
           <Row gap="sm" wrap>
             <Button
               tone="accent"
@@ -325,7 +371,7 @@ export default function MiyooStatusPanel() {
               icon="layers"
               disabled={busy}
               onPress={() => void runAction(async () => {
-                await plugin.request('miyoo.openOrcaTab');
+                await handleOpenCanvas('miyoo.openOrcaTab');
               })}
             >
               在 Orca 打开画布
@@ -336,26 +382,23 @@ export default function MiyooStatusPanel() {
               icon="open-external"
               disabled={busy}
               onPress={() => void runAction(async () => {
-                await plugin.request('miyoo.openSystem');
+                await handleOpenCanvas('miyoo.openSystem');
               })}
             >
               在浏览器打开画布
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              icon={state.server.ok ? 'refresh' : 'play'}
-              disabled={busy}
-              onPress={() => void runAction(async () => {
-                const next = (await plugin.request(state.server.ok ? 'miyoo.restartServer' : 'miyoo.ensureServer')) as PanelState;
-                set(stateAtom, next);
-              })}
-            >
-              {state.server.ok ? '重启服务' : '启动服务'}
-            </Button>
+          </Row>
+          <Separator />
+          <Row justify="between" align="center" gap="sm" wrap>
+            <Row gap="xs" align="center">
+              <Badge tone={state.server.ok ? 'success' : 'neutral'}>
+                {state.server.ok ? '运行中' : '按需启动'}
+              </Badge>
+              <Text size="xs" muted truncate>{`当前项目：${projectLabel}`}</Text>
+            </Row>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               icon="refresh"
               disabled={busy || remote?.checking}
               onPress={() => void runAction(async () => {
@@ -366,6 +409,43 @@ export default function MiyooStatusPanel() {
               {remote?.checking ? '检查中…' : '检查更新'}
             </Button>
           </Row>
+        </Stack>
+      </Card>
+
+      <Card
+        title="版本更新日志"
+        description={
+          currentChangelog
+            ? `v${currentChangelog.version}${currentChangelog.date ? ` · ${currentChangelog.date}` : ''}`
+            : `v${state.currentVersion}`
+        }
+      >
+        <Stack gap="sm">
+          {currentChangelog ? (
+            <CategorizedNotesBlock notes={currentChangelog} />
+          ) : (
+            <Text size="xs" muted>暂无当前版本的更新日志。</Text>
+          )}
+          {historyChangelog.length > 0 && (
+            <>
+              <Separator />
+              <Collapsible title="历史版本更新日志" defaultOpen={false}>
+                <Stack gap="md">
+                  {historyChangelog.map((entry) => (
+                    <Box key={entry.version} padding="sm" radius="sm" background="muted">
+                      <Stack gap="xs">
+                        <Row justify="between" align="center" gap="sm">
+                          <Text size="xs" weight="semibold">{`v${entry.version}`}</Text>
+                          {entry.date && <Text size="xs" muted>{entry.date}</Text>}
+                        </Row>
+                        <CategorizedNotesBlock notes={entry} showTips={false} />
+                      </Stack>
+                    </Box>
+                  ))}
+                </Stack>
+              </Collapsible>
+            </>
+          )}
         </Stack>
       </Card>
     </Stack>
