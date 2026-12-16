@@ -4,7 +4,7 @@ import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
-import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
+import { resolveItemUnifiedDisplay, UnifiedStateBadge } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { CommentComposerBar } from './comment-components';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
@@ -85,9 +85,12 @@ export function InlinePinLayer({
       const item = itemsById?.get(pin.id);
       if (!item) return null;
       const identity = resolveAuthorIdentity(item, authorProfile);
+      const pinChangeItem = changeItemsByAnnotationId?.get(pin.id) ?? null;
+      const pinUnified = pinChangeItem ? resolveItemUnifiedDisplay(pinChangeItem) : null;
       const selected = activeId === pin.id;
       return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
         data-annotation-pin-id={pin.id} data-testid="inline-screen-pin"
+        data-unified-state={pinUnified?.unifiedState || undefined}
         data-nudge={rowHighlight === pin.id || undefined}
         data-selected={selected || undefined}
         data-avoided={layout.avoided || undefined}
@@ -253,6 +256,8 @@ export function InlineCommentBubble({
   const canSendReply = !pending && !replyDraft?.waiting
     && (Boolean(replyText.trim()) || replyAttachments.length > 0) && replyText.length <= 2000;
   const itemCanVerify = Boolean(canVerify || (changeItem && canVerifyItem(changeItem)));
+  const awaitingVerify = Boolean(changeItem && canVerifyItem(changeItem));
+  const unifiedDisplay = changeItem ? resolveItemUnifiedDisplay(changeItem) : null;
   const isInFlight = changeItem?.status === 'notified' || changeItem?.status === 'acked';
   const isVerified = note.verificationStatus === 'verified'
     || note['x-verified'] === true
@@ -313,14 +318,18 @@ export function InlineCommentBubble({
       <CommentActionMenu disabled={pending}
         onEdit={() => onStartEdit?.(note, null)}
         onDelete={() => onRequestDelete?.(note, null)} />
+      {unifiedDisplay && <UnifiedStateBadge item={changeItem} />}
       {changeItem?.batch?.recallable && onRecall && (
         <IconButton size="sm" variant="ghost" label="撤回排队" tooltip="撤回排队"
           data-testid="comment-recall-action" isDisabled={pending}
           icon={<Glyph name="Undo2" />} onClick={() => onRecall(changeItem.id)} />
       )}
       {canComplete && (
-        <IconButton size="sm" variant="ghost" label="标记已完结" tooltip="标记已完结"
-          data-testid="comment-complete-action" data-annotation-status-action="标记已完结"
+        <IconButton size="sm" variant="ghost"
+          label={awaitingVerify ? '验收通过' : '标记已完结'}
+          tooltip={awaitingVerify ? '已改完 · 验收通过' : '标记已完结'}
+          data-testid="comment-complete-action"
+          data-annotation-status-action={awaitingVerify ? '验收通过' : '标记已完结'}
           isDisabled={pending} icon={<Glyph name="Check" />}
           onClick={() => {
             if (itemCanVerify) onMarkVerified?.(note);

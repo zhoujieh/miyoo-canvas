@@ -451,6 +451,7 @@ test('安全区 CSS/HTML 改写平衡括号与注释，并正确处理压缩、�
 
   const br = await f.request('/br.css', { headers: { Accept: 'text/css' } });
   assert.equal(br.headers['content-encoding'], undefined);
+  assert.equal(br.headers['cache-control'], 'no-store');
   assert.match(br.body.toString('utf8'), /var\(--miyoo-safe-left, 4px\)/);
 
   const def = await f.request('/deflate.css', { headers: { Accept: 'text/css' } });

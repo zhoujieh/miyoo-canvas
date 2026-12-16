@@ -276,6 +276,8 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
     canVerify: true,
   }));
   assert.match(doneBubble, /data-testid="comment-complete-action"/);
+  assert.match(doneBubble, /data-annotation-status-action="验收通过"/);
+  assert.match(doneBubble, /data-unified-state="awaiting_verify"/);
   assert.doesNotMatch(doneBubble, /ui-verify-button/);
 
   const inFlightBubble = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
@@ -295,6 +297,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
     authorProfile,
   }));
   assert.doesNotMatch(inFlightBubble, /data-testid="comment-complete-action"/);
+  assert.match(inFlightBubble, /data-unified-state="queued"/);
   const reading = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
     visible: true, pins: [], itemsById: new Map([[note.id, note]]), activeNote: note,
     activePoint: { x: 300, y: 260 }, bounds, authorProfile,

@@ -348,7 +348,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       setSnapshotStatus('ready');
       return;
     }
-    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !refresh.current);
+    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !refresh.current && snapshotRevision === 0);
     const controller = new AbortController();
     setSnapshotStatus(useCacheOnly ? 'empty' : 'loading');
     const slow = useCacheOnly ? null : setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
