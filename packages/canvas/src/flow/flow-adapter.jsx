@@ -9,6 +9,7 @@ import { DeviceFrame } from '../board/device-frame';
 import { previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
+import { BoardTitleAgent } from '../agents/agent-status-pill';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 export const minimumZoom = 0.09;
@@ -106,10 +107,10 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
       <div className="board-title-row">
         <button type="button" className="board-title" aria-pressed={pressed} onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })}
           onPointerEnter={showTruncatedBoardTitle} onFocus={showTruncatedBoardTitle}>
+          <BoardTitleAgent work={work} building={board['x-agent-status'] === 'building'} />
           <span className="board-title-label">{board.title}</span>
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
-          {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
         </button>
         {(canGoBack || onInspectBoard) && <div className="board-title-actions">
           {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"

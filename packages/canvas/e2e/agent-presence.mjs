@@ -140,7 +140,9 @@ try {
     assert.equal(await b.query(board(remote)), false);
     assert.match(await b.text(cursor(local)), /Codex.*构建结算页/);
     assert.match(await b.text(cursor(reviewer)), /Claude.*核对结算/);
-    assert.match(await b.text(board(local) + ' .agent-board-badge'), /Claude.*评审中/);
+    assert.match(await b.evaluate(sel => document.querySelector(sel)?.getAttribute('title') || '', board(local) + ' .board-title-agent'), /Claude.*评审中/);
+    assert.equal(await b.query(board(local) + ' .board-title-agent .agent-avatar-stack'), true);
+    assert.equal(await b.query(board(local) + ' .board-title .agent-board-badge:not([data-preview-source])'), false);
     assert.match(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').backgroundImage, board(local)), /linear-gradient/);
     const paints = await waitFor(async () => {
       const state = await b.evaluate((a, c, boardSelector) => {

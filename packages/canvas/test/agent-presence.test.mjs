@@ -22,6 +22,8 @@ const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = a
   'src/agents/agent-cursors.jsx',
 );
 
+const { BoardTitleAgent } = await loadBundledModule('src/agents/agent-status-pill.jsx');
+const renderTitleAgent = props => renderToStaticMarkup(React.createElement(BoardTitleAgent, props));
 const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
 const renderCursors = props => renderToStaticMarkup(React.createElement(AgentCursorsLayer, props));
 
@@ -44,10 +46,32 @@ test('画板工作态支持多个 Agent、构建占位和完成态', () => {
   const agent = { boardId: board.id, name: 'Codex', action: 'editing', color: '#123456' };
   assert.deepEqual(boardWork(board, []), { text: '构建中' });
   const reviewer = { ...agent, name: 'Gemini', action: 'reviewing' };
-  assert.deepEqual(boardWork(board, [agent, reviewer]), {
-    color: agentDisplayColor(reviewer), text: 'Gemini · 评审中', title: 'Codex、Gemini',
-  });
+  const multi = boardWork(board, [agent, reviewer]);
+  assert.equal(multi.color, agentDisplayColor(reviewer));
+  assert.equal(multi.text, 'Gemini · 评审中');
+  assert.equal(multi.title, 'Codex · 修改中、Gemini · 评审中');
+  assert.equal(multi.agents.length, 2);
+  assert.equal(multi.agents[0].working, true);
+  assert.equal(multi.agents[1].working, true);
   assert.equal(boardWork({ ...board, 'x-agent-status': 'ready' }, [{ ...agent, action: 'idle' }]), undefined);
+
+  // 单 Agent 标题左侧图标 / 多 Agent 堆叠头像 / 构建中轻量图标
+  const singleWork = boardWork({ id: 'board-single' }, [
+    { agentId: 'orca-c1', name: 'claude-code', agentType: 'claude', boardId: 'board-single', action: 'editing' },
+  ]);
+  const singleTitleHtml = renderTitleAgent({ work: singleWork, building: false });
+  assert.match(singleTitleHtml, /class="board-title-agent"/);
+  assert.match(singleTitleHtml, /title="Claude · 修改中"/);
+  assert.equal((singleTitleHtml.match(/agent-avatar-static/g) || []).length, 1);
+
+  const multiTitleHtml = renderTitleAgent({ work: multi, building: false });
+  assert.match(multiTitleHtml, /data-agent-avatar-stack=""/);
+  assert.equal((multiTitleHtml.match(/agent-avatar-static/g) || []).length, 2);
+
+  const buildingHtml = renderTitleAgent({ work: boardWork(board, []), building: true });
+  assert.match(buildingHtml, /board-title-agent--building/);
+  assert.match(buildingHtml, /title="构建中"/);
+  assert.equal(buildingHtml.includes('agent-board-badge'), false);
 });
 
 test('自定义协作者色只接受项目色板，身份回退稳定', () => {
@@ -208,6 +232,9 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(css, /\.agent-element-glow::before/);
   assert.match(css, /\.agent-element-glow::after/);
   assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
+  assert.doesNotMatch(css, /rgba\((129,\s*140,\s*248|167,\s*139,\s*250|192,\s*132,\s*252)/);
+  assert.match(css, /rgba\(138,\s*180,\s*248/);
+  assert.match(css, /rgba\(194,\s*221,\s*255/);
 
   // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
   const outOfViewBox = resolveElementWorldBox({

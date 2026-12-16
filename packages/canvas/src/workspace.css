@@ -154,7 +154,8 @@ html:not([data-input-modality="keyboard"]):not([data-a11y="true"]) .astryx-selec
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
   color: var(--workspace-canvas-text);
 }
-.canvas-plane[data-density="overview"] .agent-board-badge { display: none; }
+.canvas-plane[data-density="overview"] .agent-board-badge,
+.canvas-plane[data-density="overview"] .board-title-agent { display: none; }
 .board-surface {
   position: relative; isolation: isolate; overflow: hidden; background: var(--colors-device-light);
   border-radius: var(--board-radius); outline: var(--board-outline-idle, 1px) solid var(--color-border-emphasized);
