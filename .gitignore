@@ -4,6 +4,7 @@ node_modules/
 .artifacts/
 .miyoo-local/
 .demo/
+/canvas/
 
 /docs/local/
 docs/tasks/

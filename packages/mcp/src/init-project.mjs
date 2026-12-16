@@ -110,6 +110,37 @@ async function fileExists(file) {
   return true;
 }
 
+const workspacePackages = [
+  'packages/schema',
+  'packages/canvas',
+  'packages/server',
+  'packages/mcp',
+];
+
+/**
+ * 判断目标目录是否为 MiYoo 自身源码仓库根目录（通过包名与工作区结构判定，不写死任何本机路径）。
+ */
+export async function isMiyooSourceRepoRoot(dir) {
+  if (!dir) return false;
+  const pkgPath = path.join(dir, 'package.json');
+  const pkgStat = await lstat(pkgPath).catch(() => null);
+  if (!pkgStat || !pkgStat.isFile() || pkgStat.isSymbolicLink()) return false;
+  let pkg;
+  try {
+    pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (pkg?.name !== 'miyoo-ux-canvas') return false;
+  if (!Array.isArray(pkg.workspaces)) return false;
+  for (const ws of workspacePackages) {
+    if (!pkg.workspaces.includes(ws)) return false;
+    const wsPkgStat = await lstat(path.join(dir, ws, 'package.json')).catch(() => null);
+    if (!wsPkgStat || !wsPkgStat.isFile() || wsPkgStat.isSymbolicLink()) return false;
+  }
+  return true;
+}
+
 export async function initProject({
   workspaceRoot,
   serverOrigin,
@@ -129,6 +160,11 @@ export async function initProject({
 
   const location = await resolveProjectLocation(targetBase);
   const mainRoot = location.root;
+  if (await isMiyooSourceRepoRoot(mainRoot) || await isMiyooSourceRepoRoot(targetBase)) {
+    throw new Error(
+      '拒绝将 MiYoo 自身源码仓库根目录初始化为画布项目；请切换到业务项目目录，或使用 npm run demo / --project .demo/project 运行演示项目。',
+    );
+  }
   const projectId = projectIdFor(mainRoot);
   const profileDir = profileDirFor(projectId, miyooHomeDir);
   if (within(mainRoot, profileDir)) {
