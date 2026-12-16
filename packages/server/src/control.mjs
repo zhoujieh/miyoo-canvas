@@ -39,6 +39,8 @@ class LockLostError extends Error {
 
 function resolveRepoExampleDirs() {
   const candidates = [
+    fileURLToPath(new URL('../../../assets/starter-project/', import.meta.url)),
+    fileURLToPath(new URL('../../assets/starter-project/', import.meta.url)),
     fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
     fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
     fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
@@ -423,8 +425,9 @@ export async function samePath(a, b) {
   }
 }
 
-const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/examples(?:\/|$)/i;
+const PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-ux-canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
 const BUNDLED_EXAMPLE_SUBDIR = 'schema-v0';
+const BUNDLED_STARTER_SUBDIR = 'starter-project';
 
 let cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
@@ -444,11 +447,25 @@ async function readInstalledPluginRoot() {
 
 async function hasBundledPluginExampleMarker(targetPath) {
   const resolvedTarget = path.resolve(targetPath);
-  if (path.basename(resolvedTarget) !== BUNDLED_EXAMPLE_SUBDIR) return false;
-  const examplesDir = path.dirname(resolvedTarget);
-  if (path.basename(examplesDir) !== 'examples') return false;
-  const pluginDir = path.dirname(examplesDir);
-  if (pluginDir === examplesDir) return false;
+  const baseName = path.basename(resolvedTarget);
+  const parentDir = path.dirname(resolvedTarget);
+  const parentName = path.basename(parentDir);
+
+  if (baseName === BUNDLED_STARTER_SUBDIR && parentName === 'assets') {
+    const pluginDir = path.dirname(parentDir);
+    if (pluginDir === parentDir) return false;
+    try {
+      const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
+      return parsed?.id === 'miyoo-ux-canvas';
+    } catch {
+      return false;
+    }
+  }
+
+  if (baseName !== BUNDLED_EXAMPLE_SUBDIR) return false;
+  if (parentName !== 'examples') return false;
+  const pluginDir = path.dirname(parentDir);
+  if (pluginDir === parentDir) return false;
   // 排除源码仓库 checkout，避免用户在仓库 examples/ 下放置的自建项目被误判。
   if (await lstat(path.join(pluginDir, '.git')).catch(() => null)) return false;
   try {
@@ -490,7 +507,11 @@ export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   const installedRoot = await readInstalledPluginRoot();
   for (const root of [pluginRoot, installedRoot]) {
     if (typeof root === 'string' && root.trim()) {
-      candidates.push(path.join(root.trim(), 'examples', BUNDLED_EXAMPLE_SUBDIR));
+      const trimmedRoot = root.trim();
+      candidates.push(
+        path.join(trimmedRoot, 'assets', BUNDLED_STARTER_SUBDIR),
+        path.join(trimmedRoot, 'examples', BUNDLED_EXAMPLE_SUBDIR),
+      );
     }
   }
   for (const candidate of candidates) {

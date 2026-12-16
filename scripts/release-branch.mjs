@@ -131,6 +131,13 @@ export function verifyReleaseTree(releaseDir) {
     assertNonEmptyFile(path.join(releaseDir, requiredDoc), requiredDoc);
   }
 
+  for (const requiredAsset of [
+    'assets/starter-project/canvas/canvas.json',
+    'assets/starter-project/canvas/layout.json',
+  ]) {
+    assertNonEmptyFile(path.join(releaseDir, requiredAsset), requiredAsset);
+  }
+
   for (const workerFile of ['worker/main.mjs', 'worker/update-runner.mjs']) {
     const full = path.join(releaseDir, workerFile);
     assertNonEmptyFile(full, workerFile);
@@ -246,6 +253,8 @@ export function buildReleaseTree({ rootDir = defaultRoot, outDir, checkDist = tr
     ['CHANGELOG.md', 'CHANGELOG.md'],
     ['LICENSE', 'LICENSE'],
     [releaseManifest.icon, releaseManifest.icon],
+    ['assets/starter-project/canvas/canvas.json', 'assets/starter-project/canvas/canvas.json'],
+    ['assets/starter-project/canvas/layout.json', 'assets/starter-project/canvas/layout.json'],
     ['packages/plugin/dist/main.mjs', 'worker/main.mjs'],
     ['packages/plugin/dist/update-runner.mjs', 'worker/update-runner.mjs'],
     ['packages/plugin/panels/panel.tsx', 'panels/panel.tsx'],
