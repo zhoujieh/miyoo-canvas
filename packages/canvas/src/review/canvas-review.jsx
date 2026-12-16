@@ -109,6 +109,15 @@ export function useCanvasReview({
   }
 
   useEffect(() => {
+    if (parked.length && stored.length) {
+      const storedIds = new Set(stored.map(item => item.id));
+      if (parked.some(entry => storedIds.has(entry.id))) {
+        setParked(previous => previous.filter(entry => !storedIds.has(entry.id)));
+      }
+    }
+  }, [stored, parked]);
+
+  useEffect(() => {
     if (noteResolvedOrVerified) {
       setActive(null);
       setDraft(null);
@@ -176,7 +185,10 @@ export function useCanvasReview({
   }, [authorProfile?.name, authorProfile?.rawName, persistProfile]);
 
   function closeDraft({ discard = false } = {}) {
-    if (!discard && draft?.type === 'add' && draft.text.trim()) setParked(previous => [...previous, draft]);
+    if (!discard && draft?.type === 'add' && draft.text.trim()
+      && draft.id !== savedId && !stored.some(item => item.id === draft.id)) {
+      setParked(previous => [...previous, draft]);
+    }
     setDraft(null);
   }
 
