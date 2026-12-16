@@ -12,6 +12,7 @@ import {
   RESERVED_SLUGS,
   SLUG_MAX_LENGTH,
   deriveBaseSlug,
+  hasValidCanvasProject,
   isValidSlug,
   legacyLockFilePath,
   legacyProbeLockFilePath,
@@ -475,6 +476,8 @@ async function hasBundledPluginExampleMarker(targetPath) {
     return false;
   }
 }
+
+export { hasValidCanvasProject };
 
 export async function directoryExists(dirPath) {
   if (!dirPath || typeof dirPath !== 'string' || !dirPath.trim()) return false;
@@ -1035,7 +1038,7 @@ export async function ensureProjectServer({
   const miyooHomeDir = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : undefined;
   let recordedEntry = null;
   let registryWarning = null;
-  if (trackRecent) {
+  if (trackRecent && await hasValidCanvasProject(projectDir)) {
     try {
       recordedEntry = await recordRecentProject({
         projectDir,

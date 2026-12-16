@@ -148,7 +148,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 
 ## 10. 接收画布修改单与回执闭环
 
-0. **强制走 MCP 工具（严禁直接读写 `canvas/changes.json`）**：必须通过 `miyoo_get_changes` / `miyoo_ack_changes` / `miyoo_report_changes` 领取和回报修改单，**禁止绕过工具直接读取或修改 `canvas/changes.json`**（否则画板无法显示进度、光效与完成态，且会导致修改单卡死）。
+0. **强制走 MCP 工具（严禁直接读写 `canvas/changes.json`）**：必须通过 `miyoo_get_changes` / `miyoo_ack_changes` / `miyoo_report_changes` 领取和回报修改单（在宿主挂载环境中请从 `<mcp_servers>` 查找 `miyoo-canvas` 开头的服务器名，如 `miyoo-canvas_xxxx`，切勿硬猜 `miyoo`），**禁止绕过工具直接读取或修改 `canvas/changes.json`**（否则画板无法显示进度、光效与完成态，且会导致修改单卡死）。
 1. **读取最新批次**：收到宿主唤醒通知后，先调用 `miyoo_get_changes` 获取指定 `batchId`（或当前会话自动定位的活动批次）的最新 `items` 与 `payloadHash`。因用户在接单前可能继续直发或撤回条目，**一律以 `miyoo_get_changes` 和 `miyoo_ack_changes` 返回的 `items` 为准**，勿依赖唤醒文案猜想条目数量。若返回条目带有 `sharedGuidance`（共享样式修改），请按其指引修改共享源头（组件、样式类或设计变量，勿在元素上硬写）；若 `note` 明确要求只改这一个，以 `note` 为准。
 2. **携带 `payloadHash` 确认接单**：调用 `miyoo_ack_changes({ batchId, payloadHash })` 确认接单（同时自动亮起协作光标并定位到第 1 条待处理画板/元素）。若期间批次发生合并或撤回改写，工具将返回 `409 BATCH_PAYLOAD_CHANGED` 并附带最新 `items` 与 `payloadHash`（批次状态保持不变）；此时请先调用 `miyoo_get_changes` 重读最新内容后再重新接单。
 3. **逐项改完回执与接力下一批**：完成修改后，调用 `miyoo_report_changes` 按批次中各条目的 `id` 与 `revision` 上报改完（最高推进至待验证 `done`，不可自行标为 `verified`）。每回执一项，光标与元素流光会自动平滑切换到同批次下一条未完成条目，整批完成后自然淡出；`miyoo_get_changes` 等只读查询不会触发光标。若返回结果包含 `nextBatchIds`（或 `pendingBatchCount > 0`），说明已有后续排队批次，请继续调用 `miyoo_get_changes` 领取下一批处理。

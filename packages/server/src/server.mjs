@@ -12,6 +12,7 @@ import {
   allocateSlugInList,
   cleanRecentProjects,
   directoryExists,
+  hasValidCanvasProject,
   isBuiltinExampleProject,
   readRecentProjects,
   samePath,
@@ -420,6 +421,7 @@ export async function start(options = {}) {
       try {
         if (await isBuiltinExampleProject(item.projectDir)) continue;
         if (!(await directoryExists(item.projectDir))) continue;
+        if (!(await hasValidCanvasProject(item.projectDir))) continue;
         await registerMeta({
           projectDir: item.projectDir,
           profileDir: item.profileDir,
@@ -435,7 +437,9 @@ export async function start(options = {}) {
   const getVisibleMetas = async () => {
     const existingMetas = [];
     for (const meta of projectsBySlug.values()) {
-      if (await directoryExists(meta.projectDir)) existingMetas.push(meta);
+      if (!(await directoryExists(meta.projectDir))) continue;
+      if (!meta.isBuiltin && !(await hasValidCanvasProject(meta.projectDir))) continue;
+      existingMetas.push(meta);
     }
     const hasRealProject = existingMetas.some(meta => !meta.isBuiltin);
     return hasRealProject ? existingMetas.filter(meta => !meta.isBuiltin) : existingMetas;
