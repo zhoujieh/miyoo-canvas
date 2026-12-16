@@ -162,8 +162,10 @@ export function createChangesDelivery(deps) {
     }
   }
 
-  function applyNotifiedBatchPresence({ presenceHub, doc, batch, connectedAgents = [] }) {
-    if (!presenceHub || !batch || batch.status !== BATCH_STATUS.NOTIFIED || !batch.agentId) return;
+  function applyNotifiedBatchPresence({ presenceHub, doc, batch, connectedAgents = [], accepted = false }) {
+    const canShowThinking = batch?.status === BATCH_STATUS.NOTIFIED
+      || (accepted && batch?.status === BATCH_STATUS.UNCONFIRMED);
+    if (!presenceHub || !batch || !canShowThinking || !batch.agentId) return;
     try {
       const hasAckedBatch = (doc?.batches ?? []).some(
         b => b.agentId === batch.agentId && b.batchId !== batch.batchId && b.status === BATCH_STATUS.ACKED,
@@ -494,12 +496,20 @@ export function createChangesDelivery(deps) {
       const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries, hostAdapter });
 
       const isDelivered = [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(finalBatch.status);
-      if (finalBatch.status === BATCH_STATUS.NOTIFIED) {
+      const hostAccepted = Boolean(
+        hostResult?.ok
+        || hostResult?.accepted === true
+        || hostResult?.status === 'accepted'
+        || hostResult?.raw?.status === 'accepted'
+        || hostResult?.raw?.result?.status === 'accepted',
+      );
+      if (finalBatch.status === BATCH_STATUS.NOTIFIED || (finalBatch.status === BATCH_STATUS.UNCONFIRMED && hostAccepted)) {
         applyNotifiedBatchPresence({
           presenceHub,
           doc: finalSaved.data,
           batch: finalBatch,
           connectedAgents,
+          accepted: hostAccepted,
         });
       }
       const statusCode = isDelivered

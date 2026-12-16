@@ -19,6 +19,7 @@ import {
   FORBIDDEN_HOST_REQUEST_KEYS,
   resolveHostAdapter,
 } from '../src/host-wakeup.mjs';
+import { createPresenceHub } from '../src/presence.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 
 async function setupIsolatedDeliveryEnv(t) {
@@ -472,4 +473,118 @@ test('createOrcaHostAdapter 非 JSON 未知错误收敛为中文兜底提示，�
   assert.equal(sendRes.message, '发送过程出现异常，暂无法确认是否已送达');
   assert.equal(/Command failed/i.test(sendRes.message), false);
   assert.equal(sendRes.message.includes('orca agent send'), false);
+});
+
+test('createOrcaHostAdapter 兼容 Orca 1.4.311 嵌套回执格式与旧格式，且光效在投递受理后即生效', async t => {
+  const sessionId = 'orca_session_id:88888888-aaaa-4bbb-8ccc-888888888888';
+
+  const receiptAdapter = createOrcaHostAdapter({
+    execFileImpl: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        result: {
+          status: 'accepted',
+          receipt: { requestId: 'req-nested-receipt-1' },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const receiptRes = await receiptAdapter.send({ sessionId, text: 'hi' });
+  assert.equal(receiptRes.ok, true);
+  assert.equal(receiptRes.accepted, true);
+  assert.equal(receiptRes.requestId, 'req-nested-receipt-1');
+
+  const mutationAdapter = createOrcaHostAdapter({
+    execFileImpl: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        result: {
+          mutation: { requestId: 'req-nested-mutation-2' },
+        },
+      }),
+      stderr: '',
+    }),
+  });
+  const mutationRes = await mutationAdapter.send({ sessionId, text: 'hi' });
+  assert.equal(mutationRes.ok, true);
+  assert.equal(mutationRes.requestId, 'req-nested-mutation-2');
+
+  const legacyAdapter = createOrcaHostAdapter({
+    execFileImpl: async () => ({
+      stdout: JSON.stringify({ ok: true, id: 'req-legacy-top-3' }),
+      stderr: '',
+    }),
+  });
+  const legacyRes = await legacyAdapter.send({ sessionId, text: 'hi' });
+  assert.equal(legacyRes.ok, true);
+  assert.equal(legacyRes.requestId, 'req-legacy-top-3');
+
+  // 1) 嵌套回执端到端 notifyChanges -> notified + thinking 光效
+  const env1 = await setupIsolatedDeliveryEnv(t);
+  const presence1 = createPresenceHub();
+  const agentId = expectedOrcaAgentId(sessionId);
+  await writeFile(path.join(env1.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: env1.projectId,
+    name: 'Nested Receipt Test',
+    agentBindings: {
+      defaultAgent: { agentId, host: 'orca', sessionId, label: 'Poster Agent' },
+    },
+  }, null, 2));
+
+  const delivered = await notifyChanges({
+    projectDir: env1.projectDir,
+    profileDir: env1.profileDir,
+    presenceHub: presence1,
+    hostAdapter: createOrcaHostAdapter({
+      execFileImpl: async (_bin, args) => {
+        if (args[1] === 'show') {
+          return { stdout: JSON.stringify({ ok: true, result: { kind: 'chat', places: [{ paneId: 'p1' }] } }), stderr: '' };
+        }
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: { status: 'accepted', receipt: { requestId: 'req-e2e-receipt-1' } },
+          }),
+          stderr: '',
+        };
+      },
+    }),
+  });
+  assert.equal(delivered.ok, true);
+  assert.equal(delivered.batch.status, 'notified');
+  assert.equal(delivered.batch.hasHostReceipt, true);
+  assert.equal(presence1.snapshot().agents[0]?.action, 'thinking');
+
+  // 2) 仅返回 status: accepted 但缺失 requestId 时，仍先挂上 thinking 光效
+  const env2 = await setupIsolatedDeliveryEnv(t);
+  const presence2 = createPresenceHub();
+  await writeFile(path.join(env2.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: env2.projectId,
+    name: 'Accepted Without Receipt Test',
+    agentBindings: {
+      defaultAgent: { agentId, host: 'orca', sessionId, label: 'Poster Agent' },
+    },
+  }, null, 2));
+
+  const acceptedNoReceipt = await notifyChanges({
+    projectDir: env2.projectDir,
+    profileDir: env2.profileDir,
+    presenceHub: presence2,
+    hostAdapter: createOrcaHostAdapter({
+      execFileImpl: async (_bin, args) => {
+        if (args[1] === 'show') {
+          return { stdout: JSON.stringify({ ok: true, result: { kind: 'chat', places: [{ paneId: 'p1' }] } }), stderr: '' };
+        }
+        return {
+          stdout: JSON.stringify({ ok: true, result: { status: 'accepted' } }),
+          stderr: '',
+        };
+      },
+    }),
+  });
+  assert.equal(acceptedNoReceipt.batch.status, 'unconfirmed');
+  assert.equal(presence2.snapshot().agents[0]?.action, 'thinking');
 });

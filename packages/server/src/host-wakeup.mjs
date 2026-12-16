@@ -743,14 +743,16 @@ export function createOrcaHostAdapter({
         const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
         const parsed = tryParseJson(stdout);
         const sendResult = parsed && isObject(parsed.result) ? parsed.result : parsed;
-        const rawRequestId = sendResult?.requestId
-          ?? sendResult?.request_id
+        const rawRequestId = sendResult?.requestId ?? sendResult?.request_id
+          ?? sendResult?.receipt?.requestId ?? sendResult?.receipt?.request_id
+          ?? sendResult?.mutation?.requestId ?? sendResult?.mutation?.request_id
           ?? (parsed && !isObject(parsed.result) ? parsed.id : sendResult?.id)
-          ?? parsed?.error?.requestId
-          ?? null;
+          ?? parsed?.receipt?.requestId ?? parsed?.mutation?.requestId ?? parsed?.error?.requestId ?? null;
         const requestId = typeof rawRequestId === 'string' && rawRequestId.trim()
           ? rawRequestId.trim()
           : null;
+        const hostAccepted = Boolean(parsed && parsed.ok !== false && sendResult?.accepted !== false
+          && (sendResult?.accepted === true || sendResult?.status === 'accepted'));
         if (parsed && parsed.ok === false) {
           const classified = classifyOrcaError(
             new Error(parsed.error?.message ?? parsed.message ?? 'Orca send returned ok=false'),
@@ -778,6 +780,7 @@ export function createOrcaHostAdapter({
             ok: false,
             definiteNotSent: false,
             unconfirmed: true,
+            ...(hostAccepted ? { accepted: true, status: sendResult?.status ?? 'accepted' } : {}),
             requestId: null,
             reason: 'receipt_missing',
             message: '消息已发出，但暂未收到对方的确认回执',
@@ -786,6 +789,7 @@ export function createOrcaHostAdapter({
         return {
           ok: true,
           accepted: true,
+          status: sendResult?.status ?? 'accepted',
           requestId,
           raw: parsed,
         };
