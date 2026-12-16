@@ -348,7 +348,7 @@ export function AgentHoverTrigger({
       onMouseLeave={handleMouseLeave}
       onClickCapture={() => { clearLeaveTimer(); setHoverOpen(false); }}>
       {children}
-      <Presence show={canShow && hoverOpen} motion="fast"
+      <Presence show={canShow && hoverOpen} motion="menu-above-start"
         className="agent-avatar-popover agent-hover-popover"
         role="region" aria-label="已连接 Agent 会话" data-testid="agent-hover-list">
         <div className="agent-avatar-popover-list agent-hover-popover-list">
@@ -504,7 +504,7 @@ export function AgentSendPicker({
   };
 
   const popoverNode = typeof document !== 'undefined' ? createPortal(
-    <Presence show={open} motion="fast"
+    <Presence show={open} motion={placement === 'below' ? 'menu-below' : 'menu-above'}
       className="agent-avatar-popover agent-hover-popover agent-send-picker-popover"
       style={coords ?? undefined}
       role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"

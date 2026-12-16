@@ -474,6 +474,9 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   padding: 5px var(--spacing-2);
   border-radius: var(--rounded-md);
 }
+.agent-hover-popover-row:hover {
+  background: var(--fill-hover);
+}
 .agent-hover-popover-title {
   flex: 1;
   min-inline-size: 0;

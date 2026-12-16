@@ -18,6 +18,18 @@
   --motion-from: translateY(8px) scale(.98);
   transform-origin: left bottom;
 }
+[data-motion-presence="menu-above"] {
+  --motion-from: translateY(6px) scale(.96);
+  transform-origin: bottom right;
+}
+[data-motion-presence="menu-above-start"] {
+  --motion-from: translateY(6px) scale(.96);
+  transform-origin: bottom left;
+}
+[data-motion-presence="menu-below"] {
+  --motion-from: translateY(-6px) scale(.96);
+  transform-origin: top right;
+}
 
 [data-motion-presence]:where(:not([data-motion-mini]))[data-motion-exit], .desktop-panel[inert] {
   opacity: 0;
@@ -106,7 +118,7 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 @keyframes ui-motion-fade { from { opacity: 0; } to { opacity: 1; } }
 
-:is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button) {
+:is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button, .agent-hover-popover-row, .agent-send-picker-item) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
 .ui-button:active, .ui-icon-button:active {
