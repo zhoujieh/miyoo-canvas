@@ -545,8 +545,9 @@ try {
     await b.mouse('mouseMoved', ptCheckout[0], ptCheckout[1], 'none');
     await b.insert('多会话点选发送给 Codex');
     await stable();
-    await b.click(directCommentBtn);
-    await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时打开修改单并进入分段行右侧 Agent 点选');
+    await b.key('Enter');
+    await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时按 Enter 打开修改单并进入 Agent 点选');
+    assert.equal(sendCalls.length, 2, '未显式选择 Agent 时按 Enter 不得静默发给首个 Agent');
     await b.click(`${sheetPopover} [data-picking="true"] [data-agent-target="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');

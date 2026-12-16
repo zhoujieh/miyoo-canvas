@@ -696,7 +696,7 @@ export function CanvasAnnotations({
       onEnqueueReplyFiles={review.replies.enqueue}
       onRemoveReplyAttachment={review.replies.remove}
       onSendReply={() => review.sendReply()}
-      onSendReplyDirect={review.sendReplyDirect ? () => review.sendReplyDirect() : undefined}
+      onSendReplyDirect={review.sendReplyDirect}
       onMarkVerified={note => onMarkVerified?.(note)}
       onDismiss={review.dismissExpanded}
       onChangeAuthorName={review.changeAuthorName}

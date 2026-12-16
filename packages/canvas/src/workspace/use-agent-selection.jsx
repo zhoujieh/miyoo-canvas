@@ -37,7 +37,7 @@ export function useAgentSelection({
     [selectedTargetAgentId, wakeableAgents],
   );
   const resolveBoardTargetAgentId = useCallback(
-    boardId => resolveActiveTargetAgentId((boardId && selectedTargetByBoard[boardId]) || activeSelectedTargetAgentId, wakeableAgents),
+    boardId => resolveActiveTargetAgentId(boardId && selectedTargetByBoard[boardId], wakeableAgents) ?? activeSelectedTargetAgentId,
     [selectedTargetByBoard, activeSelectedTargetAgentId, wakeableAgents],
   );
 
@@ -89,11 +89,20 @@ export function useAgentSelection({
     boardId: inspectorTargetBoardId,
   }) ?? defaultWakeableAgent) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId, defaultWakeableAgent]);
 
-  async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false, targetAgentId = null } = {}) {
+  async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false, targetAgentId = null, boardId = null } = {}) {
     const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;
     const sourceItems = payload?.data?.items ?? changeSheet.getLatestItems?.() ?? changeSheet.state?.items ?? [];
     const bindingSummary = payload?.bindingSummary ?? changeSheet.state?.bindingSummary;
     const boardOwners = payload?.data?.boardOwners ?? changeSheet.state?.boardOwners;
+
+    const scopedItems = itemIds?.length
+      ? sourceItems.filter(item => itemIds.includes(item.id))
+      : selectActiveChangeItems(sourceItems);
+    const inferredBoardId = boardId
+      ?? (scopedItems.length === 1 ? (scopedItems[0].boardId ?? scopedItems[0].sceneId ?? null) : null)
+      ?? null;
+    const effectiveRequestedAgentId = targetAgentId
+      || (inferredBoardId ? resolveBoardTargetAgentId(inferredBoardId) : activeSelectedTargetAgentId);
 
     const decision = resolveDispatchDecision({
       sourceItems,
@@ -102,7 +111,7 @@ export function useAgentSelection({
       wakeableAgents,
       bindingSummary,
       boardOwners,
-      requestedAgentId: targetAgentId || activeSelectedTargetAgentId,
+      requestedAgentId: effectiveRequestedAgentId,
       serviceId,
     });
 
