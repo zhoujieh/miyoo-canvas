@@ -17,14 +17,14 @@ export const changeTools = [
     batchId: batchIdSchema,
     projectId: serviceId,
   }, []),
-  tool('miyoo_ack_changes', '由与当前受信任启动上下文一致的绑定 Agent 显式确认已接单开始处理指定修改单批次；可传入 miyoo_get_changes 返回的 payloadHash 校验批次未被合并或撤回变更（不一致时返回 409 BATCH_PAYLOAD_CHANGED 及最新 items），请以接单返回的 items 为准执行修改；若条目带有 sharedGuidance，请优先按其改共享源头（若 note 明确要求只改这一个则以 note 为准）。', {
+  tool('miyoo_ack_changes', '由与当前受信任启动上下文一致的绑定 Agent 显式确认已接单开始处理修改单批次（可省略 batchId 与 agentId，自动按当前会话定位待接单批次）；可传入 miyoo_get_changes 返回的 payloadHash 校验批次未被合并或撤回变更（不一致时返回 409 BATCH_PAYLOAD_CHANGED 及最新 items），请以接单返回的 items 为准执行修改；若条目带有 sharedGuidance，请优先按其改共享源头（若 note 明确要求只改这一个则以 note 为准）。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
     payloadHash: { type: 'string', minLength: 1, maxLength: 128, description: '可选：取自 miyoo_get_changes 返回的批次 payloadHash，用于在接单前校验批次内容未变更。' },
     note: { type: 'string', maxLength: 500 },
-  }, ['batchId']),
-  tool('miyoo_report_changes', '由与当前受信任启动上下文一致的绑定 Agent 按批次与条目修订号逐项回执改完状态（最高仅到待验证 done，不可标记 verified）。若返回 nextBatchIds 或 pendingBatchCount > 0，请继续调用 miyoo_get_changes 领取下一批处理。', {
+  }, []),
+  tool('miyoo_report_changes', '由与当前受信任启动上下文一致的绑定 Agent 按条目修订号逐项回执改完状态（可省略 batchId 与 agentId，自动按当前会话定位已接单批次；最高仅到待验证 done，不可标记 verified）。若返回 nextBatchIds 或 pendingBatchCount > 0，请继续调用 miyoo_get_changes 领取下一批处理。', {
     agentId,
     batchId: batchIdSchema,
     projectId: serviceId,
@@ -45,7 +45,7 @@ export const changeTools = [
         },
       },
     },
-  }, ['batchId', 'results']),
+  }, ['results']),
 ];
 
 /** Dispatch change-sheet MCP tools (`miyoo_get_changes`, `miyoo_ack_changes`, `miyoo_report_changes`). */

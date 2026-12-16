@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   buildReleaseBranch,
   buildReleaseTree,
@@ -83,6 +85,8 @@ test('buildReleaseTree 生成严格精简发布目录、覆盖 runtime-manifest 
       'CHANGELOG.md',
       'LICENSE',
       'assets/icon-512.png',
+      'assets/starter-project/canvas/canvas.json',
+      'assets/starter-project/canvas/layout.json',
       'worker/main.mjs',
       'worker/update-runner.mjs',
       'panels/panel.tsx',
@@ -209,5 +213,91 @@ test('CLI --out --json 输出精简清单 JSON', async () => {
     assert.ok(Array.isArray(parsed.files));
   } finally {
     await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+test('精简发布包在全新空 MIYOO_HOME 下冷启动可自动落盘并拉起内置启动示例服务', async () => {
+  const releaseDir = await mkdtemp(path.join(tmpdir(), 'miyoo-rel-coldstart-'));
+  const miyooHomeDir = await mkdtemp(path.join(tmpdir(), 'miyoo-home-coldstart-'));
+  const prevHome = process.env.MIYOO_HOME;
+  let serverPid = null;
+  try {
+    buildReleaseTree({ rootDir: repoRoot, outDir: releaseDir });
+    const port = await getFreePort();
+    process.env.MIYOO_HOME = miyooHomeDir;
+
+    const workerUrl = pathToFileURL(path.join(releaseDir, 'worker', 'main.mjs')).href;
+    const {
+      ensureRuntimeDropped,
+      resolveInitialTarget,
+      createServerController,
+    } = await import(`${workerUrl}?t=${Date.now()}`);
+
+    const runtimeInfo = await ensureRuntimeDropped(releaseDir);
+    const target = await resolveInitialTarget(null, releaseDir, port, miyooHomeDir);
+    assert.ok(target, '新用户冷启动应命中内置启动示例');
+    assert.equal(target.isExample, true);
+    assert.equal(target.projectDir, path.join(releaseDir, 'assets', 'starter-project'));
+
+    const controller = createServerController({
+      orca: null,
+      pluginRoot: releaseDir,
+      port,
+      serverScript: path.join(runtimeInfo.runtime, 'server', 'server.mjs'),
+      canvasDist: path.join(runtimeInfo.runtime, 'canvas-dist'),
+      extraEnv: { MIYOO_HOME: miyooHomeDir },
+    });
+
+    const result = await controller.ensureServerRunning();
+    assert.notEqual(result.action, 'skipped');
+    serverPid = result.status?.pid ?? null;
+    assert.ok(result.status?.ok, 'ensureServerRunning 应成功拉起服务');
+
+    const statusRes = await new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: '/api/status',
+          method: 'GET',
+          headers: { Host: `miyoo.localhost:${port}` },
+        },
+        (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', chunk => { body += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, body }));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = JSON.parse(statusRes.body);
+    assert.equal(statusJson.ok, true);
+    assert.equal(statusJson.port, port);
+  } finally {
+    if (serverPid) {
+      try {
+        process.kill(serverPid, 'SIGTERM');
+      } catch { /* ignore */ }
+    }
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(releaseDir, { recursive: true, force: true });
+    await rm(miyooHomeDir, { recursive: true, force: true });
   }
 });

@@ -254,8 +254,9 @@ test('隔离端到端验收：项目隔离、未送出草稿拒读、假宿主�
   assert.equal(notify1.status, 200);
   const batch1Id = notify1.json.batchId;
   assert.equal(wakeups.length, 1);
-  assert.ok(wakeups[0].text.includes(batch1Id));
-  assert.ok(!wakeups[0].text.includes('卡片圆角改大到 12px'));
+  assert.ok(!wakeups[0].text.includes(batch1Id));
+  assert.ok(wakeups[0].text.includes('卡片圆角改大到 12px'));
+  assert.ok(wakeups[0].text.includes('miyoo_get_changes'));
 
   const beforeAckView = await httpJson(appA.origin + '/' + appA.slug, '/api/changes');
   assert.equal(beforeAckView.json.summary.notified, 2);
@@ -624,7 +625,7 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
     name: 'orca',
     async inspectSession() { return { ok: true, verified: true }; },
     async send({ text }) {
-      calls.push(/batchId="([^"]+)"/.exec(text)?.[1]);
+      calls.push(text);
       return { ok: true, accepted: true, requestId: 'req-' + calls.length };
     },
   };
@@ -647,7 +648,7 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
   const first = await notify();
   assert.equal(first.status, 200);
   const batchId = first.json.batchId;
-  assert.deepEqual(calls, [batchId]);
+  assert.equal(calls.length, 1);
   const getBatch = async () => (await mcp.tool('miyoo_get_changes', { batchId })).batch;
   const frozen = await getBatch();
   assert.deepEqual(frozen.items.map(i => i.id), ['comment:pending']);
@@ -670,7 +671,7 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
   assert.equal(closed.summary.verified, 0);
   assert.deepEqual((await getBatch()).items, frozen.items);
   assert.equal((await notify()).json.code, 'EMPTY_DELIVERY');
-  assert.deepEqual(calls, [batchId]);
+  assert.equal(calls.length, 1);
 
   const reopen = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
     method: 'PATCH', headers: { 'If-Match': '"' + closed.etag + '"' }, body: { op: 'reopen', id: 'comment:pending' },
@@ -679,7 +680,7 @@ test('#28 已处理专项：已入单评论转 resolved，混合通知仅交付�
   assert.equal(reopen.json.summary.deliverableCount, 1);
   const second = await notify();
   assert.equal(second.status, 200);
-  assert.deepEqual(calls, [batchId, second.json.batchId]);
+  assert.equal(calls.length, 2);
   const next = (await mcp.tool('miyoo_get_changes', { batchId: second.json.batchId })).batch;
   assert.deepEqual(next.items.map(i => i.id), ['comment:pending']);
   assert.ok(next.items[0].revision > results[0].revision);
@@ -730,7 +731,7 @@ for (const retry of [false, true]) {
       },
       async send({ text }) {
         events.push('hostAdapter.send 开始');
-        calls.push(/batchId="([^"]+)"/.exec(text)?.[1]);
+        calls.push(text);
         if (slowReceipt) {
           started.resolve();
           await slowReceipt.promise;
@@ -867,7 +868,7 @@ for (const retry of [false, true]) {
     }
     const sent = await next;
     assert.equal(sent.status, 200);
-    assert.deepEqual(calls, [sent.json.batchId]);
+    assert.equal(calls.length, 1);
     const args = { batchId: sent.json.batchId };
     const frozen = (await mcp.tool('miyoo_get_changes', args)).batch.items;
     assert.deepEqual(frozen.map(item => item.id), ['comment:pending']);
@@ -904,7 +905,7 @@ async function peerMain() {
         return { ok: true, verified: true };
       },
       async send({ text }) {
-        calls.push(/batchId="([^"]+)"/.exec(text)[1]);
+        calls.push(text);
         if (stopAt === 'sending') await pause('sending');
         return { ok: true, accepted: true, requestId: 'peer-' + calls.length };
       },
@@ -1023,7 +1024,7 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
       name: 'orca',
       async inspectSession() { return { ok: true, verified: true }; },
       async send({ text }) {
-        calls.push(/batchId="([^"]+)"/.exec(text)[1]);
+        calls.push(text);
         log.push('A.send 开始');
         if (sending) {
           waiting.resolve();
@@ -1139,8 +1140,8 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
     if (reopen) {
       assert.equal(result.status, 409);
       assert.equal(result.json.code, 'BATCH_SUPERSEDED');
-      assert.deepEqual(calls, [batchId]);
-      assert.deepEqual(peerCalls, [newBatch]);
+      assert.equal(calls.length, 1);
+      assert.equal(peerCalls.length, 1);
       assert.equal(status, 'superseded');
       assert.equal(item.activeBatchId, newBatch);
       assert.equal(item.status, 'acked');
@@ -1167,7 +1168,7 @@ for (const scenario of ['同端口失败后处理评论', '异端口启动后再
     } else {
       assert.equal(competitor.status, 409);
       assert.equal(competitor.json.code, 'IN_FLIGHT');
-      assert.deepEqual(calls, [batchId]);
+      assert.equal(calls.length, 1);
       assert.equal(item.status, 'done');
     }
   });
@@ -1214,7 +1215,7 @@ for (const outcome of ['acked', 'done', 'superseded']) {
       name: 'orca',
       async inspectSession() { return { ok: true, verified: true }; },
       async send({ text, retryRequestId }) {
-        calls.push({ batchId: /batchId="([^"]+)"/.exec(text)[1], retryRequestId });
+        calls.push({ text, retryRequestId });
         return calls.length === 1
           ? { ok: false, unconfirmed: true, requestId: 'req-early-ack', reason: 'delivery_unconfirmed' }
           : { ok: true, accepted: true, requestId: 'req-new-batch' };
@@ -1302,7 +1303,7 @@ for (const outcome of ['acked', 'done', 'superseded']) {
       '，宿主总调用=' + calls.length + '，重放调用=' + calls.filter(call => call.retryRequestId).length +
       '，MCP 可取' + (newId ? '新批（旧批拒读）' : '原批') + '版本=' + got.batch.items[0].revision);
     assert.deepEqual(after, before);
-    assert.deepEqual(calls.map(call => call.batchId), newId ? [batchId, newId] : [batchId]);
+    assert.equal(calls.length, newId ? 2 : 1);
     assert.equal(calls.some(call => call.retryRequestId), false);
     assert.equal(got.batch.items[0].revision, newId ? revision + 1 : revision);
     if (newId) {
@@ -1340,7 +1341,7 @@ test('#71 stdio MCP：未接单合并入队、接单后连发排队（now:false�
     name: 'orca',
     async inspectSession() { return { ok: true, verified: true }; },
     async send(args) {
-      sends.push({ batchId: /batchId="([^"]+)"/.exec(args.text)?.[1], now: args.now });
+      sends.push({ now: args.now, text: args.text });
       return { ok: true, accepted: true, requestId: 'mcp-71-' + sends.length };
     },
   };
@@ -1472,7 +1473,7 @@ test('#71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash �
     name: 'orca',
     async inspectSession() { return { ok: true, verified: true }; },
     async send(args) {
-      sends.push({ batchId: /batchId="([^"]+)"/.exec(args.text)?.[1], now: args.now, text: args.text });
+      sends.push({ now: args.now, text: args.text });
       return { ok: true, accepted: true, requestId: 'mcp-m1-' + sends.length };
     },
   };
@@ -1502,8 +1503,10 @@ test('#71 M1/S3 MCP 端到端：get 后直发新建排队批次，payloadHash �
   assert.equal(n2.status, 200);
   const batch2 = n2.json.batchId;
   assert.notEqual(batch2, batch1);
-  assert.equal(sends.length, 2);
-  assert.equal(sends[1].now, false);
+  assert.equal(n2.json.queued, true);
+  assert.equal(n2.json.wakeupSkipped, true);
+  assert.equal(sends.length, 1);
+  assert.equal(n2.json.batch.dispatchOptions.now, false);
 
   // 2) batch1 用 payloadHash 接单仅含 m1，完成后 nextBatchIds 返回 [batch2]
   const ack1 = await mcp.tool('miyoo_ack_changes', {
@@ -1632,7 +1635,7 @@ test('#7 MCP get/ack 与直发唤醒为共享样式条目实时附加 sharedGuid
 
   assert.equal(sends.length, 1);
   assert.match(sends[0].text, /改共享源头/);
-  assert.match(sends[0].text, /sharedGuidance/);
+  assert.match(sends[0].text, /miyoo_get_changes/);
 
   const persisted = JSON.parse(await readFile(path.join(desc, 'changes.json'), 'utf8'));
   for (const item of persisted.items) {
@@ -1666,4 +1669,43 @@ test('#7 MCP get/ack 与直发唤醒为共享样式条目实时附加 sharedGuid
   const ackSingle = acked.items.find(item => item.scopeMode === 'single');
   assert.equal(ackShared.sharedGuidance, gotShared.sharedGuidance);
   assert.equal('sharedGuidance' in ackSingle, false);
+});
+
+test('#105 阶段2：MCP 工具不传 batchId/agentId 时按会话身份自动定位待处理批次', { timeout: 20000 }, async t => {
+  const { project, projectId, profile, home, sessionId, agentId } = await ownerFixture(t);
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() { return { ok: true, verified: true }; },
+    async send() { return { ok: true, accepted: true, requestId: 'req-auto-1' }; },
+  };
+  const app = await start({ project, profile, port: 0, hostAdapter });
+  t.after(async () => {
+    app.server.closeAllConnections();
+    await app.close();
+  });
+
+  const notified = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { projectId },
+  });
+  assert.equal(notified.status, 200);
+  const expectedBatchId = notified.json.batchId;
+
+  const mcp = launchMcp(t, ['--project', project, '--server', app.origin, '--profile', profile,
+    '--agent-id', agentId, '--session-id', sessionId], cleanMcpEnv({ MIYOO_HOME: home }));
+
+  const got = await mcp.tool('miyoo_get_changes', {});
+  assert.equal(got.batches.length, 1);
+  assert.equal(got.batches[0].batchId, expectedBatchId);
+  const item = got.batches[0].items[0];
+
+  const acked = await mcp.tool('miyoo_ack_changes', {});
+  assert.equal(acked.batchId, expectedBatchId);
+  assert.equal(acked.ackedCount, 1);
+
+  const reported = await mcp.tool('miyoo_report_changes', {
+    results: [{ id: item.id, revision: item.revision, summary: '已按会话自动定位完成' }],
+  });
+  assert.equal(reported.batchId, expectedBatchId);
+  assert.deepEqual(reported.applied, [item.id]);
 });

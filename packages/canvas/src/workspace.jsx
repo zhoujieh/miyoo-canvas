@@ -609,8 +609,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             changeItemsByAnnotationId={changeItemsByAnnotationId}
             hasWakeableAgent={hasWakeableAgent}
             directTargetAgent={commentTargetAgent}
-            onMarkVerified={handleVerifyNote}
-            onCompleteComment={handleCompleteNote}
+            onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
+            onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
@@ -684,7 +684,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
         onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
         onRefreshCurrentPage={handleRefreshCurrentPage}
-        onVerifyItem={id => void handleVerifyItem(id)}
+        onVerifyItem={id => void handleVerifyItem(id)} onMarkHandled={id => void changeSheet.markHandled([id])}
         onCompleteItem={async item => {
           if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
           const ok = await changeSheet.completeItem(item.id);

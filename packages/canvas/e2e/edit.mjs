@@ -594,10 +594,15 @@ try {
     console.log('模式、缩放、面板、排序、拖动、快捷键一览与 R 无行为通过');
 
     const blank = await b.evaluate(() => {
+      const isBlank = (px, py) => {
+        const node = document.elementFromPoint(px, py);
+        return Boolean(node?.closest('.canvas-plane') && !node.closest('[data-board], [data-canvas-controls], [data-guide-id], a, button'));
+      };
       for (let y = 170; y < 740; y += 50) {
-        for (let x = 400; x < 1120; x += 45) {
-          const node = document.elementFromPoint(x, y);
-          if (node?.closest('.canvas-plane') && !node.closest('[data-board], [data-canvas-controls], [data-guide-id], a, button')) return [x, y];
+        for (let x = 520; x < 1120; x += 45) {
+          if (isBlank(x, y) && isBlank(x + 30, y + 30) && isBlank(x + 60, y + 60) && isBlank(x, y + 45)) {
+            return [x, y];
+          }
         }
       }
       throw new Error('找不到空白画布');
@@ -862,7 +867,7 @@ try {
 } finally {
   app.server.closeAllConnections();
   await app.close();
-  await rm(temporary, { recursive: true, force: true });
+  await rm(temporary, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 function CSSescape(value) {

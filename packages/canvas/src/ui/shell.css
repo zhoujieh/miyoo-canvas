@@ -660,7 +660,6 @@ html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-c
   background: var(--colors-danger);
 }
 .workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover {
-  background-color: color-mix(in srgb, var(--fill-hover), var(--glass-surface));
   box-shadow: var(--elevation-float);
   transform: none;
 }
@@ -679,6 +678,9 @@ html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-c
   flex: none;
   inline-size: 24px;
   block-size: 24px;
+  aspect-ratio: 1;
+  max-inline-size: none;
+  max-block-size: none;
   border-radius: var(--rounded-full);
   color: var(--colors-text);
   background: rgb(from var(--review-avatar-color) r g b / .25);

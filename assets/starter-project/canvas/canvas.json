@@ -1,0 +1,19 @@
+{
+  "schema": "miyoo/0",
+  "title": "欢迎使用 MiYoo ux Canvas",
+  "groups": [
+    {
+      "id": "welcome-flow",
+      "title": "快速开始",
+      "kind": "flow"
+    }
+  ],
+  "pages": [
+    {
+      "id": "welcome-page",
+      "title": "欢迎画板",
+      "parent": "welcome-flow"
+    }
+  ],
+  "scenes": []
+}

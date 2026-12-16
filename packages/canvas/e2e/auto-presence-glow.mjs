@@ -160,6 +160,7 @@ try {
     note: '',
   }));
   const payloadHash = hashDeliveryPayload({ projectId, agentId, frozenItems });
+  const nowIso = new Date().toISOString();
   await writeFile(path.join(project, 'canvas', 'changes.json'), JSON.stringify({
     schema: 'miyoo/0',
     projectId,
@@ -171,11 +172,11 @@ try {
       agentLabel: 'Claude',
       status: 'notified',
       deliveryState: 'notified',
-      frozenAt: '2026-12-15T00:00:00.000Z',
+      frozenAt: nowIso,
       payloadHash,
       frozenItems,
-      createdAt: '2026-12-15T00:00:00.000Z',
-      updatedAt: '2026-12-15T00:00:00.000Z',
+      createdAt: nowIso,
+      updatedAt: nowIso,
     }],
   }, null, 2));
 

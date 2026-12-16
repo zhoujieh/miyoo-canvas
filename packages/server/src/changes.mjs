@@ -6,6 +6,13 @@ import { projectIdFor, within } from './project-location.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
 import {
+  DEFAULT_UNACKED_TIMEOUT_MS,
+  reconcileAndUnlockChanges,
+  releaseQueuedBatchesForAgent,
+  runMarkChangeItemsHandled,
+} from './changes-recovery.mjs';
+import { resolveAutoBatchIdForAck, resolveAutoBatchIdForReport } from './wakeup-message.mjs';
+import {
   createDefaultHostAdapter,
   FORBIDDEN_HOST_REQUEST_KEYS,
   hashDeliveryPayload,
@@ -1145,22 +1152,12 @@ export async function readPersistedBoardOwners({ projectDir, profileDir, hostAda
   return derivePersistedBoardOwners({ doc: changesRes.data, deliveries, hostAdapter });
 }
 
-export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null } = {}) {
+export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null, now = new Date().toISOString(), unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS, presenceHub = null } = {}) {
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   let changesRes = await readOptionalDoc(changesFile);
-  if (changesRes?.data) {
-    if (changesRes.data.projectId !== projectId) {
-      reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
-    }
-    const checkStale = reconcileInFlightDoc(changesRes.data, { serverInstanceId });
-    if (checkStale.changed) {
-      changesRes = await retryAtomicChanges({
-        changesFile,
-        projectId,
-        mutator: current => reconcileInFlightDoc(current, { serverInstanceId }).doc,
-      });
-    }
-  }
+  const reconciledRes = await reconcileAndUnlockChanges({ reject, reconcileInFlightDoc, retryAtomicChanges }, { changesRes, changesFile, projectId, serverInstanceId, now, unackedTimeoutMs, presenceHub });
+  changesRes = reconciledRes.changesRes;
+  const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
   const [annotationsRes, canvasRes, profile, deliveries] = await Promise.all([
     readOptionalDoc(annotationsFile),
     readOptionalDoc(canvasFile),
@@ -1206,6 +1203,7 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
       batches: reconciled.batches,
     },
     summary: summarizeView(items, reconciled.batches),
+    ...(autoUnlockedNotice ? { autoUnlockedNotice } : {}),
     boardOwners,
     bindingSummary: explicitBinding.ok
       ? { bound: true, explicit: true, agentId: explicitBinding.agentId, agentLabel: explicitBinding.agentLabel, host: explicitBinding.host }
@@ -1644,6 +1642,10 @@ export async function verifyChangeItems({
   };
 }
 
+export async function markChangeItemsHandled(opts = {}) {
+  return runMarkChangeItemsHandled({ reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView }, opts);
+}
+
 /**
  * 撤回尚处于排队中（notified、未 ack）的直发或批量修改条目：
  * - 仅允许在 Agent 未接单前撤回，已 acked / done / verified 或 sending / unconfirmed 均拒绝；
@@ -2019,13 +2021,11 @@ export async function agentAckChanges({
   presenceHub = null,
   onPresence = null,
 } = {}) {
-  if (typeof batchId !== 'string' || !batchId.trim()) {
-    reject(422, 'PATCH_INVALID', 'miyoo_ack_changes 必须提供 batchId');
-  }
   const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const existingChanges = await readOptionalDoc(changesFile);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId, hostAdapter });
+  const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId: explicitBatchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -2035,6 +2035,10 @@ export async function agentAckChanges({
     dynamicMatch,
     hostAdapter,
   });
+  batchId = explicitBatchId ?? resolveAutoBatchIdForAck(existingChanges?.data?.batches ?? [], bound.agentId);
+  if (!batchId) {
+    reject(404, 'BATCH_NOT_FOUND', '当前没有待接单的修改单批次');
+  }
 
   let ackedCount = 0;
   let idempotent = false;
@@ -2175,16 +2179,14 @@ export async function agentReportChanges({
   presenceHub = null,
   onPresence = null,
 } = {}) {
-  if (typeof batchId !== 'string' || !batchId.trim()) {
-    reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供 batchId');
-  }
   if (!Array.isArray(results) || !results.length) {
     reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供非空 results 数组');
   }
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const existingChanges = await readOptionalDoc(changesFile);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId, hostAdapter });
+  const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId: explicitBatchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -2194,6 +2196,10 @@ export async function agentReportChanges({
     dynamicMatch,
     hostAdapter,
   });
+  batchId = explicitBatchId ?? resolveAutoBatchIdForReport(existingChanges?.data?.batches ?? [], bound.agentId, results);
+  if (!batchId) {
+    reject(404, 'BATCH_NOT_FOUND', '当前没有已接单待回报的修改单批次');
+  }
 
   const applied = [];
   const ignored = [];
@@ -2317,8 +2323,11 @@ export async function agentReportChanges({
         reportedAt: now,
         updatedAt: now,
       };
+      const releasedBatches = allBatchItemsHandled
+        ? releaseQueuedBatchesForAgent(nextBatches, batch.agentId, now)
+        : nextBatches;
 
-      return { ...synced, items: nextItems, batches: nextBatches };
+      return { ...synced, items: nextItems, batches: releasedBatches };
     },
   });
 
@@ -2470,7 +2479,7 @@ export async function handleChangesRequest(request, {
       if (!isValidSameOriginReferer(request.headers.referer, origin)) {
         reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
       }
-      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter });
+      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub });
       return { status: 200, body: data };
     }
 
@@ -2543,10 +2552,19 @@ export async function handleChangesRequest(request, {
       return { status: 200, body: result };
     }
 
+    if (pathname === '/api/changes/mark-handled' && request.method === 'POST') {
+      assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
+      const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
+      const body = await readChangesJsonBody(request);
+      const result = await markChangeItemsHandled({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
+      onMutated?.();
+      return { status: 200, body: result };
+    }
+
     if (pathname === '/api/changes') {
       return { status: 405, headers: { Allow: 'GET, PATCH' }, body: { message: '请求方法不受支持' } };
     }
-    if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/recall', '/api/changes/verify'].includes(pathname)) {
+    if (['/api/changes/notify', '/api/changes/retry', '/api/changes/supersede', '/api/changes/recall', '/api/changes/verify', '/api/changes/mark-handled'].includes(pathname)) {
       return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
     }
     return { status: 404, body: { message: '修改单路径不存在' } };
@@ -2568,7 +2586,7 @@ export async function handleChangesRequest(request, {
       };
     }
     if (error instanceof StoreError && error.code === 'ETAG_CONFLICT') {
-      const latest = await loadChangeSheet({ projectDir, profileDir, connectedAgents }).catch(() => null);
+      const latest = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub }).catch(() => null);
       return {
         status: 409,
         body: {

@@ -83,19 +83,7 @@ export function hashDeliveryText(text) {
   return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex');
 }
 
-function sanitizeTrustedProjectLabel(projectName) {
-  if (typeof projectName !== 'string') return '';
-  return projectName.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-}
-
-export function formatWakeupBatchMessage({ projectId, projectName, batchId, agentId, sharedGuidances = [] }) {
-  const safeName = sanitizeTrustedProjectLabel(projectName);
-  const title = safeName ? `${safeName} (${projectId})` : projectId;
-  const sharedPart = Array.isArray(sharedGuidances) && sharedGuidances.length
-    ? `本批含 ${sharedGuidances.length} 项共享样式修改，若返回条目带 sharedGuidance 请改共享源头（组件、样式类或设计变量，勿在元素上硬写；若备注/说明要求只改这一个，以说明为准）；`
-    : '';
-  return `[MiYoo 修改单] 项目 ${title} 有待处理修改批次 ${batchId}。请先调用 MCP 工具 miyoo_get_changes 获取最新详情，并用 miyoo_ack_changes（可传 payloadHash 校验一致性）确认接单，以返回的 items 为准处理；${sharedPart}完成后用 miyoo_report_changes 回传逐项状态，若返回 nextBatchIds（pendingBatchCount > 0）请继续领取下一批（agentId="${agentId}", batchId="${batchId}"）。`;
-}
+export { formatWakeupBatchMessage } from './wakeup-message.mjs';
 
 function getRawBindings(profile) {
   if (!isObject(profile)) return { ok: false, reason: 'unbound', message: '当前项目未配置本机 profile.json，无法解析 Agent 绑定' };
@@ -725,6 +713,14 @@ export function createOrcaHostAdapter({
             message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒',
           };
         }
+        const mcpMissing = payload.hasMiyooMcp === false || payload.mcpAvailable === false
+          || payload.capabilities?.mcp === false;
+        if (mcpMissing) {
+          return {
+            ok: false, definiteNotSent: true, unconfirmed: false, reason: 'mcp_unavailable',
+            message: '目标 Agent 会话未挂载 MiYoo 画板工具，无法领取修改单；请确认该会话已启用 miyoo MCP 后再试',
+          };
+        }
         const title = extractOrcaSessionTitle(payload, sessionId);
         return { ok: true, verified: true, ...(title ? { title } : {}), data: payload };
       } catch (error) {
@@ -743,14 +739,19 @@ export function createOrcaHostAdapter({
         const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
         const parsed = tryParseJson(stdout);
         const sendResult = parsed && isObject(parsed.result) ? parsed.result : parsed;
-        const rawRequestId = sendResult?.requestId
-          ?? sendResult?.request_id
+        const rawRequestId = sendResult?.requestId ?? sendResult?.request_id
+          ?? sendResult?.receipt?.requestId ?? sendResult?.receipt?.request_id
+          ?? sendResult?.mutation?.requestId ?? sendResult?.mutation?.request_id
           ?? (parsed && !isObject(parsed.result) ? parsed.id : sendResult?.id)
-          ?? parsed?.error?.requestId
-          ?? null;
+          ?? parsed?.receipt?.requestId ?? parsed?.mutation?.requestId ?? parsed?.error?.requestId ?? null;
         const requestId = typeof rawRequestId === 'string' && rawRequestId.trim()
           ? rawRequestId.trim()
           : null;
+        const rawStatus = sendResult?.status ?? (parsed && !isObject(parsed.result) ? parsed.status : undefined);
+        const normalizedStatus = typeof rawStatus === 'string' && rawStatus.trim() ? rawStatus.trim().toLowerCase() : null;
+        const statusAccepted = !normalizedStatus || ['accepted', 'queued', 'delivered', 'ok'].includes(normalizedStatus);
+        const hostAccepted = Boolean(parsed && parsed.ok !== false && sendResult?.accepted !== false
+          && statusAccepted && (sendResult?.accepted === true || (normalizedStatus && statusAccepted)));
         if (parsed && parsed.ok === false) {
           const classified = classifyOrcaError(
             new Error(parsed.error?.message ?? parsed.message ?? 'Orca send returned ok=false'),
@@ -761,16 +762,16 @@ export function createOrcaHostAdapter({
           }
           return classified;
         }
-        if (parsed && sendResult?.accepted === false) {
+        if (parsed && (sendResult?.accepted === false || !statusAccepted)) {
           return {
-            ok: false,
-            definiteNotSent: false,
-            unconfirmed: true,
-            requestId,
+            ok: false, definiteNotSent: false, unconfirmed: true, requestId,
+            ...(normalizedStatus ? { status: normalizedStatus } : {}),
             reason: typeof sendResult?.reason === 'string' && sendResult.reason.trim()
               ? sendResult.reason.trim()
               : (requestId ? 'delivery_unconfirmed' : 'receipt_missing'),
-            message: sendResult?.message || '对方已收到请求，但暂未确认开始处理',
+            message: sendResult?.message || (!statusAccepted
+              ? `宿主返回未受理状态（${normalizedStatus}），暂未确认开始处理`
+              : '对方已收到请求，但暂未确认开始处理'),
           };
         }
         if (!parsed || !requestId) {
@@ -778,6 +779,7 @@ export function createOrcaHostAdapter({
             ok: false,
             definiteNotSent: false,
             unconfirmed: true,
+            ...(hostAccepted ? { accepted: true, status: normalizedStatus ?? 'accepted' } : {}),
             requestId: null,
             reason: 'receipt_missing',
             message: '消息已发出，但暂未收到对方的确认回执',
@@ -786,6 +788,7 @@ export function createOrcaHostAdapter({
         return {
           ok: true,
           accepted: true,
+          status: normalizedStatus ?? 'accepted',
           requestId,
           raw: parsed,
         };

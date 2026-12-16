@@ -156,10 +156,14 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   assert.deepEqual(result.position, { x: 21, y: -40 });
   assert.equal((await next())[0].agentId, 'mcp-alpha');
   const newDevice = { w: 360, h: 720 };
-  await Promise.all([
+  const [updatedBoard] = await Promise.all([
     c.tool('miyoo_upsert_board', { boardId, title: '实时更新', device: newDevice, x: 88, 'x-agent-status': 'ready' }),
     c.tool('miyoo_upsert_board', { boardId: 'parallel-board', title: '另一块', x: 2100, y: 356 }),
   ]);
+  assert.ok(
+    updatedBoard.warnings?.some(item => item.code === 'POSITION_IGNORED' && item.level === 'warning'),
+    JSON.stringify(updatedBoard),
+  );
   await Promise.all([
     c.tool('miyoo_set_presence', { agentId: 'mcp-beta', name: 'Gemini', boardId, x: 0.1, y: 0.9 }),
     c.tool('miyoo_set_presence', { agentId: 'mcp-gamma', name: 'Claude', x: -210, y: 140 }),
@@ -171,7 +175,7 @@ test('stdio MCP 协议与项目增量写入，并行 Presence 经真实 HTTP/SSE
   const state = await c.tool('miyoo_get_state', {});
   assert.equal(state.boards.length, prior.boards.length + 2);
   assert.deepEqual(state.boards.find(board => board.id === boardId), {
-    id: boardId, title: '实时更新', parent: 'checkout-flow', position: { x: 88, y: -40 },
+    id: boardId, title: '实时更新', parent: 'checkout-flow', position: { x: 21, y: -40 },
     source: { kind: 'placeholder' }, device: newDevice, 'x-agent-status': 'ready',
   });
   assert.deepEqual((await readJson(layout)).nodes['parallel-board'], { x: 2100, y: 356 });

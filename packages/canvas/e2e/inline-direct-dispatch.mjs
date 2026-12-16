@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -195,9 +195,11 @@ try {
       return { ok: true, verified: true };
     },
     async send(payload) {
-      const match = /batchId="([^"]+)"/.exec(payload.text ?? '');
-      assert.ok(match, '唤醒消息文本必须包含 batchId');
-      sendCalls.push({ ...payload, wokenBatchId: match[1] });
+      assert.doesNotMatch(payload.text ?? '', /batchId=|payloadHash=|agentId=/, '唤醒消息文本不得包含机器字段');
+      const changesDoc = JSON.parse(await readFile(path.join(canvasDir, 'changes.json'), 'utf8'));
+      const activeBatch = [...(changesDoc.batches ?? [])].reverse().find(b => b.status === 'sending' || b.status === 'notified');
+      assert.ok(activeBatch?.batchId, 'changes.json 应存在当前唤醒批次');
+      sendCalls.push({ ...payload, wokenBatchId: activeBatch.batchId });
       return { ok: true, accepted: true, requestId: `req-direct-${sendCalls.length}` };
     },
   };

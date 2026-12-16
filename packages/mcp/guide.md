@@ -14,7 +14,7 @@ MiYoo ux Canvas 是嵌入式实时界面画布。画布中的层级结构为：*
 - **初始化骨架**：新项目或尚未接入的项目，先调用 `miyoo_init_project` 生成项目内 `canvas/` 空骨架与本机 `~/.miyoo/projects/<id>/profile.json`，并按需登记到多项目画布服务（不重启其他项目，地址为 `miyoo.localhost:<port>/<slug>/`）。当项目目录名含中文、非英文或语义不清时，请按项目语义传入英文短名 `slug`（2–24 个小写字母/数字/单连字符）。
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 读取当前分组、页面、画板、连线及坐标。
 - **增量添加与更新**：调用 `miyoo_upsert_board` 新增或更新画板；调用 `miyoo_upsert_link` 新增或更新连线（可附带页面元素 `anchor`，见第 9 节）。
-- **调整布局与属性**：用 `miyoo_upsert_board` 修改坐标（`x`、`y`）、标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。
+- **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
 - **删除内容**：调用 `miyoo_remove` 删除画板、连线、页面或分组（删除分组必须显式传 `cascade: true`，默认拒绝）。
 - **协作光标与元素流光**：接单（`miyoo_ack_changes`）、逐项回执（`miyoo_report_changes`）及画板写入（`miyoo_upsert_board`）会自动驱动协作光标与元素流光显示、切换和离开，**无需 Agent 手动调用**；如需精确定位或提前清除，仍可选用 `miyoo_set_presence` / `miyoo_clear_presence`。
 - **多工作树并行预览**：在子工作树独立端口运行开发服务时，调用 `miyoo_register_preview` / `miyoo_unregister_preview` 管理内存预览登记，并在 `miyoo_upsert_board` 中传 `preview`（或传 `null` 解绑回主预览）。
@@ -119,7 +119,8 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - 有连线指向新板且源板有位置时优先放在源板右侧（源板右缘加 160px）。
 <!-- /layout -->
 - **自动建父节点**：若指定的 `parent` 分组不存在且提供了 `parentTitle`（可选 `parentKind`），会先自动创建该父分组再建板。
-- **按需调整**：若需调整位置、标题、设备或父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
+- **按需调整**：若需调整标题、设备（变大时会自动避让邻居）、状态或更换父节点，直接调用 `miyoo_upsert_board` 传入对应字段；若需删除元素，调用 `miyoo_remove`。
+- **坐标保护红线**：已有画板坐标由用户掌控，同父容器更新时传入 `x` / `y` 会被忽略并返回 warning（仅新建画板或更换 `parent` 时落位）；**严禁直接编辑 `canvas/layout.json`，严禁为调整位置先删再建已有画板**。
 
 ## 7. 改完自查
 
@@ -147,6 +148,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 
 ## 10. 接收画布修改单与回执闭环
 
-1. **读取最新批次**：收到宿主唤醒通知后，先调用 `miyoo_get_changes` 获取指定 `batchId`（或当前活动批次）的最新 `items` 与 `payloadHash`。因用户在接单前可能继续直发或撤回条目，**一律以 `miyoo_get_changes` 和 `miyoo_ack_changes` 返回的 `items` 为准**，勿依赖唤醒文案猜想条目数量。若返回条目带有 `sharedGuidance`（共享样式修改），请按其指引修改共享源头（组件、样式类或设计变量，勿在元素上硬写）；若 `note` 明确要求只改这一个，以 `note` 为准。
+0. **强制走 MCP 工具（严禁直接读写 `canvas/changes.json`）**：必须通过 `miyoo_get_changes` / `miyoo_ack_changes` / `miyoo_report_changes` 领取和回报修改单，**禁止绕过工具直接读取或修改 `canvas/changes.json`**（否则画板无法显示进度、光效与完成态，且会导致修改单卡死）。
+1. **读取最新批次**：收到宿主唤醒通知后，先调用 `miyoo_get_changes` 获取指定 `batchId`（或当前会话自动定位的活动批次）的最新 `items` 与 `payloadHash`。因用户在接单前可能继续直发或撤回条目，**一律以 `miyoo_get_changes` 和 `miyoo_ack_changes` 返回的 `items` 为准**，勿依赖唤醒文案猜想条目数量。若返回条目带有 `sharedGuidance`（共享样式修改），请按其指引修改共享源头（组件、样式类或设计变量，勿在元素上硬写）；若 `note` 明确要求只改这一个，以 `note` 为准。
 2. **携带 `payloadHash` 确认接单**：调用 `miyoo_ack_changes({ batchId, payloadHash })` 确认接单（同时自动亮起协作光标并定位到第 1 条待处理画板/元素）。若期间批次发生合并或撤回改写，工具将返回 `409 BATCH_PAYLOAD_CHANGED` 并附带最新 `items` 与 `payloadHash`（批次状态保持不变）；此时请先调用 `miyoo_get_changes` 重读最新内容后再重新接单。
 3. **逐项改完回执与接力下一批**：完成修改后，调用 `miyoo_report_changes` 按批次中各条目的 `id` 与 `revision` 上报改完（最高推进至待验证 `done`，不可自行标为 `verified`）。每回执一项，光标与元素流光会自动平滑切换到同批次下一条未完成条目，整批完成后自然淡出；`miyoo_get_changes` 等只读查询不会触发光标。若返回结果包含 `nextBatchIds`（或 `pendingBatchCount > 0`），说明已有后续排队批次，请继续调用 `miyoo_get_changes` 领取下一批处理。
