@@ -309,9 +309,11 @@ try {
       if (hostMode === 'send-timeout') {
         return { ok: false, unconfirmed: true, reason: 'send_timeout', message: '模拟宿主超时（unconfirmed）', requestId: 'req-unconfirmed-1' };
       }
-      const match = /batchId="([^"]+)"/.exec(payload.text ?? '');
-      assert.ok(match, '唤醒消息文本必须包含 batchId');
-      sendCalls.push({ ...payload, wokenBatchId: match[1] });
+      assert.doesNotMatch(payload.text ?? '', /batchId=|payloadHash=|agentId=/, '唤醒消息文本不得包含机器字段');
+      const changesDoc = JSON.parse(await readFile(path.join(canvasDir, 'changes.json'), 'utf8'));
+      const activeBatch = [...(changesDoc.batches ?? [])].reverse().find(b => b.status === 'sending' || b.status === 'notified');
+      assert.ok(activeBatch?.batchId, 'changes.json 应存在当前唤醒批次');
+      sendCalls.push({ ...payload, wokenBatchId: activeBatch.batchId });
       return { ok: true, accepted: true, requestId: `req-ok-${sendCalls.length}` };
     },
   };
