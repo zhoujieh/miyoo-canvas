@@ -2,9 +2,15 @@
   "name": "@miyoo/server",
   "version": "0.3.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./src/server.mjs",
-  "exports": "./src/server.mjs",
+  "exports": {
+    ".": "./src/server.mjs",
+    "./control": "./src/control.mjs",
+    "./project-location": "./src/project-location.mjs",
+    "./version": "./src/version.mjs"
+  },
   "files": ["src", "dist"],
   "scripts": {
     "build": "node build.mjs",

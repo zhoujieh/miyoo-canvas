@@ -377,11 +377,10 @@ async function collectScanFiles(dir, skipDirs = new Set(['dist', 'node_modules']
   return files;
 }
 
-test('防回潮：packages/、worker/ 与 README.md 中除旧主机名回退常量外不得再出现旧画布域名', async () => {
+test('防回潮：packages/（含 plugin）与 README.md 中除旧主机名回退常量外不得再出现旧画布域名', async () => {
   const legacyNeedle = 'canvas' + '.localhost';
   const targets = [
     ...(await collectScanFiles(path.join(repoRoot, 'packages'))),
-    ...(await collectScanFiles(path.join(repoRoot, 'worker'))),
     path.join(repoRoot, 'README.md'),
   ];
 

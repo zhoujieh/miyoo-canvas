@@ -12,6 +12,7 @@ export const VERSION_SOURCE_FILES = [
   { relPath: 'packages/canvas/package.json', type: 'json' },
   { relPath: 'packages/server/package.json', type: 'json', schemaDep: true },
   { relPath: 'packages/mcp/package.json', type: 'json', schemaDep: true },
+  { relPath: 'packages/plugin/package.json', type: 'json', serverDep: true },
   { relPath: 'orca-plugin.json', type: 'json' },
   { relPath: 'packages/server/src/version.mjs', type: 'runtime-version' },
 ];
@@ -21,16 +22,20 @@ export const WORKSPACE_DIRS = [
   'packages/canvas',
   'packages/server',
   'packages/mcp',
+  'packages/plugin',
 ];
 
 export function isValidSemver(value) {
   return typeof value === 'string' && SEMVER_PATTERN.test(value);
 }
 
-function updateJsonFields(raw, targetVersion, { schemaDep = false } = {}) {
+function updateJsonFields(raw, targetVersion, { schemaDep = false, serverDep = false } = {}) {
   let next = raw.replace(/("version"\s*:\s*)"[^"]*"/, `$1${JSON.stringify(targetVersion)}`);
   if (schemaDep) {
     next = next.replace(/("@miyoo\/schema"\s*:\s*)"[^"]*"/, `$1${JSON.stringify(targetVersion)}`);
+  }
+  if (serverDep) {
+    next = next.replace(/("@miyoo\/server"\s*:\s*)"[^"]*"/, `$1${JSON.stringify(targetVersion)}`);
   }
   let parsed;
   try {
@@ -40,13 +45,18 @@ function updateJsonFields(raw, targetVersion, { schemaDep = false } = {}) {
   }
   const needsFallback = !parsed
     || parsed.version !== targetVersion
-    || (schemaDep && parsed.dependencies?.['@miyoo/schema'] !== targetVersion);
+    || (schemaDep && parsed.dependencies?.['@miyoo/schema'] !== targetVersion)
+    || (serverDep && parsed.dependencies?.['@miyoo/server'] !== targetVersion);
   if (needsFallback) {
     const obj = JSON.parse(raw);
     obj.version = targetVersion;
     if (schemaDep) {
       obj.dependencies ??= {};
       obj.dependencies['@miyoo/schema'] = targetVersion;
+    }
+    if (serverDep) {
+      obj.dependencies ??= {};
+      obj.dependencies['@miyoo/server'] = targetVersion;
     }
     const eol = raw.endsWith('\n') ? '\n' : '';
     next = JSON.stringify(obj, null, 2) + eol;
@@ -71,6 +81,9 @@ function updatePackageLock(raw, targetVersion, workspaceDirs) {
       }
       if (entry.dependencies && typeof entry.dependencies['@miyoo/schema'] === 'string') {
         entry.dependencies['@miyoo/schema'] = targetVersion;
+      }
+      if (entry.dependencies && typeof entry.dependencies['@miyoo/server'] === 'string') {
+        entry.dependencies['@miyoo/server'] = targetVersion;
       }
     }
   }
@@ -103,7 +116,7 @@ export function bumpReleaseVersion(version, rootDir = defaultRoot) {
     const raw = readFileSync(fullPath, 'utf8');
     const content = target.type === 'runtime-version'
       ? updateRuntimeVersion(raw, version)
-      : updateJsonFields(raw, version, { schemaDep: Boolean(target.schemaDep) });
+      : updateJsonFields(raw, version, { schemaDep: Boolean(target.schemaDep), serverDep: Boolean(target.serverDep) });
     pendingWrites.push({ relPath: target.relPath, fullPath, content });
   }
 

@@ -14,7 +14,7 @@ const bumpScript = path.join(repoRoot, 'scripts/release-bump.mjs');
 async function withRepoCopy(run, { includeDist = true } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-release-'));
   try {
-    for (const item of ['.gitignore', 'package.json', 'package-lock.json', 'orca-plugin.json', 'packages', 'scripts', 'worker', 'examples']) {
+    for (const item of ['.gitignore', 'package.json', 'package-lock.json', 'orca-plugin.json', 'packages', 'scripts', 'examples']) {
       await cp(path.join(repoRoot, item), path.join(dir, item), {
         recursive: true,
         filter: src => includeDist || !src.endsWith(`${path.sep}dist`),
@@ -54,6 +54,7 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     const canvasPkg = await readJson(path.join(dir, 'packages/canvas/package.json'));
     const serverPkg = await readJson(path.join(dir, 'packages/server/package.json'));
     const mcpPkg = await readJson(path.join(dir, 'packages/mcp/package.json'));
+    const pluginPkg = await readJson(path.join(dir, 'packages/plugin/package.json'));
     const plugin = await readJson(path.join(dir, 'orca-plugin.json'));
     const versionJs = await readFile(path.join(dir, 'packages/server/src/version.mjs'), 'utf8');
     const afterLock = await readJson(path.join(dir, 'package-lock.json'));
@@ -65,16 +66,19 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     assert.equal(serverPkg.dependencies['@miyoo/schema'], targetVersion);
     assert.equal(mcpPkg.version, targetVersion);
     assert.equal(mcpPkg.dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(pluginPkg.version, targetVersion);
+    assert.equal(pluginPkg.dependencies['@miyoo/server'], targetVersion);
     assert.equal(plugin.version, targetVersion);
     assert.ok(versionJs.includes(`RUNTIME_VERSION = '${targetVersion}'`));
 
     assert.equal(afterLock.version, targetVersion);
     assert.equal(afterLock.packages[''].version, targetVersion);
-    for (const ws of ['packages/schema', 'packages/canvas', 'packages/server', 'packages/mcp']) {
+    for (const ws of ['packages/schema', 'packages/canvas', 'packages/server', 'packages/mcp', 'packages/plugin']) {
       assert.equal(afterLock.packages[ws].version, targetVersion);
     }
     assert.equal(afterLock.packages['packages/server'].dependencies['@miyoo/schema'], targetVersion);
     assert.equal(afterLock.packages['packages/mcp'].dependencies['@miyoo/schema'], targetVersion);
+    assert.equal(afterLock.packages['packages/plugin'].dependencies['@miyoo/server'], targetVersion);
     // 第三方依赖版本号碰巧与当前版本相同时，绝不能被误改。
     assert.deepEqual(afterLock.packages['node_modules/styleq'], styleqBefore);
 
@@ -160,6 +164,18 @@ test('任一文件版本漂移（7 处源码、lock 与 dist 产物）均能被�
       relPath: 'packages/mcp/package.json',
       mutate: raw => raw.replace(/"@miyoo\/schema"\s*:\s*"[^"]+"/, '"@miyoo/schema": "9.9.9"'),
       expectIncludes: ['packages/mcp/package.json dependencies["@miyoo/schema"]', 'npm run release:bump'],
+    },
+    {
+      name: 'packages/plugin/package.json version',
+      relPath: 'packages/plugin/package.json',
+      mutate: raw => raw.replace(/"version"\s*:\s*"[^"]+"/, '"version": "9.9.9"'),
+      expectIncludes: ['packages/plugin/package.json version', 'npm run release:bump'],
+    },
+    {
+      name: 'packages/plugin/package.json @miyoo/server 依赖',
+      relPath: 'packages/plugin/package.json',
+      mutate: raw => raw.replace(/"@miyoo\/server"\s*:\s*"[^"]+"/, '"@miyoo/server": "9.9.9"'),
+      expectIncludes: ['packages/plugin/package.json dependencies["@miyoo/server"]', 'npm run release:bump'],
     },
     {
       name: 'orca-plugin.json version',

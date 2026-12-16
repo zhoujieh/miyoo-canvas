@@ -17,10 +17,10 @@ import {
   parseOrcaPluginList,
   parseOrcaUpdateOutput,
   parseSemver,
-} from '../worker/update-helper.mjs';
-import { runExec } from '../worker/main.mjs';
+} from '../packages/plugin/src/update-helper.mjs';
+import { runExec } from '../packages/plugin/src/main.mjs';
 
-const runnerScript = fileURLToPath(new URL('../worker/update-runner.mjs', import.meta.url));
+const runnerScript = fileURLToPath(new URL('../packages/plugin/src/update-runner.mjs', import.meta.url));
 
 test('SemVer 解析与版本大小比较', () => {
   assert.deepEqual(parseSemver('v0.2.3')?.version, '0.2.3');
@@ -387,7 +387,7 @@ test('orca-plugin.json 图标配置符合规范且品牌 SVG 绕向支持 nonzer
     assert.equal('icon' in state, false, 'formatStatusBarState 不应覆盖底栏 edit 图标');
   }
 
-  const panelPath = fileURLToPath(new URL('../worker/panel.tsx', import.meta.url));
+  const panelPath = fileURLToPath(new URL('../packages/plugin/panels/panel.tsx', import.meta.url));
   const panelSource = await readFile(panelPath, 'utf8');
   assert.match(panelSource, /<Image\s+src="assets\/icon-512\.png"\s+alt="MiYoo"\s+size="xs"\s+fit="contain"\s+rounded\s*\/>/);
 });

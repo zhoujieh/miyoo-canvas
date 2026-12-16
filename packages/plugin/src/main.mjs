@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import {
   access,
   copyFile,
@@ -28,9 +28,9 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../packages/server/src/control.mjs';
-import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/src/project-location.mjs';
-import { RUNTIME_VERSION } from '../packages/server/src/version.mjs';
+} from '@miyoo/server/control';
+import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '@miyoo/server/project-location';
+import { RUNTIME_VERSION } from '@miyoo/server/version';
 import {
   checkRemoteLatestVersion,
   DEFAULT_PLUGIN_KEY,
@@ -44,7 +44,24 @@ export const SERVER_PORT = DEFAULT_SERVER_PORT;
 const CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const PLUGIN_ROOT = path.resolve(HERE, '..');
+
+/**
+ * Resolve plugin root across monorepo source (`packages/plugin/src`),
+ * package build (`packages/plugin/dist`), and slim release (`worker/`).
+ */
+export function resolvePluginRoot(here = HERE) {
+  const parent = path.resolve(here, '..');
+  if (existsSync(path.join(parent, 'orca-plugin.json')) || existsSync(path.join(parent, 'packages', 'mcp', 'dist'))) {
+    return parent;
+  }
+  const workspaceRoot = path.resolve(here, '..', '..', '..');
+  if (existsSync(path.join(workspaceRoot, 'orca-plugin.json')) || existsSync(path.join(workspaceRoot, 'packages', 'mcp', 'dist'))) {
+    return workspaceRoot;
+  }
+  return parent;
+}
+
+const PLUGIN_ROOT = resolvePluginRoot(HERE);
 
 export function runExec(cmd, args, opts = {}) {
   const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, ...execOpts } = opts;

@@ -112,6 +112,12 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           version: wsPkg.dependencies['@miyoo/schema'],
         });
       }
+      if (wsPkg.dependencies && Object.hasOwn(wsPkg.dependencies, '@miyoo/server')) {
+        versionEntries.push({
+          label: `${wsDir}/package.json dependencies["@miyoo/server"]`,
+          version: wsPkg.dependencies['@miyoo/server'],
+        });
+      }
     }
   }
   for (const wsDir of WORKSPACE_DIRS) {
@@ -129,6 +135,12 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
       versionEntries.push({
         label: `${wsDir}/package.json dependencies["@miyoo/schema"]`,
         version: wsPkg.dependencies['@miyoo/schema'],
+      });
+    }
+    if (wsPkg.dependencies && Object.hasOwn(wsPkg.dependencies, '@miyoo/server')) {
+      versionEntries.push({
+        label: `${wsDir}/package.json dependencies["@miyoo/server"]`,
+        version: wsPkg.dependencies['@miyoo/server'],
       });
     }
   }
@@ -205,6 +217,9 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           if (lp.dependencies && Object.hasOwn(lp.dependencies, '@miyoo/schema') && lp.dependencies['@miyoo/schema'] !== expectedVersion) {
             errors.push(`package-lock.json packages["${wsDir}"].dependencies["@miyoo/schema"] (${lp.dependencies['@miyoo/schema']}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
           }
+          if (lp.dependencies && Object.hasOwn(lp.dependencies, '@miyoo/server') && lp.dependencies['@miyoo/server'] !== expectedVersion) {
+            errors.push(`package-lock.json packages["${wsDir}"].dependencies["@miyoo/server"] (${lp.dependencies['@miyoo/server']}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+          }
         }
       }
     }
@@ -221,13 +236,13 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           errors.push('代码文件或目录名非小写 kebab-case：packages/' + pkg.name + '/' + entry.name);
         }
       }
-      for (const sub of ['src', 'test', 'audit', 'e2e', 'schema']) {
+      for (const sub of ['src', 'test', 'audit', 'e2e', 'schema', 'panels']) {
         const target = path.join(rootDir, 'packages', pkg.name, sub);
         if (existsSync(target)) codeRoots.push([`packages/${pkg.name}/${sub}`, target]);
       }
     }
   }
-  for (const top of ['scripts', 'worker']) {
+  for (const top of ['scripts']) {
     const target = path.join(rootDir, top);
     if (existsSync(target)) codeRoots.push([top, target]);
   }
@@ -239,7 +254,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
 
-  const scanRoots = ['packages', 'scripts', 'worker', 'examples']
+  const scanRoots = ['packages', 'scripts', 'examples']
     .filter(d => existsSync(path.join(rootDir, d)))
     .flatMap(d => walkFiles(path.join(rootDir, d)).map(rel => `${d}/${rel}`));
   for (const rootFile of ['package.json', 'orca-plugin.json']) {
@@ -250,7 +265,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     const text = readFileSync(path.join(rootDir, rel), 'utf8');
     if (text.includes(forbiddenHome)) errors.push(`代码中出现本机用户目录前缀：${rel}`);
     if (text.includes(forbiddenPrivTmp)) errors.push(`代码中出现硬编码本机临时路径前缀：${rel}`);
-    if (/^(?:packages|scripts|worker)\//.test(rel) && /\.(?:mjs|js|jsx)$/.test(rel)) {
+    if (/^(?:packages|scripts)\//.test(rel) && /\.(?:mjs|js|jsx)$/.test(rel)) {
       for (const m of text.matchAll(/\bX-Miyoo-[A-Za-z0-9-]+\b/g)) {
         if (!headerPattern.test(m[0])) errors.push(`HTTP 头不符合 X-Miyoo-* 命名规范：${rel} -> ${m[0]}`);
       }

@@ -30,7 +30,7 @@ import { RUNTIME_VERSION } from '../../server/src/version.mjs';
 import { start } from '../../server/src/server.mjs';
 import { initProject } from '../src/init-project.mjs';
 import { createCanvasTools } from '../src/server.mjs';
-import { createServerController } from '../../../worker/main.mjs';
+import { createServerController } from '../../plugin/src/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const exampleDir = fileURLToPath(new URL('../../server/test/fixtures/schema-v0/', import.meta.url));

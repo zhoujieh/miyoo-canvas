@@ -154,7 +154,7 @@ test('排除目录（packages/canvas/audit/、dist/、test/、e2e/、examples/�
       'examples/huge-demo/app.jsx': makeLines(1000),
       'node_modules/some-pkg/index.js': makeLines(3000),
       'scripts/huge.test.mjs': makeLines(1200),
-      'worker/small.mjs': makeLines(50),
+      'packages/plugin/src/small.mjs': makeLines(50),
     },
     dir => fileSizeViolations(dir),
   );

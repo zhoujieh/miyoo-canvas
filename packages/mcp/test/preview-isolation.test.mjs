@@ -33,7 +33,7 @@ import {
   ensureRuntimeDropped,
   resolveInitialTarget,
   SERVER_PORT,
-} from '../../../worker/main.mjs';
+} from '../../plugin/src/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const previewScript = fileURLToPath(new URL('../../../scripts/preview.mjs', import.meta.url));

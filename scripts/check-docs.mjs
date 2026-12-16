@@ -223,7 +223,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     const registered = new Set(['HOME', 'PROJECT', 'SERVER', 'PORT', 'IDLE_MS', 'CANVAS_DIST',
       'CHROME', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
       'AGENT_ID', 'ORCA_SESSION_ID', 'PROFILE', 'E2E_SHOT_DIR'].map(name => 'MIYOO_' + name));
-    for (const dir of ['packages', 'scripts', 'worker']) {
+    for (const dir of ['packages', 'scripts']) {
       const baseDir = path.join(rootDir, dir);
       if (!existsSync(baseDir)) continue;
       for (const rel of walkFiles(baseDir)) {
