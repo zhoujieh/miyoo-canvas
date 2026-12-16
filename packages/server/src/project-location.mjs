@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, realpath } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -265,4 +265,20 @@ export async function assertSafeExistingTarget(baseDir, targetPath, { expectDir 
     }
   }
   return targetPath;
+}
+
+/**
+ * 校验项目目录下是否存在有效的 canvas/canvas.json 文件（普通文件且可解析为 JSON 对象）。
+ */
+export async function hasValidCanvasProject(projectDir) {
+  if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;
+  const canvasFile = path.join(projectDir, 'canvas', 'canvas.json');
+  try {
+    const info = await stat(canvasFile);
+    if (!info.isFile()) return false;
+    const parsed = JSON.parse(await readFile(canvasFile, 'utf8'));
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
 }
