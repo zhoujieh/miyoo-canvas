@@ -208,7 +208,7 @@ async function resolveProjectLocation(rawProject) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.3.1";
+var RUNTIME_VERSION = "0.3.2";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
