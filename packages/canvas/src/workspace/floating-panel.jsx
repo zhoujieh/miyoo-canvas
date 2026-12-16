@@ -31,7 +31,6 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       delete panel.dataset.floatingSide;
       delete panel.dataset.floatingHidden;
       onHiddenChange?.(false);
-      motion.play(panel);
       return;
     }
     const slot = panel.parentElement;
@@ -44,7 +43,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       .filter(node => node !== panel && !status.contains(node));
     const surface = panel.querySelector('.workspace-inspector');
     const width = 280;
-    let frame, geometry, sizeDirty = true, alive = true;
+    let frame, geometry, sizeDirty = true;
     let hidden = false;
 
     function syncHidden(next) {
@@ -135,22 +134,8 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     panel.addEventListener('focusout', schedule);
     panel.addEventListener('click', schedule);
     document.addEventListener('toggle', schedule, true);
-    const prevSide = panel.dataset.floatingSide;
-    if (prevSide) motion.snapshot(panel);
     place();
-    motion.play(panel);
-    if (prevSide) {
-      const animations = panel.getAnimations().filter(animation => animation.playState === 'running');
-      if (animations.length) {
-        panel.dataset.floatingMoving = 'true';
-        Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
-          if (alive) delete panel.dataset.floatingMoving;
-        });
-      }
-    }
     return () => {
-      alive = false;
-      delete panel.dataset.floatingMoving;
       cancelAnimationFrame(frame);
       cameraChanges.disconnect();
       contentChanges.disconnect();

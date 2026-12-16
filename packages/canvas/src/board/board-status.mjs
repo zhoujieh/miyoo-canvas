@@ -10,7 +10,6 @@ export const boardSlowAfter = 1500;
 export const boardLoadDeadline = 15_000;
 export const boardLoadLabels = {
   loading: '加载中',
-  slow: '仍在加载',
   failed: '加载失败',
   previewOffline: '预览已下线',
   retry: '重试',

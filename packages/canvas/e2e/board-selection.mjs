@@ -137,9 +137,12 @@ try {
     await b.mouse('mouseMoved', bx + 70, by + 40, 'left', 1);
     assert.equal(await b.query('[data-testid="canvas-marquee"]'), false, '空格抓手期间不触发框选');
     await b.mouse('mouseReleased', bx + 70, by + 40);
-    await b.keyEvent(' ', 0, 'keyUp');
     const camAfterSpace = await b.evaluate(() => getComputedStyle(document.querySelector('.canvas-plane')).getPropertyValue('--miyoo-camera-x'));
     assert.notEqual(camAfterSpace, camBeforeSpace, '空格抓手平移画布');
+    await b.mouse('mousePressed', bx + 70, by + 40, 'left', 1);
+    await b.mouse('mouseMoved', bx, by, 'left', 1);
+    await b.mouse('mouseReleased', bx, by);
+    await b.keyEvent(' ', 0, 'keyUp');
 
     const marqueeBounds = await b.evaluate(() => {
       const r1 = document.querySelector('[data-board="b1"]').getBoundingClientRect();
@@ -243,7 +246,9 @@ try {
     await b.key('Delete');
     await waitFor(async () => {
       const c = await readJson(canvasFile);
-      return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0 && !(await b.query('[data-batch-delete]'));
+      const l = await readJson(layoutFile);
+      return c.scenes.length === 1 && c.scenes[0].id === 'b3' && (c.links ?? []).length === 0
+        && !l.nodes?.b1 && !l.nodes?.b2 && !(await b.query('[data-batch-delete]'));
     }, 'Delete 批量删除 b1/b2 并清理关联连线');
 
     await b.focus(plane);

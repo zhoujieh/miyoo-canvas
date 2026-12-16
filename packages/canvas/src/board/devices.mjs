@@ -204,11 +204,13 @@ export function deviceGeometry(scene, layout, defaults, devices) {
   const vertical = Math.min(1, Math.max(0, h - 1) / (top + bottom || 1));
   const horizontal = Math.min(1, Math.max(0, w - 1) / (left + right || 1));
   const statusPosition = size.statusPosition === 'right' ? 'right' : 'top';
+  const explicitRadius = [scene?.radius, scene?.device?.radius, defaults?.radius, defaults?.device?.radius, size?.radius]
+    .find(value => Number.isFinite(value) && value >= 0);
   return {
     w, h, kind, category, orientation, defaultOrientation, isPc,
     presetId,
     label: size.label ?? presetId ?? `${w} × ${h}`,
-    radius: Math.min(w, h) * radiusRatio[kind],
+    radius: explicitRadius ?? (Math.min(w, h) * radiusRatio[kind]),
     top: top * vertical, bottom: bottom * vertical,
     left: left * horizontal, right: right * horizontal,
     island: kind === 'phone' && orientation === 'portrait' && defaultBottom > 0 && top >= 30,

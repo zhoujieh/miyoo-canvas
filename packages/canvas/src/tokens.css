@@ -169,6 +169,65 @@
   --glass-shadow-popup: rgb(0 0 0 / 32%);
 }
 
+:root[data-canvas-bg="pure"] {
+  --canvas-bg: #FFFFFF;
+  --canvas-dot: #DCDCE0;
+}
+:root[data-theme="dark"][data-canvas-bg="pure"] {
+  --canvas-bg: #09090B;
+  --canvas-dot: #27272A;
+}
+:root[data-canvas-bg="soft"] {
+  --canvas-bg: #E5E7EB;
+  --canvas-dot: #CBD0D6;
+}
+:root[data-theme="dark"][data-canvas-bg="soft"] {
+  --canvas-bg: #18181C;
+  --canvas-dot: #32323A;
+}
+:root[data-canvas-bg="warm"] {
+  --canvas-bg: #F3EFE8;
+  --canvas-dot: #DDD6CB;
+}
+:root[data-theme="dark"][data-canvas-bg="warm"] {
+  --canvas-bg: #1C1917;
+  --canvas-dot: #36302C;
+}
+:root[data-canvas-bg="cool"] {
+  --canvas-bg: #E8EEF5;
+  --canvas-dot: #CFD8E3;
+}
+:root[data-theme="dark"][data-canvas-bg="cool"] {
+  --canvas-bg: #141923;
+  --canvas-dot: #2B3445;
+}
+:root[data-canvas-bg="charcoal"] {
+  --canvas-bg: #27272A;
+  --canvas-dot: #3F3F46;
+  --canvas-text: #F4F4F5;
+  --canvas-highlight: #B684FF;
+}
+:root[data-theme="dark"][data-canvas-bg="charcoal"] {
+  --canvas-bg: #27272A;
+  --canvas-dot: #3F3F46;
+  --canvas-text: #F4F4F5;
+  --canvas-highlight: #B684FF;
+}
+
+[data-canvas-bg-swatch="default"] { --canvas-swatch: #F2F2F4; }
+[data-canvas-bg-swatch="pure"] { --canvas-swatch: #FFFFFF; }
+[data-canvas-bg-swatch="soft"] { --canvas-swatch: #E5E7EB; }
+[data-canvas-bg-swatch="warm"] { --canvas-swatch: #F3EFE8; }
+[data-canvas-bg-swatch="cool"] { --canvas-swatch: #E8EEF5; }
+[data-canvas-bg-swatch="charcoal"] { --canvas-swatch: #27272A; }
+
+:root[data-theme="dark"] [data-canvas-bg-swatch="default"] { --canvas-swatch: #0E0E10; }
+:root[data-theme="dark"] [data-canvas-bg-swatch="pure"] { --canvas-swatch: #09090B; }
+:root[data-theme="dark"] [data-canvas-bg-swatch="soft"] { --canvas-swatch: #18181C; }
+:root[data-theme="dark"] [data-canvas-bg-swatch="warm"] { --canvas-swatch: #1C1917; }
+:root[data-theme="dark"] [data-canvas-bg-swatch="cool"] { --canvas-swatch: #141923; }
+:root[data-theme="dark"] [data-canvas-bg-swatch="charcoal"] { --canvas-swatch: #27272A; }
+
 @supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px))) {
   :root, :root[data-theme="dark"] {
     --glass-surface: var(--glass-surface-opaque);

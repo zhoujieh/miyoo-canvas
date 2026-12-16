@@ -221,3 +221,12 @@ test('DeviceSelector 分段保持单行、横竖屏按钮带填充背景且随�
   assert.match(shellCss, /\.ui-board-properties\s+\.ui-board-orientation-btn[^}]*background-color:\s*var\(--fill-control\)/);
   assert.match(motionCss, /\.ui-segment-thumb[^}]*--segment-thumb-offset/);
 });
+
+test('deviceGeometry 支持显式圆角（含 0 呈现直角），未配置时沿用设备默认比例', () => {
+  assert.equal(deviceGeometry({ device: 'iphone-14', radius: 0 }).radius, 0);
+  assert.equal(deviceGeometry({ device: { w: 400, h: 600, radius: 0 } }).radius, 0);
+  assert.equal(deviceGeometry({ device: 'iphone-14', radius: 12 }).radius, 12);
+  assert.equal(deviceGeometry({ device: 'iphone-14' }, null, { radius: 0 }).radius, 0);
+  assert.equal(deviceGeometry({ device: 'iphone-14', radius: 16 }, null, { radius: 0 }).radius, 16);
+  assert.ok(deviceGeometry({ device: 'iphone-14' }).radius > 0);
+});

@@ -248,6 +248,14 @@ test('真实路径 hook 拒绝符号链接越界，缺失文件只警告', async
   check(failure, 'PATH_CHECK_FAILED', 'error');
 });
 
+test('画板与自定义设备支持非负圆角（含 0），负数或超限拒绝', () => {
+  assert.deepEqual(validateDocument('canvas', { ...canvas, scenes: [{ ...first, radius: 0 }] }), []);
+  assert.deepEqual(validateDocument('canvas', { ...canvas, scenes: [{ ...first, device: { w: 375, h: 667, radius: 0 } }] }), []);
+  assert.deepEqual(validateDocument('canvas', { ...canvas, defaults: { device: 'phone', radius: 12 } }), []);
+  check(validateDocument('canvas', { ...canvas, scenes: [{ ...first, radius: -1 }] }), 'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/radius');
+  check(validateDocument('canvas', { ...canvas, scenes: [{ ...first, device: { w: 375, h: 667, radius: -2 } }] }), 'STRUCTURE_INVALID', 'error', '/canvas.json/scenes/0/device/radius');
+});
+
 test('覆盖层整体替换 source 和 device，按顶层键合并 context', async () => {
   const override = { ...header, scenes: {
     [first.id]: { source: { kind: 'url', service: 'sample-web', path: '/path?q=one#/state' },

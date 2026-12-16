@@ -1,4 +1,7 @@
 /* CSS transitions preserve the current value when a surface reverses direction. */
+.canvas-plane {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
 [data-motion-presence]:where(:not([data-motion-mini])), .desktop-panel {
   --motion-from: translate(0);
   opacity: 1;
