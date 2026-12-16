@@ -47,7 +47,7 @@ import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
 
-const defaultPreferences = { a11y: false, fontSize: 'standard' };
+const defaultPreferences = { a11y: false, fontSize: 'standard', canvasBg: 'default' };
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferences);
 const getPreferencesServerSnapshot = () => defaultPreferences;

@@ -1,15 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { Glyph, MorphGlyph } from '../ui/icons';
 import { flushSync } from 'react-dom';
 import { ContextMenu } from '../ui/controls';
 import { contextKind } from '../canvas/canvas-guides.mjs';
 import { composingEvent } from '../review/review-tools';
+import { CANVAS_BG_PRESETS } from '../workspace/canvas-background.mjs';
+import { preferencesStore } from '../workspace/preferences.mjs';
 import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 
+const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
+const getServerCanvasBg = () => 'default';
+
 export function BoardContext({ area, onFocusBoard, guides, bridges, sources, children }) {
   const [menu, setMenu] = useState(null);
+  const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
   useBridgeUpdates(bridges);
   useEffect(() => {
     const plane = area.current;
@@ -82,7 +89,21 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, sources, chi
       onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
     },
   );
-  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems].map(item =>
+  const canvasBgItem = !menu?.boardId && !menu?.guideId ? [{
+    type: 'divider',
+  }, {
+    id: 'canvas-background',
+    label: '画布背景',
+    icon: 'Palette',
+    items: CANVAS_BG_PRESETS.map(preset => ({
+      id: 'canvas-bg-' + preset.id,
+      label: preset.label,
+      icon: <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />,
+      endContent: canvasBg === preset.id ? <Glyph name="Check" /> : undefined,
+      onClick: () => preferencesStore?.setCanvasBg(preset.id),
+    })),
+  }] : [];
+  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems, ...canvasBgItem].map(item =>
     typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
     items={items}>{children}</ContextMenu>;

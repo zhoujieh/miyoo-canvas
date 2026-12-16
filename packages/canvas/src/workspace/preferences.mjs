@@ -1,17 +1,23 @@
+import { canvasBgIds } from './canvas-background.mjs';
+
 const a11yStorageKey = 'miyoo-a11y-mode';
 const fontSizeStorageKey = 'miyoo-font-size';
+const canvasBgStorageKey = 'miyoo-canvas-bg';
 const fontSizes = ['standard', 'large', 'xlarge'];
 
 export function createPreferencesStore(browser) {
   const listeners = new Set();
   let a11y = false;
   let fontSize = 'standard';
+  let canvasBg = 'default';
 
   try {
     const savedA11y = browser.localStorage.getItem(a11yStorageKey);
     if (savedA11y === 'true' || savedA11y === 'on') a11y = true;
     const savedFontSize = browser.localStorage.getItem(fontSizeStorageKey);
     if (fontSizes.includes(savedFontSize)) fontSize = savedFontSize;
+    const savedCanvasBg = browser.localStorage.getItem(canvasBgStorageKey);
+    if (canvasBgIds.includes(savedCanvasBg)) canvasBg = savedCanvasBg;
   } catch {
     // 存储不可用时仍可使用默认偏好。
   }
@@ -24,8 +30,9 @@ export function createPreferencesStore(browser) {
     }
     root.dataset.a11y = a11y ? 'true' : 'false';
     root.dataset.fontSize = fontSize;
-    if (snapshot?.a11y === a11y && snapshot.fontSize === fontSize) return;
-    snapshot = { a11y, fontSize };
+    root.dataset.canvasBg = canvasBg;
+    if (snapshot?.a11y === a11y && snapshot.fontSize === fontSize && snapshot.canvasBg === canvasBg) return;
+    snapshot = { a11y, fontSize, canvasBg };
     for (const listener of listeners) listener();
   }
 
@@ -55,6 +62,16 @@ export function createPreferencesStore(browser) {
       fontSize = next;
       try {
         browser.localStorage.setItem(fontSizeStorageKey, fontSize);
+      } catch {
+        // 仍然在当前会话应用选择。
+      }
+      apply();
+    },
+    setCanvasBg(next) {
+      if (!canvasBgIds.includes(next) || canvasBg === next) return;
+      canvasBg = next;
+      try {
+        browser.localStorage.setItem(canvasBgStorageKey, canvasBg);
       } catch {
         // 仍然在当前会话应用选择。
       }

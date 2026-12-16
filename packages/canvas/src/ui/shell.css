@@ -868,3 +868,12 @@ html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-c
   justify-content: flex-end;
   padding-block: var(--spacing-xs);
 }
+.canvas-bg-swatch {
+  display: inline-block;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: var(--rounded-sm);
+  border: 1px solid var(--colors-border-strong);
+  background-color: var(--canvas-swatch);
+  flex: none;
+}
