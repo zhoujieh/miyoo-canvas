@@ -175,8 +175,8 @@ export function useCanvasReview({
     }, authorProfile?.rawName);
   }, [authorProfile?.name, authorProfile?.rawName, persistProfile]);
 
-  function closeDraft() {
-    if (draft?.type === 'add' && draft.text.trim()) setParked(previous => [...previous, draft]);
+  function closeDraft({ discard = false } = {}) {
+    if (!discard && draft?.type === 'add' && draft.text.trim()) setParked(previous => [...previous, draft]);
     setDraft(null);
   }
 
@@ -349,7 +349,7 @@ export function useCanvasReview({
       document.querySelector('#workspace-panel-canvas .canvas-plane')?.focus({ preventScroll: true });
     }
     if (remove) setRemove(null);
-    else if (draft) closeDraft();
+    else if (draft) closeDraft({ discard: draft.type === 'add' });
     else { setActive(null); setSavedId(null); onDismissActive?.(); }
     setMessage('');
     return true;

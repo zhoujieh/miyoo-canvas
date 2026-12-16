@@ -178,6 +178,12 @@ try {
     await assertComposerAppearance("交给 Agent");
     await b.key('Escape');
     await waitGone(addField);
+    assert.equal(await b.evaluate(selector => document.querySelectorAll(selector).length, parked), 0, '按 Esc 直接取消本次评论且不残留挂起图钉');
+
+    await b.clickAt(x - 78, y + 25);
+    await b.wait(addField);
+    await b.fill(addField, draftText);
+    await b.clickAt(x - 50, y + 35);
     await b.wait(parked);
     await shot('parked-draft');
     await b.click(parked);
