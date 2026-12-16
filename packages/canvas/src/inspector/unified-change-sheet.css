@@ -37,8 +37,6 @@
 .workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
   background-color: var(--glass-surface);
   color: var(--colors-text);
-  box-shadow: var(--elevation-float);
-  transform: none;
 }
 
 .change-sheet-trigger-content {

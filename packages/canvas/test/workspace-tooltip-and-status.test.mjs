@@ -288,9 +288,10 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   assert.equal(hasCount.get('gap'), '6px');
   assert.equal(triggerHover.get('background-color'), 'var(--glass-surface)');
   assert.equal(triggerHover.get('color'), 'var(--colors-text)');
-  assert.equal(triggerHover.get('box-shadow'), 'var(--elevation-float)');
-  assert.equal(triggerHover.get('transform'), 'none');
-  assert.doesNotMatch(shellCss, /\.workspace-connection\.change-sheet-trigger[^{]*:hover/);
+  const shellTriggerHover = blockFor(shellCss, '.workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover');
+  assert.equal(shellTriggerHover.get('background-color'), undefined);
+  assert.equal(shellTriggerHover.get('box-shadow'), 'var(--elevation-float)');
+  assert.equal(shellTriggerHover.get('transform'), 'none');
   assert.equal(toast.get('padding'), '6px 14px');
   assert.doesNotMatch(shellCss, /\.change-sheet-trigger-count::before/);
   assert.doesNotMatch(shellCss, /\.review-row\[data-selected\]::before/);
