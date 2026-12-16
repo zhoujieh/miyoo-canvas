@@ -27,12 +27,17 @@ export function useAgentSelection({
 }) {
   const [pendingTargetPick, setPendingTargetPick] = useState(null);
   const [selectedTargetAgentId, setSelectedTargetAgentId] = useState(null);
+  const [selectedTargetByBoard, setSelectedTargetByBoard] = useState({});
   const [connectGuideOpen, setConnectGuideOpen] = useState(false);
 
   const wakeableAgents = useMemo(() => mergedAgents.filter(agent => agent.canWake), [mergedAgents]);
   const activeSelectedTargetAgentId = useMemo(
     () => resolveActiveTargetAgentId(selectedTargetAgentId, wakeableAgents),
     [selectedTargetAgentId, wakeableAgents],
+  );
+  const resolveBoardTargetAgentId = useCallback(
+    boardId => resolveActiveTargetAgentId((boardId && selectedTargetByBoard[boardId]) || activeSelectedTargetAgentId, wakeableAgents),
+    [selectedTargetByBoard, activeSelectedTargetAgentId, wakeableAgents],
   );
 
   useEffect(() => {
@@ -68,20 +73,20 @@ export function useAgentSelection({
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
-    selectedAgentId: activeSelectedTargetAgentId,
+    selectedAgentId: resolveBoardTargetAgentId(commentBoardId),
     sceneId: commentBoardId,
     boardId: commentBoardId,
-  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, activeSelectedTargetAgentId, commentBoardId]);
+  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId]);
 
   const inspectorTargetBoardId = styles.selectedPage?.sceneId ?? board?.id ?? null;
   const inspectorTargetAgent = useMemo(() => (inspectorTargetBoardId ? resolveDispatchTargetAgent({
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
-    selectedAgentId: activeSelectedTargetAgentId,
+    selectedAgentId: resolveBoardTargetAgentId(inspectorTargetBoardId),
     sceneId: inspectorTargetBoardId,
     boardId: inspectorTargetBoardId,
-  }) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, activeSelectedTargetAgentId, inspectorTargetBoardId]);
+  }) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId]);
 
   async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false, targetAgentId = null } = {}) {
     const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;
@@ -138,7 +143,7 @@ export function useAgentSelection({
     return false;
   }
 
-  async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null } = {}) {
+  async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null, targetAgentId = null } = {}) {
     if (!sceneId || !selector) return false;
     await styles.flush?.();
     const refreshed = await changeSheet.refresh().catch(() => null);
@@ -157,6 +162,7 @@ export function useAgentSelection({
       itemIds: elementDeliverableIds,
       serviceId,
       refreshFirst: false,
+      targetAgentId: targetAgentId ?? resolveBoardTargetAgentId(sceneId),
     });
   }
 
@@ -168,9 +174,13 @@ export function useAgentSelection({
     });
   }
 
-  function handleSelectTargetAgent(agent) {
+  function handleSelectTargetAgent(agent, boardId = null) {
     if (!agent?.canWake) return;
-    setSelectedTargetAgentId(agent.agentId);
+    if (boardId) {
+      setSelectedTargetByBoard(prev => (prev[boardId] === agent.agentId ? prev : { ...prev, [boardId]: agent.agentId }));
+    } else {
+      setSelectedTargetAgentId(agent.agentId);
+    }
     if (pendingTargetPick) {
       const pending = pendingTargetPick;
       setPendingTargetPick(null);

@@ -139,7 +139,9 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   pending = false,
   error = '',
   hasWakeableAgent = true,
+  agents = emptyList,
   targetAgent = null,
+  onSelectTargetAgent = null,
   authorProfile,
   onChangeText,
   onSubmit,
@@ -162,7 +164,9 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     pending={pending}
     error={error}
     hasWakeableAgent={hasWakeableAgent}
+    agents={agents}
     targetAgent={targetAgent}
+    onSelectTargetAgent={onSelectTargetAgent}
     leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
@@ -212,7 +216,9 @@ export function InlineCommentBubble({
   onSendReply,
   onSendReplyDirect,
   hasWakeableAgent = true,
+  agents = emptyList,
   targetAgent = null,
+  onSelectTargetAgent = null,
   onMarkVerified,
   onCompleteComment,
   onMarkHandled,
@@ -266,10 +272,10 @@ export function InlineCommentBubble({
     onSendReply?.();
   }
 
-  function submitReplyDirect() {
+  function submitReplyDirect(_text, options) {
     if (!canSendReply || !onSendReplyDirect) return;
     field.current?.querySelector('textarea')?.focus({ preventScroll: true });
-    onSendReplyDirect?.();
+    onSendReplyDirect?.(options);
   }
 
   return <section className="canvas-inline-card" ref={body} role="dialog" aria-modal="false"
@@ -413,7 +419,9 @@ export function InlineCommentBubble({
         pending={pending || Boolean(replyDraft?.waiting)}
         canSubmit={canSendReply}
         hasWakeableAgent={hasWakeableAgent}
+        agents={agents}
         targetAgent={targetAgent}
+        onSelectTargetAgent={onSelectTargetAgent}
         saveLabel="仅保存回复"
         saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
         leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
@@ -488,6 +496,7 @@ export function InlineReviewOverlay({
   commentMode = false,
   hasWakeableAgent = true,
   targetAgent = null,
+  onSelectTargetAgent = null,
   pointer = null,
   pins = emptyList,
   itemsById,
@@ -675,7 +684,8 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
-                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
+                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent}
+                onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
                 onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}
@@ -693,7 +703,8 @@ export function InlineReviewOverlay({
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
                 onSendReplyDirect={onSendReplyDirect}
-                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
+                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent}
+                onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, viewing.scene ?? null)}
                 onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}

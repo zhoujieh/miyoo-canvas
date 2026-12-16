@@ -437,7 +437,7 @@ export function useCanvasReview({
     });
   }
 
-  async function submitDirect(textOrEvent) {
+  async function submitDirect(textOrEvent, options = {}) {
     if (typeof textOrEvent?.preventDefault === 'function') {
       textOrEvent.preventDefault();
     }
@@ -448,7 +448,7 @@ export function useCanvasReview({
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        await onDirectDispatchComment(annotationId);
+        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null);
       } finally {
         setPending(false);
       }
@@ -480,15 +480,17 @@ export function useCanvasReview({
     });
   }
 
-  async function sendReplyDirect(event) {
+  async function sendReplyDirect(eventOrOptions, extraOptions = null) {
     if (!note) return false;
+    const isDomEvent = typeof eventOrOptions?.preventDefault === 'function';
+    const options = extraOptions ?? (isDomEvent ? null : eventOrOptions);
     const annotationId = note.id;
-    const ok = await sendReply(event);
+    const ok = await sendReply(isDomEvent ? eventOrOptions : undefined);
     if (!ok) return false;
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        await onDirectDispatchComment(annotationId);
+        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null);
       } finally {
         setPending(false);
       }
@@ -575,6 +577,8 @@ export function CanvasAnnotations({
   mode = 'preview',
   hasWakeableAgent = true,
   directTargetAgent = null,
+  directAgents = emptyItems,
+  onSelectDirectTargetAgent = null,
   agents = emptyItems,
   pointer = null,
   changeItemsByAnnotationId = null,
@@ -652,10 +656,11 @@ export function CanvasAnnotations({
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}
       targetAgent={directTargetAgent}
+      onSelectTargetAgent={onSelectDirectTargetAgent}
       pointer={pointer}
       pins={anchoredPins}
       itemsById={itemsById}
-      agents={agents}
+      agents={directAgents.length ? directAgents : agents}
       changeItemsByAnnotationId={changeItemsByAnnotationId}
       activeNote={activeNote} replying={review.replying}
       activePoint={!isAdding && activeNote ? projection?.anchor : null}

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentSendPicker, AgentTargetIcon } from '../agents/agent-status-pill';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { ReviewAvatar } from './review-author-popover';
 
@@ -133,7 +133,9 @@ export function CommentComposerBar({
   onDirectSubmit,
   onDismiss,
   onPaste,
+  agents = [],
   targetAgent = null,
+  onSelectTargetAgent = null,
   hasWakeableAgent = true,
   saveLabel = '仅保存评论',
   saveTooltip = '仅保存评论（⌘/Ctrl+Enter）',
@@ -207,19 +209,31 @@ export function CommentComposerBar({
               isDisabled={!canSubmit}
               onClick={handleSave}
             />
-            <IconButton
-              size="sm"
-              variant="primary"
-              type="submit"
-              label={directLabel}
-              tooltip={directTooltip}
-              data-testid="comment-direct-dispatch"
-              data-target-agent-id={targetAgent?.agentId || undefined}
-              data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-              icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
-              isLoading={pending}
-              isDisabled={!canSubmit}
-            />
+            <AgentSendPicker
+              agents={agents}
+              targetAgent={targetAgent}
+              canSend={canSubmit}
+              placement="above"
+              alignment="end"
+              onSelectAgent={onSelectTargetAgent}
+              onSendToAgent={agent => {
+                onSelectTargetAgent?.(agent);
+                onDirectSubmit(trimmed, { targetAgentId: agent.agentId });
+              }}>
+              <IconButton
+                size="sm"
+                variant="primary"
+                type="submit"
+                label={directLabel}
+                tooltip={directTooltip}
+                data-testid="comment-direct-dispatch"
+                data-target-agent-id={targetAgent?.agentId || undefined}
+                data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+                icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="ArrowUp" />} />}
+                isLoading={pending}
+                isDisabled={!canSubmit}
+              />
+            </AgentSendPicker>
           </>
         ) : (
           <IconButton

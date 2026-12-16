@@ -489,12 +489,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     clearBrowserStatus,
   });
 
-  async function handleDirectDispatchComment(annotationId) {
+  async function handleDirectDispatchComment(annotationId, targetAgentId = null) {
     if (!annotationId) return false;
-    const ok = await dispatchTargetItems({
-      itemIds: [`comment:${annotationId}`],
-      refreshFirst: true,
-    });
+    const ok = await dispatchTargetItems({ itemIds: [`comment:${annotationId}`], refreshFirst: true, targetAgentId });
     if (ok) {
       if (review.active === annotationId) review.closeActive();
       else review.leave();
@@ -514,7 +511,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const inspector = mode === 'edit' && styles.element
     ? <StyleInspector styles={styles} notice={fileError || styles.notice}
-      changeItems={changeSheet.state.items} targetAgent={inspectorTargetAgent} onDirectDispatch={handleDirectDispatchElement} />
+      changeItems={changeSheet.state.items} agents={mergedAgents} targetAgent={inspectorTargetAgent}
+      onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} />
     : selectedList.length >= 2
       ? <InspectorPanel title={`已选 ${selectedList.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
         <BatchBoardProperties
@@ -608,7 +606,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             cameraControlRef={cameraControlRef}
             changeItemsByAnnotationId={changeItemsByAnnotationId}
             hasWakeableAgent={hasWakeableAgent}
-            directTargetAgent={commentTargetAgent}
+            directTargetAgent={commentTargetAgent} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
             onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
             onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
