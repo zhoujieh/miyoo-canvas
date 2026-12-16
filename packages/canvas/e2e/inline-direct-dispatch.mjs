@@ -531,7 +531,11 @@ try {
         pickerRight: picker.right,
         pickerBottom: picker.bottom,
         pickerWidth: picker.width,
-        tooltipCount: document.querySelectorAll('[role="tooltip"]').length,
+        tooltipCount: [...document.querySelectorAll('[role="tooltip"]')].filter(el => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.opacity !== '0';
+        }).length,
       };
     }, directCommentBtn);
     assert.ok(pickerGeometry.pickerWidth >= 180 && pickerGeometry.pickerWidth <= 320, '切换列表宽度紧凑合理');
