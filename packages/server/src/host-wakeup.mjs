@@ -9,12 +9,28 @@ import { within } from './project-location.mjs';
 const execFileAsync = promisify(execFile);
 
 export const ORCA_SESSION_ID_RE = /^orca_session_id:[0-9a-f-]{8,64}$/i;
+export const FORBIDDEN_HOST_REQUEST_KEYS = Object.freeze([
+  'sessionId',
+  'orcaSessionId',
+  'agentEndpoint',
+  'retryRequestId',
+  'requestId',
+  'now',
+  'environment',
+  'host',
+  'caller',
+]);
+const SUPPORTED_HOSTS = new Set(['orca', 'custom-adapter']);
 const VALID_AGENT_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const VALID_ENV_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const FORBIDDEN_BINDING_KEYS = new Set([
   'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
   'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
 ]);
+
+export function expectedOrcaAgentId(sessionId) {
+  return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -405,13 +421,271 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false } = {}) {
   };
 }
 
+function resolveOrcaConnectedTarget(agent) {
+  if (!agent) return null;
+  if (!agent.sessionId) {
+    return {
+      ok: false,
+      reason: 'channel_unavailable',
+      message: `${agent.name || agent.agentId} 缺少有效的 Orca 会话身份，无法直接唤醒`,
+    };
+  }
+  return {
+    ok: true,
+    agentId: agent.agentId,
+    agentLabel: agent.name || agent.agentId,
+    host: 'orca',
+    targetAddress: agent.sessionId,
+    sessionId: agent.sessionId,
+    environment: 'local',
+    now: false,
+  };
+}
+
+function authorizeOrcaBoundCaller({ profile, projectId, agentId, trustedCaller, dynamicMatch = null } = {}) {
+  const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
+    ? trustedCaller.agentId.trim()
+    : null;
+  const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
+    ? trustedCaller.sessionId.trim()
+    : null;
+  if (!trustedAgentId && !trustedSessionId) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'CALLER_IDENTITY_REQUIRED',
+      message: '缺少受信任的 Agent 启动身份上下文（agentId 或 sessionId），拒绝调用参数自报身份',
+    };
+  }
+
+  const collected = collectBoundAgents({ profile, projectId });
+  if (!collected.ok) {
+    if (dynamicMatch) {
+      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'AGENT_IDENTITY_MISMATCH',
+          message: `调用参数 agentId (${agentId}) 与受信任启动身份 (${dynamicMatch.agentId}) 不一致`,
+        };
+      }
+      return { ok: true, agent: dynamicMatch };
+    }
+    return { ok: false, status: 403, code: collected.reason.toUpperCase(), message: collected.message };
+  }
+
+  if (trustedAgentId) {
+    if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== trustedAgentId) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'AGENT_IDENTITY_MISMATCH',
+        message: `调用参数 agentId (${agentId}) 与受信任启动身份 (${trustedAgentId}) 不一致`,
+      };
+    }
+    const bound = collected.agents.get(trustedAgentId);
+    if (!bound) {
+      if (dynamicMatch) {
+        return { ok: true, agent: dynamicMatch };
+      }
+      return {
+        ok: false,
+        status: 403,
+        code: 'AGENT_UNBOUND',
+        message: `Agent "${trustedAgentId}" 未绑定到当前项目 (${projectId})，拒绝越权读取或回执`,
+      };
+    }
+    if (!bound.ok) {
+      return { ok: false, status: 403, code: bound.reason.toUpperCase(), message: bound.message };
+    }
+    if (trustedSessionId && bound.sessionId !== trustedSessionId) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'SESSION_MISMATCH',
+        message: `当前会话 (${trustedSessionId}) 与绑定会话不一致，拒绝越权操作`,
+      };
+    }
+    return { ok: true, agent: bound };
+  }
+
+  const sessionMatches = [];
+  for (const candidate of collected.agents.values()) {
+    if (candidate.ok && candidate.sessionId === trustedSessionId) {
+      sessionMatches.push(candidate);
+    }
+  }
+  if (!sessionMatches.length) {
+    if (dynamicMatch) {
+      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId) {
+        return {
+          ok: false,
+          status: 403,
+          code: 'AGENT_IDENTITY_MISMATCH',
+          message: `调用参数 agentId (${agentId}) 与受信任启动身份 (${dynamicMatch.agentId}) 不一致`,
+        };
+      }
+      return { ok: true, agent: dynamicMatch };
+    }
+    return {
+      ok: false,
+      status: 403,
+      code: 'AGENT_UNBOUND',
+      message: `当前会话 (${trustedSessionId}) 未绑定为当前项目 (${projectId}) 的聊天 Agent`,
+    };
+  }
+  const requestedAgentId = agentId !== undefined && agentId !== null && String(agentId).trim()
+    ? String(agentId).trim()
+    : null;
+  if (requestedAgentId) {
+    if (dynamicMatch && requestedAgentId === dynamicMatch.agentId) {
+      return { ok: true, agent: dynamicMatch };
+    }
+    const exact = sessionMatches.find(candidate => candidate.agentId === requestedAgentId);
+    if (exact) return { ok: true, agent: exact };
+    const expectedIds = [
+      ...sessionMatches.map(candidate => candidate.agentId),
+      ...(dynamicMatch && !sessionMatches.some(c => c.agentId === dynamicMatch.agentId) ? [dynamicMatch.agentId] : []),
+    ];
+    return {
+      ok: false,
+      status: 403,
+      code: 'AGENT_IDENTITY_MISMATCH',
+      message: `调用参数 agentId (${agentId}) 与当前会话绑定身份 (${expectedIds.join(' / ')}) 不一致`,
+    };
+  }
+  if (dynamicMatch) {
+    return { ok: true, agent: dynamicMatch };
+  }
+  if (sessionMatches.length > 1) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'AMBIGUOUS',
+      message: '当前会话关联了多个不同 agentId，请在启动参数明确指定 agentId',
+    };
+  }
+  return { ok: true, agent: sessionMatches[0] };
+}
+
+const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
+  defaultHost: 'orca',
+  supportsHost(host) {
+    return host === 'orca';
+  },
+  isWakeableAgent(agent) {
+    return Boolean(agent?.sessionId);
+  },
+  resolveConnectedTarget: resolveOrcaConnectedTarget,
+  resolveBatchBinding(params) {
+    return resolveBatchBinding(params);
+  },
+  hasTargetAddress(routing) {
+    return Boolean(routing?.targetAddress ?? routing?.sessionId);
+  },
+  getTargetCacheKey(routing) {
+    const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
+    return addr ? `${addr}:${routing?.environment ?? ''}` : null;
+  },
+  matchesDeliveryReceipt(receipt, routing) {
+    const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
+    if (!addr) return true;
+    return Boolean(receipt && receipt.sessionId === addr);
+  },
+  buildReceiptTarget(routing) {
+    return {
+      host: routing.host,
+      sessionId: routing.targetAddress ?? routing.sessionId ?? null,
+      agentId: routing.agentId,
+      environment: routing.environment ?? null,
+      now: Boolean(routing.now),
+    };
+  },
+  canReplayDelivery(receipt, { caller, routing, payloadHash, textHash } = {}) {
+    return canReplayHostDelivery(receipt, {
+      caller,
+      host: routing?.host,
+      sessionId: routing?.targetAddress ?? routing?.sessionId ?? null,
+      environment: routing?.environment ?? null,
+      now: Boolean(routing?.now),
+      payloadHash,
+      textHash,
+    });
+  },
+  deriveOwnerIdentity({ batch, receipt } = {}) {
+    const sessionAgentId = typeof receipt?.sessionId === 'string' && receipt.sessionId.trim()
+      ? expectedOrcaAgentId(receipt.sessionId.trim())
+      : null;
+    const agentId = typeof batch?.agentId === 'string' && batch.agentId.trim()
+      ? batch.agentId.trim()
+      : sessionAgentId;
+    return {
+      agentId: agentId || null,
+      extraFields: sessionAgentId && sessionAgentId !== agentId ? { sessionAgentId } : null,
+    };
+  },
+  extractOwnerAgentIds(owner) {
+    const ids = [];
+    if (owner?.agentId) ids.push(owner.agentId);
+    if (owner?.sessionAgentId) ids.push(owner.sessionAgentId);
+    return ids;
+  },
+  canMatchBatchCandidate({ batch, trustedCaller } = {}) {
+    if (!batch?.agentId) return false;
+    const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
+      ? trustedCaller.agentId.trim()
+      : null;
+    if (trustedAgentId && batch.agentId !== trustedAgentId) return false;
+    return true;
+  },
+  matchBatchIdentity({ batch, receipt, trustedCaller } = {}) {
+    if (!batch?.agentId) return null;
+    const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
+      ? trustedCaller.agentId.trim()
+      : null;
+    const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
+      ? trustedCaller.sessionId.trim()
+      : null;
+    if (trustedAgentId) {
+      if (batch.agentId !== trustedAgentId) return null;
+      if (receipt?.sessionId && receipt.sessionId !== trustedSessionId) return null;
+      if (!trustedSessionId && batch.agentId.startsWith('orca-')) return null;
+      return {
+        ok: true,
+        agentId: batch.agentId,
+        agentLabel: batch.agentLabel || batch.agentId,
+        host: 'orca',
+        targetAddress: trustedSessionId ?? receipt?.sessionId ?? null,
+        sessionId: trustedSessionId ?? receipt?.sessionId ?? null,
+        environment: 'local',
+        now: false,
+      };
+    }
+    if (trustedSessionId && (receipt?.sessionId === trustedSessionId || batch.agentId === trustedSessionId)) {
+      return {
+        ok: true,
+        agentId: batch.agentId,
+        agentLabel: batch.agentLabel || batch.agentId,
+        host: 'orca',
+        targetAddress: trustedSessionId,
+        sessionId: trustedSessionId,
+        environment: 'local',
+        now: false,
+      };
+    }
+    return null;
+  },
+  authorizeCaller: authorizeOrcaBoundCaller,
+});
+
 export function createOrcaHostAdapter({
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
   timeoutMs = 8000,
 } = {}) {
-  return {
+  const adapter = {
     name: 'orca',
+    ...ORCA_ADAPTER_CAPABILITIES,
     async inspectSession({ sessionId, environment }) {
       const args = ['agent', 'show', sessionId, '--json'];
       if (environment) args.push('--environment', environment);
@@ -522,6 +796,88 @@ export function createOrcaHostAdapter({
       } catch (error) {
         return classifyOrcaError(error, { phase: 'send', isReplay: Boolean(retryRequestId) });
       }
+    },
+    inspectTarget(routing) {
+      return adapter.inspectSession({
+        sessionId: routing?.targetAddress ?? routing?.sessionId,
+        environment: routing?.environment,
+      });
+    },
+    sendToTarget(routing, { text, retryRequestId = null } = {}) {
+      return adapter.send({
+        sessionId: routing?.targetAddress ?? routing?.sessionId,
+        text,
+        environment: routing?.environment ?? null,
+        now: Boolean(routing?.now),
+        retryRequestId,
+      });
+    },
+  };
+  return adapter;
+}
+
+export const createDefaultHostAdapter = createOrcaHostAdapter;
+
+/**
+ * 将自定义或简版宿主适配器包装为完整适配器能力视图：
+ * 保留既有 `{ name, inspectSession, send }` 调用兼容，同时将默认 Orca 路由与身份规则隔离在适配器层内。
+ */
+export function resolveHostAdapter(hostAdapter) {
+  const hasInspectTarget = typeof hostAdapter?.inspectTarget === 'function';
+  const hasInspectSession = typeof hostAdapter?.inspectSession === 'function';
+  const hasSendToTarget = typeof hostAdapter?.sendToTarget === 'function';
+  const hasSend = typeof hostAdapter?.send === 'function';
+  const cap = name => (
+    typeof hostAdapter?.[name] === 'function'
+      ? hostAdapter[name].bind(hostAdapter)
+      : ORCA_ADAPTER_CAPABILITIES[name]
+  );
+
+  return {
+    name: hostAdapter?.name ?? null,
+    defaultHost: hostAdapter?.defaultHost ?? hostAdapter?.name ?? ORCA_ADAPTER_CAPABILITIES.defaultHost,
+    canSend: Boolean(hostAdapter && (hasSendToTarget || hasSend)),
+    canInspectTarget: Boolean(hostAdapter && (hasInspectTarget || hasInspectSession)),
+    supportsHost(host) {
+      if (typeof hostAdapter?.supportsHost === 'function') {
+        return Boolean(hostAdapter.supportsHost(host));
+      }
+      return SUPPORTED_HOSTS.has(host) && (!hostAdapter?.name || hostAdapter.name === host);
+    },
+    isWakeableAgent: cap('isWakeableAgent'),
+    resolveConnectedTarget: cap('resolveConnectedTarget'),
+    resolveBatchBinding: cap('resolveBatchBinding'),
+    hasTargetAddress: cap('hasTargetAddress'),
+    getTargetCacheKey: cap('getTargetCacheKey'),
+    matchesDeliveryReceipt: cap('matchesDeliveryReceipt'),
+    buildReceiptTarget: cap('buildReceiptTarget'),
+    canReplayDelivery: cap('canReplayDelivery'),
+    deriveOwnerIdentity: cap('deriveOwnerIdentity'),
+    extractOwnerAgentIds: cap('extractOwnerAgentIds'),
+    canMatchBatchCandidate: cap('canMatchBatchCandidate'),
+    matchBatchIdentity: cap('matchBatchIdentity'),
+    authorizeCaller: cap('authorizeCaller'),
+    inspectTarget(routing) {
+      if (hasInspectTarget) return hostAdapter.inspectTarget(routing);
+      if (hasInspectSession) {
+        return hostAdapter.inspectSession({
+          sessionId: routing?.targetAddress ?? routing?.sessionId,
+          environment: routing?.environment,
+        });
+      }
+      return Promise.resolve({ ok: true, verified: false });
+    },
+    sendToTarget(routing, { text, retryRequestId = null } = {}) {
+      if (hasSendToTarget) {
+        return hostAdapter.sendToTarget(routing, { text, retryRequestId });
+      }
+      return hostAdapter.send({
+        sessionId: routing?.targetAddress ?? routing?.sessionId,
+        text,
+        environment: routing?.environment ?? null,
+        now: Boolean(routing?.now),
+        retryRequestId,
+      });
     },
   };
 }

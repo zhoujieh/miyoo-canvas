@@ -3,19 +3,17 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
 import { projectIdFor, within } from './project-location.mjs';
-import { expectedOrcaAgentId } from './agents.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import {
-  canReplayHostDelivery,
-  collectBoundAgents,
-  createOrcaHostAdapter,
+  createDefaultHostAdapter,
+  FORBIDDEN_HOST_REQUEST_KEYS,
   formatWakeupBatchMessage,
   hashDeliveryPayload,
   hashDeliveryText,
   markDeliveryBatchesRead,
   readAllDeliveryReceipts,
   readDeliveryReceipt,
-  resolveBatchBinding,
+  resolveHostAdapter,
   saveDeliveryReceipt,
 } from './host-wakeup.mjs';
 
@@ -64,8 +62,8 @@ const sceneIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const forbiddenCanvasKeys = new Set([
   'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
-  'credentials', 'token', 'password', 'secret', 'sessionId', 'orcaSessionId',
-  'agentEndpoint', 'retryRequestId', 'requestId', 'now', 'environment', 'host', 'caller',
+  'credentials', 'token', 'password', 'secret',
+  ...FORBIDDEN_HOST_REQUEST_KEYS,
 ]);
 
 function isPidAlive(pid) {
@@ -886,14 +884,15 @@ async function lockBatchInFlightMutation({ changesFile, annotationsFile, project
 }
 
 function assertHostAdapterSupported(routing, hostAdapter) {
-  if (!hostAdapter || typeof hostAdapter.send !== 'function') {
+  const adapter = resolveHostAdapter(hostAdapter);
+  if (!adapter.canSend) {
     reject(422, 'CHANNEL_UNAVAILABLE', '当前环境未挂载可用的本地宿主唤醒适配器', {
       reason: 'channel_unavailable',
       deliveryState: 'failed_not_sent',
     });
   }
   const host = routing?.host;
-  if (!['orca', 'custom-adapter'].includes(host) || (hostAdapter.name && hostAdapter.name !== host)) {
+  if (!adapter.supportsHost(host)) {
     reject(422, 'CHANNEL_UNAVAILABLE', `不支持或未挂载目标宿主通道：${host || 'unknown'}`, {
       reason: 'channel_unavailable',
       deliveryState: 'failed_not_sent',
@@ -1092,7 +1091,8 @@ const VALID_OWNER_BATCH_STATUSES = new Set([
  * 从有效非作废批次与本机宿主回执账本推导每个画板/场景最近一次接单或负责的 Agent，
  * 以便服务重启或会话短暂重连后在多 Agent 场景下自动路由到原负责会话。
  */
-export function derivePersistedBoardOwners({ doc, deliveries = {} } = {}) {
+export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter = null } = {}) {
+  const adapter = resolveHostAdapter(hostAdapter);
   const batches = Array.isArray(doc?.batches) ? doc.batches : [];
   const bestByTarget = new Map();
 
@@ -1102,12 +1102,8 @@ export function derivePersistedBoardOwners({ doc, deliveries = {} } = {}) {
       continue;
     }
     const receipt = isObject(deliveries) ? deliveries[batch.batchId] : null;
-    const sessionAgentId = typeof receipt?.sessionId === 'string' && receipt.sessionId.trim()
-      ? expectedOrcaAgentId(receipt.sessionId.trim())
-      : null;
-    const agentId = typeof batch.agentId === 'string' && batch.agentId.trim()
-      ? batch.agentId.trim()
-      : sessionAgentId;
+    const ownerIdentity = adapter.deriveOwnerIdentity({ batch, receipt });
+    const agentId = ownerIdentity?.agentId ?? null;
     if (!agentId) continue;
 
     const updatedAt = batch.reportedAt || batch.ackedAt || batch.updatedAt || batch.frozenAt || null;
@@ -1132,7 +1128,7 @@ export function derivePersistedBoardOwners({ doc, deliveries = {} } = {}) {
       ) {
         bestByTarget.set(targetId, {
           agentId,
-          ...(sessionAgentId && sessionAgentId !== agentId ? { sessionAgentId } : {}),
+          extraFields: ownerIdentity?.extraFields ?? null,
           agentLabel: batch.agentLabel || agentId,
           batchId: batch.batchId,
           status: batch.status,
@@ -1148,7 +1144,7 @@ export function derivePersistedBoardOwners({ doc, deliveries = {} } = {}) {
   for (const [targetId, entry] of bestByTarget.entries()) {
     owners[targetId] = {
       agentId: entry.agentId,
-      ...(entry.sessionAgentId ? { sessionAgentId: entry.sessionAgentId } : {}),
+      ...(entry.extraFields ?? {}),
       agentLabel: entry.agentLabel,
       batchId: entry.batchId,
       status: entry.status,
@@ -1158,7 +1154,7 @@ export function derivePersistedBoardOwners({ doc, deliveries = {} } = {}) {
   return owners;
 }
 
-export async function readPersistedBoardOwners({ projectDir, profileDir } = {}) {
+export async function readPersistedBoardOwners({ projectDir, profileDir, hostAdapter = null } = {}) {
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const [changesRes, deliveries] = await Promise.all([
     readOptionalDoc(changesFile),
@@ -1166,10 +1162,10 @@ export async function readPersistedBoardOwners({ projectDir, profileDir } = {}) 
   ]);
   if (!changesRes?.data) return {};
   if (changesRes.data.projectId && changesRes.data.projectId !== projectId) return {};
-  return derivePersistedBoardOwners({ doc: changesRes.data, deliveries });
+  return derivePersistedBoardOwners({ doc: changesRes.data, deliveries, hostAdapter });
 }
 
-export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [] } = {}) {
+export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null } = {}) {
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   let changesRes = await readOptionalDoc(changesFile);
   if (changesRes?.data) {
@@ -1207,16 +1203,17 @@ export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId
     annotations,
     now: new Date().toISOString(),
   });
+  const adapter = resolveHostAdapter(hostAdapter);
   const items = hydrateItemsForView(reconciled, annotations, { connectedAgents });
   const deliverable = selectDeliverableItems(items);
   const targetItems = deliverable.length ? deliverable : items.slice(0, 1);
-  const explicitBinding = resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: false });
+  const explicitBinding = adapter.resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: false });
   const binding = explicitBinding.ok
     ? explicitBinding
-    : resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: true });
+    : adapter.resolveBatchBinding({ profile, projectId, items: targetItems, includeDefault: true });
   const explicitConflict = !explicitBinding.ok && explicitBinding.reason !== 'unbound' && explicitBinding.reason !== 'empty';
 
-  const boardOwners = derivePersistedBoardOwners({ doc: reconciled, deliveries });
+  const boardOwners = derivePersistedBoardOwners({ doc: reconciled, deliveries, hostAdapter });
 
   return {
     projectId,
@@ -1597,6 +1594,7 @@ async function executeHostDeliveryAndSettle({
   presenceHub = null,
 }) {
   let hostResult = null;
+  const adapter = resolveHostAdapter(hostAdapter);
   try {
     if (runPreflight && precomputedPreflight) {
       if (!precomputedPreflight.ok) {
@@ -1606,13 +1604,10 @@ async function executeHostDeliveryAndSettle({
           unconfirmed: false,
         };
       }
-    } else if (runPreflight && typeof hostAdapter.inspectSession === 'function') {
+    } else if (runPreflight && adapter.canInspectTarget) {
       let preflight;
       try {
-        preflight = await hostAdapter.inspectSession({
-          sessionId: routing.sessionId,
-          environment: routing.environment,
-        });
+        preflight = await adapter.inspectTarget(routing);
       } catch (err) {
         preflight = {
           ok: false,
@@ -1636,11 +1631,8 @@ async function executeHostDeliveryAndSettle({
     async function sendToHost() {
       let result;
       try {
-        result = await hostAdapter.send({
-          sessionId: routing.sessionId,
+        result = await adapter.sendToTarget(routing, {
           text: messageText,
-          environment: routing.environment ?? null,
-          now: Boolean(routing.now),
           retryRequestId,
         });
       } catch (err) {
@@ -1739,11 +1731,7 @@ async function executeHostDeliveryAndSettle({
           ...(existingReceipt ?? {}),
           batchId,
           caller,
-          host: routing.host,
-          sessionId: routing.sessionId,
-          agentId: routing.agentId,
-          environment: routing.environment ?? null,
-          now: Boolean(routing.now),
+          ...adapter.buildReceiptTarget(routing),
           payloadHash,
           textHash,
           messageText,
@@ -1785,11 +1773,7 @@ async function executeHostDeliveryAndSettle({
         ...(existingReceipt ?? {}),
         batchId,
         caller,
-        host: routing.host,
-        sessionId: routing.sessionId,
-        agentId: routing.agentId,
-        environment: routing.environment ?? null,
-        now: Boolean(routing.now),
+        ...adapter.buildReceiptTarget(routing),
         payloadHash,
         textHash,
         messageText,
@@ -1880,7 +1864,7 @@ async function executeHostDeliveryAndSettle({
     const hydratedItems = hydrateItemsForView(finalSaved.data, annotationsRes?.data ?? null, { connectedAgents });
     const finalBatch = finalSaved.data.batches.find(b => b.batchId === batchId);
     const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
-    const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries });
+    const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries, hostAdapter });
 
     const isDelivered = [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(finalBatch.status);
     if (finalBatch.status === BATCH_STATUS.NOTIFIED) {
@@ -1923,26 +1907,6 @@ async function executeHostDeliveryAndSettle({
  * - 仅将宿主返回的真实 requestId 写入本机 profileDir 回执账本；
  * - 区分 failed_not_sent（确定未发出）与 notified_unconfirmed（已开始投递但未确认）。
  */
-function resolveConnectedTarget(agent) {
-  if (!agent) return null;
-  if (!agent.sessionId) {
-    return {
-      ok: false,
-      reason: 'channel_unavailable',
-      message: `${agent.name || agent.agentId} 缺少有效的 Orca 会话身份，无法直接唤醒`,
-    };
-  }
-  return {
-    ok: true,
-    agentId: agent.agentId,
-    agentLabel: agent.name || agent.agentId,
-    host: 'orca',
-    sessionId: agent.sessionId,
-    environment: 'local',
-    now: false,
-  };
-}
-
 function collectAgentTargets(primary, extraList) {
   const set = new Set();
   if (primary) set.add(primary);
@@ -1969,20 +1933,22 @@ function resolveDispatchRouting({
   targetAgentId = null,
   connectedAgents = [],
   boardOwners = null,
+  hostAdapter = null,
 } = {}) {
+  const adapter = resolveHostAdapter(hostAdapter);
   if (targetAgentId) {
     const connected = connectedAgents.find(agent => agent.agentId === targetAgentId);
-    if (connected) return resolveConnectedTarget(connected);
-    const bound = resolveBatchBinding({ profile, projectId, items, serviceId });
+    if (connected) return adapter.resolveConnectedTarget(connected);
+    const bound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
     if (bound.ok && bound.agentId === targetAgentId) return bound;
     return { ok: false, reason: 'unbound', message: `未找到已连接的 Agent (${targetAgentId})` };
   }
-  const explicitBound = resolveBatchBinding({ profile, projectId, items, serviceId, includeDefault: false });
+  const explicitBound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId, includeDefault: false });
   if (explicitBound.ok) return explicitBound;
   if (explicitBound.reason !== 'unbound' && explicitBound.reason !== 'empty') return explicitBound;
   if (connectedAgents.length > 0) {
-    const wakeable = connectedAgents.filter(agent => agent.sessionId);
-    if (wakeable.length === 1) return resolveConnectedTarget(wakeable[0]);
+    const wakeable = connectedAgents.filter(agent => adapter.isWakeableAgent(agent));
+    if (wakeable.length === 1) return adapter.resolveConnectedTarget(wakeable[0]);
     if (wakeable.length > 1) {
       const itemBoardIds = new Set(items.map(item => item.boardId ?? item.sceneId).filter(Boolean));
       const itemSceneIds = new Set(items.map(item => item.sceneId).filter(Boolean));
@@ -1992,40 +1958,41 @@ function resolveDispatchRouting({
           || (agent.workingSceneId && itemSceneIds.has(agent.workingSceneId))
         ),
       );
-      if (workingMatch.length === 1) return resolveConnectedTarget(workingMatch[0]);
+      if (workingMatch.length === 1) return adapter.resolveConnectedTarget(workingMatch[0]);
       if (boardOwners && typeof boardOwners === 'object') {
         const persistedOwnerIds = new Set();
         for (const id of [...itemBoardIds, ...itemSceneIds]) {
           const owner = boardOwners[id];
-          if (owner?.agentId) persistedOwnerIds.add(owner.agentId);
-          if (owner?.sessionAgentId) persistedOwnerIds.add(owner.sessionAgentId);
+          for (const ownerId of adapter.extractOwnerAgentIds(owner)) {
+            persistedOwnerIds.add(ownerId);
+          }
         }
         const persistedMatches = wakeable.filter(agent => persistedOwnerIds.has(agent.agentId));
-        if (persistedMatches.length === 1) return resolveConnectedTarget(persistedMatches[0]);
+        if (persistedMatches.length === 1) return adapter.resolveConnectedTarget(persistedMatches[0]);
       }
       const ownedMatch = wakeable.filter(agent =>
         setsIntersect(collectAgentTargets(null, agent.ownedBoardIds), itemBoardIds)
         || setsIntersect(collectAgentTargets(null, agent.ownedSceneIds), itemSceneIds),
       );
-      if (ownedMatch.length === 1) return resolveConnectedTarget(ownedMatch[0]);
+      if (ownedMatch.length === 1) return adapter.resolveConnectedTarget(ownedMatch[0]);
       const lastMatch = wakeable.filter(agent =>
         setsIntersect(collectAgentTargets(agent.lastBoardId, agent.recentBoardIds), itemBoardIds)
         || setsIntersect(collectAgentTargets(agent.lastSceneId, agent.recentSceneIds), itemSceneIds),
       );
-      if (lastMatch.length === 1) return resolveConnectedTarget(lastMatch[0]);
-      const bound = resolveBatchBinding({ profile, projectId, items, serviceId });
+      if (lastMatch.length === 1) return adapter.resolveConnectedTarget(lastMatch[0]);
+      const bound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
       if (bound.ok) return bound;
       return { ok: false, reason: 'ambiguous', message: '有多个已连接的 Agent，请点选左下角头像指定发送对象' };
     }
   }
-  return resolveBatchBinding({ profile, projectId, items, serviceId });
+  return adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
 }
 
 export async function notifyChanges({
   projectDir,
   profileDir,
   body = {},
-  hostAdapter = createOrcaHostAdapter(),
+  hostAdapter = createDefaultHostAdapter(),
   caller = 'miyoo-server',
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
@@ -2059,6 +2026,7 @@ export async function notifyChanges({
     }
   }
 
+  const adapter = resolveHostAdapter(hostAdapter);
   let preparedBatch = null;
   let mergedResult = null;
   let routing = null;
@@ -2123,7 +2091,8 @@ export async function notifyChanges({
         serviceId: body.serviceId ?? null,
         targetAgentId: typeof body.targetAgentId === 'string' && body.targetAgentId.trim() ? body.targetAgentId.trim() : null,
         connectedAgents,
-        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries: latestDeliveries }),
+        boardOwners: derivePersistedBoardOwners({ doc: synced, deliveries: latestDeliveries, hostAdapter }),
+        hostAdapter,
       });
       if (!routing.ok) {
         reject(422, routing.reason.toUpperCase(), routing.message, {
@@ -2166,14 +2135,14 @@ export async function notifyChanges({
           if (!candidate || candidate.status !== BATCH_STATUS.NOTIFIED) continue;
           if (!candidate.hasHostReceipt) continue;
           if (candidate.agentId !== routing.agentId) continue;
-          if ((candidate.dispatchOptions?.host ?? 'orca') !== routing.host) continue;
+          if ((candidate.dispatchOptions?.host ?? adapter.defaultHost) !== routing.host) continue;
           if ((candidate.dispatchOptions?.environment ?? null) !== (routing.environment ?? null)) continue;
           if (body.serviceId && candidate.serviceId && candidate.serviceId !== body.serviceId) continue;
           if (isBatchRead(candidate.batchId)) continue;
           if (isBatchExpired(candidate)) continue;
           const receipt = latestDeliveries?.[candidate.batchId] ?? null;
-          if (profileDir && routing.sessionId) {
-            if (!receipt || receipt.sessionId !== routing.sessionId) continue;
+          if (profileDir && adapter.hasTargetAddress(routing)) {
+            if (!adapter.matchesDeliveryReceipt(receipt, routing)) continue;
             if (['acked', 'done', 'superseded'].includes(receipt.state)) continue;
           }
           return candidate;
@@ -2182,15 +2151,12 @@ export async function notifyChanges({
       })();
 
       let mergeCandidate = rawMergeCandidate;
-      if (mergeCandidate && routing.sessionId && typeof hostAdapter?.inspectSession === 'function') {
-        const cacheKey = `${routing.sessionId}:${routing.environment ?? ''}`;
-        let preflight = preflightCache.get(cacheKey);
+      const targetCacheKey = adapter.getTargetCacheKey(routing);
+      if (mergeCandidate && targetCacheKey && adapter.canInspectTarget) {
+        let preflight = preflightCache.get(targetCacheKey);
         if (!preflight) {
           try {
-            preflight = await hostAdapter.inspectSession({
-              sessionId: routing.sessionId,
-              environment: routing.environment,
-            });
+            preflight = await adapter.inspectTarget(routing);
           } catch (err) {
             preflight = {
               ok: false,
@@ -2207,7 +2173,7 @@ export async function notifyChanges({
               unconfirmed: false,
             };
           }
-          preflightCache.set(cacheKey, preflight);
+          preflightCache.set(targetCacheKey, preflight);
         }
         if (preflight && !preflight.ok) {
           mergeCandidate = null;
@@ -2348,7 +2314,7 @@ export async function notifyChanges({
     }
     const hydratedItems = hydrateItemsForView(lockResult.data, mergedResult.annotations, { connectedAgents });
     const updatedDeliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries);
-    const boardOwners = derivePersistedBoardOwners({ doc: lockResult.data, deliveries: updatedDeliveries });
+    const boardOwners = derivePersistedBoardOwners({ doc: lockResult.data, deliveries: updatedDeliveries, hostAdapter });
     applyNotifiedBatchPresence({
       presenceHub,
       doc: lockResult.data,
@@ -2393,9 +2359,10 @@ export async function notifyChanges({
     serverInstanceId,
     leaseMs,
     replayMode: false,
-    precomputedPreflight: routing.sessionId
-      ? (preflightCache.get(`${routing.sessionId}:${routing.environment ?? ''}`) ?? null)
-      : null,
+    precomputedPreflight: (() => {
+      const targetCacheKey = adapter.getTargetCacheKey(routing);
+      return targetCacheKey ? (preflightCache.get(targetCacheKey) ?? null) : null;
+    })(),
     connectedAgents,
     presenceHub,
   });
@@ -2411,7 +2378,7 @@ export async function retryBatchDelivery({
   projectDir,
   profileDir,
   body = {},
-  hostAdapter = createOrcaHostAdapter(),
+  hostAdapter = createDefaultHostAdapter(),
   caller = 'miyoo-server',
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
@@ -2456,6 +2423,7 @@ export async function retryBatchDelivery({
     reject(409, 'BATCH_NOT_RETRYABLE', `当前批次状态 (${batch.status}) 不支持重试`);
   }
 
+  const adapter = resolveHostAdapter(hostAdapter);
   let routing = resolveDispatchRouting({
     profile,
     projectId,
@@ -2463,6 +2431,7 @@ export async function retryBatchDelivery({
     serviceId: batch.serviceId ?? null,
     targetAgentId: batch.agentId ?? null,
     connectedAgents,
+    hostAdapter,
   });
   if (!routing.ok) {
     reject(422, routing.reason.toUpperCase(), routing.message, { reason: routing.reason });
@@ -2494,12 +2463,9 @@ export async function retryBatchDelivery({
         });
       }
     }
-    if (!canReplayHostDelivery(receipt, {
+    if (!adapter.canReplayDelivery(receipt, {
       caller,
-      host: routing.host,
-      sessionId: routing.sessionId,
-      environment: routing.environment ?? null,
-      now: Boolean(routing.now),
+      routing,
       payloadHash: batch.payloadHash,
       textHash: expectedTextHash,
     })) {
@@ -2708,7 +2674,7 @@ export async function supersedeUnconfirmedBatch({
   profileDir,
   expectedEtag,
   body = {},
-  hostAdapter = createOrcaHostAdapter(),
+  hostAdapter = createDefaultHostAdapter(),
   caller = 'miyoo-server',
   serverInstanceId = null,
   leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
@@ -2959,6 +2925,7 @@ export async function recallChangeItems({
   profileDir,
   expectedEtag,
   body = {},
+  hostAdapter = null,
   serverInstanceId = null,
   connectedAgents = [],
   presenceHub = null,
@@ -3141,23 +3108,18 @@ export async function recallChangeItems({
     projectId,
     recalledIds,
     etag: result.etag,
-    boardOwners: derivePersistedBoardOwners({ doc: result.data, deliveries }),
+    boardOwners: derivePersistedBoardOwners({ doc: result.data, deliveries, hostAdapter }),
     data: { ...result.data, items: hydratedItems },
     summary: summarizeView(hydratedItems, result.data.batches),
   };
 }
 
 /**
- * 基于受信任的启动上下文（MCP 进程的 agentId/sessionId）校验调用方与本机绑定一致；
+ * 基于受信任的启动上下文与宿主适配器校验调用方身份与本机绑定一致；
  * 绝不信任仅由工具参数自报的 agentId。
  */
-async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, batchId = null }) {
-  const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
-    ? trustedCaller.agentId.trim()
-    : null;
-  const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
-    ? trustedCaller.sessionId.trim()
-    : null;
+async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, batchId = null, hostAdapter = null }) {
+  const adapter = resolveHostAdapter(hostAdapter);
   if (!Array.isArray(batches) || !batches.length) return null;
 
   const activeStatuses = new Set([
@@ -3174,119 +3136,22 @@ async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, 
     ];
 
   for (const batch of candidates) {
-    if (!batch?.agentId) continue;
-    if (trustedAgentId && batch.agentId !== trustedAgentId) continue;
+    if (!adapter.canMatchBatchCandidate({ batch, trustedCaller })) continue;
     const receipt = await readDeliveryReceipt({ projectDir, profileDir, batchId: batch.batchId }).catch(() => null);
-    if (trustedAgentId) {
-      if (receipt?.sessionId && receipt.sessionId !== trustedSessionId) continue;
-      if (!trustedSessionId && batch.agentId.startsWith('orca-')) continue;
-      return {
-        ok: true,
-        agentId: batch.agentId,
-        agentLabel: batch.agentLabel || batch.agentId,
-        host: 'orca',
-        sessionId: trustedSessionId ?? receipt?.sessionId ?? null,
-        environment: 'local',
-        now: false,
-      };
-    }
-    if (trustedSessionId && (receipt?.sessionId === trustedSessionId || batch.agentId === trustedSessionId)) {
-      return {
-        ok: true,
-        agentId: batch.agentId,
-        agentLabel: batch.agentLabel || batch.agentId,
-        host: 'orca',
-        sessionId: trustedSessionId,
-        environment: 'local',
-        now: false,
-      };
-    }
+    const matched = adapter.matchBatchIdentity({ batch, receipt, trustedCaller });
+    if (matched) return matched;
   }
   return null;
 }
 
-function assertAuthorizedBoundAgent({ profile, projectId, requestedProjectId, agentId, trustedCaller, dynamicMatch = null }) {
+function assertAuthorizedBoundAgent({ profile, projectId, requestedProjectId, agentId, trustedCaller, dynamicMatch = null, hostAdapter = null }) {
   assertProjectMatches(requestedProjectId, projectId);
-  const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
-    ? trustedCaller.agentId.trim()
-    : null;
-  const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
-    ? trustedCaller.sessionId.trim()
-    : null;
-  if (!trustedAgentId && !trustedSessionId) {
-    reject(403, 'CALLER_IDENTITY_REQUIRED', '缺少受信任的 Agent 启动身份上下文（agentId 或 sessionId），拒绝调用参数自报身份');
+  const adapter = resolveHostAdapter(hostAdapter);
+  const auth = adapter.authorizeCaller({ profile, projectId, agentId, trustedCaller, dynamicMatch });
+  if (!auth?.ok) {
+    reject(auth?.status ?? 403, auth?.code ?? 'AGENT_UNBOUND', auth?.message ?? 'Agent 身份校验失败');
   }
-
-  const collected = collectBoundAgents({ profile, projectId });
-  if (!collected.ok) {
-    if (dynamicMatch) {
-      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId) {
-        reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与受信任启动身份 (${dynamicMatch.agentId}) 不一致`);
-      }
-      return dynamicMatch;
-    }
-    reject(403, collected.reason.toUpperCase(), collected.message);
-  }
-
-  if (trustedAgentId) {
-    if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== trustedAgentId) {
-      reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与受信任启动身份 (${trustedAgentId}) 不一致`);
-    }
-    const bound = collected.agents.get(trustedAgentId);
-    if (!bound) {
-      if (dynamicMatch) {
-        return dynamicMatch;
-      }
-      reject(403, 'AGENT_UNBOUND', `Agent "${trustedAgentId}" 未绑定到当前项目 (${projectId})，拒绝越权读取或回执`);
-    }
-    if (!bound.ok) {
-      reject(403, bound.reason.toUpperCase(), bound.message);
-    }
-    if (trustedSessionId && bound.sessionId !== trustedSessionId) {
-      reject(403, 'SESSION_MISMATCH', `当前会话 (${trustedSessionId}) 与绑定会话不一致，拒绝越权操作`);
-    }
-    return bound;
-  }
-
-  const sessionMatches = [];
-  for (const candidate of collected.agents.values()) {
-    if (candidate.ok && candidate.sessionId === trustedSessionId) {
-      sessionMatches.push(candidate);
-    } else if (!candidate.ok) {
-      // 如果绑定的唯一目标本身是终端或歧义绑定且对应同一会话，保留明确拒绝原因。
-    }
-  }
-  if (!sessionMatches.length) {
-    if (dynamicMatch) {
-      if (agentId !== undefined && agentId !== null && String(agentId).trim() && String(agentId).trim() !== dynamicMatch.agentId) {
-        reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与受信任启动身份 (${dynamicMatch.agentId}) 不一致`);
-      }
-      return dynamicMatch;
-    }
-    reject(403, 'AGENT_UNBOUND', `当前会话 (${trustedSessionId}) 未绑定为当前项目 (${projectId}) 的聊天 Agent`);
-  }
-  const requestedAgentId = agentId !== undefined && agentId !== null && String(agentId).trim()
-    ? String(agentId).trim()
-    : null;
-  if (requestedAgentId) {
-    if (dynamicMatch && requestedAgentId === dynamicMatch.agentId) {
-      return dynamicMatch;
-    }
-    const exact = sessionMatches.find(candidate => candidate.agentId === requestedAgentId);
-    if (exact) return exact;
-    const expectedIds = [
-      ...sessionMatches.map(candidate => candidate.agentId),
-      ...(dynamicMatch && !sessionMatches.some(c => c.agentId === dynamicMatch.agentId) ? [dynamicMatch.agentId] : []),
-    ];
-    reject(403, 'AGENT_IDENTITY_MISMATCH', `调用参数 agentId (${agentId}) 与当前会话绑定身份 (${expectedIds.join(' / ')}) 不一致`);
-  }
-  if (dynamicMatch) {
-    return dynamicMatch;
-  }
-  if (sessionMatches.length > 1) {
-    reject(403, 'AMBIGUOUS', '当前会话关联了多个不同 agentId，请在启动参数明确指定 agentId');
-  }
-  return sessionMatches[0];
+  return auth.agent;
 }
 
 /**
@@ -3301,13 +3166,14 @@ export async function agentGetChanges({
   trustedCaller = null,
   projectId: reqProjectId,
   batchId,
+  hostAdapter = createDefaultHostAdapter(),
   now = new Date().toISOString(),
 } = {}) {
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const changesRes = await readOptionalDoc(changesFile);
   const doc = changesRes?.data ?? emptyChangesDoc(projectId);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: doc.batches ?? [], trustedCaller, batchId });
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: doc.batches ?? [], trustedCaller, batchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -3315,6 +3181,7 @@ export async function agentGetChanges({
     agentId,
     trustedCaller,
     dynamicMatch,
+    hostAdapter,
   });
   if (doc.projectId !== projectId) {
     reject(403, 'PROJECT_MISMATCH', '修改单 projectId 与当前工作区不一致');
@@ -3417,6 +3284,7 @@ export async function agentAckChanges({
   batchId,
   payloadHash,
   note = '',
+  hostAdapter = createDefaultHostAdapter(),
   now = new Date().toISOString(),
   presenceHub = null,
   onPresence = null,
@@ -3427,7 +3295,7 @@ export async function agentAckChanges({
   const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const existingChanges = await readOptionalDoc(changesFile);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId });
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -3435,6 +3303,7 @@ export async function agentAckChanges({
     agentId,
     trustedCaller,
     dynamicMatch,
+    hostAdapter,
   });
 
   let ackedCount = 0;
@@ -3571,6 +3440,7 @@ export async function agentReportChanges({
   projectId: reqProjectId,
   batchId,
   results = [],
+  hostAdapter = createDefaultHostAdapter(),
   now = new Date().toISOString(),
   presenceHub = null,
   onPresence = null,
@@ -3584,7 +3454,7 @@ export async function agentReportChanges({
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const existingChanges = await readOptionalDoc(changesFile);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId });
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -3592,6 +3462,7 @@ export async function agentReportChanges({
     agentId,
     trustedCaller,
     dynamicMatch,
+    hostAdapter,
   });
 
   const applied = [];
@@ -3869,7 +3740,7 @@ export async function handleChangesRequest(request, {
       if (!isValidSameOriginReferer(request.headers.referer, origin)) {
         reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
       }
-      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents });
+      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter });
       return { status: 200, body: data };
     }
 
@@ -3924,6 +3795,7 @@ export async function handleChangesRequest(request, {
         profileDir,
         expectedEtag,
         body,
+        hostAdapter,
         serverInstanceId,
         connectedAgents,
         presenceHub,

@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { ORCA_SESSION_ID_RE } from './host-wakeup.mjs';
+import { expectedOrcaAgentId, ORCA_SESSION_ID_RE } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
+
+export { expectedOrcaAgentId };
 
 export const AGENT_HEARTBEAT_INTERVAL_MS = 20_000;
 export const AGENT_DEFAULT_TTL_MS = 60_000;
@@ -18,10 +20,6 @@ class AgentRegistryError extends Error {
 
 function chars(value, min, max) {
   return typeof value === 'string' && [...value].length >= min && [...value].length <= max;
-}
-
-export function expectedOrcaAgentId(sessionId) {
-  return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
 }
 
 function validLeaseToken(provided, expected) {
