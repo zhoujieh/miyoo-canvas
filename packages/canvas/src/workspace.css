@@ -160,6 +160,7 @@ html:not([data-input-modality="keyboard"]):not([data-a11y="true"]) .astryx-selec
   border-radius: var(--board-radius); outline: var(--board-outline-idle, 1px) solid var(--color-border-emphasized);
 }
 .board-hit-target { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; }
+.board-multi-drag-layer { z-index: 2; }
 html:is([data-input-modality="keyboard"], [data-a11y="true"]) .board-surface:has(.board-hit-target:focus-visible),
 html[data-a11y="true"] .board-surface:has(.board-hit-target:focus) {
   outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
@@ -467,8 +468,6 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) .workspace-file:fo
 .desktop-panel--floating:not([data-floating-side]),
 .canvas-scene-slot:has(.canvas-plane[data-board-moving]) .desktop-panel--floating { visibility: hidden; }
 .desktop-panel--floating > .workspace-inspector { inline-size: 100%; }
-.desktop-panel--floating[data-floating-moving],
-.desktop-panel--floating[data-floating-moving] * { pointer-events: none !important; }
 .desktop-panel-surface { position: relative; max-inline-size: 100%; min-inline-size: 0; }
 .desktop-panel--left .desktop-panel-scene-resizable {
   display: flex;

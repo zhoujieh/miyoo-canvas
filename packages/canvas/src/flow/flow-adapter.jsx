@@ -87,6 +87,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const preview = previewBadge(board, previews);
   const pressed = selectedSet.has(id);
   const singlePressed = pressed && selectedSet.size === 1;
+  const multiPressed = pressed && selectedSet.size >= 2;
   const inspected = inspectedSet.has(id);
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
@@ -144,6 +145,9 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
             onUnbridgedEditAttempt?.(id, mode === 'preview' ? 'host-pick' : 'edit');
           }
         }} />}
+      {multiPressed && canMoveBoards && !onAnnotate && <button className="board-hit-target board-multi-drag-layer" type="button"
+        data-board-move-handle="surface" aria-label={'拖动或选中 ' + board.title}
+        onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
     <span className="ui-board-selection" aria-hidden="true" />
