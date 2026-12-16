@@ -1,0 +1,442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:miyoo:schema:v0:changes",
+  "type": "object",
+  "required": [
+    "schema",
+    "projectId"
+  ],
+  "properties": {
+    "schema": {
+      "const": "miyoo/0"
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "projectId": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 30,
+      "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "not": {
+        "pattern": "^(?:canvas|www|api|miyoo)$"
+      }
+    },
+    "selectedItemId": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 512 },
+        { "type": "null" }
+      ]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "projectId",
+          "sceneId",
+          "status",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 30,
+            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "sceneId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+          },
+          "sceneTitle": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "route": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "serviceId": {
+            "anyOf": [
+              { "type": "string", "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 30 },
+              { "type": "null" }
+            ]
+          },
+          "device": {
+            "anyOf": [
+              { "type": "null" },
+              { "type": "string", "minLength": 1 },
+              {
+                "type": "object",
+                "required": ["w", "h"],
+                "properties": {
+                  "w": { "type": "number", "exclusiveMinimum": 0 },
+                  "h": { "type": "number", "exclusiveMinimum": 0 }
+                }
+              }
+            ]
+          },
+          "selector": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "elementText": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "elementKey": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "tag": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "prop": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "before": {
+            "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }]
+          },
+          "after": {
+            "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }]
+          },
+          "token": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "note": {
+            "type": "string"
+          },
+          "scopeMode": {
+            "anyOf": [
+              { "type": "string", "enum": ["rule", "fallback", "single"] },
+              { "type": "null" }
+            ]
+          },
+          "ruleSelector": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "fallbackSignature": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "affectedCount": {
+            "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+          },
+          "affectedScenes": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" }
+              },
+              { "type": "null" }
+            ]
+          },
+          "annotationId": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+          },
+          "point": {
+            "anyOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                  "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "y": { "type": "number", "minimum": 0, "maximum": 1 }
+                }
+              }
+            ]
+          },
+          "anchor": {
+            "anyOf": [{ "type": "object" }, { "type": "null" }]
+          },
+          "legacyStatus": {
+            "type": "string"
+          },
+          "legacyResolved": {
+            "type": "boolean"
+          },
+          "anchorState": {
+            "type": "string",
+            "enum": ["located", "orphaned", "missing", "removed", "scene_missing"]
+          },
+          "removedFromSource": {
+            "type": "boolean"
+          },
+          "textSnapshot": {
+            "type": "string"
+          },
+          "sourceHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "syncedReplyCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": ["pending", "notified", "acked", "done", "verified"]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "deliveredRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pendingDeliveredRevision": {
+            "anyOf": [
+              { "type": "integer", "minimum": 1 },
+              { "type": "null" }
+            ]
+          },
+          "deliveredReplyCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hasUnverifiedFollowUp": {
+            "type": "boolean"
+          },
+          "activeBatchId": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "maxLength": 128 },
+              { "type": "null" }
+            ]
+          },
+          "handledBy": {
+            "anyOf": [
+              { "type": "string", "maxLength": 64 },
+              { "type": "null" }
+            ]
+          },
+          "agentSummary": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "miyoo-date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "miyoo-date-time"
+          },
+          "verifiedAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "verifiedBy": {
+            "anyOf": [
+              { "type": "string", "maxLength": 64 },
+              { "type": "null" }
+            ]
+          }
+        }
+      }
+    },
+    "batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "batchId",
+          "projectId",
+          "status",
+          "frozenAt",
+          "payloadHash",
+          "frozenItems"
+        ],
+        "properties": {
+          "batchId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "projectId": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 30,
+            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "agentId": {
+            "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }]
+          },
+          "agentLabel": {
+            "anyOf": [{ "type": "string", "maxLength": 80 }, { "type": "null" }]
+          },
+          "serviceId": {
+            "anyOf": [{ "type": "string", "maxLength": 30 }, { "type": "null" }]
+          },
+          "sceneIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{1,63}$"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "sending",
+              "notified",
+              "acked",
+              "done",
+              "delivery_failed",
+              "unconfirmed",
+              "superseded"
+            ]
+          },
+          "payloadHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "textHash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "dispatchOptions": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "host": { "type": "string", "maxLength": 64 },
+              "environment": { "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }] },
+              "now": { "type": "boolean" }
+            }
+          },
+          "deliveryState": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "sending",
+              "notified",
+              "acked",
+              "done",
+              "failed_not_sent",
+              "notified_unconfirmed",
+              "superseded"
+            ]
+          },
+          "ownerInstanceId": {
+            "anyOf": [{ "type": "string", "maxLength": 128 }, { "type": "null" }]
+          },
+          "ownerPid": {
+            "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
+          },
+          "leaseExpiresAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "errorReason": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "errorMessage": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }]
+          },
+          "hasHostReceipt": {
+            "type": "boolean"
+          },
+          "frozenAt": {
+            "type": "string",
+            "format": "miyoo-date-time"
+          },
+          "sendingAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "supersededAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "miyoo-date-time"
+          },
+          "ackedAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "reportedAt": {
+            "anyOf": [
+              { "type": "string", "format": "miyoo-date-time" },
+              { "type": "null" }
+            ]
+          },
+          "frozenItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "revision",
+                "sceneId"
+              ],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+                "kind": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "revision": { "type": "integer", "minimum": 1 },
+                "sceneId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" },
+                "sceneTitle": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "route": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "serviceId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "selector": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "elementText": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "point": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
+                "anchor": { "anyOf": [{ "type": "object" }, { "type": "null" }] },
+                "prop": { "type": "string" },
+                "label": { "type": "string" },
+                "before": { "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }] },
+                "after": { "anyOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }] },
+                "token": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "note": { "type": "string" },
+                "scopeMode": { "anyOf": [{ "type": "string", "enum": ["rule", "fallback", "single"] }, { "type": "null" }] },
+                "ruleSelector": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "fallbackSignature": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "affectedCount": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+                "affectedScenes": {
+                  "anyOf": [
+                    { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,63}$" } },
+                    { "type": "null" }
+                  ]
+                },
+                "annotationId": { "type": "string" },
+                "text": { "type": "string" },
+                "author": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+                "attachments": { "type": "array" },
+                "replyCount": { "type": "integer", "minimum": 0 },
+                "replies": { "type": "array" },
+                "customPayload": { "anyOf": [{ "type": "object" }, { "type": "null" }] }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:miyoo:schema:v0:overrides",
+  "type": "object",
+  "required": [
+    "schema"
+  ],
+  "properties": {
+    "schema": {
+      "const": "miyoo/0"
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "scenes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "$ref": "urn:miyoo:schema:v0:canvas#/$defs/source"
+          },
+          "status": {
+            "type": "string"
+          },
+          "theme": {
+            "type": "string"
+          },
+          "device": {
+            "$ref": "urn:miyoo:schema:v0:canvas#/$defs/device"
+          },
+          "context": {
+            "$ref": "urn:miyoo:schema:v0:canvas#/$defs/context"
+          }
+        }
+      }
+    }
+  }
+}
