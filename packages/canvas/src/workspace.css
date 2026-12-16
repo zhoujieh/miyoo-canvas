@@ -286,6 +286,9 @@ html[data-a11y="true"] .device-tab:focus { outline: var(--focus-outline-width) v
   block-size: var(--tool-button-size);
   min-inline-size: var(--tool-button-size);
   min-block-size: var(--tool-button-size);
+  aspect-ratio: 1;
+  padding: 0;
+  flex-shrink: 0;
 }
 .workspace-topbar {
   left: var(--workspace-gutter);

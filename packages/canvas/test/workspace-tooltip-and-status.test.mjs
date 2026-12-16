@@ -338,4 +338,20 @@ test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与
     ),
   }));
   assert.match(markup, /class="ui-tool-capsule workspace-top-actions"[\s\S]*data-glyph="Globe"[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
+
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const trigger = blockFor(workspaceCss, '.workspace-top-actions .global-settings-trigger');
+  const avatar = blockFor(shellCss, '.review-avatar');
+  assert.equal(trigger.get('inline-size'), 'var(--tool-button-size)');
+  assert.equal(trigger.get('block-size'), 'var(--tool-button-size)');
+  assert.equal(trigger.get('min-inline-size'), 'var(--tool-button-size)');
+  assert.equal(trigger.get('min-block-size'), 'var(--tool-button-size)');
+  assert.equal(trigger.get('aspect-ratio'), '1');
+  assert.equal(trigger.get('padding'), '0');
+  assert.equal(trigger.get('flex-shrink'), '0');
+  assert.equal(avatar.get('aspect-ratio'), '1');
+  assert.equal(avatar.get('max-inline-size'), 'none');
+  assert.equal(avatar.get('max-block-size'), 'none');
+  assert.equal(avatar.get('flex'), 'none');
 });
