@@ -5,10 +5,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
-import { boardSnapshot, createBoardSnapshots } from '../board-snapshots.mjs';
-import { projectIdFor } from '../project-location.mjs';
-import { proxyRuntime } from '../proxy.mjs';
-import { start } from '../server.mjs';
+import { boardSnapshot, createBoardSnapshots } from '../src/board-snapshots.mjs';
+import { projectIdFor } from '../src/project-location.mjs';
+import { proxyRuntime } from '../src/proxy.mjs';
+import { start } from '../src/server.mjs';
 
 const host = 'miyoo.localhost:47631';
 const origin = 'http://' + host;

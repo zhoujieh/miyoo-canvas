@@ -1,12 +1,16 @@
 {
   "name": "@miyoo/schema",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
   },
-  "exports": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./bridge-messages": "./src/bridge-messages.mjs"
+  },
   "files": ["schema", "src"],
   "scripts": {
     "test": "node --test"

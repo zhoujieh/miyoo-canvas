@@ -4,6 +4,13 @@ import { createSnapshotCache } from './snapshot-cache.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import {
+  BRIDGE_CHANNEL,
+  BRIDGE_COMMANDS,
+  BRIDGE_HOST_TYPES,
+  BRIDGE_INSPECTION_EVENTS,
+  BRIDGE_PAGE_TYPES,
+} from '@miyoo/schema/bridge-messages';
+import {
   clearExitingLayer,
   createStackState,
   markStackUnloaded,
@@ -16,7 +23,7 @@ import {
 
 export const PageRecovery = createContext(null);
 
-const channel = 'miyoo-bridge/1';
+const channel = BRIDGE_CHANNEL;
 const noopSubscribe = () => () => {};
 const CANVAS_ZOOM_MIN_FACTOR = 0.25;
 const CANVAS_ZOOM_MAX_FACTOR = 4;
@@ -32,12 +39,12 @@ export function sanitizeCanvasZoomMessage(data) {
   if (data.factor !== undefined) {
     if (!Number.isFinite(data.factor) || data.factor <= 0) return null;
     const factor = Math.max(CANVAS_ZOOM_MIN_FACTOR, Math.min(CANVAS_ZOOM_MAX_FACTOR, data.factor));
-    return { type: 'canvas-zoom', x: data.x, y: data.y, factor, dx, dy };
+    return { type: BRIDGE_PAGE_TYPES.CANVAS_ZOOM, x: data.x, y: data.y, factor, dx, dy };
   }
   if (!Number.isFinite(data.deltaY)) return null;
   const deltaMode = data.deltaMode === 1 || data.deltaMode === 2 ? data.deltaMode : 0;
   const pageHeight = Number.isFinite(data.pageHeight) && data.pageHeight > 0 ? data.pageHeight : 0;
-  return { type: 'canvas-zoom', x: data.x, y: data.y, deltaY: data.deltaY, deltaMode, pageHeight, dx, dy };
+  return { type: BRIDGE_PAGE_TYPES.CANVAS_ZOOM, x: data.x, y: data.y, deltaY: data.deltaY, deltaMode, pageHeight, dx, dy };
 }
 
 function toStackSnapshot(stack) {
@@ -175,7 +182,7 @@ export function useBoardBridges() {
         // 实际回收重建的同层详情没有原浏览历史，先退到该层入口，再按原栈处理。
         if (frame?.resumedRoute && !frame.canGoBack) { frame.returnToEntry(); return true; }
         if (stack && stack.layers.length > 1 && !frame?.ready) return api.popPage(id);
-        if (frame?.ready) { void frame.request('navigate', { action: 'back' }).catch(() => {}); return true; }
+        if (frame?.ready) { void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'back' }).catch(() => {}); return true; }
         return false;
       },
       selectTab(id, item, source) {
@@ -359,7 +366,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     changed();
   }
 
-  function sendRequest(cmd, payload, timeoutMs = cmd === 'focusAnchor' ? 16000 : 1500) {
+  function sendRequest(cmd, payload, timeoutMs = cmd === BRIDGE_COMMANDS.FOCUS_ANCHOR ? 16000 : 1500) {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -367,7 +374,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         reject(new Error('页面桥响应超时'));
       }, timeoutMs);
       pending.set(id, { resolve, reject, timer });
-      send({ type: 'request', id, cmd, payload });
+      send({ type: BRIDGE_HOST_TYPES.REQUEST, id, cmd, payload });
     });
   }
 
@@ -379,7 +386,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       // Chromium 跨域 OOPIF 在同文档 history.pushState + history.back() 后会补发一次 load；若 ping 仍响应则保留现存绑定。
       const current = binding;
       probingBinding = current;
-      void sendRequest('ping', {}, 400).then(() => {
+      void sendRequest(BRIDGE_COMMANDS.PING, {}, 400).then(() => {
         if (probingBinding === current) probingBinding = undefined;
       }, () => {
         if (probingBinding === current) probingBinding = undefined;
@@ -396,8 +403,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     const data = event.data;
     if (data?.channel !== channel) return;
     // 只由实际承载该文档的宿主确认，不向子窗口发身份。禁用桥时立即放行无身份文档。
-    if (data.type === 'board-request' || data.type === 'nested-release') {
-      const nested = data.type === 'nested-release';
+    if (data.type === BRIDGE_PAGE_TYPES.BOARD_REQUEST || data.type === BRIDGE_PAGE_TYPES.NESTED_RELEASE) {
+      const nested = data.type === BRIDGE_PAGE_TYPES.NESTED_RELEASE;
       const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
       if (event.origin !== (source.bridgeOrigin || source.disabledBridgeOrigin) ||
           typeof data.nonce !== 'string' || !format.test(data.nonce)) return;
@@ -416,14 +423,14 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       return;
     }
     if (!source.bridgeOrigin) return;
-    if (data.type === 'content-ready') {
+    if (data.type === BRIDGE_PAGE_TYPES.CONTENT_READY) {
       if (event.origin === source.bridgeOrigin && loadingNonce && data.nonce === loadingNonce) {
         loadingNonce = undefined;
         onStatus('ready');
       }
       return;
     }
-    if (data.type === 'hello') {
+    if (data.type === BRIDGE_PAGE_TYPES.HELLO) {
       if (!loaded || (binding && binding !== probingBinding)) return;
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
@@ -432,23 +439,23 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         invalidate(false);
       }
       binding = { token: crypto.randomUUID(), origin: event.origin, target: sandboxed ? '*' : source.bridgeOrigin };
-      send({ type: 'init' });
+      send({ type: BRIDGE_HOST_TYPES.INIT });
       if (desiredSafeArea) {
         appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
-        send({ type: 'safeAreaUpdate', ...desiredSafeArea });
+        send({ type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE, ...desiredSafeArea });
       }
       return;
     }
     if (!binding || event.origin !== binding.origin || data.frameId !== frameId || data.token !== binding.token) return;
-    if (data.type === 'pagehide') {
+    if (data.type === BRIDGE_PAGE_TYPES.PAGEHIDE) {
       resume = null;
       invalidate();
-    } else if (data.type === 'nativeCalls' && Array.isArray(data.calls)) {
+    } else if (data.type === BRIDGE_PAGE_TYPES.NATIVE_CALLS && Array.isArray(data.calls)) {
       nativeList = data.calls.filter(item => item && typeof item.name === 'string' && typeof item.channel === 'string')
         .slice(0, 24).map(({ channel, name, handled, count }) => ({ channel, name, handled: Boolean(handled), count: Number(count) || 1 }));
       shellSnapshot = { ...shellSnapshot, native: nativeList };
       changed();
-    } else if (data.type === 'statusBarAppearance' && data.appearance && typeof data.appearance === 'object') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.STATUS_BAR_APPEARANCE && data.appearance && typeof data.appearance === 'object') {
       const a = data.appearance;
       const validTone = v => v === 'light' || v === 'dark';
       const next = {
@@ -458,7 +465,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         confidence: a.confidence === 'low' ? 'low' : 'high',
       };
       if (updateShell(next)) changed();
-    } else if (data.type === 'state' && validState(data.state, binding.origin === 'null')) {
+    } else if (data.type === BRIDGE_PAGE_TYPES.STATE && validState(data.state, binding.origin === 'null')) {
       if (data.state.loadFailed === true) {
         if (resume) { fallback(); return; }
         iframe.dataset.miyooBridge = 'failed';
@@ -470,16 +477,16 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
       changed();
-    } else if (data.type === 'response') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.RESPONSE) {
       const request = pending.get(data.id);
       if (!request) return;
       pending.delete(data.id);
       clearTimeout(request.timer);
       if (data.ok === true) request.resolve(data.result);
       else request.reject(new Error(typeof data.error === 'string' ? data.error : '桥接指令失败'));
-    } else if (data.type === 'anchor-points' && data.points && typeof data.points === 'object') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS && data.points && typeof data.points === 'object') {
       anchorPoints = data.points;
-    } else if (data.type === 'comment-pointer' && state && iframe.isConnected &&
+    } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && state && iframe.isConnected &&
         iframe.dataset.interactive === 'true' && plane?.dataset.mode === 'comment') {
       let point = null;
       if (data.point !== null) {
@@ -490,35 +497,35 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
         point = { x: rect.left + x * rect.width / iframe.clientWidth, y: rect.top + y * rect.height / iframe.clientHeight };
         if (document.elementFromPoint(point.x, point.y) !== iframe) return;
       }
-      const type = data.released === true ? 'comment-pointer-release' : data.type;
+      const type = data.released === true ? BRIDGE_INSPECTION_EVENTS.COMMENT_POINTER_RELEASE : data.type;
       for (const listener of inspectionListeners) listener({ type, point });
-    } else if (data.type === 'canvas-zoom') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
       const sanitized = sanitizeCanvasZoomMessage(data);
       if (!sanitized) return;
       for (const listener of inspectionListeners) listener(sanitized);
-    } else if (['inspect-select', 'shortcut', 'annotation-add', 'follow-link'].includes(data.type)) {
+    } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
-    } else if (data.type === 'space' && typeof data.active === 'boolean') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.SPACE && typeof data.active === 'boolean') {
       const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;
       if (!keepSpace) setSpace(data.active);
       for (const listener of inspectionListeners) listener(data);
-    } else if (data.type === 'contextmenu' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
+    } else if (data.type === BRIDGE_PAGE_TYPES.CONTEXTMENU && Number.isFinite(data.x) && Number.isFinite(data.y)) {
       const rect = iframe.getBoundingClientRect();
       iframe.closest('[data-board-surface]')?.dispatchEvent(new MouseEvent('contextmenu', {
         bubbles: true, cancelable: true, button: 2,
         clientX: rect.left + data.x * rect.width / iframe.clientWidth,
         clientY: rect.top + data.y * rect.height / iframe.clientHeight,
       }));
-    } else if (data.type === 'navigationState' && typeof data.canGoBack === 'boolean') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.NAVIGATION_STATE && typeof data.canGoBack === 'boolean') {
       if (canGoBack !== data.canGoBack) {
         canGoBack = data.canGoBack;
         changed();
       }
-    } else if (data.type === 'push-page' && typeof data.url === 'string' && data.url) {
-      onStackEvent?.({ type: 'push-page', url: data.url, presentation: data.presentation === 'present' ? 'present' : 'push' });
-    } else if (data.type === 'pop-page') {
-      onStackEvent?.({ type: 'pop-page' });
-    } else if (data.type === 'link-anchors') {
+    } else if (data.type === BRIDGE_PAGE_TYPES.PUSH_PAGE && typeof data.url === 'string' && data.url) {
+      onStackEvent?.({ type: BRIDGE_PAGE_TYPES.PUSH_PAGE, url: data.url, presentation: data.presentation === 'present' ? 'present' : 'push' });
+    } else if (data.type === BRIDGE_PAGE_TYPES.POP_PAGE) {
+      onStackEvent?.({ type: BRIDGE_PAGE_TYPES.POP_PAGE });
+    } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     }
   }
@@ -548,7 +555,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     applyTheme(theme) {
       if (!this.ready || source.themeVia !== 'bridge' || appliedTheme === theme) return;
       appliedTheme = theme;
-      void this.request('setTheme', { theme }).catch(() => {});
+      void this.request(BRIDGE_COMMANDS.SET_THEME, { theme }).catch(() => {});
     },
     applySafeArea(next) {
       const normalized = {
@@ -572,7 +579,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       const sig = JSON.stringify(normalized);
       if (sig === appliedSafeAreaSig) return;
       appliedSafeAreaSig = sig;
-      send({ type: 'safeAreaUpdate', ...normalized });
+      send({ type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE, ...normalized });
     },
     reload() {
       loaded = false;
@@ -651,8 +658,8 @@ export function LiveFrame({
   useLayoutEffect(() => {
     const frame = controller.current;
     if (!key) return;
-    void frame.request('setCanvasTool', { tool: activeInteractive ? mode : 'preview' }).catch(() => {});
-    void frame.request('canvas-zoom-shortcuts', { active: activeInteractive }).catch(() => {});
+    void frame.request(BRIDGE_COMMANDS.SET_CANVAS_TOOL, { tool: activeInteractive ? mode : 'preview' }).catch(() => {});
+    void frame.request(BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active: activeInteractive }).catch(() => {});
     const node = ref.current;
     let animation, prior;
     function measure() {
@@ -666,7 +673,7 @@ export function LiveFrame({
       const signature = JSON.stringify(metrics);
       if (signature !== prior) {
         prior = signature;
-        void frame.request('canvas-metrics', { active: activeInteractive, metrics }).catch(() => {});
+        void frame.request(BRIDGE_COMMANDS.CANVAS_METRICS, { active: activeInteractive, metrics }).catch(() => {});
       }
       if (activeInteractive) animation = requestAnimationFrame(measure);
     }

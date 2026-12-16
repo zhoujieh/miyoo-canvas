@@ -1,4 +1,5 @@
 import { Presence } from '../ui/motion';
+import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, HStack, Text } from '../ui/controls';
 import cellular from '../../assets/status-cellular.svg';
@@ -143,8 +144,8 @@ function LiveLayer({
   const failure = loadStatus === 'failed' && !layerFallback;
   const handleStackEvent = useCallback(event => {
     if (!isTop || !stackActive) return;
-    if (event.type === 'push-page') bridges.pushPage(board.id, { url: event.url, source, presentation: event.presentation });
-    else if (event.type === 'pop-page') bridges.popPage(board.id);
+    if (event.type === BRIDGE_PAGE_TYPES.PUSH_PAGE) bridges.pushPage(board.id, { url: event.url, source, presentation: event.presentation });
+    else if (event.type === BRIDGE_PAGE_TYPES.POP_PAGE) bridges.popPage(board.id);
   }, [isTop, stackActive, bridges, board.id, source]);
   const retry = () => {
     setLiveAttempt(value => value + 1);
@@ -287,7 +288,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     const timer = setTimeout(() => {
       const frame = bridges?.get?.(board.id);
       if (!frame?.ready || !basePageRef.current || activeCaptureKeyRef.current !== activeKey) return;
-      void frame.request('captureSnapshot', {}, 2500).then(async result => {
+      void frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, {}, 2500).then(async result => {
         if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
         let blob = null;
         if (result?.bytes) {

@@ -10,12 +10,12 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
-import { agentAckChanges, agentReportChanges, notifyChanges } from '../../server/changes.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
+import { agentAckChanges, agentReportChanges, notifyChanges } from '../../server/src/changes.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
 const iframe = id => `${board(id)} iframe`;

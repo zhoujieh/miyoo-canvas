@@ -4,11 +4,11 @@ import { cp, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promi
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { start } from '../../server/server.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-const source = new URL('../../../examples/dense-v0/', import.meta.url);
+const source = new URL('../test/fixtures/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
 const frame = first + ' iframe';

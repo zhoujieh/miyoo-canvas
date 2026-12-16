@@ -29,7 +29,7 @@ test('实测 当前仓库通过 repoConventionViolations 检查（含 --check-di
 test('实测 仅保留代码与包清单目录时仍通过检查', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'miyoo-conv-c-'));
   try {
-    for (const item of ['package.json', 'orca-plugin.json', 'packages', 'scripts', 'worker', 'examples']) {
+    for (const item of ['package.json', 'orca-plugin.json', 'packages', 'scripts', 'examples']) {
       await cp(path.join(repoRoot, item), path.join(dir, item), { recursive: true });
     }
     assert.deepEqual(repoConventionViolations(dir, { checkDist: true }), []);
@@ -44,9 +44,9 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
     '.gitignore': 'node_modules/\n',
     'package.json': { name: 'miyoo-ux-canvas', version: '0.0.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
     'packages/canvas/package.json': { name: 'wrong-name', version: '0.2.0', type: 'module' },
-    'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.9.9';\n",
-    'packages/server/bad-api.mjs': `const r = '/api/badRoute';\n` + ['const d = mkdtemp', `(path.join(tmpdir(), 'other-'));\n`].join(''),
-    'packages/mcp/server.mjs': "const tools = [tool('bad_tool', 'x')];\nconst prompts = [{ name: 'miyoo_init' }];\n",
+    'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.9.9';\n",
+    'packages/server/src/bad-api.mjs': `const r = '/api/badRoute';\n` + ['const d = mkdtemp', `(path.join(tmpdir(), 'other-'));\n`].join(''),
+    'packages/mcp/src/server.mjs': "const tools = [tool('bad_tool', 'x')];\nconst prompts = [{ name: 'miyoo_init' }];\n",
     'orca-plugin.json': {
       id: 'miyoo-ux-canvas',
       version: '0.1.0',
@@ -78,12 +78,12 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
   assert.ok(bad.some(e => e.includes('dist/guide.md')));
 
   const fixed = await withTempRepo({
-    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\n',
+    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-ux-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
     'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module' },
-    'packages/server/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
-    'packages/server/good-api.mjs': "const r = '/api/board-snapshot';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-tmp-'));\n",
-    'packages/mcp/server.mjs': "const tools = [tool('miyoo_status', 'x')];\nconst prompts = [{ name: 'init' }];\n",
+    'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
+    'packages/server/src/good-api.mjs': "const r = '/api/board-snapshot';\nconst d = mkdtemp(path.join(tmpdir(), 'miyoo-tmp-'));\n",
+    'packages/mcp/src/server.mjs': "const tools = [tool('miyoo_status', 'x')];\nconst prompts = [{ name: 'init' }];\n",
     'orca-plugin.json': {
       id: 'miyoo-ux-canvas',
       version: '0.1.0',
@@ -130,4 +130,18 @@ test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截�
   assert.ok(badErrors.some(e => e.includes('scripts/BadScript.mjs')));
   assert.ok(badErrors.some(e => e.includes('packages/canvas/src/BadWidget.jsx')));
   assert.equal(badErrors.length, 2);
+});
+
+test('日常检查不强制要求 packages/*/dist 存在，显式 --check-dist 时校验缺失构建产物', async () => {
+  const files = {
+    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\npackages/*/dist/\n',
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.3.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/plugin'] },
+    'packages/plugin/package.json': { name: '@miyoo/plugin', version: '0.3.0', type: 'module' },
+    'packages/plugin/src/main.mjs': 'export default function activate() {}\n',
+  };
+  const normalErrors = await withTempRepo(files, dir => repoConventionViolations(dir, { checkDist: false }));
+  assert.deepEqual(normalErrors, []);
+
+  const distErrors = await withTempRepo(files, dir => repoConventionViolations(dir, { checkDist: true }));
+  assert.ok(distErrors.some(e => e.includes('packages/plugin/dist/main.mjs') && e.includes('npm run build')));
 });

@@ -1,3 +1,5 @@
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+
 // 仅使用已绑定的页面桥实际报告的地址。恢复记录留在场景内存中，不进入存储、快照参数或日志。
 export function trustedRoute(source, state) {
   if (!source?.bridgeOrigin || !state || state.sandboxed || state.loadFailed) return null;
@@ -65,7 +67,7 @@ export function createLayerRecovery() {
     if (!prior?.href || prior.entry !== entry || prior.href !== page.href) return;
     frame.recoveredDocument = frame.documentKey;
     if (page.x || page.y || !(prior.x || prior.y)) return;
-    void frame.request('scrollTo', { x: prior.x, y: prior.y, restoreRoute: page.route }).catch(() => {});
+    void frame.request(BRIDGE_COMMANDS.SCROLL_TO, { x: prior.x, y: prior.y, restoreRoute: page.route }).catch(() => {});
   }
   return { pages, observe };
 }

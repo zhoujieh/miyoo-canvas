@@ -1,0 +1,513 @@
+import { lstat, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
+import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
+import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
+import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
+import {
+  agentId,
+  boardId,
+  boolean,
+  checkDiagnostics,
+  enumeration,
+  label,
+  name,
+  number,
+  object,
+  previewId,
+  projectFiles,
+  readLayout,
+  readOptionalProfile,
+  retryConflict,
+  title,
+  tool,
+  updatePosition,
+} from './common.mjs';
+
+const devicePresetNames = Object.keys(DEVICE_PRESETS).join('/');
+const tabIconSummary = iconNames.join(', ');
+const contextWhitelist = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const safeAreaFields = ['top', 'right', 'bottom', 'left'];
+const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function normalizeContextPatch(existing, patchContext) {
+  if (patchContext === null) return null;
+  if (!object(patchContext)) throw new Error('工具参数无效：context');
+  for (const key of Object.keys(patchContext)) {
+    if (!contextWhitelist.includes(key) && !key.startsWith('x-')) {
+      throw new Error('context 包含不支持的字段：' + key);
+    }
+  }
+  for (const key of ['host', 'clientType', 'version']) {
+    if (Object.hasOwn(patchContext, key) && patchContext[key] !== null && typeof patchContext[key] !== 'string') {
+      throw new Error('context.' + key + ' 必须是字符串或 null');
+    }
+  }
+  if (Object.hasOwn(patchContext, 'orientation') && patchContext.orientation !== null &&
+      !['portrait', 'landscape'].includes(patchContext.orientation)) {
+    throw new Error('context.orientation 必须是 portrait、landscape 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'navigation') && patchContext.navigation !== null &&
+      !['stack', 'single'].includes(patchContext.navigation)) {
+    throw new Error('context.navigation 必须是 stack、single 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'statusBarColor') && patchContext.statusBarColor !== null &&
+      (typeof patchContext.statusBarColor !== 'string' || !statusBarColorPattern.test(patchContext.statusBarColor))) {
+    throw new Error('context.statusBarColor 必须是 #RGB、#RRGGBB 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'safeArea') && patchContext.safeArea !== null) {
+    if (!object(patchContext.safeArea)) throw new Error('context.safeArea 必须是对象或 null');
+    for (const [edge, value] of Object.entries(patchContext.safeArea)) {
+      if (!safeAreaFields.includes(edge)) throw new Error('context.safeArea 包含不支持的字段：' + edge);
+      if (value !== null && !(Number.isFinite(value) && value >= 0)) {
+        throw new Error('context.safeArea.' + edge + ' 必须是非负数或 null');
+      }
+    }
+  }
+  if (Object.hasOwn(patchContext, 'tabBar') && patchContext.tabBar !== null) {
+    const tabBar = patchContext.tabBar;
+    if (!object(tabBar)) throw new Error('context.tabBar 必须是对象或 null');
+    for (const key of Object.keys(tabBar)) {
+      if (!['items', 'active'].includes(key) && !key.startsWith('x-')) {
+        throw new Error('context.tabBar 包含不支持的字段：' + key);
+      }
+    }
+    if (!Array.isArray(tabBar.items) || tabBar.items.length < 2 || tabBar.items.length > 5) {
+      throw new Error('context.tabBar.items 必须包含 2 到 5 项');
+    }
+    if (Object.hasOwn(tabBar, 'active') && typeof tabBar.active !== 'string') {
+      throw new Error('context.tabBar.active 必须是字符串');
+    }
+    for (const [index, entry] of tabBar.items.entries()) {
+      if (!object(entry)) throw new Error(`context.tabBar.items[${index}] 必须是对象`);
+      for (const key of Object.keys(entry)) {
+        if (!['id', 'label', 'icon', 'path'].includes(key) && !key.startsWith('x-')) {
+          throw new Error(`context.tabBar.items[${index}] 包含不支持的字段：` + key);
+        }
+      }
+      for (const field of ['id', 'label', 'icon']) {
+        if (typeof entry[field] !== 'string' || !entry[field].length) {
+          throw new Error(`context.tabBar.items[${index}].${field} 必须是非空字符串`);
+        }
+      }
+      if (Object.hasOwn(entry, 'path') && typeof entry.path !== 'string') {
+        throw new Error(`context.tabBar.items[${index}].path 必须是字符串`);
+      }
+    }
+  }
+  const next = object(existing) ? { ...existing } : {};
+  for (const [key, value] of Object.entries(patchContext)) {
+    if (key === 'safeArea') {
+      if (value === null) {
+        delete next.safeArea;
+      } else {
+        const merged = object(next.safeArea) ? { ...next.safeArea } : {};
+        for (const [edge, edgeVal] of Object.entries(value)) {
+          if (edgeVal === null) delete merged[edge];
+          else merged[edge] = edgeVal;
+        }
+        if (Object.keys(merged).length) next.safeArea = merged;
+        else delete next.safeArea;
+      }
+    } else if (value === null) {
+      delete next[key];
+    } else {
+      next[key] = value;
+    }
+  }
+  return Object.keys(next).length ? next : null;
+}
+
+function parseHttpUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s\p{Cc}\\]/u.test(value)) return null;
+  const parsed = URL.parse(value);
+  return parsed && !parsed.username && !parsed.password ? parsed : null;
+}
+
+function findMatchingProxiedService(profile, urlOrigin) {
+  if (!profile || !Array.isArray(profile.services)) return null;
+  for (const service of profile.services) {
+    if (!service || service.proxy === false) continue;
+    const candidates = [service.origin, ...(service.aliases ?? [])];
+    for (const candidate of candidates) {
+      const parsed = parseHttpUrl(candidate);
+      if (parsed && parsed.origin === urlOrigin) return service;
+    }
+  }
+  return null;
+}
+
+async function getState(file) {
+  const [canvas, layout] = await Promise.all([read(await file('canvas')), readLayout(await file('layout'))]);
+  checkDiagnostics(validateDocument('canvas', canvas.data));
+  checkDiagnostics(validateDocument('layout', layout.data));
+  const positionOf = ({ id, parent, title: itemTitle }) => ({
+    id, parent, title: itemTitle, position: Object.hasOwn(layout.data.nodes ?? {}, id) ? layout.data.nodes[id] : null,
+  });
+  const { groups = [], pages = [], scenes = [], links = [] } = canvas.data;
+  return {
+    groups: groups.map(group => ({ ...positionOf(group), kind: group.kind })),
+    pages: pages.map(positionOf),
+    boards: scenes.map(board => ({
+      ...positionOf(board),
+      source: board.source,
+      device: board.device,
+      ...(board.context !== undefined && { context: board.context }),
+      'x-agent-status': board['x-agent-status'],
+      ...(board['x-preview'] !== undefined && { 'x-preview': board['x-preview'] }),
+      ...(board.status !== undefined && { status: board.status }),
+    })),
+    links: links.map(link => ({
+      id: link.id,
+      from: link.from,
+      to: link.to,
+      kind: link.kind ?? 'navigate',
+      ...(link.label !== undefined && { label: link.label }),
+      ...(link.anchor !== undefined && { anchor: link.anchor }),
+    })),
+  };
+}
+
+async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
+  const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
+  const explicitPosition = x !== undefined || y !== undefined;
+  const canvasFile = await file('canvas');
+  const layoutFile = await file('layout');
+  const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
+  let shouldAutoPlace = false;
+  let warnings = [];
+
+  const result = await retryConflict(async () => {
+    const { data: priorCanvas, etag } = await read(canvasFile);
+    const currentLayout = await readLayout(layoutFile);
+    const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
+    const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
+    const parentChanged = fields.parent !== undefined && fields.parent !== existingScene?.parent;
+    shouldAutoPlace = !explicitPosition && (!existingPos || parentChanged);
+    let attemptWarnings = [];
+
+    const written = await patch(canvasFile, async canvas => {
+      checkDiagnostics(validateDocument('canvas', canvas));
+      canvas.scenes ??= [];
+      if (fields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
+        const hasGroup = (canvas.groups ?? []).some(item => item.id === fields.parent);
+        const hasPage = (canvas.pages ?? []).some(item => item.id === fields.parent);
+        if (!hasGroup && !hasPage) {
+          canvas.groups ??= [];
+          canvas.groups.push({
+            id: fields.parent,
+            title: parentTitle ?? fields.parent,
+            kind: parentKind ?? 'free',
+          });
+        }
+      }
+      const index = canvas.scenes.findIndex(board => board.id === id);
+      const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
+      const board = { ...baseBoard, ...fields };
+      if (contextPatch !== undefined) {
+        const mergedContext = normalizeContextPatch(baseBoard.context, contextPatch);
+        if (mergedContext === null) delete board.context;
+        else board.context = mergedContext;
+      }
+      if (preview === null) delete board['x-preview'];
+      else if (preview !== undefined) board['x-preview'] = preview;
+
+      let normalizedWarning = null;
+      const targetIndex = index < 0 ? canvas.scenes.length : index;
+      const scenePath = `/canvas.json/scenes/${targetIndex}`;
+      if (fields.source?.kind === 'url' &&
+          fields.source.url !== undefined &&
+          fields.source.service === undefined &&
+          fields.source.path === undefined) {
+        const parsedSourceUrl = parseHttpUrl(fields.source.url);
+        const matchedService = parsedSourceUrl ? findMatchingProxiedService(profile, parsedSourceUrl.origin) : null;
+        if (matchedService) {
+          const normalizedPath = `${parsedSourceUrl.pathname}${parsedSourceUrl.search}${parsedSourceUrl.hash}`;
+          const extensionFields = Object.fromEntries(
+            Object.entries(board.source).filter(([key]) => key.startsWith('x-')),
+          );
+          board.source = {
+            ...extensionFields,
+            kind: 'url',
+            service: matchedService.id,
+            path: normalizedPath,
+          };
+          normalizedWarning = {
+            level: 'warning',
+            path: `${scenePath}/source/url`,
+            code: 'SOURCE_URL_MATCHES_SERVICE',
+            message: `source.url（${parsedSourceUrl.origin}）已命中本机已登记服务「${matchedService.id}」，已自动规整为 { kind: "url", service: "${matchedService.id}", path: "${normalizedPath}" } 走画布代理`,
+          };
+        }
+      }
+
+      if (index < 0) canvas.scenes.push(board);
+      else canvas.scenes[index] = board;
+
+      let layoutPreview;
+      if (explicitPosition) {
+        const draft = structuredClone(currentLayout.data);
+        layoutPreview = updatePosition(draft, args);
+      } else if (shouldAutoPlace) {
+        const size = resolveBoardSize(board, canvas, profile);
+        const autoPos = computeAutoPosition({
+          boardId: id,
+          parent: board.parent,
+          w: size.w,
+          h: size.h,
+          canvas,
+          layout: currentLayout.data,
+          profile,
+        });
+        const draft = structuredClone(currentLayout.data);
+        layoutPreview = updatePosition(draft, { boardId: id, ...autoPos });
+      }
+
+      const diagnostics = await validate(
+        {
+          canvas,
+          ...(layoutPreview && { layout: layoutPreview }),
+          ...(profile !== undefined && { profile }),
+        },
+        {
+          origin: profile !== undefined ? 'local' : 'repo',
+          profileDir: profileDir ?? '.',
+          descDir: path.dirname(canvasFile),
+          realpath,
+        },
+      );
+      checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
+
+      const collected = [];
+      if (normalizedWarning) collected.push(normalizedWarning);
+      for (const item of diagnostics) {
+        if (item.level !== 'warning') continue;
+        if (item.path !== scenePath && !item.path.startsWith(scenePath + '/')) continue;
+        if (item.code === 'SOURCE_DIRECT_URL') {
+          const parsedDirect = parseHttpUrl(board.source?.url);
+          if (parsedDirect && parsedDirect.protocol === 'http:' && LOOPBACK_HOSTS.has(parsedDirect.hostname)) {
+            collected.push({
+              ...item,
+              message: '绝对 URL 指向未登记的本机回环地址，当前使用无桥直连；请在本机 profile.json 登记对应服务，或在画布进入元素编辑模式后点击「一键接入代理」确认接入',
+            });
+            continue;
+          }
+        }
+        collected.push(item);
+      }
+      if (board.source?.kind === 'url' && typeof board.source.service === 'string' && Array.isArray(profile?.services)) {
+        const svcIndex = profile.services.findIndex(item => item?.id === board.source.service && item.proxy === false);
+        if (svcIndex >= 0) {
+          const proxyPath = `/profile.json/services/${svcIndex}/proxy`;
+          const proxyWarning = diagnostics.find(item => item.level === 'warning' && item.path === proxyPath && item.code === 'DIRECT_LOSES_LAX_COOKIES');
+          if (proxyWarning) collected.push(proxyWarning);
+        }
+      }
+      attemptWarnings = collected;
+    }, { expectedEtag: etag });
+    warnings = attemptWarnings;
+    return written;
+  });
+
+  let layout;
+  if (explicitPosition || shouldAutoPlace) {
+    try {
+      layout = await retryConflict(async () => {
+        const latestCanvas = await read(canvasFile);
+        const { data, etag } = await readLayout(layoutFile);
+        checkDiagnostics(validateDocument('layout', data));
+        if (explicitPosition) {
+          updatePosition(data, args);
+        } else {
+          const board = latestCanvas.data.scenes.find(item => item.id === id);
+          const size = resolveBoardSize(board, latestCanvas.data, profile);
+          const autoPos = computeAutoPosition({
+            boardId: id,
+            parent: board.parent,
+            w: size.w,
+            h: size.h,
+            canvas: latestCanvas.data,
+            layout: data,
+            profile,
+          });
+          updatePosition(data, { boardId: id, ...autoPos });
+        }
+        return write(layoutFile, data, { expectedEtag: etag });
+      });
+    } catch (error) {
+      throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message);
+    }
+  }
+  return {
+    board: result.data.scenes.find(board => board.id === id),
+    ...(layout && { position: layout.data.nodes[id] }),
+    ...(warnings.length && { warnings }),
+  };
+}
+
+async function removeTarget(file, args) {
+  const { id, targetType, cascade = false } = args;
+  const canvasFile = await file('canvas');
+  const layoutFile = await file('layout');
+  const typeMap = { board: 'scenes', link: 'links', group: 'groups', page: 'pages' };
+  const expectedCollection = targetType ? typeMap[targetType] : null;
+  let removedKind;
+  let removedNodeIds = new Set();
+
+  await retryConflict(async () => {
+    const { etag } = await read(canvasFile);
+    removedNodeIds = new Set();
+    return patch(canvasFile, async canvas => {
+      checkDiagnostics(validateDocument('canvas', canvas));
+      const collections = expectedCollection ? [expectedCollection] : ['scenes', 'links', 'pages', 'groups'];
+      removedKind = collections.find(col => (canvas[col] ?? []).some(item => item.id === id));
+      if (!removedKind) {
+        throw new Error('找不到要删除的目标：' + id);
+      }
+      if (removedKind === 'groups' && cascade !== true) {
+        throw new Error('删除分组需显式传入 cascade: true 确认，默认拒绝');
+      }
+      if (removedKind === 'links') {
+        canvas.links = (canvas.links ?? []).filter(item => item.id !== id);
+      } else if (removedKind === 'scenes') {
+        removedNodeIds.add(id);
+        canvas.scenes = (canvas.scenes ?? []).filter(item => item.id !== id);
+        canvas.links = (canvas.links ?? []).filter(item => item.from !== id && item.to !== id);
+      } else {
+        // group 或 page：检查子节点。
+        const childPages = (canvas.pages ?? []).filter(item => item.parent === id);
+        const childScenes = (canvas.scenes ?? []).filter(item => item.parent === id);
+        if (removedKind === 'pages' && (childPages.length || childScenes.length) && cascade !== true) {
+          throw new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认');
+        }
+        removedNodeIds.add(id);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const item of [...(canvas.pages ?? []), ...(canvas.scenes ?? [])]) {
+            if (removedNodeIds.has(item.parent) && !removedNodeIds.has(item.id)) {
+              removedNodeIds.add(item.id);
+              added = true;
+            }
+          }
+        }
+        canvas.groups = (canvas.groups ?? []).filter(item => !removedNodeIds.has(item.id));
+        canvas.pages = (canvas.pages ?? []).filter(item => !removedNodeIds.has(item.id));
+        canvas.scenes = (canvas.scenes ?? []).filter(item => !removedNodeIds.has(item.id));
+        canvas.links = (canvas.links ?? []).filter(item => !removedNodeIds.has(item.from) && !removedNodeIds.has(item.to));
+      }
+      checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
+    }, { expectedEtag: etag });
+  });
+
+  if (removedNodeIds.size) {
+    await retryConflict(async () => {
+      const entry = await lstat(layoutFile).catch(() => null);
+      if (!entry) return;
+      const { data, etag } = await read(layoutFile);
+      let changed = false;
+      if (data.nodes) {
+        for (const nodeId of removedNodeIds) {
+          if (Object.hasOwn(data.nodes, nodeId)) {
+            delete data.nodes[nodeId];
+            changed = true;
+          }
+        }
+      }
+      if (data.view?.focus && removedNodeIds.has(data.view.focus)) {
+        delete data.view.focus;
+        changed = true;
+      }
+      if (changed) {
+        checkDiagnostics(validateDocument('layout', data));
+        await write(layoutFile, data, { expectedEtag: etag });
+      }
+    });
+  }
+
+  return { removed: { id, type: removedKind, removedIds: [...removedNodeIds] } };
+}
+
+export const boardTools = [
+  tool('miyoo_get_state', '读取画板项目的分组、页面、画板、连线及父节点内的布局坐标。'),
+  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；省略 x/y 坐标时按默认规则自动摆放不重叠位置。', {
+    boardId,
+    title,
+    parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组。' },
+    parentTitle: { ...title, description: '当 parent 分组不存在时用于自动创建父分组的标题。' },
+    parentKind: enumeration('flow', 'state', 'free'),
+    source: {
+      type: 'object',
+      maxDepth: 4,
+      maxProperties: 16,
+      maxItems: 16,
+      maxBytes: 4096,
+      maxStringLength: 1024,
+      description: '画板源，例如 {kind:"url",service:"web",path:"/"} 或 {kind:"placeholder"}。',
+    },
+    device: {
+      anyOf: [
+        { type: 'string', minLength: 1, maxLength: 40 },
+        { type: 'object', maxDepth: 1, maxProperties: 4, maxBytes: 256, maxStringLength: 40 },
+      ],
+      description: `设备预设名（${devicePresetNames}）或 {w,h}。`,
+    },
+    context: {
+      anyOf: [
+        {
+          type: 'object',
+          additionalProperties: true,
+          maxDepth: 5,
+          maxProperties: 16,
+          maxItems: 16,
+          maxBytes: 8192,
+          maxStringLength: 1024,
+        },
+        { type: 'null' },
+      ],
+      description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
+    },
+    preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
+    x: number,
+    y: number,
+    status: enumeration('draft', 'ready', 'todo', 'deprecated'),
+    'x-agent-status': enumeration('building', 'ready'),
+    agentId,
+    agentName: name,
+    label,
+  }, ['boardId']),
+  tool('miyoo_remove', '删除画板、连线、页面或分组。删除分组必须传 cascade: true 显式确认。', {
+    id: boardId,
+    targetType: enumeration('board', 'link', 'group', 'page'),
+    cascade: boolean,
+  }, ['id']),
+];
+
+/** Dispatch board-related MCP tools (`miyoo_get_state`, `miyoo_upsert_board`, `miyoo_remove`). */
+export async function handleBoardTool(toolName, args, ctx) {
+  if (toolName === 'miyoo_get_state') {
+    await ctx.waitForPendingWrite();
+    return getState(await projectFiles(ctx.project));
+  }
+  const result = await ctx.runSerializedWrite(async () => {
+    const file = await projectFiles(ctx.project);
+    if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir);
+    if (toolName === 'miyoo_remove') return removeTarget(file, args);
+    throw new Error('未知工具：' + toolName);
+  });
+  if (toolName === 'miyoo_upsert_board' && (ctx.registeredAgentId || args.agentId)) {
+    const effectiveAgentId = ctx.registeredAgentId ?? args.agentId;
+    void ctx.enqueuePresence(() => ctx.report({
+      agentId: effectiveAgentId,
+      name: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40),
+      label: args.label,
+      boardId: args.boardId,
+      action: args['x-agent-status'] === 'building'
+        ? 'generating'
+        : (args['x-agent-status'] === 'ready' ? 'idle' : 'editing'),
+      ttlMs: 30_000,
+    })).catch(() => {});
+  }
+  return result;
+}

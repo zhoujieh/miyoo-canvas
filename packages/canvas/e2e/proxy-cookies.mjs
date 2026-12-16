@@ -3,10 +3,10 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-const exampleCanvas = new URL('../../../examples/schema-v0/canvas', import.meta.url);
+const exampleCanvas = new URL('../../server/test/fixtures/schema-v0/canvas', import.meta.url);
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-proxy-cookies-e2e-'));
 const miyooHome = path.join(temporary, 'miyoo-home');
 const projectA = path.join(temporary, 'shop-a');

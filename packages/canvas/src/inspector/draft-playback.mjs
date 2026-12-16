@@ -1,3 +1,4 @@
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { pageDraft, stylePageKey, stylePropertyLabel } from './style-handoff-model.mjs';
 
 // 回放只面向当前路由。清理和历史操作还需找到压栈后仍持有内联预览的下层文档。
@@ -22,7 +23,7 @@ export function historyFrame(bridges, page, owner, appliedKey) {
 }
 
 export async function resetBoardStyles(bridges, id) {
-  const results = await Promise.allSettled(mountedFrames(bridges, id).map(frame => frame.request('resetAllStyles')));
+  const results = await Promise.allSettled(mountedFrames(bridges, id).map(frame => frame.request(BRIDGE_COMMANDS.RESET_ALL_STYLES)));
   const failed = results.find(result => result.status === 'rejected');
   if (failed) throw failed.reason;
   return id;

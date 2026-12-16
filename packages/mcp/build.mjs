@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RUNTIME_VERSION } from '../server/version.mjs';
+import { RUNTIME_VERSION } from '../server/src/version.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const distDir = path.join(root, 'dist');
@@ -15,7 +15,7 @@ await mkdir(schemaDst, { recursive: true });
 
 await build({
   absWorkingDir: root,
-  entryPoints: ['server.mjs'],
+  entryPoints: ['src/server.mjs'],
   bundle: true,
   platform: 'node',
   format: 'esm',

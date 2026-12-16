@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections, useBridgeUpdates } from '../board/board-bridge';
 import { activeDraftPage, diffDrafts, historyFrame, hydrateDraftsFromSheet, listBoards, lookupBoard, mountedFrames, nextPlayback, pruneDeliveredDrafts, resetBoardStyles, styleItemDraftKey, unsentDraftMatcher } from './draft-playback.mjs';
 import { stylePageKey, buildHandoff, draftPatch, elementDraft, historyPatch, moveHistory, recordHistory, replaceDraft, sameStylePatch } from './style-handoff-model.mjs';
@@ -105,7 +106,7 @@ export function useStyleDrafts({
     setLocation(null);
     setSharedCount(1);
     if (resume.current) resume.current.selector = undefined;
-    if (frame?.ready) void frame.request('clearSelection').catch(error => setNotice(error.message));
+    if (frame?.ready) void frame.request(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(error => setNotice(error.message));
   }
 
   function dismissSelection() {
@@ -139,7 +140,7 @@ export function useStyleDrafts({
   useEffect(() => {
     if (!active) return;
     return subscribeAllBridgeInspections(bridges, (targetBoardId, targetFrame, message) => {
-      if (message.type !== 'inspect-select') return;
+      if (message.type !== BRIDGE_PAGE_TYPES.INSPECT_SELECT) return;
       if (!shortcuts.current.active) return;
       const enterEdit = message.enterEdit === true;
       if (shortcuts.current.mode !== 'edit' && !enterEdit) return;
@@ -169,7 +170,7 @@ export function useStyleDrafts({
       return;
     }
     let active = true;
-    void frame.request('selectElement', { selector: location.selector }).then(found => {
+    void frame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: location.selector }).then(found => {
       if (!active) return;
       setSelection(found ? selectionAt(frame, key, found) : null);
       if (found && wantsInspect) shortcuts.current.onPick();
@@ -202,7 +203,7 @@ export function useStyleDrafts({
       }
       if (!groups.size) groups.set('', { patch: draftPatch(target) });
       for (const group of groups.values()) {
-        const result = await targetFrame.request('applyStyles', {
+        const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
           selector: target.selector,
           patch: group.patch,
           route: page.route,
@@ -262,7 +263,7 @@ export function useStyleDrafts({
             for (const group of groups) {
               const patch = Object.fromEntries(group.props.map(prop => [prop, null]));
               const isShared = Boolean(group.ruleSelector || group.fallbackSignature);
-              const result = await frame.request('applyStyles', {
+              const result = await frame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
                 selector: group.selector,
                 patch,
                 route: page.route,
@@ -275,7 +276,7 @@ export function useStyleDrafts({
                   if (bId === page.sceneId || !bFrame?.ready) continue;
                   const bBoard = lookupBoard(boards, bId);
                   if ((bBoard?.source?.service ?? null) !== (page.serviceId ?? null)) continue;
-                  await bFrame.request('applyStyles', {
+                  await bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
                     selector: group.selector,
                     patch,
                     route: bFrame.state.route,
@@ -376,7 +377,7 @@ export function useStyleDrafts({
       const draft = activeDraftPage(saved.current, boardId, frame);
       if (draft && applied.current.get(stylePageKey(draft)) !== key) await replay(boardId, frame);
       if (!wantsInspect || !previous.selector || location) return;
-      const found = await frame.request('selectElement', { selector: previous.selector });
+      const found = await frame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: previous.selector });
       if (found && frame.documentKey === key) setSelection(current =>
         current && current.key !== previous.key ? current : selectionAt(frame, key, found));
     });
@@ -401,10 +402,10 @@ export function useStyleDrafts({
         const documentKey = targetFrame.documentKey;
         const firstProp = Object.keys(patch)[0];
         const sharedInfo = firstProp && !reset && !reverting
-          ? await targetFrame.request('resolveSharedStyle', { selector: target.selector, prop: firstProp }).catch(() => null)
+          ? await targetFrame.request(BRIDGE_COMMANDS.RESOLVE_SHARED_STYLE, { selector: target.selector, prop: firstProp }).catch(() => null)
           : null;
         const isShared = sharedInfo && (sharedInfo.mode === 'rule' || sharedInfo.mode === 'fallback');
-        const result = await targetFrame.request('applyStyles', {
+        const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
           selector: target.selector,
           patch,
           reset,
@@ -424,7 +425,7 @@ export function useStyleDrafts({
             if (bId === sceneId || !bFrame?.ready) continue;
             const bBoard = lookupBoard(boards, bId);
             if ((bBoard?.source?.service ?? null) !== page.serviceId) continue;
-            const bRes = await bFrame.request('applyStyles', {
+            const bRes = await bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
               selector: target.selector,
               patch,
               reset,
@@ -528,7 +529,7 @@ export function useStyleDrafts({
         }
         const documentKey = targetFrame.documentKey;
         const patch = historyPatch(current, value);
-        const result = await targetFrame.request('applyStyles', {
+        const result = await targetFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
           selector: target.selector,
           patch,
           route: page.route,
@@ -544,7 +545,7 @@ export function useStyleDrafts({
             if (bId === page.sceneId || !bFrame?.ready) continue;
             const bBoard = lookupBoard(boards, bId);
             if ((bBoard?.source?.service ?? null) !== sharedMeta.serviceId) continue;
-            await bFrame.request('applyStyles', {
+            await bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
               selector: target.selector,
               patch,
               route: bFrame.state.route,
@@ -658,7 +659,7 @@ export function useStyleDrafts({
 
   return {
     dismissSelection, inspecting, frame, element, anchorRect, refreshed, reapply, sharedCount,
-    selectParent: () => element?.canSelectParent && frame.request('canvas-select-parent'),
+    selectParent: () => element?.canSelectParent && frame.request(BRIDGE_COMMANDS.CANVAS_SELECT_PARENT),
     handoff, drafts, locate, edit, note, clear, pruneDeliveredForScene, notice, pending, restore,
     flush: () => Promise.all([queue.current.catch(() => {}), notePromise.current.catch(() => {})]),
     canUndo: history.undo.length > 0, canRedo: history.redo.length > 0,

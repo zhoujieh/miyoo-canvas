@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import test from 'node:test';
-import { handleOpenExternal } from '../open-external.mjs';
+import { handleOpenExternal } from '../src/open-external.mjs';
 
 const origin = 'http://miyoo.localhost:43123';
 

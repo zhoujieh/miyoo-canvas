@@ -18,26 +18,26 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../../../packages/server/control.mjs';
+} from '../../../packages/server/src/control.mjs';
 import {
   lockFilePath,
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
-} from '../../../packages/server/project-location.mjs';
-import { RUNTIME_VERSION } from '../../../packages/server/version.mjs';
-import { initProject } from '../init-project.mjs';
+} from '../../../packages/server/src/project-location.mjs';
+import { RUNTIME_VERSION } from '../../../packages/server/src/version.mjs';
+import { initProject } from '../src/init-project.mjs';
 import { resolvePreviewConfig } from '../../../scripts/preview.mjs';
 import {
   createServerController,
   ensureRuntimeDropped,
   resolveInitialTarget,
   SERVER_PORT,
-} from '../../../worker/main.mjs';
+} from '../../plugin/src/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const previewScript = fileURLToPath(new URL('../../../scripts/preview.mjs', import.meta.url));
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 
 async function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -353,7 +353,7 @@ test('Issue #40: 从未用过真实项目时打开自带示例，初始化真实
 
   const port = await getFreePort();
   const origin = canvasOriginFor(port);
-  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
   const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
   const prevHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = miyooHome;
@@ -497,7 +497,7 @@ test('Issue #40: 选项目优先级（工作区 > 运行中 > 锁 > 最近记录
 
   const port = await getFreePort();
   const origin = canvasOriginFor(port);
-  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
   const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
   const prevHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = miyooHome;
@@ -586,7 +586,7 @@ test('Issue #40 小问题 b: initProject 仅在 47631 端口写入最近项目�
 
   const tempPort = await getFreePort();
   const tempOrigin = canvasOriginFor(tempPort);
-  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
   const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
   const prevHome = process.env.MIYOO_HOME;
   const prevIdle = process.env.MIYOO_IDLE_MS;
@@ -675,7 +675,7 @@ test('Issue #53: 插件升级后跳过旧版示例并清理登记表，有真实
   const originReal = canvasOriginFor(portReal);
   const portFallback = await getFreePort();
   const originFallback = canvasOriginFor(portFallback);
-  const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+  const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
   const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
   const prevHome = process.env.MIYOO_HOME;
   const children = [];

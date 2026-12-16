@@ -1,2 +1,15 @@
 export { applyOverrides, effectiveEnum, SCHEMA_VERSION, validate, validateDocument } from './validate.mjs';
 export { mergePatchLayout, patch, read, StoreError, write } from './store.mjs';
+export {
+  BRIDGE_CHANNEL,
+  BRIDGE_COMMANDS,
+  BRIDGE_ENVELOPE_FIELDS,
+  BRIDGE_HOST_TYPES,
+  BRIDGE_INSPECTION_EVENTS,
+  BRIDGE_MESSAGE_CATALOG,
+  BRIDGE_PAGE_TYPES,
+  isKnownBridgeCommand,
+  isKnownBridgeHostType,
+  isKnownBridgeInspectionEvent,
+  isKnownBridgePageType,
+} from './bridge-messages.mjs';

@@ -1,23 +1,28 @@
-import { projectIdFor } from '../packages/server/project-location.mjs';
+import { projectIdFor } from '../packages/server/src/project-location.mjs';
 import { access, cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { startDemoFixtures } from '../examples/demo-shop/serve.mjs';
-import { prepareDemoProject } from './demo-project.mjs';
-import { start } from '../packages/server/server.mjs';
+import { prepareDemoFixtures, prepareDemoProject } from './demo-project.mjs';
+import { start } from '../packages/server/src/server.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const defaultPort = 47631;
 
-async function startInspectUpstream(denseDir) {
-  const inspectHtml = await readFile(path.join(denseDir, 'inspect.html'));
-  const upstream = http.createServer((request, response) => {
+export async function startInspectUpstream(copyDir) {
+  const upstream = http.createServer(async (request, response) => {
     const pathname = (request.url ?? '/').split('?')[0];
     if (pathname === '/inspect') {
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      response.end(inspectHtml);
+      try {
+        const inspectHtml = await readFile(path.join(copyDir, 'inspect.html'));
+        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        response.end(inspectHtml);
+      } catch {
+        response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        response.end('Not Found');
+      }
       return;
     }
     response.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -40,7 +45,7 @@ async function startInspectUpstream(denseDir) {
 }
 
 export async function prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin }) {
-  const sourceExample = path.join(repo, 'examples/dense-v0');
+  const sourceExample = path.join(repo, 'packages/canvas/test/fixtures/dense-v0');
 
   await rm(demoRoot, { recursive: true, force: true });
   await mkdir(profileDir, { recursive: true });
@@ -64,7 +69,7 @@ export async function prepareDenseDemo({ demoRoot, projectDir, profileDir, upstr
 }
 
 async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
-  const upstream = await startInspectUpstream(path.join(repo, 'examples/dense-v0'));
+  const upstream = await startInspectUpstream(projectDir);
   let app;
   try {
     await prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin: upstream.origin });
@@ -91,9 +96,12 @@ async function startShopDemo({ port, demoRoot, projectDir, profileDir, fixturePo
   let app;
   let prepared;
   try {
+    await rm(demoRoot, { recursive: true, force: true });
+    const fixturesDir = await prepareDemoFixtures({ demoRoot });
     fixtures = await startDemoFixtures({
       ...fixturePorts,
       autoFallback: true,
+      fixturesDir,
     });
 
     prepared = await prepareDemoProject({
@@ -102,6 +110,8 @@ async function startShopDemo({ port, demoRoot, projectDir, profileDir, fixturePo
       profileDir,
       webOrigin: fixtures.webOrigin,
       rawOrigin: fixtures.rawOrigin,
+      cleanDemoRoot: false,
+      copyFixtures: false,
     });
 
     app = await start({ project: projectDir, profile: profileDir, port });

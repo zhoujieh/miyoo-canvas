@@ -20,14 +20,14 @@ import {
   readServerLock,
   stopRunningServer,
   verifyLockHolder,
-} from '../control.mjs';
-import { lockFilePath } from '../project-location.mjs';
-import { start } from '../server.mjs';
-import { RUNTIME_VERSION } from '../version.mjs';
+} from '../src/control.mjs';
+import { lockFilePath } from '../src/project-location.mjs';
+import { start } from '../src/server.mjs';
+import { RUNTIME_VERSION } from '../src/version.mjs';
 
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const serverScript = fileURLToPath(new URL('../server.mjs', import.meta.url));
+const serverScript = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../../canvas/dist/', import.meta.url));
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -343,7 +343,7 @@ test('控制端升级期兼容：先探 miyoo.localhost，失败后回退旧主�
 
   // 3) 反向安全验证（P23c 规则不放宽）：旧主机名路径下若端口不一致或非画布脚本进程，绝不能 kill。
   const port3 = await getFreePort();
-  const wrongPortScript = path.join(tmp, 'wrong-port/packages/server/server.mjs');
+  const wrongPortScript = path.join(tmp, 'wrong-port/packages/server/src/server.mjs');
   await mkdir(path.dirname(wrongPortScript), { recursive: true });
   await writeFile(wrongPortScript, makeLegacyOnlyServerSource({ port: port3, reportedPort: port3 + 1 }), 'utf8');
   const wrongPortSrv = await spawnReadyChild(process.execPath, [wrongPortScript], children);
@@ -354,7 +354,7 @@ test('控制端升级期兼容：先探 miyoo.localhost，失败后回退旧主�
   const port4 = await getFreePort();
   const fakeSrv = await spawnReadyChild(
     process.execPath,
-    ['--input-type=module', '-e', makeLegacyOnlyServerSource({ port: port4 }), 'packages/server/server.mjs'],
+    ['--input-type=module', '-e', makeLegacyOnlyServerSource({ port: port4 }), 'packages/server/src/server.mjs'],
     children,
   );
   assert.equal(await isCanvasServerPid(fakeSrv.pid), false);
@@ -377,11 +377,10 @@ async function collectScanFiles(dir, skipDirs = new Set(['dist', 'node_modules']
   return files;
 }
 
-test('防回潮：packages/、worker/ 与 README.md 中除旧主机名回退常量外不得再出现旧画布域名', async () => {
+test('防回潮：packages/（含 plugin）与 README.md 中除旧主机名回退常量外不得再出现旧画布域名', async () => {
   const legacyNeedle = 'canvas' + '.localhost';
   const targets = [
     ...(await collectScanFiles(path.join(repoRoot, 'packages'))),
-    ...(await collectScanFiles(path.join(repoRoot, 'worker'))),
     path.join(repoRoot, 'README.md'),
   ];
 
@@ -398,6 +397,6 @@ test('防回潮：packages/、worker/ 与 README.md 中除旧主机名回退常�
   }
 
   assert.equal(hits.length, 1, `仅允许控制端旧主机名常量定义处出现 ${legacyNeedle}，实际命中: ${JSON.stringify(hits, null, 2)}`);
-  assert.equal(hits[0].rel, 'packages/server/control.mjs');
+  assert.equal(hits[0].rel, 'packages/server/src/control.mjs');
   assert.equal(hits[0].text, `export const LEGACY_CANVAS_HOSTNAME = '${legacyNeedle}';`);
 });

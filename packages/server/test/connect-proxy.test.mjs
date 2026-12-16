@@ -4,10 +4,10 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CANVAS_HOSTNAME } from '../control.mjs';
-import { profileDirFor, projectIdFor } from '../project-location.mjs';
-import { start } from '../server.mjs';
-import { parseLoopbackHttpUrl } from '../connect-proxy.mjs';
+import { CANVAS_HOSTNAME } from '../src/control.mjs';
+import { profileDirFor, projectIdFor } from '../src/project-location.mjs';
+import { start } from '../src/server.mjs';
+import { parseLoopbackHttpUrl } from '../src/connect-proxy.mjs';
 
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 
@@ -475,7 +475,7 @@ test('S3 与 N2：canvas 预检失败时不写入 profile.json，且仓库内不
   await assert.rejects(() => access(expectedProfileFile), { code: 'ENOENT' }, 'S3 预检失败后不得创建或遗留 profile.json');
 
   // N2：profileDir 指向仓库内尚未存在的嵌套子目录时，必须先 realpath 拒绝且不能创建目录。
-  const { handleConnectProxyRequest } = await import('../connect-proxy.mjs');
+  const { handleConnectProxyRequest } = await import('../src/connect-proxy.mjs');
   const nestedInRepo = path.join(project, 'uncreated-profile-dir', 'nested');
   const n2Res = await handleConnectProxyRequest({
     method: 'POST',

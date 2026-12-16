@@ -1,4 +1,4 @@
-import { projectIdFor } from '../../server/project-location.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -6,10 +6,10 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-const fixtureDir = new URL('../../../examples/fixtures/app-host/', import.meta.url);
+const fixtureDir = new URL('../test/fixtures/app-host/', import.meta.url);
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
 const inspector = '#canvas-inspector:not([inert])';

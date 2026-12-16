@@ -1,4 +1,4 @@
-import { projectIdFor } from '../../server/project-location.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -6,13 +6,13 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/p
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4c1');
 const shots = path.join(artifacts, 'shots');
 const visualShots = path.join(tmpdir(), 'miyoo-p4d', 'shots');
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const channel = 'miyoo-bridge/1';
 const plane = '.canvas-plane';
 const board = id => '[data-board="' + id + '"]';

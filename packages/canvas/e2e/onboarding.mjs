@@ -9,8 +9,8 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { stopRunningServer } from '../../server/control.mjs';
-import { lockFilePath, projectIdFor } from '../../server/project-location.mjs';
+import { stopRunningServer } from '../../server/src/control.mjs';
+import { lockFilePath, projectIdFor } from '../../server/src/project-location.mjs';
 import { withBrowser, waitFor } from './cdp.mjs';
 
 const execFileAsync = promisify(execFile);

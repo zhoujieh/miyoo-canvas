@@ -1,0 +1,73 @@
+/**
+ * 画板工作区「面板开关与快捷键」领域的纯逻辑函数（零读写副作用）。
+ */
+
+/**
+ * 计算点击场景菜单开关按钮时的状态迁移计划。
+ */
+export function resolveScenePanelToggle({
+  drawerLayout = false,
+  overlays = true,
+  temporaryScenes = false,
+  scenesExpanded = true,
+} = {}) {
+  if (drawerLayout) return { kind: 'drawer' };
+  if (!overlays) return { kind: 'desktop-show-workspace', nextExpanded: true };
+  return {
+    kind: 'desktop-set-expanded',
+    nextExpanded: temporaryScenes ? false : !scenesExpanded,
+  };
+}
+
+/**
+ * 计算快捷键或按钮切换所有浮层显隐时应派发给 workspaceVisibility reducer 的动作。
+ */
+export function resolveOverlayVisibilityAction({ temporaryScenes = false, drawerLayout = false } = {}) {
+  return temporaryScenes && !drawerLayout ? 'hide-overlays' : 'toggle-overlays';
+}
+
+/**
+ * 计算按下 Escape 退出检查器/多选/编辑模式时的决策分支。
+ */
+export function resolveEscapeInspectorPlan({
+  changeSheetOpen = false,
+  mode = 'preview',
+  selectedCount = 0,
+  inspectorOpen = false,
+} = {}) {
+  if (changeSheetOpen) {
+    return { action: 'close-change-sheet', handled: true };
+  }
+  if (mode === 'preview') {
+    if (selectedCount >= 2) {
+      return { action: 'clear-multi-selection', handled: true };
+    }
+    if (!inspectorOpen) {
+      return { action: 'noop', handled: false };
+    }
+    return { action: 'close-inspector', handled: true };
+  }
+  return {
+    action: 'exit-non-preview-mode',
+    clearBoard: mode === 'edit',
+    handled: true,
+  };
+}
+
+/**
+ * 仲裁撤销/重做操作应交由样式草稿、画板位置还是属性历史执行。
+ */
+export function resolveCanvasRestoreTarget({
+  historyPending = false,
+  boardMovesPending = false,
+  boardMovesOrder = undefined,
+  historyOrder = undefined,
+  hasStyleElement = false,
+  mode = 'preview',
+} = {}) {
+  if (historyPending || boardMovesPending) return 'busy';
+  if (boardMovesOrder === undefined) {
+    return hasStyleElement && mode === 'edit' ? 'styles' : 'history';
+  }
+  return boardMovesOrder > (historyOrder ?? -Infinity) ? 'boardMoves' : 'history';
+}

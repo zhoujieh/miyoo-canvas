@@ -1,13 +1,22 @@
 {
   "name": "@miyoo/server",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
+  "main": "./src/server.mjs",
+  "exports": {
+    ".": "./src/server.mjs",
+    "./control": "./src/control.mjs",
+    "./project-location": "./src/project-location.mjs",
+    "./version": "./src/version.mjs"
+  },
+  "files": ["src", "dist"],
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test"
+    "test": "node build.mjs && node --test"
   },
   "dependencies": {
-    "@miyoo/schema": "0.3.0"
+    "@miyoo/schema": "0.3.1"
   }
 }

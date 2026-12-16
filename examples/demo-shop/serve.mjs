@@ -21,7 +21,8 @@ const mimeTypes = {
 
 const defaultPromo = '满 199 减 20';
 
-function createFixtureServer(promo = defaultPromo) {
+function createFixtureServer(promo = defaultPromo, serveRoot = fixturesDir) {
+  const resolvedRoot = path.resolve(serveRoot);
   return http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (url.pathname === '/favicon.ico') return res.writeHead(204).end();
@@ -33,8 +34,8 @@ function createFixtureServer(promo = defaultPromo) {
     }
 
     const rel = url.pathname === '/' ? 'home.html' : url.pathname.replace(/^\/+/, '');
-    const filePath = path.resolve(fixturesDir, rel);
-    if (!filePath.startsWith(fixturesDir + path.sep)) {
+    const filePath = path.resolve(resolvedRoot, rel);
+    if (!filePath.startsWith(resolvedRoot + path.sep)) {
       return res.writeHead(403).end('Forbidden');
     }
     try {
@@ -125,11 +126,13 @@ export async function startDemoFixtures({
   canvasOrigin,
   autoFallback = false,
   keepBusy = false,
+  fixturesDir: serveDir = fixturesDir,
 } = {}) {
-  const webServer = createFixtureServer();
-  const rawServer = createFixtureServer();
-  const previewAServer = createFixtureServer('满 199 减 30');
-  const previewBServer = createFixtureServer('满 299 减 50');
+  const resolvedFixturesDir = path.resolve(serveDir);
+  const webServer = createFixtureServer(defaultPromo, resolvedFixturesDir);
+  const rawServer = createFixtureServer(defaultPromo, resolvedFixturesDir);
+  const previewAServer = createFixtureServer('满 199 减 30', resolvedFixturesDir);
+  const previewBServer = createFixtureServer('满 299 减 50', resolvedFixturesDir);
   const servers = [webServer, rawServer, previewAServer, previewBServer];
 
   let webOrigin;
@@ -200,6 +203,7 @@ export async function startDemoFixtures({
   }
 
   return {
+    fixturesDir: resolvedFixturesDir,
     webOrigin,
     rawOrigin,
     previewAOrigin,
@@ -222,6 +226,7 @@ async function runCli() {
       'raw-port': { type: 'string', default: '4174' },
       'preview-a-port': { type: 'string', default: '4175' },
       'preview-b-port': { type: 'string', default: '4176' },
+      'fixtures-dir': { type: 'string' },
       canvas: { type: 'string' },
     },
   });
@@ -231,6 +236,7 @@ async function runCli() {
     rawPort: values['raw-port'],
     previewAPort: values['preview-a-port'],
     previewBPort: values['preview-b-port'],
+    fixturesDir: values['fixtures-dir'],
     canvasOrigin: values.canvas,
     autoFallback: false,
   });

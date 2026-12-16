@@ -1,0 +1,106 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
+import { buildRefreshAcceptanceSnapshot } from '../inspector/change-sheet-model.mjs';
+import { createDebouncedSceneRefresher, createDoneSceneTracker } from '../inspector/use-change-sheet';
+import { waitForFrame } from '../review/canvas-review';
+import {
+  addBoardIdToSet,
+  collectSuppressedAnnotationBoardIds,
+  pickRefreshTargetSceneId,
+  removeBoardIdFromSet,
+} from './board-refresh-model.mjs';
+
+/**
+ * 画板工作区「画板刷新」状态领域 hook：管理刷新中画板状态、静默防抖刷新与标注暂隐同步。
+ */
+export function useBoardRefresh({
+  bridges,
+  changeSheet,
+  styles,
+  board,
+  scene,
+  agents,
+}) {
+  const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => new Set());
+  const refreshSceneRef = useRef(null);
+  const doneSceneTrackerRef = useRef(null);
+  const sceneRefresherRef = useRef(null);
+
+  async function refreshScene(targetSceneId, { silent = false } = {}) {
+    const frame = bridges.get(targetSceneId);
+    if (!frame?.ready) {
+      bridges.invalidateSnapshots?.(targetSceneId);
+      return;
+    }
+    setRefreshingBoardIds(prev => addBoardIdToSet(prev, targetSceneId));
+    try {
+      const { scrollX: x, scrollY: y } = frame.state;
+      const snapshot = buildRefreshAcceptanceSnapshot(changeSheet.state, { sceneId: targetSceneId });
+      styles.pruneDeliveredForScene(targetSceneId, snapshot.unsentDrafts);
+      const previousKey = frame.documentKey;
+      const selector = targetSceneId === board?.id ? styles.element?.selector : null;
+      const activeBefore = silent && typeof document !== 'undefined' ? document.activeElement : null;
+      const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
+      const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
+      bridges.invalidateSnapshots?.(targetSceneId);
+      await frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
+      const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
+      if (!next) return;
+      if (selector) await next.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector }).catch(() => {});
+      await next.request(BRIDGE_COMMANDS.SCROLL_TO, { x, y }).catch(() => {});
+      if (silent && editingBefore && activeBefore && document.contains(activeBefore) && document.activeElement !== activeBefore) {
+        activeBefore.focus?.({ preventScroll: true });
+      }
+    } finally {
+      setRefreshingBoardIds(prev => removeBoardIdFromSet(prev, targetSceneId));
+    }
+  }
+
+  refreshSceneRef.current = refreshScene;
+
+  async function handleRefreshCurrentPage() {
+    const targetSceneId = pickRefreshTargetSceneId({
+      boardId: board?.id,
+      sceneBoards: scene.boards,
+      changeItems: changeSheet.state.items,
+    });
+    await refreshScene(targetSceneId);
+  }
+
+  useEffect(() => {
+    const refresher = createDebouncedSceneRefresher(
+      targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true }),
+      300,
+    );
+    sceneRefresherRef.current = refresher;
+    return () => {
+      refresher.clear();
+      if (sceneRefresherRef.current === refresher) sceneRefresherRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!changeSheet.loaded) return;
+    doneSceneTrackerRef.current ??= createDoneSceneTracker();
+    const sceneIds = doneSceneTrackerRef.current({
+      loaded: changeSheet.loaded,
+      items: changeSheet.state.items,
+    });
+    for (const targetSceneId of sceneIds) {
+      sceneRefresherRef.current?.schedule(targetSceneId);
+    }
+  }, [changeSheet.loaded, changeSheet.state.items]);
+
+  const suppressedAnnotationBoardIds = useMemo(() => collectSuppressedAnnotationBoardIds({
+    refreshingBoardIds,
+    agents,
+    changeItems: changeSheet.state?.items,
+  }), [refreshingBoardIds, agents, changeSheet.state?.items]);
+
+  return {
+    refreshingBoardIds,
+    refreshScene,
+    handleRefreshCurrentPage,
+    suppressedAnnotationBoardIds,
+  };
+}

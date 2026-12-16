@@ -4,7 +4,7 @@
       "command": "sh",
       "args": [
         "-c",
-        "export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; exec node packages/mcp/server.mjs --dev-only"
+        "export PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; exec node packages/mcp/src/server.mjs --dev-only"
       ]
     }
   }

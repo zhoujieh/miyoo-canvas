@@ -1,0 +1,328 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { SCHEMA_VERSION } from '@miyoo/schema';
+import { expectedOrcaAgentId as agentsExpectedOrcaAgentId } from '../src/agents.mjs';
+import {
+  agentAckChanges,
+  agentGetChanges,
+  agentReportChanges,
+  derivePersistedBoardOwners,
+  notifyChanges,
+} from '../src/changes.mjs';
+import { resolveDispatchRouting } from '../src/changes-delivery.mjs';
+import {
+  createOrcaHostAdapter,
+  expectedOrcaAgentId,
+  FORBIDDEN_HOST_REQUEST_KEYS,
+  resolveHostAdapter,
+} from '../src/host-wakeup.mjs';
+import { projectIdFor } from '../src/project-location.mjs';
+
+async function setupIsolatedDeliveryEnv(t) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-delivery-boundary-')));
+  const projectDir = path.join(root, 'repo');
+  const canvasDir = path.join(projectDir, 'canvas');
+  const miyooHome = path.join(root, 'miyoo-home');
+  const projectId = projectIdFor(projectDir);
+  const profileDir = path.join(miyooHome, 'projects', projectId);
+
+  await mkdir(canvasDir, { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+
+  await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: 'Delivery Boundary Test',
+    scenes: [{ id: 'scene-main', title: 'Main', source: { kind: 'url', service: 'app-web', path: '/' } }],
+  }, null, 2));
+
+  await writeFile(path.join(canvasDir, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [
+      {
+        id: 'ann-1',
+        scene: 'scene-main',
+        point: { x: 0.4, y: 0.5 },
+        text: '调整按钮间距',
+        author: 'Reviewer',
+        createdAt: '2026-12-15T10:00:00.000Z',
+        status: 'open',
+      },
+    ],
+  }, null, 2));
+
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: 'Delivery Boundary Test',
+  }, null, 2));
+
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return { projectDir, profileDir, projectId };
+}
+
+test('Orca 适配器收口身份推导、回执校验、调用方鉴权与旧简版 Mock 兼容性', async () => {
+  const sessionId = 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  assert.equal(expectedOrcaAgentId(sessionId), agentsExpectedOrcaAgentId(sessionId));
+  assert.ok(FORBIDDEN_HOST_REQUEST_KEYS.includes('sessionId'));
+  assert.ok(FORBIDDEN_HOST_REQUEST_KEYS.includes('orcaSessionId'));
+
+  const orcaAdapter = createOrcaHostAdapter();
+  assert.equal(orcaAdapter.defaultHost, 'orca');
+  assert.equal(orcaAdapter.supportsHost('orca'), true);
+  assert.equal(orcaAdapter.supportsHost('custom-thread'), false);
+  assert.equal(orcaAdapter.isWakeableAgent({ agentId: 'a1' }), false);
+  assert.equal(orcaAdapter.isWakeableAgent({ agentId: 'a1', sessionId }), true);
+
+  const unavailable = orcaAdapter.resolveConnectedTarget({ agentId: 'a1', name: 'Worker' });
+  assert.equal(unavailable.ok, false);
+  assert.equal(unavailable.reason, 'channel_unavailable');
+
+  const resolved = orcaAdapter.resolveConnectedTarget({ agentId: 'a1', name: 'Worker', sessionId });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.host, 'orca');
+  assert.equal(resolved.targetAddress, sessionId);
+  assert.equal(orcaAdapter.getTargetCacheKey(resolved), `${sessionId}:local`);
+
+  // 旧简版适配器（仅提供 name/inspectSession/send）应无缝桥接到 inspectTarget/sendToTarget
+  const inspectCalls = [];
+  const sendCalls = [];
+  const legacyWrapped = resolveHostAdapter({
+    name: 'orca',
+    async inspectSession(args) {
+      inspectCalls.push(args);
+      return { ok: true, verified: true };
+    },
+    async send(args) {
+      sendCalls.push(args);
+      return { ok: true, accepted: true, requestId: 'req-legacy-1' };
+    },
+  });
+  assert.equal(legacyWrapped.canSend, true);
+  assert.equal(legacyWrapped.canInspectTarget, true);
+  assert.equal(legacyWrapped.supportsHost('orca'), true);
+  assert.equal(legacyWrapped.supportsHost('other'), false);
+  await legacyWrapped.inspectTarget(resolved);
+  await legacyWrapped.sendToTarget(resolved, { text: 'hello', retryRequestId: 'retry-1' });
+  assert.deepEqual(inspectCalls, [{ sessionId, environment: 'local' }]);
+  assert.deepEqual(sendCalls, [{ sessionId, text: 'hello', environment: 'local', now: false, retryRequestId: 'retry-1' }]);
+
+  const disabledWrapped = resolveHostAdapter(null);
+  assert.equal(disabledWrapped.canSend, false);
+  assert.equal(disabledWrapped.canInspectTarget, false);
+  assert.equal(typeof disabledWrapped.deriveOwnerIdentity, 'function');
+  assert.equal(typeof disabledWrapped.authorizeCaller, 'function');
+});
+
+test('自定义非 Orca 宿主适配器无需 sessionId 即可完成投递、归属推导与接单回执全链路', async t => {
+  const { projectDir, profileDir } = await setupIsolatedDeliveryEnv(t);
+  const inspected = [];
+  const delivered = [];
+
+  const customAdapter = {
+    name: 'custom-thread',
+    defaultHost: 'custom-thread',
+    supportsHost(host) {
+      return host === 'custom-thread';
+    },
+    isWakeableAgent(agent) {
+      return Boolean(agent?.threadId);
+    },
+    resolveConnectedTarget(agent) {
+      if (!agent?.threadId) {
+        return { ok: false, reason: 'channel_unavailable', message: '缺少 threadId' };
+      }
+      return {
+        ok: true,
+        agentId: agent.agentId,
+        agentLabel: agent.name || agent.agentId,
+        host: 'custom-thread',
+        targetAddress: agent.threadId,
+        environment: 'cloud',
+        now: false,
+      };
+    },
+    resolveBatchBinding() {
+      return { ok: false, reason: 'unbound', message: '未静态绑定' };
+    },
+    hasTargetAddress(routing) {
+      return Boolean(routing?.targetAddress);
+    },
+    getTargetCacheKey(routing) {
+      return routing?.targetAddress ? `${routing.targetAddress}:${routing.environment ?? ''}` : null;
+    },
+    matchesDeliveryReceipt(receipt, routing) {
+      return Boolean(receipt && receipt.targetAddress === routing?.targetAddress);
+    },
+    buildReceiptTarget(routing) {
+      return {
+        host: routing.host,
+        targetAddress: routing.targetAddress,
+        agentId: routing.agentId,
+        environment: routing.environment ?? null,
+        now: Boolean(routing.now),
+      };
+    },
+    canReplayDelivery(receipt, { caller, routing, payloadHash, textHash } = {}) {
+      return Boolean(
+        receipt?.requestId
+        && receipt.caller === caller
+        && receipt.host === routing?.host
+        && receipt.targetAddress === routing?.targetAddress
+        && receipt.payloadHash === payloadHash
+        && receipt.textHash === textHash,
+      );
+    },
+    deriveOwnerIdentity({ batch, receipt } = {}) {
+      const agentId = batch?.agentId ?? receipt?.agentId ?? null;
+      return { agentId, extraFields: null };
+    },
+    extractOwnerAgentIds(owner) {
+      return owner?.agentId ? [owner.agentId] : [];
+    },
+    canMatchBatchCandidate({ batch, trustedCaller } = {}) {
+      return Boolean(batch?.agentId && trustedCaller?.agentId && batch.agentId === trustedCaller.agentId);
+    },
+    matchBatchIdentity({ batch, trustedCaller } = {}) {
+      if (!batch?.agentId || batch.agentId !== trustedCaller?.agentId) return null;
+      return {
+        ok: true,
+        agentId: batch.agentId,
+        agentLabel: batch.agentLabel || batch.agentId,
+        host: 'custom-thread',
+        targetAddress: trustedCaller.threadId ?? null,
+        environment: 'cloud',
+        now: false,
+      };
+    },
+    authorizeCaller({ trustedCaller, dynamicMatch } = {}) {
+      if (!trustedCaller?.agentId) {
+        return { ok: false, status: 403, code: 'CALLER_IDENTITY_REQUIRED', message: '缺少 agentId' };
+      }
+      if (dynamicMatch && dynamicMatch.agentId === trustedCaller.agentId) {
+        return { ok: true, agent: dynamicMatch };
+      }
+      return { ok: false, status: 403, code: 'UNBOUND', message: '未匹配动态批次' };
+    },
+    async inspectTarget(routing) {
+      inspected.push(routing.targetAddress);
+      return { ok: true, verified: true };
+    },
+    async sendToTarget(routing, { text }) {
+      delivered.push({ targetAddress: routing.targetAddress, text });
+      return { ok: true, accepted: true, requestId: 'thread-req-001' };
+    },
+  };
+
+  const connectedAgents = [
+    { agentId: 'custom-agent-1', name: 'Thread Worker', threadId: 'thread://room-42' },
+  ];
+  const notifyRes = await notifyChanges({
+    projectDir,
+    profileDir,
+    hostAdapter: customAdapter,
+    connectedAgents,
+  });
+
+  assert.equal(notifyRes.ok, true);
+  assert.equal(notifyRes.statusCode, 200);
+  assert.equal(notifyRes.deliveryState, 'notified');
+  assert.deepEqual(inspected, ['thread://room-42']);
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].targetAddress, 'thread://room-42');
+  assert.equal(notifyRes.boardOwners?.['scene-main']?.agentId, 'custom-agent-1');
+
+  const owners = derivePersistedBoardOwners({ doc: notifyRes.data, hostAdapter: customAdapter });
+  assert.equal(owners['scene-main']?.agentId, 'custom-agent-1');
+
+  const trustedCaller = { agentId: 'custom-agent-1', threadId: 'thread://room-42' };
+  const got = await agentGetChanges({
+    projectDir,
+    profileDir,
+    agentId: 'custom-agent-1',
+    batchId: notifyRes.batchId,
+    trustedCaller,
+    hostAdapter: customAdapter,
+  });
+  assert.equal(got.batch.batchId, notifyRes.batchId);
+  assert.equal(got.batch.items.length, 1);
+
+  const acked = await agentAckChanges({
+    projectDir,
+    profileDir,
+    agentId: 'custom-agent-1',
+    batchId: notifyRes.batchId,
+    payloadHash: notifyRes.batch.payloadHash,
+    trustedCaller,
+    hostAdapter: customAdapter,
+  });
+  assert.equal(acked.status, 'acked');
+
+  const reported = await agentReportChanges({
+    projectDir,
+    profileDir,
+    agentId: 'custom-agent-1',
+    batchId: notifyRes.batchId,
+    results: [{
+      id: got.batch.items[0].id,
+      revision: got.batch.items[0].revision,
+      note: '已按线程适配器完成调整',
+    }],
+    trustedCaller,
+    hostAdapter: customAdapter,
+  });
+  assert.equal(reported.ok, true);
+  assert.equal(reported.nextStatus, 'done');
+});
+
+test('resolveDispatchRouting 按工作区、持久化归属、已拥有画板与最近画板顺序消歧', () => {
+  const adapter = resolveHostAdapter({
+    name: 'mock',
+    isWakeableAgent: agent => Boolean(agent?.endpoint),
+    resolveConnectedTarget: agent => ({ ok: true, agentId: agent.agentId, host: 'mock', targetAddress: agent.endpoint }),
+    resolveBatchBinding: () => ({ ok: false, reason: 'unbound', message: '未绑定' }),
+    extractOwnerAgentIds: owner => (owner?.agentId ? [owner.agentId] : []),
+  });
+
+  const a1 = { agentId: 'a1', endpoint: 'ep-1', working: true, workingBoardId: 'b-home', ownedBoardIds: ['b-other'] };
+  const a2 = { agentId: 'a2', endpoint: 'ep-2', working: false, ownedBoardIds: ['b-detail'], lastBoardId: 'b-last' };
+
+  const byWorking = resolveDispatchRouting({
+    projectId: 'p1',
+    items: [{ id: 'i1', sceneId: 'b-home', boardId: 'b-home' }],
+    connectedAgents: [a1, a2],
+    hostAdapter: adapter,
+  });
+  assert.equal(byWorking.ok, true);
+  assert.equal(byWorking.agentId, 'a1');
+
+  const byOwner = resolveDispatchRouting({
+    projectId: 'p1',
+    items: [{ id: 'i2', sceneId: 'b-persisted', boardId: 'b-persisted' }],
+    connectedAgents: [a1, a2],
+    boardOwners: { 'b-persisted': { agentId: 'a2' } },
+    hostAdapter: adapter,
+  });
+  assert.equal(byOwner.ok, true);
+  assert.equal(byOwner.agentId, 'a2');
+
+  const byOwned = resolveDispatchRouting({
+    projectId: 'p1',
+    items: [{ id: 'i3', sceneId: 'b-detail', boardId: 'b-detail' }],
+    connectedAgents: [a1, a2],
+    hostAdapter: adapter,
+  });
+  assert.equal(byOwned.ok, true);
+  assert.equal(byOwned.agentId, 'a2');
+
+  const ambiguous = resolveDispatchRouting({
+    projectId: 'p1',
+    items: [{ id: 'i4', sceneId: 'b-unknown', boardId: 'b-unknown' }],
+    connectedAgents: [a1, a2],
+    hostAdapter: adapter,
+  });
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.reason, 'ambiguous');
+});

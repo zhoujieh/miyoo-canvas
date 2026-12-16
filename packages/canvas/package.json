@@ -1,7 +1,8 @@
 {
   "name": "@miyoo/canvas",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",

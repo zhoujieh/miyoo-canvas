@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { crc32 } from 'node:zlib';
-import { start } from '../server.mjs';
+import { start } from '../src/server.mjs';
 
-const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
+const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const scene = 'review-order';
 const boardTitle = title => ({ scene, changes: { title } });
 

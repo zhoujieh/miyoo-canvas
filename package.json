@@ -1,7 +1,8 @@
 {
   "name": "miyoo-ux-canvas",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -10,10 +11,11 @@
     "packages/schema",
     "packages/canvas",
     "packages/server",
-    "packages/mcp"
+    "packages/mcp",
+    "packages/plugin"
   ],
   "scripts": {
-    "build": "npm run build -w @miyoo/canvas && npm run build -w @miyoo/server && npm run build -w @miyoo/mcp",
+    "build": "npm run build -w @miyoo/canvas && npm run build -w @miyoo/server && npm run build -w @miyoo/mcp && npm run build -w @miyoo/plugin",
     "test": "npm test --workspaces --if-present && node scripts/check-repo-conventions.mjs && node --test scripts/*.test.mjs",
     "test:docs": "node --test scripts/check-docs.test.mjs",
     "test:e2e": "npm run test:e2e:full",
@@ -21,19 +23,22 @@
     "test:e2e:full": "npm run build && node packages/canvas/e2e/runner.mjs --full",
     "test:e2e:only": "npm run build && node packages/canvas/e2e/runner.mjs --only",
     "test:e2e:tier": "npm run build && node packages/canvas/e2e/runner.mjs --tier",
-    "start": "node packages/server/server.mjs",
-    "mcp": "node packages/mcp/server.mjs",
+    "start": "node packages/server/src/server.mjs",
+    "mcp": "node packages/mcp/src/server.mjs",
     "preview": "node scripts/preview.mjs",
     "demo": "node scripts/demo.mjs",
     "demo:dense": "node scripts/demo.mjs --dense",
     "check:decoupled": "node scripts/check-decoupled.mjs",
-    "check:conventions": "node scripts/check-repo-conventions.mjs --check-dist",
+    "check:conventions": "node scripts/check-repo-conventions.mjs",
+    "check:conventions:dist": "node scripts/check-repo-conventions.mjs --check-dist",
     "check:docs": "node scripts/check-docs.mjs",
     "check:provenance": "node packages/canvas/check-provenance.mjs",
-    "lint": "npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && node scripts/mcp-guide.mjs",
+    "check:file-size": "node scripts/check-file-size.mjs",
+    "lint": "npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && node scripts/mcp-guide.mjs",
     "workflow": "node scripts/workflow.mjs",
     "generate:guide": "node scripts/mcp-guide.mjs --write",
-    "release:bump": "node scripts/release-bump.mjs"
+    "release:bump": "node scripts/release-bump.mjs",
+    "release:branch": "node scripts/release-branch.mjs"
   },
   "devDependencies": {
     "@astryxdesign/theme-stone": "0.7.11"

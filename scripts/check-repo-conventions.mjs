@@ -11,7 +11,7 @@ const channelPattern = /^miyoo-[a-z0-9-]+\/\d+$/;
 const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
 const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
 const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
-const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/'];
+const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/', 'packages/*/dist/'];
 const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
@@ -112,6 +112,12 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           version: wsPkg.dependencies['@miyoo/schema'],
         });
       }
+      if (wsPkg.dependencies && Object.hasOwn(wsPkg.dependencies, '@miyoo/server')) {
+        versionEntries.push({
+          label: `${wsDir}/package.json dependencies["@miyoo/server"]`,
+          version: wsPkg.dependencies['@miyoo/server'],
+        });
+      }
     }
   }
   for (const wsDir of WORKSPACE_DIRS) {
@@ -131,6 +137,12 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
         version: wsPkg.dependencies['@miyoo/schema'],
       });
     }
+    if (wsPkg.dependencies && Object.hasOwn(wsPkg.dependencies, '@miyoo/server')) {
+      versionEntries.push({
+        label: `${wsDir}/package.json dependencies["@miyoo/server"]`,
+        version: wsPkg.dependencies['@miyoo/server'],
+      });
+    }
   }
 
   const gitignorePath = path.join(rootDir, '.gitignore');
@@ -144,7 +156,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   }
 
   const pluginPath = path.join(rootDir, 'orca-plugin.json');
-  const versionJsPath = path.join(rootDir, 'packages/server/version.mjs');
+  const versionJsPath = path.join(rootDir, 'packages/server/src/version.mjs');
   if (existsSync(pluginPath)) {
     const plugin = readJson(pluginPath);
     if (plugin.id !== 'miyoo-ux-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-ux-canvas，实际为 ${plugin.id}`);
@@ -169,9 +181,9 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   if (existsSync(versionJsPath)) {
     const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(versionJsPath, 'utf8'));
     if (vMatch) {
-      versionEntries.push({ label: 'packages/server/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
+      versionEntries.push({ label: 'packages/server/src/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
     } else {
-      errors.push('packages/server/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
+      errors.push('packages/server/src/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
     }
   }
 
@@ -205,6 +217,9 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           if (lp.dependencies && Object.hasOwn(lp.dependencies, '@miyoo/schema') && lp.dependencies['@miyoo/schema'] !== expectedVersion) {
             errors.push(`package-lock.json packages["${wsDir}"].dependencies["@miyoo/schema"] (${lp.dependencies['@miyoo/schema']}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
           }
+          if (lp.dependencies && Object.hasOwn(lp.dependencies, '@miyoo/server') && lp.dependencies['@miyoo/server'] !== expectedVersion) {
+            errors.push(`package-lock.json packages["${wsDir}"].dependencies["@miyoo/server"] (${lp.dependencies['@miyoo/server']}) 与源码版本 (${expectedVersion}) 不一致，请运行 npm run release:bump -- ${bumpHint}`);
+          }
         }
       }
     }
@@ -221,13 +236,13 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           errors.push('代码文件或目录名非小写 kebab-case：packages/' + pkg.name + '/' + entry.name);
         }
       }
-      for (const sub of ['src', 'test', 'audit', 'e2e', 'schema']) {
+      for (const sub of ['src', 'test', 'audit', 'e2e', 'schema', 'panels']) {
         const target = path.join(rootDir, 'packages', pkg.name, sub);
         if (existsSync(target)) codeRoots.push([`packages/${pkg.name}/${sub}`, target]);
       }
     }
   }
-  for (const top of ['scripts', 'worker']) {
+  for (const top of ['scripts']) {
     const target = path.join(rootDir, top);
     if (existsSync(target)) codeRoots.push([top, target]);
   }
@@ -239,7 +254,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
 
-  const scanRoots = ['packages', 'scripts', 'worker', 'examples']
+  const scanRoots = ['packages', 'scripts', 'examples']
     .filter(d => existsSync(path.join(rootDir, d)))
     .flatMap(d => walkFiles(path.join(rootDir, d)).map(rel => `${d}/${rel}`));
   for (const rootFile of ['package.json', 'orca-plugin.json']) {
@@ -250,7 +265,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     const text = readFileSync(path.join(rootDir, rel), 'utf8');
     if (text.includes(forbiddenHome)) errors.push(`代码中出现本机用户目录前缀：${rel}`);
     if (text.includes(forbiddenPrivTmp)) errors.push(`代码中出现硬编码本机临时路径前缀：${rel}`);
-    if (/^(?:packages|scripts|worker)\//.test(rel) && /\.(?:mjs|js|jsx)$/.test(rel)) {
+    if (/^(?:packages|scripts)\//.test(rel) && /\.(?:mjs|js|jsx)$/.test(rel)) {
       for (const m of text.matchAll(/\bX-Miyoo-[A-Za-z0-9-]+\b/g)) {
         if (!headerPattern.test(m[0])) errors.push(`HTTP 头不符合 X-Miyoo-* 命名规范：${rel} -> ${m[0]}`);
       }
@@ -262,7 +277,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           errors.push(`系统临时目录前缀必须为 miyoo-：${rel} -> ${m[1]}`);
         }
       }
-      if (/^packages\/server\/[^/]+\.(?:mjs|js)$/.test(rel)) {
+      if (/^packages\/server\/src\/.+\.(?:mjs|js)$/.test(rel)) {
         for (const m of text.matchAll(/['"](\/api\/[^'"?#]+)/g)) {
           if (!apiRoutePattern.test(m[1])) errors.push(`HTTP API 路径不符合小写 kebab-case 规范：${rel} -> ${m[1]}`);
         }
@@ -270,21 +285,40 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
 
-  const mcpServerPath = path.join(rootDir, 'packages/mcp/server.mjs');
-  if (existsSync(mcpServerPath)) {
-    const mcpText = readFileSync(mcpServerPath, 'utf8');
-    for (const m of mcpText.matchAll(/\btool\(\s*['"]([^'"]+)['"]/g)) {
-      if (!mcpToolPattern.test(m[1])) errors.push(`MCP 工具名不符合 miyoo_<snake_case> 规范：${m[1]}`);
-    }
-    const promptsBlock = /\bconst\s+prompts\s*=\s*\[([\s\S]*?)\];/.exec(mcpText);
-    if (promptsBlock) {
-      for (const m of promptsBlock[1].matchAll(/\{\s*name:\s*['"]([^'"]+)['"]/g)) {
-        if (!mcpPromptPattern.test(m[1])) errors.push(`MCP Prompt 名不能带 miyoo_ 前缀且须小写：${m[1]}`);
+  const mcpSrcDir = path.join(rootDir, 'packages/mcp/src');
+  if (existsSync(mcpSrcDir)) {
+    for (const rel of walkFiles(mcpSrcDir)) {
+      if (!rel.endsWith('.mjs')) continue;
+      const mcpText = readFileSync(path.join(mcpSrcDir, rel), 'utf8');
+      for (const m of mcpText.matchAll(/\btool\(\s*['"]([^'"]+)['"]/g)) {
+        if (!mcpToolPattern.test(m[1])) errors.push(`MCP 工具名不符合 miyoo_<snake_case> 规范：${m[1]}`);
+      }
+      const promptsBlock = /\bconst\s+prompts\s*=\s*\[([\s\S]*?)\];/.exec(mcpText);
+      if (promptsBlock) {
+        for (const m of promptsBlock[1].matchAll(/\{\s*name:\s*['"]([^'"]+)['"]/g)) {
+          if (!mcpPromptPattern.test(m[1])) errors.push(`MCP Prompt 名不能带 miyoo_ 前缀且须小写：${m[1]}`);
+        }
       }
     }
   }
 
   if (checkDist) {
+    const requiredDistTriples = [
+      ['packages/server/package.json', 'packages/server/src/server.mjs', 'packages/server/dist/server.mjs'],
+      ['packages/server/package.json', 'packages/server/src/bridge/index.js', 'packages/server/dist/bridge.js'],
+      ['packages/mcp/package.json', 'packages/mcp/src/server.mjs', 'packages/mcp/dist/mcp-stdio.mjs'],
+      ['packages/mcp/package.json', 'packages/mcp/src/server.mjs', 'packages/mcp/dist/runtime-manifest.json'],
+      ['packages/canvas/package.json', 'packages/canvas/src/workspace.jsx', 'packages/canvas/dist/index.html'],
+      ['packages/canvas/package.json', 'packages/canvas/src/workspace.jsx', 'packages/canvas/dist/workspace.js'],
+      ['packages/canvas/package.json', 'packages/canvas/src/workspace.jsx', 'packages/canvas/dist/workspace.css'],
+      ['packages/plugin/package.json', 'packages/plugin/src/main.mjs', 'packages/plugin/dist/main.mjs'],
+      ['packages/plugin/package.json', 'packages/plugin/src/update-runner.mjs', 'packages/plugin/dist/update-runner.mjs'],
+    ];
+    for (const [pkgRel, srcRel, distRel] of requiredDistTriples) {
+      if (existsSync(path.join(rootDir, pkgRel)) && existsSync(path.join(rootDir, srcRel)) && !existsSync(path.join(rootDir, distRel))) {
+        errors.push(`缺少构建产物 ${distRel}，请运行 npm run build`);
+      }
+    }
     const guideSrc = path.join(rootDir, 'packages/mcp/guide.md');
     const guideDist = path.join(rootDir, 'packages/mcp/dist/guide.md');
     if (existsSync(guideSrc) && (!existsSync(guideDist) || sha256File(guideSrc) !== sha256File(guideDist))) {

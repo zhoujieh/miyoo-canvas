@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const smoke = process.argv.includes('--smoke');
 const artifacts = path.join(tmpdir(), 'miyoo-p3');
 const shots = path.join(artifacts, 'shots');
 const fixShots = path.join(tmpdir(), 'miyoo-p3-fix', 'shots');
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const meta = 4, shift = 8, alt = 1, ctrl = 2;
 const scene = '[data-board="review-order"]';
 const titleButton = scene + ' .board-title';

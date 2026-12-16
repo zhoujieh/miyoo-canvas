@@ -5,11 +5,11 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { serve } from '../server.mjs';
-import { expectedOrcaAgentId } from '../../server/agents.mjs';
-import { start } from '../../server/server.mjs';
-import { hashDeliveryPayload } from '../../server/host-wakeup.mjs';
-import { profileDirFor, projectIdFor } from '../../server/project-location.mjs';
+import { serve } from '../src/server.mjs';
+import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { start } from '../../server/src/server.mjs';
+import { hashDeliveryPayload } from '../../server/src/host-wakeup.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
 
 async function sendRpc(input, output, message) {
   return new Promise(resolve => {
@@ -45,7 +45,7 @@ test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动�
   const miyooHome = path.join(temp, 'home');
   process.env.MIYOO_HOME = miyooHome;
   const projRaw = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), projRaw, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
   const proj = await realpath(projRaw);
 
   const sessionId = 'orca_session_id:aaaa1111-2222-4333-8444-555566667777';

@@ -3,12 +3,13 @@
   "execution": "trusted-worker",
   "id": "miyoo-ux-canvas",
   "name": "MiYoo ux Canvas",
-  "version": "0.3.0",
+  "version": "0.3.1",
+  "license": "Apache-2.0",
   "description": "面向 AI Coding 与全链路产品的可视化交互画布：本地服务、MCP 接入与按需增量建板。",
   "icon": "assets/icon-512.png",
   "engines": { "orca": ">=1.4.276" },
   "pluginApi": 1,
-  "main": "worker/main.mjs",
+  "main": "packages/plugin/src/main.mjs",
   "capabilities": [{ "kind": "workspace:read" }],
   "contributes": {
     "panels": [
@@ -20,7 +21,7 @@
           "viewBox": "0 0 24 24",
           "mode": "fill"
         },
-        "entry": "worker/panel.tsx",
+        "entry": "packages/plugin/panels/panel.tsx",
         "ui": "components"
       }
     ],

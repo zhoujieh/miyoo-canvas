@@ -19,7 +19,7 @@ import {
   recordRecentProject,
   stopLegacyProbeIfPresent,
   stopRunningServer,
-} from '../control.mjs';
+} from '../src/control.mjs';
 import {
   legacyLockFilePath,
   legacyProbeLockFilePath,
@@ -27,12 +27,12 @@ import {
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
-} from '../project-location.mjs';
-import { acquireLock, start } from '../server.mjs';
-import { RUNTIME_VERSION } from '../version.mjs';
+} from '../src/project-location.mjs';
+import { acquireLock, start } from '../src/server.mjs';
+import { RUNTIME_VERSION } from '../src/version.mjs';
 
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
-const serverScript = fileURLToPath(new URL('../server.mjs', import.meta.url));
+const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
+const serverScript = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../../canvas/dist/', import.meta.url));
 
 async function getFreePort() {
@@ -183,13 +183,13 @@ test('进程身份判定精确校验可执行文件与脚本参数位置，且�
   process.env.MIYOO_HOME = miyooHome;
 
   // 纯命令行解析矩阵。
-  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node packages/server/server.mjs --port 47631' }), true);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node packages/server/src/server.mjs --port 47631' }), true);
   assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node --no-warnings packages/server/dist/server.mjs --port 47631' }), true);
   assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /home/a/.miyoo/runtime/server/server.mjs' }), true);
   assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /home/a/.miyoo/runtime/releases/r1/server/server.mjs' }), true);
-  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node -e setTimeout(()=>{},60000) packages/server/server.mjs' }), false);
-  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /tmp/evil.mjs packages/server/server.mjs' }), false);
-  assert.equal(matchCanvasServerCommand({ execPath: '/usr/bin/vim', argsLine: '/usr/bin/vim packages/server/server.mjs' }), false);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node -e setTimeout(()=>{},60000) packages/server/src/server.mjs' }), false);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/local/bin/node', argsLine: '/usr/local/bin/node /tmp/evil.mjs packages/server/src/server.mjs' }), false);
+  assert.equal(matchCanvasServerCommand({ execPath: '/usr/bin/vim', argsLine: '/usr/bin/vim packages/server/src/server.mjs' }), false);
   assert.equal(matchCanvasServerCommand({
     execPath: '/Applications/Orca.app/Contents/MacOS/Orca',
     argsLine: '/Applications/Orca.app/Contents/MacOS/Orca /tmp/runtime/server/server.mjs',
@@ -216,11 +216,11 @@ test('进程身份判定精确校验可执行文件与脚本参数位置，且�
     await rm(tmp, { recursive: true, force: true });
   });
 
-  const fakeArgsProc = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)', 'packages/server/server.mjs'], { stdio: 'ignore' });
+  const fakeArgsProc = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)', 'packages/server/src/server.mjs'], { stdio: 'ignore' });
   children.push(fakeArgsProc);
   const fakeScriptDir = path.join(tmp, 'evil.mjs');
   await writeFile(fakeScriptDir, 'setTimeout(()=>{}, 60000);\n');
-  const fakeSecondArgProc = spawn(process.execPath, [fakeScriptDir, 'packages/server/server.mjs'], { stdio: 'ignore' });
+  const fakeSecondArgProc = spawn(process.execPath, [fakeScriptDir, 'packages/server/src/server.mjs'], { stdio: 'ignore' });
   children.push(fakeSecondArgProc);
 
   // 模拟 Electron + ELECTRON_RUN_AS_NODE。
@@ -417,12 +417,12 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
     await rm(tmp, { recursive: true, force: true });
   });
 
-  // 1) stopRunningServer：命令行带 packages/server/server.mjs 的假进程监听端口并响应 /api/status，不得被 kill 且返回 false。
+  // 1) stopRunningServer：命令行带 packages/server/src/server.mjs 的假进程监听端口并响应 /api/status，不得被 kill 且返回 false。
   const port1 = await getFreePort();
   const origin1 = `http://miyoo.localhost:${port1}`;
   const fakeSrv = await spawnStubStatusServer(
     process.execPath,
-    ['--input-type=module', '-e', makeStubServerSource(port1, `, port: ${port1}`), 'packages/server/server.mjs'],
+    ['--input-type=module', '-e', makeStubServerSource(port1, `, port: ${port1}`), 'packages/server/src/server.mjs'],
     children,
   );
   assert.equal(await isCanvasServerPid(fakeSrv.pid), false);
@@ -433,7 +433,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
   const port2 = await getFreePort();
   const wrongPort = port2 + 1;
   const origin2 = `http://miyoo.localhost:${port2}`;
-  const fakeEntryServerDir = path.join(tmp, 'packages/server');
+  const fakeEntryServerDir = path.join(tmp, 'packages/server/src');
   await mkdir(fakeEntryServerDir, { recursive: true });
   const fakeEntryServer = path.join(fakeEntryServerDir, 'server.mjs');
   await writeFile(fakeEntryServer, makeStubServerSource(port2, `, port: ${wrongPort}`), 'utf8');
@@ -445,7 +445,7 @@ test('S2: stopRunningServer 与 stopLegacyProbeIfPresent 校验进程身份、st
 
   const port2b = await getFreePort();
   const origin2b = `http://miyoo.localhost:${port2b}`;
-  const missingPortServer = path.join(fakeEntryServerDir, 'missing-port/packages/server/server.mjs');
+  const missingPortServer = path.join(fakeEntryServerDir, 'missing-port/packages/server/src/server.mjs');
   await mkdir(path.dirname(missingPortServer), { recursive: true });
   await writeFile(missingPortServer, makeStubServerSource(port2b, ''), 'utf8');
   const noPortSrv = await spawnStubStatusServer(process.execPath, [missingPortServer], children);

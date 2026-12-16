@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
@@ -54,7 +55,7 @@ export function useReviewProjection({ scene, review, bridges, area, visible }) {
         const signature = bridge.documentKey + JSON.stringify(notes);
         if (synced.get(id) !== signature) {
           synced.set(id, signature);
-          void bridge.request('syncAnchors', { notes }).catch(() => {
+          void bridge.request(BRIDGE_COMMANDS.SYNC_ANCHORS, { notes }).catch(() => {
             if (synced.get(id) === signature) synced.delete(id);
           });
         }

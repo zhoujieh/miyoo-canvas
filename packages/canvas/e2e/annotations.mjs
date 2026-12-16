@@ -3,13 +3,13 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4c2');
 const shots = path.join(artifacts, 'shots');
 const visualShots = path.join(tmpdir(), 'miyoo-p4d', 'shots');
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 // Six locally generated H.264 frames in an MP4 container, with no audio track.
 const video = fileURLToPath(new URL('./fixtures/annotation.mp4', import.meta.url));
 const scene = 'review-order';

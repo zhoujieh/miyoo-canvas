@@ -6,8 +6,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { projectIdFor } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
 const baseline = process.argv.find(arg => arg.startsWith('--baseline='))?.slice(11);
@@ -78,7 +78,7 @@ async function fixture(heavy, maxFrames, check, stack = false, appMode = false) 
       ...(stack && !i && { context: { host: 'app-ios', navigation: 'stack' } }),
     }));
     const write = (dir, name, data) => writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
-    const container = appMode && await (await import('../../../examples/safe-area-matrix/project.mjs')).loadDemoAppContainer();
+    const container = appMode && await (await import('../test/fixtures/safe-area-matrix/project.mjs')).loadDemoAppContainer();
     await write(profile, 'profile', { id: projectIdFor(await realpath(project)),
       services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true,
         ...(appMode && { container }) }],

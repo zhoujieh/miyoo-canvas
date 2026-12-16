@@ -1,0 +1,211 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { resolveDispatchTargetAgent, selectChangeSheetTarget } from '../agents/agent-target.mjs';
+import { canvasTabId } from './workspace-registry.mjs';
+import {
+  enrichChangeSheetAgents,
+  resolveActiveTargetAgentId,
+  resolveDispatchDecision,
+  selectActiveChangeItems,
+  selectElementDeliverableItemIds,
+} from './agent-selection-model.mjs';
+
+/**
+ * 画板工作区「Agent 选择与派单」状态领域 hook：管理目标 Agent 选择、连接引导与派发调度。
+ */
+export function useAgentSelection({
+  mergedAgents,
+  changeSheet,
+  review,
+  styles,
+  tabs,
+  model,
+  entries,
+  selected,
+  board,
+  showTransientStatus,
+  clearBrowserStatus,
+}) {
+  const [pendingTargetPick, setPendingTargetPick] = useState(null);
+  const [selectedTargetAgentId, setSelectedTargetAgentId] = useState(null);
+  const [connectGuideOpen, setConnectGuideOpen] = useState(false);
+
+  const wakeableAgents = useMemo(() => mergedAgents.filter(agent => agent.canWake), [mergedAgents]);
+  const activeSelectedTargetAgentId = useMemo(
+    () => resolveActiveTargetAgentId(selectedTargetAgentId, wakeableAgents),
+    [selectedTargetAgentId, wakeableAgents],
+  );
+
+  useEffect(() => {
+    if (selectedTargetAgentId && !wakeableAgents.some(agent => agent.agentId === selectedTargetAgentId)) {
+      setSelectedTargetAgentId(null);
+    }
+  }, [selectedTargetAgentId, wakeableAgents]);
+
+  useEffect(() => {
+    if (mergedAgents.length > 0 && connectGuideOpen) {
+      setConnectGuideOpen(false);
+    }
+  }, [mergedAgents.length, connectGuideOpen]);
+
+  const hasWakeableAgent = wakeableAgents.length > 0 || Boolean(changeSheet.state?.bindingSummary?.bound);
+
+  const openConnectGuide = useCallback(() => {
+    clearBrowserStatus();
+    tabs.activate(canvasTabId);
+    changeSheet.setOpen(true);
+    setConnectGuideOpen(true);
+  }, [clearBrowserStatus, tabs, changeSheet]);
+
+  const targetResolution = useMemo(() => selectChangeSheetTarget({
+    agents: mergedAgents,
+    items: selectActiveChangeItems(changeSheet.state?.items),
+    bindingSummary: changeSheet.state?.bindingSummary,
+    boardOwners: changeSheet.state?.boardOwners,
+  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners]);
+
+  const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : selected;
+  const commentTargetAgent = useMemo(() => resolveDispatchTargetAgent({
+    agents: mergedAgents,
+    bindingSummary: changeSheet.state?.bindingSummary,
+    boardOwners: changeSheet.state?.boardOwners,
+    selectedAgentId: activeSelectedTargetAgentId,
+    sceneId: commentBoardId,
+    boardId: commentBoardId,
+  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, activeSelectedTargetAgentId, commentBoardId]);
+
+  const inspectorTargetBoardId = styles.selectedPage?.sceneId ?? board?.id ?? null;
+  const inspectorTargetAgent = useMemo(() => (inspectorTargetBoardId ? resolveDispatchTargetAgent({
+    agents: mergedAgents,
+    bindingSummary: changeSheet.state?.bindingSummary,
+    boardOwners: changeSheet.state?.boardOwners,
+    selectedAgentId: activeSelectedTargetAgentId,
+    sceneId: inspectorTargetBoardId,
+    boardId: inspectorTargetBoardId,
+  }) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, activeSelectedTargetAgentId, inspectorTargetBoardId]);
+
+  async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false, targetAgentId = null } = {}) {
+    const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;
+    const sourceItems = payload?.data?.items ?? changeSheet.getLatestItems?.() ?? changeSheet.state?.items ?? [];
+    const bindingSummary = payload?.bindingSummary ?? changeSheet.state?.bindingSummary;
+    const boardOwners = payload?.data?.boardOwners ?? changeSheet.state?.boardOwners;
+
+    const decision = resolveDispatchDecision({
+      sourceItems,
+      itemIds,
+      mergedAgents,
+      wakeableAgents,
+      bindingSummary,
+      boardOwners,
+      requestedAgentId: targetAgentId || activeSelectedTargetAgentId,
+      serviceId,
+    });
+
+    if (decision.kind === 'notify') {
+      setPendingTargetPick(null);
+      const ok = await changeSheet.notifyAgent({
+        targetAgentId: decision.targetAgentId,
+        itemIds,
+        serviceId,
+      });
+      if (!ok && itemIds?.length) {
+        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
+      }
+      return ok;
+    }
+
+    if (decision.kind === 'notify_legacy') {
+      setPendingTargetPick(null);
+      const ok = await changeSheet.notifyAgent({ itemIds, serviceId });
+      if (!ok && itemIds?.length) {
+        showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
+      }
+      return ok;
+    }
+
+    if (decision.kind === 'pick') {
+      setPendingTargetPick(decision.pendingPick);
+      tabs.activate(canvasTabId);
+      changeSheet.setOpen(true);
+      showTransientStatus('请在修改单中选择要派发的 Agent');
+      return false;
+    }
+
+    setPendingTargetPick(null);
+    showTransientStatus({
+      text: '已存到修改单，暂未连接 Agent',
+      action: { label: '去连接', onClick: openConnectGuide },
+    }, 3000);
+    return false;
+  }
+
+  async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null } = {}) {
+    if (!sceneId || !selector) return false;
+    await styles.flush?.();
+    const refreshed = await changeSheet.refresh().catch(() => null);
+    const items = refreshed?.data?.items ?? changeSheet.getLatestItems?.() ?? [];
+    const elementDeliverableIds = selectElementDeliverableItemIds({
+      items,
+      sceneId,
+      selector,
+      route,
+    });
+    if (!elementDeliverableIds.length) {
+      showTransientStatus('当前选中元素没有未发送的修改');
+      return false;
+    }
+    return dispatchTargetItems({
+      itemIds: elementDeliverableIds,
+      serviceId,
+      refreshFirst: false,
+    });
+  }
+
+  function handleNotifyAgent(_phase, targetAgentId = null) {
+    void dispatchTargetItems({
+      itemIds: null,
+      refreshFirst: false,
+      targetAgentId: targetAgentId ?? activeSelectedTargetAgentId,
+    });
+  }
+
+  function handleSelectTargetAgent(agent) {
+    if (!agent?.canWake) return;
+    setSelectedTargetAgentId(agent.agentId);
+    if (pendingTargetPick) {
+      const pending = pendingTargetPick;
+      setPendingTargetPick(null);
+      clearBrowserStatus();
+      void changeSheet.notifyAgent({
+        targetAgentId: agent.agentId,
+        itemIds: pending.itemIds ?? null,
+        serviceId: pending.serviceId ?? null,
+      }).then(ok => {
+        if (!ok && pending.itemIds?.length) {
+          showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
+        }
+      });
+    }
+  }
+
+  const changeSheetAgents = useMemo(
+    () => enrichChangeSheetAgents(mergedAgents, { entries, model }),
+    [mergedAgents, entries, model],
+  );
+
+  return {
+    activeSelectedTargetAgentId,
+    pendingTargetPick,
+    setPendingTargetPick,
+    connectGuideOpen,
+    setConnectGuideOpen,
+    hasWakeableAgent,
+    targetResolution,
+    commentTargetAgent,
+    inspectorTargetAgent,
+    changeSheetAgents,
+    dispatchTargetItems,
+    handleDirectDispatchElement,
+    handleNotifyAgent,
+    handleSelectTargetAgent,
+  };
+}

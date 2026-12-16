@@ -99,7 +99,7 @@ function unexpectedTokens(css) {
 const cssTokens = await readFile(new URL("../src/tokens.css", import.meta.url), "utf8");
 const tokenViolations = unexpectedTokens(cssTokens);
 
-const fixtureRoot = new URL('../../../examples/dense-v0/canvas/', import.meta.url);
+const fixtureRoot = new URL('../test/fixtures/dense-v0/canvas/', import.meta.url);
 const fixture = await Promise.all(['canvas.json', 'layout.json'].map(async file =>
   JSON.parse(await readFile(new URL(file, fixtureRoot), 'utf8'))));
 

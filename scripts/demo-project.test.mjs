@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { projectIdFor } from '../packages/server/project-location.mjs';
+import { projectIdFor } from '../packages/server/src/project-location.mjs';
 import { fixturesDir, startDemoFixtures } from '../examples/demo-shop/serve.mjs';
-import { FIXTURE_MARKER, prepareDemoProject, readDemoFixturePlan, shopDir } from './demo-project.mjs';
+import { FIXTURE_MARKER, prepareDemoProject, readDemoFixturePlan, resolveDemoFixturesDir, shopDir } from './demo-project.mjs';
+import { prepareDenseDemo, startInspectUpstream } from './demo.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -203,11 +204,122 @@ test('--prepare 只生成文件，且拒绝覆盖已存在目录', async () => {
     const profile = await readJson(path.join(dir, 'profile/profile.json'));
     assert.deepEqual(profile.services.map(service => service.origin), ['http://127.0.0.1:48173', 'http://127.0.0.1:48174']);
     await access(path.join(dir, 'profile', FIXTURE_MARKER));
+    await access(path.join(dir, 'fixtures/home.html'));
     await writeFile(path.join(dir, 'project/canvas/changes.json'), '{}');
     const second = run([]);
     assert.notEqual(second.status, 0);
     assert.match(second.stderr, /拒绝覆盖/);
     assert.equal(await readFile(path.join(dir, 'project/canvas/changes.json'), 'utf8'), '{}', '拒绝时不得改动已有内容');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('演示与预览从副本目录提供静态页面，修改副本不影响仓库源文件', async () => {
+  await withDemo(async ({ root, demoRoot, projectDir, profileDir, webPort, rawPort, prepared }) => {
+    const copyFixturesDir = path.join(demoRoot, 'fixtures');
+    assert.equal(prepared.fixturesDir, copyFixturesDir);
+    const sourceHomePath = path.join(fixturesDir, 'home.html');
+    const copyHomePath = path.join(copyFixturesDir, 'home.html');
+    const sourceHomeBefore = await readFile(sourceHomePath, 'utf8');
+    const marker = '<!-- demo-copy-isolated-marker -->';
+    await writeFile(copyHomePath, sourceHomeBefore + '\n' + marker + '\n');
+
+    // startDemoFixtures 指定副本目录时，修改副本即时反映到服务响应，源文件保持只读。
+    const fixtures = await startDemoFixtures({
+      webPort: 0,
+      rawPort: 0,
+      previewAPort: 0,
+      previewBPort: 0,
+      fixturesDir: copyFixturesDir,
+    });
+    try {
+      assert.equal(fixtures.fixturesDir, copyFixturesDir);
+      const html = await (await fetch(`${fixtures.webOrigin}/home.html`)).text();
+      assert.match(html, new RegExp(marker));
+      assert.equal(await readFile(sourceHomePath, 'utf8'), sourceHomeBefore, '仓库内 examples/ 源文件不得被修改');
+    } finally {
+      await fixtures.close();
+    }
+
+    // scripts/preview.mjs 同样从副本目录（demoRoot/fixtures）提供静态页面。
+    const dist = path.join(root, 'dist');
+    await mkdir(dist, { recursive: true });
+    await writeFile(path.join(dist, 'index.html'), '<!doctype html><title>stub</title>');
+    const child = spawn(process.execPath, [
+      path.join(repo, 'scripts/preview.mjs'), '--project', projectDir, '--profile', profileDir, '--port', '0',
+    ], {
+      env: { ...process.env, MIYOO_HOME: path.join(root, 'home'), MIYOO_CANVAS_DIST: dist },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', chunk => { output += chunk; });
+    child.stderr.on('data', chunk => { output += chunk; });
+    try {
+      const origin = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('预览启动超时：' + output)), 15000);
+        const check = () => {
+          const found = output.match(/画板服务 (http:\/\/miyoo\.localhost:\d+(?:\/[^\s/]+)?)/);
+          if (found) { clearTimeout(timer); resolve(found[1]); }
+        };
+        child.stdout.on('data', check);
+        child.once('exit', code => { clearTimeout(timer); reject(new Error('预览提前退出 ' + code + '：' + output)); });
+      });
+      const parsedOrigin = new URL(origin);
+      const slug = parsedOrigin.pathname.replace(/^\//, '');
+      const proxied = await new Promise((resolve, reject) => {
+        http.get({
+          host: '127.0.0.1',
+          port: Number(parsedOrigin.port),
+          path: '/home.html',
+          headers: { Host: `demo-web.${slug}.${parsedOrigin.host}` },
+        }, response => {
+          const chunks = [];
+          response.on('data', chunk => chunks.push(chunk));
+          response.on('end', () => resolve({ status: response.statusCode, text: Buffer.concat(chunks).toString() }));
+        }).on('error', reject);
+      });
+      assert.equal(proxied.status, 200);
+      assert.match(proxied.text, new RegExp(marker), '预览代理应从副本目录提供静态页面');
+      const directWeb = await (await fetch(`http://127.0.0.1:${webPort}/home.html`)).text();
+      assert.match(directWeb, new RegExp(marker), '预览上游服务应从副本目录提供静态页面');
+      assert.equal(await readFile(sourceHomePath, 'utf8'), sourceHomeBefore, '预览运行后仓库内源文件保持只读');
+    } finally {
+      child.kill('SIGTERM');
+      await once(child, 'exit').catch(() => {});
+    }
+
+    // 缺少 demoRoot/fixtures 时，resolveDemoFixturesDir 补齐副本目录而非回退到仓库源文件。
+    await rm(copyFixturesDir, { recursive: true, force: true });
+    const resolvedDir = await resolveDemoFixturesDir({ profileDir, projectDir });
+    assert.equal(resolvedDir, copyFixturesDir);
+    await access(copyHomePath);
+    assert.ok(rawPort > 0);
+  });
+});
+
+test('dense 演示上游从副本目录提供 inspect.html，不读取或修改仓库源文件', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-dense-copy-')));
+  try {
+    const demoRoot = path.join(root, 'demo');
+    const projectDir = path.join(demoRoot, 'project');
+    const profileDir = path.join(demoRoot, 'profile');
+    const sourceInspectPath = path.join(repo, 'packages/canvas/test/fixtures/dense-v0/inspect.html');
+    const sourceBefore = await readFile(sourceInspectPath, 'utf8');
+
+    const upstream = await startInspectUpstream(projectDir);
+    try {
+      await prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin: upstream.origin });
+      const copyInspectPath = path.join(projectDir, 'inspect.html');
+      const marker = '<!-- dense-copy-isolated-marker -->';
+      await writeFile(copyInspectPath, sourceBefore + '\n' + marker + '\n');
+
+      const html = await (await fetch(`${upstream.origin}/inspect`)).text();
+      assert.match(html, new RegExp(marker));
+      assert.equal(await readFile(sourceInspectPath, 'utf8'), sourceBefore, '仓库内 dense-v0 源文件不得被修改');
+    } finally {
+      await upstream.close();
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

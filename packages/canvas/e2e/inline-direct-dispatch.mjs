@@ -9,13 +9,13 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { expectedOrcaAgentId } from '../../server/agents.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
+import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const packaged = process.argv.includes('--packaged');
-const { start } = packaged ? await import('../../server/dist/server.mjs') : await import('../../server/server.mjs');
-const mcpEntry = fileURLToPath(new URL(packaged ? '../../mcp/dist/mcp-stdio.mjs' : '../../mcp/server.mjs', import.meta.url));
+const { start } = packaged ? await import('../../server/dist/server.mjs') : await import('../../server/src/server.mjs');
+const mcpEntry = fileURLToPath(new URL(packaged ? '../../mcp/dist/mcp-stdio.mjs' : '../../mcp/src/server.mjs', import.meta.url));
 
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;

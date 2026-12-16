@@ -31,7 +31,7 @@ import {
   upsertChangeItem,
   upsertStyleChanges,
 } from '../src/inspector/change-sheet-model.mjs';
-import { resolveUnifiedChangeItemState as resolveServerUnifiedChangeItemState } from '../../server/changes.mjs';
+import { resolveUnifiedChangeItemState as resolveServerUnifiedChangeItemState } from '../../server/src/changes.mjs';
 import { canvasRoot, loadBundledModule } from './esbuild-test-helper.mjs';
 
 const cartPage = {

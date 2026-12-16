@@ -13,7 +13,7 @@ const first = { id: 'scene-one', source: { kind: 'placeholder' } };
 const canvas = { ...header, scenes: [first] };
 const local = { origin: 'local' };
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
-const examples = fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url));
+const examples = fileURLToPath(new URL('../../server/test/fixtures/schema-v0/', import.meta.url));
 function urlScene(source, fields = {}) {
   return { ...canvas, scenes: [{ ...first, ...fields, source: { kind: 'url', ...source } }] };
 }

@@ -1,12 +1,16 @@
 {
   "name": "@miyoo/mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
-  "bin": { "miyoo-mcp": "./server.mjs" },
+  "main": "./src/server.mjs",
+  "exports": "./src/server.mjs",
+  "bin": { "miyoo-mcp": "./src/server.mjs" },
+  "files": ["src", "dist", "guide.md"],
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test"
   },
-  "dependencies": { "@miyoo/schema": "0.3.0" }
+  "dependencies": { "@miyoo/schema": "0.3.1" }
 }

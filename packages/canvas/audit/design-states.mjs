@@ -1,4 +1,4 @@
-import { projectIdFor } from '../../server/project-location.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -7,15 +7,15 @@ import { tmpdir } from 'node:os';
 import { build } from "esbuild";
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCanvasTools } from '../../mcp/server.mjs';
-import { start } from '../../server/server.mjs';
+import { createCanvasTools } from '../../mcp/src/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from '../e2e/cdp.mjs';
 import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from '../e2e/fixtures/board-drag.mjs';
 
 export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18', 'S21', 'S22'];
 const dimensions = [[1440, 900], [1024, 720]];
 export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7', 'S21', 'S22'];
-const source = new URL('../../../examples/dense-v0/', import.meta.url);
+const source = new URL('../test/fixtures/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
 const frame = first + ' iframe';
