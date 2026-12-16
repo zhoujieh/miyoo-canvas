@@ -55,12 +55,14 @@ test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tool
   assert.match(tooltipMatch[0], /\balignment="center"/);
 });
 
-test('右侧操作栏所有工具按钮统一使用全局 Tooltip 且不保留重复原生 title', async () => {
+test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格选中抓手、具备路径动画且统一全局 Tooltip', async () => {
   const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
+  const { WorkspaceHeader, ScenePanelHeader } = await loadComponent('src/workspace/workspace-header.jsx');
   const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
     onZoomCommand: () => {},
     onFocus: () => {},
     mode: 'preview',
+    spacePanning: false,
     onMode: () => {},
     mobile: false,
     overlays: true,
@@ -71,16 +73,71 @@ test('右侧操作栏所有工具按钮统一使用全局 Tooltip 且不保留�
   assert.equal(buttons.length, 6, '右侧操作栏应渲染 6 个工具按钮');
   for (const button of buttons) {
     assert.equal(/\btitle=/.test(button), false, `工具按钮不应保留原生 title：${button}`);
+    assert.equal(/aria-pressed="true"/.test(button), false, `默认常态下工具栏不应预设选中高亮：${button}`);
   }
-  assert.match(buttons[0], /aria-label="选择 \/ 交互"/);
-  assert.match(buttons[0], /aria-keyshortcuts="V"/);
-  assert.match(buttons[0], /aria-pressed="true"/);
+  assert.match(buttons[0], /aria-label="预览 \/ 抓手"/);
+  assert.match(buttons[0], /aria-keyshortcuts="Space"/);
+  assert.match(buttons[0], /aria-pressed="false"/);
   assert.match(buttons[1], /aria-label="属性编辑"/);
   assert.equal(/\baria-keyshortcuts=/.test(buttons[1]), false, '属性编辑开关不绑定快捷键');
+  assert.match(buttons[1], /aria-pressed="false"/);
   assert.match(buttons[2], /aria-label="添加标注"/);
   assert.match(buttons[2], /aria-keyshortcuts="C"/);
+  assert.match(buttons[2], /aria-pressed="false"/);
+  assert.match(markup, /data-glyph="Hand"/);
   assert.match(markup, /data-glyph="MousePointer2"/);
-  assert.match(markup, /data-glyph="PaintbrushVertical"/);
+  assert.equal(/data-glyph="PaintbrushVertical"/.test(markup), false, '右侧工具栏不得出现 PaintbrushVertical');
+  assert.equal((markup.match(/ui-path-glyph/g) ?? []).length, 6, '右侧工具栏 6 个图标均应接入 PathGlyph 路径动画');
+
+  const spaceMarkup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
+    onZoomCommand: () => {},
+    onFocus: () => {},
+    mode: 'preview',
+    spacePanning: true,
+    onMode: () => {},
+    mobile: false,
+    overlays: true,
+    onToggleOverlays: () => {},
+  }));
+  const spaceButtons = [...spaceMarkup.matchAll(/<button\b[^>]*>/g)].map(match => match[0]);
+  assert.match(spaceButtons[0], /aria-pressed="true"/, '按住空格时抓手按钮应立即高亮为选中态');
+  assert.match(spaceButtons[1], /aria-pressed="false"/);
+
+  const editMarkup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
+    onZoomCommand: () => {},
+    onFocus: () => {},
+    mode: 'edit',
+    spacePanning: false,
+    onMode: () => {},
+    mobile: false,
+    overlays: true,
+    onToggleOverlays: () => {},
+  }));
+  const editButtons = [...editMarkup.matchAll(/<button\b[^>]*>/g)].map(match => match[0]);
+  assert.match(editButtons[0], /aria-pressed="false"/);
+  assert.match(editButtons[1], /aria-pressed="true"/, '属性编辑模式选中第二个 MousePointer2 按钮');
+
+  const headerMarkup = renderToStaticMarkup(React.createElement(WorkspaceHeader, {
+    title: '测试场景',
+    onToggleScenes: () => {},
+    scenesOpen: true,
+    narrow: false,
+    sceneId: 'main',
+    onStatus: () => {},
+  }));
+  assert.match(headerMarkup, /workspace-scene-trigger[\s\S]*ui-path-glyph/, '左上角菜单入口图标应支持路径动画过渡');
+
+  const desktopSceneHeader = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
+    narrow: false,
+    onToggle: () => {},
+  }));
+  assert.equal(/固定到左侧|取消固定|data-glyph="Pin"/.test(desktopSceneHeader), false, '桌面端左侧菜单右上角应移除重复的钉住按钮');
+  const narrowSceneHeader = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
+    narrow: true,
+    onToggle: () => {},
+  }));
+  assert.match(narrowSceneHeader, /aria-label="关闭场景菜单"/, '窄屏抽屉模式保留关闭按钮');
+
   const source = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
   assert.equal(/keepFocus/.test(source), false, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
   assert.match(source, /<Tooltip\b[^>]*\bplacement="start"[^>]*\bcontent="聚焦当前页面"/);

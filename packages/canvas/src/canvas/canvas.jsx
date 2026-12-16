@@ -52,7 +52,7 @@ function commandZoom(event) {
 
 function titleGeometry(zoom) {
   const scale = Math.max(0.8, Math.min(1.15, Math.sqrt(zoom)));
-  return { scale, height: Math.ceil(20 * scale) };
+  return { scale, height: Math.ceil(36 * scale) };
 }
 
 function fit(view, entries, ceiling) {
@@ -104,6 +104,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   const guidePaint = useRef(null);
   const clusterZoom = useRef(0);
   const spacePanRef = useRef(false);
+  const [spacePanning, setSpacePanning] = useState(false);
   const hostPickRef = useRef(false);
   const [hostPick, setHostPickState] = useState(false);
   const stopCamera = useCallback(() => {
@@ -127,6 +128,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     }
     if (spacePanRef.current === activeSpace && !sourceFrame) return;
     spacePanRef.current = activeSpace;
+    setSpacePanning(activeSpace);
     broadcastBridgeCommand(bridges, 'canvas-space', { active: activeSpace }, activeSpace ? sourceFrame : null);
   }, [bridges]);
   const setHostPick = useCallback(next => {
@@ -149,7 +151,12 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   restore.current = restoreCanvas;
   const [preview, setPreview] = useState(null);
   useLayoutEffect(() => stopCamera, [stopCamera]);
-  useLayoutEffect(() => { if (!active) stopCamera(); }, [active, stopCamera]);
+  useLayoutEffect(() => {
+    if (!active) {
+      stopCamera();
+      setSpacePan(false);
+    }
+  }, [active, stopCamera, setSpacePan]);
   const [saved] = useState(() => cameraSession.view(scene.id));
   const [destination] = useState(() => {
     if (saved) return { x: -saved.x / saved.zoom, y: -saved.y / saved.zoom, s: saved.zoom };
@@ -876,7 +883,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}
-        mode={mode} onMode={onMode} mobile={mobile}
+        mode={mode} onMode={onMode} spacePanning={spacePanning} mobile={mobile}
         overlays={overlays} onToggleOverlays={onToggleOverlays} />
     </section>
     <CanvasAnnotations scene={paintedScene} review={review} bridges={bridges} area={area}

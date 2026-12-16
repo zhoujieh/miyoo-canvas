@@ -95,8 +95,20 @@ html:not([data-input-modality="keyboard"]):not([data-a11y="true"]) .astryx-selec
   inset: auto auto 100% 0;
   inline-size: calc(var(--board-heading-world-width) * var(--miyoo-camera-zoom) / var(--board-title-scale));
   zoom: calc(var(--board-title-scale) / var(--miyoo-camera-zoom));
+  padding-block-end: var(--spacing-sm);
+  background: transparent;
 }
-.board-title-row { display: flex; align-items: center; gap: var(--spacing-xs); inline-size: 100%; min-inline-size: 0; }
+.board-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: var(--field-height);
+  min-block-size: var(--field-height);
+  background: transparent;
+}
 .board-heading .board-title {
   display: flex; align-items: center; border: 0; cursor: pointer;
   flex: 1 1 auto; min-inline-size: 0;
@@ -104,6 +116,16 @@ html:not([data-input-modality="keyboard"]):not([data-a11y="true"]) .astryx-selec
   color: var(--colors-text);
   font: var(--typography-title);
   background: transparent;
+}
+.board-heading .board-title:is(:hover, :active, [aria-pressed="true"]) {
+  background: transparent;
+}
+.board-title-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  flex: none;
+  margin-inline-start: auto;
 }
 .board-title-info {
   flex: none;
@@ -126,7 +148,6 @@ html:not([data-input-modality="keyboard"]):not([data-a11y="true"]) .astryx-selec
   text-overflow: ellipsis;
   margin-inline-start: var(--spacing-xs);
 }
-.board-title:hover { background: var(--colors-surface-hover); }
 .board-title-label {
   display: block; min-inline-size: 0; max-inline-size: 100%;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;

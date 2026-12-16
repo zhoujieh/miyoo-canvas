@@ -31,6 +31,7 @@ export function WorkspaceHeader({ title, onToggleScenes, scenesOpen, narrow, sce
     <Pill as="header" className="workspace-topbar" data-viewport-edge="top">
       <ToolButton label={narrow ? '切换场景' : '切换场景菜单'}
         className="workspace-scene-trigger" morph={narrow ? 'drawer' : undefined}
+        pathAnimate animateState={Boolean(scenesOpen)}
         icon={narrow && scenesOpen ? 'X' : 'Menu'} onClick={onToggleScenes}
         aria-keyshortcuts="Meta+. Tab" aria-haspopup={narrow ? 'dialog' : undefined}
         aria-expanded={scenesOpen} aria-controls={narrow ? undefined : 'desktop-scenes'} />
@@ -54,10 +55,7 @@ export function sceneFromAddress() {
   return scene === '.' ? overviewId : scene;
 }
 
-export function ScenePanelHeader({ expanded, onToggle, narrow }) {
-  return <PanelHeader className="workspace-scene-heading" title="场景" actions={<ToolButton
-      label={narrow ? '关闭场景菜单' : expanded ? '取消固定' : '固定到左侧'}
-      size={16} icon={narrow ? 'X' : expanded ? 'PinOff' : 'Pin'}
-      morph={narrow ? undefined : 'pin'}
-      selected={narrow ? undefined : expanded} onClick={onToggle} />} />;
+export function ScenePanelHeader({ onToggle, narrow }) {
+  return <PanelHeader className="workspace-scene-heading" title="场景"
+    actions={narrow ? <ToolButton label="关闭场景菜单" size={16} icon="X" onClick={onToggle} /> : undefined} />;
 }

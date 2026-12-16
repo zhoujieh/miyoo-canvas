@@ -237,8 +237,8 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 }
 
 .ui-segment-thumb {
-  transform: translateX(calc(100% * var(--segment-selected)));
-  transition: transform var(--motion-base) var(--ease-in-out);
+  transform: translateX(var(--segment-thumb-offset, calc(100% * var(--segment-selected))));
+  transition: transform var(--motion-base) var(--ease-in-out), inline-size var(--motion-base) var(--ease-in-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-segment-thumb { transition: none; }

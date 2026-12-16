@@ -1017,7 +1017,7 @@ async function runDesignSession(output, inspect, selected, {
               await b.wait('[popover]:popover-open [role="menu"]');
               await inspect(b, { ...context, variant: 'zoom-menu' });
               await b.key('Escape');
-              const tool = action('选择 / 交互');
+              const tool = action('预览 / 抓手');
               await b.mouse('mouseMoved', ...await b.point(tool), 'none');
               await waitFor(() => b.evaluate(() => [...document.querySelectorAll('[role="tooltip"][popover]:popover-open')]
                 .some(tip => !tip.closest('[inert]') && Number(getComputedStyle(tip).opacity) === 1)), '工具提示入场结束');

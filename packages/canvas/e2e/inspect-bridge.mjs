@@ -221,14 +221,17 @@ try {
     await b.key('z');
     await new Promise(resolve => setTimeout(resolve, 60));
     await mode('edit');
-    await b.click('button[aria-label="选择 / 交互"]');
+    await b.click('button[aria-label="预览 / 抓手"]');
     await mode('preview');
-    // 画板 iframe 聚焦时按住空格：立刻激活抓手、屏蔽画板内部点击、拖动平移画布、松开立即退出
+    assert.equal(await b.query('.canvas-controls button[aria-label="预览 / 抓手"]'), true, '右侧工具栏应渲染抓手按钮');
+    assert.equal(await b.query('.canvas-controls button[aria-pressed="true"]'), false, '默认常态下右侧工具栏所有按钮均不选中');
+    // 画板 iframe 聚焦时按住空格：立刻激活抓手并高亮抓手按钮、屏蔽画板内部点击、拖动平移画布、松开立即退出并取消高亮
     await dom(() => document.body.focus());
     const [pxStart, pyStart] = await screen('#card');
     const transformBefore = await b.evaluate(() => document.querySelector('.react-flow__viewport')?.style.transform);
     await b.keyEvent(' ');
     await b.wait(plane + '[data-space-pan]');
+    await b.wait('button[aria-label="预览 / 抓手"][aria-pressed="true"]');
     await b.mouse('mouseMoved', pxStart, pyStart, 'none');
     await b.mouse('mousePressed', pxStart, pyStart, 'left', 1);
     await b.mouse('mouseMoved', pxStart + 40, pyStart + 20, 'left', 1);
@@ -236,6 +239,7 @@ try {
     await b.mouse('mouseReleased', pxStart + 40, pyStart + 20);
     await b.keyEvent(' ', 0, 'keyUp');
     await waitFor(async () => !await b.query(plane + '[data-space-pan]'), '松开空格恢复常态');
+    await b.wait('button[aria-label="预览 / 抓手"][aria-pressed="false"]');
     assert.equal(await dom(() => window.clickCount), 0, '空格抓手期间屏蔽画板点击');
     await b.click('button[aria-label="聚焦当前页面"]');
     await b.click('button[aria-label="属性编辑"]');

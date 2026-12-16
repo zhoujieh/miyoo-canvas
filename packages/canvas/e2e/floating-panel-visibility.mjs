@@ -122,6 +122,14 @@ try {
     assert.equal(await b.query('#canvas-inspector[inert]'), true, '首次加载属性面板应保持收起');
     if (await b.query('#desktop-scenes:not([inert])')) await b.click(action('切换场景菜单'));
     await b.wait('#desktop-scenes[inert]');
+    assert.equal(await b.query('.canvas-controls button[aria-label="预览 / 抓手"]'), true, '右侧工具栏首个按钮恢复为抓手');
+    assert.equal(await b.query('.canvas-controls button[aria-label="属性编辑"] [data-glyph="MousePointer2"]'), true, '右侧工具栏第二个按钮恢复为鼠标箭头');
+    assert.equal(await b.query('.canvas-controls button[aria-pressed="true"]'), false, '默认常态下右侧工具栏不选中任何图标');
+    await b.focus(plane);
+    await b.keyEvent(' ');
+    await b.wait('.canvas-controls button[aria-label="预览 / 抓手"][aria-pressed="true"]');
+    await b.keyEvent(' ', 0, 'keyUp');
+    await b.wait('.canvas-controls button[aria-label="预览 / 抓手"][aria-pressed="false"]');
 
     // 2. preview 模式下选中画板不自动打开信息面板；点击标题右侧入口图标后打开跟随属性面板（BoardProperties）。
     await b.click(first + ' .board-title');
@@ -130,6 +138,34 @@ try {
     await b.wait('#canvas-inspector.desktop-panel--floating[data-floating-side]:not([inert])');
     await b.wait('#canvas-inspector .ui-board-properties [aria-label="画板宽度"]');
     assert.equal(await b.query(plane + '[data-mode="preview"]'), true, '打开画板属性面板不应强制切到 V 模式');
+
+    const titlePos = await b.evaluate(sel => {
+      const heading = document.querySelector(sel + ' .board-heading');
+      const title = document.querySelector(sel + ' .board-title');
+      const row = document.querySelector(sel + ' .board-title-row');
+      const info = document.querySelector(sel + ' [data-testid="board-title-info"]');
+      const surface = document.querySelector(sel + ' .board-surface');
+      const hRect = heading.getBoundingClientRect();
+      const rRect = row.getBoundingClientRect();
+      const iRect = info.getBoundingClientRect();
+      const sRect = surface.getBoundingClientRect();
+      return {
+        headingBg: getComputedStyle(heading).backgroundColor,
+        titleBg: getComputedStyle(title).backgroundColor,
+        rightDiff: Math.abs(iRect.right - sRect.right),
+        headingWidthDiff: Math.abs(hRect.width - sRect.width),
+        rowGap: sRect.top - rRect.bottom,
+        hoverAnchor: [rRect.left + 12, rRect.top + rRect.height / 2],
+      };
+    }, first);
+    assert.equal(titlePos.headingBg, 'rgba(0, 0, 0, 0)', '画板标题栏容器应透明无底色');
+    assert.equal(titlePos.titleBg, 'rgba(0, 0, 0, 0)', '画板标题按钮应透明无底色');
+    assert.ok(titlePos.headingWidthDiff <= 1.5, `画板标题栏应与画板同宽，实测差值 ${titlePos.headingWidthDiff}`);
+    assert.ok(titlePos.rightDiff <= 1.5, `右侧 (i) 按钮应与画板右缘对齐，实测差值 ${titlePos.rightDiff}`);
+    assert.ok(titlePos.rowGap >= 6, `标题行与画板顶边应保留舒适间距，实测 ${titlePos.rowGap}`);
+    await b.mouse('mouseMoved', ...titlePos.hoverAnchor, 'none');
+    assert.equal(await b.evaluate(sel => getComputedStyle(document.querySelector(sel + ' .board-title')).backgroundColor, first),
+      'rgba(0, 0, 0, 0)', '画板标题悬停时仍应保持透明无底色');
 
     // 3. 验证旧「属性 / 修改单」已移除；真实创建待改项后通过左下角「修改单」胶囊开关底部浮层，再点画板打开跟随 BoardProperties。
     assert.equal(await b.query(action('属性 / 修改单')), false, '旧属性 / 修改单按钮应已移除');

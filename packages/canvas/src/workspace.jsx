@@ -1042,11 +1042,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         <BoardProperties key={selected} data={data} id={selected} boards={model.boards} bridges={bridges} history={history}
           oversizedServices={oversizedServices} />
       </InspectorPanel>;
-  const scenePanelHeader = <ScenePanelHeader expanded={desktopScenesOpen} onToggle={drawerLayout || desktopScenesOpen ? toggleScenePanel : () => {
-    setTemporaryScenes(false);
-    if (!overlays) dispatchVisibility('show-workspace');
-    setSceneExpanded(true);
-  }} narrow={drawerLayout} />;
+  const scenePanelHeader = <ScenePanelHeader onToggle={toggleScenePanel} narrow={drawerLayout} />;
   const scenePanelContent = <>
     <WorkspaceSlot name="left-entry" registry={slots} />
     <div className="workspace-scene-directory">{scenes}</div>

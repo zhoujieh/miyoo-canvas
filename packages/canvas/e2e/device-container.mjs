@@ -408,13 +408,84 @@ try {
     }));
 
     // 5. 三类选择器与横竖屏热切换（不重载 iframe！）
+    assert.equal(await b.query('#desktop-scenes button[aria-label*="固定"], #desktop-scenes [data-glyph="Pin"], #desktop-scenes [data-glyph="PinOff"]'), false, '桌面端左侧场景面板右上角不应存在钉住按钮');
+    assert.equal(await b.query('.workspace-scene-trigger .ui-path-glyph'), true, '左上角场景菜单按钮应挂载 PathGlyph 动画图标');
+    const panelControlsLayout = await b.evaluate(() => {
+      const seg = document.querySelector('.ui-board-properties .ui-segmented');
+      const radios = [...(seg?.querySelectorAll('button[role="radio"]') ?? [])];
+      const wrapped = radios.filter(btn => {
+        const range = document.createRange();
+        range.selectNodeContents(btn);
+        const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+        return rects.length !== 1 || btn.scrollWidth > btn.clientWidth + 1;
+      }).map(btn => btn.textContent?.trim());
+      const sel = document.querySelector('.ui-board-properties .ui-board-select');
+      const orient = document.querySelector('.ui-board-properties .ui-board-orientation-btn');
+      const orientStyle = orient ? getComputedStyle(orient) : null;
+      const glyph = orient?.querySelector('[data-glyph]:not([data-morph-frame])')?.getAttribute('data-glyph');
+      return {
+        segCount: radios.length,
+        segOverflow: seg ? seg.scrollWidth > seg.clientWidth + 1 : true,
+        wrapped,
+        orientBg: orientStyle?.backgroundColor ?? null,
+        orientHeightDiff: orient && sel ? Math.abs(orient.getBoundingClientRect().height - sel.getBoundingClientRect().height) : Infinity,
+        glyph,
+      };
+    });
+    assert.equal(panelControlsLayout.segCount, 4, '设备大类分段应包含 4 项');
+    assert.equal(panelControlsLayout.segOverflow, false, '设备大类分段不得横向溢出');
+    assert.deepEqual(panelControlsLayout.wrapped, [], `设备大类标签不得换行或裁切: ${panelControlsLayout.wrapped.join(', ')}`);
+    assert.ok(panelControlsLayout.orientBg && panelControlsLayout.orientBg !== 'rgba(0, 0, 0, 0)', `横竖屏按钮默认需带背景色，实测 ${panelControlsLayout.orientBg}`);
+    assert.ok(panelControlsLayout.orientHeightDiff <= 1, `横竖屏按钮需与机型选择框等高，实测差值 ${panelControlsLayout.orientHeightDiff}`);
+    assert.equal(panelControlsLayout.glyph, 'RectangleVertical', '竖屏态显示竖版矩形图标');
+
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await b.evaluate(() => {
+      const watchPath = (rootSelector, key) => {
+        const root = document.querySelector(rootSelector);
+        if (!root) return;
+        window[key] = 0;
+        const obs = new MutationObserver(() => {
+          if (root.querySelector('[pathLength="1"]') || [...root.querySelectorAll('svg *')].some(n => n.getAnimations().length > 0)) {
+            window[key] += 1;
+          }
+        });
+        obs.observe(root, { subtree: true, attributes: true, attributeFilter: ['pathLength', 'style'] });
+        window[key + 'Obs'] = obs;
+      };
+      watchPath('.canvas-controls button[aria-label="预览 / 抓手"]', '__handAnimCount');
+      watchPath('.workspace-scene-trigger', '__menuAnimCount');
+      const orientBtn = document.querySelector('.ui-board-properties .ui-board-orientation-btn');
+      window.__orientMorphPaths = new Set();
+      window.__orientObs = new MutationObserver(() => {
+        const d = orientBtn?.querySelector('[data-morph-frame] path, [data-morph-frame] rect')?.getAttribute('d');
+        if (d) window.__orientMorphPaths.add(d);
+      });
+      if (orientBtn) window.__orientObs.observe(orientBtn, { subtree: true, attributes: true, attributeFilter: ['d', 'hidden'] });
+    });
+
+    const handPt = await b.point('.canvas-controls button[aria-label="预览 / 抓手"]');
+    await b.mouse('mouseMoved', ...handPt, 'none');
+    await waitFor(() => b.evaluate(() => (window.__handAnimCount ?? 0) > 0), '右侧抓手图标 hover 触发 SVG 路径动画');
+    await b.click('.workspace-scene-trigger');
+    await waitFor(() => b.evaluate(() => (window.__menuAnimCount ?? 0) > 0), '左上角菜单图标切换触发路径动画');
+    await b.click('.workspace-scene-trigger');
+
     const hitsBefore = reloadCounter;
     const beforeRotate = await evalFrame('/immersive-gz', `({ instanceId: window.__instanceId, safeAreaEvents: window.__safeAreaEvents })`);
     await b.click('.ui-board-properties .ui-board-orientation-btn');
     await waitFor(() => b.evaluate(sel => {
       const el = document.querySelector(sel);
-      return el && el.offsetWidth === 874 && el.offsetHeight === 402;
-    }, content('b-split')), '横屏热切换后尺寸互换为 874×402');
+      const glyph = document.querySelector('.ui-board-properties .ui-board-orientation-btn [data-glyph]:not([data-morph-frame])')?.getAttribute('data-glyph');
+      return el && el.offsetWidth === 874 && el.offsetHeight === 402 && glyph === 'RectangleHorizontal';
+    }, content('b-split')), '横屏热切换后尺寸互换为 874×402 且切换为横版矩形图标');
+    const morphFrames = await b.evaluate(() => {
+      window.__handAnimCountObs?.disconnect();
+      window.__menuAnimCountObs?.disconnect();
+      window.__orientObs?.disconnect();
+      return window.__orientMorphPaths?.size ?? 0;
+    });
+    assert.ok(morphFrames > 1, `横竖屏图标切换应渲染多帧 Morph 过渡而非直接替换，实测帧数 ${morphFrames}`);
 
     assert.equal(reloadCounter, hitsBefore, '横竖屏切换不得重新请求 / 重新加载 iframe');
     const afterRotateProbe = await evalFrame('/immersive-gz', `(() => ({

@@ -1,4 +1,4 @@
-[data-glyph], .ui-morph-glyph, .ui-morph-glyph > span:not([hidden]) {
+[data-glyph], .ui-morph-glyph, .ui-morph-glyph > span:not([hidden]), .ui-path-glyph {
   display: inline-grid;
   place-items: center;
   flex: none;

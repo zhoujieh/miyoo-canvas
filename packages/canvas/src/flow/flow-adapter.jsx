@@ -110,18 +110,16 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
           {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
         </button>
-        {onInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
-          title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
-          onPointerDown={event => event.stopPropagation()}
-          onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
-        {canGoBack
-          ? <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
-              data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
-              onPointerDown={event => event.stopPropagation()}
-              onClick={event => { event.stopPropagation(); bridges.back(id); }} />
-          : <IconButton className="board-title-back board-title-back-placeholder" size="sm" variant="ghost" label=""
-              icon={<Glyph name="ArrowLeft" />} aria-hidden="true" tabIndex={-1}
-              style={{ visibility: 'hidden', pointerEvents: 'none' }} />}
+        {(canGoBack || onInspectBoard) && <div className="board-title-actions">
+          {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
+            data-testid="board-title-back" icon={<Glyph name="ArrowLeft" />}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); bridges.back(id); }} />}
+          {onInspectBoard && <IconButton className="board-title-info nodrag" size="sm" variant="ghost" label="画板信息"
+            title="画板信息" data-testid="board-title-info" aria-pressed={inspected} icon={<Glyph name="Info" />}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => { event.stopPropagation(); onInspectBoard(id); }} />}
+        </div>}
       </div>
     </div>
     <div data-board-surface="" className="board-surface" data-selected={pressed}

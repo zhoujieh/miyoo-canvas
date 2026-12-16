@@ -1,5 +1,5 @@
 import React from 'react';
-import { Glyph } from '../ui/icons';
+import { Glyph, MorphGlyph } from '../ui/icons';
 import { Button, IconButton, Selector } from '../ui/controls';
 import { Field, Segmented } from '../ui';
 import {
@@ -92,12 +92,12 @@ export function DeviceSelector({
       {showOrientation && <IconButton
         className="ui-board-orientation-btn"
         size="sm"
-        variant="ghost"
+        variant="secondary"
         label={orientationLabel}
         title={orientationLocked ? '当前机型不支持横竖屏切换' : orientationLabel}
         data-orientation={orientation}
         aria-pressed={orientation === 'landscape'}
-        icon={<Glyph name="RotateCcw" />}
+        icon={<MorphGlyph name={orientation === 'landscape' ? 'RectangleHorizontal' : 'RectangleVertical'} />}
         isDisabled={disabled || orientationLocked}
         onClick={() => onOrientation(nextOrientation)}
       />}

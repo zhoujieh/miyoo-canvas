@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import {
@@ -10,13 +10,15 @@ import {
   Eraser, Eye, FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
   LockKeyhole, MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon, MousePointer2, Navigation,
   PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pencil, PictureInPicture2, Pin, PinOff, Plus,
-  Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, SquareDashed,
+  RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, SquareDashed,
   SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users, Workflow,
 } from 'lucide-react';
 import {
   Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Moon as MoonData,
-  Pin as PinData, PinOff as PinOffData, Sun as SunData, X,
+  Pin as PinData, PinOff as PinOffData, RectangleHorizontal as RectangleHorizontalData,
+  RectangleVertical as RectangleVerticalData, Sun as SunData, X,
 } from 'lucide';
+import { animate } from 'motion/mini';
 import { MorphIcon } from 'morphicons/react';
 import { buildBoardCoverLayout } from '../workspace/project-list-model.mjs';
 import './icons.css';
@@ -32,7 +34,7 @@ export const icons = Object.freeze({
   EyeOff: 'eyeSlash', FileText, Film, Focus, Folder, FolderOpen, Globe, Hand, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List,
   LockKeyhole, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
   MousePointer2, Navigation, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, PictureInPicture2,
-  Pencil, Pin, PinOff, Plus, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search', SendHorizontal,
+  Pencil, Pin, PinOff, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, RotateCcw, Scan, Search: 'search', SendHorizontal,
   SeparatorHorizontal, SeparatorVertical, Share, ShoppingBag, Square: 'stop', SquareDashed, SquareSquare, Sun,
   Tags, Trash2, Type, Undo2, User, Users, Workflow, X: 'close',
 });
@@ -44,7 +46,8 @@ export const iconTheme = {
 
 const morphIcons = {
   Check, ChevronDown, ChevronRight, Copy, Eye: EyeData, EyeOff, Menu, Moon: MoonData,
-  Pin: PinData, PinOff: PinOffData, Sun: SunData, X,
+  Pin: PinData, PinOff: PinOffData, RectangleHorizontal: RectangleHorizontalData,
+  RectangleVertical: RectangleVerticalData, Sun: SunData, X,
 };
 
 export function Glyph({ name, size = 16, className, ref }) {
@@ -88,9 +91,108 @@ function AnimatedGlyph({ name, size }) {
 
 export function MorphGlyph({ name, kind, size = 16 }) {
   const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia(motionQuery).matches, () => true);
-  return <span className="ui-morph-glyph" data-morph={kind} data-motion={reduced ? 'reduce' : 'animate'}
+  return <span className="ui-morph-glyph" data-morph={kind || undefined} data-motion={reduced ? 'reduce' : 'animate'}
     aria-hidden="true">
     {reduced ? <Glyph name={name} size={size} /> : <AnimatedGlyph name={name} size={size} />}
+  </span>;
+}
+
+const pathSelector = 'svg:not([data-morph-frame]) :is(path, circle, rect, line, polyline, polygon)';
+
+function clearPathStyles(root) {
+  if (!root) return;
+  for (const shape of root.querySelectorAll(pathSelector)) {
+    shape.removeAttribute('pathLength');
+    shape.style.removeProperty('stroke-dasharray');
+    shape.style.removeProperty('stroke-dashoffset');
+  }
+}
+
+export function PathGlyph({ name, size = 16, morph = false, morphKind, active = false, trigger = 0, className }) {
+  const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia(motionQuery).matches, () => true);
+  const hostRef = useRef(null);
+  const mounted = useRef(false);
+  const prevName = useRef(name);
+  const prevActive = useRef(active);
+  const prevTrigger = useRef(trigger);
+  const runIdRef = useRef(0);
+  const animationsRef = useRef([]);
+  const canMorph = Boolean(morph && morphIcons[name]);
+
+  const stopAnimations = useCallback(() => {
+    for (const animation of animationsRef.current) animation.stop();
+    animationsRef.current = [];
+    clearPathStyles(hostRef.current);
+  }, []);
+
+  useLayoutEffect(() => () => {
+    runIdRef.current += 1;
+    stopAnimations();
+  }, [stopAnimations]);
+
+  useLayoutEffect(() => {
+    if (reduced) {
+      prevName.current = name;
+      prevActive.current = active;
+      prevTrigger.current = trigger;
+      runIdRef.current += 1;
+      stopAnimations();
+      return;
+    }
+    if (!mounted.current) {
+      mounted.current = true;
+      prevName.current = name;
+      prevActive.current = active;
+      prevTrigger.current = trigger;
+      return;
+    }
+    const nameChanged = prevName.current !== name;
+    const activeChanged = prevActive.current !== active;
+    const triggerChanged = prevTrigger.current !== trigger;
+    prevName.current = name;
+    prevActive.current = active;
+    prevTrigger.current = trigger;
+    if (!triggerChanged && !activeChanged) return;
+    if (nameChanged && canMorph) return;
+
+    const root = hostRef.current;
+    if (!root) return;
+    const shapes = [...root.querySelectorAll(pathSelector)];
+    if (!shapes.length) return;
+
+    const runId = ++runIdRef.current;
+    stopAnimations();
+
+    const started = [];
+    shapes.forEach((shape, index) => {
+      shape.setAttribute('pathLength', '1');
+      shape.style.strokeDasharray = '1.05 1.05';
+      shape.style.strokeDashoffset = '1.05';
+      try {
+        started.push(animate(
+          shape,
+          { strokeDashoffset: ['1.05', '0'] },
+          { duration: 0.26, delay: index * 0.024, ease: [0.2, 0.8, 0.2, 1] },
+        ));
+      } catch {
+        shape.removeAttribute('pathLength');
+        shape.style.removeProperty('stroke-dasharray');
+        shape.style.removeProperty('stroke-dashoffset');
+      }
+    });
+    animationsRef.current = started;
+    if (started.length) {
+      void Promise.allSettled(started.map(item => item.finished)).then(() => {
+        if (runIdRef.current !== runId) return;
+        animationsRef.current = [];
+        clearPathStyles(hostRef.current);
+      });
+    }
+  }, [name, active, trigger, canMorph, reduced, stopAnimations]);
+
+  return <span ref={hostRef} className={['ui-path-glyph', className].filter(Boolean).join(' ')}
+    data-path-motion={reduced ? 'reduce' : 'animate'} aria-hidden="true">
+    {canMorph ? <MorphGlyph kind={morphKind} name={name} size={size} /> : <Glyph name={name} size={size} />}
   </span>;
 }
 
