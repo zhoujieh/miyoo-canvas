@@ -11,7 +11,7 @@ const channelPattern = /^miyoo-[a-z0-9-]+\/\d+$/;
 const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;
 const mcpToolPattern = /^miyoo_[a-z][a-z0-9_]*$/;
 const mcpPromptPattern = /^(?!miyoo_)[a-z][a-z0-9-]*$/;
-const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/'];
+const requiredGitignoreEntries = ['.artifacts/', '.miyoo-local/', '.demo/', '/docs/local/', 'packages/*/dist/'];
 const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
@@ -303,6 +303,22 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   }
 
   if (checkDist) {
+    const requiredDistTriples = [
+      ['packages/server/package.json', 'packages/server/src/server.mjs', 'packages/server/dist/server.mjs'],
+      ['packages/server/package.json', 'packages/server/src/bridge/index.js', 'packages/server/dist/bridge.js'],
+      ['packages/mcp/package.json', 'packages/mcp/src/server.mjs', 'packages/mcp/dist/mcp-stdio.mjs'],
+      ['packages/mcp/package.json', 'packages/mcp/src/server.mjs', 'packages/mcp/dist/runtime-manifest.json'],
+      ['packages/canvas/package.json', 'packages/canvas/src/workspace.jsx', 'packages/canvas/dist/index.html'],
+      ['packages/canvas/package.json', 'packages/canvas/src/workspace.jsx', 'packages/canvas/dist/workspace.js'],
+      ['packages/canvas/package.json', 'packages/canvas/src/workspace.jsx', 'packages/canvas/dist/workspace.css'],
+      ['packages/plugin/package.json', 'packages/plugin/src/main.mjs', 'packages/plugin/dist/main.mjs'],
+      ['packages/plugin/package.json', 'packages/plugin/src/update-runner.mjs', 'packages/plugin/dist/update-runner.mjs'],
+    ];
+    for (const [pkgRel, srcRel, distRel] of requiredDistTriples) {
+      if (existsSync(path.join(rootDir, pkgRel)) && existsSync(path.join(rootDir, srcRel)) && !existsSync(path.join(rootDir, distRel))) {
+        errors.push(`缺少构建产物 ${distRel}，请运行 npm run build`);
+      }
+    }
     const guideSrc = path.join(rootDir, 'packages/mcp/guide.md');
     const guideDist = path.join(rootDir, 'packages/mcp/dist/guide.md');
     if (existsSync(guideSrc) && (!existsSync(guideDist) || sha256File(guideSrc) !== sha256File(guideDist))) {

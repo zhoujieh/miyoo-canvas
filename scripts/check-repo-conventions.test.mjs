@@ -78,7 +78,7 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
   assert.ok(bad.some(e => e.includes('dist/guide.md')));
 
   const fixed = await withTempRepo({
-    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\n',
+    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\npackages/*/dist/\n',
     'package.json': { name: 'miyoo-ux-canvas', version: '0.1.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/canvas'] },
     'packages/canvas/package.json': { name: '@miyoo/canvas', version: '0.1.0', type: 'module' },
     'packages/server/src/version.mjs': "export const RUNTIME_VERSION = '0.1.0';\n",
@@ -130,4 +130,18 @@ test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截�
   assert.ok(badErrors.some(e => e.includes('scripts/BadScript.mjs')));
   assert.ok(badErrors.some(e => e.includes('packages/canvas/src/BadWidget.jsx')));
   assert.equal(badErrors.length, 2);
+});
+
+test('日常检查不强制要求 packages/*/dist 存在，显式 --check-dist 时校验缺失构建产物', async () => {
+  const files = {
+    '.gitignore': '.artifacts/\n.miyoo-local/\n.demo/\n/docs/local/\npackages/*/dist/\n',
+    'package.json': { name: 'miyoo-ux-canvas', version: '0.3.0', type: 'module', engines: { node: '>=22.13.0' }, workspaces: ['packages/plugin'] },
+    'packages/plugin/package.json': { name: '@miyoo/plugin', version: '0.3.0', type: 'module' },
+    'packages/plugin/src/main.mjs': 'export default function activate() {}\n',
+  };
+  const normalErrors = await withTempRepo(files, dir => repoConventionViolations(dir, { checkDist: false }));
+  assert.deepEqual(normalErrors, []);
+
+  const distErrors = await withTempRepo(files, dir => repoConventionViolations(dir, { checkDist: true }));
+  assert.ok(distErrors.some(e => e.includes('packages/plugin/dist/main.mjs') && e.includes('npm run build')));
 });
