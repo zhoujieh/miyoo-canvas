@@ -588,3 +588,96 @@ test('createOrcaHostAdapter 兼容 Orca 1.4.311 嵌套回执格式与旧格式�
   assert.equal(acceptedNoReceipt.batch.status, 'unconfirmed');
   assert.equal(presence2.snapshot().agents[0]?.action, 'thinking');
 });
+
+test('#105 阶段2：连续多批派单只发 1 条唤醒、空闲且仍有队列时补发 1 条合并人话提醒', async t => {
+  const sessionId = 'orca_session_id:99999999-aaaa-4bbb-8ccc-999999999999';
+  const agentId = expectedOrcaAgentId(sessionId);
+  const env = await setupIsolatedDeliveryEnv(t);
+  await writeFile(path.join(env.projectDir, 'canvas', 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [
+      { id: 'a1', scene: 'scene-main', point: { x: 0.1, y: 0.1 }, text: '把主按钮改成圆角', author: 'R', createdAt: '2026-12-16T01:00:00.000Z', status: 'open' },
+      { id: 'a2', scene: 'scene-main', point: { x: 0.2, y: 0.2 }, text: '把副标题字号调小', author: 'R', createdAt: '2026-12-16T01:01:00.000Z', status: 'open' },
+      { id: 'a3', scene: 'scene-main', point: { x: 0.3, y: 0.3 }, text: '卡片阴影再柔和一点', author: 'R', createdAt: '2026-12-16T01:02:00.000Z', status: 'open' },
+      { id: 'a4', scene: 'scene-main', point: { x: 0.4, y: 0.4 }, text: '底部留白增加 16px', author: 'R', createdAt: '2026-12-16T01:03:00.000Z', status: 'open' },
+    ],
+  }, null, 2));
+  await writeFile(path.join(env.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: env.projectId,
+    name: '队列合并测试商城',
+    agentBindings: {
+      defaultAgent: { agentId, host: 'orca', sessionId, label: 'Poster Agent' },
+    },
+  }, null, 2));
+
+  let agentStatus = 'running';
+  const sends = [];
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession() {
+      return { ok: true, verified: true, data: { kind: 'chat', status: agentStatus, places: [{ paneId: 'p1' }] } };
+    },
+    async send({ text }) {
+      sends.push(text);
+      return { ok: true, accepted: true, requestId: `req-q-${sends.length}` };
+    },
+  };
+
+  // 1) 发出第 1 批 -> 发送第 1 条唤醒，且为自然中文人话（不含 batchId/agentId/payloadHash/changes.json）
+  const r1 = await notifyChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    body: { itemIds: ['comment:a1'] },
+    hostAdapter,
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(sends.length, 1);
+  assert.match(sends[0], /把主按钮改成圆角/);
+  assert.match(sends[0], /miyoo_get_changes/);
+  assert.equal(sends[0].includes(r1.batchId), false);
+  assert.equal(sends[0].includes(agentId), false);
+  assert.equal(sends[0].includes('payloadHash'), false);
+  assert.equal(sends[0].includes('canvas/changes.json'), false);
+
+  // 模拟 Agent 已读走第 1 批但未 ack
+  await agentGetChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    trustedCaller: { agentId, sessionId },
+    batchId: r1.batchId,
+  });
+
+  // 2) 连续发出第 2 批、第 3 批（Agent 仍处于 running，未接单）-> 只入队列不重复唤醒
+  const r2 = await notifyChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    body: { itemIds: ['comment:a2'] },
+    hostAdapter,
+  });
+  assert.equal(r2.queued, true);
+  assert.equal(r2.wakeupSkipped, true);
+  assert.equal(sends.length, 1);
+
+  const r3 = await notifyChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    body: { itemIds: ['comment:a3'] },
+    hostAdapter,
+  });
+  assert.equal(r3.merged, true);
+  assert.equal(r3.wakeupSkipped, true);
+  assert.equal(sends.length, 1, '连续多批派单只应发送 1 条唤醒');
+
+  // 3) 当目标 Agent 空闲（status: done）且仍有待领取队列时，再派第 4 批应补发 1 条合并提醒，且最多列 3 条 + 「等 4 处」
+  agentStatus = 'done';
+  const r4 = await notifyChanges({
+    projectDir: env.projectDir,
+    profileDir: env.profileDir,
+    body: { itemIds: ['comment:a4'] },
+    hostAdapter,
+  });
+  assert.equal(r4.ok, true);
+  assert.equal(sends.length, 2, 'Agent 空闲且有队列时应补发 1 条合并提醒');
+  assert.match(sends[1], /等 4 处修改/);
+});

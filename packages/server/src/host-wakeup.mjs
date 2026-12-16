@@ -83,19 +83,7 @@ export function hashDeliveryText(text) {
   return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex');
 }
 
-function sanitizeTrustedProjectLabel(projectName) {
-  if (typeof projectName !== 'string') return '';
-  return projectName.replace(/[\r\n\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
-}
-
-export function formatWakeupBatchMessage({ projectId, projectName, batchId, agentId, sharedGuidances = [] }) {
-  const safeName = sanitizeTrustedProjectLabel(projectName);
-  const title = safeName ? `${safeName} (${projectId})` : projectId;
-  const sharedPart = Array.isArray(sharedGuidances) && sharedGuidances.length
-    ? `本批含 ${sharedGuidances.length} 项共享样式修改，若返回条目带 sharedGuidance 请改共享源头（组件、样式类或设计变量，勿在元素上硬写；若备注/说明要求只改这一个，以说明为准）；`
-    : '';
-  return `[MiYoo 修改单] 项目 ${title} 有待处理修改批次 ${batchId}。请先调用 MCP 工具 miyoo_get_changes 获取最新详情，并用 miyoo_ack_changes（可传 payloadHash 校验一致性）确认接单，以返回的 items 为准处理；${sharedPart}完成后用 miyoo_report_changes 回传逐项状态，若返回 nextBatchIds（pendingBatchCount > 0）请继续领取下一批（agentId="${agentId}", batchId="${batchId}"）。`;
-}
+export { formatWakeupBatchMessage } from './wakeup-message.mjs';
 
 function getRawBindings(profile) {
   if (!isObject(profile)) return { ok: false, reason: 'unbound', message: '当前项目未配置本机 profile.json，无法解析 Agent 绑定' };

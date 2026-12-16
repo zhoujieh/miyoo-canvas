@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
+import { formatWakeupBatchMessage, getCachedPreflight, isAgentIdleFromPreflight } from './wakeup-message.mjs';
 import {
   createDefaultHostAdapter,
-  formatWakeupBatchMessage,
   hashDeliveryPayload,
   hashDeliveryText,
   readAllDeliveryReceipts,
@@ -589,6 +589,7 @@ export function createChangesDelivery(deps) {
     let messageText = '';
     let textHash = '';
     const batchId = `batch-${randomUUID().slice(0, 12)}`;
+    let queuedResult = null;
     const preflightCache = new Map();
 
     const lockResult = await lockBatchInFlightMutation({
@@ -598,6 +599,7 @@ export function createChangesDelivery(deps) {
       batchId,
       mutator: async current => {
         mergedResult = null;
+        queuedResult = null;
         preparedBatch = null;
         const [annotationsRes, canvasRes, latestDeliveries] = await Promise.all([
           readOptionalDoc(annotationsFile),
@@ -707,34 +709,17 @@ export function createChangesDelivery(deps) {
         })();
 
         let mergeCandidate = rawMergeCandidate;
-        const targetCacheKey = adapter.getTargetCacheKey(routing);
-        if (mergeCandidate && targetCacheKey && adapter.canInspectTarget) {
-          let preflight = preflightCache.get(targetCacheKey);
-          if (!preflight) {
-            try {
-              preflight = await adapter.inspectTarget(routing);
-            } catch (err) {
-              preflight = {
-                ok: false,
-                definiteNotSent: true,
-                unconfirmed: false,
-                reason: 'preflight_failed',
-                message: sanitizeOrcaErrorMessage(err?.message, '宿主会话预检异常，消息尚未发出'),
-              };
-            }
-            if (preflight && !preflight.ok) {
-              preflight = {
-                ...preflight,
-                definiteNotSent: preflight.definiteNotSent !== false,
-                unconfirmed: false,
-              };
-            }
-            preflightCache.set(targetCacheKey, preflight);
-          }
-          if (preflight && !preflight.ok) {
-            mergeCandidate = null;
-          }
+        const pendingNotifiedBatches = synced.batches.filter(b => (
+          b.agentId === routing.agentId && b.status === BATCH_STATUS.NOTIFIED && b.hasHostReceipt
+        ));
+        const preflight = (mergeCandidate || pendingNotifiedBatches.length > 0)
+          ? await getCachedPreflight(adapter, routing, preflightCache, sanitizeOrcaErrorMessage)
+          : null;
+        if (mergeCandidate && preflight && !preflight.ok) {
+          mergeCandidate = null;
         }
+        const hasAckedBatch = synced.batches.some(b => b.agentId === routing.agentId && b.status === BATCH_STATUS.ACKED);
+        const agentIsIdle = !hasAckedBatch && isAgentIdleFromPreflight(preflight);
 
         if (mergeCandidate) {
           const nextSnapById = new Map(deliverable.map(item => [item.id, makeFrozenSnapshotItem(item, noteById)]));
@@ -763,7 +748,7 @@ export function createChangesDelivery(deps) {
             updatedAt: now,
           };
           const targetIds = new Set(deliverable.map(item => item.id));
-          mergedResult = { batch: mergedBatch, annotations };
+          mergedResult = { batch: mergedBatch, annotations, sendIdleReminder: agentIsIdle };
           return {
             ...synced,
             items: synced.items.map(item => (
@@ -788,19 +773,23 @@ export function createChangesDelivery(deps) {
           agentId: routing.agentId,
           frozenItems,
         });
-        messageText = formatWakeupBatchMessage({
-          projectId,
-          projectName: profile?.name ?? null,
-          batchId,
-          agentId: routing.agentId,
-          itemCount: frozenItems.length,
-          sharedGuidances: frozenItems.map(buildSharedStyleGuidance).filter(Boolean),
-        });
+        const queueOnly = pendingNotifiedBatches.length > 0 && !agentIsIdle && (!preflight || preflight.ok);
+        const reminderItems = agentIsIdle && pendingNotifiedBatches.length > 0
+          ? [...pendingNotifiedBatches.flatMap(b => b.frozenItems ?? []), ...frozenItems]
+          : frozenItems;
+        messageText = queueOnly
+          ? ''
+          : formatWakeupBatchMessage({
+              projectName: profile?.name ?? null,
+              frozenItems: reminderItems,
+              sharedGuidances: reminderItems.map(buildSharedStyleGuidance).filter(Boolean),
+              isReminder: agentIsIdle && pendingNotifiedBatches.length > 0,
+            });
         textHash = hashDeliveryText(messageText);
 
         const targetIds = new Set(deliverable.map(item => item.id));
         const sceneIds = Array.from(new Set(deliverable.map(item => item.sceneId)));
-        const leaseExpiresAt = new Date((Date.parse(now) || Date.now()) + leaseMs).toISOString();
+        const leaseExpiresAt = queueOnly ? null : new Date((Date.parse(now) || Date.now()) + leaseMs).toISOString();
         preparedBatch = {
           batchId,
           projectId,
@@ -808,7 +797,7 @@ export function createChangesDelivery(deps) {
           agentLabel: routing.agentLabel,
           serviceId: body.serviceId ?? deliverable[0]?.serviceId ?? null,
           sceneIds,
-          status: BATCH_STATUS.PREPARING,
+          status: queueOnly ? BATCH_STATUS.NOTIFIED : BATCH_STATUS.PREPARING,
           payloadHash,
           textHash,
           dispatchOptions: {
@@ -816,13 +805,13 @@ export function createChangesDelivery(deps) {
             environment: routing.environment ?? null,
             now: Boolean(routing.now),
           },
-          deliveryState: 'preparing',
-          ownerInstanceId: serverInstanceId ?? null,
-          ownerPid: process.pid,
+          deliveryState: queueOnly ? 'notified' : 'preparing',
+          ownerInstanceId: queueOnly ? null : (serverInstanceId ?? null),
+          ownerPid: queueOnly ? null : process.pid,
           leaseExpiresAt,
           errorReason: null,
           errorMessage: null,
-          hasHostReceipt: false,
+          hasHostReceipt: queueOnly,
           frozenAt: now,
           sendingAt: null,
           supersededAt: null,
@@ -831,6 +820,9 @@ export function createChangesDelivery(deps) {
           reportedAt: null,
           frozenItems,
         };
+        if (queueOnly) {
+          queuedResult = { batch: preparedBatch, annotations };
+        }
 
         return {
           ...synced,
@@ -851,44 +843,69 @@ export function createChangesDelivery(deps) {
       },
     });
 
-    if (mergedResult) {
+    if (mergedResult || queuedResult) {
       activeInFlightDeliveries.delete(batchId);
-      const mergedBatch = mergedResult.batch;
-      const existingReceipt = deliveries?.[mergedBatch.batchId]
-        ?? await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: mergedBatch.batchId }).catch(() => null);
-      if (existingReceipt) {
+      const targetBatch = (mergedResult ?? queuedResult).batch;
+      const targetAnnotations = (mergedResult ?? queuedResult).annotations;
+      let wakeupSkipped = true;
+      if (mergedResult?.sendIdleReminder && adapter.canSend) {
+        const allQueuedItems = (lockResult.data.batches ?? [])
+          .filter(b => b.agentId === routing.agentId && b.status === BATCH_STATUS.NOTIFIED && b.hasHostReceipt)
+          .flatMap(b => b.frozenItems ?? []);
+        const reminderItems = allQueuedItems.length ? allQueuedItems : (targetBatch.frozenItems ?? []);
+        const reminderText = formatWakeupBatchMessage({
+          projectName: profile?.name ?? null,
+          frozenItems: reminderItems,
+          sharedGuidances: reminderItems.map(buildSharedStyleGuidance).filter(Boolean),
+          isReminder: true,
+        });
+        const sent = await adapter.sendToTarget(routing, { text: reminderText, retryRequestId: null }).catch(() => null);
+        if (sent?.ok) wakeupSkipped = false;
+      }
+      const existingReceipt = deliveries?.[targetBatch.batchId]
+        ?? await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: targetBatch.batchId }).catch(() => null);
+      if (existingReceipt || queuedResult) {
         await saveDeliveryReceipt({
           projectDir: projectReal,
           profileDir,
           projectId,
           receipt: {
-            ...existingReceipt,
-            payloadHash: mergedBatch.payloadHash,
+            ...(existingReceipt ?? {
+              batchId: targetBatch.batchId,
+              caller,
+              ...adapter.buildReceiptTarget(routing),
+              requestId: null,
+              state: 'notified',
+              createdAt: now,
+            }),
+            payloadHash: targetBatch.payloadHash,
             updatedAt: now,
           },
         }).catch(() => {});
       }
-      const hydratedItems = hydrateItemsForView(lockResult.data, mergedResult.annotations, { connectedAgents });
+      const hydratedItems = hydrateItemsForView(lockResult.data, targetAnnotations, { connectedAgents });
       const updatedDeliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries);
       const boardOwners = derivePersistedBoardOwners({ doc: lockResult.data, deliveries: updatedDeliveries, hostAdapter });
       applyNotifiedBatchPresence({
         presenceHub,
         doc: lockResult.data,
-        batch: mergedBatch,
+        batch: targetBatch,
         connectedAgents,
       });
       return {
         ok: true,
         statusCode: 200,
-        merged: true,
-        wakeupSkipped: true,
+        ...(mergedResult ? { merged: true } : { queued: true }),
+        wakeupSkipped,
         projectId,
-        batchId: mergedBatch.batchId,
-        deliveryState: mergedBatch.deliveryState ?? 'notified',
+        batchId: targetBatch.batchId,
+        deliveryState: targetBatch.deliveryState ?? 'notified',
         reason: null,
-        message: `已合并入 ${routing.agentLabel} 的待接单队列`,
+        message: mergedResult
+          ? `已合并入 ${routing.agentLabel} 的待接单队列`
+          : `已加入 ${routing.agentLabel} 的待接单队列，将在当前任务完成后自动领取`,
         etag: lockResult.etag,
-        batch: mergedBatch,
+        batch: targetBatch,
         boardOwners,
         data: { ...lockResult.data, items: hydratedItems },
         summary: summarizeView(hydratedItems, lockResult.data.batches),
@@ -1073,11 +1090,8 @@ export function createChangesDelivery(deps) {
       runPreflight = true;
       const batchFrozenItems = batch.frozenItems ?? [];
       messageText = formatWakeupBatchMessage({
-        projectId,
         projectName: profile?.name ?? null,
-        batchId,
-        agentId: routing.agentId,
-        itemCount: batchFrozenItems.length,
+        frozenItems: batchFrozenItems,
         sharedGuidances: batchFrozenItems.map(buildSharedStyleGuidance).filter(Boolean),
       });
       textHash = hashDeliveryText(messageText);

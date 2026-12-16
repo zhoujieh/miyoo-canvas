@@ -5,6 +5,7 @@ import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from
 import { projectIdFor, within } from './project-location.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
+import { resolveAutoBatchIdForAck, resolveAutoBatchIdForReport } from './wakeup-message.mjs';
 import {
   createDefaultHostAdapter,
   FORBIDDEN_HOST_REQUEST_KEYS,
@@ -2019,13 +2020,11 @@ export async function agentAckChanges({
   presenceHub = null,
   onPresence = null,
 } = {}) {
-  if (typeof batchId !== 'string' || !batchId.trim()) {
-    reject(422, 'PATCH_INVALID', 'miyoo_ack_changes 必须提供 batchId');
-  }
   const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const existingChanges = await readOptionalDoc(changesFile);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId, hostAdapter });
+  const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId: explicitBatchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -2035,6 +2034,10 @@ export async function agentAckChanges({
     dynamicMatch,
     hostAdapter,
   });
+  batchId = explicitBatchId ?? resolveAutoBatchIdForAck(existingChanges?.data?.batches ?? [], bound.agentId);
+  if (!batchId) {
+    reject(404, 'BATCH_NOT_FOUND', '当前没有待接单的修改单批次');
+  }
 
   let ackedCount = 0;
   let idempotent = false;
@@ -2175,16 +2178,14 @@ export async function agentReportChanges({
   presenceHub = null,
   onPresence = null,
 } = {}) {
-  if (typeof batchId !== 'string' || !batchId.trim()) {
-    reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供 batchId');
-  }
   if (!Array.isArray(results) || !results.length) {
     reject(422, 'PATCH_INVALID', 'miyoo_report_changes 必须提供非空 results 数组');
   }
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   const profile = await readSafeProfile({ projectReal, profileDir, projectId });
   const existingChanges = await readOptionalDoc(changesFile);
-  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId, hostAdapter });
+  const explicitBatchId = typeof batchId === 'string' && batchId.trim() ? batchId.trim() : null;
+  const dynamicMatch = await findBatchMatch({ projectDir: projectReal, profileDir, batches: existingChanges?.data?.batches ?? [], trustedCaller, batchId: explicitBatchId, hostAdapter });
   const bound = assertAuthorizedBoundAgent({
     profile,
     projectId,
@@ -2194,6 +2195,10 @@ export async function agentReportChanges({
     dynamicMatch,
     hostAdapter,
   });
+  batchId = explicitBatchId ?? resolveAutoBatchIdForReport(existingChanges?.data?.batches ?? [], bound.agentId, results);
+  if (!batchId) {
+    reject(404, 'BATCH_NOT_FOUND', '当前没有已接单待回报的修改单批次');
+  }
 
   const applied = [];
   const ignored = [];

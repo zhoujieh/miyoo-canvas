@@ -396,8 +396,9 @@ test('Orca 宿主唤醒适配器（R3 生产路径）：首次不传 --retry-req
   const sendCall1 = calls.find(c => c.args[1] === 'send');
   assert.ok(sendCall1);
   assert.ok(!sendCall1.args.includes('--retry-request'), '首次发送不得传 --retry-request');
-  assert.ok(sendCall1.args[3].includes(resTimeout.json.batchId));
-  assert.ok(!sendCall1.args[3].includes('把标题改为左对齐'));
+  assert.ok(!sendCall1.args[3].includes(resTimeout.json.batchId), '唤醒消息不应包含 batchId 机器字段');
+  assert.ok(sendCall1.args[3].includes('把标题改为左对齐'), '唤醒消息应包含人话修改摘要');
+  assert.ok(sendCall1.args[3].includes('miyoo_get_changes'), '唤醒消息应引导使用 MiYoo MCP 工具');
 
   const dupNotify = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
@@ -2653,7 +2654,8 @@ test('#71 M1：get 后再次直发不再静默合并且不改写 ETag，payloadH
   const batch1Id = n1.json.batchId;
   const etagBeforeGet = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json.etag;
   assert.doesNotMatch(sends[0].text, /共\s*\d+\s*项/, 'S3: 唤醒文案不应写死易过时的固定数量');
-  assert.match(sends[0].text, /miyoo_get_changes.*miyoo_ack_changes.*nextBatchIds/);
+  assert.match(sends[0].text, /miyoo_get_changes.*miyoo_ack_changes.*miyoo_report_changes/);
+  assert.ok(!sends[0].text.includes(batch1Id), '#105: 唤醒文案不应包含 batchId');
 
   const got1 = await agentGetChanges({
     projectDir: env.projectDir,
@@ -2675,8 +2677,10 @@ test('#71 M1：get 后再次直发不再静默合并且不改写 ETag，payloadH
   assert.equal(n2.status, 200);
   assert.notEqual(n2.json.batchId, batch1Id, '已被 Agent 读走的批次不得再作为合并目标');
   assert.equal(n2.json.merged, undefined);
-  assert.equal(sends.length, 2);
-  assert.equal(sends[1].now, false, '新建排队批次 2 绝不传 now: true 打断 Agent 当前轮处理');
+  assert.equal(n2.json.queued, true);
+  assert.equal(n2.json.wakeupSkipped, true);
+  assert.equal(sends.length, 1, '#105: 存在未接单唤醒时，新批次只入队列不重复发送唤醒');
+  assert.equal(n2.json.batch.dispatchOptions.now, false, '新建排队批次 2 绝不传 now: true 打断 Agent 当前轮处理');
   const batch2Id = n2.json.batchId;
 
   const ack1 = await agentAckChanges({
@@ -2849,7 +2853,9 @@ test('#71 S1/S4：itemIds 空数组返回 422；超龄或会话已关闭的僵�
   assert.equal(n2Expired.statusCode, 200);
   assert.notEqual(n2Expired.batchId, n1.batchId, '超龄批次不得再静默合并');
   assert.equal(n2Expired.merged, undefined);
-  assert.equal(sends.length, 2, '超龄跳过合并后应新建批次并唤醒存活会话');
+  assert.equal(n2Expired.queued, true);
+  assert.equal(n2Expired.wakeupSkipped, true);
+  assert.equal(sends.length, 1, '#105: 超龄跳过合并后新建批次只入队列不重复唤醒');
 
   // S1-b: 会话已关闭/失效时，不静默合并入原未读批次，改为走预检报错且条目保持 pending
   sessionAlive = false;
@@ -2859,7 +2865,7 @@ test('#71 S1/S4：itemIds 空数组返回 422；超龄或会话已关闭的僵�
   });
   assert.equal(n3Dead.status, 422);
   assert.equal(n3Dead.json.reason, 'offline');
-  assert.equal(sends.length, 2, '会话失效时不得调用 send，也不得静默吞进旧批次');
+  assert.equal(sends.length, 1, '会话失效时不得调用 send，也不得静默吞进旧批次');
   const afterDead = (await httpJson(app.origin + '/' + app.slug, '/api/changes')).json;
   assert.equal(afterDead.data.items.find(i => i.id === 'comment:s-3').status, 'pending');
   assert.equal(afterDead.data.batches.find(b => b.batchId === n2Expired.batchId).frozenItems.length, 1);
