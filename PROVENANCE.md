@@ -12,7 +12,7 @@
 | `assets/host-messages.png` | 5de75f5b3efbbe8b517664bba210ec03715647f546525ed20e6f11bb4cac754b | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
 | `assets/host-platform.png` | 2276d2ea757793d989252d23f729e1dca656a05edba28b60b9e9dc09b820b4d8 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
 | `assets/host-user_active.png` | 4caa3697d26798dda3c98d13e2d635bf365903407ebfebe6e19818682a90eb57 | 未拷 | — | 原宿主业务素材 | 2026-12-09 |
-| `assets/preview-profile-status.js` | fe1862031c8a2457819df5b9682e7a2b53e57da2eb191c9f677752962ca0ae29 | 改造 | `packages/server/src/bridge.js` | 迁入通用部分，业务专属块已删 | 2026-12-09 |
+| `assets/preview-profile-status.js` | fe1862031c8a2457819df5b9682e7a2b53e57da2eb191c9f677752962ca0ae29 | 改造 | `packages/server/src/bridge/container.js` | 迁入通用部分，业务专属块已删 | 2026-12-09 |
 | `assets/preview-recording-pcm.js` | efe906aef1d9184ff6e3bb3df135bb1b44df33c3fa7da896b7a63e1358eaa246 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `assets/preview-review-bridge.js` | 2fc27be0a1c28f2a264d24cd59e7e2c5269e681c7e0eceda11a70fb1d3182a62 | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | 原场景导航图标字体 | 9d4c4a16f1a838f976aa8f9ee918526041c47c04bac2509ab152252ae030ca1c | 已移除 | — | 按 P7 图标来源约定统一使用 Lucide | 2026-12-09 |
@@ -221,6 +221,14 @@
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
+- `packages/server/src/bridge/anchors.js`
+- `packages/server/src/bridge/index.js`
+- `packages/server/src/bridge/measure.js`
+- `packages/server/src/bridge/messaging.js`
+- `packages/server/src/bridge/navigation.js`
+- `packages/server/src/bridge/nested.js`
+- `packages/server/src/bridge/selection.js`
+- `packages/server/src/bridge/styles.js`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。
 

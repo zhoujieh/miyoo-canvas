@@ -8,7 +8,7 @@
   "files": ["src", "dist"],
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test"
+    "test": "node build.mjs && node --test"
   },
   "dependencies": {
     "@miyoo/schema": "0.3.0"

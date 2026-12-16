@@ -7,7 +7,7 @@ import { CANVAS_HOSTNAME } from '../src/control.mjs';
 
 const appOrigin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
 
-const source = await readFile(new URL('../src/bridge.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
 
 function style(initial = {}) {
   const declarations = new Map(Object.entries(initial).map(([name, value]) => [name, [value, '']]));
@@ -1167,7 +1167,7 @@ test('resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签
 });
 
 test('连续二次编辑同一属性仍保持共享规则且一次撤销全还原、不误伤非目标元素、Tailwind 转义类与多声明语义类精确区分', async () => {
-  const source = await readFile(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
   const origin = 'http://localhost:4321';
   const listeners = new Map();
   const replies = [];
@@ -1841,4 +1841,68 @@ test('bridge #49: 页面输入框焦点保护，单键 Z 失效，V 返回默认
   const ceFalseSpace = b.emitWindow('keydown', { key: ' ', code: 'Space', target: b.elements.ceFalseChild });
   assert.equal(ceFalseSpace.defaultPrevented, true);
   assert.equal(b.signals.filter(m => m.type === 'space').at(-1).active, true);
+});
+
+test('bridge #82: 打包产物为单脚本 IIFE（无 ESM import/export），且兼容 ?tools 延迟挂载入口', async () => {
+  const distSource = await readFile(new URL('../dist/bridge.js', import.meta.url), 'utf8');
+  assert.match(distSource, /^\(\(\)=>\{/);
+  assert.match(distSource, /\}\)\(\);\s*$/);
+  assert.equal(/(?:^|[;\n])\s*(?:import|export)\b/.test(distSource), false);
+
+  const origin = 'https://canvas.example';
+  const listeners = new Map();
+  const replies = [];
+  const parent = { postMessage: message => replies.push(message) };
+  const attrs = new Set();
+  const documentElement = {
+    hasAttribute: name => attrs.has(name),
+    setAttribute: name => attrs.add(name),
+    removeAttribute: name => attrs.delete(name),
+    append() {},
+    style: style(),
+    scrollWidth: 390,
+    scrollHeight: 844,
+  };
+  const document = {
+    documentElement,
+    currentScript: null,
+    readyState: 'complete',
+    title: 'Deferred',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    createElement: () => ({ setAttribute() {}, style: {}, append() {}, attachShadow: () => ({ append() {} }) }),
+    styleSheets: [],
+  };
+  const window = { parent, addEventListener: (name, fn) => listeners.set(name, fn) };
+  window.window = window;
+  const wrapped = `function connect(miyooDeferredEntry) {\n${distSource}\n}\nconnect(miyooDeferredEntry);`;
+  runInNewContext(wrapped, {
+    window,
+    document,
+    miyooDeferredEntry: { dataset: { miyooCanvasOrigin: origin } },
+    MutationObserver: class { observe() {} },
+    requestAnimationFrame() {},
+    location: { href: origin + '/deferred', pathname: '/deferred', search: '', hash: '' },
+    history: { replaceState() {} },
+    devicePixelRatio: 1,
+    getComputedStyle: () => style(),
+    setTimeout: fn => { fn(); return 1; },
+  });
+
+  const hello = replies.find(m => m.channel === 'miyoo-bridge/1' && m.type === 'hello');
+  assert.ok(hello, '延迟挂载入口应发出 hello');
+  await listeners.get('message')({
+    source: parent,
+    origin,
+    data: { channel: 'miyoo-bridge/1', type: 'init', frameId: 'f1', token: 't1' },
+  });
+  await listeners.get('message')({
+    source: parent,
+    origin,
+    data: { channel: 'miyoo-bridge/1', type: 'request', frameId: 'f1', token: 't1', id: 'ping-1', cmd: 'ping', payload: {} },
+  });
+  const reply = replies.find(m => m.type === 'response' && m.id === 'ping-1');
+  assert.equal(reply?.ok, true);
+  assert.equal(reply?.result, 'pong');
 });
