@@ -164,6 +164,7 @@ export function CommentComposerBar({
     onDirectSubmit(trimmed);
   }
 
+  const hasPicker = agents.some(agent => agent?.canWake);
   const directTooltip = targetAgent
     ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）`
     : (hasWakeableAgent ? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单');
@@ -225,7 +226,7 @@ export function CommentComposerBar({
                 variant="primary"
                 type="submit"
                 label={directLabel}
-                tooltip={directTooltip}
+                tooltip={hasPicker ? undefined : directTooltip}
                 data-testid="comment-direct-dispatch"
                 data-target-agent-id={targetAgent?.agentId || undefined}
                 data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}

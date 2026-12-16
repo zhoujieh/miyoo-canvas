@@ -411,11 +411,21 @@ export function AgentSendPicker({
   const updateCoords = () => {
     if (!rootRef.current || typeof window === 'undefined') return;
     const rect = rootRef.current.getBoundingClientRect();
-    const next = { position: 'fixed', zIndex: 120 };
-    if (alignment === 'end') next.right = Math.max(8, window.innerWidth - rect.right);
-    else next.left = Math.max(8, rect.left);
-    if (placement === 'below') next.top = Math.min(window.innerHeight - 40, rect.bottom + 6);
-    else next.bottom = Math.max(8, window.innerHeight - rect.top + 6);
+    const next = { position: 'fixed', zIndex: 400 };
+    if (alignment === 'end') {
+      next.left = 'auto';
+      next.right = Math.max(8, Math.min(window.innerWidth - 228, window.innerWidth - rect.right));
+    } else {
+      next.right = 'auto';
+      next.left = Math.max(8, Math.min(window.innerWidth - 228, rect.left));
+    }
+    if (placement === 'below') {
+      next.bottom = 'auto';
+      next.top = Math.max(8, Math.min(window.innerHeight - 40, rect.bottom + 6));
+    } else {
+      next.top = 'auto';
+      next.bottom = Math.max(8, Math.min(window.innerHeight - 40, window.innerHeight - rect.top + 6));
+    }
     setCoords(next);
   };
 
@@ -470,7 +480,7 @@ export function AgentSendPicker({
     hoverTimerRef.current = setTimeout(() => {
       hoverTimerRef.current = null;
       openPicker();
-    }, 250);
+    }, 150);
   };
 
   const handlePopoverMouseEnter = () => {

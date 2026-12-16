@@ -416,7 +416,7 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
               void handleDirectDispatch(agent);
             }}>
             <IconButton size="sm" variant="secondary" label="交给 Agent"
-              tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent'}
+              tooltip={agents.some(agent => agent?.canWake) ? undefined : (targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent')}
               data-testid="inspector-direct-dispatch"
               data-target-agent-id={targetAgent?.agentId || undefined}
               data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}

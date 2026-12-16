@@ -514,6 +514,31 @@ try {
     await b.clickAt(...ptCheckout);
     await b.wait(inlineComposer + ' textarea');
     await stable();
+    const btnCenter = await b.evaluate(sel => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    }, directCommentBtn);
+    await b.mouse('mouseMoved', btnCenter[0], btnCenter[1], 'none');
+    await waitFor(() => b.query('[data-testid="agent-send-picker"] [data-testid="agent-send-option"]'), '悬停发送按钮弹出 Agent 切换列表');
+    const pickerGeometry = await b.evaluate(sel => {
+      const btn = document.querySelector(sel).getBoundingClientRect();
+      const picker = document.querySelector('[data-testid="agent-send-picker"]').getBoundingClientRect();
+      return {
+        btnLeft: btn.left,
+        btnRight: btn.right,
+        btnTop: btn.top,
+        pickerLeft: picker.left,
+        pickerRight: picker.right,
+        pickerBottom: picker.bottom,
+        pickerWidth: picker.width,
+        tooltipCount: document.querySelectorAll('[role="tooltip"]').length,
+      };
+    }, directCommentBtn);
+    assert.ok(pickerGeometry.pickerWidth >= 180 && pickerGeometry.pickerWidth <= 320, '切换列表宽度紧凑合理');
+    assert.ok(pickerGeometry.pickerLeft > 40 && Math.abs(pickerGeometry.pickerRight - pickerGeometry.btnRight) <= 20, '切换列表右对齐紧贴发送按钮，未飞到视口最左侧 left:0');
+    assert.ok(pickerGeometry.pickerBottom <= pickerGeometry.btnTop + 2, '切换列表位于发送按钮上方');
+    assert.equal(pickerGeometry.tooltipCount, 0, '弹出切换列表时不显示打架的 Tooltip');
+    await b.mouse('mouseMoved', ptCheckout[0], ptCheckout[1], 'none');
     await b.insert('多会话点选发送给 Codex');
     await stable();
     await b.click(directCommentBtn);
