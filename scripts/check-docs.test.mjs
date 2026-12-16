@@ -75,7 +75,6 @@ test('拦截 指针不同步、非白名单目录、文档断链、Token 缺失�
     'docs/results/canvas/shot.png': 'binary',
     'docs/tasks/canvas/任务书-P99示例A.md': '# a\n',
     'docs/tasks/canvas/任务书-P99示例B.md': '# b\n',
-    'docs/conventions/命名规范.md': '- `MIYOO_HOME`\n',
     'docs/conventions/canvas/DESIGN.md': validDesign + '\n@规格/missing-spec.md\n',
     'docs/conventions/canvas/规格/sample.md': 'x'.repeat(8001),
     'packages/canvas/src/tokens.css': ':root { --colors-canvas: #F2F2F4; --rounded-sm: 4px; }\n',
@@ -102,11 +101,10 @@ test('拦截 指针不同步、非白名单目录、文档断链、Token 缺失�
     'docs/README.md': '# docs\n',
     'docs/results/canvas/P99结果.md': '# ok\n',
     'docs/tasks/canvas/任务书-P99示例.md': '# ok\n',
-    'docs/conventions/命名规范.md': '- `MIYOO_REGISTERED_VAR`\n',
     'docs/conventions/canvas/DESIGN.md': validDesign + '\n',
     'docs/conventions/canvas/规格/sample.md': '# ok\n',
     'packages/canvas/src/tokens.css': ':root { --colors-canvas: #F2F2F4; --rounded-sm: 4px; --grid-gap: 8px; --motion-fast: 120ms; }\n',
-    'packages/server/src/sample.mjs': 'export const v = process.env.MIYOO_REGISTERED_VAR;\n',
+    'packages/server/src/sample.mjs': 'export const v = process.env.MIYOO_HOME;\n',
   }, dir => docGovernanceViolations(dir));
   assert.deepEqual(fixed, []);
 });
@@ -153,4 +151,43 @@ test('跳过 .DS_Store 与 Thumbs.db 等系统元数据文件，同时仍拦截�
   assert.ok(badErrors.some(e => e.includes('docs/extra.md')));
   assert.ok(badErrors.some(e => e.includes('docs/results/canvas/shot.png')));
   assert.equal(badErrors.length, 2);
+});
+
+test('支持 docs/architecture/ 白名单与 200 行上限，拦截已删除旧白名单条目及文档中不存在的仓库路径', async () => {
+  const overLimit = Array.from({ length: 201 }, (_, i) => `第 ${i + 1} 行`).join('\n') + '\n';
+  const bad = await withTempDocsRepo({
+    'AGENTS.md': '# 规则\n',
+    'docs/architecture/架构与功能地图.md': [
+      overLimit.trimEnd(),
+      '入口：`packages/server/src/changes.mjs` 与 `packages/server/src/not-exist.mjs`',
+      '相对链接：[缺失](../../packages/mcp/src/missing-tool.mjs)',
+    ].join('\n'),
+    'docs/conventions/canvas/DESIGN.md': '参考 `packages/canvas/src/missing-tokens.css`。\n',
+    'docs/conventions/命名规范.md': '# legacy\n',
+    'docs/conventions/分支与工作树管理约定.md': '# legacy\n',
+    'packages/server/src/changes.mjs': 'export {};\n',
+  }, dir => docGovernanceViolations(dir));
+
+  assert.ok(bad.some(e => e.includes('架构文档超过 200 行上限') && e.includes('docs/architecture/架构与功能地图.md')));
+  assert.ok(bad.some(e => e.includes('文档引用路径不存在：docs/architecture/架构与功能地图.md') && e.includes('packages/server/src/not-exist.mjs')));
+  assert.ok(bad.some(e => e.includes('文档链接断链：docs/architecture/架构与功能地图.md')));
+  assert.ok(bad.some(e => e.includes('文档引用路径不存在：docs/conventions/canvas/DESIGN.md') && e.includes('packages/canvas/src/missing-tokens.css')));
+  assert.ok(bad.some(e => e.includes('docs/conventions/命名规范.md')));
+  assert.ok(bad.some(e => e.includes('docs/conventions/分支与工作树管理约定.md')));
+
+  const exactly200 = Array.from({ length: 198 }, (_, i) => `说明 ${i + 1}`).join('\n');
+  const ok = await withTempDocsRepo({
+    'AGENTS.md': '# 规则\n',
+    'docs/architecture/架构与功能地图.md': [
+      exactly200,
+      '入口：`packages/server/src/changes.mjs` 与 `packages/canvas/src/workspace/`',
+      '相对链接：[令牌](../../packages/canvas/src/tokens.css)',
+    ].join('\n') + '\n',
+    'docs/conventions/canvas/DESIGN.md': '参考 [`packages/canvas/src/tokens.css`](../../../packages/canvas/src/tokens.css)。\n',
+    'packages/server/src/changes.mjs': 'export {};\n',
+    'packages/canvas/src/workspace/model.mjs': 'export {};\n',
+    'packages/canvas/src/tokens.css': ':root {}\n',
+  }, dir => docGovernanceViolations(dir));
+
+  assert.deepEqual(ok, []);
 });

@@ -42,35 +42,12 @@ npm run preview
 
 ## 目录地图
 
-### 核心子包（`packages/`）
+仓库按 `packages/` 五个子包（`@miyoo/schema`、`@miyoo/canvas`、`@miyoo/server`、`@miyoo/mcp`、`@miyoo/plugin`）、`examples/` 演示模板、`scripts/` 门禁与发布脚本组织，详细架构决策与文件级功能地图统一维护于架构文档，避免多处重复：
 
-| 路径 | 包名 | 说明 |
-| --- | --- | --- |
-| [`packages/schema`](packages/schema/README.md) | `@miyoo/schema` | `miyoo/0` 描述文件 JSON Schema、项目校验器、CLI 与原子读写库 |
-| [`packages/canvas`](packages/canvas) | `@miyoo/canvas` | 前端画布工作区（构建产物输出至 `packages/canvas/dist/`） |
-| [`packages/server`](packages/server) | `@miyoo/server` | 本地画布服务、反向代理、页面内桥、修改单与评论附件存储 |
-| [`packages/mcp`](packages/mcp/guide.md) | `@miyoo/mcp` | 面向 AI Agent 的 MCP stdio 服务与建板/连线工具（见 [`packages/mcp/guide.md`](packages/mcp/guide.md)） |
-| [`packages/plugin`](packages/plugin/package.json) | `@miyoo/plugin` | Orca `trusted-worker` 插件入口、更新逻辑与状态面板（构建产物输出至 `packages/plugin/dist/`） |
-
-### 示例模板（`examples/`）
-
-| 路径 | 说明 |
-| --- | --- |
-| [`examples/demo-shop`](examples/demo-shop/README.md) | 演示商城：按 App 场景分组的标准演示画布与本地页面夹具（`npm run demo`） |
-| [`examples/container-adapters`](examples/container-adapters/README.md) | 宿主容器适配器配置片段（如 App / WebView） |
-
-测试夹具归属各包 `test/fixtures/`（`packages/server/test/fixtures/schema-v0`、`packages/canvas/test/fixtures/dense-v0`、`packages/canvas/test/fixtures/safe-area-matrix`、`packages/canvas/test/fixtures/app-host`、`packages/canvas/test/fixtures/device-container`）。
-
-### 插件与脚本
-
-| 路径 | 说明 |
-| --- | --- |
-| [`orca-plugin.json`](orca-plugin.json) / [`packages/plugin/src/main.mjs`](packages/plugin/src/main.mjs) | Orca `trusted-worker` 插件清单与主入口 |
-| [`scripts/`](scripts) | 演示与预览启动（`demo.mjs`、`preview.mjs`）、文档与规范检查（`check-docs.mjs`、`check-repo-conventions.mjs`、`check-decoupled.mjs`）、发布打包（`release-bump.mjs`、`release-branch.mjs`）、工作流（`workflow.mjs`）及 MCP 指南生成（`mcp-guide.mjs`） |
-
-### 文档与协作入口
-
-- **协作与流程**：[`AGENTS.md`](AGENTS.md)（分支、工作树、派工与验收的唯一真相源；原 `docs/README.md` 与旧规范文件已在 #27 精简并入 `AGENTS.md` 与自动检查脚本）
+- **架构与功能地图**：[`docs/architecture/架构与功能地图.md`](docs/architecture/架构与功能地图.md)（架构红线、主数据流、运行时拓扑、文件级功能地图与开发套路）
+- **UI 与交互约定**：[`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)（画板容器、面板克制、修改单、头像、动效标准与令牌参考）
+- **MCP 使用说明书**：[`packages/mcp/guide.md`](packages/mcp/guide.md)（Agent 建板、连线、多预览与修改单回执规范）
+- **协作与流程**：[`AGENTS.md`](AGENTS.md)（工程红线、测试门禁、分支提交与 Orca 协作入口）
 - **任务与看板**：[GitHub Issues](https://github.com/zhoujieh/miyoo-ux-canvas/issues) 与仓库关联的 GitHub Projects 看板
 - **版本记录**：[`CHANGELOG.md`](CHANGELOG.md)（发版时更新）与 [`docs/release/未发布变更.md`](docs/release/未发布变更.md)
 - **来源登记**：[`PROVENANCE.md`](PROVENANCE.md)

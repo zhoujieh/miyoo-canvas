@@ -3,6 +3,7 @@
 本文件是仓库面向所有开发者与编码 Agent 的唯一工程与协作规范。
 
 ## 1. 基本红线
+- **改前先查文档**：改代码前先查架构文档（[`docs/architecture/架构与功能地图.md`](docs/architecture/架构与功能地图.md)）与 UI 约定（[`docs/conventions/canvas/DESIGN.md`](docs/conventions/canvas/DESIGN.md)）。
 - **表达与证据**：全程简明中文，严格区分**实测**、**推测**与**未验证项**。
 - **隐私与现场保护**：严禁在仓库代码、测试或文档中写入本机绝对路径、内网域名、账号、Cookie、Token 或私有载荷；不触碰仓库以外的业务项目。
 - **依赖与协议**：本项目采用 Apache-2.0 协议；新增正式依赖须在 Issue/任务书中说明用途，许可证不明或非 MIT / Apache-2.0 时先取得维护者同意。

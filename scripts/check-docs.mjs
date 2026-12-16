@@ -4,14 +4,17 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
-const allowedDocsDirs = new Set(['plan', 'conventions', 'tasks', 'results', 'release', 'local']);
+const allowedDocsDirs = new Set(['architecture', 'plan', 'conventions', 'tasks', 'results', 'release', 'local']);
 const allowedModuleDirs = new Set(['canvas', 'server-bridge', 'schema', 'runtime-mcp']);
 const allowedRoleRootFiles = {
   plan: new Set(['方案v5.md']),
-  conventions: new Set(['分支与工作树管理约定.md', '命名规范.md']),
+  conventions: new Set(),
   tasks: new Set(['任务书-chore-代码命名与历史截图清理.md']),
   results: new Set(['chore-代码命名与历史截图清理结果.md']),
 };
+const MAX_ARCHITECTURE_LINES = 200;
+const REPO_PATH_PREFIX_RE = /^(?:packages|scripts|examples|docs)\/[A-Za-z0-9._\-\/\u4e00-\u9fff]+$/;
+const IGNORED_REPO_PATH_PREFIXES = ['docs/local/', 'docs/tasks/', 'docs/results/'];
 const ignoredSystemFiles = new Set(['.DS_Store', 'Thumbs.db']);
 const forbiddenHome = '/' + 'Users' + '/';
 const forbiddenPrivTmp = '/' + 'private' + '/tmp/';
@@ -32,8 +35,33 @@ function walkFiles(dir, prefix = '') {
   return out;
 }
 
+function countLines(text) {
+  if (!text) return 0;
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
+  return lines.length;
+}
+
+function stripFencedCode(text) {
+  return text.replace(/```[\s\S]*?```/g, '');
+}
+
 function stripMarkdownCode(text) {
-  return text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '');
+  return stripFencedCode(text).replace(/`[^`\n]+`/g, '');
+}
+
+function extractBacktickRepoPaths(raw) {
+  const withoutFences = stripFencedCode(raw);
+  const refs = [];
+  for (const m of withoutFences.matchAll(/`([^`\n]+)`/g)) {
+    const candidate = m[1].trim().split('#')[0];
+    if (!candidate || candidate.includes('..') || candidate.startsWith('/')) continue;
+    if (!REPO_PATH_PREFIX_RE.test(candidate)) continue;
+    if (IGNORED_REPO_PATH_PREFIXES.some(prefix => candidate === prefix.slice(0, -1) || candidate.startsWith(prefix))) continue;
+    if (candidate.split('/').includes('dist')) continue;
+    refs.push(candidate);
+  }
+  return [...new Set(refs)];
 }
 
 function parseDesignFrontMatterKeys(designText) {
@@ -176,6 +204,20 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     }
   }
 
+  const archDir = path.join(docsDir, 'architecture');
+  if (existsSync(archDir)) {
+    for (const rel of walkFiles(archDir)) {
+      if (!rel.endsWith('.md')) {
+        errors.push(`docs/architecture/ 只允许存放 .md 文档：docs/architecture/${rel}`);
+        continue;
+      }
+      const lines = countLines(readFileSync(path.join(archDir, rel), 'utf8'));
+      if (lines > MAX_ARCHITECTURE_LINES) {
+        errors.push(`架构文档超过 ${MAX_ARCHITECTURE_LINES} 行上限（${lines}）：docs/architecture/${rel}`);
+      }
+    }
+  }
+
   const activeDocs = [
     'README.md', 'packages/schema/README.md', 'examples/demo-shop/README.md',
     'AGENTS.md',
@@ -183,6 +225,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     'GEMINI.md',
     'docs/README.md',
     'packages/mcp/guide.md',
+    ...walkFiles(archDir).filter(f => f.endsWith('.md')).map(f => `docs/architecture/${f}`),
     ...walkFiles(path.join(docsDir, 'conventions')).filter(f => f.endsWith('.md')).map(f => `docs/conventions/${f}`),
     ...walkFiles(path.join(docsDir, 'plan')).filter(f => f.endsWith('.md')).map(f => `docs/plan/${f}`),
   ].filter(rel => rel === 'AGENTS.md' ? lstatSync(root, { throwIfNoEntry: false })?.isFile() : existsSync(path.join(rootDir, rel)));
@@ -192,7 +235,8 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     const clean = stripMarkdownCode(raw);
     if (clean.includes(forbiddenHome)) errors.push(`现行文档出现本机用户目录前缀：${rel}`);
     if (clean.includes(forbiddenPrivTmp)) errors.push(`现行文档出现本机临时路径：${rel}`);
-    for (const m of clean.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
+    const linkScan = stripMarkdownCode(stripFencedCode(raw).replace(/\[`([^`\n]+)`\]\(/g, '[$1]('));
+    for (const m of linkScan.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)) {
       const target = m[1].trim();
       if (/^(?:https?:|mailto:|#|<)/.test(target) || target.includes('<')) continue;
       const filePart = decodeURIComponent(target.split('#')[0]);
@@ -201,6 +245,14 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
       if (path.relative(path.resolve(rootDir), resolved).split(path.sep)[0] === '..') {
         errors.push('文档链接越界：' + rel + ' -> ' + target);
       } else if (!existsSync(resolved)) errors.push(`文档链接断链：${rel} -> (${target})`);
+    }
+    for (const repoRel of extractBacktickRepoPaths(raw)) {
+      const resolved = path.resolve(rootDir, repoRel);
+      if (path.relative(path.resolve(rootDir), resolved).split(path.sep)[0] === '..') {
+        errors.push(`文档引用路径越界：${rel} -> \`${repoRel}\``);
+      } else if (!existsSync(resolved)) {
+        errors.push(`文档引用路径不存在：${rel} -> \`${repoRel}\``);
+      }
     }
   }
 
@@ -216,9 +268,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
     }
   }
 
-  const namingPath = path.join(docsDir, 'conventions/命名规范.md');
   {
-    const namingDoc = existsSync(namingPath) ? readFileSync(namingPath, 'utf8') : null;
     // 已登记的 MIYOO_* 环境变量（含 #28 新增：AGENT_ID/ORCA_SESSION_ID 用于 MCP 修改单调用者身份，PROFILE 指定配置目录，E2E_SHOT_DIR 指定 E2E 截图输出目录）
     const registered = new Set(['HOME', 'PROJECT', 'SERVER', 'PORT', 'IDLE_MS', 'CANVAS_DIST',
       'CHROME', 'DECOUPLE_WORDLIST', 'FILL_CONTROL_OVERRIDE',
@@ -231,7 +281,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
         if (!/\.(?:mjs|js|jsx|json)$/.test(rel)) continue;
         const content = readFileSync(path.join(baseDir, rel), 'utf8');
         for (const m of content.matchAll(/(?<![A-Za-z0-9_])(MIYOO_[A-Z0-9_]+)\b/g)) {
-          if (namingDoc ? !namingDoc.includes(m[1]) : !registered.has(m[1])) {
+          if (!registered.has(m[1])) {
             errors.push(`代码使用的环境变量未登记：${dir}/${rel} -> ${m[1]}`);
           }
         }
