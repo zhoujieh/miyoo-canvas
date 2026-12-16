@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { PerfectCursor } from 'perfect-cursors';
 import {
@@ -248,7 +249,7 @@ export function useAgentElementBoxes({ agents = [], scene, bridges, planeRef }) 
           const frame = bridges.get?.(agent.boardId);
           const board = boards.get(agent.boardId);
           if (!frame?.ready || !board) return [agent.agentId, null];
-          const measured = await frame.request('measureElement', {
+          const measured = await frame.request(BRIDGE_COMMANDS.MEASURE_ELEMENT, {
             selector: agent.selector,
             ...(agent.route ? { route: agent.route } : {}),
           }).catch(() => null);

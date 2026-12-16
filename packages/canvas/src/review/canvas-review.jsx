@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { BRIDGE_COMMANDS, BRIDGE_INSPECTION_EVENTS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { createPortal } from 'react-dom';
 import { Theme, neutralTheme } from '../ui/controls';
 import { themeStore } from '../workspace/theme.mjs';
@@ -207,11 +208,11 @@ export function useCanvasReview({
           target = await waitForFrame(bridges, item.scene);
           if (target?.ready) {
             try {
-              const result = await target.request('focusAnchor', { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
+              const result = await target.request(BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
               if (result?.navigating) {
                 target = await waitForFrame(bridges, item.scene, item['x-anchor'].route);
                 if (target) {
-                  const after = await target.request('focusAnchor', { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
+                  const after = await target.request(BRIDGE_COMMANDS.FOCUS_ANCHOR, { note: { id: item.id, anchor: item['x-anchor'] }, request: newId() });
                   located = after?.located === true;
                 }
               } else {
@@ -223,7 +224,7 @@ export function useCanvasReview({
           }
         }
         if (!located && target?.ready && item.scrollY !== undefined) {
-          await target.request('scrollTo', { x: target.state.scrollX, y: item.scrollY });
+          await target.request(BRIDGE_COMMANDS.SCROLL_TO, { x: target.state.scrollX, y: item.scrollY });
           if (!item['x-anchor']) located = true;
         }
       } catch {
@@ -259,7 +260,7 @@ export function useCanvasReview({
     setDraft({ type: 'add', id, anchor, text: '' });
     const targetFrame = bridges.get(board.id);
     if (!domAnchor && targetFrame?.ready) {
-      void targetFrame.request('captureAnchor', { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then(result => {
+      void targetFrame.request(BRIDGE_COMMANDS.CAPTURE_ANCHOR, { x: point.x * state.viewport.w, y: point.y * state.viewport.h }).then(result => {
         if (result) setDraft(previous => previous?.id === id
           ? { ...previous, anchor: { ...previous.anchor, 'x-anchor': result } } : previous);
       }).catch(() => {});
@@ -317,9 +318,9 @@ export function useCanvasReview({
     }
     const unsubscribe = frame.subscribeInspection(message => {
       const { point, anchor } = message;
-      if (message.type === 'comment-pointer-release' && point) finishPress(point.x, point.y);
+      if (message.type === BRIDGE_INSPECTION_EVENTS.COMMENT_POINTER_RELEASE && point) finishPress(point.x, point.y);
       const targetBoard = boards.get(selected);
-      if (message.type === 'annotation-add' && targetBoard && point?.width > 0 && point?.height > 0) {
+      if (message.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && targetBoard && point?.width > 0 && point?.height > 0) {
         cancelPress();
         addFromFrame.current(targetBoard, { x: point.x / point.width, y: point.y / point.height }, anchor);
       }

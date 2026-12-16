@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { createPortal } from 'react-dom';
 import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
@@ -361,9 +362,9 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       const current = canvasBridgeRef.current;
       const viewport = area.current;
       if (!current || !viewport) return;
-      if (message.type === 'shortcut' && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
+      if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT && ['zoom-fit', 'zoom-in', 'zoom-out'].includes(message.key)) {
         current.runZoomCommand(message.key);
-      } else if (message.type === 'canvas-zoom') {
+      } else if (message.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
         const sanitized = sanitizeCanvasZoomMessage(message);
         if (!sanitized) return;
         const unit = sanitized.deltaMode === 1 ? 16 : sanitized.deltaMode === 2 ? (sanitized.pageHeight || viewport.clientHeight) : 1;
@@ -372,14 +373,14 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
           : Math.exp(Math.max(-4, Math.min(4, -sanitized.deltaY * unit * 0.005)));
         if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
         current.stopCamera();
-        broadcastBridgeCommand(bridges, 'clearHover', undefined, frame);
+        broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CLEAR_HOVER, undefined, frame);
         const rect = viewport.getBoundingClientRect();
         current.zoomAt(previous => previous * factor, sanitized.x - rect.left, sanitized.y - rect.top, sanitized.dx, sanitized.dy);
-      } else if (message.type === 'follow-link' && typeof message.edgeId === 'string') {
+      } else if (message.type === BRIDGE_PAGE_TYPES.FOLLOW_LINK && typeof message.edgeId === 'string') {
         if (current.mode !== 'preview' || viewport.hasAttribute('data-space-pan')) return;
         const edge = current.edges.find(item => item.id === message.edgeId && item.from === boardId);
         if (edge) current.follow(edge.to);
-      } else if (message.type === 'space' && typeof message.active === 'boolean') {
+      } else if (message.type === BRIDGE_PAGE_TYPES.SPACE && typeof message.active === 'boolean') {
         if (message.active) {
           current.setSpacePan(true, frame);
         } else {
@@ -428,7 +429,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     const clear = () => setPointer(null);
     window.addEventListener('blur', clear);
     const unsubscribe = selectedDocument && selectedFrame.subscribeInspection(message => {
-      if (message.type !== 'comment-pointer' || bridges.get(primarySelected) !== selectedFrame ||
+      if (message.type !== BRIDGE_PAGE_TYPES.COMMENT_POINTER || bridges.get(primarySelected) !== selectedFrame ||
           selectedFrame.documentKey !== selectedDocument || (message.point && area.current?.hasAttribute('data-space-pan'))) return;
       if (message.point) setPointer({ ...message.point, frame: selectedDocument });
       else setPointer(previous => previous?.frame === selectedDocument ? null : previous);

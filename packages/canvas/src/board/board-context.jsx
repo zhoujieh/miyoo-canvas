@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { Glyph, MorphGlyph } from '../ui/icons';
 import { flushSync } from 'react-dom';
 import { ContextMenu } from '../ui/controls';
@@ -65,7 +66,7 @@ export function BoardContext({ area, onFocusBoard, guides, bridges, sources, chi
       return;
     }
     if (action === 'reload') bridges.invalidateSnapshots?.(menu.boardId);
-    if (frame?.ready) void frame.request('navigate', { action }).catch(() => {});
+    if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
     else if (action === 'reload') frame?.reload();
   };
   if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });

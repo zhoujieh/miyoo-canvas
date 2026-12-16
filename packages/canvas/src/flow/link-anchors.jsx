@@ -1,4 +1,5 @@
 import React, { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { useViewportStore } from '@xyflow/react';
 import { tabBarTotalHeight } from '../board/app-stack.mjs';
 import { useLinkAnchorUpdates } from '../board/board-bridge';
@@ -63,7 +64,7 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
       const signature = bridge.documentKey + ':' + JSON.stringify(entries);
       if (synced.current.get(id) === signature) continue;
       synced.current.set(id, signature);
-      void bridge.request('syncLinkAnchors', { anchors: entries }).catch(() => {
+      void bridge.request(BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: entries }).catch(() => {
         if (synced.current.get(id) === signature) synced.current.delete(id);
       });
     }

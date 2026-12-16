@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { createRoot } from 'react-dom/client';
 import { Center, Drawer, HStack, LayoutPanel, ResizeHandle, SegmentedControl, SegmentedControlItem, Text, Theme, VStack, neutralTheme, percent, pixel, useResizable } from './ui/controls';
 import { Canvas } from './canvas/canvas';
@@ -476,7 +477,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   useEffect(() => {
     if (!canvasActive) return;
     return subscribeAllBridgeInspections(bridges, (_boardId, _frame, message) => {
-      if (message.type === 'shortcut') frameShortcut.current(message.key, message.redo);
+      if (message.type === BRIDGE_PAGE_TYPES.SHORTCUT) frameShortcut.current(message.key, message.redo);
     });
   }, [bridges, canvasActive]);
 
@@ -596,7 +597,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       changeSheet.markOtherPage(item.id, true);
       return;
     }
-    const found = await targetFrame.request('selectElement', { selector: item.selector }).catch(() => null);
+    const found = await targetFrame.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector: item.selector }).catch(() => null);
     if (!found) return missing();
     if (mode === 'edit' && !drawerLayout) styles.locate({ sceneId: item.sceneId, route: item.route || '/' }, item);
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -645,11 +646,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       const editingSelector = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]';
       const editingBefore = Boolean(activeBefore?.closest?.(editingSelector));
       bridges.invalidateSnapshots?.(targetSceneId);
-      await frame.request('navigate', { action: 'reload' }).catch(() => {});
+      await frame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
       const next = await waitForFrame(bridges, targetSceneId, undefined, previousKey);
       if (!next) return;
-      if (selector) await next.request('selectElement', { selector }).catch(() => {});
-      await next.request('scrollTo', { x, y }).catch(() => {});
+      if (selector) await next.request(BRIDGE_COMMANDS.SELECT_ELEMENT, { selector }).catch(() => {});
+      await next.request(BRIDGE_COMMANDS.SCROLL_TO, { x, y }).catch(() => {});
       if (silent && editingBefore && activeBefore && document.contains(activeBefore) && document.activeElement !== activeBefore) {
         activeBefore.focus?.({ preventScroll: true });
       }
@@ -1255,7 +1256,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
                   if (bId === item.sceneId || !bFrame?.ready) continue;
                   const bBoard = data.canvas?.scenes?.find(s => s.id === bId);
                   if ((bBoard?.source?.service ?? null) !== serviceId) continue;
-                  bFrame.request('applyStyles', {
+                  bFrame.request(BRIDGE_COMMANDS.APPLY_STYLES, {
                     selector: item.selector,
                     route: bFrame.state.route,
                     patch: { [item.prop]: null },
