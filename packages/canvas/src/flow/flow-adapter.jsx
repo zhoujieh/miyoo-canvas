@@ -10,6 +10,7 @@ import { previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
+import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
@@ -87,6 +88,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const preview = previewBadge(board, previews);
   const pressed = selectedSet.has(id);
   const singlePressed = pressed && selectedSet.size === 1;
+  const multiPressed = pressed && selectedSet.size >= 2;
   const inspected = inspectedSet.has(id);
   const frameDocument = useBridgeDocument(bridges, id);
   const stack = useAppStackState(bridges, id);
@@ -108,7 +110,6 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           <span className="board-title-label">{board.title}</span>
           {preview && <span className="agent-board-badge" data-preview-source={preview.previewId}
             data-preview-offline={preview.offline || undefined} title={preview.title}>{preview.text}</span>}
-          {work && <span className="agent-board-badge" title={work.title}>{work.text}</span>}
         </button>
         {(canGoBack || onInspectBoard) && <div className="board-title-actions">
           {canGoBack && <IconButton className="board-title-back nodrag" size="sm" variant="ghost" label="返回上一页"
@@ -144,8 +145,14 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
             onUnbridgedEditAttempt?.(id, mode === 'preview' ? 'host-pick' : 'edit');
           }
         }} />}
+      {multiPressed && canMoveBoards && !onAnnotate && <button className="board-hit-target board-multi-drag-layer" type="button"
+        data-board-move-handle="surface" aria-label={'拖动或选中 ' + board.title}
+        onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
+    {work && <div className="agent-board-aurora" aria-hidden="true">
+      <AgentAuroraGlow active variant="board" borderRadius={board.device.radius} amplitude={1.15} blend={0.6} speed={1.0} />
+    </div>}
     <span className="ui-board-selection" aria-hidden="true" />
     {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
       {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}

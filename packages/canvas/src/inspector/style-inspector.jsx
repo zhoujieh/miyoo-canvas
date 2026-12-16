@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentSendPicker, AgentTargetIcon } from '../agents/agent-status-pill';
 import { Button, HStack, IconButton, Popover, Selector, StackItem, Text, VStack } from '../ui/controls';
 import { colorProperties, elementDraft, styleGroups } from './style-handoff-model.mjs';
 import { sameStyleRoute, selectDeliverableItems } from './change-sheet-model.mjs';
@@ -352,7 +352,7 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
-export function StyleInspector({ styles, notice, changeItems = [], targetAgent = null, onDirectDispatch }) {
+export function StyleInspector({ styles, notice, changeItems = [], agents = [], targetAgent = null, onSelectTargetAgent = null, onDirectDispatch }) {
   const [dispatching, setDispatching] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
@@ -376,8 +376,9 @@ export function StyleInspector({ styles, notice, changeItems = [], targetAgent =
   }));
   const canDirectDispatch = Boolean(onDirectDispatch) && !refreshed && (deliverableIds.length > 0 || hasPendingLocalChanges);
 
-  async function handleDirectDispatch() {
+  async function handleDirectDispatch(targetAgentOverride = null) {
     if (!canDirectDispatch || dispatching) return;
+    const overrideId = typeof targetAgentOverride?.agentId === 'string' ? targetAgentOverride.agentId : null;
     setDispatching(true);
     try {
       await styles.flush?.();
@@ -386,6 +387,7 @@ export function StyleInspector({ styles, notice, changeItems = [], targetAgent =
         route: selectedPage.route,
         selector: element.selector,
         serviceId: selectedPage.serviceId ?? null,
+        ...(overrideId ? { targetAgentId: overrideId } : {}),
       });
     } finally {
       setDispatching(false);
@@ -402,15 +404,27 @@ export function StyleInspector({ styles, notice, changeItems = [], targetAgent =
           </span>
         )}
         {onDirectDispatch && (
-          <IconButton size="sm" variant="secondary" label="交给 Agent"
-            tooltip={targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent'}
-            data-testid="inspector-direct-dispatch"
-            data-target-agent-id={targetAgent?.agentId || undefined}
-            data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
-            icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
-            isLoading={dispatching}
-            isDisabled={!canDirectDispatch || dispatching}
-            onClick={handleDirectDispatch} />
+          <AgentSendPicker
+            agents={agents}
+            targetAgent={targetAgent}
+            canSend={canDirectDispatch && !dispatching}
+            placement="below"
+            alignment="end"
+            onSelectAgent={agent => onSelectTargetAgent?.(agent, selectedPage.sceneId)}
+            onSendToAgent={agent => {
+              onSelectTargetAgent?.(agent, selectedPage.sceneId);
+              void handleDirectDispatch(agent);
+            }}>
+            <IconButton size="sm" variant="secondary" label="交给 Agent"
+              tooltip={agents.some(agent => agent?.canWake) ? undefined : (targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent')}
+              data-testid="inspector-direct-dispatch"
+              data-target-agent-id={targetAgent?.agentId || undefined}
+              data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}
+              icon={<AgentTargetIcon agent={targetAgent} size={14} fallback={<Glyph name="SendHorizontal" />} />}
+              isLoading={dispatching}
+              isDisabled={!canDirectDispatch || dispatching}
+              onClick={handleDirectDispatch} />
+          </AgentSendPicker>
         )}
       </HStack>
     )

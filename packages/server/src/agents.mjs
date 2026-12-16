@@ -105,11 +105,17 @@ export function createAgentRegistry(broadcast = () => {}, {
   expectedProjectId = null,
   onRemove = null,
   resolveSessionTitle = null,
+  resolveSessionTitles = null,
+  hasActiveClients = null,
   sessionTitleTtlMs = 120_000,
   sessionTitleErrorTtlMs = 30_000,
+  sessionTitleRefreshIntervalMs = 15_000,
+  sessionTitleRefreshMinIntervalMs = 3_000,
 } = {}) {
   const agents = new Map();
   const sessionTitleCache = new Map();
+  let batchRefreshInFlight = null;
+  let lastBatchRefreshAt = 0;
 
   function scheduleSessionTitleLookup(agentId, sessionId) {
     if (!sessionId || typeof resolveSessionTitle !== 'function') return;
@@ -174,6 +180,76 @@ export function createAgentRegistry(broadcast = () => {}, {
   const timer = setInterval(() => {
     if (prune(Date.now())) broadcast(snapshot());
   }, 2000).unref();
+
+  async function refreshSessionTitles({ force = false } = {}) {
+    const now = Date.now();
+    const pruned = prune(now);
+    const targets = [...agents.values()].filter(entry => entry.expiresAt > now && entry.sessionId);
+    if (!targets.length) {
+      if (pruned) broadcast(snapshot());
+      return { ok: true, changed: false };
+    }
+    if (batchRefreshInFlight) return batchRefreshInFlight;
+    if (!force && (now - lastBatchRefreshAt) < sessionTitleRefreshMinIntervalMs) {
+      if (pruned) broadcast(snapshot());
+      return { ok: true, changed: false, throttled: true };
+    }
+    lastBatchRefreshAt = now;
+    const run = (async () => {
+      let changed = pruned;
+      const fetchedAt = Date.now();
+      if (typeof resolveSessionTitles === 'function') {
+        const titles = await Promise.resolve(resolveSessionTitles()).catch(() => null);
+        if (titles && typeof titles === 'object') {
+          for (const target of targets) {
+            const hasKey = titles instanceof Map
+              ? titles.has(target.sessionId)
+              : Object.hasOwn(titles, target.sessionId);
+            if (!hasKey) continue;
+            const raw = titles instanceof Map ? titles.get(target.sessionId) : titles[target.sessionId];
+            const nextTitle = sanitizeSessionTitle(raw, 60) || null;
+            sessionTitleCache.set(target.sessionId, { title: nextTitle, fetchedAt, inFlight: null });
+            const current = agents.get(target.agentId);
+            if (current && current.sessionId === target.sessionId && (current.sessionTitle ?? null) !== nextTitle) {
+              current.sessionTitle = nextTitle;
+              changed = true;
+            }
+          }
+        }
+      } else if (typeof resolveSessionTitle === 'function') {
+        await Promise.all(targets.map(async target => {
+          const raw = await Promise.resolve(resolveSessionTitle({
+            sessionId: target.sessionId,
+            agentId: target.agentId,
+          })).catch(() => null);
+          const nextTitle = sanitizeSessionTitle(raw, 60) || null;
+          sessionTitleCache.set(target.sessionId, { title: nextTitle, fetchedAt, inFlight: null });
+          const current = agents.get(target.agentId);
+          if (current && current.sessionId === target.sessionId && nextTitle && (current.sessionTitle ?? null) !== nextTitle) {
+            current.sessionTitle = nextTitle;
+            changed = true;
+          }
+        }));
+      }
+      if (changed) broadcast(snapshot());
+      return { ok: true, changed };
+    })();
+    batchRefreshInFlight = run.finally(() => {
+      batchRefreshInFlight = null;
+    });
+    return batchRefreshInFlight;
+  }
+
+  const titleRefreshTimer = sessionTitleRefreshIntervalMs > 0
+    && (typeof resolveSessionTitles === 'function' || typeof resolveSessionTitle === 'function')
+    ? setInterval(() => {
+      if (typeof hasActiveClients === 'function' && !hasActiveClients()) return;
+      const now = Date.now();
+      const hasSessionAgents = [...agents.values()].some(entry => entry.expiresAt > now && entry.sessionId);
+      if (!hasSessionAgents) return;
+      void refreshSessionTitles();
+    }, sessionTitleRefreshIntervalMs).unref()
+    : null;
 
   function evictSessionless() {
     let victimId = null;
@@ -352,8 +428,10 @@ export function createAgentRegistry(broadcast = () => {}, {
       if (existed || pruned) broadcast(snapshot());
       return existed;
     },
+    refreshSessionTitles,
     close() {
       clearInterval(timer);
+      if (titleRefreshTimer) clearInterval(titleRefreshTimer);
       agents.clear();
       sessionTitleCache.clear();
     },

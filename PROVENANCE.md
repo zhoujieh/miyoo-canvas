@@ -179,6 +179,7 @@
 - `packages/canvas/src/workspace/workspace-slots.jsx`
 - `packages/canvas/src/workspace/workspace-tabs.jsx`
 - `packages/canvas/src/agents/agent-cursors.jsx`
+- `packages/canvas/src/agents/agent-aurora-glow.jsx`
 - `packages/canvas/src/agents/agent-element-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
 - `packages/canvas/src/agents/agent-presence.jsx`
@@ -223,6 +224,7 @@
 - `packages/canvas/src/workspace/panel-toggles-model.mjs`
 - `packages/canvas/src/workspace/agent-selection-model.mjs`
 - `packages/canvas/src/workspace/board-refresh-model.mjs`
+- `packages/canvas/src/workspace/canvas-background.mjs`
 - `packages/canvas/src/workspace/use-scene-navigation.jsx`
 - `packages/canvas/src/workspace/use-selection-mode.jsx`
 - `packages/canvas/src/workspace/use-panel-toggles.jsx`

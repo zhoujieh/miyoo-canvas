@@ -24,6 +24,11 @@
         "orientation": {
           "type": "string"
         },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 512
+        },
         "theme": {
           "type": "string"
         }
@@ -105,6 +110,11 @@
           },
           "device": {
             "$ref": "#/$defs/device"
+          },
+          "radius": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 512
           },
           "theme": {
             "type": "string"
@@ -278,6 +288,11 @@
             "h": {
               "type": "number",
               "exclusiveMinimum": 0
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 512
             }
           }
         }

@@ -723,6 +723,11 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     try {
       const status = result.statusCode;
       const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
+      if (readOnly && status >= 200 && status < 400 && status !== 304) {
+        headers['cache-control'] = 'no-store';
+        delete headers.etag;
+        delete headers['last-modified'];
+      }
       const contentType = headers['content-type'] ?? '';
       const isHtml = /^text\/html(?:\s*;|$)/i.test(contentType);
       const isCss = /^text\/css(?:\s*;|$)/i.test(contentType);

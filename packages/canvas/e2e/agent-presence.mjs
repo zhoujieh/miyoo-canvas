@@ -140,8 +140,13 @@ try {
     assert.equal(await b.query(board(remote)), false);
     assert.match(await b.text(cursor(local)), /Codex.*构建结算页/);
     assert.match(await b.text(cursor(reviewer)), /Claude.*核对结算/);
-    assert.match(await b.text(board(local) + ' .agent-board-badge'), /Claude.*评审中/);
-    assert.match(await b.evaluate(sel => getComputedStyle(document.querySelector(sel), '::after').backgroundImage, board(local)), /linear-gradient/);
+    assert.equal(await b.query(board(local) + ' .board-title .agent-board-badge:not([data-preview-source])'), false);
+    assert.equal(await b.evaluate(sel => {
+      const aurora = document.querySelector(sel + ' .agent-board-aurora .agent-aurora-glow');
+      if (!aurora) return false;
+      const box = aurora.getBoundingClientRect();
+      return aurora.hasAttribute('data-rainbow') && aurora.getAttribute('data-aurora-variant') === 'board' && box.width > 0 && box.height > 0;
+    }, board(local)), true);
     const paints = await waitFor(async () => {
       const state = await b.evaluate((a, c, boardSelector) => {
         const nodes = [document.querySelector(a), document.querySelector(c)];

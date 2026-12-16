@@ -185,7 +185,7 @@ try {
     await b.key('Enter');
     await b.wait('[data-testid="inline-comment-bubble"]');
     await b.key('Escape');
-    await b.key('v');
+    await b.key('Escape');
     await b.wait(plane + '[data-mode="preview"]');
 
     await b.wait('[data-testid="change-sheet-trigger"]');

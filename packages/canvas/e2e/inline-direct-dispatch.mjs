@@ -514,18 +514,45 @@ try {
     await b.clickAt(...ptCheckout);
     await b.wait(inlineComposer + ' textarea');
     await stable();
+    const btnCenter = await b.evaluate(sel => {
+      const r = document.querySelector(sel).getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    }, directCommentBtn);
+    await b.mouse('mouseMoved', btnCenter[0], btnCenter[1], 'none');
+    await waitFor(() => b.query('[data-testid="agent-send-picker"] [data-testid="agent-send-option"]'), '悬停发送按钮弹出 Agent 切换列表');
+    const pickerGeometry = await b.evaluate(sel => {
+      const btn = document.querySelector(sel).getBoundingClientRect();
+      const picker = document.querySelector('[data-testid="agent-send-picker"]').getBoundingClientRect();
+      return {
+        btnLeft: btn.left,
+        btnRight: btn.right,
+        btnTop: btn.top,
+        pickerLeft: picker.left,
+        pickerRight: picker.right,
+        pickerBottom: picker.bottom,
+        pickerWidth: picker.width,
+        tooltipCount: [...document.querySelectorAll('[role="tooltip"]')].filter(el => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.opacity !== '0';
+        }).length,
+      };
+    }, directCommentBtn);
+    assert.ok(pickerGeometry.pickerWidth >= 180 && pickerGeometry.pickerWidth <= 320, '切换列表宽度紧凑合理');
+    assert.ok(pickerGeometry.pickerLeft > 40 && Math.abs(pickerGeometry.pickerRight - pickerGeometry.btnRight) <= 20, '切换列表右对齐紧贴发送按钮，未飞到视口最左侧 left:0');
+    assert.ok(pickerGeometry.pickerBottom <= pickerGeometry.btnTop + 2, '切换列表位于发送按钮上方');
+    assert.equal(pickerGeometry.tooltipCount, 0, '弹出切换列表时不显示打架的 Tooltip');
+    await b.mouse('mouseMoved', ptCheckout[0], ptCheckout[1], 'none');
     await b.insert('多会话点选发送给 Codex');
     await stable();
-    await b.click(directCommentBtn);
-    await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时打开修改单并进入分段行右侧 Agent 点选');
-    await b.click(`${sheetPopover} [data-picking="true"] [data-agent-target="${codexAgentId}"]`);
+    await b.key('Enter');
+    await waitFor(() => b.query(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`), '多会话无归属时按 Enter 在评论框原地弹出 Agent 选择列表');
+    assert.equal(sendCalls.length, 2, '未显式选择 Agent 时按 Enter 不得静默发给首个 Agent');
+    assert.ok(await b.query(inlineComposer + ' textarea'), '弹出选择列表期间评论框保持打开，未提前关闭');
+    await b.click(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');
-    await b.click(triggerPill);
-    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
-    await b.focus(plane);
-    await b.key('c');
-    await b.wait(`${plane}[data-mode="comment"]`);
+    await waitFor(async () => !(await b.query(inlineComposer)), '派发完成后关闭评论框');
     await stable();
 
     // 验证 Cmd/Ctrl+Enter 在已连接 Agent 时仅保存评论、不触发直发唤醒

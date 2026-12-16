@@ -52,13 +52,15 @@ function PreviewOffline({ board, previewId }) {
 
 function LoadStatus({ status, retry }) {
   const failed = status === 'failed';
-  return <section className="pending-board" data-content-state={status}>
+  return <section className="pending-board" data-content-state={status}
+    role={failed ? undefined : 'status'}
+    aria-label={failed ? undefined : boardLoadLabels.loading}>
     {!failed && <div aria-hidden="true" style={{ width: '70%', display: 'grid', gap: 'var(--spacing-3)' }}>
       {['100%', '82%', '54%'].map(width => <div key={width} style={{
         width, height: 'var(--spacing-4)', background: 'currentColor', opacity: 0.18, borderRadius: 'var(--spacing-1)',
       }} />)}
     </div>}
-    <Text size="sm" role="status">{boardLoadLabels[status]}</Text>
+    {failed && <Text size="sm" role="status">{boardLoadLabels.failed}</Text>}
     {failed && <Button size="sm" className="nodrag" style={{ position: 'relative', zIndex: 1 }}
       onClick={retry}>{boardLoadLabels.retry}</Button>}
   </section>;
@@ -346,7 +348,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       setSnapshotStatus('ready');
       return;
     }
-    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !refresh.current);
+    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !refresh.current && snapshotRevision === 0);
     const controller = new AbortController();
     setSnapshotStatus(useCacheOnly ? 'empty' : 'loading');
     const slow = useCacheOnly ? null : setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);

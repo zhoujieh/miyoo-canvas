@@ -35,6 +35,8 @@ export function DeviceSelector({
   orientationLocked = false,
   width,
   height,
+  radius,
+  radiusPlaceholder,
   hasDraftSize = false,
   followingDefault = true,
   canSetAsDefault = false,
@@ -47,8 +49,10 @@ export function DeviceSelector({
   onSetAsDefault,
   onWidthChange,
   onHeightChange,
+  onRadiusChange,
   onWidthKeyDown,
   onHeightKeyDown,
+  onRadiusKeyDown,
 }) {
   const category = categoryOverride !== undefined
     ? categoryOverride
@@ -108,6 +112,9 @@ export function DeviceSelector({
       <Field icon={<span aria-hidden="true">H</span>} aria-label="画板高度" inputMode="decimal" value={height}
         placeholder={heightPlaceholder} readOnly={readOnly} onChange={onHeightChange} onKeyDown={onHeightKeyDown} />
     </div>
+    {onRadiusChange && <Field icon={<span aria-hidden="true">R</span>} aria-label="画板圆角" inputMode="decimal"
+      className="ui-panel-grid-span-2" value={radius ?? ''} placeholder={radiusPlaceholder}
+      readOnly={readOnly} onChange={onRadiusChange} onKeyDown={onRadiusKeyDown} />}
     {showDefaultActions && <div className="ui-board-default-actions ui-panel-grid-span-2">
       {showFollowAction && <Button size="sm" variant="ghost" data-board-follow-default="" isDisabled={disabled}
         onClick={onFollowDefault}>跟随画布默认</Button>}

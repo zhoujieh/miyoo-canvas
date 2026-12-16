@@ -29,7 +29,7 @@ function createFixtureServer(promo = defaultPromo, serveRoot = fixturesDir) {
     if (url.pathname === '/astryx/theme.css') {
       // 演示页面共用的 Astryx stone 主题令牌，直接取自已安装的主题包，不复制进仓库。
       const themeCss = await readFile(stoneThemeCss, 'utf8');
-      res.writeHead(200, { 'Content-Type': mimeTypes['.css'] });
+      res.writeHead(200, { 'Content-Type': mimeTypes['.css'], 'Cache-Control': 'no-store' });
       return res.end(themeCss);
     }
 
@@ -43,7 +43,7 @@ function createFixtureServer(promo = defaultPromo, serveRoot = fixturesDir) {
       // 图片等二进制文件原样返回，不能按 utf8 解码
       let content = await readFile(filePath);
       if (ext === '.html') content = content.toString('utf8').replaceAll('{{promo}}', promo);
-      res.writeHead(200, { 'Content-Type': mimeTypes[ext] ?? 'application/octet-stream' });
+      res.writeHead(200, { 'Content-Type': mimeTypes[ext] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
       res.end(content);
     } catch {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });

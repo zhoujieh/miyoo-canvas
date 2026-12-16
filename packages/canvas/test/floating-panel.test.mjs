@@ -62,3 +62,11 @@ test('移除出视口停靠逻辑：完全在左侧外时不再反向贴右边�
   const result = floatingPanelPosition(box(-300, 150, -20, 400), viewport, [], size);
   assert.notEqual(result.side, 'left');
 });
+
+test('浮动面板直接按新坐标就地显示，不再使用 FLIP snapshot/play 跨坐标飞移', async () => {
+  const { readFileSync } = await import('node:fs');
+  const floatingSource = readFileSync(new URL('../src/workspace/floating-panel.jsx', import.meta.url), 'utf8');
+  const flowSource = readFileSync(new URL('../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
+  assert.equal(/motion\.(?:snapshot|play)|floatingMoving/.test(floatingSource), false);
+  assert.match(flowSource, /board-multi-drag-layer[\s\S]*data-board-move-handle="surface"/);
+});

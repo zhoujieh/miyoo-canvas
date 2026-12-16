@@ -8,7 +8,7 @@ import { MediaError } from './review-media.mjs';
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
-const sceneFields = ['title', 'device', 'theme', 'status', 'context', 'x-agent-status'];
+const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'x-agent-status'];
 const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -40,13 +40,20 @@ function requireId(value, at) {
   if (typeof value !== 'string' || !idPattern.test(value)) reject(422, 'PATCH_INVALID', at, 'ID 无效');
 }
 
+function requireRadius(value, at) {
+  if (value !== null && !(Number.isFinite(value) && value >= 0 && value <= 512)) {
+    reject(422, 'STRUCTURE_INVALID', at, '画板圆角必须是 0 到 512 之间的数字');
+  }
+}
+
 function requireDevice(value, at) {
-  requireObject(value, ['w', 'h'], at, true);
+  requireObject(value, ['w', 'h', 'radius'], at, true);
   for (const key of ['w', 'h']) {
     if (Object.hasOwn(value, key) && !(Number.isFinite(value[key]) && value[key] > 0)) {
       reject(422, 'STRUCTURE_INVALID', at + '/' + key, '设备尺寸必须是正数');
     }
   }
+  if (Object.hasOwn(value, 'radius')) requireRadius(value.radius, at + '/radius');
 }
 
 function mergeContext(target, patch, at) {
@@ -140,8 +147,11 @@ function applySceneChanges(target, rawChanges, at) {
     reject(422, 'PATCH_INVALID', at, '画板构建状态无效');
   }
   validateDeviceChange(changes.device, at + '/device');
+  if (Object.hasOwn(changes, 'radius')) requireRadius(changes.radius, at + '/radius');
   if (object(target.device) && object(changes.device)) {
-    changes.device = { ...target.device, ...changes.device };
+    const merged = { ...target.device, ...changes.device };
+    if (changes.device.radius === null) delete merged.radius;
+    changes.device = merged;
   }
   if (Object.hasOwn(changes, 'context') && changes.context !== null) {
     changes.context = mergeContext(target, changes.context, at + '/context');
@@ -282,12 +292,13 @@ function editCanvas(data, body) {
 
   if (hasDefaults) {
     const defaultsAt = '/canvas.json/defaults';
-    requireObject(body.defaults, ['device', 'orientation'], defaultsAt, true);
+    requireObject(body.defaults, ['device', 'orientation', 'radius'], defaultsAt, true);
     if (data.defaults !== undefined && !object(data.defaults)) {
       reject(422, 'STRUCTURE_INVALID', defaultsAt, '现有默认值格式无效');
     }
     const defaultsChanges = { ...body.defaults };
     validateDeviceChange(defaultsChanges.device, defaultsAt + '/device');
+    if (Object.hasOwn(defaultsChanges, 'radius')) requireRadius(defaultsChanges.radius, defaultsAt + '/radius');
     if (Object.hasOwn(defaultsChanges, 'orientation') && defaultsChanges.orientation !== null &&
         !['portrait', 'landscape'].includes(defaultsChanges.orientation)) {
       reject(422, 'PATCH_INVALID', defaultsAt + '/orientation', '屏幕方向必须是 portrait 或 landscape');

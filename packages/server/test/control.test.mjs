@@ -10,6 +10,7 @@ import {
   cleanRecentProjects,
   ensureProjectServer,
   fetchServerStatus,
+  hasValidCanvasProject,
   isBuiltinExampleProject,
   isCanvasServerPid,
   matchCanvasServerCommand,
@@ -836,4 +837,111 @@ test('Issue #53: 跨版本插件示例识别、启动清理自带示例并保留
   assert.equal(appRo.projectDir, realA);
   const listedRo = await (await fetch(appRo.origin + '/api/projects')).json();
   assert.deepEqual(listedRo.projects.map(item => item.projectDir), [realA]);
+});
+
+test('Issue #108: 默认过滤无有效 canvas/canvas.json 的空壳目录，保留空画板真实项目与内置示例兜底', { timeout: 20000 }, async t => {
+  const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-issue108-srv-'));
+  const miyooHomeA = path.join(tmp, 'home-a');
+  const miyooHomeB = path.join(tmp, 'home-b');
+  const emptyShellDir = path.join(tmp, 'shell-repo');
+  const brokenCanvasDir = path.join(tmp, 'broken-canvas');
+  const validEmptyScenesDir = path.join(tmp, 'valid-empty-scenes');
+  const realProj = path.join(tmp, 'real-proj');
+
+  await mkdir(emptyShellDir, { recursive: true });
+  await writeFile(path.join(emptyShellDir, 'package.json'), '{"name":"shell-repo"}\n', 'utf8');
+
+  await mkdir(path.join(brokenCanvasDir, 'canvas'), { recursive: true });
+  await writeFile(path.join(brokenCanvasDir, 'canvas', 'canvas.json'), '{broken-json', 'utf8');
+
+  await mkdir(path.join(validEmptyScenesDir, 'canvas'), { recursive: true });
+  await writeFile(
+    path.join(validEmptyScenesDir, 'canvas', 'canvas.json'),
+    JSON.stringify({ schema: 'miyoo/0', title: 'EmptyScenes', scenes: [] }),
+    'utf8',
+  );
+
+  await cp(fixture, realProj, { recursive: true });
+
+  const apps = [];
+  t.after(async () => {
+    for (const app of apps) await app.close().catch(() => {});
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  // 1) hasValidCanvasProject 识别有效/空画板/空壳/损坏目录；ensureProjectServer 不将空壳或损坏目录写入 recent-projects.json
+  assert.equal(await hasValidCanvasProject(emptyShellDir), false);
+  assert.equal(await hasValidCanvasProject(brokenCanvasDir), false);
+  assert.equal(await hasValidCanvasProject(validEmptyScenesDir), true);
+  assert.equal(await hasValidCanvasProject(realProj), true);
+
+  const shellPort = await getFreePort();
+  const shellOrigin = `http://miyoo.localhost:${shellPort}`;
+  t.after(async () => {
+    await stopRunningServer({ origin: shellOrigin, port: shellPort, miyooHomeDir: miyooHomeA }).catch(() => {});
+  });
+  await ensureProjectServer({
+    projectDir: emptyShellDir,
+    profileDir: null,
+    port: shellPort,
+    serverScript,
+    canvasDist,
+    extraEnv: { MIYOO_HOME: miyooHomeA, MIYOO_IDLE_MS: '60000' },
+  });
+  await stopRunningServer({ origin: shellOrigin, port: shellPort, miyooHomeDir: miyooHomeA }).catch(() => {});
+  assert.deepEqual((await readRecentProjects({ miyooHomeDir: miyooHomeA })).projects, []);
+
+  // 2) recent-projects.json 历史遗留空壳与损坏项目时，/api/projects 默认过滤；有效空画板项目与真实项目正常返回
+  const shellReal = await realpath(emptyShellDir);
+  const brokenReal = await realpath(brokenCanvasDir);
+  const emptyScenesReal = await realpath(validEmptyScenesDir);
+  const realProjReal = await realpath(realProj);
+
+  await mkdir(miyooHomeA, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeA), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'shell-repo', projectId: projectIdFor(shellReal), projectDir: shellReal, profileDir: null, title: 'ShellRepo' },
+      { slug: 'broken-canvas', projectId: projectIdFor(brokenReal), projectDir: brokenReal, profileDir: null, title: 'BrokenCanvas' },
+      { slug: 'empty-scenes', projectId: projectIdFor(emptyScenesReal), projectDir: emptyScenesReal, profileDir: null, title: 'EmptyScenes' },
+      { slug: 'real-proj', projectId: projectIdFor(realProjReal), projectDir: realProjReal, profileDir: null, title: 'RealProj' },
+    ],
+  }, null, 2));
+
+  const appA = await start({ port: 0, lock: false, miyooHome: miyooHomeA });
+  apps.push(appA);
+
+  const listedA = await (await fetch(appA.origin + '/api/projects')).json();
+  assert.deepEqual(
+    listedA.projects.map(item => ({ slug: item.slug, boardCount: item.boardCount })),
+    [
+      { slug: 'empty-scenes', boardCount: 0 },
+      { slug: 'real-proj', boardCount: listedA.projects[1]?.boardCount },
+    ],
+  );
+  assert.ok(listedA.projects[1].boardCount > 0);
+
+  // 3) 运行中删除某个项目的 canvas/canvas.json 后，再次请求 /api/projects 立即隐藏
+  await rm(path.join(realProjReal, 'canvas', 'canvas.json'));
+  const listedAfterDelete = await (await fetch(appA.origin + '/api/projects')).json();
+  assert.deepEqual(listedAfterDelete.projects.map(item => item.slug), ['empty-scenes']);
+
+  // 4) 仅剩空壳目录（无有效真实项目）时，内置示例兜底正常
+  await mkdir(miyooHomeB, { recursive: true });
+  await writeFile(recentProjectsFilePath(miyooHomeB), JSON.stringify({
+    version: 1,
+    projects: [
+      { slug: 'shell-repo', projectId: projectIdFor(shellReal), projectDir: shellReal, profileDir: null, title: 'ShellRepo' },
+    ],
+  }, null, 2));
+
+  const appB = await start({ port: 0, lock: false, miyooHome: miyooHomeB });
+  apps.push(appB);
+
+  const listedB = await (await fetch(appB.origin + '/api/projects')).json();
+  assert.equal(listedB.projects.length, 1);
+  assert.equal(listedB.projects[0].slug, 'schema-v0');
+  const redirectB = await fetch(appB.origin + '/?scene=home', { redirect: 'manual' });
+  assert.equal(redirectB.status, 302);
+  assert.equal(redirectB.headers.get('location'), '/schema-v0/?scene=home');
 });

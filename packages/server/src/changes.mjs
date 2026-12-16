@@ -3,7 +3,7 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from '@miyoo/schema';
 import { projectIdFor, within } from './project-location.mjs';
-import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
+import { applyBatchPresence, PRESENCE_MAX_TTL_MS, reconcileZombiePresence } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
 import {
   DEFAULT_UNACKED_TIMEOUT_MS,
@@ -1632,6 +1632,10 @@ export async function verifyChangeItems({
     }
   }
 
+  if (presenceHub && verifiedIds.length > 0) {
+    reconcileZombiePresence(presenceHub, result.data);
+  }
+
   const hydratedItems = hydrateItemsForView(result.data, nextAnnotations, { connectedAgents });
   return {
     projectId,
@@ -2547,7 +2551,7 @@ export async function handleChangesRequest(request, {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const expectedEtag = parseChangesIfMatch(request.headers['if-match']);
       const body = await readChangesJsonBody(request);
-      const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, connectedAgents });
+      const result = await verifyChangeItems({ projectDir, profileDir, expectedEtag, body, connectedAgents, presenceHub });
       onMutated?.();
       return { status: 200, body: result };
     }

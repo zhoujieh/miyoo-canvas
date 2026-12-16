@@ -17,6 +17,7 @@ const {
 } = await loadBundledModule('src/agents/agent-presence.jsx');
 
 const { AgentElementGlowLayer } = await loadBundledModule('src/agents/agent-element-glow.jsx');
+const { AgentAuroraGlow, DEFAULT_RAINBOW_STOPS } = await loadBundledModule('src/agents/agent-aurora-glow.jsx');
 
 const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = await loadBundledModule(
   'src/agents/agent-cursors.jsx',
@@ -44,9 +45,13 @@ test('画板工作态支持多个 Agent、构建占位和完成态', () => {
   const agent = { boardId: board.id, name: 'Codex', action: 'editing', color: '#123456' };
   assert.deepEqual(boardWork(board, []), { text: '构建中' });
   const reviewer = { ...agent, name: 'Gemini', action: 'reviewing' };
-  assert.deepEqual(boardWork(board, [agent, reviewer]), {
-    color: agentDisplayColor(reviewer), text: 'Gemini · 评审中', title: 'Codex、Gemini',
-  });
+  const multi = boardWork(board, [agent, reviewer]);
+  assert.equal(multi.color, agentDisplayColor(reviewer));
+  assert.equal(multi.text, 'Gemini · 评审中');
+  assert.equal(multi.title, 'Codex · 修改中、Gemini · 评审中');
+  assert.equal(multi.agents.length, 2);
+  assert.equal(multi.agents[0].working, true);
+  assert.equal(multi.agents[1].working, true);
   assert.equal(boardWork({ ...board, 'x-agent-status': 'ready' }, [{ ...agent, action: 'idle' }]), undefined);
 });
 
@@ -202,12 +207,14 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(cursorHtml, /修改中/);
 
   const css = await readFile(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
-  assert.match(css, /\.canvas-board\[data-agent-working\]::after/);
+  assert.match(css, /\.agent-board-aurora/);
   assert.match(css, /linear-gradient/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(css, /\.agent-element-glow::before/);
-  assert.match(css, /\.agent-element-glow::after/);
+  assert.match(css, /\.agent-element-aurora-inner/);
+  assert.doesNotMatch(css, /\.agent-element-glow::after/);
   assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
+  assert.match(css, /--rainbow-gradient:/);
+  assert.match(css, /@keyframes agent-rainbow/);
 
   // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
   const outOfViewBox = resolveElementWorldBox({
@@ -287,4 +294,22 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(css, /\.agent-avatar-button\[data-working="true"\]\s*\{[^}]*z-index:\s*1;/);
   assert.match(css, /\.agent-avatar-activity\s*\{[^}]*z-index:\s*2;[^}]*inline-size:\s*6px;[^}]*block-size:\s*6px;/);
   assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
+});
+
+test('Issue #113: 画板 Magic UI Rainbow 流光与元素 React Bits Aurora WebGL2 无边框柔光蒙层', () => {
+  assert.equal(DEFAULT_RAINBOW_STOPS.length, 5);
+
+  const inactiveHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: false, variant: 'board' }));
+  assert.equal(inactiveHtml, '');
+
+  const boardRainbowHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: true, variant: 'board' }));
+  assert.match(boardRainbowHtml, /data-rainbow="true"/);
+  assert.match(boardRainbowHtml, /data-aurora-variant="board"/);
+
+  const elementGlowHtml = renderGlow({
+    targets: [{ agentId: 'orca-c1', color: '#3B82F6', boardId: 'board-a', selector: '.btn-pay', box: { x: 10, y: 20, w: 120, h: 40, borderRadius: 8 }, active: true }],
+  });
+  assert.match(elementGlowHtml, /class="agent-element-aurora-inner"/);
+  assert.match(elementGlowHtml, /data-aurora-canvas="true"/);
+  assert.match(elementGlowHtml, /data-aurora-variant="element"/);
 });

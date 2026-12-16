@@ -271,7 +271,7 @@ export function formatWakeupBatchMessage({
     ? `其中含 ${sharedGuidances.length} 项共享样式，请优先改共享源头（若说明要求只改当前元素则以说明为准）。`
     : '';
 
-  const toolPart = '请使用 MiYoo 工具（miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes）领取修改单并逐项回报进度，不要直接读取或修改修改单文件，否则画板无法显示进度、光效与完成态。';
+  const toolPart = '请从已挂载的 MCP 列表（<mcp_servers>）中查找 miyoo-canvas 开头的服务器名（如 miyoo-canvas_xxxx，切勿硬猜 miyoo），调用其下的 miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes 领取修改单并逐项回报进度（miyoo_report_changes 最小入参：{ results: [{ id, revision, summary }] }），不要直接读取或修改修改单文件，否则画板无法显示进度、光效与完成态。';
 
   return [header, ...lines, sharedPart, toolPart].filter(Boolean).join('\n');
 }

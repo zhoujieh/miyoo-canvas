@@ -4,7 +4,6 @@ import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
-import { resolveItemUnifiedDisplay } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { CommentComposerBar } from './comment-components';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
@@ -139,7 +138,10 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   pending = false,
   error = '',
   hasWakeableAgent = true,
+  agents = emptyList,
   targetAgent = null,
+  needsAgentPick = false,
+  onSelectTargetAgent = null,
   authorProfile,
   onChangeText,
   onSubmit,
@@ -162,7 +164,10 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     pending={pending}
     error={error}
     hasWakeableAgent={hasWakeableAgent}
+    agents={agents}
     targetAgent={targetAgent}
+    needsAgentPick={needsAgentPick}
+    onSelectTargetAgent={onSelectTargetAgent}
     leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
       onUploadFile={onUploadAuthorAvatar} onResetAvatar={onResetAuthorAvatar}
@@ -212,7 +217,10 @@ export function InlineCommentBubble({
   onSendReply,
   onSendReplyDirect,
   hasWakeableAgent = true,
+  agents = emptyList,
   targetAgent = null,
+  needsAgentPick = false,
+  onSelectTargetAgent = null,
   onMarkVerified,
   onCompleteComment,
   onMarkHandled,
@@ -244,6 +252,7 @@ export function InlineCommentBubble({
   const canSendReply = !pending && !replyDraft?.waiting
     && (Boolean(replyText.trim()) || replyAttachments.length > 0) && replyText.length <= 2000;
   const itemCanVerify = Boolean(canVerify || (changeItem && canVerifyItem(changeItem)));
+  const awaitingVerify = Boolean(changeItem && canVerifyItem(changeItem));
   const isInFlight = changeItem?.status === 'notified' || changeItem?.status === 'acked';
   const isVerified = note.verificationStatus === 'verified'
     || note['x-verified'] === true
@@ -266,10 +275,10 @@ export function InlineCommentBubble({
     onSendReply?.();
   }
 
-  function submitReplyDirect() {
+  function submitReplyDirect(_text, options) {
     if (!canSendReply || !onSendReplyDirect) return;
     field.current?.querySelector('textarea')?.focus({ preventScroll: true });
-    onSendReplyDirect?.();
+    onSendReplyDirect?.(options);
   }
 
   return <section className="canvas-inline-card" ref={body} role="dialog" aria-modal="false"
@@ -310,8 +319,11 @@ export function InlineCommentBubble({
           icon={<Glyph name="Undo2" />} onClick={() => onRecall(changeItem.id)} />
       )}
       {canComplete && (
-        <IconButton size="sm" variant="ghost" label="标记已完结" tooltip="标记已完结"
-          data-testid="comment-complete-action" data-annotation-status-action="标记已完结"
+        <IconButton size="sm" variant="ghost"
+          label={awaitingVerify ? '验收通过' : '标记已完结'}
+          tooltip={awaitingVerify ? '已改完 · 验收通过' : '标记已完结'}
+          data-testid="comment-complete-action"
+          data-annotation-status-action={awaitingVerify ? '验收通过' : '标记已完结'}
           isDisabled={pending} icon={<Glyph name="Check" />}
           onClick={() => {
             if (itemCanVerify) onMarkVerified?.(note);
@@ -413,7 +425,10 @@ export function InlineCommentBubble({
         pending={pending || Boolean(replyDraft?.waiting)}
         canSubmit={canSendReply}
         hasWakeableAgent={hasWakeableAgent}
+        agents={agents}
         targetAgent={targetAgent}
+        needsAgentPick={needsAgentPick}
+        onSelectTargetAgent={onSelectTargetAgent}
         saveLabel="仅保存回复"
         saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
         leading={<ReviewAvatar name={authorProfile?.name} avatar={authorProfile?.avatar} size={28} />}
@@ -488,6 +503,8 @@ export function InlineReviewOverlay({
   commentMode = false,
   hasWakeableAgent = true,
   targetAgent = null,
+  needsAgentPick = false,
+  onSelectTargetAgent = null,
   pointer = null,
   pins = emptyList,
   itemsById,
@@ -675,7 +692,8 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
-                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
+                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
+                onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
                 onChangeAuthorName={onChangeAuthorName} onSelectAuthorPreset={onSelectAuthorPreset}
@@ -693,7 +711,8 @@ export function InlineReviewOverlay({
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
                 onSendReplyDirect={onSendReplyDirect}
-                hasWakeableAgent={hasWakeableAgent} targetAgent={targetAgent}
+                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
+                onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, viewing.scene ?? null)}
                 onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />
             )}

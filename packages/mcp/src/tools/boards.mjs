@@ -154,6 +154,7 @@ async function getState(file) {
       ...positionOf(board),
       source: board.source,
       device: board.device,
+      ...(board.radius !== undefined && { radius: board.radius }),
       ...(board.context !== undefined && { context: board.context }),
       'x-agent-status': board['x-agent-status'],
       ...(board['x-preview'] !== undefined && { 'x-preview': board['x-preview'] }),
@@ -214,6 +215,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
       const index = canvas.scenes.findIndex(board => board.id === id);
       const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
       const board = { ...baseBoard, ...fields };
+      if (fields.radius === null) delete board.radius;
       if (contextPatch !== undefined) {
         const mergedContext = normalizeContextPatch(baseBoard.context, contextPatch);
         if (mergedContext === null) delete board.context;
@@ -495,7 +497,11 @@ export const boardTools = [
         { type: 'string', minLength: 1, maxLength: 40 },
         { type: 'object', maxDepth: 1, maxProperties: 4, maxBytes: 256, maxStringLength: 40 },
       ],
-      description: `设备预设名（${devicePresetNames}）或 {w,h}。`,
+      description: `设备预设名（${devicePresetNames}）或 {w,h,radius?}。`,
+    },
+    radius: {
+      anyOf: [{ type: 'number', minimum: 0, maximum: 512 }, { type: 'null' }],
+      description: '画板圆角（px，传 0 呈现直角；传 null 恢复默认设备圆角）。',
     },
     context: {
       anyOf: [

@@ -194,10 +194,21 @@ export function boardWork(board, agents = noAgents) {
     const agent = active.at(-1);
     const name = agent.displayName || resolveAgentBrand(agent).label || agent.name;
     const action = actionText[agent.action] ?? actionText.editing;
+    const title = active.map(item => {
+      const itemName = item.displayName || resolveAgentBrand(item).label || item.name;
+      const itemAction = actionText[item.action] ?? actionText.editing;
+      return `${itemName} · ${itemAction}`;
+    }).join('、');
     return {
       color: agentDisplayColor(agent),
       text: `${name} · ${action}`,
-      title: active.map(item => item.displayName || resolveAgentBrand(item).label || item.name).join('、'),
+      title,
+      agents: active.map((item, index) => ({
+        ...item,
+        agentId: item.agentId || `${item.name || item.brandLabel || 'agent'}-${index}`,
+        working: true,
+        color: agentDisplayColor(item),
+      })),
     };
   }
   if (board['x-agent-status'] === 'building') return { text: '构建中' };

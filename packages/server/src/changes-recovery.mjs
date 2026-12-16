@@ -1,3 +1,5 @@
+import { reconcileZombiePresence } from './presence.mjs';
+
 export const DEFAULT_UNACKED_TIMEOUT_MS = 10 * 60 * 1000;
 
 function laterIsoTimestamp(a, b) {
@@ -186,15 +188,10 @@ export async function runMarkChangeItemsHandled(deps, {
       return outcome.doc;
     },
   });
+  if (presenceHub && (outcome?.completedBatches?.length ?? 0) > 0) {
+    reconcileZombiePresence(presenceHub, saved.data);
+  }
   for (const batch of outcome?.completedBatches ?? []) {
-    if (presenceHub && batch.agentId) {
-      const hasOtherAcked = (saved.data.batches ?? []).some(
-        entry => entry?.agentId === batch.agentId && entry.status === 'acked',
-      );
-      if (!hasOtherAcked) {
-        try { presenceHub.removeIfPresent?.(batch.agentId); } catch {}
-      }
-    }
     const existing = await deps.readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId }).catch(() => null);
     if (existing) {
       await deps.saveDeliveryReceipt({
@@ -232,6 +229,7 @@ export async function reconcileAndUnlockChanges(deps, {
   const checkStale = deps.reconcileInFlightDoc(changesRes.data, { serverInstanceId });
   const checkExpired = applyExpiredUnackedUnlock(checkStale.doc, { now, unackedTimeoutMs });
   if (!checkStale.changed && !checkExpired.changed) {
+    reconcileZombiePresence(presenceHub, changesRes.data);
     return { changesRes, autoUnlockedNotice: null };
   }
   let autoUnlockedNotice = null;
@@ -249,16 +247,19 @@ export async function reconcileAndUnlockChanges(deps, {
       return r2.doc;
     },
   });
-  if (presenceHub && unlockedBatches.length) {
-    for (const bid of unlockedBatches) {
-      const b = (nextRes.data.batches ?? []).find(entry => entry.batchId === bid);
-      if (b?.agentId) {
-        const hasActive = (nextRes.data.batches ?? []).some(
-          entry => entry?.agentId === b.agentId && (entry.status === 'acked' || entry.status === 'notified'),
-        );
-        if (!hasActive) try { presenceHub.removeIfPresent?.(b.agentId); } catch {}
+  if (presenceHub) {
+    if (unlockedBatches.length) {
+      for (const bid of unlockedBatches) {
+        const b = (nextRes.data.batches ?? []).find(entry => entry.batchId === bid);
+        if (b?.agentId) {
+          const hasActive = (nextRes.data.batches ?? []).some(
+            entry => entry?.agentId === b.agentId && (entry.status === 'acked' || entry.status === 'notified'),
+          );
+          if (!hasActive) try { presenceHub.removeIfPresent?.(b.agentId); } catch {}
+        }
       }
     }
+    reconcileZombiePresence(presenceHub, nextRes.data);
   }
   return { changesRes: nextRes, autoUnlockedNotice };
 }
