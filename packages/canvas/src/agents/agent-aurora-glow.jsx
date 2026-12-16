@@ -114,9 +114,8 @@ void main() {
   float y = 1.0 - frag.y / uResolution.y;
   y = mix(y, 1.0 - y, uFlip);
   float u = frag.x / uResolution.x;
-  float X = (frag.x - uResolution.x * 0.5) / uResolution.y;
-  float t = uTime;
-  float reach = uPointer.z * exp(-pow((X - uPointer.x) / 0.38, 2.0));
+  float t = uTime * 3.0;
+  float reach = uPointer.z * exp(-pow(((frag.x - uResolution.x * 0.5) / uResolution.y - uPointer.x) / 0.38, 2.0));
 
   vec3 glow = vec3(0.0);
   float cover = 0.0;
@@ -124,24 +123,23 @@ void main() {
     if (k >= uLayers) break;
     float layer = float(k);
     float seed = layer * 13.7;
-    float pace = t * (1.0 - layer * 0.18);
-    float warp = snoise(vec2(X * 0.45 * uScale + pace * 0.02 + seed, pace * 0.05 + seed));
-    float wave = snoise(vec2(X * 0.75 * uScale + warp * 0.35 - pace * 0.03 + seed, pace * 0.07 - seed)) * 0.72
-      + snoise(vec2(X * 1.6 * uScale + warp * 0.5 + pace * 0.04 - seed, pace * 0.1 + seed * 0.5)) * 0.28;
-    float hem = uHeight + layer * 0.07 + wave * 0.15 * uAmplitude;
-    hem += reach * 0.08 * (layer < 0.5 ? 1.0 : 0.4);
-    hem = mix(-0.25, hem, uReveal);
+    float dir = layer < 0.5 ? 1.0 : -1.0;
+    float pace = t * (1.0 - layer * 0.22);
 
-    float soft = (0.04 + uBlend * 0.16) * (1.0 + layer * 0.9);
-    float rise = hem - y;
-    float low = -soft - uGlow * 0.14;
-    float high = 0.26 + soft * 0.6;
-    float body = pow(smootherstep(low, high, rise), 1.5 + uGlow * 0.6);
-    float lobes = 0.86 + 0.14 * snoise(vec2(X * 0.9 * uScale - pace * 0.025 + seed, y * 0.3 + pace * 0.04));
-    float alpha = body * lobes * (layer < 0.5 ? 1.0 : 0.32 / layer);
-    alpha = clamp(alpha * (1.0 + reach * 0.25 * smootherstep(0.9, 0.0, abs(y - hem))), 0.0, 1.0);
+    vec2 p = vec2(u * 1.45 * uScale + pace * 0.18 * dir + seed, y * 1.35 * uScale - pace * 0.14 * dir + seed * 0.5);
+    float warp = snoise(p * 0.85 + vec2(pace * 0.12, -pace * 0.09));
+    float wave = snoise(p + warp * 0.55 * uAmplitude + vec2(-pace * 0.16 * dir, pace * 0.11)) * 0.68
+      + snoise(p * 1.85 - warp * 0.45 + vec2(pace * 0.22, pace * 0.15 * dir)) * 0.32;
 
-    vec3 tint = ramp(u + 0.05 * sin(pace * 0.08 + layer * 2.3) + layer * 0.1 + max(rise, 0.0) * 0.05);
+    float ribbon = 0.5 + 0.5 * sin((u * 2.2 - y * 1.6) * 3.14159 + wave * 2.4 * uAmplitude + pace * 0.55 * dir);
+    float body = mix(0.58, 1.0, smootherstep(0.0, 1.0, ribbon));
+    float lobes = 0.78 + 0.22 * snoise(vec2(u * 1.8 * uScale - pace * 0.14 * dir + seed, y * 1.6 * uScale + pace * 0.12));
+    float alpha = clamp(body * lobes * (layer < 0.5 ? 0.92 : 0.64), 0.0, 1.0);
+    alpha = clamp(alpha * (1.0 + reach * 0.2 * (0.5 + 0.5 * wave)), 0.0, 1.0);
+
+    float rampPos = fract(u * 0.75 + y * 0.25 + wave * 0.22 + pace * 0.12 * dir + layer * 0.35);
+    float loopPos = 1.0 - abs(rampPos * 2.0 - 1.0);
+    vec3 tint = ramp(loopPos);
     glow = 1.0 - (1.0 - glow) * (1.0 - tint * alpha);
     cover = 1.0 - (1.0 - cover) * (1.0 - alpha);
   }

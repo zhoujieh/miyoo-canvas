@@ -617,16 +617,16 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   outline: 0;
   display: block;
   pointer-events: none;
-  opacity: 0.34;
+  opacity: 0.32;
 }
 .agent-element-aurora-inner > .agent-aurora-fallback {
   background: var(--rainbow-gradient);
   background-size: 200% 100%;
   opacity: 0.24;
-  animation: agent-rainbow 2s linear infinite;
+  animation: agent-rainbow 1.5s linear infinite;
 }
 :root[data-theme="dark"] .agent-element-aurora-inner > .agent-aurora-glow {
-  opacity: 0.36;
+  opacity: 0.34;
 }
 :root[data-theme="dark"] .agent-element-aurora-inner > .agent-aurora-fallback {
   opacity: 0.30;
