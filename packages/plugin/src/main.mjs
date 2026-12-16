@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { constants, existsSync } from 'node:fs';
 import {
   access,
@@ -27,7 +27,6 @@ import {
   readServerLock,
   recordRecentProject,
   samePath,
-  stopRunningServer,
 } from '@miyoo/server/control';
 import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
@@ -39,6 +38,10 @@ import {
   parseOrcaPluginList,
   REMOTE_CHECK_INTERVAL_MS,
 } from './update-helper.mjs';
+import { categorizeReleaseNotes, loadPluginChangelog } from './changelog-helper.mjs';
+import { ensureServerForOpen, extractCliError, openSystemUrl, runExec } from './canvas-open-helper.mjs';
+
+export { runExec };
 
 export const SERVER_PORT = DEFAULT_SERVER_PORT;
 const CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
@@ -62,25 +65,6 @@ export function resolvePluginRoot(here = HERE) {
 }
 
 const PLUGIN_ROOT = resolvePluginRoot(HERE);
-
-export function runExec(cmd, args, opts = {}) {
-  const { maxOutputBytes = 2000, maxBuffer = 2 * 1024 * 1024, ...execOpts } = opts;
-  const sliceOutput = (text) => (maxOutputBytes === null || maxOutputBytes === Infinity
-    ? String(text)
-    : String(text).slice(0, maxOutputBytes));
-  return new Promise((resolve) => {
-    execFile(cmd, args, { timeout: 15000, maxBuffer, ...execOpts }, (err, stdout, stderr) => {
-      resolve({
-        cmd,
-        args,
-        ok: !err,
-        code: err?.code ?? 0,
-        stdout: sliceOutput(stdout),
-        stderr: sliceOutput(stderr),
-      });
-    });
-  });
-}
 
 const CORE_RUNTIME_FILES = [
   'mcp-stdio.mjs',
@@ -436,6 +420,7 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
   }
 
   for (const fallback of [
+    path.join(pluginRoot, 'assets', 'starter-project'),
     path.join(pluginRoot, 'packages', 'server', 'test', 'fixtures', 'schema-v0'),
     path.join(pluginRoot, 'examples', 'schema-v0'),
   ]) {
@@ -463,12 +448,6 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
   }
 
   return null;
-}
-
-function openSystemUrl(url) {
-  if (process.platform === 'darwin') return runExec('open', [url]);
-  if (process.platform === 'win32') return runExec('cmd.exe', ['/d', '/c', 'start', '""', url], { windowsVerbatimArguments: true });
-  return runExec('xdg-open', [url]);
 }
 
 /**
@@ -595,6 +574,7 @@ export default async function activate(orca) {
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
   const serverScript = path.join(runtimeInfo.runtime, 'server', 'server.mjs');
   const canvasDist = path.join(runtimeInfo.runtime, 'canvas-dist');
+  const changelogData = await loadPluginChangelog(PLUGIN_ROOT, RUNTIME_VERSION);
 
   const remoteState = {
     checking: false,
@@ -648,6 +628,11 @@ export default async function activate(orca) {
       remote: { ...remoteState },
       updating: activeUpdating,
       receipt,
+      changelog: {
+        current: changelogData.current,
+        history: changelogData.history,
+        remote: remoteState.notes ? categorizeReleaseNotes(remoteState.notes) : null,
+      },
     };
   }
 
@@ -766,28 +751,45 @@ export default async function activate(orca) {
   }
 
   async function openCanvasInOrcaTab() {
-    const status = await fetchServerStatus(CANVAS_ORIGIN);
-    if (!status?.ok) {
-      await controller.ensureServerRunning().catch(() => null);
-      await controller.refreshStatusBar();
+    const prep = await ensureServerForOpen({ origin: CANVAS_ORIGIN, fetchStatus: fetchServerStatus, controller });
+    if (!prep.ok) {
+      return { ok: false, error: prep.error, origin: CANVAS_ORIGIN };
     }
     const workspace = await readActiveWorkspace(orca);
     const targetUrl = await resolveOpenUrl(workspace);
     const selector = workspace?.workspaceId || 'active';
-    const res = await runOrcaCli(['tab', 'create', '--url', targetUrl, '--worktree', selector, '--json']);
-    return { ok: Boolean(res.ok), origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts: res.attempts };
+    const res = await runOrcaCli(['tab', 'create', '--url', targetUrl, '--worktree', selector, '--focus', '--json']);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extractCliError(res, '在 Orca 中打开画布标签页失败。'),
+        origin: CANVAS_ORIGIN,
+        url: targetUrl,
+        workspace,
+        attempts: res.attempts,
+      };
+    }
+    return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, workspace, attempts: res.attempts };
   }
 
   async function openCanvasInSystemBrowser() {
-    const status = await fetchServerStatus(CANVAS_ORIGIN);
-    if (!status?.ok) {
-      await controller.ensureServerRunning().catch(() => null);
-      await controller.refreshStatusBar();
+    const prep = await ensureServerForOpen({ origin: CANVAS_ORIGIN, fetchStatus: fetchServerStatus, controller });
+    if (!prep.ok) {
+      return { ok: false, error: prep.error, origin: CANVAS_ORIGIN };
     }
     const workspace = await readActiveWorkspace(orca);
     const targetUrl = await resolveOpenUrl(workspace);
     const result = await openSystemUrl(targetUrl);
-    return { ok: Boolean(result?.ok), origin: CANVAS_ORIGIN, url: targetUrl, result };
+    if (!result?.ok) {
+      return {
+        ok: false,
+        error: extractCliError(result, '无法唤起系统浏览器打开画布。'),
+        origin: CANVAS_ORIGIN,
+        url: targetUrl,
+        result,
+      };
+    }
+    return { ok: true, origin: CANVAS_ORIGIN, url: targetUrl, result };
   }
 
   orca.commands.register('miyoo.canvas.openOrcaTab', async () => {
@@ -809,16 +811,12 @@ export default async function activate(orca) {
     });
 
     orca.panels.handle('miyoo.ensureServer', async () => {
-      await controller.ensureServerRunning().catch(() => null);
+      const started = await controller.ensureServerRunning();
       const status = await controller.refreshStatusBar();
-      return buildPanelState(status);
-    });
-
-    orca.panels.handle('miyoo.restartServer', async () => {
-      await stopRunningServer({ origin: CANVAS_ORIGIN, port: SERVER_PORT, miyooHomeDir: miyooHome() }).catch(() => null);
-      await controller.ensureServerRunning().catch(() => null);
-      const status = await controller.refreshStatusBar();
-      return buildPanelState(status);
+      if (started?.action === 'skipped' || !status?.ok) {
+        return { ok: false, error: '无法启动本地画布服务：未找到可用的画布项目或内置启动示例。', state: await buildPanelState(status) };
+      }
+      return { ok: true, state: await buildPanelState(status) };
     });
 
     orca.panels.handle('miyoo.openOrcaTab', async () => openCanvasInOrcaTab());
