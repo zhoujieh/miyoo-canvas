@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { DEFAULT_SERVER_PORT } from '../packages/server/src/project-location.mjs';
 import { start } from '../packages/server/src/server.mjs';
 import { startDemoFixtures } from '../examples/demo-shop/serve.mjs';
-import { DEFAULT_FIXTURE_PORTS, readDemoFixturePlan } from './demo-project.mjs';
+import { DEFAULT_FIXTURE_PORTS, readDemoFixturePlan, resolveDemoFixturesDir } from './demo-project.mjs';
 
 export const INSTALLED_PORT = DEFAULT_SERVER_PORT;
 export const DEFAULT_DEV_PORT = 47632;
@@ -73,7 +73,7 @@ async function main() {
     throw new Error('缺少画板构建产物 packages/canvas/dist/index.html，请先运行 npm run build');
   }
 
-  // 演示项目（profile 目录含夹具标记）自带上游服务：端口取自 profile，不改写 .demo。
+  // 演示项目（profile 目录含夹具标记）自带上游服务：端口取自 profile，静态页面严格从 .demo 副本目录提供。
   const plan = config.profile ? await readDemoFixturePlan(path.resolve(config.profile)) : null;
   const fixtures = plan
     ? await startDemoFixtures({
@@ -81,6 +81,10 @@ async function main() {
         rawPort: plan.rawPort ?? DEFAULT_FIXTURE_PORTS.raw,
         keepBusy: true,
         autoFallback: true,
+        fixturesDir: await resolveDemoFixturesDir({
+          profileDir: path.resolve(config.profile),
+          projectDir: config.project,
+        }),
       })
     : null;
 
