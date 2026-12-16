@@ -190,7 +190,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir, { projectId = null, resolveSessionTitle = null } = {}) {
+function projectEvents(descDir, { projectId = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -207,6 +207,8 @@ function projectEvents(descDir, { projectId = null, resolveSessionTitle = null }
     expectedProjectId: projectId,
     onRemove: id => presence.removeIfPresent(id),
     resolveSessionTitle,
+    resolveSessionTitles,
+    hasActiveClients: () => clients.size > 0,
   });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
@@ -469,7 +471,14 @@ export async function start(options = {}) {
       if (!inspected || inspected.ok === false) return null;
       return inspected.title ?? extractOrcaSessionTitle(inspected.data, sessionId);
     };
-    const events = projectEvents(descDir, { projectId: meta.projectId, resolveSessionTitle });
+    const resolveSessionTitles = typeof hostAdapter?.listSessionTitles === 'function'
+      ? async () => {
+        if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
+        const listed = await hostAdapter.listSessionTitles();
+        return listed?.ok ? listed.titles : null;
+      }
+      : null;
+    const events = projectEvents(descDir, { projectId: meta.projectId, resolveSessionTitle, resolveSessionTitles });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
       descDir,
@@ -677,6 +686,16 @@ export async function start(options = {}) {
         });
       }
       return json(response, status, body, headers);
+    }
+    if (subpath === '/api/agents/refresh') {
+      if (request.method !== 'POST') {
+        return json(response, 405, { message: '请求方法不受支持' }, { Allow: 'POST' });
+      }
+      if (request.headers.origin !== undefined && request.headers.origin !== origin) {
+        return json(response, 403, { message: 'Origin 不匹配' });
+      }
+      const result = await rt.events.agents.refreshSessionTitles();
+      return json(response, 200, { ok: true, ...result, ...rt.events.agents.snapshot() });
     }
     if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
       const profileDir = resolveEffectiveProfileDir(meta);

@@ -684,34 +684,14 @@ export function createOrcaHostAdapter({
         const payload = isObject(data.result) ? data.result : data;
         const kind = payload.kind ?? payload.type ?? payload.agent?.kind ?? payload.agent?.type;
         if (kind === 'terminal' || payload.isTerminal === true) {
-          return {
-            ok: false,
-            definiteNotSent: true,
-            unconfirmed: false,
-            reason: 'terminal_unsupported',
-            message: '目标 Orca 会话为终端会话，不支持聊天唤醒',
-          };
+          return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'terminal_unsupported', message: '目标 Orca 会话为终端会话，不支持聊天唤醒' };
         }
-        const places = Array.isArray(payload.places)
-          ? payload.places
-          : (Array.isArray(payload.panes) ? payload.panes : null);
+        const places = Array.isArray(payload.places) ? payload.places : (Array.isArray(payload.panes) ? payload.panes : null);
         if (payload.open === false || payload.online === false || (places && places.length === 0)) {
-          return {
-            ok: false,
-            definiteNotSent: true,
-            unconfirmed: false,
-            reason: 'offline',
-            message: '目标 Orca 会话当前未打开或已离线',
-          };
+          return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: '目标 Orca 会话当前未打开或已离线' };
         }
         if (places && places.length > 0 && places.every(place => place?.kind === 'terminal' || place?.isTerminal === true)) {
-          return {
-            ok: false,
-            definiteNotSent: true,
-            unconfirmed: false,
-            reason: 'terminal_unsupported',
-            message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒',
-          };
+          return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'terminal_unsupported', message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒' };
         }
         const mcpMissing = payload.hasMiyooMcp === false || payload.mcpAvailable === false
           || payload.capabilities?.mcp === false;
@@ -725,6 +705,30 @@ export function createOrcaHostAdapter({
         return { ok: true, verified: true, ...(title ? { title } : {}), data: payload };
       } catch (error) {
         return classifyOrcaError(error, { phase: 'preflight' });
+      }
+    },
+
+    async listSessionTitles({ environment } = {}) {
+      const args = ['agent', 'list', '--json', ...(environment ? ['--environment', environment] : [])];
+      try {
+        const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
+        const data = tryParseJson(stdout);
+        if (!data || data.ok === false) return { ok: false, titles: null };
+        const payload = isObject(data.result) ? data.result : data;
+        const list = Array.isArray(payload.agents) ? payload.agents : (Array.isArray(payload) ? payload : []);
+        const titles = new Map();
+        for (const item of list) {
+          if (!isObject(item)) continue;
+          const rawId = item.orcaSessionId ?? item.sessionId ?? item.id;
+          if (typeof rawId !== 'string' || !rawId.trim()) continue;
+          const bareId = rawId.startsWith('orca_session_id:') ? rawId.slice('orca_session_id:'.length) : rawId;
+          const title = extractOrcaSessionTitle(item, rawId) ?? null;
+          titles.set(`orca_session_id:${bareId}`, title);
+          titles.set(bareId, title);
+        }
+        return { ok: true, titles };
+      } catch {
+        return { ok: false, titles: null };
       }
     },
 

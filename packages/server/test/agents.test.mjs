@@ -1206,3 +1206,70 @@ test('Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步 mock Orc
   assert.equal(agents.length, 1);
   assert.equal(agents[0].sessionTitle, '画板悬停显示标题');
 });
+
+test('Issue #100: listSessionTitles 批量刷新在线会话标题、节流与 SSE 按需广播', async t => {
+  const s1 = 'orca_session_id:dddd1111-2222-4333-8444-555555555555';
+  const s2 = 'orca_session_id:eeee1111-2222-4333-8444-555555555555';
+  let currentTitle1 = '初始标题一';
+  let currentTitle2 = '初始标题二';
+  let listCalls = 0;
+
+  const adapter = createOrcaHostAdapter({
+    execFileImpl: async (_bin, args) => {
+      assert.deepEqual(args, ['agent', 'list', '--json']);
+      listCalls += 1;
+      return {
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            agents: [
+              { orcaSessionId: 'dddd1111-2222-4333-8444-555555555555', title: currentTitle1 },
+              { orcaSessionId: 'eeee1111-2222-4333-8444-555555555555', title: currentTitle2 },
+            ],
+          },
+        }),
+      };
+    },
+  });
+
+  const snapshots = [];
+  let hasClients = false;
+  const registry = createAgentRegistry(state => snapshots.push(state), {
+    hasActiveClients: () => hasClients,
+    sessionTitleRefreshIntervalMs: 40,
+    sessionTitleRefreshMinIntervalMs: 3_000,
+    resolveSessionTitles: async () => {
+      const listed = await adapter.listSessionTitles();
+      return listed.ok ? listed.titles : null;
+    },
+  });
+  t.after(() => registry.close());
+
+  registry.upsert({ agentId: expectedOrcaAgentId(s1), name: 'Antigravity', sessionId: s1 });
+  registry.upsert({ agentId: expectedOrcaAgentId(s2), name: 'Codex', sessionId: s2 });
+  assert.equal(snapshots.length, 2);
+
+  // 无 SSE 客户端时不触发后台刷新
+  await new Promise(resolve => setTimeout(resolve, 70));
+  assert.equal(listCalls, 0);
+
+  // 有 SSE 客户端后后台刷新一次并广播标题
+  hasClients = true;
+  await new Promise(resolve => setTimeout(resolve, 70));
+  assert.ok(listCalls >= 1);
+  assert.equal(registry.snapshot().agents.find(a => a.agentId === expectedOrcaAgentId(s1)).sessionTitle, '初始标题一');
+  assert.equal(snapshots.length, 3);
+
+  // 未变化时不重复广播
+  const countBeforeUnchanged = snapshots.length;
+  const resThrottled = await registry.refreshSessionTitles();
+  assert.equal(resThrottled.throttled, true);
+  assert.equal(snapshots.length, countBeforeUnchanged);
+
+  // 强制刷新且标题变更时立刻广播新标题
+  currentTitle1 = '改名后标题';
+  const resForced = await registry.refreshSessionTitles({ force: true });
+  assert.equal(resForced.changed, true);
+  assert.equal(snapshots.length, countBeforeUnchanged + 1);
+  assert.equal(registry.snapshot().agents.find(a => a.agentId === expectedOrcaAgentId(s1)).sessionTitle, '改名后标题');
+});
