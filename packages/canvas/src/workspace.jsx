@@ -317,7 +317,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }, [selectedList, model.boards, board]);
   function handlePickElement({ boardId: pickedBoardId, enterEdit } = {}) {
     if (pickedBoardId && pickedBoardId !== selected) {
-      if (selected) bridges.get(selected)?.request?.('clearSelection').catch(() => {});
+      if (selected) bridges.get(selected)?.request?.(BRIDGE_COMMANDS.CLEAR_SELECTION).catch(() => {});
       selectBoard(pickedBoardId);
     }
     if (enterEdit || mode !== 'edit') {
@@ -424,11 +424,12 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     review.setRowHighlight(null);
     review.setPinHighlight(null);
     styles.dismissSelection();
+    const clearSelectionCmd = BRIDGE_COMMANDS.CLEAR_SELECTION;
     if (selectedItem?.sceneId) {
-      bridges.get(selectedItem.sceneId)?.request?.('clearSelection').catch(() => {});
+      bridges.get(selectedItem.sceneId)?.request?.(clearSelectionCmd).catch(() => {});
     } else {
       for (const bridge of bridges.values()) {
-        bridge?.request?.('clearSelection').catch(() => {});
+        bridge?.request?.(clearSelectionCmd).catch(() => {});
       }
     }
     return true;
@@ -1242,7 +1243,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
               const targetRoute = item.route || '/';
               for (const targetFrame of mountedFrames(bridges, item.sceneId)) {
                 if ((targetFrame.state?.route || '/') !== targetRoute) continue;
-                targetFrame.request?.('applyStyles', {
+                targetFrame.request?.(BRIDGE_COMMANDS.APPLY_STYLES, {
                   selector: item.selector,
                   route: targetFrame.state?.route ?? item.route,
                   patch: { [item.prop]: null },

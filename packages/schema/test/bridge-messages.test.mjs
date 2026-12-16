@@ -171,10 +171,10 @@ test('frame-loader、board-snapshots 与画板侧引用的消息类型及指令�
   for (const file of canvasFiles) {
     const text = readFileSync(file, 'utf8');
     // 禁止画板侧绕过目录硬编码指令名或通道名（route-recovery/style-drafts 等直接调用点）
-    for (const m of text.matchAll(/\.(?:request|sendRequest)\(\s*['"]([^'"]+)['"]/g)) {
+    for (const m of text.matchAll(/\b(?:request|sendRequest|broadcastBridgeCommand)(?:\?\.)?\(\s*(?:bridges\s*,\s*)?['"]([^'"]+)['"]/g)) {
       assert.fail(`${path.relative(repoRoot, file)} 直接硬编码了请求指令 '${m[1]}'，请改用 BRIDGE_COMMANDS`);
     }
-    for (const m of text.matchAll(/\.(?:request|sendRequest)\(\s*BRIDGE_COMMANDS\.([A-Z0-9_]+)/g)) {
+    for (const m of text.matchAll(/\b(?:request|sendRequest|broadcastBridgeCommand)(?:\?\.)?\(\s*(?:bridges\s*,\s*)?BRIDGE_COMMANDS\.([A-Z0-9_]+)/g)) {
       assert.ok(Object.hasOwn(BRIDGE_COMMANDS, m[1]), `画板使用了未知 BRIDGE_COMMANDS.${m[1]}`);
       usedRequests.add(BRIDGE_COMMANDS[m[1]]);
     }

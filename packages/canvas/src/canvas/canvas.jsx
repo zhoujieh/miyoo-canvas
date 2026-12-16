@@ -130,14 +130,14 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     if (spacePanRef.current === activeSpace && !sourceFrame) return;
     spacePanRef.current = activeSpace;
     setSpacePanning(activeSpace);
-    broadcastBridgeCommand(bridges, 'canvas-space', { active: activeSpace }, activeSpace ? sourceFrame : null);
+    broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CANVAS_SPACE, { active: activeSpace }, activeSpace ? sourceFrame : null);
   }, [bridges]);
   const setHostPick = useCallback(next => {
     const activePick = Boolean(next);
     if (hostPickRef.current === activePick) return;
     hostPickRef.current = activePick;
     setHostPickState(activePick);
-    broadcastBridgeCommand(bridges, 'canvas-pick', { active: activePick });
+    broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CANVAS_PICK, { active: activePick });
   }, [bridges]);
   useEffect(() => {
     if (!active || mode !== 'preview') {
@@ -521,7 +521,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       },
       zoom({ x, y, factor, dx, dy }) {
         stopCamera();
-        broadcastBridgeCommand(bridges, 'clearHover');
+        broadcastBridgeCommand(bridges, BRIDGE_COMMANDS.CLEAR_HOVER);
         const rect = viewport.getBoundingClientRect();
         zoomAt(previous => previous * factor, x - rect.left, y - rect.top, dx, dy);
       },
