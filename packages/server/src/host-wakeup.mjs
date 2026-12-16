@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { within } from './project-location.mjs';
+import { sanitizeDisplayName } from './presence.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -30,6 +31,27 @@ const FORBIDDEN_BINDING_KEYS = new Set([
 
 export function expectedOrcaAgentId(sessionId) {
   return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
+}
+
+export const sanitizeSessionTitle = (value, maxLen = 60) => sanitizeDisplayName(value, maxLen);
+
+/**
+ * 从 `orca agent show --json` 载荷中提取受信任会话标题。
+ */
+export function extractOrcaSessionTitle(payload, sessionId = null) {
+  if (!isObject(payload)) return null;
+  const root = isObject(payload.result) ? payload.result : payload;
+  const places = Array.isArray(root.places) ? root.places : (Array.isArray(root.panes) ? root.panes : []);
+  const bareId = typeof sessionId === 'string' && sessionId.startsWith('orca_session_id:')
+    ? sessionId.slice('orca_session_id:'.length)
+    : sessionId;
+  const hit = bareId ? places.find(p => isObject(p) && (p.orcaSessionId === sessionId || p.orcaSessionId === bareId)) : null;
+  const candidates = [root.title, root.agent?.title, root.session?.title, hit?.title, ...places.map(p => (isObject(p) ? p.title : null))];
+  for (const raw of candidates) {
+    const cleaned = sanitizeSessionTitle(raw, 60);
+    if (cleaned) return cleaned;
+  }
+  return null;
 }
 
 function isObject(value) {
@@ -319,106 +341,76 @@ function tryParseJson(text) {
   }
 }
 
-function classifyOrcaError(error, { phase = 'send', isReplay = false } = {}) {
+function failResult(reason, message, { definiteNotSent = true, unconfirmed = false, ...extra } = {}) {
+  return { ok: false, definiteNotSent, unconfirmed, reason, message, ...extra };
+}
+
+export function sanitizeOrcaErrorMessage(text, fallback = '') {
+  if (typeof text !== 'string') return fallback;
+  const cleaned = text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line && !/^Command failed(?::|\s+with\s+exit\s+code\b)/i.test(line))
+    .join(' ')
+    .trim();
+  return cleaned || fallback;
+}
+
+function extractOrcaErrorInfo(error, payload = null) {
+  const candidates = [payload, tryParseJson(error?.stdout), tryParseJson(error?.stderr), tryParseJson(error?.message)];
+  const parsed = candidates.find(item => isObject(item) && (
+    item.ok === false || isObject(item.error) || typeof item.message === 'string' || typeof item.code === 'string'
+  )) ?? null;
+  const rawCode = parsed?.error?.code ?? parsed?.code ?? null;
+  const errorCode = typeof rawCode === 'string' && rawCode.trim() ? rawCode.trim() : null;
+  const rawJsonMessage = parsed?.error?.message ?? parsed?.message ?? null;
+  const jsonMessage = sanitizeOrcaErrorMessage(typeof rawJsonMessage === 'string' ? rawJsonMessage : '');
+  return { parsed, errorCode, jsonMessage };
+}
+
+function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = null } = {}) {
   const combined = `${error?.message ?? ''}\n${error?.stderr ?? ''}\n${error?.stdout ?? ''}`;
-  if (error?.code === 'ENOENT') {
-    return {
-      ok: false,
-      definiteNotSent: true,
-      unconfirmed: false,
-      reason: 'channel_unavailable',
-      message: '未检测到 Orca CLI，本机唤醒通道不可用',
-    };
-  }
+  const { errorCode, jsonMessage } = extractOrcaErrorInfo(error, payload);
+  const searchText = [errorCode, jsonMessage, sanitizeOrcaErrorMessage(combined)].filter(Boolean).join('\n');
+  const isTimeout = Boolean(
+    error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT'
+    || errorCode === 'timeout' || errorCode === 'ETIMEDOUT'
+  );
+  const isTerminal = errorCode === 'terminal_unsupported' || /terminal/i.test(errorCode ?? '') || /terminal/i.test(searchText);
+  const isAgentUnknown = errorCode === 'agent_unknown' || /\bno\s+agent\b/i.test(searchText);
+  const isOffline = isAgentUnknown
+    || ['agent_not_found', 'session_not_found', 'unknown_agent', 'offline'].includes(errorCode)
+    || /not found|closed|offline|no session|unavailable/i.test(searchText);
+  const offlineMessage = isAgentUnknown
+    ? '会话不在或已关闭，请重新选择 Agent'
+    : (phase === 'preflight' ? '绑定的 Orca 会话未打开或不可达，消息尚未发出' : '绑定的 Orca 会话未打开或不可达，已保留原修改单');
+
+  if (error?.code === 'ENOENT') return failResult('channel_unavailable', '未检测到 Orca CLI，本机唤醒通道不可用');
   if (phase === 'preflight') {
-    if (error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT') {
-      return {
-        ok: false,
-        definiteNotSent: true,
-        unconfirmed: false,
-        reason: 'preflight_timeout',
-        message: '宿主会话预检超时，消息尚未发出，可安全重试',
-      };
-    }
-    if (/terminal/i.test(combined)) {
-      return {
-        ok: false,
-        definiteNotSent: true,
-        unconfirmed: false,
-        reason: 'terminal_unsupported',
-        message: '目标 Orca 会话为终端会话，不支持聊天唤醒',
-      };
-    }
-    if (/not found|closed|offline|no session|unavailable/i.test(combined)) {
-      return {
-        ok: false,
-        definiteNotSent: true,
-        unconfirmed: false,
-        reason: 'offline',
-        message: '绑定的 Orca 会话未打开或不可达，消息尚未发出',
-      };
-    }
-    return {
-      ok: false,
-      definiteNotSent: true,
-      unconfirmed: false,
-      reason: 'preflight_failed',
-      message: combined.trim().split('\n')[0] || '宿主会话预检失败，消息尚未发出',
-    };
+    if (isTimeout) return failResult('preflight_timeout', '宿主会话预检超时，消息尚未发出，可安全重试');
+    if (isTerminal) return failResult('terminal_unsupported', '目标 Orca 会话为终端会话，不支持聊天唤醒');
+    if (isOffline) return failResult('offline', offlineMessage);
+    return failResult(errorCode || 'preflight_failed', jsonMessage || '宿主会话预检失败，消息尚未发出');
   }
-  if (error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT') {
-    return {
-      ok: false,
-      definiteNotSent: false,
-      unconfirmed: true,
-      reason: 'timeout',
-      message: '发送超时，暂无法确认对方是否收到，请先重新确认或放弃重发',
-    };
+  if (isTimeout) {
+    return failResult('timeout', '发送超时，暂无法确认对方是否收到，请先重新确认或放弃重发', { definiteNotSent: false, unconfirmed: true });
   }
-  if (isReplay && /receipt|expired|unknown request|not found/i.test(combined)) {
-    return {
-      ok: false,
-      definiteNotSent: false,
-      unconfirmed: true,
-      receiptExpired: true,
-      reason: 'receipt_expired',
-      message: '原消息的确认回执已失效或过期，为避免重复发送已拦截本次重发',
-    };
+  if (isReplay && (errorCode === 'receipt_expired' || /receipt|expired|unknown request|not found/i.test(searchText))) {
+    return failResult('receipt_expired', '原消息的确认回执已失效或过期，为避免重复发送已拦截本次重发', {
+      definiteNotSent: false, unconfirmed: true, receiptExpired: true,
+    });
   }
-  if (/terminal/i.test(combined)) {
-    return {
-      ok: false,
-      definiteNotSent: true,
-      unconfirmed: false,
-      reason: 'terminal_unsupported',
-      message: 'Orca 拒绝向终端会话发送聊天唤醒，请绑定 chat 会话',
-    };
+  if (isTerminal) return failResult('terminal_unsupported', 'Orca 拒绝向终端会话发送聊天唤醒，请绑定 chat 会话');
+  if (isOffline) return failResult('offline', offlineMessage);
+  if (
+    ['invalid_argument', 'invalid_option', 'usage_error', 'bad_request'].includes(errorCode)
+    || /usage:|unknown option|missing required|invalid.*(argument|option|id)|refused before any turn/i.test(searchText)
+  ) {
+    return failResult('delivery_rejected', jsonMessage || 'Orca 宿主参数校验拒绝了唤醒请求');
   }
-  if (/not found|closed|offline|no session|unavailable/i.test(combined)) {
-    return {
-      ok: false,
-      definiteNotSent: true,
-      unconfirmed: false,
-      reason: 'offline',
-      message: '绑定的 Orca 会话未打开或不可达，已保留原修改单',
-    };
-  }
-  if (/usage:|unknown option|missing required|invalid.*(argument|option|id)|refused before any turn/i.test(combined)) {
-    return {
-      ok: false,
-      definiteNotSent: true,
-      unconfirmed: false,
-      reason: 'delivery_rejected',
-      message: combined.trim().split('\n')[0] || 'Orca 宿主参数校验拒绝了唤醒请求',
-    };
-  }
-  return {
-    ok: false,
-    definiteNotSent: false,
-    unconfirmed: true,
-    reason: 'delivery_unconfirmed',
-    message: combined.trim().split('\n')[0] || '发送过程出现异常，暂无法确认是否已送达',
-  };
+  return failResult(errorCode || 'delivery_unconfirmed', jsonMessage || '发送过程出现异常，暂无法确认是否已送达', {
+    definiteNotSent: false, unconfirmed: true,
+  });
 }
 
 function resolveOrcaConnectedTarget(agent) {
@@ -696,7 +688,10 @@ export function createOrcaHostAdapter({
           return { ok: true, verified: false };
         }
         if (data.ok === false) {
-          return classifyOrcaError(new Error(data.error?.message ?? data.message ?? 'Orca show returned ok=false'), { phase: 'preflight' });
+          return classifyOrcaError(new Error(data.error?.message ?? data.message ?? 'Orca show returned ok=false'), {
+            phase: 'preflight',
+            payload: data,
+          });
         }
         const payload = isObject(data.result) ? data.result : data;
         const kind = payload.kind ?? payload.type ?? payload.agent?.kind ?? payload.agent?.type;
@@ -730,7 +725,8 @@ export function createOrcaHostAdapter({
             message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒',
           };
         }
-        return { ok: true, verified: true, data: payload };
+        const title = extractOrcaSessionTitle(payload, sessionId);
+        return { ok: true, verified: true, ...(title ? { title } : {}), data: payload };
       } catch (error) {
         return classifyOrcaError(error, { phase: 'preflight' });
       }
@@ -758,7 +754,7 @@ export function createOrcaHostAdapter({
         if (parsed && parsed.ok === false) {
           const classified = classifyOrcaError(
             new Error(parsed.error?.message ?? parsed.message ?? 'Orca send returned ok=false'),
-            { phase: 'send', isReplay: Boolean(retryRequestId) },
+            { phase: 'send', isReplay: Boolean(retryRequestId), payload: parsed },
           );
           if (!classified.definiteNotSent && classified.unconfirmed && requestId) {
             return { ...classified, requestId };

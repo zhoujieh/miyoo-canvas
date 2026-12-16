@@ -11,16 +11,20 @@ export const MAX_VISIBLE_AVATARS = 3;
 
 export function agentTooltipText(agent) {
   const displayName = agent.displayName || agent.brandLabel;
+  const base = agent.sessionTitle ? `${displayName} · ${agent.sessionTitle}` : displayName;
   if (!agent.working) {
-    return displayName;
+    return base;
   }
   const detail = [agent.sceneTitle ?? agent.activeTarget, agentAction(agent)].filter(Boolean).join(' · ');
-  return detail ? `${displayName} · ${detail}` : displayName;
+  return detail ? `${base} · ${detail}` : base;
 }
 
 export function formatAgentsSummary(agents = []) {
   const labeled = formatAgentSessionLabels(agents);
-  return labeled.map(agent => agent.displayName || agent.brandLabel).filter(Boolean).join('、');
+  return labeled.map(agent => {
+    const name = agent.displayName || agent.brandLabel;
+    return agent.sessionTitle ? `${name}（${agent.sessionTitle}）` : name;
+  }).filter(Boolean).join('、');
 }
 
 function AgentAvatarFace({ agent, iconSize = 13 }) {
@@ -101,7 +105,7 @@ export function AgentAvatarStack({
           data-action={agent.working ? (agent.action || 'editing') : 'idle'}
           data-working={agent.working ? 'true' : undefined}
           style={{ '--agent-color': color }}>
-          <AgentAvatarFace agent={agent} iconSize={13} />
+          <AgentAvatarFace agent={agent} iconSize={12} />
           {agent.working && <span className="agent-avatar-activity" />}
         </span>;
       })}
@@ -136,7 +140,7 @@ export function AgentAvatarStack({
               setOverflowOpen(false);
               onSelectAgent?.(agent);
             }}>
-            <AgentAvatarFace agent={agent} iconSize={13} />
+            <AgentAvatarFace agent={agent} iconSize={12} />
             {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
           </button>
         ) : (
@@ -148,7 +152,7 @@ export function AgentAvatarStack({
             data-working={agent.working ? 'true' : undefined}
             aria-label={tip}
             style={{ '--agent-color': color }}>
-            <AgentAvatarFace agent={agent} iconSize={13} />
+            <AgentAvatarFace agent={agent} iconSize={12} />
             {agent.working && <span className="agent-avatar-activity" aria-hidden="true" />}
           </span>
         );
@@ -157,7 +161,10 @@ export function AgentAvatarStack({
         </Tooltip>;
       }} />
       {overflow.length > 0 && (
-        <Tooltip placement="above" focusTrigger="always" content={overflow.map(a => a.displayName || a.brandLabel).join('、')}>
+        <Tooltip placement="above" focusTrigger="always" content={overflow.map(a => {
+          const name = a.displayName || a.brandLabel;
+          return a.sessionTitle ? `${name}（${a.sessionTitle}）` : name;
+        }).join('、')}>
           <button type="button" className="agent-avatar-button agent-avatar-overflow"
             data-agent-overflow=""
             aria-expanded={popoverOpen}
@@ -174,9 +181,11 @@ export function AgentAvatarStack({
         {overflow.map(agent => {
           const color = agentDisplayColor(agent);
           const displayName = agent.displayName || agent.brandLabel;
-          const detail = agent.working
-            ? [agent.activeTarget ?? agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ')
-            : null;
+          const detailParts = [
+            agent.sessionTitle,
+            agent.working ? [agent.activeTarget ?? agent.sceneTitle, agentAction(agent)].filter(Boolean).join(' · ') : null,
+          ].filter(Boolean);
+          const detail = detailParts.length ? detailParts.join(' · ') : null;
           const selectable = canPick && Boolean(agent.canWake);
           const selected = selectable && selectedAgentId === agent.agentId;
           return <button key={agent.agentId} type="button" role="menuitem" className="agent-avatar-popover-item"

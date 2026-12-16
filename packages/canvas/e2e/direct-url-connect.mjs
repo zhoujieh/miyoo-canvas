@@ -142,6 +142,7 @@ try {
     await b.wait(`${board('ext-board')}[data-board-selected="true"]`);
     await b.focus(plane);
     await b.key('v');
+    await b.wait(`${plane}[data-mode="edit"]`);
     await b.wait(`${toast}[data-toast-kind="direct-external"]`);
     const extText = await b.text(toast);
     assert.match(extText, /外部直连页面未接入画布代理，无法编辑元素属性/);
@@ -150,6 +151,8 @@ try {
     await b.click(toastClose);
     await waitFor(async () => !(await b.query(toast)), '关闭按钮应隐藏外部直连提示');
 
+    await b.key('v');
+    await b.wait(`${plane}[data-mode="preview"]`);
     await b.click(button('属性编辑'));
     await b.wait(`${plane}[data-mode="edit"]`);
     await b.wait(`${toast}[data-toast-kind="direct-external"]`);
@@ -166,11 +169,14 @@ try {
     await b.wait(`${board('loop-board')}[data-board-selected="true"]`);
     await b.focus(plane);
     await b.key('v');
+    await b.wait(`${plane}[data-mode="edit"]`);
     await b.wait(`${toast}[data-toast-kind="direct-loopback"]`);
     assert.match(await b.text(toast), new RegExp(`http://127\\.0\\.0\\.1:${loopbackPort}`));
     assert.match(await b.text(toastAction), /一键接入代理/);
     await b.click(toastClose);
     await waitFor(async () => !(await b.query(toast)), '可手动关闭本机直连提示');
+    await b.key('v');
+    await b.wait(`${plane}[data-mode="preview"]`);
 
     // Cmd/Ctrl + Click 尝试直接拾取未登记回环板元素，按需弹出接入提示条
     const modKeyName = process.platform === 'darwin' ? 'Meta' : 'Control';

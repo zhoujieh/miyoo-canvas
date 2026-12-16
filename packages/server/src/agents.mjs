@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { expectedOrcaAgentId, ORCA_SESSION_ID_RE } from './host-wakeup.mjs';
+import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
 
 export { expectedOrcaAgentId };
@@ -9,7 +9,7 @@ export const AGENT_DEFAULT_TTL_MS = 60_000;
 const MAX_AGENTS = 32;
 const MAX_BYTES = 16 * 1024;
 const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
-const ALLOWED_FIELDS = ['agentId', 'agentType', 'name', 'sessionId', 'projectId', 'ttlMs'];
+const ALLOWED_FIELDS = ['agentId', 'agentType', 'name', 'sessionId', 'sessionTitle', 'title', 'projectId', 'ttlMs'];
 
 class AgentRegistryError extends Error {
   constructor(status, message) {
@@ -41,7 +41,7 @@ function validateAgentInput(input, expectedProjectId) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !ALLOWED_FIELDS.includes(k))) {
     throw new AgentRegistryError(422, 'Agent 登记字段无效');
   }
-  const { agentId, agentType, name, sessionId, projectId, ttlMs = AGENT_DEFAULT_TTL_MS } = input;
+  const { agentId, agentType, name, sessionId, sessionTitle, title, projectId, ttlMs = AGENT_DEFAULT_TTL_MS } = input;
   if (!validAgentId(agentId)) {
     throw new AgentRegistryError(422, 'Agent ID 无效');
   }
@@ -59,15 +59,21 @@ function validateAgentInput(input, expectedProjectId) {
   if (sessionId !== undefined && sessionId !== null && (typeof sessionId !== 'string' || !ORCA_SESSION_ID_RE.test(sessionId))) {
     throw new AgentRegistryError(422, 'Orca 会话 ID 无效');
   }
+  if ((sessionTitle !== undefined && sessionTitle !== null && typeof sessionTitle !== 'string')
+    || (title !== undefined && title !== null && typeof title !== 'string')) {
+    throw new AgentRegistryError(422, 'Agent 会话标题无效');
+  }
   if (!Number.isInteger(ttlMs) || ttlMs < 5000 || ttlMs > 120_000) {
     throw new AgentRegistryError(422, '心跳超时 TTL 无效');
   }
   const cleanName = cleanNameInput || cleanType || agentId.slice(0, 40);
+  const cleanSessionTitle = sanitizeSessionTitle(sessionTitle ?? title, 60);
   return {
     agentId,
     agentType: cleanType,
     name: cleanName,
     sessionId: sessionId ?? null,
+    sessionTitle: cleanSessionTitle,
     ttlMs,
   };
 }
@@ -86,6 +92,7 @@ function toPublicAgent(entry) {
     name: entry.name,
     color: entry.color,
     canWake: Boolean(entry.sessionId),
+    sessionTitle: entry.sessionTitle ?? null,
     lastBoardId: entry.lastBoardId ?? null,
     lastSceneId: entry.lastSceneId ?? null,
     recentBoardIds: Array.isArray(entry.recentBoardIds) ? [...entry.recentBoardIds] : [],
@@ -94,8 +101,53 @@ function toPublicAgent(entry) {
   };
 }
 
-export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = null, onRemove = null } = {}) {
+export function createAgentRegistry(broadcast = () => {}, {
+  expectedProjectId = null,
+  onRemove = null,
+  resolveSessionTitle = null,
+  sessionTitleTtlMs = 120_000,
+  sessionTitleErrorTtlMs = 30_000,
+} = {}) {
   const agents = new Map();
+  const sessionTitleCache = new Map();
+
+  function scheduleSessionTitleLookup(agentId, sessionId) {
+    if (!sessionId || typeof resolveSessionTitle !== 'function') return;
+    const cached = sessionTitleCache.get(sessionId);
+    if (cached?.inFlight) return;
+    const ttl = cached?.title ? sessionTitleTtlMs : sessionTitleErrorTtlMs;
+    if (cached && (Date.now() - cached.fetchedAt) < ttl) return;
+
+    let lookupPromise;
+    try {
+      lookupPromise = Promise.resolve(resolveSessionTitle({ sessionId, agentId }));
+    } catch {
+      lookupPromise = Promise.resolve(null);
+    }
+    const inFlight = lookupPromise
+      .then(rawTitle => sanitizeSessionTitle(rawTitle, 60))
+      .catch(() => null)
+      .then(resolvedTitle => {
+        sessionTitleCache.set(sessionId, {
+          title: resolvedTitle || null,
+          fetchedAt: Date.now(),
+          inFlight: null,
+        });
+        const current = agents.get(agentId);
+        if (!current || current.sessionId !== sessionId) return;
+        const nextTitle = resolvedTitle || current.sessionTitle || null;
+        if (nextTitle !== (current.sessionTitle ?? null)) {
+          current.sessionTitle = nextTitle;
+          broadcast(snapshot());
+        }
+      });
+
+    sessionTitleCache.set(sessionId, {
+      title: cached?.title ?? null,
+      fetchedAt: cached?.fetchedAt ?? 0,
+      inFlight,
+    });
+  }
 
   function prune(now = Date.now()) {
     let changed = false;
@@ -191,12 +243,14 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
     }
 
     const nextLeaseToken = existing?.leaseToken ?? randomBytes(24).toString('hex');
+    const cachedTitle = validated.sessionId ? (sessionTitleCache.get(validated.sessionId)?.title ?? null) : null;
     const next = {
       agentId: validated.agentId,
       agentType: validated.agentType ?? existing?.agentType ?? null,
       name: validated.name,
       color: existing?.color ?? pickColor(validated.agentId),
       sessionId: validated.sessionId,
+      sessionTitle: validated.sessionTitle ?? existing?.sessionTitle ?? cachedTitle ?? null,
       lastBoardId: existing?.lastBoardId ?? null,
       lastSceneId: existing?.lastSceneId ?? null,
       recentBoardIds: Array.isArray(existing?.recentBoardIds) ? [...existing.recentBoardIds] : [],
@@ -211,8 +265,12 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
       || !existing
       || existing.name !== next.name
       || existing.agentType !== next.agentType
+      || (existing.sessionTitle ?? null) !== (next.sessionTitle ?? null)
       || Boolean(existing.sessionId) !== Boolean(next.sessionId);
     if (changed) broadcast(snapshot());
+    if (validated.sessionId && !validated.sessionTitle) {
+      scheduleSessionTitleLookup(validated.agentId, validated.sessionId);
+    }
     return { agent: toPublicAgent(next), leaseToken: nextLeaseToken };
   }
 
@@ -227,6 +285,7 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
         name: entry.name,
         color: entry.color,
         sessionId: entry.sessionId,
+        sessionTitle: entry.sessionTitle ?? null,
         lastBoardId: entry.lastBoardId ?? null,
         lastSceneId: entry.lastSceneId ?? null,
         recentBoardIds: Array.isArray(entry.recentBoardIds) ? [...entry.recentBoardIds] : [],
@@ -296,6 +355,7 @@ export function createAgentRegistry(broadcast = () => {}, { expectedProjectId = 
     close() {
       clearInterval(timer);
       agents.clear();
+      sessionTitleCache.clear();
     },
   };
 }

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
+import { createOrcaHostAdapter, extractOrcaSessionTitle } from '../src/host-wakeup.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
@@ -1076,4 +1077,132 @@ test('S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照
     await reader.cancel();
   }
   assert.deepEqual(agents, sseAgents);
+});
+
+test('Issue #95: Orca 适配器与 createAgentRegistry 异步非阻塞解析并缓存 sessionTitle，失败静默降级', async t => {
+  // 1) extractOrcaSessionTitle 与 createOrcaHostAdapter.inspectSession 提取 places/result/agent 标题
+  const sessionId = 'orca_session_id:aaaa1111-2222-4333-8444-555555555555';
+  const agentId = expectedOrcaAgentId(sessionId);
+  const adapter = createOrcaHostAdapter({
+    execFileImpl: async () => ({
+      stdout: JSON.stringify({
+        ok: true,
+        result: {
+          orcaSessionId: 'aaaa1111-2222-4333-8444-555555555555',
+          kind: 'chat',
+          places: [{
+            orcaSessionId: 'aaaa1111-2222-4333-8444-555555555555',
+            kind: 'chat',
+            title: '  修复\u0000头像裁切与悬停标题  ',
+          }],
+        },
+      }),
+    }),
+  });
+  const inspected = await adapter.inspectSession({ sessionId });
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.title, '修复 头像裁切与悬停标题');
+  assert.equal(extractOrcaSessionTitle({ title: 'X'.repeat(80) }), 'X'.repeat(60));
+  assert.equal(extractOrcaSessionTitle({ agent: { title: 'Agent Title' } }), 'Agent Title');
+
+  // 2) createAgentRegistry 异步非阻塞解析、缓存与广播更新
+  const snapshots = [];
+  let lookupCount = 0;
+  let releaseLookup;
+  const registry = createAgentRegistry(state => snapshots.push(state), {
+    sessionTitleTtlMs: 60_000,
+    sessionTitleErrorTtlMs: 60_000,
+    resolveSessionTitle: ({ sessionId: sid }) => {
+      lookupCount += 1;
+      assert.equal(sid, sessionId);
+      return new Promise(resolve => {
+        releaseLookup = () => resolve('异步解析标题\u0007');
+      });
+    },
+  });
+  t.after(() => registry.close());
+
+  const first = registry.upsert({ agentId, agentType: 'antigravity', name: 'Antigravity', sessionId });
+  // 登记立即返回且不阻塞，初始 sessionTitle 为 null
+  assert.equal(first.sessionTitle, null);
+  assert.equal(lookupCount, 1);
+  assert.equal(snapshots.length, 1);
+
+  // 并发心跳不重复触发 lookup
+  registry.upsert({ agentId, agentType: 'antigravity', name: 'Antigravity', sessionId });
+  assert.equal(lookupCount, 1);
+
+  // 异步解析完成后自动补全并广播
+  releaseLookup();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(registry.snapshot().agents[0].sessionTitle, '异步解析标题');
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[1].agents[0].sessionTitle, '异步解析标题');
+
+  // TTL 内再次心跳命中缓存，不再查询
+  registry.upsert({ agentId, agentType: 'antigravity', name: 'Antigravity', sessionId });
+  assert.equal(lookupCount, 1);
+
+  // 3) 失败静默降级且不影响登记与直接传入的 sessionTitle 清洗
+  const errSession = 'orca_session_id:bbbb1111-2222-4333-8444-555555555555';
+  const errAgentId = expectedOrcaAgentId(errSession);
+  const failingRegistry = createAgentRegistry(() => {}, {
+    resolveSessionTitle: async () => { throw new Error('orca unavailable'); },
+  });
+  t.after(() => failingRegistry.close());
+  const errAgent = failingRegistry.upsert({ agentId: errAgentId, name: 'Codex', sessionId: errSession });
+  assert.equal(errAgent.sessionTitle, null);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(failingRegistry.snapshot().agents[0].sessionTitle, null);
+
+  const directAgent = failingRegistry.upsert({
+    agentId: 'custom-direct-1',
+    name: 'Claude',
+    sessionTitle: '  直接\u0001传入标题  ',
+  });
+  assert.equal(directAgent.sessionTitle, '直接 传入标题');
+});
+
+test('Issue #95: start({ hostAdapter }) 通过 /api/agents 异步同步 mock Orca 会话标题', async t => {
+  const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-agent-title-e2e-'));
+  const oldHome = process.env.MIYOO_HOME;
+  const miyooHomeDir = path.join(temp, 'home');
+  process.env.MIYOO_HOME = miyooHomeDir;
+  const proj = path.join(temp, 'proj');
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
+  const realProj = await realpath(proj);
+  const projectId = projectIdFor(realProj);
+  const sess = 'orca_session_id:cccc1111-2222-4333-8444-555555555555';
+  const agentId = expectedOrcaAgentId(sess);
+
+  const hostAdapter = {
+    name: 'orca',
+    async inspectSession({ sessionId }) {
+      assert.equal(sessionId, sess);
+      return { ok: true, verified: true, title: '画板悬停显示标题' };
+    },
+    async send() { return { ok: true, requestId: 'req-1' }; },
+  };
+
+  const app = await start({ project: proj, port: 0, miyooHome: miyooHomeDir, hostAdapter });
+  t.after(async () => {
+    await app.close();
+    if (oldHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = oldHome;
+    await rm(temp, { recursive: true, force: true });
+  });
+
+  const postRes = await fetch(`${app.origin}/${app.slug}/api/agents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: app.origin },
+    body: JSON.stringify({ agentId, agentType: 'antigravity', name: 'Antigravity', sessionId: sess, projectId }),
+  });
+  assert.equal(postRes.status, 200);
+
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const listRes = await fetch(`${app.origin}/${app.slug}/api/agents`);
+  assert.equal(listRes.status, 200);
+  const { agents } = await listRes.json();
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].sessionTitle, '画板悬停显示标题');
 });

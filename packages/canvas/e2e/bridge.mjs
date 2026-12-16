@@ -379,6 +379,7 @@ try {
 
     await b.click('button[aria-label="收起讨论"]');
     await waitFor(async () => !(await b.query('.canvas-inline-card')), '关闭标注详情');
+    await mode('v', 'edit');
     await mode('v', 'preview');
     const pin = '.canvas-screen-pin[data-annotation-pin-id]';
     const pinBefore = await b.point(pin);

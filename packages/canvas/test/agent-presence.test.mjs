@@ -280,4 +280,11 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
     assert.ok(pt.y >= radiusBox.y + radiusBox.h * 0.22 - 1e-6 && pt.y <= radiusBox.y + radiusBox.h * 0.78 + 1e-6);
     prevRatio = { rx: pt.rx, ry: pt.ry };
   }
+
+  // 10. Issue #95: 胶囊内多头像紧凑叠放、统一圆底隔离与工作态光环不裁切
+  assert.match(css, /\.agent-avatar-stack\s*>\s*:not\(:first-child\)\s*\{[^}]*margin-inline-start:\s*-6px;/);
+  assert.match(css, /\.change-sheet-trigger\s+\.agent-avatar-button\s*\{[^}]*inline-size:\s*20px;[^}]*block-size:\s*20px;/);
+  assert.match(css, /\.agent-avatar-button\[data-working="true"\]\s*\{[^}]*z-index:\s*1;/);
+  assert.match(css, /\.agent-avatar-activity\s*\{[^}]*z-index:\s*2;[^}]*inline-size:\s*6px;[^}]*block-size:\s*6px;/);
+  assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
 });

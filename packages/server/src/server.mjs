@@ -30,7 +30,7 @@ import {
 import { editDocument, writable } from './edits.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
-import { collectBoundAgents, createOrcaHostAdapter } from './host-wakeup.mjs';
+import { collectBoundAgents, createOrcaHostAdapter, extractOrcaSessionTitle } from './host-wakeup.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
@@ -190,7 +190,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir, { projectId = null } = {}) {
+function projectEvents(descDir, { projectId = null, resolveSessionTitle = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -206,6 +206,7 @@ function projectEvents(descDir, { projectId = null } = {}) {
   const agents = createAgentRegistry(state => broadcast(agentsEvent(state)), {
     expectedProjectId: projectId,
     onRemove: id => presence.removeIfPresent(id),
+    resolveSessionTitle,
   });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
@@ -461,7 +462,14 @@ export async function start(options = {}) {
       }
       return false;
     };
-    const events = projectEvents(descDir, { projectId: meta.projectId });
+    const resolveSessionTitle = async ({ sessionId }) => {
+      if (!sessionId || typeof hostAdapter?.inspectSession !== 'function') return null;
+      if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
+      const inspected = await hostAdapter.inspectSession({ sessionId });
+      if (!inspected || inspected.ok === false) return null;
+      return inspected.title ?? extractOrcaSessionTitle(inspected.data, sessionId);
+    };
+    const events = projectEvents(descDir, { projectId: meta.projectId, resolveSessionTitle });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
       descDir,

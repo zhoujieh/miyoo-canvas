@@ -55,9 +55,9 @@ test('selectChangeSheetTarget 按优先级自动选人：正在处理 > 上次�
   }).mode, 'legacy_binding');
 });
 
-test('mergeConnectedAndPresence 合并连接登记与在场光标状态', () => {
+test('mergeConnectedAndPresence 合并连接登记与在场光标状态，并保留 sessionTitle', () => {
   const merged = mergeConnectedAndPresence(
-    [{ agentId: 'a1', agentType: 'claude-code', name: 'claude-code', canWake: true }],
+    [{ agentId: 'a1', agentType: 'claude-code', name: 'claude-code', sessionTitle: '修复样式', canWake: true }],
     [
       { agentId: 'a1', name: 'claude-code', boardId: 'b1', action: 'editing' },
       { agentId: 'a2', name: 'Cursor', boardId: 'b2', action: 'idle' },
@@ -67,8 +67,10 @@ test('mergeConnectedAndPresence 合并连接登记与在场光标状态', () => 
   assert.equal(merged[0].working, true);
   assert.equal(merged[0].canWake, true);
   assert.equal(merged[0].boardId, 'b1');
+  assert.equal(merged[0].sessionTitle, '修复样式');
   assert.equal(merged[1].working, false);
   assert.equal(merged[1].canWake, false);
+  assert.equal(merged[1].sessionTitle, null);
 });
 
 test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完整说明', () => {
@@ -93,20 +95,21 @@ test('agentAvatarInitial 提取首字母与 formatChangeSheetCopyText 生成完�
   assert.match(text, /圆角改大一点/);
 });
 
-test('建议2: formatAgentSessionLabels 区分同品牌多会话且不展示会话标题', () => {
+test('Issue #95: formatAgentSessionLabels 区分同品牌多会话并清洗保留 sessionTitle', () => {
+  const longTitle = 'A'.repeat(70);
   const labeled = formatAgentSessionLabels([
-    { agentId: 'orca-1', agentType: 'claude-code', name: 'Claude Code', sessionTitle: '不该显示的标题', boardTitle: '确认订单' },
-    { agentId: 'orca-2', agentType: 'Claude Desktop', name: 'claude-desktop', sessionTitle: '另一个标题', lastBoardTitle: '购物车有商品' },
+    { agentId: 'orca-1', agentType: 'claude-code', name: 'Claude Code', sessionTitle: '  修复\u0000头像裁切  ', boardTitle: '确认订单' },
+    { agentId: 'orca-2', agentType: 'Claude Desktop', name: 'claude-desktop', sessionTitle: longTitle, lastBoardTitle: '购物车有商品' },
     { agentId: 'orca-3', name: 'Gemini', lastSceneTitle: '支付页' },
     { agentId: 'orca-4', agentType: 'codex-cli', name: 'OpenAI Codex' },
     { agentId: 'orca-5', agentType: 'my-custom-agent', name: 'CustomBot\u0000' },
   ]);
-  assert.deepEqual(labeled.map(item => [item.brand, item.brandLabel, item.displayName, item.sessionIndex, item.activeTarget, item.recentTarget]), [
-    ['claude', 'Claude', 'Claude #1', 1, '确认订单', null],
-    ['claude', 'Claude', 'Claude #2', 2, null, '购物车有商品'],
-    [null, 'Gemini', 'Gemini', null, null, '支付页'],
-    ['codex', 'Codex', 'Codex', null, null, null],
-    [null, 'my-custom-agent', 'my-custom-agent', null, null, null],
+  assert.deepEqual(labeled.map(item => [item.brand, item.brandLabel, item.displayName, item.sessionIndex, item.sessionTitle, item.activeTarget, item.recentTarget]), [
+    ['claude', 'Claude', 'Claude #1', 1, '修复 头像裁切', '确认订单', null],
+    ['claude', 'Claude', 'Claude #2', 2, 'A'.repeat(60), null, '购物车有商品'],
+    [null, 'Gemini', 'Gemini', null, null, null, '支付页'],
+    ['codex', 'Codex', 'Codex', null, null, null, null],
+    [null, 'my-custom-agent', 'my-custom-agent', null, null, null, null],
   ]);
 
   assert.deepEqual(resolveAgentBrand({ name: 'Gemini' }), { brand: null, label: 'Gemini' });

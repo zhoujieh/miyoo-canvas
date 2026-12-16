@@ -7,7 +7,6 @@ import {
   directPromptToToast,
   saveConnectProxyResume,
 } from '../board/direct-board-connect.mjs';
-import { composingEvent, editingEvent } from '../review/review-tools';
 import { selectBoardInspectorState } from './inspector-state.mjs';
 import {
   collectCspFrameOrigins,
@@ -224,29 +223,6 @@ export function useSelectionMode({
     if (result?.ok) handleSelectBoard(null, true);
     else if (result) history.report(result);
   }
-
-  useEffect(() => {
-    if (!canvasActive || mode !== 'preview') return;
-    const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
-    function onKeydown(event) {
-      if (event.defaultPrevented || composingEvent(event) || event.repeat) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== 'v') return;
-      if (actionsRef.current.helpOpen || editingEvent(event)) return;
-      if (document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role)) return;
-      if (!board) return;
-      const prompt = buildDirectConnectPrompt(board, runtimeServices, 'v-key');
-      if (!prompt) return;
-      event.preventDefault();
-      setDirectPrompt(prev => resolveDirectPromptNext({
-        prevPrompt: prev,
-        nextPrompt: prompt,
-        boardId: board.id,
-      }));
-    }
-    window.addEventListener('keydown', onKeydown);
-    return () => window.removeEventListener('keydown', onKeydown);
-  }, [board, canvasActive, mode, runtimeServices]);
 
   useEffect(() => {
     if (!directPrompt) return;

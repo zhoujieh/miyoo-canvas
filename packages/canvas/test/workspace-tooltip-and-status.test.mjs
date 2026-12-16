@@ -79,7 +79,7 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(buttons[0], /aria-keyshortcuts="Space"/);
   assert.match(buttons[0], /aria-pressed="false"/);
   assert.match(buttons[1], /aria-label="属性编辑"/);
-  assert.equal(/\baria-keyshortcuts=/.test(buttons[1]), false, '属性编辑开关不绑定快捷键');
+  assert.match(buttons[1], /aria-keyshortcuts="V"/);
   assert.match(buttons[1], /aria-pressed="false"/);
   assert.match(buttons[2], /aria-label="添加标注"/);
   assert.match(buttons[2], /aria-keyshortcuts="C"/);
@@ -281,7 +281,7 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   assert.equal(trigger.get('block-size'), connection.get('block-size'));
   assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
   assert.equal(trigger.get('font'), connection.get('font'));
-  assert.equal(iconOnly.get('padding'), '3px');
+  assert.equal(iconOnly.get('padding'), '0 4px');
   assert.equal(singleIcon.get('inline-size'), 'var(--field-height)');
   assert.equal(hasCount.get('padding-inline'), '4px 10px');
   assert.equal(hasCount.get('gap'), '6px');
@@ -291,6 +291,32 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   assert.doesNotMatch(primitivesCss, /\.scene-nav-item\[data-selected\]::before/);
   assert.doesNotMatch(workspaceCss, /\.workspace-connection\[data-connected="true"\]::before/);
   assert.equal(blockFor(shellCss, '.workspace-connection[data-connected="false"]::before').get('background'), 'var(--colors-danger)');
+});
+
+test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题时优雅回退', async () => {
+  const { agentTooltipText, formatAgentsSummary, AgentAvatarStack } = await loadComponent('src/agents/agent-status-pill.jsx');
+  const agents = [
+    { agentId: 'a1', agentType: 'antigravity', name: 'Antigravity', sessionTitle: '修复头像裁切', working: true, action: 'editing' },
+    { agentId: 'a2', agentType: 'antigravity', name: 'Antigravity', sessionTitle: '重构路由', working: false },
+    { agentId: 'a3', agentType: 'antigravity', name: 'Antigravity', working: false },
+    { agentId: 'a4', agentType: 'claude-code', name: 'Claude Code', sessionTitle: '补充单测', working: true, action: 'reviewing' },
+  ];
+  const { formatAgentSessionLabels } = await import('../src/agents/agent-target.mjs');
+  const labeled = formatAgentSessionLabels(agents);
+  assert.equal(agentTooltipText(labeled[0]), 'Antigravity #1 · 修复头像裁切 · 修改中');
+  assert.equal(agentTooltipText(labeled[1]), 'Antigravity #2 · 重构路由');
+  assert.equal(agentTooltipText(labeled[2]), 'Antigravity #3');
+  assert.equal(formatAgentsSummary(agents), 'Antigravity #1（修复头像裁切）、Antigravity #2（重构路由）、Antigravity #3、Claude（补充单测）');
+
+  const interactiveHtml = renderToStaticMarkup(React.createElement(AgentAvatarStack, {
+    agents,
+    maxVisible: 3,
+    interactive: true,
+    onSelectAgent: () => {},
+  }));
+  assert.match(interactiveHtml, /aria-label="Antigravity #1 · 修复头像裁切 · 修改中"/);
+  assert.match(interactiveHtml, /aria-label="Antigravity #2 · 重构路由"/);
+  assert.match(interactiveHtml, /aria-label="Antigravity #3"/);
 });
 
 test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与地球图标同行对齐', async () => {

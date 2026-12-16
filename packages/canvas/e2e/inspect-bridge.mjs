@@ -294,6 +294,9 @@ try {
     assert.equal(await b.evaluate(() => window.miyooInspectMessages.filter(message => message.type === 'shortcut').length), count);
     await mode('comment');
     await dom(() => document.body.focus());
+    await key('v', 'v', 'edit');
+    await key('v', 'v', 'preview');
+    await key('v', 'v', 'edit');
     await key('v', 'v', 'preview');
     await clickFrame('#icon');
     assert.equal(await dom(() => window.clickCount), 1);

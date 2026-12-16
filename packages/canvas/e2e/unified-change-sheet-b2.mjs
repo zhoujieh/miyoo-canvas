@@ -703,6 +703,8 @@ try {
     await maybeShot('02-dark-desktop-overlays-hidden.png');
 
     await b.key('v');
+    await b.wait(`${plane}[data-mode="edit"]`);
+    await b.key('v');
     await b.wait(`${plane}[data-mode="preview"]`);
     assert.equal(await b.query('#desktop-scenes[inert]'), true, '退回 V 常态不自动恢复侧栏');
     await b.key('.', 4);
