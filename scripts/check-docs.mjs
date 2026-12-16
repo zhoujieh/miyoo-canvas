@@ -178,7 +178,7 @@ export function docGovernanceViolations(rootDir = defaultRoot, { strictLegacy = 
 
   const activeDocs = [
     'README.md', 'packages/schema/README.md', 'examples/demo-shop/README.md',
-    'probes/site/README.md', 'AGENTS.md',
+    'AGENTS.md',
     'CLAUDE.md',
     'GEMINI.md',
     'docs/README.md',

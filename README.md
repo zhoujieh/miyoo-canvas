@@ -60,13 +60,12 @@ npm run preview
 
 测试夹具归属各包 `test/fixtures/`（`packages/server/test/fixtures/schema-v0`、`packages/canvas/test/fixtures/dense-v0`、`packages/canvas/test/fixtures/safe-area-matrix`、`packages/canvas/test/fixtures/app-host`、`packages/canvas/test/fixtures/device-container`）。
 
-### 插件、脚本与探针
+### 插件与脚本
 
 | 路径 | 说明 |
 | --- | --- |
 | [`orca-plugin.json`](orca-plugin.json) / [`worker/main.mjs`](worker/main.mjs) | Orca `trusted-worker` 插件清单与主入口 |
 | [`scripts/`](scripts) | 演示与预览启动（`demo.mjs`、`preview.mjs`）、文档与规范检查（`check-docs.mjs`、`check-repo-conventions.mjs`、`check-decoupled.mjs`）、工作流（`workflow.mjs`）及 MCP 指南生成（`mcp-guide.mjs`） |
-| [`probes/`](probes) | 站点形态隔离探针（如 [`probes/site/README.md`](probes/site/README.md)） |
 
 ### 文档与协作入口
 
