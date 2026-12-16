@@ -62,14 +62,19 @@
 .agent-cursor[data-action="idle"], .agent-status-button[data-action="idle"] .agent-status-dot { opacity: 0.65; }
 
 .canvas-board[data-agent-working] {
+  --rainbow-1: hsl(0 100% 63%);
+  --rainbow-2: hsl(270 100% 63%);
+  --rainbow-3: hsl(210 100% 63%);
+  --rainbow-4: hsl(195 100% 63%);
+  --rainbow-5: hsl(90 100% 63%);
   --rainbow-gradient: linear-gradient(
     90deg,
-    hsl(0 88% 68%),
-    hsl(42 92% 64%),
-    hsl(158 74% 56%),
-    hsl(198 90% 62%),
-    hsl(272 86% 68%),
-    hsl(0 88% 68%)
+    var(--rainbow-1),
+    var(--rainbow-5),
+    var(--rainbow-3),
+    var(--rainbow-4),
+    var(--rainbow-2),
+    var(--rainbow-1)
   );
 }
 .agent-board-aurora {
@@ -77,23 +82,24 @@
   inset: calc(-2 * var(--board-outline-width, 1px));
   border-radius: calc(var(--agent-board-radius, 0px) + 2 * var(--board-outline-width, 1px));
   pointer-events: none;
-  z-index: 1;
 }
 .agent-board-aurora::before {
   content: "";
   position: absolute;
   inset: calc(-3 * var(--board-outline-width, 1px));
+  z-index: -1;
   border-radius: inherit;
   background: var(--rainbow-gradient);
   background-size: 200% 100%;
-  filter: blur(calc(12 * var(--board-outline-width, 1px)));
-  opacity: 0.36;
-  animation: agent-rainbow 4.5s linear infinite;
+  filter: blur(0.75rem);
+  opacity: 0.55;
+  animation: agent-rainbow 2s linear infinite;
   pointer-events: none;
 }
 .agent-board-aurora > .agent-aurora-glow {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   padding: calc(2 * var(--board-outline-width, 1px));
@@ -102,15 +108,15 @@
   pointer-events: none;
   background: var(--rainbow-gradient);
   background-size: 200% 100%;
-  opacity: 0.86;
-  animation: agent-rainbow 4.5s linear infinite;
+  opacity: 0.9;
+  animation: agent-rainbow 2s linear infinite;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
 }
 :root[data-theme="dark"] .agent-board-aurora::before {
-  opacity: 0.46;
+  opacity: 0.65;
 }
 .agent-board-badge {
   flex-shrink: 0;
@@ -564,14 +570,19 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   inset: 0 auto auto 0;
 }
 .agent-element-glow {
+  --rainbow-1: hsl(0 100% 63%);
+  --rainbow-2: hsl(270 100% 63%);
+  --rainbow-3: hsl(210 100% 63%);
+  --rainbow-4: hsl(195 100% 63%);
+  --rainbow-5: hsl(90 100% 63%);
   --rainbow-gradient: linear-gradient(
     90deg,
-    hsl(0 88% 68%),
-    hsl(42 92% 64%),
-    hsl(158 74% 56%),
-    hsl(198 90% 62%),
-    hsl(272 86% 68%),
-    hsl(0 88% 68%)
+    var(--rainbow-1),
+    var(--rainbow-5),
+    var(--rainbow-3),
+    var(--rainbow-4),
+    var(--rainbow-2),
+    var(--rainbow-1)
   );
   position: absolute;
   inset: 0 auto auto 0;
@@ -603,7 +614,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   background: var(--rainbow-gradient);
   background-size: 200% 100%;
   opacity: 0.24;
-  animation: agent-rainbow 4.5s linear infinite;
+  animation: agent-rainbow 2s linear infinite;
 }
 :root[data-theme="dark"] .agent-element-aurora-inner > .agent-aurora-glow {
   opacity: 0.30;

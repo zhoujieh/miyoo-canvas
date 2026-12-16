@@ -2,11 +2,11 @@ import React, { memo } from 'react';
 import '../ui/agent-presence.css';
 
 export const DEFAULT_RAINBOW_STOPS = [
-  'hsl(0, 88%, 68%)',
-  'hsl(42, 92%, 64%)',
-  'hsl(158, 74%, 56%)',
-  'hsl(198, 90%, 62%)',
-  'hsl(272, 86%, 68%)',
+  'hsl(0 100% 63%)',
+  'hsl(270 100% 63%)',
+  'hsl(210 100% 63%)',
+  'hsl(195 100% 63%)',
+  'hsl(90 100% 63%)',
 ];
 
 /**
