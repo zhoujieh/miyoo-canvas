@@ -11,7 +11,7 @@ import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 import { frameSummary } from './fixtures/frame-intervals.mjs';
 
-const fixtureDir = new URL('../../../examples/fixtures/device-container/', import.meta.url);
+const fixtureDir = new URL('../test/fixtures/device-container/', import.meta.url);
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
 const content = id => board(id) + ' .device-content';

@@ -14,7 +14,7 @@ import { projectIdFor } from '../../server/src/project-location.mjs';
 import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const mcpEntry = fileURLToPath(new URL('../../mcp/src/server.mjs', import.meta.url));
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;

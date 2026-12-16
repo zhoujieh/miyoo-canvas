@@ -106,7 +106,7 @@ try {
   }));
   const write = (dir, name, data) =>
     writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
-  const container = await (await import('../../../examples/safe-area-matrix/project.mjs')).loadDemoAppContainer();
+  const container = await (await import('../test/fixtures/safe-area-matrix/project.mjs')).loadDemoAppContainer();
   await write(profile, 'profile', {
     id: projectIdFor(await realpath(project)),
     services: [

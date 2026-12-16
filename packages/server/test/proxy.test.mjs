@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { start } from '../src/server.mjs';
 import { frameSources, proxyRuntime, resolveProxyBoardContext, rewriteSafeAreaCss, rewriteSafeAreaHtml, rewriteSetCookie, stripQueryParamRaw } from '../src/proxy.mjs';
 
-const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
+const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 async function fixture(t, serve = (req, res) => res.end(req.url)) {

@@ -37,7 +37,7 @@ import {
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const previewScript = fileURLToPath(new URL('../../../scripts/preview.mjs', import.meta.url));
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 
 async function getFreePort() {
   return new Promise((resolve, reject) => {

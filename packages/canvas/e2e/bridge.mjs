@@ -14,7 +14,7 @@ import { runDesignStates } from '../audit/design-states.mjs';
 
 const artifacts = path.join(tmpdir(), 'miyoo-p4a');
 const shots = path.join(artifacts, 'shots');
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const menu = '[role="menu"][aria-label="画板操作"]';
 const activeMenu = '[popover]:popover-open ' + menu + ', ' + menu + '[popover]:popover-open';

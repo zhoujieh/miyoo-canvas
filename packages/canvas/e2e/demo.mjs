@@ -13,7 +13,7 @@ import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-demo-')));
-const denseDir = fileURLToPath(new URL('../../../examples/dense-v0/', import.meta.url));
+const denseDir = fileURLToPath(new URL('../test/fixtures/dense-v0/', import.meta.url));
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const oldHome = process.env.MIYOO_HOME;
 const html = await readFile(path.join(denseDir, 'inspect.html'));

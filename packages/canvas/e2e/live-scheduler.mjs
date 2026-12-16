@@ -78,7 +78,7 @@ async function fixture(heavy, maxFrames, check, stack = false, appMode = false) 
       ...(stack && !i && { context: { host: 'app-ios', navigation: 'stack' } }),
     }));
     const write = (dir, name, data) => writeFile(path.join(dir, name + '.json'), JSON.stringify({ schema: 'miyoo/0', ...data }));
-    const container = appMode && await (await import('../../../examples/safe-area-matrix/project.mjs')).loadDemoAppContainer();
+    const container = appMode && await (await import('../test/fixtures/safe-area-matrix/project.mjs')).loadDemoAppContainer();
     await write(profile, 'profile', { id: projectIdFor(await realpath(project)),
       services: [{ id: 'fixture', origin: 'http://127.0.0.1:' + upstream.address().port, proxy: true,
         ...(appMode && { container }) }],

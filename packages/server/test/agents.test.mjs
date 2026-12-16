@@ -90,8 +90,8 @@ test('多项目同开时 /api/agents 严格按项目隔离，且不串项目', a
   process.env.MIYOO_HOME = miyooHomeDir;
   const projA = path.join(temp, 'proj-a');
   const projB = path.join(temp, 'proj-b');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), projA, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), projB, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), projA, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), projB, { recursive: true });
   const realA = await realpath(projA);
   const realB = await realpath(projB);
   const idA = projectIdFor(realA);
@@ -134,7 +134,7 @@ test('无需手写 profile.json agentBindings，可直接按已连接 Agent 的 
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
@@ -225,7 +225,7 @@ test('M1: 登记防覆盖劫持、租约令牌校验、自定义绑定隔离与 
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
   await mkdir(profileDir, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   const realProj = await realpath(proj);
   const projectId = projectIdFor(realProj);
 
@@ -341,7 +341,7 @@ test('建议1 & M3: 展示名清洗控制字符，在场与写入强制使用受
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   const projectId = projectIdFor(await realpath(proj));
 
   const app = await start({ project: proj, port: 0 });
@@ -422,7 +422,7 @@ test('M2 & 建议3 & 建议4: 手写绑定与动态会话并存、显式绑定�
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
   await mkdir(profileDir, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   await writeFile(path.join(proj, 'canvas', 'annotations.json'), JSON.stringify({ schema: SCHEMA_VERSION, items: [] }, null, 2));
   const projectId = projectIdFor(await realpath(proj));
 
@@ -610,7 +610,7 @@ test('二次返修1: 动态批次拒绝只带公开 agentId 无会话的读取�
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
@@ -733,7 +733,7 @@ test('建议2: profile.json 已绑定 agentId 禁止无会话或错会话抢先�
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
   await mkdir(profileDir, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   const realProj = await realpath(proj);
   const projectId = projectIdFor(realProj);
 
@@ -826,7 +826,7 @@ test('服务重启与短暂重连后依据持久化画板归属自动路由，�
   process.env.MIYOO_HOME = miyooHomeDir;
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   t.after(async () => {
     if (oldHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = oldHome;
@@ -993,7 +993,7 @@ test('S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照
   const proj = path.join(temp, 'proj');
   const profileDir = path.join(temp, 'profile');
   await mkdir(profileDir, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('./fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
   const realProj = await realpath(proj);
   const projectId = projectIdFor(realProj);

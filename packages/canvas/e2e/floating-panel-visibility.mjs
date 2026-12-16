@@ -8,7 +8,7 @@ import { start } from '../../server/src/server.mjs';
 import { projectIdFor } from '../../server/src/project-location.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-const source = new URL('../../../examples/dense-v0/', import.meta.url);
+const source = new URL('../test/fixtures/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
 const frame = first + ' iframe';

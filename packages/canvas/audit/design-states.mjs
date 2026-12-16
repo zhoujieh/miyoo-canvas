@@ -15,7 +15,7 @@ import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from '../e2e/
 export const states = ['S1', 'S2', 'S3', 'S4a', 'S4b', 'S4c', 'S5a', 'S5b', 'S6', 'S6b', 'S7', 'S8', 'S9', 'S10', 'S11', 'S13', 'S14', 'S15', 'S16', 'S17', 'S18', 'S21', 'S22'];
 const dimensions = [[1440, 900], [1024, 720]];
 export const themeScreens = ['S1', 'S2', 'S4a', 'S6', 'S7', 'S21', 'S22'];
-const source = new URL('../../../examples/dense-v0/', import.meta.url);
+const source = new URL('../test/fixtures/dense-v0/', import.meta.url);
 const plane = '.canvas-plane';
 const first = '[data-board="board-1"]';
 const frame = first + ' iframe';

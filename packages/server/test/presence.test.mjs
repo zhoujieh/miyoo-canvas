@@ -88,7 +88,7 @@ test('Presence HTTP/SSE 同步、TTL 清除、请求体与 Host 边界', async t
   const events = await stream(app, t);
   assert.equal((await events()).presence, false);
   assert.deepEqual(await events(), { presence: true, payload: { agents: [] } });
-  const file = new URL('../../../examples/schema-v0/canvas/canvas.json', import.meta.url);
+  const file = new URL('./fixtures/schema-v0/canvas/canvas.json', import.meta.url);
   const before = await readFile(file);
   const post = ({ headers, ...options }) => json(app, '/api/presence', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, ...options,

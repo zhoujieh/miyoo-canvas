@@ -33,7 +33,7 @@ import { createCanvasTools } from '../src/server.mjs';
 import { createServerController } from '../../../worker/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
-const exampleDir = fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url));
+const exampleDir = fileURLToPath(new URL('../../server/test/fixtures/schema-v0/', import.meta.url));
 const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
 const bundledMcp = fileURLToPath(new URL('../dist/mcp-stdio.mjs', import.meta.url));

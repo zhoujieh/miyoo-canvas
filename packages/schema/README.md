@@ -9,8 +9,8 @@ cd packages/schema
 npm ci
 npm test
 cd ../..
-node packages/schema/src/cli.mjs examples/schema-v0
-node packages/schema/src/cli.mjs examples/schema-v0/canvas --profile examples/schema-v0/local
+node packages/schema/src/cli.mjs packages/server/test/fixtures/schema-v0
+node packages/schema/src/cli.mjs packages/server/test/fixtures/schema-v0/canvas --profile packages/server/test/fixtures/schema-v0/local
 ```
 
 `canvas/` 是描述目录。示例里的 `local/` 演示可信本机目录的内容，包含 `profile.json`、`overrides.json` 和供代码引用的示例文件。部署时把本机配置保存在独立的本机目录。CLI 接受直接的描述目录，也接受含 `canvas/` 的项目目录。`--profile` 需要显式指定可信目录。CLI 输出 JSON 诊断列表，有 error 时退出 1，其余退出 0。示例预期报告直连、孤立标注，以及未指定本机配置或服务直连的相应提示。

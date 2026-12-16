@@ -11,7 +11,7 @@ import { createPreviewHub, validPreviewId } from '../src/previews.mjs';
 import { frameSources, proxyRuntime } from '../src/proxy.mjs';
 import { start } from '../src/server.mjs';
 
-const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
+const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 function reqJson(app, pathname, { method = 'GET', headers = {}, body, rawPath = false } = {}) {

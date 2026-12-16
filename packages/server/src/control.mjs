@@ -39,6 +39,7 @@ class LockLostError extends Error {
 
 function resolveRepoExampleDirs() {
   const candidates = [
+    fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
     fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
     fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
   ];

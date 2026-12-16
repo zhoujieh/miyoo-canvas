@@ -45,6 +45,7 @@ const defaultPort = DEFAULT_SERVER_PORT;
 const escapedCanvasHostname = CANVAS_HOSTNAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function resolveDefaultProject() {
   const candidates = [
+    fileURLToPath(new URL('../test/fixtures/schema-v0/', import.meta.url)),
     fileURLToPath(new URL('../../examples/schema-v0/', import.meta.url)),
     fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url)),
   ];

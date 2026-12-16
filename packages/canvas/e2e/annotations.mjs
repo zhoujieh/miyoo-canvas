@@ -9,7 +9,7 @@ import { waitFor, withBrowser } from './cdp.mjs';
 const artifacts = path.join(tmpdir(), 'miyoo-p4c2');
 const shots = path.join(artifacts, 'shots');
 const visualShots = path.join(tmpdir(), 'miyoo-p4d', 'shots');
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 // Six locally generated H.264 frames in an MP4 container, with no audio track.
 const video = fileURLToPath(new URL('./fixtures/annotation.mp4', import.meta.url));
 const scene = 'review-order';

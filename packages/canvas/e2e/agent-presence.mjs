@@ -13,7 +13,7 @@ const project = path.join(temporary, 'project');
 const oldHome = process.env.MIYOO_HOME;
 process.env.MIYOO_HOME = path.join(temporary, 'home');
 let app;
-await cp(new URL('../../../examples/schema-v0/', import.meta.url), project, { recursive: true });
+await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), project, { recursive: true });
 await writeFile(path.join(project, 'canvas', 'annotations.json'), JSON.stringify({ schema: 'miyoo/0', items: [] }, null, 2));
 const local = { agentId: 'codex-checkout', name: 'Codex', color: agentPalette[0], boardId: 'incremental-checkout', sceneId: 'checkout-flow' };
 const remote = { agentId: 'gemini-state', name: 'Gemini', color: agentPalette[4], boardId: 'incremental-state', sceneId: 'checkout-states' };

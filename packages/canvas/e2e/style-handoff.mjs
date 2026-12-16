@@ -12,7 +12,7 @@ import { waitFor, withBrowser } from './cdp.mjs';
 const artifacts = path.join(tmpdir(), 'miyoo-p4c1');
 const shots = path.join(artifacts, 'shots');
 const visualShots = path.join(tmpdir(), 'miyoo-p4d', 'shots');
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const channel = 'miyoo-bridge/1';
 const plane = '.canvas-plane';
 const board = id => '[data-board="' + id + '"]';

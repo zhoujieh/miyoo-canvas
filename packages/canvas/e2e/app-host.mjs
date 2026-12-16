@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-const fixtureDir = new URL('../../../examples/fixtures/app-host/', import.meta.url);
+const fixtureDir = new URL('../test/fixtures/app-host/', import.meta.url);
 const plane = '.canvas-plane';
 const board = id => `[data-board="${id}"]`;
 const inspector = '#canvas-inspector:not([inert])';

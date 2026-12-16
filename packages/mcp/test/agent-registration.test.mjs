@@ -44,7 +44,7 @@ test('MCP initialize 读取 clientInfo.name 并登记、心跳续期，stdin 关
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
   const app = await start({ project: proj, port: 0 });
   t.after(async () => {
@@ -122,7 +122,7 @@ test('无受信任调用方身份（resolveTrustedCaller 为 null）时不新造
   delete process.env.ORCA_SESSION_ID;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
   const app = await start({ project: proj, port: 0 });
   t.after(async () => {
@@ -157,8 +157,8 @@ test('Worker git worktree 归属主项目可登记，无关项目不串项目', 
   const mainRepo = path.join(temp, 'main-repo');
   const worktreeDir = path.join(temp, 'wt-branch');
   const otherRepo = path.join(temp, 'other-repo');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), mainRepo, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), otherRepo, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), mainRepo, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), otherRepo, { recursive: true });
 
   await execFileAsync('git', ['init', '-b', 'main'], { cwd: mainRepo });
   await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: mainRepo });
@@ -230,7 +230,7 @@ test('建议1 & 建议5: clientInfo 清洗、心跳续期带令牌、服务重�
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
   const port = await reserveEphemeralPort();
   const serverOrigin = canvasOriginFor(port);
@@ -315,7 +315,7 @@ test('建议6: stdin 在初始心跳 POST 在途时关闭，仍等待完成后�
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
   const app = await start({ project: proj, port: 0 });
   let delayedFirstPost = false;
@@ -393,7 +393,7 @@ test('M3 联调: 真实 MCP 登记 + 在场使用同一受信任身份，单头�
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   const projectId = projectIdFor(await realpath(proj));
 
   const delivered = [];
@@ -579,7 +579,7 @@ test('建议1: 在场上报后台串行排队不阻塞 miyoo_upsert_board，仍�
   const oldHome = process.env.MIYOO_HOME;
   process.env.MIYOO_HOME = path.join(temp, 'home');
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
   const projectId = projectIdFor(await realpath(proj));
 
   const sessionId = 'orca_session_id:abababab-8888-4888-8888-cdcdcdcdcdcd';
@@ -714,8 +714,8 @@ test('开发预览目标解析：托管当前项目时自动连向 47632，不�
   const devHomeDir = path.join(homeDir, '.miyoo-dev');
   const devProject = path.join(temp, 'dev-proj');
   const otherProject = path.join(temp, 'other-proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), devProject, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), otherProject, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), devProject, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), otherProject, { recursive: true });
   t.after(() => rm(temp, { recursive: true, force: true }));
 
   const devProjectReal = await realpath(devProject);
@@ -818,9 +818,9 @@ test('M1: 仓内子项目（.demo/project）由开发预览托管时，仓根会
 
   await mkdir(repoRoot, { recursive: true });
   await writeFile(path.join(repoRoot, 'README.md'), '# test\n');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), demoProject, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), otherSubdir, { recursive: true });
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), unrelatedDir, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), demoProject, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), otherSubdir, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), unrelatedDir, { recursive: true });
   await mkdir(demoProfile, { recursive: true });
 
   await execFileAsync('git', ['init', '-b', 'main'], { cwd: repoRoot });
@@ -1024,7 +1024,7 @@ test('S6: --dev-only 在默认安装端口下跳过自动心跳登记，不与�
   const miyooHome = path.join(temp, 'miyoo-home');
   process.env.MIYOO_HOME = miyooHome;
   const proj = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), proj, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), proj, { recursive: true });
 
   const app = await start({ project: proj, port: 0, miyooHome });
   t.after(async () => {

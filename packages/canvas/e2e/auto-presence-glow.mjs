@@ -60,7 +60,7 @@ try {
   const upstreamPort = upstream.address().port;
 
   const projectRaw = path.join(temporary, 'project');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), projectRaw, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projectRaw, { recursive: true });
   const project = await realpath(projectRaw);
   const projectId = projectIdFor(project);
   const sessionId = 'orca_session_id:bbbb1111-2222-4333-8444-555566667777';

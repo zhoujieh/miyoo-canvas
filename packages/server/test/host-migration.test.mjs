@@ -25,7 +25,7 @@ import { lockFilePath } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
 import { RUNTIME_VERSION } from '../src/version.mjs';
 
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('./fixtures/schema-v0/', import.meta.url);
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const serverScript = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../../canvas/dist/', import.meta.url));

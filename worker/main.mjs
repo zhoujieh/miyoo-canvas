@@ -418,9 +418,13 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
     };
   }
 
-  const fallback = path.join(pluginRoot, 'examples', 'schema-v0');
-  if (await hasCanvasProject(fallback)) {
-    return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
+  for (const fallback of [
+    path.join(pluginRoot, 'packages', 'server', 'test', 'fixtures', 'schema-v0'),
+    path.join(pluginRoot, 'examples', 'schema-v0'),
+  ]) {
+    if (await hasCanvasProject(fallback)) {
+      return { projectDir: fallback, profileDir: null, workspace: ws, isExample: true };
+    }
   }
 
   if (running?.ok && running.projectDir && await hasCanvasProject(running.projectDir)) {

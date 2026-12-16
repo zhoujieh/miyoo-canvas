@@ -40,7 +40,7 @@ async function startInspectUpstream(denseDir) {
 }
 
 export async function prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin }) {
-  const sourceExample = path.join(repo, 'examples/dense-v0');
+  const sourceExample = path.join(repo, 'packages/canvas/test/fixtures/dense-v0');
 
   await rm(demoRoot, { recursive: true, force: true });
   await mkdir(profileDir, { recursive: true });
@@ -64,7 +64,7 @@ export async function prepareDenseDemo({ demoRoot, projectDir, profileDir, upstr
 }
 
 async function startDenseDemo({ port, demoRoot, projectDir, profileDir }) {
-  const upstream = await startInspectUpstream(path.join(repo, 'examples/dense-v0'));
+  const upstream = await startInspectUpstream(path.join(repo, 'packages/canvas/test/fixtures/dense-v0'));
   let app;
   try {
     await prepareDenseDemo({ demoRoot, projectDir, profileDir, upstreamOrigin: upstream.origin });

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const page = await readFile(new URL('./fixtures/inspect-bridge.html', import.meta.url));
 const upstream = http.createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html; charset=utf-8');

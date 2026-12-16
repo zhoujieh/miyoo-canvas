@@ -20,7 +20,7 @@ import { RUNTIME_VERSION } from '../../server/src/version.mjs';
 
 const execFileAsync = promisify(execFile);
 const server = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
-const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
+const fixture = new URL('../../server/test/fixtures/schema-v0/', import.meta.url);
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 
 async function getFreePort() {

@@ -6,7 +6,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { start } from '../../server/src/server.mjs';
-import { loadDemoAppContainer } from '../../../examples/safe-area-matrix/project.mjs';
+import { loadDemoAppContainer } from '../test/fixtures/safe-area-matrix/project.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
 // 真实宿主内的同源文档树。中间页本身是普通业务页，各层均由浏览器原生解析。

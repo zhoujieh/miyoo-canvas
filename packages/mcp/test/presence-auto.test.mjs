@@ -45,7 +45,7 @@ test('Issue #69: MCP 只读查询不亮光标，接单/逐项回执自动驱动�
   const miyooHome = path.join(temp, 'home');
   process.env.MIYOO_HOME = miyooHome;
   const projRaw = path.join(temp, 'proj');
-  await cp(new URL('../../../examples/schema-v0/', import.meta.url), projRaw, { recursive: true });
+  await cp(new URL('../../server/test/fixtures/schema-v0/', import.meta.url), projRaw, { recursive: true });
   const proj = await realpath(projRaw);
 
   const sessionId = 'orca_session_id:aaaa1111-2222-4333-8444-555566667777';
