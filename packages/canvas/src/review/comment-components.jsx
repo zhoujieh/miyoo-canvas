@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Card, DropdownMenu, IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AgentSendPicker, AgentTargetIcon } from '../agents/agent-status-pill';
@@ -135,6 +135,7 @@ export function CommentComposerBar({
   onPaste,
   agents = [],
   targetAgent = null,
+  needsAgentPick = false,
   onSelectTargetAgent = null,
   hasWakeableAgent = true,
   saveLabel = '仅保存评论',
@@ -145,6 +146,14 @@ export function CommentComposerBar({
   testId,
   error = '',
 }) {
+  const internalFormRef = useRef(null);
+  const setMergedFormRef = node => {
+    internalFormRef.current = node;
+    if (typeof formRef === 'function') formRef(node);
+    else if (formRef && typeof formRef === 'object') formRef.current = node;
+  };
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerFocusNonce, setPickerFocusNonce] = useState(0);
   const trimmed = String(value ?? '').trim();
   const busy = pending || disabled;
   const canSubmit = canSubmitOverride !== undefined
@@ -158,20 +167,26 @@ export function CommentComposerBar({
     onSubmit?.(trimmed);
   }
 
+  const hasPicker = agents.some(agent => agent?.canWake);
+
   function handleDirect(event) {
     event?.preventDefault?.();
     if (!canSubmit || !onDirectSubmit) return;
+    if (needsAgentPick && hasPicker) {
+      setPickerFocusNonce(n => n + 1);
+      setPickerOpen(true);
+      return;
+    }
     onDirectSubmit(trimmed);
   }
 
-  const hasPicker = agents.some(agent => agent?.canWake);
   const directTooltip = targetAgent
     ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}（Enter）`
     : (hasWakeableAgent ? '交给 Agent（Enter）' : '暂未连接 Agent，先存到修改单');
 
   return (
     <form
-      ref={formRef}
+      ref={setMergedFormRef}
       className={['comment-composer-bar', className].filter(Boolean).join(' ')}
       data-testid={testId || undefined}
       onSubmit={onDirectSubmit ? handleDirect : handleSave}
@@ -216,8 +231,14 @@ export function CommentComposerBar({
               canSend={canSubmit}
               placement="above"
               alignment="end"
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              focusNonce={pickerFocusNonce}
+              preventAnchorCloseOnClick={needsAgentPick && hasPicker}
+              onEscapeClose={() => internalFormRef.current?.querySelector('textarea')?.focus({ preventScroll: true })}
               onSelectAgent={onSelectTargetAgent}
               onSendToAgent={agent => {
+                setPickerOpen(false);
                 onSelectTargetAgent?.(agent);
                 onDirectSubmit(trimmed, { targetAgentId: agent.agentId });
               }}>

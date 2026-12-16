@@ -1,5 +1,5 @@
 import { MotionList, Presence } from '../ui/motion';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Tooltip } from '../ui/controls';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
@@ -381,16 +381,28 @@ export function AgentSendPicker({
   canSend = false,
   placement = 'above',
   alignment = 'end',
+  open: controlledOpen,
+  onOpenChange = null,
+  focusNonce = 0,
+  preventAnchorCloseOnClick = false,
+  onEscapeClose = null,
   onSelectAgent = null,
   onSendToAgent = null,
   children,
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? Boolean(controlledOpen) : internalOpen;
+  const setOpen = useCallback(next => {
+    if (!isControlled) setInternalOpen(next);
+    onOpenChange?.(next);
+  }, [isControlled, onOpenChange]);
   const [coords, setCoords] = useState(null);
   const rootRef = useRef(null);
   const popoverRef = useRef(null);
   const hoverTimerRef = useRef(null);
   const leaveTimerRef = useRef(null);
+  const openedByHoverRef = useRef(false);
   const wakeableAgents = useMemo(
     () => formatAgentSessionLabels(agents).filter(agent => agent.canWake),
     [agents],
@@ -429,7 +441,8 @@ export function AgentSendPicker({
     setCoords(next);
   };
 
-  const openPicker = () => {
+  const openPicker = ({ byHover = false } = {}) => {
+    openedByHoverRef.current = byHover;
     updateCoords();
     setOpen(true);
     triggerAgentTitlesRefresh();
@@ -440,9 +453,17 @@ export function AgentSendPicker({
       clearTimers();
       setOpen(false);
     }
-  }, [hasOptions, open]);
+  }, [hasOptions, open, setOpen]);
 
   useEffect(() => () => clearTimers(), []);
+
+  useEffect(() => {
+    if (!open || !focusNonce || typeof requestAnimationFrame !== 'function') return;
+    const raf = requestAnimationFrame(() => {
+      popoverRef.current?.querySelector('[data-testid="agent-send-option"]')?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, focusNonce]);
 
   useEffect(() => {
     if (!open) return;
@@ -455,6 +476,7 @@ export function AgentSendPicker({
       if (event.key === 'Escape') {
         event.stopPropagation();
         setOpen(false);
+        onEscapeClose?.();
       }
     };
     const onViewportChange = () => updateCoords();
@@ -468,7 +490,7 @@ export function AgentSendPicker({
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [open, placement, alignment]);
+  }, [open, placement, alignment, setOpen, onEscapeClose]);
 
   if (!hasOptions) {
     return children;
@@ -479,7 +501,7 @@ export function AgentSendPicker({
     if (open) return;
     hoverTimerRef.current = setTimeout(() => {
       hoverTimerRef.current = null;
-      openPicker();
+      openPicker({ byHover: true });
     }, 150);
   };
 
@@ -489,7 +511,7 @@ export function AgentSendPicker({
 
   const handleMouseLeave = () => {
     clearTimers();
-    if (!open) return;
+    if (!open || !openedByHoverRef.current) return;
     leaveTimerRef.current = setTimeout(() => {
       leaveTimerRef.current = null;
       setOpen(false);
@@ -500,7 +522,28 @@ export function AgentSendPicker({
     event.preventDefault();
     event.stopPropagation();
     clearTimers();
-    openPicker();
+    openPicker({ byHover: false });
+  };
+
+  const handleMenuKeyDown = event => {
+    const items = [...(popoverRef.current?.querySelectorAll('[data-testid="agent-send-option"]') ?? [])];
+    if (!items.length) return;
+    const currentIndex = items.indexOf(document.activeElement);
+    let nextIndex = -1;
+    if (event.key === 'ArrowDown') {
+      nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = items.length - 1;
+    }
+    if (nextIndex >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      items[nextIndex]?.focus();
+    }
   };
 
   const popoverNode = typeof document !== 'undefined' ? createPortal(
@@ -510,6 +553,7 @@ export function AgentSendPicker({
       role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"
       onMouseEnter={handlePopoverMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onKeyDown={handleMenuKeyDown}
       onClick={event => event.stopPropagation()}>
       <div ref={popoverRef} className="agent-avatar-popover-list agent-hover-popover-list">
         {wakeableAgents.map(agent => {
@@ -542,7 +586,10 @@ export function AgentSendPicker({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onContextMenu={handleContextMenu}
-      onClick={() => { clearTimers(); setOpen(false); }}>
+      onClick={() => {
+        clearTimers();
+        if (!preventAnchorCloseOnClick) setOpen(false);
+      }}>
       {children}
       {popoverNode}
     </span>

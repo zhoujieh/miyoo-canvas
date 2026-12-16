@@ -141,6 +141,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   hasWakeableAgent = true,
   agents = emptyList,
   targetAgent = null,
+  needsAgentPick = false,
   onSelectTargetAgent = null,
   authorProfile,
   onChangeText,
@@ -166,6 +167,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     hasWakeableAgent={hasWakeableAgent}
     agents={agents}
     targetAgent={targetAgent}
+    needsAgentPick={needsAgentPick}
     onSelectTargetAgent={onSelectTargetAgent}
     leading={onChangeAuthorName ? <ReviewAuthorPopover profile={authorProfile}
       onChangeName={onChangeAuthorName} onSelectPreset={onSelectAuthorPreset}
@@ -218,6 +220,7 @@ export function InlineCommentBubble({
   hasWakeableAgent = true,
   agents = emptyList,
   targetAgent = null,
+  needsAgentPick = false,
   onSelectTargetAgent = null,
   onMarkVerified,
   onCompleteComment,
@@ -421,6 +424,7 @@ export function InlineCommentBubble({
         hasWakeableAgent={hasWakeableAgent}
         agents={agents}
         targetAgent={targetAgent}
+        needsAgentPick={needsAgentPick}
         onSelectTargetAgent={onSelectTargetAgent}
         saveLabel="仅保存回复"
         saveTooltip="仅保存回复（⌘/Ctrl+Enter）"
@@ -496,6 +500,7 @@ export function InlineReviewOverlay({
   commentMode = false,
   hasWakeableAgent = true,
   targetAgent = null,
+  needsAgentPick = false,
   onSelectTargetAgent = null,
   pointer = null,
   pins = emptyList,
@@ -684,7 +689,7 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
-                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent}
+                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
@@ -703,7 +708,7 @@ export function InlineReviewOverlay({
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
                 onSendReplyDirect={onSendReplyDirect}
-                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent}
+                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, viewing.scene ?? null)}
                 onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />

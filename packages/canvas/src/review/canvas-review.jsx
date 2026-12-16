@@ -577,6 +577,7 @@ export function CanvasAnnotations({
   mode = 'preview',
   hasWakeableAgent = true,
   directTargetAgent = null,
+  directNeedsAgentPick = false,
   directAgents = emptyItems,
   onSelectDirectTargetAgent = null,
   agents = emptyItems,
@@ -656,6 +657,7 @@ export function CanvasAnnotations({
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}
       targetAgent={directTargetAgent}
+      needsAgentPick={directNeedsAgentPick}
       onSelectTargetAgent={onSelectDirectTargetAgent}
       pointer={pointer}
       pins={anchoredPins}

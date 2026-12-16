@@ -462,6 +462,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
 
   const {
     activeSelectedTargetAgentId,
+    selectedBoardTargetAgentId,
     pendingTargetPick,
     setPendingTargetPick,
     connectGuideOpen,
@@ -469,6 +470,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     hasWakeableAgent,
     targetResolution,
     commentTargetAgent,
+    commentNeedsAgentPick,
     inspectorTargetAgent,
     changeSheetAgents,
     dispatchTargetItems,
@@ -606,7 +608,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             cameraControlRef={cameraControlRef}
             changeItemsByAnnotationId={changeItemsByAnnotationId}
             hasWakeableAgent={hasWakeableAgent}
-            directTargetAgent={commentTargetAgent} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
+            directTargetAgent={commentTargetAgent} directNeedsAgentPick={commentNeedsAgentPick} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
             onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
             onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
             statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
@@ -665,9 +667,9 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         state={changeSheet.state}
         authorProfile={review.authorProfile}
         projectName={title}
-        targetMode={activeSelectedTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
+        targetMode={selectedBoardTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
         agents={changeSheetAgents}
-        selectedTargetAgentId={activeSelectedTargetAgentId ?? targetResolution.agentId ?? null}
+        selectedTargetAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
         onSelectTargetAgent={handleSelectTargetAgent}
         connectGuideOpen={connectGuideOpen}
         onToggleConnectGuide={setConnectGuideOpen}

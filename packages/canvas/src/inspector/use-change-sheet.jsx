@@ -135,7 +135,6 @@ export function useChangeSheet({
   agents = [],
 }) {
   const [serverPayload, setServerPayload] = useState(null);
-  const [autoUnlockedNotice, setAutoUnlockedNotice] = useState('');
   const [open, setOpen] = useState(false);
   const [inFlight, setInFlight] = useState(false);
   const [error, setError] = useState('');
@@ -171,9 +170,6 @@ export function useChangeSheet({
     payloadRef.current = payload;
     if (Object.hasOwn(payload, 'etag')) {
       etagRef.current = payload.etag ?? null;
-    }
-    if (payload.autoUnlockedNotice) {
-      setAutoUnlockedNotice(payload.autoUnlockedNotice);
     }
     setServerPayload(payload);
   }, []);
@@ -402,7 +398,6 @@ export function useChangeSheet({
     inFlightRef.current = true;
     setInFlight(true);
     reportError('');
-    setAutoUnlockedNotice('');
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
@@ -442,7 +437,6 @@ export function useChangeSheet({
     if (!ids.length) return false;
     return enqueue(async () => {
       setError('');
-      setAutoUnlockedNotice('');
       const execute = async () => {
         const current = payloadRef.current ?? await fetchChanges();
         const etag = etagRef.current ?? 'missing';
@@ -620,7 +614,6 @@ export function useChangeSheet({
     if (!ids.length) return false;
     return enqueue(async () => {
       setError('');
-      setAutoUnlockedNotice('');
       try {
         const current = await fetchChanges();
         const etag = etagRef.current ?? 'missing';
@@ -710,9 +703,6 @@ export function useChangeSheet({
       ...state,
       styleReplies,
       editStyleReply,
-      ...(autoUnlockedNotice && !state.delivery?.message
-        ? { delivery: { ...state.delivery, message: autoUnlockedNotice } }
-        : {}),
     },
     summary,
     open,
@@ -722,9 +712,7 @@ export function useChangeSheet({
     loadError,
     clearError: () => {
       reportError('');
-      setAutoUnlockedNotice('');
     },
-    clearAutoUnlockedNotice: () => setAutoUnlockedNotice(''),
     getLastError: () => errorRef.current,
     missingTargetIds,
     otherPageIds,

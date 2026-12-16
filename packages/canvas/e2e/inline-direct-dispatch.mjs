@@ -546,16 +546,13 @@ try {
     await b.insert('多会话点选发送给 Codex');
     await stable();
     await b.key('Enter');
-    await waitFor(() => b.query(`${sheetPopover} [data-picking="true"]`), '多会话无归属时按 Enter 打开修改单并进入 Agent 点选');
+    await waitFor(() => b.query(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`), '多会话无归属时按 Enter 在评论框原地弹出 Agent 选择列表');
     assert.equal(sendCalls.length, 2, '未显式选择 Agent 时按 Enter 不得静默发给首个 Agent');
-    await b.click(`${sheetPopover} [data-picking="true"] [data-agent-target="${codexAgentId}"]`);
+    assert.ok(await b.query(inlineComposer + ' textarea'), '弹出选择列表期间评论框保持打开，未提前关闭');
+    await b.click(`[data-testid="agent-send-picker"] [data-agent-pick="${codexAgentId}"]`);
     await waitFor(() => sendCalls.length === 3, '点选 Codex 后立即唤醒 Codex');
     assert.equal(sendCalls[2].sessionId, sessionCodex, '第 3 批应派发给点选的 Codex 会话');
-    await b.click(triggerPill);
-    await waitFor(async () => !(await b.query(sheetPopover)), '收起修改单');
-    await b.focus(plane);
-    await b.key('c');
-    await b.wait(`${plane}[data-mode="comment"]`);
+    await waitFor(async () => !(await b.query(inlineComposer)), '派发完成后关闭评论框');
     await stable();
 
     // 验证 Cmd/Ctrl+Enter 在已连接 Agent 时仅保存评论、不触发直发唤醒

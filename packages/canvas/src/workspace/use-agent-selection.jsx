@@ -69,15 +69,17 @@ export function useAgentSelection({
     boardOwners: changeSheet.state?.boardOwners,
   }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners]);
 
-  const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : selected;
-  const commentTargetAgent = useMemo(() => (resolveDispatchTargetAgent({
+  const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : (review.note?.scene ?? selected);
+  const explicitCommentTargetAgent = useMemo(() => resolveDispatchTargetAgent({
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
     selectedAgentId: resolveBoardTargetAgentId(commentBoardId),
     sceneId: commentBoardId,
     boardId: commentBoardId,
-  }) ?? defaultWakeableAgent), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId, defaultWakeableAgent]);
+  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId]);
+  const commentTargetAgent = explicitCommentTargetAgent ?? defaultWakeableAgent;
+  const commentNeedsAgentPick = wakeableAgents.length >= 2 && !explicitCommentTargetAgent;
 
   const inspectorTargetBoardId = styles.selectedPage?.sceneId ?? board?.id ?? null;
   const inspectorTargetAgent = useMemo(() => (inspectorTargetBoardId ? (resolveDispatchTargetAgent({
@@ -207,6 +209,11 @@ export function useAgentSelection({
     }
   }
 
+  const selectedBoardTargetAgentId = useMemo(
+    () => resolveBoardTargetAgentId(selected),
+    [resolveBoardTargetAgentId, selected],
+  );
+
   const changeSheetAgents = useMemo(
     () => enrichChangeSheetAgents(mergedAgents, { entries, model }),
     [mergedAgents, entries, model],
@@ -214,6 +221,7 @@ export function useAgentSelection({
 
   return {
     activeSelectedTargetAgentId,
+    selectedBoardTargetAgentId,
     pendingTargetPick,
     setPendingTargetPick,
     connectGuideOpen,
@@ -221,6 +229,7 @@ export function useAgentSelection({
     hasWakeableAgent,
     targetResolution,
     commentTargetAgent,
+    commentNeedsAgentPick,
     inspectorTargetAgent,
     changeSheetAgents,
     dispatchTargetItems,
