@@ -8,6 +8,7 @@ import {
   readAllDeliveryReceipts,
   readDeliveryReceipt,
   resolveHostAdapter,
+  sanitizeOrcaErrorMessage,
   saveDeliveryReceipt,
 } from './host-wakeup.mjs';
 
@@ -240,7 +241,7 @@ export function createChangesDelivery(deps) {
             definiteNotSent: true,
             unconfirmed: false,
             reason: 'preflight_failed',
-            message: err?.message || '宿主会话预检异常，消息尚未发出',
+            message: sanitizeOrcaErrorMessage(err?.message, '宿主会话预检异常，消息尚未发出'),
           };
         }
         if (preflight && !preflight.ok) {
@@ -268,7 +269,7 @@ export function createChangesDelivery(deps) {
             unconfirmed: true,
             requestId: null,
             reason: 'send_exception',
-            message: err?.message || '宿主投递调用异常中断，无法确认是否已发送',
+            message: sanitizeOrcaErrorMessage(err?.message, '宿主投递调用异常中断，无法确认是否已发送'),
           };
         }
         if (!result || typeof result !== 'object') {
@@ -708,7 +709,7 @@ export function createChangesDelivery(deps) {
                 definiteNotSent: true,
                 unconfirmed: false,
                 reason: 'preflight_failed',
-                message: err?.message || '宿主会话预检异常，消息尚未发出',
+                message: sanitizeOrcaErrorMessage(err?.message, '宿主会话预检异常，消息尚未发出'),
               };
             }
             if (preflight && !preflight.ok) {
