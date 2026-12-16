@@ -1,6 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
+import { computeLayoutAvoidance } from '../../../canvas/src/canvas/board-avoidance.mjs';
 import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
@@ -176,6 +177,9 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
   const layoutFile = await file('layout');
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
+  let applyExplicitPosition = false;
+  let hasAvoidance = false;
+  let priorCanvasSnapshot = null;
   let warnings = [];
 
   const result = await retryConflict(async () => {
@@ -184,8 +188,13 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
     const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
     const parentChanged = fields.parent !== undefined && fields.parent !== existingScene?.parent;
-    shouldAutoPlace = !explicitPosition && (!existingPos || parentChanged);
+    const ignoreExplicitPosition = Boolean(existingScene && !parentChanged && explicitPosition);
+    applyExplicitPosition = explicitPosition && !ignoreExplicitPosition;
+    shouldAutoPlace = !applyExplicitPosition && (!existingPos || parentChanged);
+    const shouldRunAvoidance = Boolean(existingScene && !parentChanged && !shouldAutoPlace);
+    priorCanvasSnapshot = shouldRunAvoidance ? structuredClone(priorCanvas) : null;
     let attemptWarnings = [];
+    let attemptAvoidance = false;
 
     const written = await patch(canvasFile, async canvas => {
       checkDiagnostics(validateDocument('canvas', canvas));
@@ -246,7 +255,8 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
       else canvas.scenes[index] = board;
 
       let layoutPreview;
-      if (explicitPosition) {
+      attemptAvoidance = false;
+      if (applyExplicitPosition) {
         const draft = structuredClone(currentLayout.data);
         layoutPreview = updatePosition(draft, args);
       } else if (shouldAutoPlace) {
@@ -262,6 +272,21 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
         });
         const draft = structuredClone(currentLayout.data);
         layoutPreview = updatePosition(draft, { boardId: id, ...autoPos });
+      } else if (shouldRunAvoidance) {
+        const avoidance = computeLayoutAvoidance({
+          beforeCanvas: priorCanvasSnapshot,
+          afterCanvas: canvas,
+          layout: currentLayout.data,
+          devices: profile?.devices ?? {},
+        });
+        if (avoidance.movedIds.length) {
+          attemptAvoidance = true;
+          const draft = structuredClone(currentLayout.data);
+          for (const movedId of avoidance.movedIds) {
+            updatePosition(draft, { boardId: movedId, ...avoidance.after[movedId] });
+          }
+          layoutPreview = draft;
+        }
       }
 
       const diagnostics = await validate(
@@ -280,6 +305,14 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
       checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
 
       const collected = [];
+      if (ignoreExplicitPosition) {
+        collected.push({
+          level: 'warning',
+          path: `/layout.json/nodes/${id}`,
+          code: 'POSITION_IGNORED',
+          message: '画板位置由用户掌控，已忽略对已有画板传入的 x/y 坐标',
+        });
+      }
       if (normalizedWarning) collected.push(normalizedWarning);
       for (const item of diagnostics) {
         if (item.level !== 'warning') continue;
@@ -307,19 +340,20 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
       attemptWarnings = collected;
     }, { expectedEtag: etag });
     warnings = attemptWarnings;
+    hasAvoidance = attemptAvoidance;
     return written;
   });
 
   let layout;
-  if (explicitPosition || shouldAutoPlace) {
+  if (applyExplicitPosition || shouldAutoPlace || hasAvoidance) {
     try {
       layout = await retryConflict(async () => {
         const latestCanvas = await read(canvasFile);
         const { data, etag } = await readLayout(layoutFile);
         checkDiagnostics(validateDocument('layout', data));
-        if (explicitPosition) {
+        if (applyExplicitPosition) {
           updatePosition(data, args);
-        } else {
+        } else if (shouldAutoPlace) {
           const board = latestCanvas.data.scenes.find(item => item.id === id);
           const size = resolveBoardSize(board, latestCanvas.data, profile);
           const autoPos = computeAutoPosition({
@@ -332,6 +366,16 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
             profile,
           });
           updatePosition(data, { boardId: id, ...autoPos });
+        } else if (hasAvoidance) {
+          const avoidance = computeLayoutAvoidance({
+            beforeCanvas: priorCanvasSnapshot,
+            afterCanvas: latestCanvas.data,
+            layout: data,
+            devices: profile?.devices ?? {},
+          });
+          for (const movedId of avoidance.movedIds) {
+            updatePosition(data, { boardId: movedId, ...avoidance.after[movedId] });
+          }
         }
         return write(layoutFile, data, { expectedEtag: etag });
       });
@@ -431,7 +475,7 @@ async function removeTarget(file, args) {
 
 export const boardTools = [
   tool('miyoo_get_state', '读取画板项目的分组、页面、画板、连线及父节点内的布局坐标。'),
-  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；省略 x/y 坐标时按默认规则自动摆放不重叠位置。', {
+  tool('miyoo_upsert_board', '按 ID 新增或增量更新一块画板。新画板省略 source 时使用占位源；省略 x/y 坐标时按默认规则自动摆放不重叠位置。已有画板坐标由用户掌控，同父容器更新时传入 x/y 会被忽略并返回 warning；严禁直接编辑 canvas/layout.json 或先删再建已有画板。', {
     boardId,
     title,
     parent: { ...boardId, description: '已有分组或页面的 ID；若搭配 parentTitle 且分组不存在会自动创建父分组。' },
@@ -469,8 +513,8 @@ export const boardTools = [
       description: `设备宿主上下文（支持 orientation、host、statusBarColor、navigation、tabBar、safeArea、clientType、version 与 x-* 扩展键；传 null 清除 context 或移除内部单键；tabBar.items[].icon 可用键名：${tabIconSummary}）。`,
     },
     preview: { anyOf: [previewId, { type: 'null' }], description: '绑定的预览 ID（写入 x-preview）；传 null 解绑回主预览；省略则保持原样。' },
-    x: number,
-    y: number,
+    x: { ...number, description: '仅对新画板或更换 parent 时生效；已有画板同父容器更新传入会被忽略。' },
+    y: { ...number, description: '仅对新画板或更换 parent 时生效；已有画板同父容器更新传入会被忽略。' },
     status: enumeration('draft', 'ready', 'todo', 'deprecated'),
     'x-agent-status': enumeration('building', 'ready'),
     agentId,

@@ -1,5 +1,7 @@
 import { devicePresets } from '../../canvas/src/board/devices.mjs';
+import { boardLocalPosition } from '../../canvas/src/canvas/canvas-guides.mjs';
 import { findFlowPlacement } from '../../canvas/src/flow/flow-layout.mjs';
+import { createSceneModel } from '../../canvas/src/workspace/scene-model.mjs';
 
 export const COL_GAP = 160;
 export const ROW_GAP = 120;
@@ -39,17 +41,17 @@ export function resolveBoardSize(board, canvas, profile) {
 }
 
 export function computeAutoPosition({ boardId, parent, w, h, canvas, layout, profile }) {
-  const nodes = layout?.nodes ?? {};
-  const scenes = canvas?.scenes ?? [];
-  const sameParent = scene => (scene.parent ?? undefined) === (parent ?? undefined);
-
+  const normalizedParent = parent ?? undefined;
+  const filteredCanvas = {
+    ...(canvas ?? {}),
+    scenes: (canvas?.scenes ?? []).filter(scene => scene.id !== boardId),
+  };
+  const model = createSceneModel(filteredCanvas, layout ?? {}, profile?.devices ?? {});
   const siblings = [];
-  for (const scene of scenes) {
-    if (scene.id === boardId || !sameParent(scene)) continue;
-    const pos = Object.hasOwn(nodes, scene.id) ? nodes[scene.id] : null;
-    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
-    const size = resolveBoardSize(scene, canvas, profile);
-    siblings.push({ id: scene.id, x: pos.x, y: pos.y, w: pos.w ?? size.w, h: pos.h ?? size.h });
+  for (const board of model.boards.values()) {
+    if ((board.parent ?? undefined) !== normalizedParent) continue;
+    const local = boardLocalPosition(model, board, board);
+    siblings.push({ id: board.id, x: local.x, y: local.y, w: board.w, h: board.h });
   }
 
   return findFlowPlacement({
