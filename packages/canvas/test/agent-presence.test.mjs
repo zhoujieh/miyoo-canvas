@@ -17,7 +17,7 @@ const {
 } = await loadBundledModule('src/agents/agent-presence.jsx');
 
 const { AgentElementGlowLayer } = await loadBundledModule('src/agents/agent-element-glow.jsx');
-const { AgentAuroraGlow, DEFAULT_AURORA_STOPS, hexToRgb01, normalizeColorStops } = await loadBundledModule('src/agents/agent-aurora-glow.jsx');
+const { AgentAuroraGlow, DEFAULT_RAINBOW_STOPS } = await loadBundledModule('src/agents/agent-aurora-glow.jsx');
 
 const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = await loadBundledModule(
   'src/agents/agent-cursors.jsx',
@@ -231,10 +231,10 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(css, /linear-gradient/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
   assert.match(css, /\.agent-element-aurora-inner/);
-  assert.match(css, /\.agent-element-glow::after/);
+  assert.doesNotMatch(css, /\.agent-element-glow::after/);
   assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
-  assert.match(css, /rgba\(59,\s*130,\s*246/);
-  assert.match(css, /rgba\(6,\s*182,\s*212/);
+  assert.match(css, /--rainbow-gradient:/);
+  assert.match(css, /@keyframes agent-rainbow/);
 
   // 5. M2: 视口外元素返回 null 不越界渲染流光，部分可见元素裁剪到画板边界
   const outOfViewBox = resolveElementWorldBox({
@@ -316,24 +316,20 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
 });
 
-test('Issue #113: Aurora 极光着色器组件色带解析、按需挂载与元素光效接入', () => {
-  assert.equal(DEFAULT_AURORA_STOPS.length, 4);
-  const rgb = hexToRgb01('#3B82F6');
-  assert.ok(Math.abs(rgb[0] - 0x3B / 255) < 1e-4);
-  assert.ok(Math.abs(rgb[1] - 0x82 / 255) < 1e-4);
-  assert.ok(Math.abs(rgb[2] - 0xF6 / 255) < 1e-4);
-  assert.equal(normalizeColorStops(['#3B82F6', '#06B6D4']).length, 4);
+test('Issue #113: Magic UI Rainbow 纯 CSS 彩虹流光组件、按需挂载与无边框元素光效蒙层', () => {
+  assert.equal(DEFAULT_RAINBOW_STOPS.length, 5);
 
   const inactiveHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: false, variant: 'board' }));
   assert.equal(inactiveHtml, '');
 
-  const boardAuroraHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: true, variant: 'board' }));
-  assert.match(boardAuroraHtml, /data-aurora-canvas="true"/);
-  assert.match(boardAuroraHtml, /data-aurora-variant="board"/);
+  const boardRainbowHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: true, variant: 'board' }));
+  assert.match(boardRainbowHtml, /data-rainbow="true"/);
+  assert.match(boardRainbowHtml, /data-aurora-variant="board"/);
 
   const elementGlowHtml = renderGlow({
     targets: [{ agentId: 'orca-c1', color: '#3B82F6', boardId: 'board-a', selector: '.btn-pay', box: { x: 10, y: 20, w: 120, h: 40, borderRadius: 8 }, active: true }],
   });
   assert.match(elementGlowHtml, /class="agent-element-aurora-inner"/);
+  assert.match(elementGlowHtml, /data-rainbow="true"/);
   assert.match(elementGlowHtml, /data-aurora-variant="element"/);
 });

@@ -147,7 +147,7 @@ try {
       const aurora = document.querySelector(sel + ' .agent-board-aurora .agent-aurora-glow');
       if (!aurora) return false;
       const box = aurora.getBoundingClientRect();
-      return (aurora.hasAttribute('data-aurora-canvas') || aurora.hasAttribute('data-aurora-fallback')) && box.width > 0 && box.height > 0;
+      return aurora.hasAttribute('data-rainbow') && aurora.getAttribute('data-aurora-variant') === 'board' && box.width > 0 && box.height > 0;
     }, board(local)), true);
     const paints = await waitFor(async () => {
       const state = await b.evaluate((a, c, boardSelector) => {
