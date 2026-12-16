@@ -7,11 +7,11 @@ import {
   lstat as lstat3,
   mkdir as mkdir2,
   readdir,
-  readFile as readFile3,
+  readFile as readFile4,
   readlink as readlink2,
   rename as rename2,
   rm,
-  stat as stat2,
+  stat as stat3,
   symlink,
   writeFile as writeFile2
 } from "node:fs/promises";
@@ -22,7 +22,7 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { execFile as execFile2, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
-import { link, lstat as lstat2, mkdir, readFile, readlink, realpath as realpath2, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, lstat as lstat2, mkdir, readFile as readFile2, readlink, realpath as realpath2, rename, stat as stat2, unlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import path2 from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -32,7 +32,7 @@ import { promisify as promisify2 } from "node:util";
 // ../server/src/project-location.mjs
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -206,9 +206,21 @@ async function resolveProjectLocation(rawProject) {
     return { root: inputDir, inputDir, isGit: false, isWorktree: false, notice: "\u5F53\u524D\u76EE\u5F55\u4E0D\u662F Git \u4ED3\u5E93\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
   }
 }
+async function hasValidCanvasProject(projectDir) {
+  if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return false;
+  const canvasFile = path.join(projectDir, "canvas", "canvas.json");
+  try {
+    const info = await stat(canvasFile);
+    if (!info.isFile()) return false;
+    const parsed = JSON.parse(await readFile(canvasFile, "utf8"));
+    return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.3.3";
+var RUNTIME_VERSION = "0.3.4";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -408,14 +420,14 @@ async function lockFileExists(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
 }
 async function readServerLock(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   try {
-    return JSON.parse(await readFile(lockFilePath(port, miyooHomeDir), "utf8"));
+    return JSON.parse(await readFile2(lockFilePath(port, miyooHomeDir), "utf8"));
   } catch {
     return null;
   }
 }
 async function readLegacyServerLock(miyooHomeDir) {
   try {
-    return JSON.parse(await readFile(legacyLockFilePath(miyooHomeDir), "utf8"));
+    return JSON.parse(await readFile2(legacyLockFilePath(miyooHomeDir), "utf8"));
   } catch {
     return null;
   }
@@ -476,10 +488,10 @@ async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) {
   if (!pidAlive(pid)) return false;
   if (process.platform === "linux") {
     try {
-      const rawCmdline = await readFile(`/proc/${pid}/cmdline`);
+      const rawCmdline = await readFile2(`/proc/${pid}/cmdline`);
       const argv = rawCmdline.toString("utf8").split("\0");
       if (argv.length && argv.at(-1) === "") argv.pop();
-      const rawEnv = await readFile(`/proc/${pid}/environ`, "utf8").catch(() => "");
+      const rawEnv = await readFile2(`/proc/${pid}/environ`, "utf8").catch(() => "");
       return matchCanvasServerCommand({ execPath: argv[0], argv, envText: rawEnv, allowLegacyProbe });
     } catch {
     }
@@ -567,7 +579,7 @@ async function readInstalledPluginRoot() {
   if (cachedInstalledPluginRoot !== void 0) return cachedInstalledPluginRoot;
   for (const rel of ["./version.json", "../version.json"]) {
     try {
-      const parsed = JSON.parse(await readFile(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
+      const parsed = JSON.parse(await readFile2(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
       if (typeof parsed?.pluginRoot === "string" && parsed.pluginRoot.trim()) {
         cachedInstalledPluginRoot = parsed.pluginRoot.trim();
         return cachedInstalledPluginRoot;
@@ -587,7 +599,7 @@ async function hasBundledPluginExampleMarker(targetPath) {
     const pluginDir2 = path2.dirname(parentDir);
     if (pluginDir2 === parentDir) return false;
     try {
-      const parsed = JSON.parse(await readFile(path2.join(pluginDir2, "orca-plugin.json"), "utf8"));
+      const parsed = JSON.parse(await readFile2(path2.join(pluginDir2, "orca-plugin.json"), "utf8"));
       return parsed?.id === "miyoo-ux-canvas";
     } catch {
       return false;
@@ -599,7 +611,7 @@ async function hasBundledPluginExampleMarker(targetPath) {
   if (pluginDir === parentDir) return false;
   if (await lstat2(path2.join(pluginDir, ".git")).catch(() => null)) return false;
   try {
-    const parsed = JSON.parse(await readFile(path2.join(pluginDir, "orca-plugin.json"), "utf8"));
+    const parsed = JSON.parse(await readFile2(path2.join(pluginDir, "orca-plugin.json"), "utf8"));
     return parsed?.id === "miyoo-ux-canvas";
   } catch {
     return false;
@@ -639,7 +651,7 @@ async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
 async function readProfileSlug(profileDir) {
   if (!profileDir) return null;
   try {
-    const parsed = JSON.parse(await readFile(path2.join(profileDir, "profile.json"), "utf8"));
+    const parsed = JSON.parse(await readFile2(path2.join(profileDir, "profile.json"), "utf8"));
     return isValidSlug(parsed?.slug) ? parsed.slug : null;
   } catch {
     return null;
@@ -648,7 +660,7 @@ async function readProfileSlug(profileDir) {
 async function readCanvasTitle(projectDir) {
   if (!projectDir) return null;
   try {
-    const parsed = JSON.parse(await readFile(path2.join(projectDir, "canvas", "canvas.json"), "utf8"));
+    const parsed = JSON.parse(await readFile2(path2.join(projectDir, "canvas", "canvas.json"), "utf8"));
     return typeof parsed?.title === "string" && parsed.title.trim() ? parsed.title.trim() : null;
   } catch {
     return null;
@@ -671,7 +683,7 @@ async function tryAcquireLockFile(lockFile, owner) {
 async function readLockSnapshot(lockFile) {
   const info = await lstat2(lockFile).catch(() => null);
   if (!info) return null;
-  const raw = await readFile(lockFile, "utf8").catch(() => "");
+  const raw = await readFile2(lockFile, "utf8").catch(() => "");
   let parsed = null;
   try {
     parsed = raw ? JSON.parse(raw) : null;
@@ -735,7 +747,7 @@ async function withRegistryLock(miyooHomeDir, fn) {
       await delay(15 + Math.floor(Math.random() * 15));
     }
     const verifyLock = async () => {
-      const held = await readFile(lockFile, "utf8").then(JSON.parse).catch(() => null);
+      const held = await readFile2(lockFile, "utf8").then(JSON.parse).catch(() => null);
       return held?.token === token;
     };
     try {
@@ -796,7 +808,7 @@ async function readRecentProjects({ miyooHomeDir } = {}) {
     if (!info.isFile() || info.isSymbolicLink()) {
       return { version: RECENT_PROJECTS_VERSION, projects: [] };
     }
-    const parsed = JSON.parse(await readFile(file, "utf8"));
+    const parsed = JSON.parse(await readFile2(file, "utf8"));
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.projects)) {
       return { version: RECENT_PROJECTS_VERSION, projects: [] };
     }
@@ -857,7 +869,7 @@ async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
     }
     let parsed;
     try {
-      parsed = JSON.parse(await readFile(file, "utf8"));
+      parsed = JSON.parse(await readFile2(file, "utf8"));
     } catch {
       return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
     }
@@ -967,7 +979,7 @@ async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
   const port = portFromOrigin(origin);
   const legacyLockPath = legacyProbeLockFilePath(miyooHomeDir);
   const legacyLockStat = await lstat2(legacyLockPath).catch(() => null);
-  const legacyLock = legacyLockStat ? await readFile(legacyLockPath, "utf8").then(JSON.parse).catch(() => null) : null;
+  const legacyLock = legacyLockStat ? await readFile2(legacyLockPath, "utf8").then(JSON.parse).catch(() => null) : null;
   if (legacyLock?.port !== void 0 && legacyLock.port !== port) {
     return false;
   }
@@ -1105,7 +1117,7 @@ async function ensureProjectServer({
   const miyooHomeDir = extraEnv.MIYOO_HOME ? path2.resolve(extraEnv.MIYOO_HOME) : void 0;
   let recordedEntry = null;
   let registryWarning = null;
-  if (trackRecent) {
+  if (trackRecent && await hasValidCanvasProject(projectDir)) {
     try {
       recordedEntry = await recordRecentProject({
         projectDir,
@@ -1463,7 +1475,7 @@ function normalizeUpdateReceipt(receipt, {
 }
 
 // src/changelog-helper.mjs
-import { readFile as readFile2 } from "node:fs/promises";
+import { readFile as readFile3 } from "node:fs/promises";
 import path3 from "node:path";
 var VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*-\s*([^\s]+))?\s*$/;
 var SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
@@ -1563,7 +1575,7 @@ function parseChangelogEntries(markdown) {
 }
 async function loadPluginChangelog(pluginRoot, currentVersion) {
   try {
-    const content = await readFile2(path3.join(pluginRoot, "CHANGELOG.md"), "utf8");
+    const content = await readFile3(path3.join(pluginRoot, "CHANGELOG.md"), "utf8");
     const entries = parseChangelogEntries(content);
     const current = entries.find((item) => item.version === currentVersion) ?? entries[0] ?? null;
     const history = entries.filter((item) => item !== current);
@@ -1682,7 +1694,7 @@ function parseTempRuntimeOwnerPid(name) {
 async function existsNonEmptyReadable(targetPath) {
   try {
     await access(targetPath, constants2.R_OK);
-    const info = await stat2(targetPath);
+    const info = await stat3(targetPath);
     return info.isFile() && info.size > 0;
   } catch {
     return false;
@@ -1783,7 +1795,7 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const serverDist = path4.join(pluginRoot, "packages", "server", "dist");
   const canvasDist = path4.join(pluginRoot, "packages", "canvas", "dist");
   const manifestPath = path4.join(mcpDist, "runtime-manifest.json");
-  const manifest = await readFile3(manifestPath, "utf8").then(JSON.parse).catch(() => null);
+  const manifest = await readFile4(manifestPath, "utf8").then(JSON.parse).catch(() => null);
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
   const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
   const releaseMaxAgeMs = options.releaseMaxAgeMs ?? DEFAULT_RELEASE_MAX_AGE_MS;
@@ -1801,7 +1813,7 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const currentLink = path4.join(runtime, "current");
   let installedVersion = null;
   try {
-    installedVersion = JSON.parse(await readFile3(versionFile, "utf8")).version;
+    installedVersion = JSON.parse(await readFile4(versionFile, "utf8")).version;
   } catch {
   }
   const currentStat = await lstat3(currentLink).catch(() => null);
@@ -2087,7 +2099,7 @@ async function resolvePluginKey() {
 }
 async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION, hasUpdate = false } = {}) {
   try {
-    const raw = await readFile3(receiptPath, "utf8");
+    const raw = await readFile4(receiptPath, "utf8");
     const data = JSON.parse(raw);
     return normalizeUpdateReceipt(data, { currentVersion, hasUpdate });
   } catch {
