@@ -82,7 +82,11 @@ test('桥侧源码使用的收发消息类型与指令均在目录中登记', ()
   assert.ok(sources.length > 0, '找不到桥源码');
   const combined = sources.join('\n');
 
-  assert.ok(combined.includes(BRIDGE_CHANNEL), '桥源码必须包含 BRIDGE_CHANNEL 或等价通道字符串');
+  assert.ok(
+    combined.includes(BRIDGE_CHANNEL) ||
+      (/from\s+['"]@miyoo\/schema\/bridge-messages['"]/.test(combined) && /\bBRIDGE_CHANNEL\b/.test(combined)),
+    '桥源码必须包含 BRIDGE_CHANNEL 或等价通道字符串',
+  );
 
   // 1. 提取 signal('...') 与 send({ type: ... }) 发送的消息类型
   const sentPageTypes = new Set();

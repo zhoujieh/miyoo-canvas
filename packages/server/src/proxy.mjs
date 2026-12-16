@@ -20,7 +20,7 @@ const safeAreaVars = {
 };
 
 function loadBridgeScript() {
-  for (const rel of ['./bridge.js', '../bridge.js']) {
+  for (const rel of ['./bridge.js', '../dist/bridge.js', '../bridge.js']) {
     try {
       return readFileSync(new URL(rel, import.meta.url), 'utf8');
     } catch (error) {
