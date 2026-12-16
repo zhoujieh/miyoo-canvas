@@ -85,12 +85,9 @@ export function InlinePinLayer({
       const item = itemsById?.get(pin.id);
       if (!item) return null;
       const identity = resolveAuthorIdentity(item, authorProfile);
-      const pinChangeItem = changeItemsByAnnotationId?.get(pin.id) ?? null;
-      const pinUnified = pinChangeItem ? resolveItemUnifiedDisplay(pinChangeItem) : null;
       const selected = activeId === pin.id;
       return <button key={layout.key} type="button" className="canvas-screen-pin canvas-screen-pin-avatar"
         data-annotation-pin-id={pin.id} data-testid="inline-screen-pin"
-        data-unified-state={pinUnified?.unifiedState || undefined}
         data-nudge={rowHighlight === pin.id || undefined}
         data-selected={selected || undefined}
         data-avoided={layout.avoided || undefined}

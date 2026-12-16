@@ -316,7 +316,7 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
 });
 
-test('Issue #113: Magic UI Rainbow 纯 CSS 彩虹流光组件、按需挂载与无边框元素光效蒙层', () => {
+test('Issue #113: 画板 Magic UI Rainbow 流光与元素 React Bits Aurora WebGL2 无边框柔光蒙层', () => {
   assert.equal(DEFAULT_RAINBOW_STOPS.length, 5);
 
   const inactiveHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: false, variant: 'board' }));
@@ -330,6 +330,6 @@ test('Issue #113: Magic UI Rainbow 纯 CSS 彩虹流光组件、按需挂载与�
     targets: [{ agentId: 'orca-c1', color: '#3B82F6', boardId: 'board-a', selector: '.btn-pay', box: { x: 10, y: 20, w: 120, h: 40, borderRadius: 8 }, active: true }],
   });
   assert.match(elementGlowHtml, /class="agent-element-aurora-inner"/);
-  assert.match(elementGlowHtml, /data-rainbow="true"/);
+  assert.match(elementGlowHtml, /data-aurora-canvas="true"/);
   assert.match(elementGlowHtml, /data-aurora-variant="element"/);
 });
