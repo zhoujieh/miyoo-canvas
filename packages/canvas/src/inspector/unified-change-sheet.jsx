@@ -11,7 +11,7 @@ import {
 } from '../ui/controls';
 import { PanelAlertDialog, PanelShell, Pill, Segmented, ToolButton } from '../ui';
 import { Collapse, MotionList, Crossfade, useAnimatedPanelHeight } from '../ui/motion';
-import { AgentAvatarStack, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
+import { AgentAvatarStack, AgentHoverTrigger, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { CommentComposerBar, CommentEntryCard } from '../review/comment-components';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
@@ -83,8 +83,7 @@ export function ChangeSheetTriggerPill({
       ? (hasChanges ? `${agentSummary} · ${count} 项修改` : `${agentSummary} · 打开修改单`)
       : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
 
-  return <Tooltip placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false} content={tooltipText}>
-    <Pill as="button" type="button"
+  const pill = <Pill as="button" type="button"
       className="workspace-pill workspace-connection change-sheet-trigger"
       data-testid="change-sheet-trigger"
       data-connected={isConnected ? 'true' : 'false'}
@@ -93,11 +92,7 @@ export function ChangeSheetTriggerPill({
       data-has-count={hasChanges ? 'true' : undefined}
       data-icon-only={iconOnly ? 'true' : undefined}
       data-single-icon={singleIcon ? 'true' : undefined}
-      data-mode={mode}
-      aria-label={ariaLabel}
-      aria-expanded={open}
-      aria-controls="unified-change-sheet-popover"
-      onClick={onToggle}>
+      data-mode={mode} aria-label={ariaLabel} aria-expanded={open} aria-controls="unified-change-sheet-popover" onClick={onToggle}>
       {!isConnected ? (
         <span className="workspace-connection-label">服务连接中断</span>
       ) : (
@@ -112,8 +107,11 @@ export function ChangeSheetTriggerPill({
           {hasChanges && <span className="change-sheet-trigger-count">{count} 项修改</span>}
         </span>
       )}
-    </Pill>
-  </Tooltip>;
+    </Pill>;
+  if (isConnected && agentCount > 0) {
+    return <AgentHoverTrigger agents={agents} disabled={!isConnected} sheetOpen={open}>{pill}</AgentHoverTrigger>;
+  }
+  return <Tooltip placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false} content={tooltipText}>{pill}</Tooltip>;
 }
 
 /**

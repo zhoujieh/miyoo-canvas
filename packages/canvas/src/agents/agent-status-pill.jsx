@@ -1,7 +1,8 @@
 import { MotionList, Presence } from '../ui/motion';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Tooltip } from '../ui/controls';
-import { AgentBrandGlyph } from '../ui/icons';
+import { AgentBrandGlyph, Glyph } from '../ui/icons';
+import { projectUrl } from '../canvas/project-path.mjs';
 import { agentAction } from './agent-presence';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { agentAvatarInitial, formatAgentSessionLabels, resolveAgentBrand } from './agent-target.mjs';
@@ -225,4 +226,276 @@ export function AgentStatusPill({
     selectedAgentId={selectedAgentId}
     onSelectAgent={onSelectAgent ?? onFollow}
   />;
+}
+
+const AGENT_REFRESH_THROTTLE_MS = 3000;
+let lastAgentRefreshAt = 0;
+
+/**
+ * 节流触发一次 `/api/agents/refresh`，在悬停胶囊或展开切换列表时同步最新 Orca 会话标题。
+ */
+export function triggerAgentTitlesRefresh(minIntervalMs = AGENT_REFRESH_THROTTLE_MS) {
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return;
+  const now = Date.now();
+  if (now - lastAgentRefreshAt < minIntervalMs) return;
+  lastAgentRefreshAt = now;
+  void fetch(projectUrl('/api/agents/refresh'), { method: 'POST' }).catch(() => {});
+}
+
+export function resetAgentRefreshThrottleForTest() {
+  lastAgentRefreshAt = 0;
+}
+
+function AgentSessionRowContent({ agent, showCheck = false, checked = false }) {
+  const title = agent.sessionTitle || agent.displayName || agent.brandLabel;
+  const working = Boolean(agent.working);
+  const statusLabel = working ? '修改中' : '空闲';
+  return <>
+    <span className="agent-avatar-button agent-avatar-button--sm" data-working={working ? 'true' : undefined} aria-hidden="true">
+      <AgentAvatarFace agent={agent} iconSize={12} />
+    </span>
+    <span className="agent-hover-popover-title">{title}</span>
+    <span className="agent-hover-popover-status" data-working={working ? 'true' : 'false'}>
+      <span className="agent-hover-popover-dot" aria-hidden="true" />
+      <span>{statusLabel}</span>
+    </span>
+    {showCheck && (
+      <span className="agent-send-picker-check" aria-hidden="true">
+        {checked ? <Glyph name="Check" size={12} /> : null}
+      </span>
+    )}
+  </>;
+}
+
+/**
+ * 左下角合体胶囊悬停自定义 Agent 列表面板（150ms 移出宽限，支持滚动与 #101 新建扩展位）。
+ */
+export function AgentHoverTrigger({
+  agents = [],
+  disabled = false,
+  sheetOpen = false,
+  createSlot = null,
+  children,
+}) {
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const rootRef = useRef(null);
+  const leaveTimerRef = useRef(null);
+  const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
+  const canShow = !disabled && !sheetOpen && labeledAgents.length > 0;
+
+  const clearLeaveTimer = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!canShow && hoverOpen) {
+      clearLeaveTimer();
+      setHoverOpen(false);
+    }
+  }, [canShow, hoverOpen]);
+
+  useEffect(() => () => clearLeaveTimer(), []);
+
+  useEffect(() => {
+    if (!hoverOpen) return;
+    const onPointerDown = event => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setHoverOpen(false);
+    };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') setHoverOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [hoverOpen]);
+
+  const handleMouseEnter = () => {
+    if (!canShow) return;
+    clearLeaveTimer();
+    setHoverOpen(true);
+    triggerAgentTitlesRefresh();
+  };
+
+  const handleMouseLeave = () => {
+    clearLeaveTimer();
+    leaveTimerRef.current = setTimeout(() => {
+      leaveTimerRef.current = null;
+      setHoverOpen(false);
+    }, 150);
+  };
+
+  return (
+    <div ref={rootRef} className="agent-hover-trigger"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onClickCapture={() => { clearLeaveTimer(); setHoverOpen(false); }}>
+      {children}
+      <Presence show={canShow && hoverOpen} motion="fast"
+        className="agent-avatar-popover agent-hover-popover"
+        role="region" aria-label="已连接 Agent 会话" data-testid="agent-hover-list">
+        <div className="agent-avatar-popover-list agent-hover-popover-list">
+          {labeledAgents.map(agent => (
+            <div key={agent.agentId} className="agent-hover-popover-row"
+              data-testid="agent-hover-item"
+              data-agent-hover-item={agent.agentId}
+              data-agent-brand={agent.brand || 'fallback'}
+              data-working={agent.working ? 'true' : 'false'}
+              style={{ '--agent-color': agentDisplayColor(agent) }}>
+              <AgentSessionRowContent agent={agent} />
+            </div>
+          ))}
+        </div>
+        {createSlot ? (
+          <div className="agent-hover-popover-footer" data-agent-create-slot="">
+            {createSlot}
+          </div>
+        ) : null}
+      </Presence>
+    </div>
+  );
+}
+
+/**
+ * 发送按钮悬停（250ms）/ 右击（contextmenu）目标 Agent 快捷切换器。
+ */
+export function AgentSendPicker({
+  agents = [],
+  targetAgent = null,
+  canSend = false,
+  placement = 'above',
+  alignment = 'end',
+  onSelectAgent = null,
+  onSendToAgent = null,
+  children,
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef(null);
+  const hoverTimerRef = useRef(null);
+  const leaveTimerRef = useRef(null);
+  const wakeableAgents = useMemo(
+    () => formatAgentSessionLabels(agents).filter(agent => agent.canWake),
+    [agents],
+  );
+  const hasOptions = wakeableAgents.length > 0;
+
+  const clearTimers = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!hasOptions && open) {
+      clearTimers();
+      setOpen(false);
+    }
+  }, [hasOptions, open]);
+
+  useEffect(() => () => clearTimers(), []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = event => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  if (!hasOptions) {
+    return children;
+  }
+
+  const handleMouseEnter = () => {
+    clearTimers();
+    if (open) return;
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      setOpen(true);
+      triggerAgentTitlesRefresh();
+    }, 250);
+  };
+
+  const handleMouseLeave = () => {
+    clearTimers();
+    if (!open) return;
+    leaveTimerRef.current = setTimeout(() => {
+      leaveTimerRef.current = null;
+      setOpen(false);
+    }, 150);
+  };
+
+  const handleContextMenu = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearTimers();
+    setOpen(true);
+    triggerAgentTitlesRefresh();
+  };
+
+  const popoverClass = [
+    'agent-avatar-popover',
+    'agent-hover-popover',
+    'agent-send-picker-popover',
+    placement === 'below' ? 'agent-send-picker-popover--below' : '',
+    alignment === 'end' ? 'agent-send-picker-popover--end' : '',
+  ].filter(Boolean).join(' ');
+
+  return (
+    <span ref={rootRef} className="agent-send-picker-anchor"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onContextMenu={handleContextMenu}
+      onClick={() => { clearTimers(); setOpen(false); }}>
+      {children}
+      <Presence show={open} motion="fast" className={popoverClass}
+        role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"
+        onClick={event => event.stopPropagation()}>
+        <div className="agent-avatar-popover-list agent-hover-popover-list">
+          {wakeableAgents.map(agent => {
+            const isSelected = targetAgent?.agentId === agent.agentId;
+            return (
+              <button key={agent.agentId} type="button" role="menuitem"
+                className="agent-avatar-popover-item agent-hover-popover-row agent-send-picker-item"
+                data-testid="agent-send-option"
+                data-agent-pick={agent.agentId}
+                data-agent-brand={agent.brand || 'fallback'}
+                data-target-selected={isSelected ? 'true' : undefined}
+                style={{ '--agent-color': agentDisplayColor(agent) }}
+                onClick={event => {
+                  event.stopPropagation();
+                  clearTimers();
+                  setOpen(false);
+                  if (canSend && onSendToAgent) onSendToAgent(agent);
+                  else onSelectAgent?.(agent);
+                }}>
+                <AgentSessionRowContent agent={agent} showCheck checked={isSelected} />
+              </button>
+            );
+          })}
+        </div>
+      </Presence>
+    </span>
+  );
 }
