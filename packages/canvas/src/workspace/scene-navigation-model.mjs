@@ -1,0 +1,70 @@
+/**
+ * 画板工作区「场景导航」领域的纯逻辑函数（零读写副作用）。
+ */
+
+/**
+ * 解析工作区初始应聚焦的场景分组 ID：
+ * URL 地址参数 > 代理接入恢复目标 > 已保存相机场景 > 模型默认分组。
+ */
+export function resolveInitialSceneId({
+  requestedSceneId = null,
+  entries = [],
+  resumeBoardId = null,
+  savedSceneId = null,
+  model = null,
+} = {}) {
+  if (requestedSceneId && entries.some(entry => entry.id === requestedSceneId)) {
+    return requestedSceneId;
+  }
+  if (resumeBoardId && model) {
+    if (savedSceneId && model.scene(savedSceneId)?.boards?.some(item => item.id === resumeBoardId)) {
+      return savedSceneId;
+    }
+    const groupId = model.groupOf(resumeBoardId);
+    if (groupId && entries.some(entry => entry.id === groupId)) {
+      return groupId;
+    }
+  }
+  return savedSceneId ?? model?.initialGroup;
+}
+
+/**
+ * 解析场景切换或初始进入时应默认选中的第一块画板 ID。
+ */
+export function resolveFirstBoardId(scene, focusBoardId = null) {
+  if (focusBoardId && scene?.boards?.some(board => board.id === focusBoardId)) {
+    return focusBoardId;
+  }
+  return scene?.boards?.[0]?.id;
+}
+
+/**
+ * 查找 Agent 当前所在画板或场景对应的导航分组条目。
+ */
+export function resolveAgentScene(agent, entries = [], model = null) {
+  const targetId = (agent?.boardId ? model?.groupOf(agent.boardId) : null) ?? agent?.sceneId;
+  return entries.find(item => item.id === targetId);
+}
+
+function axisLocateOffset(start, size, min, max) {
+  if (size > max - min - 24) return (min + max - size) / 2 - start;
+  return Math.max(min + 12 - start, Math.min(0, max - 12 - start - size));
+}
+
+/**
+ * 计算将画板内选中元素完整移入可见视口所需的画布相机平移量。
+ */
+export function computeElementLocatePan({ elementRect, boardRect, viewport, bounds } = {}) {
+  if (!elementRect || !boardRect || !viewport || !viewport.w || !viewport.h || !bounds) {
+    return { dx: 0, dy: 0 };
+  }
+  const { x, y, w, h } = elementRect;
+  const left = boardRect.left + x * boardRect.width / viewport.w;
+  const top = boardRect.top + y * boardRect.height / viewport.h;
+  const width = w * boardRect.width / viewport.w;
+  const height = h * boardRect.height / viewport.h;
+  return {
+    dx: axisLocateOffset(left, width, bounds.left, bounds.right),
+    dy: axisLocateOffset(top, height, bounds.top, bounds.bottom),
+  };
+}

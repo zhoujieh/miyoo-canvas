@@ -1,0 +1,319 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  computeElementLocatePan,
+  resolveAgentScene,
+  resolveFirstBoardId,
+  resolveInitialSceneId,
+} from '../src/workspace/scene-navigation-model.mjs';
+import {
+  collectCspFrameOrigins,
+  resolveDirectPromptNext,
+  resolveNextSelectedBoardIds,
+  shouldClearDirectPrompt,
+} from '../src/workspace/selection-mode-model.mjs';
+import {
+  resolveCanvasRestoreTarget,
+  resolveEscapeInspectorPlan,
+  resolveOverlayVisibilityAction,
+  resolveScenePanelToggle,
+} from '../src/workspace/panel-toggles-model.mjs';
+import {
+  enrichChangeSheetAgents,
+  resolveActiveTargetAgentId,
+  resolveDispatchDecision,
+  selectActiveChangeItems,
+  selectElementDeliverableItemIds,
+} from '../src/workspace/agent-selection-model.mjs';
+import {
+  addBoardIdToSet,
+  collectSuppressedAnnotationBoardIds,
+  filterRemainingPendingStyleItems,
+  pickRefreshTargetSceneId,
+  removeBoardIdFromSet,
+} from '../src/workspace/board-refresh-model.mjs';
+
+test('scene-navigation-model: 初始场景优先级、默认画板与元素视口居中平移', () => {
+  const entries = [{ id: 'flow-a', title: '流程 A' }, { id: 'flow-b', title: '流程 B' }];
+  const model = {
+    initialGroup: 'flow-a',
+    scene: id => (id === 'flow-b' ? { boards: [{ id: 'b2' }, { id: 'b3' }] } : { boards: [{ id: 'b1' }] }),
+    groupOf: boardId => (boardId === 'b2' || boardId === 'b3' ? 'flow-b' : 'flow-a'),
+  };
+
+  assert.equal(resolveInitialSceneId({
+    requestedSceneId: 'flow-b',
+    entries,
+    resumeBoardId: 'b1',
+    savedSceneId: 'flow-a',
+    model,
+  }), 'flow-b');
+
+  assert.equal(resolveInitialSceneId({
+    requestedSceneId: 'missing',
+    entries,
+    resumeBoardId: 'b2',
+    savedSceneId: 'flow-b',
+    model,
+  }), 'flow-b');
+
+  assert.equal(resolveInitialSceneId({
+    requestedSceneId: null,
+    entries,
+    resumeBoardId: 'b2',
+    savedSceneId: 'flow-a',
+    model,
+  }), 'flow-b');
+
+  assert.equal(resolveInitialSceneId({
+    requestedSceneId: null,
+    entries,
+    resumeBoardId: null,
+    savedSceneId: null,
+    model,
+  }), 'flow-a');
+
+  assert.equal(resolveFirstBoardId({ boards: [{ id: 'b1' }, { id: 'b2' }] }, 'b2'), 'b2');
+  assert.equal(resolveFirstBoardId({ boards: [{ id: 'b1' }, { id: 'b2' }] }, 'missing'), 'b1');
+  assert.equal(resolveAgentScene({ boardId: 'b3', sceneId: 'flow-a' }, entries, model)?.id, 'flow-b');
+
+  // 元素超出右边界时左移，元素比视口宽时居中，缺少尺寸时返回零偏移
+  assert.deepEqual(computeElementLocatePan({
+    elementRect: { x: 300, y: 100, w: 80, h: 40 },
+    boardRect: { left: 100, top: 50, width: 400, height: 800 },
+    viewport: { w: 400, h: 800 },
+    bounds: { left: 0, right: 420, top: 0, bottom: 700 },
+  }), { dx: -72, dy: 0 });
+
+  assert.deepEqual(computeElementLocatePan({
+    elementRect: { x: 0, y: 0, w: 500, h: 100 },
+    boardRect: { left: 100, top: 50, width: 500, height: 100 },
+    viewport: { w: 500, h: 100 },
+    bounds: { left: 0, right: 400, top: 0, bottom: 400 },
+  }), { dx: -150, dy: 0 });
+
+  assert.deepEqual(computeElementLocatePan({ elementRect: null }), { dx: 0, dy: 0 });
+});
+
+test('selection-mode-model: 画板选区、直连提示保留/清除条件与初始 CSP 代理源提取', () => {
+  assert.deepEqual(resolveNextSelectedBoardIds(['b1', 'b1', 'b2']), ['b1', 'b2']);
+  assert.deepEqual(resolveNextSelectedBoardIds('b2', {
+    currentSelectedIds: ['b1'],
+    mode: 'preview',
+    shiftKey: true,
+  }), ['b1', 'b2']);
+  assert.deepEqual(resolveNextSelectedBoardIds('b2', {
+    currentSelectedIds: ['b1'],
+    mode: 'edit',
+    shiftKey: true,
+  }), ['b2']);
+  assert.deepEqual(resolveNextSelectedBoardIds(null), []);
+
+  const busyPrompt = { boardId: 'b1', kind: 'loopback', busy: true };
+  const idlePrompt = { boardId: 'b1', kind: 'loopback', busy: false };
+  assert.equal(resolveDirectPromptNext({ prevPrompt: busyPrompt, nextPrompt: idlePrompt, boardId: 'b1' }), busyPrompt);
+  assert.equal(resolveDirectPromptNext({ prevPrompt: busyPrompt, nextPrompt: null, boardId: 'b2' }), null);
+
+  const boards = new Map([
+    ['b1', { id: 'b1', source: { kind: 'url', url: 'http://localhost:3000/' } }],
+    ['b2', { id: 'b2', source: { kind: 'url', service: 'web' } }],
+  ]);
+  assert.equal(shouldClearDirectPrompt({
+    directPrompt: busyPrompt,
+    boards,
+    sceneBoards: [{ id: 'b1' }],
+    frameReady: true,
+  }), false);
+  assert.equal(shouldClearDirectPrompt({
+    directPrompt: idlePrompt,
+    boards,
+    sceneBoards: [{ id: 'b2' }],
+    frameReady: false,
+  }), true);
+  assert.equal(shouldClearDirectPrompt({
+    directPrompt: idlePrompt,
+    boards,
+    sceneBoards: [{ id: 'b1' }],
+    frameReady: true,
+  }), true);
+  assert.equal(shouldClearDirectPrompt({
+    directPrompt: { boardId: 'b2', busy: false },
+    boards,
+    sceneBoards: [{ id: 'b2' }],
+    runtimeServices: new Map([['web', { id: 'web', proxy: true, origin: 'http://localhost:3000' }]]),
+    frameReady: false,
+  }), true);
+
+  const origins = collectCspFrameOrigins([
+    { id: 's1', proxy: true, proxyOrigin: 'http://127.0.0.1:4100' },
+    { id: 's2', proxy: false, proxyOrigin: 'http://127.0.0.1:4200' },
+    { id: 's3', proxy: true },
+  ]);
+  assert.deepEqual([...origins], ['http://127.0.0.1:4100']);
+});
+
+test('panel-toggles-model: 场景栏开关、浮层动作、Escape 决策与撤销仲裁', () => {
+  assert.deepEqual(resolveScenePanelToggle({ drawerLayout: true }), { kind: 'drawer' });
+  assert.deepEqual(resolveScenePanelToggle({ drawerLayout: false, overlays: false, scenesExpanded: false }), {
+    kind: 'desktop-show-workspace',
+    nextExpanded: true,
+  });
+  assert.deepEqual(resolveScenePanelToggle({ drawerLayout: false, overlays: true, temporaryScenes: true, scenesExpanded: false }), {
+    kind: 'desktop-set-expanded',
+    nextExpanded: false,
+  });
+  assert.deepEqual(resolveScenePanelToggle({ drawerLayout: false, overlays: true, temporaryScenes: false, scenesExpanded: true }), {
+    kind: 'desktop-set-expanded',
+    nextExpanded: false,
+  });
+
+  assert.equal(resolveOverlayVisibilityAction({ temporaryScenes: true, drawerLayout: false }), 'hide-overlays');
+  assert.equal(resolveOverlayVisibilityAction({ temporaryScenes: true, drawerLayout: true }), 'toggle-overlays');
+
+  assert.deepEqual(resolveEscapeInspectorPlan({ changeSheetOpen: true, mode: 'preview' }), {
+    action: 'close-change-sheet',
+    handled: true,
+  });
+  assert.deepEqual(resolveEscapeInspectorPlan({ mode: 'preview', selectedCount: 2, inspectorOpen: true }), {
+    action: 'clear-multi-selection',
+    handled: true,
+  });
+  assert.deepEqual(resolveEscapeInspectorPlan({ mode: 'preview', selectedCount: 1, inspectorOpen: false }), {
+    action: 'noop',
+    handled: false,
+  });
+  assert.deepEqual(resolveEscapeInspectorPlan({ mode: 'edit', selectedCount: 1, inspectorOpen: true }), {
+    action: 'exit-non-preview-mode',
+    clearBoard: true,
+    handled: true,
+  });
+
+  assert.equal(resolveCanvasRestoreTarget({ historyPending: true }), 'busy');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: undefined, hasStyleElement: true, mode: 'edit' }), 'styles');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: undefined, hasStyleElement: true, mode: 'preview' }), 'history');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 5, historyOrder: 3 }), 'boardMoves');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 2, historyOrder: 3 }), 'history');
+});
+
+test('agent-selection-model: 目标过滤、派单路由决策、元素可派发筛选与标题补充', () => {
+  const wakeableAgents = [
+    { agentId: 'a1', canWake: true, working: true, boardId: 'b1', sceneId: 'flow-a', agentType: 'claude' },
+    { agentId: 'a2', canWake: true, working: false, boardId: 'b2', sceneId: 'flow-b', agentType: 'codex' },
+  ];
+  assert.equal(resolveActiveTargetAgentId('a2', wakeableAgents), 'a2');
+  assert.equal(resolveActiveTargetAgentId('gone', wakeableAgents), null);
+
+  const items = [
+    { id: 'style:b1::.btn::color', kind: 'style', sceneId: 'b1', selector: '.btn', route: '/', status: 'pending' },
+    { id: 'style:b1::.btn::bg', kind: 'style', sceneId: 'b1', selector: '.btn', route: '/other', status: 'pending' },
+    { id: 'comment:c1', kind: 'comment', sceneId: 'b1', status: 'verified' },
+    { id: 'comment:c2', kind: 'comment', sceneId: 'b2', status: 'pending', removedFromSource: true },
+  ];
+  assert.deepEqual(selectActiveChangeItems(items).map(i => i.id), [
+    'style:b1::.btn::color',
+    'style:b1::.btn::bg',
+  ]);
+  assert.deepEqual(selectElementDeliverableItemIds({
+    items,
+    sceneId: 'b1',
+    selector: '.btn',
+    route: '/',
+  }), ['style:b1::.btn::color']);
+
+  assert.equal(resolveDispatchDecision({
+    sourceItems: items,
+    itemIds: ['style:b1::.btn::color'],
+    mergedAgents: wakeableAgents,
+    wakeableAgents,
+    requestedAgentId: 'a2',
+  }).targetAgentId, 'a2');
+
+  assert.equal(resolveDispatchDecision({
+    sourceItems: [{ id: 'c', kind: 'comment', sceneId: 'b9', status: 'pending' }],
+    mergedAgents: wakeableAgents,
+    wakeableAgents,
+  }).kind, 'pick');
+
+  assert.equal(resolveDispatchDecision({
+    sourceItems: items,
+    mergedAgents: [],
+    wakeableAgents: [],
+    bindingSummary: { bound: true, explicit: true, agentId: 'legacy-1' },
+  }).kind, 'notify_legacy');
+
+  assert.equal(resolveDispatchDecision({
+    sourceItems: items,
+    mergedAgents: [],
+    wakeableAgents: [],
+  }).kind, 'no_agent');
+
+  const enriched = enrichChangeSheetAgents([{
+    agentId: 'a1',
+    boardId: 'b1',
+    lastBoardId: 'b2',
+  }], {
+    entries: [{ id: 'flow-a', title: '流程 A' }, { id: 'flow-b', title: '流程 B' }],
+    model: {
+      groupOf: id => (id === 'b1' ? 'flow-a' : 'flow-b'),
+      boards: new Map([['b1', { title: '首页' }], ['b2', { title: '详情页' }]]),
+      scenes: [],
+    },
+  });
+  assert.deepEqual(enriched[0], {
+    agentId: 'a1',
+    boardId: 'b1',
+    lastBoardId: 'b2',
+    boardTitle: '首页',
+    sceneTitle: '流程 A',
+    lastBoardTitle: '详情页',
+    lastSceneTitle: '流程 B',
+  });
+});
+
+test('board-refresh-model: 刷新集合引用稳定、抑制画板计算、目标画板与待发送样式过滤', () => {
+  const initial = new Set(['b1']);
+  assert.equal(addBoardIdToSet(initial, 'b1'), initial);
+  const added = addBoardIdToSet(initial, 'b2');
+  assert.deepEqual([...added], ['b1', 'b2']);
+  assert.equal(removeBoardIdFromSet(added, 'missing'), added);
+  assert.deepEqual([...removeBoardIdFromSet(added, 'b1')], ['b2']);
+
+  const suppressed = collectSuppressedAnnotationBoardIds({
+    refreshingBoardIds: new Set(['b-refresh']),
+    agents: [
+      { boardId: 'b-edit', action: 'editing' },
+      { boardId: 'b-idle', action: 'idle' },
+    ],
+    changeItems: [
+      { sceneId: 'b-notified', status: 'notified' },
+      { boardId: 'b-acked', status: 'acked' },
+      { sceneId: 'b-removed', status: 'notified', removedFromSource: true },
+      { sceneId: 'b-pending', status: 'pending' },
+    ],
+  });
+  assert.deepEqual([...suppressed].sort(), ['b-acked', 'b-edit', 'b-notified', 'b-refresh']);
+
+  assert.equal(pickRefreshTargetSceneId({
+    boardId: 'b-selected',
+    sceneBoards: [{ id: 'b1' }, { id: 'b2' }],
+    changeItems: [{ sceneId: 'b2', status: 'done' }],
+  }), 'b-selected');
+  assert.equal(pickRefreshTargetSceneId({
+    boardId: null,
+    sceneBoards: [{ id: 'b1' }, { id: 'b2' }],
+    changeItems: [{ sceneId: 'b2', status: 'done' }],
+  }), 'b2');
+  assert.equal(pickRefreshTargetSceneId({
+    boardId: null,
+    sceneBoards: [{ id: 'b1' }, { id: 'b2' }],
+    changeItems: [],
+  }), 'b1');
+
+  assert.deepEqual(filterRemainingPendingStyleItems([
+    { id: '1', kind: 'style', sceneId: 'b1', status: 'pending', deliveredRevision: 0 },
+    { id: '2', kind: 'style', sceneId: 'b1', status: 'pending', deliveredRevision: 0 },
+    { id: '3', kind: 'style', sceneId: 'b1', status: 'pending', deliveredRevision: 1 },
+    { id: '4', kind: 'comment', sceneId: 'b1', status: 'pending' },
+    { id: '5', kind: 'style', sceneId: 'b2', status: 'pending', deliveredRevision: 0 },
+  ], { sceneId: 'b1', excludedItemId: '1' }).map(i => i.id), ['2']);
+});
