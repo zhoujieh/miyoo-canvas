@@ -476,11 +476,7 @@ export async function start(options = {}) {
       return inspected.title ?? extractOrcaSessionTitle(inspected.data, sessionId);
     };
     const resolveSessionTitles = typeof hostAdapter?.listSessionTitles === 'function'
-      ? async () => {
-        if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
-        const listed = await hostAdapter.listSessionTitles();
-        return listed?.ok ? listed.titles : null;
-      }
+      ? async () => (hostAdapter.name && hostAdapter.name !== 'orca' ? null : ((await hostAdapter.listSessionTitles())?.titles ?? null))
       : null;
     const events = projectEvents(descDir, { projectId: meta.projectId, resolveSessionTitle, resolveSessionTitles });
     const media = createReviewMedia({
@@ -692,12 +688,8 @@ export async function start(options = {}) {
       return json(response, status, body, headers);
     }
     if (subpath === '/api/agents/refresh') {
-      if (request.method !== 'POST') {
-        return json(response, 405, { message: '请求方法不受支持' }, { Allow: 'POST' });
-      }
-      if (request.headers.origin !== undefined && request.headers.origin !== origin) {
-        return json(response, 403, { message: 'Origin 不匹配' });
-      }
+      if (request.method !== 'POST') return json(response, 405, { message: '请求方法不受支持' }, { Allow: 'POST' });
+      if (request.headers.origin !== undefined && request.headers.origin !== origin) return json(response, 403, { message: 'Origin 不匹配' });
       const result = await rt.events.agents.refreshSessionTitles();
       return json(response, 200, { ok: true, ...result, ...rt.events.agents.snapshot() });
     }
