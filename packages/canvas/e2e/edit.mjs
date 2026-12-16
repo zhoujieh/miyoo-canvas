@@ -277,14 +277,36 @@ try {
     await b.wait(addedPin);
     await clickProjected(addedPin);
     await visibleText('.canvas-inline-card', 'P3 回复');
+    const clickDialogButton = async label => {
+      await waitFor(async () => {
+        const point = await b.evaluate(targetLabel => {
+          const btn = [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent?.trim() === targetLabel);
+          if (!btn) return null;
+          const rect = btn.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return null;
+          return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+        }, label);
+        if (!point) return false;
+        await b.mouse('mouseMoved', ...point, 'none');
+        const hits = await b.evaluate((targetLabel, x, y) => new Promise(resolve => requestAnimationFrame(() => {
+          const hit = document.elementFromPoint(x, y)?.closest('button');
+          resolve(Boolean(hit && hit.closest('dialog[open]') && hit.textContent?.trim() === targetLabel));
+        })), label, ...point);
+        if (!hits) return false;
+        await b.clickAt(...point);
+        return true;
+      }, `确认弹窗按钮「${label}」可悬停并点击`);
+    };
     await noteAction('删除');
     await b.wait('dialog[open]');
-    await b.key('Escape');
-    await waitFor(async () => !(await b.query('dialog[open]')), 'Esc 关闭删除对话框');
+    await visibleText('dialog[open]', '删除评论？');
+    await clickDialogButton('取消');
+    await waitFor(async () => !(await b.query('dialog[open]')), '点击取消关闭删除对话框');
     assert.equal((await parse(annotations)).items.length, 3);
     await noteAction('删除');
-    await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent === '删除').focus());
-    await b.key('Enter');
+    await b.wait('dialog[open]');
+    await visibleText('dialog[open]', '删除评论？');
+    await clickDialogButton('删除');
     await waitFor(async () => (await parse(annotations)).items.length === 2, '删除评论');
     assert.equal(await rawRead(annotations), testNotes);
     await waitFor(async () => !(await b.query('dialog[open]')), '删除后关闭对话框');

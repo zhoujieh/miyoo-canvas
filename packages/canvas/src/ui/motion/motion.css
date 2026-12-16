@@ -55,6 +55,8 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
 :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]) {
   opacity: 1;
   transform: var(--motion-to);
+  /* 顶层弹出层虽脱离普通堆叠上下文，但仍沿 DOM 树继承祖先的 pointer-events: none。 */
+  pointer-events: auto;
   transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 [popover][role="tooltip"], [popover]:has([role="tooltip"]) {

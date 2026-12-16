@@ -659,3 +659,39 @@ test('#71 评论就地直发快捷键优先级（Enter 交给 Agent / Cmd+Enter 
   assert.match(restoredCartHtml, /data-annotation-pin-id="n-home"/);
   assert.match(restoredCartHtml, /data-testid="inline-comment-bubble"/);
 });
+
+test('删除评论与删除回复确认弹窗在 pointer-events: none 舞台内仍可恢复点击响应（Refs #90）', async () => {
+  const { InlineReviewOverlay } = await loadBundledModule('src/review/inline-review.jsx');
+  const note = { id: 'n-del', scene: 'cart', text: '待删除评论', status: 'open', author: '阿杰', createdAt: 1 };
+  const baseProps = {
+    visible: true,
+    pins: [{ id: 'n-del', scene: 'cart', x: 100, y: 120 }],
+    itemsById: new Map([[note.id, note]]),
+    activeNote: note,
+    activePoint: { x: 100, y: 120 },
+    bounds: { left: 0, top: 0, right: 900, bottom: 700 },
+    authorProfile: { name: '阿杰', avatarId: 'avatar-1', avatarUrl: '' },
+  };
+
+  const commentDialogHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    ...baseProps,
+    removeTarget: { id: 'n-del' },
+  }));
+  assert.match(commentDialogHtml, /role="alertdialog"/);
+  assert.match(commentDialogHtml, /删除评论？/);
+  assert.match(commentDialogHtml, /取消/);
+  assert.match(commentDialogHtml, /删除/);
+
+  const replyDialogHtml = renderToStaticMarkup(React.createElement(InlineReviewOverlay, {
+    ...baseProps,
+    removeTarget: { id: 'n-del', replyId: 'r-1' },
+  }));
+  assert.match(replyDialogHtml, /role="alertdialog"/);
+  assert.match(replyDialogHtml, /删除回复？/);
+
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  assert.match(
+    motionCss,
+    /:is\(\[popover\]:popover-open,\s*dialog\.ui-dialog\[open\],\s*dialog\.ui-drawer\[open\]\)\s*\{[^}]*pointer-events:\s*auto;/,
+  );
+});

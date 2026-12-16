@@ -227,13 +227,41 @@ try {
     await waitGone(inline);
     const edited = before.replace('"原回复内容"', '"已在行内编辑"');
     assert.equal(await currentSource(), edited);
+    const clickDialogButton = async label => {
+      await waitFor(async () => {
+        const point = await b.evaluate(targetLabel => {
+          const btn = [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent?.trim() === targetLabel);
+          if (!btn) return null;
+          const rect = btn.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return null;
+          return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+        }, label);
+        if (!point) return false;
+        await b.mouse('mouseMoved', ...point, 'none');
+        const hits = await b.evaluate((targetLabel, x, y) => new Promise(resolve => requestAnimationFrame(() => {
+          const hit = document.elementFromPoint(x, y)?.closest('button');
+          resolve(Boolean(hit && hit.closest('dialog[open]') && hit.textContent?.trim() === targetLabel));
+        })), label, ...point);
+        if (!hits) return false;
+        await b.clickAt(...point);
+        return true;
+      }, `确认弹窗按钮「${label}」可悬停并点击`);
+    };
+
     await openMenu(more(second.id));
     await b.key('End');
     await b.key('Enter');
     await b.wait(dialog);
     assert.match(await b.text(dialog), /删除回复？/);
-    await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent === '删除').focus());
+    await clickDialogButton('取消');
+    await waitGone(dialog);
+    assert.equal((await getReplies()).length, 2, '取消删除回复后保留原回复');
+    await openMenu(more(second.id));
+    await b.key('End');
     await b.key('Enter');
+    await b.wait(dialog);
+    assert.match(await b.text(dialog), /删除回复？/);
+    await clickDialogButton('删除');
     await waitFor(async () => (await getReplies()).length === 1, '删除第二条回复');
     await waitGone(dialog);
     const expected = JSON.parse(edited);
@@ -379,7 +407,15 @@ try {
     await b.key('End');
     await b.key('Enter');
     await b.wait(dialog);
-    await b.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find(node => node.textContent === '删除').click());
+    assert.match(await b.text(dialog), /删除回复？/);
+    await clickDialogButton('取消');
+    await waitGone(dialog);
+    await openMenu(more(saved.id));
+    await b.key('End');
+    await b.key('Enter');
+    await b.wait(dialog);
+    assert.match(await b.text(dialog), /删除回复？/);
+    await clickDialogButton('删除');
     await waitFor(async () => !(await readdir(media)).length, '视频磁盘回收');
     assert.equal((await fetch(app.origin + location)).status, 404);
     await waitGone(dialog);
