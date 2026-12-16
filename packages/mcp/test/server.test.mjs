@@ -1118,4 +1118,18 @@ test('miyoo_upsert_board 自动规整已登记服务 URL 并透出直连/未登�
     missingService.warnings?.some(item => item.code === 'SERVICE_UNREGISTERED' && item.level === 'warning'),
     JSON.stringify(missingService),
   );
+
+  // 5) miyoo_upsert_board 支持 radius: 0 呈现直角及传 null 恢复默认。
+  const sharpBoard = await c.tool('miyoo_upsert_board', {
+    boardId: 'poster-sharp',
+    title: '直角海报',
+    device: { w: 600, h: 900 },
+    radius: 0,
+  });
+  assert.equal(sharpBoard.board.radius, 0);
+  const resetBoard = await c.tool('miyoo_upsert_board', {
+    boardId: 'poster-sharp',
+    radius: null,
+  });
+  assert.equal(Object.hasOwn(resetBoard.board, 'radius'), false);
 });

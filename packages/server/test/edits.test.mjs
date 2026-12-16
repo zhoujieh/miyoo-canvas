@@ -656,3 +656,20 @@ test('canvas 支持批量更新画板设备、批量删除画板及连线并完�
   assert.deepEqual(afterRestore.body.data.scenes.map(item => item.id), snapshotBeforeDelete.scenes.map(item => item.id));
   assert.deepEqual(afterRestore.body.data.links.map(item => item.id), snapshotBeforeDelete.links.map(item => item.id));
 });
+
+test('画板 PATCH 支持自定义圆角（含 0 与 null 恢复默认），负数或非数字拒绝', async t => {
+  const { get, send } = await fixture(t);
+  const res0 = await send('canvas', (await get()).etags.canvas, { scene, changes: { radius: 0 } });
+  assert.equal(res0.status, 200);
+  assert.equal(res0.body.data.scenes.find(item => item.id === scene).radius, 0);
+
+  const resReset = await send('canvas', res0.body.etag, { scene, changes: { radius: null } });
+  assert.equal(resReset.status, 200);
+  assert.equal(Object.hasOwn(resReset.body.data.scenes.find(item => item.id === scene), 'radius'), false);
+
+  const badNeg = await send('canvas', resReset.body.etag, { scene, changes: { radius: -4 } });
+  assert.equal(badNeg.status, 422);
+
+  const badStr = await send('canvas', resReset.body.etag, { scene, changes: { radius: '10px' } });
+  assert.equal(badStr.status, 422);
+});
