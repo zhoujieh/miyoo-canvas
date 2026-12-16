@@ -277,6 +277,7 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   const iconOnly = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-icon-only="true"]');
   const singleIcon = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-single-icon="true"]');
   const hasCount = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-has-count="true"]');
+  const triggerHover = blockFor(sheetCss, '.workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"])');
   const toast = blockFor(workspaceCss, '.workspace-toast');
   assert.equal(trigger.get('block-size'), connection.get('block-size'));
   assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
@@ -285,6 +286,11 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   assert.equal(singleIcon.get('inline-size'), 'var(--field-height)');
   assert.equal(hasCount.get('padding-inline'), '4px 10px');
   assert.equal(hasCount.get('gap'), '6px');
+  assert.equal(triggerHover.get('background-color'), 'var(--glass-surface)');
+  assert.equal(triggerHover.get('color'), 'var(--colors-text)');
+  assert.equal(triggerHover.get('box-shadow'), 'var(--elevation-float)');
+  assert.equal(triggerHover.get('transform'), 'none');
+  assert.doesNotMatch(shellCss, /\.workspace-connection\.change-sheet-trigger[^{]*:hover/);
   assert.equal(toast.get('padding'), '6px 14px');
   assert.doesNotMatch(shellCss, /\.change-sheet-trigger-count::before/);
   assert.doesNotMatch(shellCss, /\.review-row\[data-selected\]::before/);

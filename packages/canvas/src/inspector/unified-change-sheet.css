@@ -35,8 +35,10 @@
 }
 
 .workspace .change-sheet-trigger:is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"]) {
-  background-color: color-mix(in srgb, var(--glass-surface) 92%, var(--colors-text) 8%);
+  background-color: var(--glass-surface);
   color: var(--colors-text);
+  box-shadow: var(--elevation-float);
+  transform: none;
 }
 
 .change-sheet-trigger-content {

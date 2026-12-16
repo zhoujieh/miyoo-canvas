@@ -659,11 +659,6 @@ html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-c
   border-radius: var(--rounded-full);
   background: var(--colors-danger);
 }
-.workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover {
-  background-color: color-mix(in srgb, var(--fill-hover), var(--glass-surface));
-  box-shadow: var(--elevation-float);
-  transform: none;
-}
 .workspace-toast-action.ui-button {
   color: var(--colors-inspect);
 }
