@@ -6,7 +6,7 @@ const maxBytes = 16 * 1024;
 const palette = ['#7c3aed', '#0369a1', '#047857', '#be185d', '#b45309', '#4338ca', '#b91c1c', '#0e7490'];
 const actions = ['thinking', 'generating', 'editing', 'reviewing', 'queued', 'done', 'idle'];
 const fields = [
-  'agentId', 'name', 'color', 'agentType', 'sceneId', 'boardId',
+  'agentId', 'name', 'color', 'agentType', 'sessionTitle', 'sceneId', 'boardId',
   'x', 'y', 'action', 'label', 'ttlMs',
   'selector', 'itemId', 'batchId', 'route', 'anchor',
 ];
@@ -32,7 +32,7 @@ function validate(input) {
     throw new PresenceError(422, '光标状态字段无效');
   }
   const {
-    agentId, name, color, agentType, sceneId, boardId, x, y,
+    agentId, name, color, agentType, sessionTitle, sceneId, boardId, x, y,
     action = 'editing', label, ttlMs = 12000,
     selector, itemId, batchId, route, anchor,
   } = input;
@@ -44,8 +44,10 @@ function validate(input) {
   );
   const cleanName = sanitizeDisplayName(name, 40);
   const cleanType = agentType === undefined || agentType === null ? undefined : sanitizeDisplayName(agentType, 64);
+  const cleanSessionTitle = sessionTitle === undefined || sessionTitle === null ? undefined : sanitizeDisplayName(sessionTitle, 60);
   if (!validAgentId(agentId) || !chars(name, 1, 40) || !cleanName ||
       (agentType !== undefined && agentType !== null && (!chars(agentType, 1, 64) || !cleanType)) ||
+      (sessionTitle !== undefined && sessionTitle !== null && typeof sessionTitle !== 'string') ||
       (color !== undefined && (typeof color !== 'string' || !/^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color))) ||
       (sceneId !== undefined && !chars(sceneId, 1, 128)) || (boardId !== undefined && !chars(boardId, 1, 128)) ||
       (selector !== undefined && !chars(selector, 1, 512)) || (itemId !== undefined && !chars(itemId, 1, 128)) ||
@@ -61,6 +63,7 @@ function validate(input) {
     name: cleanName,
     color: color ?? palette[hash % palette.length],
     ...(cleanType ? { agentType: cleanType } : {}),
+    ...(cleanSessionTitle ? { sessionTitle: cleanSessionTitle } : {}),
     sceneId,
     boardId,
     x,

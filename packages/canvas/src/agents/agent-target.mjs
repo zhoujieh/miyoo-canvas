@@ -11,6 +11,12 @@ function sanitizeAgentLabel(raw) {
   return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
 }
 
+function sanitizeSessionTitle(raw, maxLen = 60) {
+  const cleaned = sanitizeAgentLabel(raw).replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+  return [...cleaned].slice(0, maxLen).join('');
+}
+
 /**
  * 根据 MCP clientInfo.name / agentType / name 识别 Agent 品牌，认不出时返回清洗后的名称兜底。
  */
@@ -202,6 +208,7 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
       agentType: conn.agentType ?? live?.agentType ?? null,
       name: conn.name || live?.name || conn.agentId,
       color: conn.color ?? live?.color,
+      sessionTitle: live?.sessionTitle || conn.sessionTitle || null,
       canWake: Boolean(conn.canWake),
       working: Boolean(live && live.action !== 'idle'),
     });
@@ -212,6 +219,7 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
     merged.push({
       ...live,
       agentType: live.agentType ?? null,
+      sessionTitle: live.sessionTitle ?? null,
       canWake: false,
       working: live.action !== 'idle',
     });
@@ -221,7 +229,7 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
 }
 
 /**
- * 为同品牌多会话 Agent 补充区分用序号，并只保留品牌名与精简画板/状态目标（不展示会话标题）。
+ * 为同品牌多会话 Agent 补充区分用序号，并保留品牌名、会话标题与精简画板/状态目标。
  */
 export function formatAgentSessionLabels(agents = []) {
   const resolved = agents.map(agent => resolveAgentBrand(agent));
@@ -238,12 +246,14 @@ export function formatAgentSessionLabels(agents = []) {
     const displayName = count > 1 ? `${label} #${nextIndex}` : label;
     const activeTarget = agent?.boardTitle || agent?.sceneTitle || null;
     const recentTarget = agent?.lastBoardTitle || agent?.lastSceneTitle || null;
+    const sessionTitle = sanitizeSessionTitle(agent?.sessionTitle);
     return {
       ...agent,
       brand,
       brandLabel: label,
       displayName,
       sessionIndex: count > 1 ? nextIndex : null,
+      sessionTitle,
       activeTarget,
       recentTarget,
     };

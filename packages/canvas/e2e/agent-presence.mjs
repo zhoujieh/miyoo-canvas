@@ -221,6 +221,76 @@ try {
     await waitFor(async () => !await b.query(pill(local)) && !await b.query(pill(reviewer)), 'DELETE 清除两位 Agent');
     await waitFor(async () => !await b.query(status) && !await b.query(cursor(remote)), 'TTL 清除最后一枚光标与头像', 3500);
     await waitFor(async () => !await b.query(board(remote) + '[data-agent-working]'), '就绪画板撤下描边');
+
+    // Issue #95: 3 个同品牌 Agent + 中间工作态时在 28px 胶囊内外圈与角标不裁切、叠放紧凑统一、悬停展示标题
+    const agySpecs = [
+      { agentId: 'agy-e2e-1', name: 'Antigravity', agentType: 'antigravity', sessionTitle: '任务一：样式' },
+      { agentId: 'agy-e2e-2', name: 'Antigravity', agentType: 'antigravity', sessionTitle: '任务二：组件' },
+      { agentId: 'agy-e2e-3', name: 'Antigravity', agentType: 'antigravity', sessionTitle: '任务三：测试' },
+    ];
+    const agyTokens = [];
+    for (const spec of agySpecs) {
+      const res = await fetch(`${app.origin}/${app.slug}/api/agents`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: app.origin },
+        body: JSON.stringify(spec),
+      });
+      assert.equal(res.status, 200);
+      agyTokens.push((await res.json()).leaseToken);
+    }
+    const presRes = await fetch(`${app.origin}/${app.slug}/api/presence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: app.origin, 'x-miyoo-agent-token': agyTokens[1] },
+      body: JSON.stringify({ agentId: 'agy-e2e-2', name: 'Antigravity', action: 'editing' }),
+    });
+    assert.equal(presRes.status, 200);
+    await b.wait(pill(agySpecs[1]) + '[data-working="true"] .agent-avatar-activity');
+
+    for (const theme of ['light', 'dark']) {
+      await b.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
+      const layoutCheck = await b.evaluate(triggerSel => {
+        const conn = document.querySelector(triggerSel);
+        const connRect = conn.getBoundingClientRect();
+        const avatars = [...conn.querySelectorAll('.agent-avatar-button')];
+        const workingBtn = avatars[1];
+        const workingRect = workingBtn.getBoundingClientRect();
+        const dotRect = workingBtn.querySelector('.agent-avatar-activity').getBoundingClientRect();
+        const ringPad = 2.5;
+        const dotHalo = 1.25;
+        return {
+          connHeight: Math.round(connRect.height),
+          avatarCount: avatars.length,
+          avatarWidths: avatars.map(el => Math.round(el.getBoundingClientRect().width)),
+          avatarBgs: avatars.map(el => getComputedStyle(el).backgroundColor),
+          overlap: Math.round(avatars[0].getBoundingClientRect().right - avatars[1].getBoundingClientRect().left),
+          ringInside: (workingRect.top - ringPad) >= connRect.top
+            && (workingRect.bottom + ringPad) <= connRect.bottom
+            && (workingRect.left - ringPad) >= connRect.left
+            && (workingRect.right + ringPad) <= connRect.right,
+          dotInside: (dotRect.top - dotHalo) >= connRect.top
+            && (dotRect.bottom + dotHalo) <= connRect.bottom
+            && (dotRect.left - dotHalo) >= connRect.left
+            && (dotRect.right + dotHalo) <= connRect.right,
+          ariaLabel: conn.getAttribute('aria-label'),
+        };
+      }, triggerPill);
+      assert.equal(layoutCheck.connHeight, 28, theme);
+      assert.equal(layoutCheck.avatarCount, 3, theme);
+      assert.deepEqual(layoutCheck.avatarWidths, [20, 20, 20], theme);
+      assert.equal(new Set(layoutCheck.avatarBgs).size, 1, theme);
+      assert.equal(layoutCheck.overlap, 6, theme);
+      assert.equal(layoutCheck.ringInside, true, JSON.stringify({ theme, layoutCheck }));
+      assert.equal(layoutCheck.dotInside, true, JSON.stringify({ theme, layoutCheck }));
+      assert.match(layoutCheck.ariaLabel, /Antigravity #2（任务二：组件）/);
+    }
+    await b.evaluate(() => { delete document.documentElement.dataset.theme; });
+
+    await Promise.all(agySpecs.map((spec, idx) => fetch(`${app.origin}/${app.slug}/api/agents/${spec.agentId}`, {
+      method: 'DELETE',
+      headers: { Origin: app.origin, 'x-miyoo-agent-token': agyTokens[idx] },
+    })));
+    await waitFor(async () => !await b.query(status), '清理 3 个同品牌 Agent 胶囊');
+    console.log('实测 3 个同品牌 Agent 紧凑堆叠、28px 胶囊内工作态外圈与角标无裁切、悬停展示标题通过');
     const idleStatus = await b.evaluate(sel => {
       const conn = document.querySelector(sel);
       const rect = conn.getBoundingClientRect();

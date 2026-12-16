@@ -21,7 +21,7 @@
 
 .workspace .change-sheet-trigger[data-icon-only="true"] {
   gap: 0;
-  padding: 3px;
+  padding: 0 4px;
 }
 
 .workspace .change-sheet-trigger[data-single-icon="true"] {

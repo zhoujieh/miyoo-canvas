@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { within } from './project-location.mjs';
+import { sanitizeDisplayName } from './presence.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -30,6 +31,27 @@ const FORBIDDEN_BINDING_KEYS = new Set([
 
 export function expectedOrcaAgentId(sessionId) {
   return 'orca-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 12);
+}
+
+export const sanitizeSessionTitle = (value, maxLen = 60) => sanitizeDisplayName(value, maxLen);
+
+/**
+ * 从 `orca agent show --json` 载荷中提取受信任会话标题。
+ */
+export function extractOrcaSessionTitle(payload, sessionId = null) {
+  if (!isObject(payload)) return null;
+  const root = isObject(payload.result) ? payload.result : payload;
+  const places = Array.isArray(root.places) ? root.places : (Array.isArray(root.panes) ? root.panes : []);
+  const bareId = typeof sessionId === 'string' && sessionId.startsWith('orca_session_id:')
+    ? sessionId.slice('orca_session_id:'.length)
+    : sessionId;
+  const hit = bareId ? places.find(p => isObject(p) && (p.orcaSessionId === sessionId || p.orcaSessionId === bareId)) : null;
+  const candidates = [root.title, root.agent?.title, root.session?.title, hit?.title, ...places.map(p => (isObject(p) ? p.title : null))];
+  for (const raw of candidates) {
+    const cleaned = sanitizeSessionTitle(raw, 60);
+    if (cleaned) return cleaned;
+  }
+  return null;
 }
 
 function isObject(value) {
@@ -703,7 +725,8 @@ export function createOrcaHostAdapter({
             message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒',
           };
         }
-        return { ok: true, verified: true, data: payload };
+        const title = extractOrcaSessionTitle(payload, sessionId);
+        return { ok: true, verified: true, ...(title ? { title } : {}), data: payload };
       } catch (error) {
         return classifyOrcaError(error, { phase: 'preflight' });
       }
