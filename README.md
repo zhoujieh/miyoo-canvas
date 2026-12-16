@@ -50,6 +50,7 @@ npm run preview
 | [`packages/canvas`](packages/canvas) | `@miyoo/canvas` | 前端画布工作区（构建产物输出至 `packages/canvas/dist/`） |
 | [`packages/server`](packages/server) | `@miyoo/server` | 本地画布服务、反向代理、页面内桥、修改单与评论附件存储 |
 | [`packages/mcp`](packages/mcp/guide.md) | `@miyoo/mcp` | 面向 AI Agent 的 MCP stdio 服务与建板/连线工具（见 [`packages/mcp/guide.md`](packages/mcp/guide.md)） |
+| [`packages/plugin`](packages/plugin/package.json) | `@miyoo/plugin` | Orca `trusted-worker` 插件入口、更新逻辑与状态面板（构建产物输出至 `packages/plugin/dist/`） |
 
 ### 示例模板（`examples/`）
 
@@ -64,8 +65,8 @@ npm run preview
 
 | 路径 | 说明 |
 | --- | --- |
-| [`orca-plugin.json`](orca-plugin.json) / [`worker/main.mjs`](worker/main.mjs) | Orca `trusted-worker` 插件清单与主入口 |
-| [`scripts/`](scripts) | 演示与预览启动（`demo.mjs`、`preview.mjs`）、文档与规范检查（`check-docs.mjs`、`check-repo-conventions.mjs`、`check-decoupled.mjs`）、工作流（`workflow.mjs`）及 MCP 指南生成（`mcp-guide.mjs`） |
+| [`orca-plugin.json`](orca-plugin.json) / [`packages/plugin/src/main.mjs`](packages/plugin/src/main.mjs) | Orca `trusted-worker` 插件清单与主入口 |
+| [`scripts/`](scripts) | 演示与预览启动（`demo.mjs`、`preview.mjs`）、文档与规范检查（`check-docs.mjs`、`check-repo-conventions.mjs`、`check-decoupled.mjs`）、发布打包（`release-bump.mjs`、`release-branch.mjs`）、工作流（`workflow.mjs`）及 MCP 指南生成（`mcp-guide.mjs`） |
 
 ### 文档与协作入口
 
