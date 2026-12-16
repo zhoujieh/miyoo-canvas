@@ -23,8 +23,6 @@ const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = a
   'src/agents/agent-cursors.jsx',
 );
 
-const { BoardTitleAgent } = await loadBundledModule('src/agents/agent-status-pill.jsx');
-const renderTitleAgent = props => renderToStaticMarkup(React.createElement(BoardTitleAgent, props));
 const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
 const renderCursors = props => renderToStaticMarkup(React.createElement(AgentCursorsLayer, props));
 
@@ -55,24 +53,6 @@ test('画板工作态支持多个 Agent、构建占位和完成态', () => {
   assert.equal(multi.agents[0].working, true);
   assert.equal(multi.agents[1].working, true);
   assert.equal(boardWork({ ...board, 'x-agent-status': 'ready' }, [{ ...agent, action: 'idle' }]), undefined);
-
-  // 单 Agent 标题左侧图标 / 多 Agent 堆叠头像 / 构建中轻量图标
-  const singleWork = boardWork({ id: 'board-single' }, [
-    { agentId: 'orca-c1', name: 'claude-code', agentType: 'claude', boardId: 'board-single', action: 'editing' },
-  ]);
-  const singleTitleHtml = renderTitleAgent({ work: singleWork, building: false });
-  assert.match(singleTitleHtml, /class="board-title-agent"/);
-  assert.match(singleTitleHtml, /title="Claude · 修改中"/);
-  assert.equal((singleTitleHtml.match(/agent-avatar-static/g) || []).length, 1);
-
-  const multiTitleHtml = renderTitleAgent({ work: multi, building: false });
-  assert.match(multiTitleHtml, /data-agent-avatar-stack=""/);
-  assert.equal((multiTitleHtml.match(/agent-avatar-static/g) || []).length, 2);
-
-  const buildingHtml = renderTitleAgent({ work: boardWork(board, []), building: true });
-  assert.match(buildingHtml, /board-title-agent--building/);
-  assert.match(buildingHtml, /title="构建中"/);
-  assert.equal(buildingHtml.includes('agent-board-badge'), false);
 });
 
 test('自定义协作者色只接受项目色板，身份回退稳定', () => {

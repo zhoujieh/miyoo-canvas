@@ -229,20 +229,6 @@ export function AgentStatusPill({
   />;
 }
 
-export function BoardTitleAgent({ work, building = false }) {
-  if (work?.agents?.length > 0) {
-    return <span className="board-title-agent" title={work.title}>
-      <AgentAvatarStack agents={work.agents} interactive={false} />
-    </span>;
-  }
-  if (building) {
-    return <span className="board-title-agent board-title-agent--building" title={work?.text || '构建中'} aria-label={work?.text || '构建中'}>
-      <Glyph name="RefreshCw" size={12} />
-    </span>;
-  }
-  return null;
-}
-
 const AGENT_REFRESH_THROTTLE_MS = 3000;
 let lastAgentRefreshAt = 0;
 

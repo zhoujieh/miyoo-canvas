@@ -131,34 +131,6 @@
   color: var(--colors-text-secondary);
   font: var(--typography-body-sm);
 }
-.board-title-agent {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  margin-inline-end: var(--spacing-xs);
-  line-height: 0;
-}
-.board-title-agent .agent-avatar-button {
-  inline-size: 18px;
-  block-size: 18px;
-  min-block-size: 18px;
-  font-size: calc(10px * var(--ui-font-scale, 1));
-}
-.board-title-agent .agent-avatar-stack > :not(:first-child) {
-  margin-inline-start: -5px;
-}
-.board-title-agent .agent-brand-svg {
-  inline-size: 11px;
-  block-size: 11px;
-}
-.board-title-agent--building {
-  inline-size: 18px;
-  block-size: 18px;
-  justify-content: center;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--colors-inspect, #60a5fa) 14%, transparent);
-  color: var(--colors-inspect, #60a5fa);
-}
 .agent-board-skeleton { display: none; }
 .device-content:has(> .agent-board-skeleton) > .pending-board { visibility: hidden; }
 .device-content:has(> .pending-board) > .agent-board-skeleton {

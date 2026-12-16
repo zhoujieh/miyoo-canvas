@@ -140,8 +140,6 @@ try {
     assert.equal(await b.query(board(remote)), false);
     assert.match(await b.text(cursor(local)), /Codex.*构建结算页/);
     assert.match(await b.text(cursor(reviewer)), /Claude.*核对结算/);
-    assert.match(await b.evaluate(sel => document.querySelector(sel)?.getAttribute('title') || '', board(local) + ' .board-title-agent'), /Claude.*评审中/);
-    assert.equal(await b.query(board(local) + ' .board-title-agent .agent-avatar-stack'), true);
     assert.equal(await b.query(board(local) + ' .board-title .agent-board-badge:not([data-preview-source])'), false);
     assert.equal(await b.evaluate(sel => {
       const aurora = document.querySelector(sel + ' .agent-board-aurora .agent-aurora-glow');
