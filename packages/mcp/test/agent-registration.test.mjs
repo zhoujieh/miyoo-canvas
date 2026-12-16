@@ -12,12 +12,12 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { resolveMcpServerTarget, serve, shouldAutoRegisterAgent } from '../server.mjs';
-import { expectedOrcaAgentId } from '../../server/agents.mjs';
-import { start } from '../../server/server.mjs';
-import { canvasOriginFor } from '../../server/control.mjs';
+import { resolveMcpServerTarget, serve, shouldAutoRegisterAgent } from '../src/server.mjs';
+import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { start } from '../../server/src/server.mjs';
+import { canvasOriginFor } from '../../server/src/control.mjs';
 import { mergeConnectedAndPresence, selectChangeSheetTarget } from '../../canvas/src/agents/agent-target.mjs';
-import { lockFilePath, profileDirFor, projectIdFor } from '../../server/project-location.mjs';
+import { lockFilePath, profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -1114,9 +1114,9 @@ test('S6: --dev-only 在默认安装端口下跳过自动心跳登记，不与�
   inNoReg.end();
   noRegSrv.close();
 
-  // 2) 真实子进程运行 node packages/mcp/server.mjs --dev-only：
+  // 2) 真实子进程运行 node packages/mcp/src/server.mjs --dev-only：
   //    a) 仅指向隔离空 HOME（无 ~/.miyoo-dev 锁 -> default-installed）时，initialize 不发心跳
-  const mcpPath = fileURLToPath(new URL('../server.mjs', import.meta.url));
+  const mcpPath = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
   const childHome = path.join(temp, 'child-home');
   await mkdir(childHome, { recursive: true });
   const envBase = { ...process.env, HOME: childHome, MIYOO_PROJECT: proj, MIYOO_ORCA_SESSION_ID: sharedSession };

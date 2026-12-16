@@ -5,7 +5,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
 // 真实页面不会主动调用 __miyooSafeAreaAck：它们用 env(safe-area-inset-*) 给自己的导航栏留位。

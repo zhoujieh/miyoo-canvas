@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { stopRunningServer } from '../../../packages/server/control.mjs';
+import { stopRunningServer } from '../../../packages/server/src/control.mjs';
 import { ensureRuntimeDropped, parseTempRuntimeOwnerPid } from '../../../worker/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));

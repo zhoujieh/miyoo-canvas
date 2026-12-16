@@ -1,4 +1,4 @@
-import { projectIdFor } from '../../server/project-location.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { build } from "esbuild";
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCanvasTools } from '../../mcp/server.mjs';
-import { start } from '../../server/server.mjs';
+import { createCanvasTools } from '../../mcp/src/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from '../e2e/cdp.mjs';
 import { measureDragFrames, verifyBoardDrag, verifyBoardRebounds } from '../e2e/fixtures/board-drag.mjs';
 

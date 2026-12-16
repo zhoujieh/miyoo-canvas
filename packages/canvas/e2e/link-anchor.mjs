@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { build, stop } from 'esbuild';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
 const shotsDir = path.join(tmpdir(), 'miyoo-p25-s20');
@@ -561,7 +561,7 @@ try {
   // 第三阶段（C 阶段验收）：通过 MCP 建两块画板并创建带 anchor 的连线，验证画布起点落在元素边中点。
   const projectMcp = path.join(temp, 'project-mcp');
   await mkdir(projectMcp, { recursive: true });
-  const mcpBin = fileURLToPath(new URL('../../mcp/server.mjs', import.meta.url));
+  const mcpBin = fileURLToPath(new URL('../../mcp/src/server.mjs', import.meta.url));
   const mcpChild = spawn(process.execPath, [mcpBin, '--project', projectMcp, '--server', 'http://miyoo.localhost:49993'], {
     env: process.env,
     stdio: ['pipe', 'pipe', 'pipe'],

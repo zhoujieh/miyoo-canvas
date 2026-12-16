@@ -6,10 +6,10 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, mock } from 'node:test';
-import { boardSnapshot, createBoardSnapshots } from '../board-snapshots.mjs';
-import { createPreviewHub, validPreviewId } from '../previews.mjs';
-import { frameSources, proxyRuntime } from '../proxy.mjs';
-import { start } from '../server.mjs';
+import { boardSnapshot, createBoardSnapshots } from '../src/board-snapshots.mjs';
+import { createPreviewHub, validPreviewId } from '../src/previews.mjs';
+import { frameSources, proxyRuntime } from '../src/proxy.mjs';
+import { start } from '../src/server.mjs';
 
 const example = new URL('../../../examples/schema-v0/canvas/', import.meta.url);
 const protocolKey = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';

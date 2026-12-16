@@ -3,8 +3,8 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createCanvasTools } from '../../mcp/server.mjs';
-import { start } from '../../server/server.mjs';
+import { createCanvasTools } from '../../mcp/src/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 import { agentDisplayColor, agentPalette } from '../src/agents/agent-palette.mjs';
 

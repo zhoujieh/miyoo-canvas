@@ -12,7 +12,7 @@ await mkdir(schemaDst, { recursive: true });
 
 await build({
   absWorkingDir: root,
-  entryPoints: ['server.mjs'],
+  entryPoints: ['src/server.mjs'],
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -23,7 +23,7 @@ await build({
   outfile: 'dist/server.mjs',
 });
 
-await copyFile(path.join(root, 'bridge.js'), path.join(distDir, 'bridge.js'));
+await copyFile(path.join(root, 'src', 'bridge.js'), path.join(distDir, 'bridge.js'));
 const schemaFiles = (await readdir(schemaSrc)).filter(file => file.endsWith('.json'));
 for (const file of schemaFiles) {
   await copyFile(path.join(schemaSrc, file), path.join(schemaDst, file));

@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { serve } from '../../mcp/server.mjs';
-import { expectedOrcaAgentId } from '../../server/agents.mjs';
-import { hashDeliveryPayload } from '../../server/host-wakeup.mjs';
-import { profileDirFor, projectIdFor } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
+import { serve } from '../../mcp/src/server.mjs';
+import { expectedOrcaAgentId } from '../../server/src/agents.mjs';
+import { hashDeliveryPayload } from '../../server/src/host-wakeup.mjs';
+import { profileDirFor, projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 async function sendRpc(input, output, message) {

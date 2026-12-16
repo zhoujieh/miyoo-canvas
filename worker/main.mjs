@@ -28,9 +28,9 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../packages/server/control.mjs';
-import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/project-location.mjs';
-import { RUNTIME_VERSION } from '../packages/server/version.mjs';
+} from '../packages/server/src/control.mjs';
+import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation, runtimeDir } from '../packages/server/src/project-location.mjs';
+import { RUNTIME_VERSION } from '../packages/server/src/version.mjs';
 import {
   checkRemoteLatestVersion,
   DEFAULT_PLUGIN_KEY,

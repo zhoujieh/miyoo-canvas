@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const exampleCanvas = new URL('../../../examples/schema-v0/canvas', import.meta.url);

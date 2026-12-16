@@ -153,7 +153,7 @@ function byteRange(header, size) {
 
 export function createReviewMedia({ projectDir, descDir, profileDir, homeDir }) {
   const runtime = path.resolve(homeDir || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'review-media');
-  const repository = fileURLToPath(new URL('../../', import.meta.url));
+  const repository = fileURLToPath(new URL('../../../', import.meta.url));
   let tail = Promise.resolve();
   function transaction(action) {
     const next = tail.then(action);

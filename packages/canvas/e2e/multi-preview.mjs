@@ -9,9 +9,9 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { createCanvasTools } from '../../mcp/server.mjs';
-import { stopRunningServer } from '../../server/control.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
+import { createCanvasTools } from '../../mcp/src/server.mjs';
+import { stopRunningServer } from '../../server/src/control.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-multi-preview-e2e-'));
@@ -20,8 +20,8 @@ const project = path.join(temporary, 'project');
 await mkdir(project, { recursive: true });
 process.env.MIYOO_HOME = miyooHome;
 
-const mcpServer = fileURLToPath(new URL('../../mcp/server.mjs', import.meta.url));
-const serverScript = fileURLToPath(new URL('../../server/server.mjs', import.meta.url));
+const mcpServer = fileURLToPath(new URL('../../mcp/src/server.mjs', import.meta.url));
+const serverScript = fileURLToPath(new URL('../../server/src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../dist/', import.meta.url));
 
 async function getFreePort() {

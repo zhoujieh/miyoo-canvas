@@ -6,8 +6,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { projectIdFor } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
 const baseline = process.argv.find(arg => arg.startsWith('--baseline='))?.slice(11);

@@ -1,5 +1,5 @@
-import { devicePresets } from '../canvas/src/board/devices.mjs';
-import { findFlowPlacement } from '../canvas/src/flow/flow-layout.mjs';
+import { devicePresets } from '../../canvas/src/board/devices.mjs';
+import { findFlowPlacement } from '../../canvas/src/flow/flow-layout.mjs';
 
 export const COL_GAP = 160;
 export const ROW_GAP = 120;

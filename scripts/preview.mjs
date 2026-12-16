@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DEFAULT_SERVER_PORT } from '../packages/server/project-location.mjs';
-import { start } from '../packages/server/server.mjs';
+import { DEFAULT_SERVER_PORT } from '../packages/server/src/project-location.mjs';
+import { start } from '../packages/server/src/server.mjs';
 import { startDemoFixtures } from '../examples/demo-shop/serve.mjs';
 import { DEFAULT_FIXTURE_PORTS, readDemoFixturePlan } from './demo-project.mjs';
 

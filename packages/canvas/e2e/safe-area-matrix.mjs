@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { buildMatrix, matrixScenes } from '../../../examples/safe-area-matrix/project.mjs';
 import { startMatrixUpstreams } from '../../../examples/safe-area-matrix/serve.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';

@@ -9,17 +9,17 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { createCanvasTools, MAX_STDIN_LINE_BYTES } from '../server.mjs';
-import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
+import { createCanvasTools, MAX_STDIN_LINE_BYTES } from '../src/server.mjs';
+import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../src/layout-helper.mjs';
 import { deviceGeometry, devicePresets } from '../../canvas/src/board/devices.mjs';
 import { iconNames } from '../../canvas/src/ui/icon-names.mjs';
-import { CANVAS_HOSTNAME, canvasOriginFor, LEGACY_CANVAS_HOSTNAME, stopRunningServer } from '../../server/control.mjs';
-import { projectIdFor, resolveProjectLocation } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
-import { RUNTIME_VERSION } from '../../server/version.mjs';
+import { CANVAS_HOSTNAME, canvasOriginFor, LEGACY_CANVAS_HOSTNAME, stopRunningServer } from '../../server/src/control.mjs';
+import { projectIdFor, resolveProjectLocation } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
+import { RUNTIME_VERSION } from '../../server/src/version.mjs';
 
 const execFileAsync = promisify(execFile);
-const server = fileURLToPath(new URL('../server.mjs', import.meta.url));
+const server = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const fixture = new URL('../../../examples/schema-v0/', import.meta.url);
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 

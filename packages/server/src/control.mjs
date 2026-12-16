@@ -77,8 +77,8 @@ const VALUE_NODE_FLAGS = new Set([
   '--allow-fs-read', '--allow-fs-write',
 ]);
 
-const ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/server\.mjs|packages\/server\/dist\/server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs)$/;
-const LEGACY_ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/server\.mjs|packages\/server\/dist\/server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs|server\/probe-server\.mjs)$/;
+const ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/(?:(?:src|dist)\/)?server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs)$/;
+const LEGACY_ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/(?:(?:src|dist)\/)?server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs|server\/probe-server\.mjs)$/;
 
 function normalizeSlashes(value) {
   return value.replaceAll('\\', '/');

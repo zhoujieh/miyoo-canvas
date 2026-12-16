@@ -55,7 +55,7 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     const serverPkg = await readJson(path.join(dir, 'packages/server/package.json'));
     const mcpPkg = await readJson(path.join(dir, 'packages/mcp/package.json'));
     const plugin = await readJson(path.join(dir, 'orca-plugin.json'));
-    const versionJs = await readFile(path.join(dir, 'packages/server/version.mjs'), 'utf8');
+    const versionJs = await readFile(path.join(dir, 'packages/server/src/version.mjs'), 'utf8');
     const afterLock = await readJson(path.join(dir, 'package-lock.json'));
 
     assert.equal(rootPkg.version, targetVersion);
@@ -81,7 +81,7 @@ test('正常 bump：CLI 一次性同步全部 7 处与 package-lock.json workspa
     const pluginRaw = await readFile(path.join(dir, 'orca-plugin.json'), 'utf8');
     assert.ok(pluginRaw.includes('"engines": { "orca":'));
     const mcpRaw = await readFile(path.join(dir, 'packages/mcp/package.json'), 'utf8');
-    assert.ok(mcpRaw.includes('"bin": { "miyoo-mcp": "./server.mjs" }'));
+    assert.ok(mcpRaw.includes('"bin": { "miyoo-mcp": "./src/server.mjs" }'));
 
     // 源码与 lock 一致，未重建 dist 前普通规范检查通过，--check-dist 提示重新 build。
     assert.deepEqual(repoConventionViolations(dir, { checkDist: false }), []);
@@ -168,10 +168,10 @@ test('任一文件版本漂移（7 处源码、lock 与 dist 产物）均能被�
       expectIncludes: ['orca-plugin.json version', 'npm run release:bump'],
     },
     {
-      name: 'packages/server/version.mjs RUNTIME_VERSION',
-      relPath: 'packages/server/version.mjs',
+      name: 'packages/server/src/version.mjs RUNTIME_VERSION',
+      relPath: 'packages/server/src/version.mjs',
       mutate: () => "export const RUNTIME_VERSION = '9.9.9';\n",
-      expectIncludes: ['packages/server/version.mjs', 'npm run release:bump'],
+      expectIncludes: ['packages/server/src/version.mjs', 'npm run release:bump'],
     },
     {
       name: 'package-lock.json workspace version',

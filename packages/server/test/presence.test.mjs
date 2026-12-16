@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { start } from '../server.mjs';
+import { start } from '../src/server.mjs';
 import {
   ANNOUNCE_WRITE_TTL_MS,
   PRESENCE_MAX_TTL_MS,
@@ -12,10 +12,10 @@ import {
   applyBatchPresence,
   createPresenceHub,
   deriveBatchPresence,
-} from '../presence.mjs';
+} from '../src/presence.mjs';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../agents.mjs';
-import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../changes.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
+import { agentAckChanges, loadChangeSheet, notifyChanges, recallChangeItems } from '../src/changes.mjs';
 
 const update = { agentId: 'codex:1', name: 'Codex · 首页', boardId: 'review-order', x: 0.4, y: 0 };
 const originMismatch = 'http://outside.invalid';

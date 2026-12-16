@@ -144,7 +144,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   }
 
   const pluginPath = path.join(rootDir, 'orca-plugin.json');
-  const versionJsPath = path.join(rootDir, 'packages/server/version.mjs');
+  const versionJsPath = path.join(rootDir, 'packages/server/src/version.mjs');
   if (existsSync(pluginPath)) {
     const plugin = readJson(pluginPath);
     if (plugin.id !== 'miyoo-ux-canvas') errors.push(`orca-plugin.json id 必须为 miyoo-ux-canvas，实际为 ${plugin.id}`);
@@ -169,9 +169,9 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
   if (existsSync(versionJsPath)) {
     const vMatch = /RUNTIME_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(readFileSync(versionJsPath, 'utf8'));
     if (vMatch) {
-      versionEntries.push({ label: 'packages/server/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
+      versionEntries.push({ label: 'packages/server/src/version.mjs (RUNTIME_VERSION)', version: vMatch[1] });
     } else {
-      errors.push('packages/server/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
+      errors.push('packages/server/src/version.mjs 缺少有效的 RUNTIME_VERSION 常量');
     }
   }
 
@@ -262,7 +262,7 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
           errors.push(`系统临时目录前缀必须为 miyoo-：${rel} -> ${m[1]}`);
         }
       }
-      if (/^packages\/server\/[^/]+\.(?:mjs|js)$/.test(rel)) {
+      if (/^packages\/server\/src\/.+\.(?:mjs|js)$/.test(rel)) {
         for (const m of text.matchAll(/['"](\/api\/[^'"?#]+)/g)) {
           if (!apiRoutePattern.test(m[1])) errors.push(`HTTP API 路径不符合小写 kebab-case 规范：${rel} -> ${m[1]}`);
         }
@@ -270,16 +270,19 @@ export function repoConventionViolations(rootDir = defaultRoot, { checkDist = fa
     }
   }
 
-  const mcpServerPath = path.join(rootDir, 'packages/mcp/server.mjs');
-  if (existsSync(mcpServerPath)) {
-    const mcpText = readFileSync(mcpServerPath, 'utf8');
-    for (const m of mcpText.matchAll(/\btool\(\s*['"]([^'"]+)['"]/g)) {
-      if (!mcpToolPattern.test(m[1])) errors.push(`MCP 工具名不符合 miyoo_<snake_case> 规范：${m[1]}`);
-    }
-    const promptsBlock = /\bconst\s+prompts\s*=\s*\[([\s\S]*?)\];/.exec(mcpText);
-    if (promptsBlock) {
-      for (const m of promptsBlock[1].matchAll(/\{\s*name:\s*['"]([^'"]+)['"]/g)) {
-        if (!mcpPromptPattern.test(m[1])) errors.push(`MCP Prompt 名不能带 miyoo_ 前缀且须小写：${m[1]}`);
+  const mcpSrcDir = path.join(rootDir, 'packages/mcp/src');
+  if (existsSync(mcpSrcDir)) {
+    for (const rel of walkFiles(mcpSrcDir)) {
+      if (!rel.endsWith('.mjs')) continue;
+      const mcpText = readFileSync(path.join(mcpSrcDir, rel), 'utf8');
+      for (const m of mcpText.matchAll(/\btool\(\s*['"]([^'"]+)['"]/g)) {
+        if (!mcpToolPattern.test(m[1])) errors.push(`MCP 工具名不符合 miyoo_<snake_case> 规范：${m[1]}`);
+      }
+      const promptsBlock = /\bconst\s+prompts\s*=\s*\[([\s\S]*?)\];/.exec(mcpText);
+      if (promptsBlock) {
+        for (const m of promptsBlock[1].matchAll(/\{\s*name:\s*['"]([^'"]+)['"]/g)) {
+          if (!mcpPromptPattern.test(m[1])) errors.push(`MCP Prompt 名不能带 miyoo_ 前缀且须小写：${m[1]}`);
+        }
       }
     }
   }

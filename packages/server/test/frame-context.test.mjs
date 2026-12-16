@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createFrameContexts } from '../frame-context.mjs';
+import { createFrameContexts } from '../src/frame-context.mjs';
 
 const canvas = 'http://canvas.example';
 const origin = 'http://proxy.example';

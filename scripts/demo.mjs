@@ -1,4 +1,4 @@
-import { projectIdFor } from '../packages/server/project-location.mjs';
+import { projectIdFor } from '../packages/server/src/project-location.mjs';
 import { access, cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { startDemoFixtures } from '../examples/demo-shop/serve.mjs';
 import { prepareDemoProject } from './demo-project.mjs';
-import { start } from '../packages/server/server.mjs';
+import { start } from '../packages/server/src/server.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const defaultPort = 47631;

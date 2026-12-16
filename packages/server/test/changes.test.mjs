@@ -5,16 +5,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createOrcaHostAdapter } from '../host-wakeup.mjs';
-import { CANVAS_HOSTNAME } from '../control.mjs';
-import { projectIdFor } from '../project-location.mjs';
-import { start } from '../server.mjs';
+import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
+import { CANVAS_HOSTNAME } from '../src/control.mjs';
+import { projectIdFor } from '../src/project-location.mjs';
+import { start } from '../src/server.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
   agentReportChanges,
   notifyChanges,
-} from '../changes.mjs';
+} from '../src/changes.mjs';
 
 async function setupIsolatedProject(t, { profileOverrides, annotations } = {}) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-changes-srv-')));

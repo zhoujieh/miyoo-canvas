@@ -79,7 +79,7 @@ test('拦截 指针不同步、非白名单目录、文档断链、Token 缺失�
     'docs/conventions/canvas/DESIGN.md': validDesign + '\n@规格/missing-spec.md\n',
     'docs/conventions/canvas/规格/sample.md': 'x'.repeat(8001),
     'packages/canvas/src/tokens.css': ':root { --colors-canvas: #F2F2F4; --rounded-sm: 4px; }\n',
-    'packages/server/sample.mjs': 'export const v = process.env.MIYOO_UNREGISTERED_VAR;\n',
+    'packages/server/src/sample.mjs': 'export const v = process.env.MIYOO_UNREGISTERED_VAR;\n',
   }, dir => docGovernanceViolations(dir));
 
   assert.ok(bad.some(e => e.includes('GEMINI.md 必须以 @AGENTS.md 开头')));
@@ -106,7 +106,7 @@ test('拦截 指针不同步、非白名单目录、文档断链、Token 缺失�
     'docs/conventions/canvas/DESIGN.md': validDesign + '\n',
     'docs/conventions/canvas/规格/sample.md': '# ok\n',
     'packages/canvas/src/tokens.css': ':root { --colors-canvas: #F2F2F4; --rounded-sm: 4px; --grid-gap: 8px; --motion-fast: 120ms; }\n',
-    'packages/server/sample.mjs': 'export const v = process.env.MIYOO_REGISTERED_VAR;\n',
+    'packages/server/src/sample.mjs': 'export const v = process.env.MIYOO_REGISTERED_VAR;\n',
   }, dir => docGovernanceViolations(dir));
   assert.deepEqual(fixed, []);
 });

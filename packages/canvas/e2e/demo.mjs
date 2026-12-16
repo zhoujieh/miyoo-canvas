@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { prepareDenseDemo } from '../../../scripts/demo.mjs';
 import { prepareDemoProject, shopDir } from '../../../scripts/demo-project.mjs';
 import { startDemoFixtures } from '../../../examples/demo-shop/serve.mjs';
-import { projectIdFor } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 import { waitFor, withBrowser } from './cdp.mjs';
 
 const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-demo-')));

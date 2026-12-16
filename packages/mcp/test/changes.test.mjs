@@ -10,10 +10,10 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { projectIdFor } from '../../server/project-location.mjs';
-import { start } from '../../server/server.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 
-const mcpEntry = fileURLToPath(new URL('../server.mjs', import.meta.url));
+const mcpEntry = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 
 function cleanMcpEnv(overrides = {}) {
   const env = { ...process.env };
@@ -924,7 +924,7 @@ async function peerMain() {
 
 async function startPeer(t, { project, profile, home }, port, stopAt = '') {
   const child = spawn(process.execPath, ['--input-type=module', '-e', 'await (' + peerMain.toString() + ')()', project, profile, String(port), stopAt], {
-    cwd: new URL('../../server/', import.meta.url), env: cleanMcpEnv({ MIYOO_HOME: home }),
+    cwd: new URL('../../server/src/', import.meta.url), env: cleanMcpEnv({ MIYOO_HOME: home }),
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   });
   const exited = once(child, 'exit');

@@ -8,7 +8,7 @@ import {
   isBuiltinExampleProject,
   readRecentProjects,
   samePath,
-} from '../server/control.mjs';
+} from '../../server/src/control.mjs';
 import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
@@ -19,7 +19,7 @@ import {
   projectIdFor,
   resolveProjectLocation,
   within,
-} from '../server/project-location.mjs';
+} from '../../server/src/project-location.mjs';
 
 const frameworkPorts = [
   [/\bvite\b/i, 5173, 'vite'],

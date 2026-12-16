@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { DEVICE_PRESETS, COL_GAP, ROW_GAP, MAX_ROW_WIDTH, HEADING_HEIGHT } from '../packages/mcp/layout-helper.mjs';
-import { MAX_STDIN_LINE_BYTES } from '../packages/mcp/server.mjs';
+import { DEVICE_PRESETS, COL_GAP, ROW_GAP, MAX_ROW_WIDTH, HEADING_HEIGHT } from '../packages/mcp/src/layout-helper.mjs';
+import { MAX_STDIN_LINE_BYTES } from '../packages/mcp/src/server.mjs';
 import { iconNames } from '../packages/canvas/src/ui/icon-names.mjs';
 
 const guide = new URL('../packages/mcp/guide.md', import.meta.url);
@@ -76,7 +76,7 @@ export function renderGuide(text, tools) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const { tools } = readContract(new URL('../packages/mcp/server.mjs', import.meta.url));
+  const { tools } = readContract(new URL('../packages/mcp/src/server.mjs', import.meta.url));
   const text = readFileSync(guide, 'utf8');
   const generated = renderGuide(text, tools);
   if (process.argv.includes('--write')) writeFileSync(guide, generated);

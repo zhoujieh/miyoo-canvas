@@ -18,23 +18,23 @@ import {
   recordRecentProject,
   samePath,
   stopRunningServer,
-} from '../../server/control.mjs';
+} from '../../server/src/control.mjs';
 import {
   lockFilePath,
   profileDirFor,
   projectIdFor,
   recentProjectsFilePath,
   truncateSlug,
-} from '../../server/project-location.mjs';
-import { RUNTIME_VERSION } from '../../server/version.mjs';
-import { start } from '../../server/server.mjs';
-import { initProject } from '../init-project.mjs';
-import { createCanvasTools } from '../server.mjs';
+} from '../../server/src/project-location.mjs';
+import { RUNTIME_VERSION } from '../../server/src/version.mjs';
+import { start } from '../../server/src/server.mjs';
+import { initProject } from '../src/init-project.mjs';
+import { createCanvasTools } from '../src/server.mjs';
 import { createServerController } from '../../../worker/main.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const exampleDir = fileURLToPath(new URL('../../../examples/schema-v0/', import.meta.url));
-const serverScript = fileURLToPath(new URL('../../../packages/server/server.mjs', import.meta.url));
+const serverScript = fileURLToPath(new URL('../../../packages/server/src/server.mjs', import.meta.url));
 const canvasDist = fileURLToPath(new URL('../../../packages/canvas/dist/', import.meta.url));
 const bundledMcp = fileURLToPath(new URL('../dist/mcp-stdio.mjs', import.meta.url));
 
@@ -150,7 +150,7 @@ test('Issue #43 遗留 a/c：多进程并发写登记表不丢更新，且打包
   );
 
   // 并发 6 个独立 Node 子进程同时写同一个 recent-projects.json。
-  const controlUrl = new URL('../../server/control.mjs', import.meta.url).href;
+  const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
   const children = dirs.map(dir => spawn(process.execPath, [
     '--input-type=module',
     '-e',
@@ -323,7 +323,7 @@ test('Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、�
 test('B1: 登记表预置陈旧死锁时，16 进程并发 8 轮写入零丢失', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-stale-lock-race-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
-  const controlUrl = new URL('../../server/control.mjs', import.meta.url).href;
+  const controlUrl = new URL('../../server/src/control.mjs', import.meta.url).href;
 
   for (let round = 0; round < 8; round++) {
     const miyooHome = path.join(tmp, `home-${round}`);

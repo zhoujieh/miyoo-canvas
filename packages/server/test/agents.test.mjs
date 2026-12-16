@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { createAgentRegistry, expectedOrcaAgentId } from '../agents.mjs';
+import { createAgentRegistry, expectedOrcaAgentId } from '../src/agents.mjs';
 import {
   agentAckChanges,
   agentGetChanges,
@@ -14,11 +14,11 @@ import {
   mutateChangeSheetDrafts,
   notifyChanges,
   retryBatchDelivery,
-} from '../changes.mjs';
-import { recordRecentProject } from '../control.mjs';
-import { sanitizeDisplayName } from '../presence.mjs';
-import { projectIdFor } from '../project-location.mjs';
-import { start } from '../server.mjs';
+} from '../src/changes.mjs';
+import { recordRecentProject } from '../src/control.mjs';
+import { sanitizeDisplayName } from '../src/presence.mjs';
+import { projectIdFor } from '../src/project-location.mjs';
+import { start } from '../src/server.mjs';
 
 test('createAgentRegistry 登记、心跳续期、超时清理与主动注销', () => {
   const snapshots = [];

@@ -1,4 +1,4 @@
-import { projectIdFor } from '../packages/server/project-location.mjs';
+import { projectIdFor } from '../packages/server/src/project-location.mjs';
 import { cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

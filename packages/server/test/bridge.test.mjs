@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import { startFrameLoader } from '../frame-loader.mjs';
-import { CANVAS_HOSTNAME } from '../control.mjs';
+import { startFrameLoader } from '../src/frame-loader.mjs';
+import { CANVAS_HOSTNAME } from '../src/control.mjs';
 
 const appOrigin = `https://app--proj.${CANVAS_HOSTNAME}:47631`;
 
-const source = await readFile(new URL('../bridge.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../src/bridge.js', import.meta.url), 'utf8');
 
 function style(initial = {}) {
   const declarations = new Map(Object.entries(initial).map(([name, value]) => [name, [value, '']]));
@@ -1167,7 +1167,7 @@ test('resolveSharedStyle 判定语义类规则、防护项（工具类/裸标签
 });
 
 test('连续二次编辑同一属性仍保持共享规则且一次撤销全还原、不误伤非目标元素、Tailwind 转义类与多声明语义类精确区分', async () => {
-  const source = await readFile(new URL('../bridge.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('../src/bridge.js', import.meta.url), 'utf8');
   const origin = 'http://localhost:4321';
   const listeners = new Map();
   const replies = [];

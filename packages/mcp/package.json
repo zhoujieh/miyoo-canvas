@@ -3,7 +3,10 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
-  "bin": { "miyoo-mcp": "./server.mjs" },
+  "main": "./src/server.mjs",
+  "exports": "./src/server.mjs",
+  "bin": { "miyoo-mcp": "./src/server.mjs" },
+  "files": ["src", "dist", "guide.md"],
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test"

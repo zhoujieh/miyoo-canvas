@@ -1,4 +1,4 @@
-import { projectIdFor } from '../../server/project-location.mjs';
+import { projectIdFor } from '../../server/src/project-location.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gzipSync, deflateSync } from 'node:zlib';
-import { start } from '../../server/server.mjs';
+import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 import { frameSummary } from './fixtures/frame-intervals.mjs';
 

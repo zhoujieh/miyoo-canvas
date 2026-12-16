@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { projectIdFor } from '../packages/server/project-location.mjs';
+import { projectIdFor } from '../packages/server/src/project-location.mjs';
 import { fixturesDir, startDemoFixtures } from '../examples/demo-shop/serve.mjs';
 import { FIXTURE_MARKER, prepareDemoProject, readDemoFixturePlan, shopDir } from './demo-project.mjs';
 

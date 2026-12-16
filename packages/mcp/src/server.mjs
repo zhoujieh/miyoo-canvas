@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
-import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, pidAlive, readRecentProjects, samePath } from '../server/control.mjs';
-import { agentAckChanges, agentGetChanges, agentReportChanges } from '../server/changes.mjs';
-import { DEFAULT_SERVER_PORT, deriveBaseSlug, isValidSlug, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../server/project-location.mjs';
-import { deriveBatchPresence, sanitizeDisplayName } from '../server/presence.mjs';
-import { RUNTIME_VERSION } from '../server/version.mjs';
+import { CANVAS_HOSTNAME, canvasOriginFor, fetchServerStatus, localRequest, pidAlive, readRecentProjects, samePath } from '../../server/src/control.mjs';
+import { agentAckChanges, agentGetChanges, agentReportChanges } from '../../server/src/changes.mjs';
+import { DEFAULT_SERVER_PORT, deriveBaseSlug, isValidSlug, lockFilePath, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../../server/src/project-location.mjs';
+import { deriveBatchPresence, sanitizeDisplayName } from '../../server/src/presence.mjs';
+import { RUNTIME_VERSION } from '../../server/src/version.mjs';
 import { initProject } from './init-project.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from './layout-helper.mjs';
-import { iconNames } from '../canvas/src/ui/icon-names.mjs';
+import { iconNames } from '../../canvas/src/ui/icon-names.mjs';
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {
@@ -374,7 +374,7 @@ function resolveExistingPath(candidates) {
 function defaultServerScript() {
   return resolveExistingPath([
     fileURLToPath(new URL('./server/server.mjs', import.meta.url)),
-    fileURLToPath(new URL('../server/server.mjs', import.meta.url)),
+    fileURLToPath(new URL('../../server/src/server.mjs', import.meta.url)),
     fileURLToPath(new URL('../../server/dist/server.mjs', import.meta.url)),
   ]);
 }
