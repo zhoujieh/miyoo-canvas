@@ -1,0 +1,284 @@
+import { createHash } from 'node:crypto';
+import { lstat, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
+import { localRequest, readRecentProjects, samePath } from '../../../server/src/control.mjs';
+import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, within } from '../../../server/src/project-location.mjs';
+
+export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
+const DEFAULT_CONTAINER_LIMITS = {
+  maxDepth: 6,
+  maxItems: 32,
+  maxProperties: 32,
+  maxBytes: 16384,
+  maxStringLength: 1024,
+};
+
+export const agentId = { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9._:-]{1,64}$' };
+export const boardId = { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' };
+export const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
+export const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: '^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$' };
+export const batchIdSchema = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{1,128}$' };
+export const changeItemIdSchema = { type: 'string', minLength: 1, maxLength: 512 };
+export const name = { type: 'string', minLength: 1, maxLength: 40 };
+export const title = { type: 'string', maxLength: 120 };
+export const label = { type: 'string', maxLength: 80 };
+export const serviceOriginSchema = { type: 'string', minLength: 1, maxLength: 512 };
+export const number = { type: 'number' };
+export const boolean = { type: 'boolean' };
+export const enumeration = (...values) => ({ type: 'string', enum: values });
+
+export const tool = (toolName, description, properties = {}, required = []) => ({
+  name: toolName,
+  description,
+  inputSchema: { type: 'object', additionalProperties: false, properties, required },
+});
+
+export const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+export function stringFitsLength(value, minLength = 0, maxLength = Infinity) {
+  if (typeof value !== 'string') return false;
+  if (value.length < minLength) return false;
+  if (Number.isFinite(maxLength) && value.length > maxLength * 2) return false;
+  let count = 0;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) i++;
+    }
+    count++;
+    if (count > maxLength) return false;
+  }
+  return count >= minLength;
+}
+
+function withinContainerLimits(value, schema) {
+  const maxDepth = schema.maxDepth ?? DEFAULT_CONTAINER_LIMITS.maxDepth;
+  const maxItems = schema.maxItems ?? DEFAULT_CONTAINER_LIMITS.maxItems;
+  const maxProperties = schema.maxProperties ?? DEFAULT_CONTAINER_LIMITS.maxProperties;
+  const maxBytes = schema.maxBytes ?? DEFAULT_CONTAINER_LIMITS.maxBytes;
+  const maxStringLength = schema.maxStringLength ?? DEFAULT_CONTAINER_LIMITS.maxStringLength;
+
+  const state = { approxBytes: 0 };
+  const addBytes = count => {
+    state.approxBytes += count;
+    return state.approxBytes <= maxBytes;
+  };
+
+  function visit(node, depth) {
+    if (node === null || typeof node === 'boolean') return addBytes(5);
+    if (typeof node === 'number') return Number.isFinite(node) && addBytes(24);
+    if (typeof node === 'string') {
+      if (node.length > maxBytes) return false;
+      if (!stringFitsLength(node, 0, maxStringLength)) return false;
+      return addBytes(node.length + 2);
+    }
+    if (Array.isArray(node)) {
+      if (depth > maxDepth || node.length > maxItems) return false;
+      if (!addBytes(2 + Math.max(0, node.length - 1))) return false;
+      for (const item of node) {
+        if (!visit(item, depth + 1)) return false;
+      }
+      return true;
+    }
+    if (object(node)) {
+      if (depth > maxDepth) return false;
+      const entries = Object.entries(node);
+      if (entries.length > maxProperties) return false;
+      if (!addBytes(2 + Math.max(0, entries.length - 1))) return false;
+      for (const [key, entry] of entries) {
+        if (key.length > maxBytes || !stringFitsLength(key, 0, maxStringLength)) return false;
+        if (!addBytes(key.length + 3)) return false;
+        if (!visit(entry, depth + 1)) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  if (!visit(value, 1)) return false;
+  try {
+    return Buffer.byteLength(JSON.stringify(value), 'utf8') <= maxBytes;
+  } catch {
+    return false;
+  }
+}
+
+function matches(schema, value) {
+  if (schema.anyOf) return schema.anyOf.some(option => matches(option, value));
+  if (schema.type === 'null') return value === null;
+  if (schema.type === 'boolean') return typeof value === 'boolean';
+  if (schema.type === 'array') {
+    if (!Array.isArray(value)) return false;
+    if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return false;
+    if (!withinContainerLimits(value, schema)) return false;
+    return !schema.items || value.every(item => matches(schema.items, item));
+  }
+  if (schema.type === 'object') {
+    if (!object(value)) return false;
+    if (schema.required?.some(key => !Object.hasOwn(value, key))) return false;
+    if (!withinContainerLimits(value, schema)) return false;
+    return Object.entries(value).every(([key, entry]) =>
+      Object.hasOwn(schema.properties ?? {}, key)
+        ? matches(schema.properties[key], entry)
+        : schema.additionalProperties !== false);
+  }
+  if (schema.type === 'number' || schema.type === 'integer') {
+    return Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value)) &&
+      value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
+  }
+  if (typeof value !== 'string') return false;
+  if (!stringFitsLength(value, schema.minLength ?? 0, schema.maxLength ?? Infinity)) return false;
+  return (!schema.enum || schema.enum.includes(value)) &&
+    (!schema.pattern || new RegExp(schema.pattern).test(value));
+}
+
+export function checkArguments(schema, args) {
+  if (!object(args) || schema.required.some(key => !Object.hasOwn(args, key))) throw new Error('缺少必填工具参数');
+  for (const [key, value] of Object.entries(args)) {
+    if (!Object.hasOwn(schema.properties, key) || !matches(schema.properties[key], value)) {
+      throw new Error('工具参数无效：' + key);
+    }
+  }
+}
+
+/** Resolve safe read/write handles for `canvas/*.json` inside a project root. */
+export async function projectFiles(rawProject) {
+  const location = await resolveProjectLocation(rawProject);
+  const projectReal = await realpath(location.root);
+  const directory = path.join(projectReal, 'canvas');
+  const dirEntry = await lstat(directory).catch(error => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  if (dirEntry) {
+    if (dirEntry.isSymbolicLink() || !dirEntry.isDirectory()) throw new Error('描述目录必须是项目内的普通目录');
+    if (await realpath(directory) !== directory || !within(projectReal, directory)) {
+      throw new Error('描述目录必须位于项目内');
+    }
+  }
+  const fileOf = async fileName => {
+    const file = path.join(directory, fileName + '.json');
+    const entry = await lstat(file).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (entry && (!entry.isFile() || entry.isSymbolicLink())) throw new Error('描述文件必须是普通文件：' + fileName);
+    return file;
+  };
+  fileOf.location = location;
+  fileOf.projectRoot = projectReal;
+  return fileOf;
+}
+
+export async function readLayout(file) {
+  try { return await read(file); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return { data: { schema: SCHEMA_VERSION }, etag: null };
+  }
+}
+
+export function resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir) {
+  const configured = typeof profile === 'string' && profile.trim()
+    ? profile.trim()
+    : (process.env.MIYOO_PROFILE?.trim() || null);
+  return configured ? path.resolve(configured) : profileDirFor(projectIdFor(projectRoot), miyooHomeDir);
+}
+
+export async function readOptionalProfile(projectRoot, profile, miyooHomeDir) {
+  const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
+  try {
+    return { profileDir, profile: (await read(path.join(profileDir, 'profile.json'))).data };
+  } catch {
+    return { profileDir: null, profile: undefined };
+  }
+}
+
+export async function retryConflict(run) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await run(); }
+    catch (error) {
+      if (error.code !== 'ETAG_CONFLICT' || attempt >= 15) throw error;
+      await delay(5 + Math.floor(Math.random() * 15));
+    }
+  }
+}
+
+export function checkDiagnostics(issues) {
+  const errors = issues.filter(item => item.level === 'error');
+  if (errors.length) throw new Error(errors.map(item => item.path + ' ' + item.message).join('\n'));
+}
+
+export function updatePosition(data, { boardId: id, x, y }) {
+  data.nodes ??= {};
+  const position = Object.hasOwn(data.nodes, id) ? data.nodes[id] : { x: 0, y: 0 };
+  data.nodes[id] = { ...position, ...(x !== undefined && { x }), ...(y !== undefined && { y }) };
+  checkDiagnostics(validateDocument('layout', data));
+  return data;
+}
+
+/** Resolve the project slug currently bound on the running server or local profile. */
+export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir }) {
+  const location = await resolveProjectLocation(project);
+  const projectRoot = location.root;
+  const projectsRes = await localRequest(origin.href, '/api/projects', { timeoutMs: 1500 });
+  if (projectsRes?.status === 200 && Array.isArray(projectsRes.json?.projects)) {
+    for (const item of projectsRes.json.projects) {
+      if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
+        return item.slug;
+      }
+    }
+  }
+  const profileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
+  try {
+    const profileData = (await read(path.join(profileDir, 'profile.json'))).data;
+    if (isValidSlug(profileData?.slug)) return profileData.slug;
+  } catch { /* profile.json 不存在或未设 slug。 */ }
+  const recent = await readRecentProjects({ miyooHomeDir });
+  for (const item of recent.projects) {
+    if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
+      return item.slug;
+    }
+  }
+  return deriveBaseSlug(projectRoot);
+}
+
+function normalizeOrcaSessionId(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+    return `orca_session_id:${trimmed}`;
+  }
+  if (/^orca_session_id:[0-9a-f-]{8,64}$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+export function resolveTrustedCaller({ agentId: callerAgentId, sessionId } = {}) {
+  const rawAgentId = callerAgentId === undefined ? process.env.MIYOO_AGENT_ID : callerAgentId;
+  const resolvedAgentId = typeof rawAgentId === 'string'
+    ? rawAgentId.trim() || null
+    : null;
+  const rawSession = sessionId === undefined
+    ? (process.env.MIYOO_ORCA_SESSION_ID
+      ?? process.env.ORCA_AGENT_SESSION_ID
+      ?? process.env.ORCA_SESSION_ID
+      ?? null)
+    : sessionId;
+  const resolvedSessionId = normalizeOrcaSessionId(rawSession);
+  if (!resolvedAgentId && !resolvedSessionId) return null;
+  return {
+    ...(resolvedAgentId ? { agentId: resolvedAgentId } : {}),
+    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+  };
+}
+
+export function resolveRegisteredAgentId(trustedCaller) {
+  if (!trustedCaller) return null;
+  if (trustedCaller.agentId) return trustedCaller.agentId;
+  if (trustedCaller.sessionId) {
+    return 'orca-' + createHash('sha256').update(trustedCaller.sessionId).digest('hex').slice(0, 12);
+  }
+  return null;
+}
