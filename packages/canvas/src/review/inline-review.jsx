@@ -4,7 +4,6 @@ import { DropdownMenu, IconButton, Text, VStack } from '../ui/controls';
 import { ExpandingSurface, MotionList, Presence, useArrival, usePinLanding } from '../ui/motion';
 import { PanelAlertDialog } from '../ui';
 import { canVerifyItem } from '../inspector/change-sheet-model.mjs';
-import { resolveItemUnifiedDisplay, UnifiedStateBadge } from '../inspector/change-state-badge';
 import { AnnotationInput, handleCommentTextareaKeyDown } from './annotation-input';
 import { CommentComposerBar } from './comment-components';
 import { formatAnnotationTime, relativeAnnotationTime } from './annotation-time.mjs';
@@ -254,7 +253,6 @@ export function InlineCommentBubble({
     && (Boolean(replyText.trim()) || replyAttachments.length > 0) && replyText.length <= 2000;
   const itemCanVerify = Boolean(canVerify || (changeItem && canVerifyItem(changeItem)));
   const awaitingVerify = Boolean(changeItem && canVerifyItem(changeItem));
-  const unifiedDisplay = changeItem ? resolveItemUnifiedDisplay(changeItem) : null;
   const isInFlight = changeItem?.status === 'notified' || changeItem?.status === 'acked';
   const isVerified = note.verificationStatus === 'verified'
     || note['x-verified'] === true
@@ -315,7 +313,6 @@ export function InlineCommentBubble({
       <CommentActionMenu disabled={pending}
         onEdit={() => onStartEdit?.(note, null)}
         onDelete={() => onRequestDelete?.(note, null)} />
-      {unifiedDisplay && <UnifiedStateBadge item={changeItem} />}
       {changeItem?.batch?.recallable && onRecall && (
         <IconButton size="sm" variant="ghost" label="撤回排队" tooltip="撤回排队"
           data-testid="comment-recall-action" isDisabled={pending}
