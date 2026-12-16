@@ -1,5 +1,6 @@
 import { MotionList, Presence } from '../ui/motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Tooltip } from '../ui/controls';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -228,6 +229,20 @@ export function AgentStatusPill({
   />;
 }
 
+export function BoardTitleAgent({ work, building = false }) {
+  if (work?.agents?.length > 0) {
+    return <span className="board-title-agent" title={work.title}>
+      <AgentAvatarStack agents={work.agents} interactive={false} />
+    </span>;
+  }
+  if (building) {
+    return <span className="board-title-agent board-title-agent--building" title={work?.text || '构建中'} aria-label={work?.text || '构建中'}>
+      <Glyph name="RefreshCw" size={12} />
+    </span>;
+  }
+  return null;
+}
+
 const AGENT_REFRESH_THROTTLE_MS = 3000;
 let lastAgentRefreshAt = 0;
 
@@ -251,13 +266,10 @@ function AgentSessionRowContent({ agent, showCheck = false, checked = false }) {
   const working = Boolean(agent.working);
   const statusLabel = working ? '修改中' : '空闲';
   return <>
-    <span className="agent-avatar-button agent-avatar-button--sm" data-working={working ? 'true' : undefined} aria-hidden="true">
-      <AgentAvatarFace agent={agent} iconSize={12} />
-    </span>
+    <AgentTargetIcon agent={agent} size={14} />
     <span className="agent-hover-popover-title">{title}</span>
     <span className="agent-hover-popover-status" data-working={working ? 'true' : 'false'}>
-      <span className="agent-hover-popover-dot" aria-hidden="true" />
-      <span>{statusLabel}</span>
+      {statusLabel}
     </span>
     {showCheck && (
       <span className="agent-send-picker-check" aria-hidden="true">
@@ -345,8 +357,7 @@ export function AgentHoverTrigger({
               data-testid="agent-hover-item"
               data-agent-hover-item={agent.agentId}
               data-agent-brand={agent.brand || 'fallback'}
-              data-working={agent.working ? 'true' : 'false'}
-              style={{ '--agent-color': agentDisplayColor(agent) }}>
+              data-working={agent.working ? 'true' : 'false'}>
               <AgentSessionRowContent agent={agent} />
             </div>
           ))}
@@ -375,7 +386,9 @@ export function AgentSendPicker({
   children,
 }) {
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState(null);
   const rootRef = useRef(null);
+  const popoverRef = useRef(null);
   const hoverTimerRef = useRef(null);
   const leaveTimerRef = useRef(null);
   const wakeableAgents = useMemo(
@@ -395,6 +408,23 @@ export function AgentSendPicker({
     }
   };
 
+  const updateCoords = () => {
+    if (!rootRef.current || typeof window === 'undefined') return;
+    const rect = rootRef.current.getBoundingClientRect();
+    const next = { position: 'fixed', zIndex: 120 };
+    if (alignment === 'end') next.right = Math.max(8, window.innerWidth - rect.right);
+    else next.left = Math.max(8, rect.left);
+    if (placement === 'below') next.top = Math.min(window.innerHeight - 40, rect.bottom + 6);
+    else next.bottom = Math.max(8, window.innerHeight - rect.top + 6);
+    setCoords(next);
+  };
+
+  const openPicker = () => {
+    updateCoords();
+    setOpen(true);
+    triggerAgentTitlesRefresh();
+  };
+
   useEffect(() => {
     if (!hasOptions && open) {
       clearTimers();
@@ -406,8 +436,10 @@ export function AgentSendPicker({
 
   useEffect(() => {
     if (!open) return;
+    updateCoords();
     const onPointerDown = event => {
-      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false);
+      if (rootRef.current?.contains(event.target) || popoverRef.current?.contains(event.target)) return;
+      setOpen(false);
     };
     const onKeyDown = event => {
       if (event.key === 'Escape') {
@@ -415,13 +447,18 @@ export function AgentSendPicker({
         setOpen(false);
       }
     };
+    const onViewportChange = () => updateCoords();
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
     };
-  }, [open]);
+  }, [open, placement, alignment]);
 
   if (!hasOptions) {
     return children;
@@ -432,9 +469,12 @@ export function AgentSendPicker({
     if (open) return;
     hoverTimerRef.current = setTimeout(() => {
       hoverTimerRef.current = null;
-      setOpen(true);
-      triggerAgentTitlesRefresh();
+      openPicker();
     }, 250);
+  };
+
+  const handlePopoverMouseEnter = () => {
+    clearTimers();
   };
 
   const handleMouseLeave = () => {
@@ -450,17 +490,42 @@ export function AgentSendPicker({
     event.preventDefault();
     event.stopPropagation();
     clearTimers();
-    setOpen(true);
-    triggerAgentTitlesRefresh();
+    openPicker();
   };
 
-  const popoverClass = [
-    'agent-avatar-popover',
-    'agent-hover-popover',
-    'agent-send-picker-popover',
-    placement === 'below' ? 'agent-send-picker-popover--below' : '',
-    alignment === 'end' ? 'agent-send-picker-popover--end' : '',
-  ].filter(Boolean).join(' ');
+  const popoverNode = typeof document !== 'undefined' ? createPortal(
+    <Presence show={open} motion="fast"
+      className="agent-avatar-popover agent-hover-popover agent-send-picker-popover"
+      style={coords ?? undefined}
+      role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"
+      onMouseEnter={handlePopoverMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onClick={event => event.stopPropagation()}>
+      <div ref={popoverRef} className="agent-avatar-popover-list agent-hover-popover-list">
+        {wakeableAgents.map(agent => {
+          const isSelected = targetAgent?.agentId === agent.agentId;
+          return (
+            <button key={agent.agentId} type="button" role="menuitem"
+              className="agent-avatar-popover-item agent-hover-popover-row agent-send-picker-item"
+              data-testid="agent-send-option"
+              data-agent-pick={agent.agentId}
+              data-agent-brand={agent.brand || 'fallback'}
+              data-target-selected={isSelected ? 'true' : undefined}
+              onClick={event => {
+                event.stopPropagation();
+                clearTimers();
+                setOpen(false);
+                if (canSend && onSendToAgent) onSendToAgent(agent);
+                else onSelectAgent?.(agent);
+              }}>
+              <AgentSessionRowContent agent={agent} showCheck checked={isSelected} />
+            </button>
+          );
+        })}
+      </div>
+    </Presence>,
+    document.body,
+  ) : null;
 
   return (
     <span ref={rootRef} className="agent-send-picker-anchor"
@@ -469,33 +534,7 @@ export function AgentSendPicker({
       onContextMenu={handleContextMenu}
       onClick={() => { clearTimers(); setOpen(false); }}>
       {children}
-      <Presence show={open} motion="fast" className={popoverClass}
-        role="menu" aria-label="选择目标 Agent" data-testid="agent-send-picker"
-        onClick={event => event.stopPropagation()}>
-        <div className="agent-avatar-popover-list agent-hover-popover-list">
-          {wakeableAgents.map(agent => {
-            const isSelected = targetAgent?.agentId === agent.agentId;
-            return (
-              <button key={agent.agentId} type="button" role="menuitem"
-                className="agent-avatar-popover-item agent-hover-popover-row agent-send-picker-item"
-                data-testid="agent-send-option"
-                data-agent-pick={agent.agentId}
-                data-agent-brand={agent.brand || 'fallback'}
-                data-target-selected={isSelected ? 'true' : undefined}
-                style={{ '--agent-color': agentDisplayColor(agent) }}
-                onClick={event => {
-                  event.stopPropagation();
-                  clearTimers();
-                  setOpen(false);
-                  if (canSend && onSendToAgent) onSendToAgent(agent);
-                  else onSelectAgent?.(agent);
-                }}>
-                <AgentSessionRowContent agent={agent} showCheck checked={isSelected} />
-              </button>
-            );
-          })}
-        </div>
-      </Presence>
+      {popoverNode}
     </span>
   );
 }

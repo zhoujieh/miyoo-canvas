@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { resolveDispatchTargetAgent, selectChangeSheetTarget } from '../agents/agent-target.mjs';
+import { formatAgentSessionLabels, resolveDispatchTargetAgent, selectChangeSheetTarget } from '../agents/agent-target.mjs';
 import { canvasTabId } from './workspace-registry.mjs';
 import {
   enrichChangeSheetAgents,
@@ -31,6 +31,7 @@ export function useAgentSelection({
   const [connectGuideOpen, setConnectGuideOpen] = useState(false);
 
   const wakeableAgents = useMemo(() => mergedAgents.filter(agent => agent.canWake), [mergedAgents]);
+  const defaultWakeableAgent = useMemo(() => formatAgentSessionLabels(wakeableAgents)[0] ?? null, [wakeableAgents]);
   const activeSelectedTargetAgentId = useMemo(
     () => resolveActiveTargetAgentId(selectedTargetAgentId, wakeableAgents),
     [selectedTargetAgentId, wakeableAgents],
@@ -69,24 +70,24 @@ export function useAgentSelection({
   }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners]);
 
   const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : selected;
-  const commentTargetAgent = useMemo(() => resolveDispatchTargetAgent({
+  const commentTargetAgent = useMemo(() => (resolveDispatchTargetAgent({
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
     selectedAgentId: resolveBoardTargetAgentId(commentBoardId),
     sceneId: commentBoardId,
     boardId: commentBoardId,
-  }), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId]);
+  }) ?? defaultWakeableAgent), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, commentBoardId, defaultWakeableAgent]);
 
   const inspectorTargetBoardId = styles.selectedPage?.sceneId ?? board?.id ?? null;
-  const inspectorTargetAgent = useMemo(() => (inspectorTargetBoardId ? resolveDispatchTargetAgent({
+  const inspectorTargetAgent = useMemo(() => (inspectorTargetBoardId ? (resolveDispatchTargetAgent({
     agents: mergedAgents,
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
     selectedAgentId: resolveBoardTargetAgentId(inspectorTargetBoardId),
     sceneId: inspectorTargetBoardId,
     boardId: inspectorTargetBoardId,
-  }) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId]);
+  }) ?? defaultWakeableAgent) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId, defaultWakeableAgent]);
 
   async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false, targetAgentId = null } = {}) {
     const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;

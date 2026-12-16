@@ -63,8 +63,9 @@
 
 .canvas-board[data-agent-working] {
   box-shadow:
-    0 0 calc(14 * var(--board-outline-width, 1px)) rgba(96, 165, 250, 0.16),
-    0 0 calc(26 * var(--board-outline-width, 1px)) rgba(167, 139, 250, 0.12);
+    0 0 calc(18 * var(--board-outline-width, 1px)) rgba(138, 180, 248, 0.22),
+    0 0 calc(36 * var(--board-outline-width, 1px)) rgba(194, 221, 255, 0.28),
+    0 0 calc(54 * var(--board-outline-width, 1px)) rgba(232, 242, 255, 0.24);
 }
 .canvas-board[data-agent-working]::after {
   content: "";
@@ -75,34 +76,33 @@
   border-radius: calc(var(--agent-board-radius, 0px) + var(--board-outline-width, 1px));
   background: linear-gradient(
     125deg,
-    rgba(96, 165, 250, 0.58),
-    rgba(129, 140, 248, 0.52),
-    rgba(167, 139, 250, 0.58),
-    rgba(192, 132, 252, 0.5),
-    rgba(56, 189, 248, 0.56),
-    rgba(96, 165, 250, 0.58)
+    rgba(232, 242, 255, 0.84),
+    rgba(194, 221, 255, 0.78),
+    rgba(138, 180, 248, 0.68),
+    rgba(186, 230, 253, 0.76),
+    rgba(96, 165, 250, 0.56),
+    rgba(232, 242, 255, 0.84)
   );
   background-size: 260% 260%;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
-  animation: agent-board-flow 4.2s ease-in-out infinite;
+  animation: agent-board-flow 5.6s ease-in-out infinite;
 }
 :root[data-theme="dark"] .canvas-board[data-agent-working] {
   box-shadow:
-    0 0 calc(16 * var(--board-outline-width, 1px)) rgba(96, 165, 250, 0.22),
-    0 0 calc(30 * var(--board-outline-width, 1px)) rgba(167, 139, 250, 0.16);
+    0 0 calc(20 * var(--board-outline-width, 1px)) rgba(96, 165, 250, 0.24),
+    0 0 calc(42 * var(--board-outline-width, 1px)) rgba(138, 180, 248, 0.16);
 }
 :root[data-theme="dark"] .canvas-board[data-agent-working]::after {
   background: linear-gradient(
     125deg,
-    rgba(96, 165, 250, 0.68),
-    rgba(129, 140, 248, 0.62),
-    rgba(167, 139, 250, 0.68),
-    rgba(192, 132, 252, 0.6),
-    rgba(56, 189, 248, 0.66),
-    rgba(96, 165, 250, 0.68)
+    rgba(96, 165, 250, 0.66),
+    rgba(138, 180, 248, 0.72),
+    rgba(125, 211, 252, 0.62),
+    rgba(186, 230, 253, 0.52),
+    rgba(96, 165, 250, 0.66)
   );
   background-size: 260% 260%;
 }
@@ -118,6 +118,34 @@
   background: var(--colors-surface-sunken);
   color: var(--colors-text-secondary);
   font: var(--typography-body-sm);
+}
+.board-title-agent {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-inline-end: var(--spacing-xs);
+  line-height: 0;
+}
+.board-title-agent .agent-avatar-button {
+  inline-size: 18px;
+  block-size: 18px;
+  min-block-size: 18px;
+  font-size: calc(10px * var(--ui-font-scale, 1));
+}
+.board-title-agent .agent-avatar-stack > :not(:first-child) {
+  margin-inline-start: -5px;
+}
+.board-title-agent .agent-brand-svg {
+  inline-size: 11px;
+  block-size: 11px;
+}
+.board-title-agent--building {
+  inline-size: 18px;
+  block-size: 18px;
+  justify-content: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--colors-inspect, #60a5fa) 14%, transparent);
+  color: var(--colors-inspect, #60a5fa);
 }
 .agent-board-skeleton { display: none; }
 .device-content:has(> .agent-board-skeleton) > .pending-board { visibility: hidden; }
@@ -467,15 +495,6 @@ html[data-a11y="true"] .agent-avatar-button:focus {
 .agent-hover-popover-status[data-working="true"] {
   color: var(--colors-text-secondary);
 }
-.agent-hover-popover-dot {
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 50%;
-  background: var(--colors-text-disabled);
-}
-.agent-hover-popover-status[data-working="true"] .agent-hover-popover-dot {
-  background: var(--agent-color, var(--colors-success));
-}
 .agent-hover-popover-footer {
   margin-block-start: var(--spacing-1);
   padding-block-start: var(--spacing-1);
@@ -511,7 +530,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   inline-size: 14px;
   block-size: 14px;
   flex: none;
-  color: var(--colors-inspect);
+  color: var(--colors-text-secondary);
 }
 .agent-status-dot {
   display: inline-block;
@@ -542,16 +561,13 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   height: calc(var(--agent-glow-h, 0px) * var(--miyoo-camera-zoom, 1));
   border-radius: calc(var(--agent-glow-radius, 10px) * var(--miyoo-camera-zoom, 1));
   overflow: hidden;
-  background: linear-gradient(
-    135deg,
-    rgba(96, 165, 250, 0.11),
-    rgba(129, 140, 248, 0.1),
-    rgba(167, 139, 250, 0.14),
-    rgba(192, 132, 252, 0.11),
-    rgba(56, 189, 248, 0.12)
-  );
-  background-size: 220% 220%;
-  animation: agent-glow-mist 6s ease-in-out infinite;
+  background:
+    radial-gradient(120% 70% at 50% 100%, rgba(138, 180, 248, 0.22) 0%, rgba(194, 221, 255, 0.14) 38%, transparent 72%),
+    radial-gradient(95% 58% at 12% 92%, rgba(194, 221, 255, 0.2) 0%, transparent 65%),
+    radial-gradient(95% 58% at 88% 92%, rgba(232, 242, 255, 0.24) 0%, transparent 65%),
+    linear-gradient(180deg, rgba(232, 242, 255, 0.08) 0%, transparent 26%, transparent 72%, rgba(194, 221, 255, 0.16) 100%);
+  background-size: 140% 140%;
+  animation: agent-glow-mist 7s ease-in-out infinite;
   transform: translate3d(
     calc(var(--miyoo-camera-x, 0px) + var(--agent-world-x, 0px) * var(--miyoo-camera-zoom, 1)),
     calc(var(--miyoo-camera-y, 0px) + var(--agent-world-y, 0px) * var(--miyoo-camera-zoom, 1)),
@@ -564,15 +580,14 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.42) 48%,
-    rgba(167, 139, 250, 0.18) 56%,
-    transparent 80%
+  background: radial-gradient(
+    85% 65% at 50% 85%,
+    rgba(255, 255, 255, 0.26) 0%,
+    rgba(194, 221, 255, 0.16) 42%,
+    transparent 78%
   );
-  background-size: 240% 100%;
-  animation: agent-glow-sweep 2.6s ease-in-out infinite;
+  background-size: 180% 140%;
+  animation: agent-glow-sweep 4.8s ease-in-out infinite;
 }
 .agent-element-glow::after {
   content: "";
@@ -580,46 +595,42 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   inset: 0;
   border-radius: inherit;
   box-shadow:
-    inset 0 0 0 1px rgba(129, 140, 248, 0.22),
-    inset 0 0 12px rgba(96, 165, 250, 0.12);
+    inset 0 0 0 1px rgba(138, 180, 248, 0.18),
+    inset 0 0 16px rgba(194, 221, 255, 0.18);
 }
 :root[data-theme="dark"] .agent-element-glow {
-  background: linear-gradient(
-    135deg,
-    rgba(96, 165, 250, 0.17),
-    rgba(129, 140, 248, 0.16),
-    rgba(167, 139, 250, 0.21),
-    rgba(192, 132, 252, 0.17),
-    rgba(56, 189, 248, 0.18)
-  );
-  background-size: 220% 220%;
+  background:
+    radial-gradient(120% 70% at 50% 100%, rgba(96, 165, 250, 0.22) 0%, rgba(138, 180, 248, 0.12) 40%, transparent 74%),
+    radial-gradient(95% 58% at 12% 92%, rgba(138, 180, 248, 0.18) 0%, transparent 65%),
+    radial-gradient(95% 58% at 88% 92%, rgba(125, 211, 252, 0.16) 0%, transparent 65%),
+    linear-gradient(180deg, rgba(138, 180, 248, 0.09) 0%, transparent 26%, transparent 72%, rgba(96, 165, 250, 0.16) 100%);
+  background-size: 140% 140%;
 }
 :root[data-theme="dark"] .agent-element-glow::before {
-  background: linear-gradient(
-    115deg,
-    transparent 20%,
-    rgba(255, 255, 255, 0.24) 48%,
-    rgba(167, 139, 250, 0.22) 56%,
-    transparent 80%
+  background: radial-gradient(
+    85% 65% at 50% 85%,
+    rgba(186, 230, 253, 0.18) 0%,
+    rgba(138, 180, 248, 0.12) 42%,
+    transparent 78%
   );
-  background-size: 240% 100%;
+  background-size: 180% 140%;
 }
 :root[data-theme="dark"] .agent-element-glow::after {
   box-shadow:
-    inset 0 0 0 1px rgba(129, 140, 248, 0.28),
-    inset 0 0 14px rgba(56, 189, 248, 0.16);
+    inset 0 0 0 1px rgba(138, 180, 248, 0.24),
+    inset 0 0 18px rgba(96, 165, 250, 0.16);
 }
 @keyframes agent-board-flow {
-  0%, 100% { background-position: 0% 50%; opacity: 0.88; }
-  50% { background-position: 100% 50%; opacity: 0.64; }
+  0%, 100% { background-position: 0% 50%; opacity: 0.9; }
+  50% { background-position: 100% 50%; opacity: 0.68; }
 }
 @keyframes agent-glow-mist {
   0%, 100% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
 }
 @keyframes agent-glow-sweep {
-  0% { background-position: 130% 0%; }
-  100% { background-position: -130% 0%; }
+  0%, 100% { background-position: 0% 50%; opacity: 0.55; }
+  50% { background-position: 100% 50%; opacity: 0.9; }
 }
 @keyframes agent-breathe { 50% { opacity: 0.48; } }
 @media (prefers-reduced-motion: reduce) {
