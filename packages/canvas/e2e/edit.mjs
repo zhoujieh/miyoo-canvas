@@ -28,6 +28,7 @@ const needle = item => item.scene === 'review-order' && item.id !== 'check-total
 const rawRead = file => readFile(file, 'utf8');
 const parse = async file => JSON.parse(await rawRead(file));
 
+await mkdir(artifacts, { recursive: true });
 if (!smoke) await Promise.all([mkdir(shots, { recursive: true }), mkdir(fixShots, { recursive: true })]);
 const temporary = await mkdtemp(path.join(artifacts, 'e2e-'));
 const project = path.join(temporary, 'project');
