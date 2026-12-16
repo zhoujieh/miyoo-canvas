@@ -1,5 +1,35 @@
 export const DEFAULT_UNACKED_TIMEOUT_MS = 10 * 60 * 1000;
 
+function laterIsoTimestamp(a, b) {
+  const tsA = Date.parse(a ?? '');
+  const tsB = Date.parse(b ?? '');
+  if (Number.isFinite(tsA) && Number.isFinite(tsB)) return tsA >= tsB ? a : b;
+  if (Number.isFinite(tsA)) return a;
+  if (Number.isFinite(tsB)) return b;
+  return null;
+}
+
+/**
+ * 当某个 Agent 的 acked 批次全部完结时，刷新其排队中 notified 批次的计时基准，
+ * 避免前一批处理耗时超过超时阈值后，刚轮到的下一批在 0 秒内被误解锁。
+ */
+export function releaseQueuedBatchesForAgent(batches, agentId, now) {
+  if (!Array.isArray(batches) || !agentId || !now) return batches;
+  const hasRemainingAcked = batches.some(
+    entry => entry && entry.agentId === agentId && entry.status === 'acked',
+  );
+  if (hasRemainingAcked) return batches;
+  let changed = false;
+  const next = batches.map(entry => {
+    if (!entry || entry.agentId !== agentId || entry.status !== 'notified') return entry;
+    const nextReleasedAt = laterIsoTimestamp(entry.queueReleasedAt, now);
+    if (nextReleasedAt === entry.queueReleasedAt) return entry;
+    changed = true;
+    return { ...entry, queueReleasedAt: nextReleasedAt };
+  });
+  return changed ? next : batches;
+}
+
 export function applyExpiredUnackedUnlock(doc, {
   now = new Date().toISOString(),
   unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
@@ -8,10 +38,20 @@ export function applyExpiredUnackedUnlock(doc, {
     return { changed: false, doc, unlockedBatchIds: [], unlockedItemIds: [], notice: null };
   }
   const nowMs = Date.parse(now) || Date.now();
+  const ackedAgentIds = new Set(
+    (doc.batches ?? [])
+      .filter(batch => batch && batch.status === 'acked' && batch.agentId)
+      .map(batch => batch.agentId),
+  );
   const expiredIds = new Set();
   for (const batch of doc.batches ?? []) {
     if (!batch || batch.status !== 'notified') continue;
-    const refTs = Date.parse(batch.frozenAt ?? batch.updatedAt ?? '');
+    if (batch.agentId && ackedAgentIds.has(batch.agentId)) continue;
+    const frozenTs = Date.parse(batch.frozenAt ?? batch.updatedAt ?? '');
+    const releasedTs = Date.parse(batch.queueReleasedAt ?? '');
+    const refTs = Number.isFinite(frozenTs) && Number.isFinite(releasedTs)
+      ? Math.max(frozenTs, releasedTs)
+      : (Number.isFinite(releasedTs) ? releasedTs : frozenTs);
     if (!Number.isFinite(refTs)) continue;
     if ((nowMs - refTs) >= unackedTimeoutMs) {
       expiredIds.add(batch.batchId);
@@ -104,9 +144,19 @@ export function applyMarkItemsHandled(doc, { itemIds = [], now = new Date().toIS
     };
   });
 
+  let releasedBatches = nextBatches;
+  const completedAgentIds = new Set(
+    completedBatches
+      .filter(batch => batch?.status === 'acked' && batch.agentId)
+      .map(batch => batch.agentId),
+  );
+  for (const agentId of completedAgentIds) {
+    releasedBatches = releaseQueuedBatchesForAgent(releasedBatches, agentId, now);
+  }
+
   return {
     changed: true,
-    doc: { ...doc, items: nextItems, batches: nextBatches },
+    doc: { ...doc, items: nextItems, batches: releasedBatches },
     markedIds,
     completedBatches,
   };
@@ -137,7 +187,14 @@ export async function runMarkChangeItemsHandled(deps, {
     },
   });
   for (const batch of outcome?.completedBatches ?? []) {
-    if (presenceHub && batch.agentId) try { presenceHub.removeIfPresent?.(batch.agentId); } catch {}
+    if (presenceHub && batch.agentId) {
+      const hasOtherAcked = (saved.data.batches ?? []).some(
+        entry => entry?.agentId === batch.agentId && entry.status === 'acked',
+      );
+      if (!hasOtherAcked) {
+        try { presenceHub.removeIfPresent?.(batch.agentId); } catch {}
+      }
+    }
     const existing = await deps.readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId }).catch(() => null);
     if (existing) {
       await deps.saveDeliveryReceipt({
@@ -195,7 +252,12 @@ export async function reconcileAndUnlockChanges(deps, {
   if (presenceHub && unlockedBatches.length) {
     for (const bid of unlockedBatches) {
       const b = (nextRes.data.batches ?? []).find(entry => entry.batchId === bid);
-      if (b?.agentId) try { presenceHub.removeIfPresent?.(b.agentId); } catch {}
+      if (b?.agentId) {
+        const hasActive = (nextRes.data.batches ?? []).some(
+          entry => entry?.agentId === b.agentId && (entry.status === 'acked' || entry.status === 'notified'),
+        );
+        if (!hasActive) try { presenceHub.removeIfPresent?.(b.agentId); } catch {}
+      }
     }
   }
   return { changesRes: nextRes, autoUnlockedNotice };

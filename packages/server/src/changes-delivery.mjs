@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
-import { formatWakeupBatchMessage, getCachedPreflight, isAgentIdleFromPreflight } from './wakeup-message.mjs';
+import {
+  computeReminderThrottleState,
+  formatWakeupBatchMessage,
+  getCachedPreflight,
+  isAgentIdleFromPreflight,
+  prefetchQueuedTargetPreflight,
+  resolveDispatchRouting,
+} from './wakeup-message.mjs';
 import {
   createDefaultHostAdapter,
   hashDeliveryPayload,
@@ -14,92 +21,8 @@ import {
 
 export const DEFAULT_INFLIGHT_LEASE_MS = 30000;
 export const DEFAULT_MERGE_MAX_AGE_MS = 10 * 60 * 1000;
-
-function collectAgentTargets(primary, extraList) {
-  const set = new Set();
-  if (primary) set.add(primary);
-  if (Array.isArray(extraList)) {
-    for (const value of extraList) {
-      if (value) set.add(value);
-    }
-  }
-  return set;
-}
-
-function setsIntersect(a, b) {
-  for (const value of a) {
-    if (b.has(value)) return true;
-  }
-  return false;
-}
-
-export function resolveDispatchRouting({
-  profile,
-  projectId,
-  items = [],
-  serviceId = null,
-  targetAgentId = null,
-  connectedAgents = [],
-  boardOwners = null,
-  hostAdapter = null,
-} = {}) {
-  const adapter = resolveHostAdapter(hostAdapter);
-  if (targetAgentId) {
-    const connected = connectedAgents.find(agent => agent.agentId === targetAgentId);
-    if (connected) {
-      if (connected.hasMiyooMcp === false || connected.mcpCapable === false) {
-        return { ok: false, reason: 'mcp_unavailable', message: '目标 Agent 会话未挂载 MiYoo 画板工具，无法领取修改单；请确认该会话已启用 miyoo MCP 后再试' };
-      }
-      return adapter.resolveConnectedTarget(connected);
-    }
-    const bound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
-    if (bound.ok && bound.agentId === targetAgentId) return bound;
-    return { ok: false, reason: 'unbound', message: `未找到已连接的 Agent (${targetAgentId})` };
-  }
-  const explicitBound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId, includeDefault: false });
-  if (explicitBound.ok) return explicitBound;
-  if (explicitBound.reason !== 'unbound' && explicitBound.reason !== 'empty') return explicitBound;
-  if (connectedAgents.length > 0) {
-    const wakeable = connectedAgents.filter(agent => adapter.isWakeableAgent(agent));
-    if (wakeable.length === 1) return adapter.resolveConnectedTarget(wakeable[0]);
-    if (wakeable.length > 1) {
-      const itemBoardIds = new Set(items.map(item => item.boardId ?? item.sceneId).filter(Boolean));
-      const itemSceneIds = new Set(items.map(item => item.sceneId).filter(Boolean));
-      const workingMatch = wakeable.filter(agent =>
-        agent.working && (
-          (agent.workingBoardId && itemBoardIds.has(agent.workingBoardId))
-          || (agent.workingSceneId && itemSceneIds.has(agent.workingSceneId))
-        ),
-      );
-      if (workingMatch.length === 1) return adapter.resolveConnectedTarget(workingMatch[0]);
-      if (boardOwners && typeof boardOwners === 'object') {
-        const persistedOwnerIds = new Set();
-        for (const id of [...itemBoardIds, ...itemSceneIds]) {
-          const owner = boardOwners[id];
-          for (const ownerId of adapter.extractOwnerAgentIds(owner)) {
-            persistedOwnerIds.add(ownerId);
-          }
-        }
-        const persistedMatches = wakeable.filter(agent => persistedOwnerIds.has(agent.agentId));
-        if (persistedMatches.length === 1) return adapter.resolveConnectedTarget(persistedMatches[0]);
-      }
-      const ownedMatch = wakeable.filter(agent =>
-        setsIntersect(collectAgentTargets(null, agent.ownedBoardIds), itemBoardIds)
-        || setsIntersect(collectAgentTargets(null, agent.ownedSceneIds), itemSceneIds),
-      );
-      if (ownedMatch.length === 1) return adapter.resolveConnectedTarget(ownedMatch[0]);
-      const lastMatch = wakeable.filter(agent =>
-        setsIntersect(collectAgentTargets(agent.lastBoardId, agent.recentBoardIds), itemBoardIds)
-        || setsIntersect(collectAgentTargets(agent.lastSceneId, agent.recentSceneIds), itemSceneIds),
-      );
-      if (lastMatch.length === 1) return adapter.resolveConnectedTarget(lastMatch[0]);
-      const bound = adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
-      if (bound.ok) return bound;
-      return { ok: false, reason: 'ambiguous', message: '有多个已连接的 Agent，请点选左下角头像指定发送对象' };
-    }
-  }
-  return adapter.resolveBatchBinding({ profile, projectId, items, serviceId });
-}
+export const DEFAULT_REMINDER_THROTTLE_MS = 60 * 1000;
+export { resolveDispatchRouting };
 
 function confirmedRetryResult(projectId, batch, etag) {
   return {
@@ -226,6 +149,7 @@ export function createChangesDelivery(deps) {
     precomputedPreflight = null,
     connectedAgents = [],
     presenceHub = null,
+    now = null,
   }) {
     let hostResult = null;
     const adapter = resolveHostAdapter(hostAdapter);
@@ -401,7 +325,7 @@ export function createChangesDelivery(deps) {
         if (delivery) hostResult = await delivery;
       }
 
-      const settleNow = new Date().toISOString();
+      const settleNow = now || new Date().toISOString();
       async function saveHostResult() {
         const receipt = {
           ...(existingReceipt ?? {}),
@@ -457,6 +381,7 @@ export function createChangesDelivery(deps) {
                 status: BATCH_STATUS.NOTIFIED,
                 deliveryState: 'notified',
                 hasHostReceipt: true,
+                lastReminderAt: settleNow,
                 errorReason: null,
                 errorMessage: null,
                 updatedAt: settleNow,
@@ -558,6 +483,7 @@ export function createChangesDelivery(deps) {
     serverInstanceId = null,
     leaseMs = DEFAULT_INFLIGHT_LEASE_MS,
     mergeMaxAgeMs = DEFAULT_MERGE_MAX_AGE_MS,
+    reminderThrottleMs = DEFAULT_REMINDER_THROTTLE_MS,
     now = new Date().toISOString(),
     connectedAgents = [],
     presenceHub = null,
@@ -597,12 +523,40 @@ export function createChangesDelivery(deps) {
     let queuedResult = null;
     const preflightCache = new Map();
 
-    const lockResult = await lockBatchInFlightMutation({
+    // 在进入 changes.json 写锁事务之前先短读一次并完成外部 `orca agent show` 探活预检，
+    // 避免持有文件写锁期间阻塞长达 8 秒的外部子进程调用。
+    await prefetchQueuedTargetPreflight({
+      adapter,
       changesFile,
       annotationsFile,
+      canvasFile,
       projectId,
-      batchId,
-      mutator: async current => {
+      profile,
+      deliveries,
+      body,
+      connectedAgents,
+      hostAdapter,
+      serverInstanceId,
+      now,
+      preflightCache,
+      readOptionalDoc,
+      reconcileInFlightDoc,
+      syncDocumentWithAnnotations,
+      selectDeliverableItems,
+      resolveDispatchRouting,
+      derivePersistedBoardOwners,
+      sanitizeError: sanitizeOrcaErrorMessage,
+    });
+
+    let lockResult = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      let needsPreflightRouting = null;
+      lockResult = await lockBatchInFlightMutation({
+        changesFile,
+        annotationsFile,
+        projectId,
+        batchId,
+        mutator: async current => {
         mergedResult = null;
         queuedResult = null;
         preparedBatch = null;
@@ -717,14 +671,24 @@ export function createChangesDelivery(deps) {
         const pendingNotifiedBatches = synced.batches.filter(b => (
           b.agentId === routing.agentId && b.status === BATCH_STATUS.NOTIFIED && b.hasHostReceipt
         ));
-        const preflight = (mergeCandidate || pendingNotifiedBatches.length > 0)
-          ? await getCachedPreflight(adapter, routing, preflightCache, sanitizeOrcaErrorMessage)
-          : null;
+        const targetCacheKey = adapter.getTargetCacheKey(routing);
+        const needsPreflight = Boolean((mergeCandidate || pendingNotifiedBatches.length > 0) && adapter.canInspectTarget && targetCacheKey);
+        if (needsPreflight && !preflightCache.has(targetCacheKey)) {
+          needsPreflightRouting = routing;
+          return current;
+        }
+        const preflight = needsPreflight ? (preflightCache.get(targetCacheKey) ?? null) : null;
         if (mergeCandidate && preflight && !preflight.ok) {
           mergeCandidate = null;
         }
         const hasAckedBatch = synced.batches.some(b => b.agentId === routing.agentId && b.status === BATCH_STATUS.ACKED);
         const agentIsIdle = !hasAckedBatch && isAgentIdleFromPreflight(preflight);
+        const { shouldSendIdleReminder } = computeReminderThrottleState({
+          pendingNotifiedBatches,
+          agentIsIdle,
+          nowMs,
+          reminderThrottleMs,
+        });
 
         if (mergeCandidate) {
           const nextSnapById = new Map(deliverable.map(item => [item.id, makeFrozenSnapshotItem(item, noteById)]));
@@ -750,10 +714,11 @@ export function createChangesDelivery(deps) {
             sceneIds: mergedSceneIds,
             payloadHash: mergedPayloadHash,
             frozenItems: nextFrozenItems,
+            ...(shouldSendIdleReminder ? { lastReminderAt: now } : {}),
             updatedAt: now,
           };
           const targetIds = new Set(deliverable.map(item => item.id));
-          mergedResult = { batch: mergedBatch, annotations, sendIdleReminder: agentIsIdle };
+          mergedResult = { batch: mergedBatch, annotations, sendIdleReminder: shouldSendIdleReminder };
           return {
             ...synced,
             items: synced.items.map(item => (
@@ -778,8 +743,8 @@ export function createChangesDelivery(deps) {
           agentId: routing.agentId,
           frozenItems,
         });
-        const queueOnly = pendingNotifiedBatches.length > 0 && !agentIsIdle && (!preflight || preflight.ok);
-        const reminderItems = agentIsIdle && pendingNotifiedBatches.length > 0
+        const queueOnly = pendingNotifiedBatches.length > 0 && !shouldSendIdleReminder && (!preflight || preflight.ok);
+        const reminderItems = shouldSendIdleReminder && pendingNotifiedBatches.length > 0
           ? [...pendingNotifiedBatches.flatMap(b => b.frozenItems ?? []), ...frozenItems]
           : frozenItems;
         messageText = queueOnly
@@ -788,7 +753,7 @@ export function createChangesDelivery(deps) {
               projectName: profile?.name ?? null,
               frozenItems: reminderItems,
               sharedGuidances: reminderItems.map(buildSharedStyleGuidance).filter(Boolean),
-              isReminder: agentIsIdle && pendingNotifiedBatches.length > 0,
+              isReminder: shouldSendIdleReminder && pendingNotifiedBatches.length > 0,
             });
         textHash = hashDeliveryText(messageText);
 
@@ -817,6 +782,7 @@ export function createChangesDelivery(deps) {
           errorReason: null,
           errorMessage: null,
           hasHostReceipt: queueOnly,
+          ...(queueOnly ? {} : { lastReminderAt: now }),
           frozenAt: now,
           sendingAt: null,
           supersededAt: null,
@@ -847,6 +813,9 @@ export function createChangesDelivery(deps) {
         };
       },
     });
+      if (!needsPreflightRouting || attempt === 1) break;
+      await getCachedPreflight(adapter, needsPreflightRouting, preflightCache, sanitizeOrcaErrorMessage);
+    }
 
     if (mergedResult || queuedResult) {
       activeInFlightDeliveries.delete(batchId);
@@ -943,6 +912,7 @@ export function createChangesDelivery(deps) {
       })(),
       connectedAgents,
       presenceHub,
+      now,
     });
   }
 

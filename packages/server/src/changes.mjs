@@ -5,7 +5,12 @@ import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from
 import { projectIdFor, within } from './project-location.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
-import { DEFAULT_UNACKED_TIMEOUT_MS, reconcileAndUnlockChanges, runMarkChangeItemsHandled } from './changes-recovery.mjs';
+import {
+  DEFAULT_UNACKED_TIMEOUT_MS,
+  reconcileAndUnlockChanges,
+  releaseQueuedBatchesForAgent,
+  runMarkChangeItemsHandled,
+} from './changes-recovery.mjs';
 import { resolveAutoBatchIdForAck, resolveAutoBatchIdForReport } from './wakeup-message.mjs';
 import {
   createDefaultHostAdapter,
@@ -1637,16 +1642,16 @@ export async function verifyChangeItems({
   };
 }
 
+export async function markChangeItemsHandled(opts = {}) {
+  return runMarkChangeItemsHandled({ reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView }, opts);
+}
+
 /**
  * 撤回尚处于排队中（notified、未 ack）的直发或批量修改条目：
  * - 仅允许在 Agent 未接单前撤回，已 acked / done / verified 或 sending / unconfirmed 均拒绝；
  * - 若原批次仍有其余未接单条目，仅从 frozenItems 中安全摘除并重算 payloadHash；
  * - 若原批次已被全部撤空，将该批次标为 superseded（recalled_by_user）并同步本机账本。
  */
-export async function markChangeItemsHandled(opts = {}) {
-  return runMarkChangeItemsHandled({ reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView }, opts);
-}
-
 export async function recallChangeItems({
   projectDir,
   profileDir,
@@ -2318,8 +2323,11 @@ export async function agentReportChanges({
         reportedAt: now,
         updatedAt: now,
       };
+      const releasedBatches = allBatchItemsHandled
+        ? releaseQueuedBatchesForAgent(nextBatches, batch.agentId, now)
+        : nextBatches;
 
-      return { ...synced, items: nextItems, batches: nextBatches };
+      return { ...synced, items: nextItems, batches: releasedBatches };
     },
   });
 
@@ -2471,7 +2479,7 @@ export async function handleChangesRequest(request, {
       if (!isValidSameOriginReferer(request.headers.referer, origin)) {
         reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
       }
-      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter });
+      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub });
       return { status: 200, body: data };
     }
 
@@ -2578,7 +2586,7 @@ export async function handleChangesRequest(request, {
       };
     }
     if (error instanceof StoreError && error.code === 'ETAG_CONFLICT') {
-      const latest = await loadChangeSheet({ projectDir, profileDir, connectedAgents }).catch(() => null);
+      const latest = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub }).catch(() => null);
       return {
         status: 409,
         body: {

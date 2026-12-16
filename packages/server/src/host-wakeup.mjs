@@ -714,9 +714,7 @@ export function createOrcaHostAdapter({
           };
         }
         const mcpMissing = payload.hasMiyooMcp === false || payload.mcpAvailable === false
-          || payload.capabilities?.mcp === false
-          || (Array.isArray(payload.mcpServers)
-            && !payload.mcpServers.some(s => String(typeof s === 'string' ? s : s?.name ?? '').toLowerCase().includes('miyoo')));
+          || payload.capabilities?.mcp === false;
         if (mcpMissing) {
           return {
             ok: false, definiteNotSent: true, unconfirmed: false, reason: 'mcp_unavailable',
@@ -749,8 +747,11 @@ export function createOrcaHostAdapter({
         const requestId = typeof rawRequestId === 'string' && rawRequestId.trim()
           ? rawRequestId.trim()
           : null;
+        const rawStatus = sendResult?.status ?? (parsed && !isObject(parsed.result) ? parsed.status : undefined);
+        const normalizedStatus = typeof rawStatus === 'string' && rawStatus.trim() ? rawStatus.trim().toLowerCase() : null;
+        const statusAccepted = !normalizedStatus || ['accepted', 'queued', 'delivered', 'ok'].includes(normalizedStatus);
         const hostAccepted = Boolean(parsed && parsed.ok !== false && sendResult?.accepted !== false
-          && (sendResult?.accepted === true || sendResult?.status === 'accepted'));
+          && statusAccepted && (sendResult?.accepted === true || (normalizedStatus && statusAccepted)));
         if (parsed && parsed.ok === false) {
           const classified = classifyOrcaError(
             new Error(parsed.error?.message ?? parsed.message ?? 'Orca send returned ok=false'),
@@ -761,16 +762,16 @@ export function createOrcaHostAdapter({
           }
           return classified;
         }
-        if (parsed && sendResult?.accepted === false) {
+        if (parsed && (sendResult?.accepted === false || !statusAccepted)) {
           return {
-            ok: false,
-            definiteNotSent: false,
-            unconfirmed: true,
-            requestId,
+            ok: false, definiteNotSent: false, unconfirmed: true, requestId,
+            ...(normalizedStatus ? { status: normalizedStatus } : {}),
             reason: typeof sendResult?.reason === 'string' && sendResult.reason.trim()
               ? sendResult.reason.trim()
               : (requestId ? 'delivery_unconfirmed' : 'receipt_missing'),
-            message: sendResult?.message || '对方已收到请求，但暂未确认开始处理',
+            message: sendResult?.message || (!statusAccepted
+              ? `宿主返回未受理状态（${normalizedStatus}），暂未确认开始处理`
+              : '对方已收到请求，但暂未确认开始处理'),
           };
         }
         if (!parsed || !requestId) {
@@ -778,7 +779,7 @@ export function createOrcaHostAdapter({
             ok: false,
             definiteNotSent: false,
             unconfirmed: true,
-            ...(hostAccepted ? { accepted: true, status: sendResult?.status ?? 'accepted' } : {}),
+            ...(hostAccepted ? { accepted: true, status: normalizedStatus ?? 'accepted' } : {}),
             requestId: null,
             reason: 'receipt_missing',
             message: '消息已发出，但暂未收到对方的确认回执',
@@ -787,7 +788,7 @@ export function createOrcaHostAdapter({
         return {
           ok: true,
           accepted: true,
-          status: sendResult?.status ?? 'accepted',
+          status: normalizedStatus ?? 'accepted',
           requestId,
           raw: parsed,
         };

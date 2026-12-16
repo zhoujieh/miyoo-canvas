@@ -402,6 +402,7 @@ export function useChangeSheet({
     inFlightRef.current = true;
     setInFlight(true);
     reportError('');
+    setAutoUnlockedNotice('');
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
@@ -441,6 +442,7 @@ export function useChangeSheet({
     if (!ids.length) return false;
     return enqueue(async () => {
       setError('');
+      setAutoUnlockedNotice('');
       const execute = async () => {
         const current = payloadRef.current ?? await fetchChanges();
         const etag = etagRef.current ?? 'missing';
@@ -618,6 +620,7 @@ export function useChangeSheet({
     if (!ids.length) return false;
     return enqueue(async () => {
       setError('');
+      setAutoUnlockedNotice('');
       try {
         const current = await fetchChanges();
         const etag = etagRef.current ?? 'missing';
@@ -717,7 +720,11 @@ export function useChangeSheet({
     toggleOpen: () => setOpen(prev => !prev),
     error,
     loadError,
-    clearError: () => reportError(''),
+    clearError: () => {
+      reportError('');
+      setAutoUnlockedNotice('');
+    },
+    clearAutoUnlockedNotice: () => setAutoUnlockedNotice(''),
     getLastError: () => errorRef.current,
     missingTargetIds,
     otherPageIds,
