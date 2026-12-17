@@ -232,6 +232,7 @@
 - `packages/canvas/src/workspace/use-board-refresh.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
+- `packages/canvas/src/canvas/drag-debug.mjs`
 - `packages/canvas/src/canvas/free-element-node.jsx`
 - `packages/canvas/src/canvas/free-text-toolbar.jsx`
 - `packages/canvas/src/canvas/layout-save-queue.mjs`
