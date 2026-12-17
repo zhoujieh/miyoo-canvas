@@ -14,7 +14,7 @@ import {
   SquareSquare, Sun, Tags, Trash2, Type, Undo2, User, Users, Workflow,
 } from 'lucide-react';
 import {
-  Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Moon as MoonData,
+  Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Monitor as MonitorData, Moon as MoonData,
   Pin as PinData, PinOff as PinOffData, RectangleHorizontal as RectangleHorizontalData,
   RectangleVertical as RectangleVerticalData, Sun as SunData, X,
 } from 'lucide';
@@ -45,7 +45,7 @@ export const iconTheme = {
 };
 
 const morphIcons = {
-  Check, ChevronDown, ChevronRight, Copy, Eye: EyeData, EyeOff, Menu, Moon: MoonData,
+  Check, ChevronDown, ChevronRight, Copy, Eye: EyeData, EyeOff, Menu, Monitor: MonitorData, Moon: MoonData,
   Pin: PinData, PinOff: PinOffData, RectangleHorizontal: RectangleHorizontalData,
   RectangleVertical: RectangleVerticalData, Sun: SunData, X,
 };

@@ -135,7 +135,11 @@ export async function verifyIconState(browser, { state, drawer }, { directory, p
     checked.push(kind);
   }
   if (state === 'S1') {
-    await browser.click(action('主题：跟随系统'));
+    await pair('theme', {
+      before: mark(action('主题：跟随系统'), 'theme'), after: mark(action('主题：浅色'), 'theme'),
+      from: 'Monitor', to: 'Sun', trigger: () => browser.click(action('主题：跟随系统')),
+      beforeCrop: action('主题：跟随系统'), afterCrop: action('主题：浅色'),
+    });
     await pair('theme', {
       before: mark(action('主题：浅色'), 'theme'), after: mark(action('主题：深色'), 'theme'),
       from: 'Sun', to: 'Moon', trigger: () => browser.click(action('主题：浅色')),

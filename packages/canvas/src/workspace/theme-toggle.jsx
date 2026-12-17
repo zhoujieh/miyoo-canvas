@@ -9,17 +9,24 @@ const options = {
   dark: '深色',
 };
 
+const iconNames = {
+  system: 'Monitor',
+  light: 'Sun',
+  dark: 'Moon',
+};
+
 const ssrSnapshot = { preference: 'system', mode: 'light' };
 const getSsrSnapshot = () => ssrSnapshot;
 const noopSubscribe = () => () => {};
 
 export function ThemeToggle() {
-  const { preference, mode } = useSyncExternalStore(
+  const { preference } = useSyncExternalStore(
     themeStore ? themeStore.subscribe : noopSubscribe,
     themeStore ? themeStore.getSnapshot : getSsrSnapshot,
     getSsrSnapshot,
   );
   const label = '主题：' + options[preference];
+  const iconName = iconNames[preference] ?? 'Monitor';
   return <IconButton className="workspace-pill" size="sm" variant="ghost" label={label} tooltip={label}
-    icon={<MorphGlyph kind="theme" name={mode === 'dark' ? 'Moon' : 'Sun'} />} onClick={() => themeStore?.cycle()} />;
+    icon={<MorphGlyph kind="theme" name={iconName} />} onClick={() => themeStore?.cycle()} />;
 }
