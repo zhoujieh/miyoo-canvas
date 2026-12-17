@@ -21,7 +21,7 @@
 ## 3. 分支、提交与交付
 - 日常按版本工作区/分支（如 `version/v0.x.y`、热修 `hotfix/v0.x.y`）持续推进并及时推送上游，禁止强推（`--force`）；每完成一个小改动打清晰 commit（关联 Issue 时包含 `Refs #<n>`；工作区内直接完成的交互 UI / 验收微调可不建新单，满意后顺手补记 `docs/release/未发布变更.md`）。
 - 新增或变更面向用户的画布功能/场景时，同步在演示项目（`examples/demo-shop`）补充对应画板。
-- 发版、版本号同步与变更日志登记统一遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)。
+- 发版、版本号同步与变更日志登记统一遵循 [`docs/release/发版流程.md`](docs/release/发版流程.md)；更新日志（`docs/release/未发布变更.md`、`CHANGELOG.md`、GitHub Release）遵循「一个需求点/修复点一句简要文字说清楚，不讲实现细节」。
 
 ## 4. 本仓 Orca 协作入口
 - 日常按**版本工作区**推进：正式需求、排期与大功能由 MiYoo Bot 按建单逻辑统筹派工；交互 UI 小修小改与验收微调可由维护者直接在对应工作区通过普通编码 Agent 改完构建刷新预览，不再对日常改动强制走 [`scripts/workflow.mjs`](scripts/workflow.mjs) 重门禁（仅保留为存量单可选工具）。
