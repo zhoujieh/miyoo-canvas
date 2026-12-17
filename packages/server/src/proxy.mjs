@@ -723,6 +723,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     try {
       const status = result.statusCode;
       const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy);
+      if (headers['set-cookie']?.length) boardContext.onAuthChanged?.(service.id, service.shareCookies !== false);
       if (readOnly && status >= 200 && status < 400 && status !== 304) {
         headers['cache-control'] = 'no-store';
         delete headers.etag;

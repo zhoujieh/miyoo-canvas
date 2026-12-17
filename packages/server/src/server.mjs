@@ -884,6 +884,7 @@ export async function start(options = {}) {
           frames,
           resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
           onOversized: serviceId => rt.events.markOversized(serviceId),
+          onAuthChanged: (serviceId, includeShared) => rt.snapshots.notifyAuthChanged?.(serviceId, includeShared),
         };
         return proxyRequest(request, response, resolved.service, routing, boardContext);
       } catch {

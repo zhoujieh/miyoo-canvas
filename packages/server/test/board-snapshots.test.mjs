@@ -150,9 +150,17 @@ test('普通设备画板快照同样使用完整设备屏幕尺寸，不扣除�
   }
 });
 
-test('默认快照缓存不因超过 60 秒而静默在后台重加载，仅显式刷新时重渲染', async () => {
+test('默认快照缓存不因超过 60 秒而静默在后台重加载，超过 5 分钟 TTL 后过期且 peek 不再返回旧图', async () => {
   let calls = 0;
-  const cache = createBoardSnapshots({ render: async () => Buffer.from(String(++calls)) });
+  let releaseRefresh;
+  const cache = createBoardSnapshots({
+    render: () => {
+      calls++;
+      if (calls === 1) return Promise.resolve(Buffer.from('1'));
+      if (calls === 2) return Promise.resolve(Buffer.from('2'));
+      return new Promise(resolve => { releaseRefresh = () => resolve(Buffer.from('3')); });
+    },
+  });
   mock.timers.enable({ apis: ['Date'] });
   try {
     assert.equal((await cache.get('board', {})).toString(), '1');
@@ -161,8 +169,55 @@ test('默认快照缓存不因超过 60 秒而静默在后台重加载，仅显�
     assert.equal(calls, 1);
     assert.equal((await cache.get('board', {}, true)).toString(), '2');
     assert.equal(calls, 2);
+    // 超过默认 5 分钟 TTL 后，peek 不再返回过期旧图，get 触发后台刷新。
+    mock.timers.tick(5 * 60_000 + 1);
+    assert.equal(cache.peek('board'), undefined);
+    assert.equal((await cache.get('board', {})).toString(), '2');
+    assert.equal(calls, 3);
+    releaseRefresh?.();
+    await Promise.resolve();
   } finally {
+    releaseRefresh?.();
     mock.timers.reset();
+    await cache.close();
+  }
+});
+
+test('invalidateBoard 与 invalidateService 清除全部变体并阻止在途旧渲染回写', async () => {
+  let calls = 0;
+  let finishFirst;
+  const cache = createBoardSnapshots({
+    render: () => {
+      calls++;
+      if (calls === 1) return new Promise(resolve => { finishFirst = resolve; });
+      return Promise.resolve(Buffer.from('render-' + calls));
+    },
+  });
+  try {
+    const inflight = cache.get('b1-v1', {}, false, { boardId: 'b1', serviceId: 'web', shareCookies: true });
+    assert.equal(cache.invalidateBoard('b1'), true);
+    finishFirst(Buffer.from('stale-1'));
+    await inflight;
+    assert.equal(cache.peek('b1-v1'), undefined, '失效后的在途渲染不得回写缓存');
+
+    await cache.get('b1-v2', {}, false, { boardId: 'b1', serviceId: 'web', shareCookies: true });
+    await cache.get('b2-v1', {}, false, { boardId: 'b2', serviceId: 'api', shareCookies: true });
+    await cache.get('b3-v1', {}, false, { boardId: 'b3', serviceId: 'iso', shareCookies: false });
+
+    // 单服务失效不影响其他服务
+    cache.invalidateService('iso', { includeShared: false });
+    assert.equal(cache.peek('b3-v1'), undefined);
+    assert.ok(cache.peek('b1-v2'));
+    assert.ok(cache.peek('b2-v1'));
+
+    // 共享 Cookie 服务登录态变化清除同项目共享服务，但保留隔离服务
+    await cache.get('b3-v1', {}, false, { boardId: 'b3', serviceId: 'iso', shareCookies: false });
+    cache.invalidateService('web', { includeShared: true });
+    assert.equal(cache.peek('b1-v2'), undefined);
+    assert.equal(cache.peek('b2-v1'), undefined);
+    assert.ok(cache.peek('b3-v1'));
+  } finally {
+    finishFirst?.(Buffer.from('stale-1'));
     await cache.close();
   }
 });
