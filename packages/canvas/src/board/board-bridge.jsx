@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { resumePage } from './route-recovery.mjs';
+import { createBackBoundaryHub } from './back-boundary.mjs';
 import { createSnapshotCache } from './snapshot-cache.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
@@ -70,6 +71,7 @@ export function useBoardBridges() {
     const snapshotRevisions = new Map();
     const loadedLive = new Set();
     const listeners = new Set();
+    const backBoundary = createBackBoundaryHub();
     let version = 0;
     const changed = () => {
       version += 1;
@@ -100,6 +102,9 @@ export function useBoardBridges() {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
+      // 页面在层内无历史可退且处于首层时发出的边界事件（原生返回已被桥拦截，画布保持不动）。
+      onBackBoundary: backBoundary.subscribe,
+      emitBackBoundary: backBoundary.emit,
       mount(id, frame) {
         frames.set(id, frame);
         changed();
@@ -525,6 +530,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.PUSH_PAGE, url: data.url, presentation: data.presentation === 'present' ? 'present' : 'push' });
     } else if (data.type === BRIDGE_PAGE_TYPES.POP_PAGE) {
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.POP_PAGE });
+    } else if (data.type === BRIDGE_PAGE_TYPES.BACK_BOUNDARY) {
+      onStackEvent?.({ type: BRIDGE_PAGE_TYPES.BACK_BOUNDARY });
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     }

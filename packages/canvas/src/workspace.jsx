@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { Center, Drawer, LayoutPanel, ResizeHandle, SizeProvider, Text, Theme, neutralTheme } from './ui/controls';
 import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
+import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { useAgentSessionActions } from './agents/agent-session-manager';
@@ -124,6 +125,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const tabs = useWorkspaceTabs(TabRegistry);
   const canvasActive = tabs.active === canvasTabId;
   const bridges = useBoardBridges();
+  // 首层页面请求返回但无可退历史：原地不动，仅用状态栏轻提示。
+  useEffect(() => bridges.onBackBoundary(() => showTransientStatus(BACK_BOUNDARY_NOTICE)), [bridges, showTransientStatus]);
   const sceneNav = useSceneNavigation({ data, storage: storage(), connectResume, tabs });
   const {
     model,

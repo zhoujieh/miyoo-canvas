@@ -704,6 +704,7 @@ function layerHistoryBridge({ container = null, initialState = null, stackHint =
   const parent = { postMessage: message => signals.push(message) };
   const entries = [{ url: `${origin}/home`, state: initialState }];
   const received = [];
+  const nativeGo = [];
   let index = 0;
   let nativeBackCalls = 0;
   const location = {
@@ -736,7 +737,7 @@ function layerHistoryBridge({ container = null, initialState = null, stackHint =
       }
     },
     forward() {},
-    go() {},
+    go(delta) { nativeGo.push(delta); },
   };
   const windowObj = {
     parent, origin, innerWidth: 390, innerHeight: 844, scrollX: 0, scrollY: 0,
@@ -787,6 +788,8 @@ function layerHistoryBridge({ container = null, initialState = null, stackHint =
   return {
     entries, received, history, signals, bind, hashTo, navigateBack,
     popCount: () => signals.filter(m => m.type === 'pop-page').length,
+    boundaryCount: () => signals.filter(m => m.type === 'back-boundary').length,
+    nativeGoCalls: () => nativeGo.slice(),
     nativeBackCalls: () => nativeBackCalls,
     current: () => entries[index],
   };
@@ -2067,4 +2070,106 @@ test('Issue #93: 编辑态选中元素后 setCanvasHover 触发重绘并在移�
     globalThis.innerWidth = prevInnerWidth;
     globalThis.innerHeight = prevInnerHeight;
   }
+});
+
+test('普通 H5 与 host:browser 首层无历史时拦截 history.back/go 并发边界事件，层内有历史时照常原生返回', async () => {
+  for (const container of [null, { kind: 'browser', vars: {} }]) {
+    const tag = container ? 'host:browser' : '普通 H5';
+    const b = layerHistoryBridge({ container });
+    await b.bind({});
+    const url = () => b.current().url;
+
+    // 首层无历史：back 与 go(-1) 都被拦截，不调用原生返回，地址不变，只发边界事件
+    b.history.back();
+    b.history.go(-1);
+    assert.equal(b.nativeBackCalls(), 0, tag);
+    assert.deepEqual(b.nativeGoCalls(), [], tag);
+    assert.equal(b.boundaryCount(), 2, tag);
+    assert.equal(b.popCount(), 0, tag);
+    assert.equal(url(), `${appOrigin}/home`, tag);
+
+    // 页面内 pushState 之后返回：原生返回照常执行，不发边界事件
+    b.history.pushState({ page: 1 }, '', '/step-1');
+    b.history.back();
+    assert.equal(b.nativeBackCalls(), 1, tag);
+    assert.equal(b.boundaryCount(), 2, tag);
+    assert.equal(url(), `${appOrigin}/home`, tag);
+
+    // 回到首层后再返回又被拦截
+    b.history.back();
+    assert.equal(b.nativeBackCalls(), 1, tag);
+    assert.equal(b.boundaryCount(), 3, tag);
+
+    // 页面内 hash 跳转后，经宿主 navigate back 返回照常；回到首层后同样被拦截
+    b.hashTo('#a');
+    await b.navigateBack();
+    assert.equal(b.nativeBackCalls(), 2, tag);
+    assert.equal(b.boundaryCount(), 3, tag);
+    assert.equal(url(), `${appOrigin}/home`, tag);
+    await b.navigateBack();
+    assert.equal(b.nativeBackCalls(), 2, tag);
+    assert.equal(b.boundaryCount(), 4, tag);
+
+    // 普通 H5 的 history.state 始终不写入内部层序号
+    assert.equal(b.history.state, null, tag);
+  }
+});
+
+test('普通 H5 多步 history.go 超出层内历史时整体拦截，不把原生回退带出画布', async () => {
+  const b = layerHistoryBridge({});
+  await b.bind({});
+
+  // 层内只有 1 步可退：go(-2) 不能交给原生执行，也不算首层边界
+  b.history.pushState({ page: 1 }, '', '/step-1');
+  b.history.go(-2);
+  assert.deepEqual(b.nativeGoCalls(), []);
+  assert.equal(b.boundaryCount(), 0);
+
+  // 单步 go(-1) 层内有历史时照常原生执行
+  b.history.go(-1);
+  assert.deepEqual(b.nativeGoCalls(), [-1]);
+
+  // 回到首层后 go(-2) 整体拦截并发出边界事件
+  b.history.back();
+  b.history.go(-2);
+  assert.deepEqual(b.nativeGoCalls(), [-1]);
+  assert.equal(b.boundaryCount(), 1);
+});
+
+test('App 页面栈：首层无历史返回发边界事件不弹栈，子层无历史仍弹栈且不发边界事件', async () => {
+  const b = layerHistoryBridge({});
+  await b.bind({ stackEnabled: true, hasStackParent: false });
+  b.history.back();
+  b.history.go(-1);
+  assert.equal(b.nativeBackCalls(), 0);
+  assert.deepEqual(b.nativeGoCalls(), []);
+  assert.equal(b.boundaryCount(), 2);
+  assert.equal(b.popCount(), 0);
+
+  await b.bind({ stackEnabled: true, hasStackParent: true });
+  b.history.back();
+  assert.equal(b.popCount(), 1);
+  assert.equal(b.boundaryCount(), 2);
+  assert.equal(b.nativeBackCalls(), 0);
+});
+
+test('支持 window.navigation.canGoBack 的浏览器：首层无历史拦截并发边界事件，有历史时照常原生返回', async () => {
+  for (const stack of [{ stackEnabled: false, hasStackParent: false }, { stackEnabled: true, hasStackParent: false }]) {
+    const tag = JSON.stringify(stack);
+    const b = stackBridge({ canGoBackValues: [false] });
+    await b.send({ type: 'init' });
+    await b.send({ type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 0, left: 0 }, isPc: false, ...stack });
+    b.history.back();
+    b.history.go(-1);
+    assert.equal(b.getNativeBackCalls(), 0, tag);
+    assert.equal(b.signals.filter(m => m.type === 'back-boundary').length, 2, tag);
+    assert.equal(b.signals.filter(m => m.type === 'pop-page').length, 0, tag);
+  }
+
+  const c = stackBridge({ canGoBackValues: [true] });
+  await c.send({ type: 'init' });
+  await c.send({ type: 'safeAreaUpdate', safeArea: { top: 47, right: 0, bottom: 0, left: 0 }, isPc: false });
+  c.history.back();
+  assert.equal(c.getNativeBackCalls(), 1);
+  assert.equal(c.signals.filter(m => m.type === 'back-boundary').length, 0);
 });
