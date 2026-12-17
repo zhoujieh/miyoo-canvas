@@ -79,7 +79,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, propertyHistory = history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
-  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, agentTrigger = null, changeSheetTrigger = null }) {
+  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, onExpandElement = null, expandingElement = false, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
     Array.isArray(selected) ? selected : selected ? [selected] : [],
   ), [selected]);
@@ -886,7 +886,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>
-      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll}>
+      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll} onExpandElement={onExpandElement} expandingElement={expandingElement}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}

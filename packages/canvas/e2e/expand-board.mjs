@@ -124,8 +124,7 @@ try {
     await b.wait('[data-board="board-home"] iframe[data-miyoo-bridge="ready"]');
     await sleep(250);
 
-    // 辅助函数：确保 board-home 完整可见，再在 V 态用 Cmd+Click 精确选中目标元素
-    async function cmdSelectInHome(selector) {
+    async function pointInHome(selector) {
       const visible = await b.evaluate(() => {
         const ir = document.querySelector('[data-board="board-home"] iframe')?.getBoundingClientRect();
         return Boolean(ir && ir.left >= 80 && ir.top >= 60 && ir.bottom <= window.innerHeight - 60);
@@ -135,7 +134,7 @@ try {
         await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: '0', code: 'Digit0', modifiers: 4 });
         await sleep(250);
       }
-      const pt = await b.evaluate(sel => {
+      return b.evaluate(sel => {
         const iframe = document.querySelector('[data-board="board-home"] iframe');
         const ir = iframe.getBoundingClientRect();
         const sx = ir.width / iframe.clientWidth;
@@ -155,7 +154,11 @@ try {
         const target = coords[sel];
         return { x: ir.left + target.x * sx, y: ir.top + target.y * sy };
       }, selector);
+    }
 
+    // 辅助函数：确保 board-home 完整可见，再在 V 态用 Cmd+Click 精确选中目标元素
+    async function cmdSelectInHome(selector) {
+      const pt = await pointInHome(selector);
       await b.mouse('mouseMoved', pt.x, pt.y, 'none');
       await b.call('Input.dispatchMouseEvent', {
         type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', buttons: 1, clickCount: 1, modifiers: 4,
@@ -167,6 +170,18 @@ try {
         const subtitle = document.querySelector('.canvas-style-inspector .inspector-title')?.textContent ?? '';
         return subtitle.includes(sel);
       }, selector), `应选中 ${selector} 并打开属性编辑面板`);
+    }
+
+    async function rightClickInHome(selector) {
+      const pt = await pointInHome(selector);
+      await b.mouse('mouseMoved', pt.x, pt.y, 'none');
+      await b.call('Input.dispatchMouseEvent', {
+        type: 'mousePressed', x: pt.x, y: pt.y, button: 'right', buttons: 2, clickCount: 1,
+      });
+      await b.call('Input.dispatchMouseEvent', {
+        type: 'mouseReleased', x: pt.x, y: pt.y, button: 'right', buttons: 0, clickCount: 1,
+      });
+      await waitFor(() => b.evaluate(() => Boolean(document.querySelector('[popover]:popover-open [role="menu"][aria-label="画板操作"]'))), `右击 ${selector} 应打开右键菜单`);
     }
 
     async function exitEditMode() {
@@ -296,6 +311,37 @@ try {
       return doc.scenes.length === 3 && doc.links.length === 2 && Boolean(lay.nodes?.[ordersScene.id]);
     }, 'Cmd+Shift+Z 应恢复新建的 /orders 画板、锚点连线与布局节点');
     await b.wait(`[data-board="${ordersScene.id}"]`);
+
+    // 8. 画板内右键菜单验证：右击普通文本不显示「展开为新画板」；右击可点击卡片内文本时顶部显示并可直接展开
+    await rightClickInHome('#plain-text');
+    const plainMenuItems = await b.evaluate(() =>
+      [...document.querySelectorAll('[popover]:popover-open [role="menu"][aria-label="画板操作"] [role="menuitem"]')].map(el => el.textContent?.trim() ?? ''),
+    );
+    assert.equal(plainMenuItems.some(label => label.includes('展开为新画板')), false, '右击普通文本不应在右键菜单显示「展开为新画板」');
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+    await waitFor(() => b.evaluate(() => !document.querySelector('[popover]:popover-open [role="menu"][aria-label="画板操作"]')), 'Esc 应关闭右键菜单');
+
+    await rightClickInHome('#card-inner-text');
+    const cardMenuItems = await b.evaluate(() =>
+      [...document.querySelectorAll('[popover]:popover-open [role="menu"][aria-label="画板操作"] [role="menuitem"]')].map(el => el.textContent?.trim() ?? ''),
+    );
+    assert.ok(cardMenuItems[0]?.includes('展开为新画板'), `右击可点击卡片顶部应显示「展开为新画板」，实际为：${cardMenuItems[0]}`);
+    await b.evaluate(() => {
+      const target = [...document.querySelectorAll('[popover]:popover-open [role="menu"][aria-label="画板操作"] [role="menuitem"]')]
+        .find(el => el.textContent?.includes('展开为新画板'));
+      target?.click();
+    });
+    await waitFor(async () => {
+      const doc = await readCanvas();
+      return doc.scenes.length === 4 && doc.links.length === 3;
+    }, '通过右键菜单「展开为新画板」应新建 /card-page 画板并建立锚点连线');
+    const canvasAfterCard = await readCanvas();
+    const cardScene = canvasAfterCard.scenes.find(s => s.source?.path === '/card-page');
+    assert.ok(cardScene, '应存在 /card-page 新画板');
+    const cardLink = canvasAfterCard.links.find(l => l.to === cardScene.id);
+    assert.equal(cardLink?.anchor?.selector, '#card-link');
+    await b.wait(`[data-board="${cardScene.id}"] iframe[data-miyoo-bridge="ready"]`);
 
     // 验证源画板始终停留在 /home 未被污染
     const homeStillReady = await b.evaluate(() => Boolean(document.querySelector('[data-board="board-home"] iframe[data-miyoo-bridge="ready"]')));

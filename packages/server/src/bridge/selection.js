@@ -178,10 +178,47 @@ export function installSelectionModule(ctx) {
     }, { capture: true, passive: false });
   }
 
+  function contextMenuTarget(event) {
+    const pointHit = Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)
+      ? document.elementFromPoint?.(event.clientX, event.clientY)
+      : null;
+    const rawTarget = (pointHit?.nodeType === 1 ? pointHit : pointHit?.parentElement)
+      ?? event?.composedPath?.().find(node => node?.nodeType === 1)
+      ?? (event?.target?.nodeType === 1 ? event.target : event?.target?.parentElement)
+      ?? null;
+    if (!rawTarget || rawTarget.closest?.(miyooOverlaySelector)) return null;
+    for (let node = rawTarget; node && node.nodeType === 1; node = node.parentElement) {
+      if (node.closest?.(miyooOverlaySelector)) return null;
+      if (!ctx.isExpandableElement?.(node)) continue;
+      const selector = selectorOf(node);
+      if (!selector) continue;
+      const rect = node.getBoundingClientRect?.();
+      const computed = typeof getComputedStyle === 'function' ? getComputedStyle(node) : null;
+      const text = node.getClientRects?.().length && computed?.visibility === 'visible'
+        ? (node.innerText ?? node.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 80)
+        : '';
+      return {
+        selector,
+        tag: (node.localName || '').toLowerCase(),
+        text,
+        expandable: true,
+        ...(rect && Number.isFinite(rect.x) && Number.isFinite(rect.y) && Number.isFinite(rect.width) && Number.isFinite(rect.height)
+          ? { rect: { x: rect.x, y: rect.y, w: rect.width, h: rect.height } }
+          : {}),
+      };
+    }
+    return null;
+  }
+
   function reportContextMenu(event) {
     if (!ctx.binding || event.defaultPrevented) return;
     event.preventDefault();
-    ctx.signal(BRIDGE_PAGE_TYPES.CONTEXTMENU, { x: event.clientX, y: event.clientY });
+    const element = contextMenuTarget(event);
+    ctx.signal(BRIDGE_PAGE_TYPES.CONTEXTMENU, {
+      x: event.clientX,
+      y: event.clientY,
+      ...(element ? { element } : {}),
+    });
   }
 
   // 点选态先报告画板菜单，再由页面输入隔离器阻止事件。

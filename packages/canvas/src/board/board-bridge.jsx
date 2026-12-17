@@ -262,6 +262,8 @@ export function useAppStackState(bridges, id) {
   return useSyncExternalStore(bridges?.subscribe ?? noopSubscribe, () => bridges?.getStack?.(id) ?? null);
 }
 
+import { attachContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
+
 export function useBridgeUpdates(bridges) {
   useSyncExternalStore(bridges.subscribe, bridges.version);
 }
@@ -522,11 +524,13 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.CONTEXTMENU && Number.isFinite(data.x) && Number.isFinite(data.y)) {
       const rect = iframe.getBoundingClientRect();
-      iframe.closest('[data-board-surface]')?.dispatchEvent(new MouseEvent('contextmenu', {
+      const contextEvent = new MouseEvent('contextmenu', {
         bubbles: true, cancelable: true, button: 2,
         clientX: rect.left + data.x * rect.width / iframe.clientWidth,
         clientY: rect.top + data.y * rect.height / iframe.clientHeight,
-      }));
+      });
+      attachContextMenuExpandableElement(contextEvent, data.element);
+      iframe.closest('[data-board-surface]')?.dispatchEvent(contextEvent);
     } else if (data.type === BRIDGE_PAGE_TYPES.NAVIGATION_STATE && typeof data.canGoBack === 'boolean') {
       if (canGoBack !== data.canGoBack) {
         canGoBack = data.canGoBack;

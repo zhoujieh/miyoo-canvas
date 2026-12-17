@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
 import {
   buildExpandedLink,
   buildExpandedSceneAndLink,
@@ -14,6 +15,7 @@ import {
   resolveRuntimeService,
   resolveServiceThemeParam,
   runExpandSelectedElement,
+  sanitizeContextMenuElement,
 } from '../src/flow/expand-board-model.mjs';
 import {
   commitPropertyHistory,
@@ -458,4 +460,118 @@ test('runExpandSelectedElement 在异步探测完成后读取最新画布快照�
   assert.equal(addedScenes[0].scene.source.path, '/orders');
   assert.deepEqual(addedScenes[0].opts.layoutNodes[addedScenes[0].scene.id], { x: 550, y: 844 + 44 + 120 });
   assert.deepEqual(focusedIds, [addedScenes[0].scene.id]);
+});
+
+test('runExpandSelectedElement 支持通过显式 target 在预览态直接展开', async () => {
+  const addedScenes = [];
+  const addedLinks = [];
+  const homeBoard = { id: 'home', parent: 'g1', source: { kind: 'url', service: 'shop', path: '/home' }, x: 0, y: 0, w: 390, h: 844 };
+  const latest = {
+    data: {
+      canvas: { scenes: [homeBoard], links: [] },
+      layout: { nodes: { home: { x: 0, y: 0 } } },
+      runtime: { services: [{ id: 'shop' }] },
+      etags: { canvas: 'c1', layout: 'l1' },
+    },
+    model: { boards: new Map([['home', homeBoard]]) },
+    scene: { id: 'g1', boards: [homeBoard], edges: [] },
+    styles: { element: null, selectedPage: null, frame: null },
+    history: {
+      addScene: async (scene, opts) => { addedScenes.push({ scene, opts }); return { ok: true }; },
+    },
+    locateBoard: () => {},
+    changeMode: () => {},
+    showTransientStatus: () => {},
+  };
+  const explicitFrame = {
+    request: async () => ({ status: 'captured', path: '/detail', url: 'http://127.0.0.1:4100/detail' }),
+    state: { route: '/home', viewport: { w: 390, h: 844 } },
+  };
+  const ok = await runExpandSelectedElement({
+    getLatest: () => latest,
+    target: {
+      frame: explicitFrame,
+      element: { selector: '#go-detail', text: '商品详情', rect: { x: 10, y: 20, w: 100, h: 30 } },
+      selectedPage: { sceneId: 'home', route: '/home' },
+    },
+    onPendingFocus: () => {},
+    probeCommand: 'probeElementNavigation',
+    toLocalPosition: (_m, _b, pos) => pos,
+    formatWriteError: () => 'err',
+  });
+  assert.equal(ok, true);
+  assert.equal(addedScenes.length, 1);
+  assert.equal(addedScenes[0].scene.source.path, '/detail');
+  assert.equal(addedLinks.length, 0);
+});
+
+test('sanitizeContextMenuElement 与 BoardContext 右键菜单条件展示及触发「展开为新画板」', async () => {
+  const { buildBoardContextItems } = await loadBundledModule('src/board/board-context.jsx', { shimReactDom: true });
+
+  assert.equal(sanitizeContextMenuElement(null), null);
+  assert.equal(sanitizeContextMenuElement({ selector: '#a', expandable: false }), null);
+  assert.equal(sanitizeContextMenuElement({ selector: '   ', expandable: true }), null);
+  const sanitized = sanitizeContextMenuElement({
+    selector: '  #go-detail  ',
+    tag: 'A',
+    text: '  商品\n详情  ',
+    expandable: true,
+    rect: { x: 10, y: 20, w: 120, h: 36 },
+    evilField: 'ignore-me',
+  });
+  assert.deepEqual(sanitized, {
+    selector: '#go-detail',
+    tag: 'a',
+    text: '商品 详情',
+    expandable: true,
+    rect: { x: 10, y: 20, w: 120, h: 36 },
+  });
+
+  const expandCalls = [];
+  const baseArgs = {
+    frame: { ready: true, request: async () => ({}), state: { route: '/home' } },
+    stack: null,
+    openUrl: 'http://127.0.0.1:4100/home',
+    guides: { state: { lines: [], visible: true }, toggle: () => {}, clear: () => {}, remove: () => {} },
+    canvasBg: 'default',
+    refreshingScene: false,
+    onRefreshScene: () => {},
+    onFocusBoard: () => {},
+    onExpandElement: arg => { expandCalls.push(arg); },
+    expandingElement: false,
+    sources: new Map([['board-home', { path: '/home' }]]),
+    navigate: () => {},
+    reloadAll: () => {},
+    addGuide: () => {},
+    setCanvasBg: () => {},
+  };
+
+  // 1. 命中可展开元素时，菜单最顶部（返回上一页之前）显示「展开为新画板」且点击可触发
+  const hitItems = buildBoardContextItems({
+    ...baseArgs,
+    menu: { boardId: 'board-home', guideId: undefined, x: 100, y: 120, expandableElement: sanitized },
+  });
+  assert.equal(hitItems[0]?.id, 'expand-board-element');
+  assert.equal(hitItems[0]?.label, '展开为新画板');
+  assert.equal(hitItems[1]?.type, 'divider');
+  assert.equal(hitItems[2]?.label, '返回上一页');
+  hitItems[0].onClick();
+  assert.equal(expandCalls.length, 1);
+  assert.equal(expandCalls[0].element.selector, '#go-detail');
+  assert.deepEqual(expandCalls[0].selectedPage, { sceneId: 'board-home', route: '/home' });
+
+  // 2. 右击画板空白/普通文本/图片（expandableElement 为 null）时不显示
+  const missItems = buildBoardContextItems({
+    ...baseArgs,
+    menu: { boardId: 'board-home', guideId: undefined, x: 100, y: 120, expandableElement: null },
+  });
+  assert.equal(missItems.some(item => item.label === '展开为新画板'), false);
+  assert.equal(missItems[0]?.label, '返回上一页');
+
+  // 3. 右击画布空白区或辅助线时不显示
+  const canvasBlankItems = buildBoardContextItems({
+    ...baseArgs,
+    menu: { boardId: undefined, guideId: undefined, x: 20, y: 20, expandableElement: sanitized },
+  });
+  assert.equal(canvasBlankItems.some(item => item.label === '展开为新画板'), false);
 });

@@ -355,13 +355,15 @@ export const EXPAND_BLOCKED_NOTICE = '不支持展开跨域或不安全协议链
  */
 export async function runExpandSelectedElement({
   getLatest,
+  target = null,
   onPendingFocus,
   probeCommand,
   toLocalPosition,
   formatWriteError,
 }) {
   const initial = getLatest();
-  const { frame, element, selectedPage } = initial?.styles ?? {};
+  const source = target?.element && target?.frame && target?.selectedPage ? target : (initial?.styles ?? {});
+  const { frame, element, selectedPage } = source;
   if (!frame?.request || !element?.selector || !selectedPage?.sceneId) return false;
 
   const sourceSceneId = selectedPage.sceneId;
@@ -694,4 +696,43 @@ export async function executeAddScene({
       order,
     },
   };
+}
+
+const contextMenuExpandableElements = new WeakMap();
+
+export function sanitizeContextMenuElement(element) {
+  if (!element || typeof element !== 'object' || element.expandable !== true) return null;
+  if (typeof element.selector !== 'string') return null;
+  const selector = element.selector.trim();
+  if (!selector || selector.length > 512) return null;
+  const tag = typeof element.tag === 'string' ? element.tag.trim().toLowerCase().slice(0, 32) : '';
+  const text = typeof element.text === 'string' ? element.text.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+  const r = element.rect;
+  const rect = r && typeof r === 'object'
+    && Number.isFinite(r.x) && Number.isFinite(r.y)
+    && Number.isFinite(r.w) && Number.isFinite(r.h)
+    && r.w >= 0 && r.h >= 0
+    ? { x: r.x, y: r.y, w: r.w, h: r.h }
+    : undefined;
+  return {
+    selector,
+    tag,
+    text,
+    expandable: true,
+    ...(rect ? { rect } : {}),
+  };
+}
+
+export function attachContextMenuExpandableElement(event, rawElement) {
+  if (!event || typeof event !== 'object') return null;
+  const sanitized = sanitizeContextMenuElement(rawElement);
+  if (sanitized) contextMenuExpandableElements.set(event, sanitized);
+  return sanitized;
+}
+
+export function consumeContextMenuExpandableElement(event) {
+  if (!event || typeof event !== 'object') return null;
+  const element = contextMenuExpandableElements.get(event) ?? null;
+  if (element) contextMenuExpandableElements.delete(event);
+  return element;
 }

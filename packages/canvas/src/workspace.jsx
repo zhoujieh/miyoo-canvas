@@ -596,6 +596,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onRefreshScene={refreshCurrentScene}
             refreshingScene={refreshingScene}
             onRefreshAll={refreshData}
+            onExpandElement={expandBoard.expandSelectedElement}
+            expandingElement={expandBoard.expanding}
             statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}

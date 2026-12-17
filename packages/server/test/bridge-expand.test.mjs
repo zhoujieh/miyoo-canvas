@@ -202,6 +202,7 @@ function createExpandBridge({
     },
     querySelector: sel => elements[sel] ?? null,
     querySelectorAll: sel => (elements[sel] ? [elements[sel]] : []),
+    elementFromPoint: (x, y) => elements[`@point:${x},${y}`] ?? null,
     addEventListener: (type, fn) => addListener(docListeners, type, fn),
     removeEventListener: (type, fn) => removeListener(docListeners, type, fn),
     createElement: () => ({ attachShadow: () => ({ append() {} }), setAttribute() {}, style: makeStyle() }),
@@ -265,6 +266,7 @@ function createExpandBridge({
     replies,
     emitDocClick: event => emit(docListeners, 'click', event),
     emitDocSubmit: event => emit(docListeners, 'submit', event),
+    emitWinContextMenu: event => emit(winListeners, 'contextmenu', event),
     emitWinPageHide: event => emit(winListeners, 'pagehide', event),
     bind,
     request,
@@ -664,4 +666,94 @@ test('probeElementNavigation 在同步点击与同波次微任务期间保持拦
   await b.bind();
   const afterPageHide = await b.request(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, { selector: '#slow-btn', timeoutMs: 30 });
   assert.deepEqual(afterPageHide, { status: 'none' });
+});
+
+test('contextmenu 上报向上识别可点击元素，非可点击与遮罩区域不附带 element', async () => {
+  const elements = {};
+  const b = createExpandBridge({ elements });
+
+  const plainText = makeElement({ tag: 'p', id: 'plain-text', text: '普通说明文字' });
+  const plainImg = makeElement({ tag: 'img', id: 'plain-img' });
+  const link = makeElement({
+    tag: 'a',
+    id: 'go-detail',
+    attrs: { href: '/detail' },
+    text: '商品详情',
+    rect: { x: 12, y: 80, width: 190, height: 30 },
+  });
+  const linkIcon = makeElement({ tag: 'span', parentElement: link, text: '商品详情' });
+  const card = makeElement({
+    tag: 'div',
+    id: 'card-link',
+    computed: { cursor: 'pointer' },
+    text: '卡片内文字',
+    rect: { x: 12, y: 200, width: 190, height: 48 },
+  });
+  const cardInner = makeElement({
+    tag: 'p',
+    id: 'card-inner-text',
+    computed: { cursor: 'pointer' },
+    parentElement: card,
+    text: '卡片内文字',
+  });
+  const overlayEl = makeElement({
+    tag: 'div',
+    closestMap: { 'miyoo-review-surface, [data-miyoo-overlay]': { nodeType: 1 } },
+  });
+
+  Object.assign(elements, {
+    '#plain-text': plainText,
+    '#plain-img': plainImg,
+    '#go-detail': link,
+    '#card-link': card,
+    '#card-inner-text': cardInner,
+    '@point:20,90': linkIcon,
+  });
+
+  await b.bind();
+
+  const sendContextMenu = event => {
+    const before = b.replies.length;
+    let prevented = false;
+    b.emitWinContextMenu({
+      clientX: 0,
+      clientY: 0,
+      defaultPrevented: false,
+      composedPath: () => (event.target ? [event.target] : []),
+      preventDefault() { prevented = true; },
+      ...event,
+    });
+    const msg = b.replies.slice(before).find(item => item.type === 'contextmenu');
+    return { prevented, msg: msg ? plain(msg) : null };
+  };
+
+  // 1. 命中有 href 的 <a> 内子节点时，向上查找到 <a> 并附带 element
+  const hitLink = sendContextMenu({ clientX: 20, clientY: 90, target: linkIcon });
+  assert.equal(hitLink.prevented, true);
+  assert.deepEqual(hitLink.msg?.element, {
+    selector: '#go-detail',
+    tag: 'a',
+    text: '商品详情',
+    expandable: true,
+    rect: { x: 12, y: 80, w: 190, h: 30 },
+  });
+
+  // 2. 命中可点击卡片内继承 cursor:pointer 的文字时，向上跳过文字命中 #card-link
+  const hitCard = sendContextMenu({ clientX: 40, clientY: 215, target: cardInner });
+  assert.equal(hitCard.prevented, true);
+  assert.equal(hitCard.msg?.element?.selector, '#card-link');
+  assert.equal(hitCard.msg?.element?.expandable, true);
+
+  // 3. 普通文本、图片与遮罩元素均不附带 element
+  const hitPlainText = sendContextMenu({ clientX: 15, clientY: 15, target: plainText });
+  assert.equal(hitPlainText.prevented, true);
+  assert.equal(Object.hasOwn(hitPlainText.msg ?? {}, 'element'), false);
+
+  const hitPlainImg = sendContextMenu({ clientX: 15, clientY: 45, target: plainImg });
+  assert.equal(hitPlainImg.prevented, true);
+  assert.equal(Object.hasOwn(hitPlainImg.msg ?? {}, 'element'), false);
+
+  const hitOverlay = sendContextMenu({ clientX: 50, clientY: 50, target: overlayEl });
+  assert.equal(hitOverlay.prevented, true);
+  assert.equal(Object.hasOwn(hitOverlay.msg ?? {}, 'element'), false);
 });

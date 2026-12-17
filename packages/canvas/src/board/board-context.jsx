@@ -7,6 +7,7 @@ import { contextKind } from '../canvas/canvas-guides.mjs';
 import { composingEvent } from '../review/review-tools';
 import { CANVAS_BG_PRESETS } from '../workspace/canvas-background.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
+import { consumeContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 
@@ -14,48 +15,27 @@ const subscribePreferences = listener => (preferencesStore ? preferencesStore.su
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
 const getServerCanvasBg = () => 'default';
 
-export function BoardContext({ area, onFocusBoard, onRefreshScene, refreshingScene = false, onRefreshAll, guides, bridges, sources, children }) {
-  const [menu, setMenu] = useState(null);
-  const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
-  useBridgeUpdates(bridges);
-  useEffect(() => {
-    const plane = area.current;
-    const context = event => {
-      if (event.defaultPrevented) return;
-      const kind = contextKind(event.target);
-      if (event.shiftKey || kind === 'native') {
-        event.stopPropagation();
-        return;
-      }
-      if (document.activeElement === document.body) plane.focus({ preventScroll: true });
-      const guideId = event.target.closest('[data-guide-id]')?.dataset.guideId;
-      const boardId = event.target.closest('[data-board]')?.dataset.board;
-      flushSync(() => setMenu({ boardId, guideId, x: event.clientX, y: event.clientY }));
-    };
-    const keyboard = event => {
-      if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
-          (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))) return;
-      const rect = event.target.getBoundingClientRect();
-      event.preventDefault();
-      event.stopPropagation();
-      event.target.dispatchEvent(new MouseEvent('contextmenu', {
-        bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom, button: 2,
-      }));
-    };
-    plane.addEventListener('contextmenu', context, true);
-    plane.addEventListener('keydown', keyboard, true);
-    return () => {
-      plane.removeEventListener('contextmenu', context, true);
-      plane.removeEventListener('keydown', keyboard, true);
-    };
-  }, [area]);
-  const add = axis => {
-    const rect = area.current.getBoundingClientRect();
-    guides.add(axis, menu?.x ?? rect.left + rect.width / 2, menu?.y ?? rect.top + rect.height / 2);
-  };
+export function buildBoardContextItems({
+  menu,
+  frame,
+  stack,
+  openUrl,
+  guides,
+  canvasBg,
+  refreshingScene = false,
+  onRefreshScene,
+  onFocusBoard,
+  onExpandElement,
+  expandingElement = false,
+  sources,
+  navigate,
+  reloadAll,
+  addGuide,
+  setCanvasBg,
+}) {
   const guideItems = [
-    { label: '添加竖向辅助线', icon: 'SeparatorVertical', onClick: () => add('x') },
-    { label: '添加横向辅助线', icon: 'SeparatorHorizontal', onClick: () => add('y') },
+    { label: '添加竖向辅助线', icon: 'SeparatorVertical', onClick: () => addGuide('x') },
+    { label: '添加横向辅助线', icon: 'SeparatorHorizontal', onClick: () => addGuide('y') },
     ...(guides.state.lines.length ? [
       { id: 'guide-visibility', label: guides.state.visible ? '隐藏辅助线' : '显示辅助线',
         icon: <MorphGlyph kind="visibility" name={guides.state.visible ? 'EyeOff' : 'Eye'} />, onClick: guides.toggle },
@@ -63,42 +43,49 @@ export function BoardContext({ area, onFocusBoard, onRefreshScene, refreshingSce
     ] : []),
   ];
   const prefix = [];
-  const frame = bridges.get(menu?.boardId);
-  const stack = bridges.getStack?.(menu?.boardId);
   const stackBackDisabled = stack?.stackActive ? stack.depth <= 1 && !frame?.resumedRoute : !frame?.ready;
-  const openUrl = menu?.boardId ? resolveBoardOpenUrl(sources?.get(menu.boardId), frame) : null;
-  const navigate = action => {
-    if (action === 'back') {
-      bridges.back(menu.boardId);
-      return;
-    }
-    if (action === 'reload') bridges.invalidateSnapshots?.(menu.boardId);
-    if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
-    else if (action === 'reload') frame?.reload();
-  };
   if (menu?.guideId) prefix.push({ label: '删除此辅助线', icon: 'X', onClick: () => guides.remove(menu.guideId) });
-  else if (menu?.boardId) prefix.push(
-    { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
-    { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
-    { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame && !sources?.get(menu.boardId), onClick: () => navigate('reload') },
-    { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
-    {
-      label: '在新标签页打开页面',
-      icon: 'ExternalLink',
-      isDisabled: !openUrl,
-      onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
-    },
-  );
-  const reloadAll = () => {
-    const boardIds = new Set([...(sources?.keys?.() ?? [])]);
-    for (const [id, targetFrame] of bridges.entries()) {
-      boardIds.add(id);
-      if (targetFrame?.ready) void targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
-      else targetFrame?.reload?.();
+  else if (menu?.boardId) {
+    const canExpandTarget = Boolean(
+      menu?.expandableElement?.expandable
+      && menu?.expandableElement?.selector
+      && frame?.request
+      && onExpandElement,
+    );
+    if (canExpandTarget) {
+      prefix.push(
+        {
+          id: 'expand-board-element',
+          label: '展开为新画板',
+          icon: 'ExternalLink',
+          isDisabled: expandingElement,
+          onClick: () => {
+            void onExpandElement({
+              frame,
+              element: menu.expandableElement,
+              selectedPage: {
+                sceneId: menu.boardId,
+                route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
+              },
+            });
+          },
+        },
+        { type: 'divider' },
+      );
     }
-    for (const id of boardIds) bridges.invalidateSnapshots?.(id);
-    onRefreshAll?.();
-  };
+    prefix.push(
+      { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
+      { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
+      { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame && !sources?.get(menu.boardId), onClick: () => navigate('reload') },
+      { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
+      {
+        label: '在新标签页打开页面',
+        icon: 'ExternalLink',
+        isDisabled: !openUrl,
+        onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
+      },
+    );
+  }
   const canvasItems = !menu?.boardId && !menu?.guideId ? [{
     type: 'divider',
   }, {
@@ -121,11 +108,108 @@ export function BoardContext({ area, onFocusBoard, onRefreshScene, refreshingSce
       label: preset.label,
       icon: <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />,
       endContent: canvasBg === preset.id ? <Glyph name="Check" /> : undefined,
-      onClick: () => preferencesStore?.setCanvasBg(preset.id),
+      onClick: () => setCanvasBg(preset.id),
     })),
   }] : [];
-  const items = [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems, ...canvasItems].map(item =>
+  return [...prefix, ...(prefix.length ? [{ type: 'divider' }] : []), ...guideItems, ...canvasItems].map(item =>
     typeof item.icon === 'string' ? { ...item, icon: <Glyph name={item.icon} /> } : item);
+}
+
+export function BoardContext({
+  area,
+  onFocusBoard,
+  onRefreshScene,
+  refreshingScene = false,
+  onRefreshAll,
+  onExpandElement,
+  expandingElement = false,
+  guides,
+  bridges,
+  sources,
+  children,
+}) {
+  const [menu, setMenu] = useState(null);
+  const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
+  useBridgeUpdates(bridges);
+  useEffect(() => {
+    const plane = area.current;
+    const context = event => {
+      if (event.defaultPrevented) return;
+      const kind = contextKind(event.target);
+      if (event.shiftKey || kind === 'native') {
+        event.stopPropagation();
+        return;
+      }
+      if (document.activeElement === document.body) plane.focus({ preventScroll: true });
+      const guideId = event.target.closest('[data-guide-id]')?.dataset.guideId;
+      const boardId = event.target.closest('[data-board]')?.dataset.board;
+      const expandableElement = boardId && !guideId ? consumeContextMenuExpandableElement(event) : null;
+      flushSync(() => setMenu({ boardId, guideId, x: event.clientX, y: event.clientY, expandableElement }));
+    };
+    const keyboard = event => {
+      if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
+          (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey))) return;
+      const rect = event.target.getBoundingClientRect();
+      event.preventDefault();
+      event.stopPropagation();
+      event.target.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom, button: 2,
+      }));
+    };
+    plane.addEventListener('contextmenu', context, true);
+    plane.addEventListener('keydown', keyboard, true);
+    return () => {
+      plane.removeEventListener('contextmenu', context, true);
+      plane.removeEventListener('keydown', keyboard, true);
+    };
+  }, [area]);
+  const add = axis => {
+    const rect = area.current.getBoundingClientRect();
+    guides.add(axis, menu?.x ?? rect.left + rect.width / 2, menu?.y ?? rect.top + rect.height / 2);
+  };
+  const frame = bridges.get(menu?.boardId);
+  const stack = bridges.getStack?.(menu?.boardId);
+  const openUrl = menu?.boardId ? resolveBoardOpenUrl(sources?.get(menu.boardId), frame) : null;
+  const navigate = action => {
+    if (action === 'back') {
+      bridges.back(menu.boardId);
+      return;
+    }
+    if (action === 'reload') bridges.invalidateSnapshots?.(menu.boardId);
+    if (frame?.ready) void frame.request(BRIDGE_COMMANDS.NAVIGATE, { action }).catch(() => {});
+    else if (action === 'reload') frame?.reload();
+  };
+  const reloadAll = () => {
+    const boardIds = new Set([...(sources?.keys?.() ?? [])]);
+    for (const [id, targetFrame] of bridges.entries()) {
+      boardIds.add(id);
+      if (targetFrame?.ready) void targetFrame.request(BRIDGE_COMMANDS.NAVIGATE, { action: 'reload' }).catch(() => {});
+      else targetFrame?.reload?.();
+    }
+    for (const id of boardIds) bridges.invalidateSnapshots?.(id);
+    onRefreshAll?.();
+  };
+  const items = buildBoardContextItems({
+    menu,
+    frame,
+    stack,
+    openUrl,
+    guides,
+    canvasBg,
+    refreshingScene,
+    onRefreshScene,
+    onFocusBoard,
+    onExpandElement,
+    expandingElement,
+    sources,
+    navigate,
+    reloadAll,
+    addGuide: add,
+    setCanvasBg: id => preferencesStore?.setCanvasBg(id),
+  });
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
+    onOpenChange={open => {
+      if (!open) setMenu(prev => (prev?.expandableElement ? { ...prev, expandableElement: null } : prev));
+    }}
     items={items}>{children}</ContextMenu>;
 }

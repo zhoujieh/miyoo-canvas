@@ -36,10 +36,11 @@ export function useExpandBoard({
     locateBoard(targetId, true);
   }, [pendingFocusId, model, locateBoard]);
 
-  const expandSelectedElement = useCallback(async () => {
+  const expandSelectedElement = useCallback(async (target = null) => {
     if (busyRef.current) return false;
-    const initialStyles = latestRef.current.styles;
-    if (!initialStyles?.frame?.request || !initialStyles?.element?.selector || !initialStyles?.selectedPage?.sceneId) {
+    const hasExplicitTarget = Boolean(target?.element && target?.frame && target?.selectedPage);
+    const source = hasExplicitTarget ? target : latestRef.current.styles;
+    if (!source?.frame?.request || !source?.element?.selector || !source?.selectedPage?.sceneId) {
       return false;
     }
 
@@ -48,6 +49,7 @@ export function useExpandBoard({
     try {
       return await runExpandSelectedElement({
         getLatest: () => latestRef.current,
+        target: hasExplicitTarget ? target : null,
         onPendingFocus: setPendingFocusId,
         probeCommand: BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION,
         toLocalPosition: boardLocalPosition,
