@@ -47,8 +47,8 @@ export function installMessagingModule(ctx) {
   function updatePage() {
     if (!ctx.binding) return;
     if (ctx.lastRoute !== cleanURL()) {
-      ctx.trail = [];
-      ctx.lastRoute = cleanURL();
+      ctx.trail = []; ctx.lastRoute = cleanURL();
+      ctx.markSnapshotDirty?.('route');
       if (ctx.hasStyleEntries()) ctx.reconcileStyles();
     }
     publish();
@@ -253,6 +253,7 @@ export function installMessagingModule(ctx) {
       ctx.binding = { frameId: data.frameId, token: data.token };
       ctx.canvas = true;
       ctx.mountSurface();
+      ctx.startSnapshotObserver?.();
       if (!sandboxed) ctx.startNested();
       pageObserver ??= new MutationObserver(mutations => {
         if (!ctx.isPc && ctx.rewriteEnabled) {
@@ -269,6 +270,7 @@ export function installMessagingModule(ctx) {
             }
           }
         }
+        ctx.notifySnapshotMutations?.(mutations);
         updatePage();
       });
       if (!ctx.isPc && ctx.rewriteEnabled) document.querySelectorAll('style, [style]').forEach(ctx.rewriteDomCssNode);

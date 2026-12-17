@@ -6,6 +6,7 @@ import { installMessagingModule } from './messaging.js';
 import { installNavigationModule } from './navigation.js';
 import { installNestedModule } from './nested.js';
 import { installSelectionModule } from './selection.js';
+import { installSnapshotModule } from './snapshot.js';
 import { installStylesModule } from './styles.js';
 
 function installBridge(entry) {
@@ -119,6 +120,7 @@ function installBridge(entry) {
   installContainerModule(ctx);
   installStylesModule(ctx);
   installMeasureModule(ctx);
+  installSnapshotModule(ctx);
   installNestedModule(ctx);
   installAnchorsModule(ctx);
   installSelectionModule(ctx);
