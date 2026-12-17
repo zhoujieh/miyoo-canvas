@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { boardAlignment, boardDragPosition, snapBoardDrag } from './canvas-guides.mjs';
-import { installDragDebug } from './drag-debug.mjs';
 import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
@@ -146,7 +145,6 @@ export function useFreeElements({
   latestRef.current = { active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect, draftElement };
 
   useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
-  useEffect(() => installDragDebug(area.current), [area]);
 
   useEffect(() => {
     if (!pasteNotice) return;
