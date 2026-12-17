@@ -883,13 +883,13 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       onLostPointerCapture={event => {
         if (event.target === area.current) {
           const board = boardGesture.current;
-          // 鼠标仍按着时捕获被意外释放：重新捕获继续手势；buttons===0 才中止。
+          // 鼠标仍按着时捕获被意外释放：重新捕获继续手势。
           if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId))) {
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
-          free.stopElementGesture();
-          if (board?.id === event.pointerId) stopBoardDrag();
+          // 松手时 lostpointercapture 可能先于 pointerup（pointerup 落在 iframe 上）：在此按抬起点落位，随后的 pointerup 即被忽略。
+          if (event.buttons === 0) { void free.endElementGesture(event); void dropBoard(event); } else { free.stopElementGesture(); if (board?.id === event.pointerId) stopBoardDrag(); }
         }
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }

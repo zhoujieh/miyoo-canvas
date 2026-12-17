@@ -105,10 +105,12 @@ export function createSceneModel(canvas, layout, devices) {
     const placed = Object.hasOwn(positions, element.id) ? positions[element.id] : undefined;
     const defaultW = element.kind === 'image' ? (element.naturalWidth ?? 320) : 200;
     const defaultH = element.kind === 'image' ? (element.naturalHeight ?? 240) : 36;
+    const fixedWidth = element.kind === 'text' ? Number.isFinite(placed?.w) : true;
     elements.set(element.id, {
       ...element,
       type: 'element',
       placed,
+      fixedWidth,
       x: placed?.x ?? 0,
       y: placed?.y ?? 0,
       w: placed?.w ?? defaultW,

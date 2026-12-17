@@ -346,42 +346,48 @@ test('文本元素高度自适应纯计算，手柄调整最大宽度（渲染�
   assert.equal(maxWidthOf({ kind: 'text', w: 800 }), 800);
   assert.equal(maxWidthOf({ kind: 'text', w: 800, maxW: 300 }), 300);
 
-  const origin = { x: 100, y: 120, w: 200, h: 60, maxW: 200 };
-  // 自然宽 150，最大 200：渲染 150；右手柄向左拖 80 → 最大宽 120，渲染 120，左边锚点不动。
-  const narrowed = resizeTextWidth({ ...origin, w: 150 }, 'se', { x: -80, y: 90 }, 1, {
-    naturalW: 150,
+  const origin = { x: 100, y: 120, w: 150, h: 60, fixedWidth: false };
+  // 自动宽文本当前渲染 150：右手柄向左拖 50 → 立刻以当前宽度为起点缩为固定宽 100，左边锚点不动。
+  const narrowed = resizeTextWidth(origin, 'se', { x: -50, y: 90 }, 1, {
     minH: MIN_FREE_TEXT_HEIGHT,
-    measureHeight: w => (w < 160 ? 110 : 60),
+    measureHeight: w => (w < 120 ? 110 : 60),
   });
-  assert.deepEqual(narrowed, { x: 100, y: 120, w: 120, maxW: 120, h: 110 });
+  assert.deepEqual(narrowed, { x: 100, y: 120, w: 100, maxW: 100, fixedWidth: true, h: 110 });
 
-  // 左手柄：以渲染右边缘为锚点；最大宽 200 → 160，内容 90 宽时渲染 90，x 随之右移。
-  const westResized = resizeTextWidth({ ...origin, w: 90 }, 'nw', { x: 40, y: -50 }, 1, {
-    naturalW: 90,
+  // 左手柄：以渲染右边缘（100 + 90 = 190）为锚点；向右拖 30 缩窄为 60，x 随之右移到 130。
+  const westNarrowed = resizeTextWidth({ x: 100, y: 120, w: 90, h: 60, fixedWidth: false }, 'nw', { x: 30, y: -50 }, 1, {
     minH: MIN_FREE_TEXT_HEIGHT,
     measureHeight: () => 96,
   });
-  assert.deepEqual(westResized, { x: 100, y: 120, w: 90, maxW: 160, h: 96 });
+  assert.deepEqual(westNarrowed, { x: 130, y: 120, w: 60, maxW: 60, fixedWidth: true, h: 96 });
 
-  // 拖动到超过内容自然宽度时，渲染宽度不超过内容，最大宽度仍被记录。
-  const widened = resizeTextWidth({ ...origin, w: 150 }, 'e', { x: 300, y: 0 }, 1, {
-    naturalW: 150,
+  // 左手柄向左拉宽 40：右边缘锚点不动，x 左移到 60，变为固定宽 130。
+  const westWidened = resizeTextWidth({ x: 100, y: 120, w: 90, h: 60, fixedWidth: false }, 'w', { x: -40, y: 0 }, 1, {
+    minH: MIN_FREE_TEXT_HEIGHT,
+    measureHeight: () => 36,
+  });
+  assert.deepEqual(westWidened, { x: 60, y: 120, w: 130, maxW: 130, fixedWidth: true, h: 36 });
+
+  // 短文本右手柄向右拉宽 120：直接突破内容自然宽度变为固定宽 270。
+  const widened = resizeTextWidth(origin, 'e', { x: 120, y: 0 }, 1, {
     measureHeight: () => 60,
   });
-  assert.equal(widened.w, 150);
-  assert.equal(widened.maxW, 500);
+  assert.equal(widened.w, 270);
+  assert.equal(widened.maxW, 270);
+  assert.equal(widened.fixedWidth, true);
 
-  // 实测场景：短文本渲染宽度贴合内容（w），最大宽度保留在 maxW；图片不变；框选按渲染宽度命中。
+  // 实测场景：自动宽短文本贴合内容，固定宽文本保持固定宽度不回缩；图片不变；框选按渲染宽度命中。
   const measured = withMeasuredScene({
     id: ':overview',
     elements: [
-      { id: 'short', kind: 'text', text: '几个字', x: 0, y: 0, w: 800, h: 36 },
-      { id: 'long', kind: 'text', text: '长'.repeat(80), x: 1000, y: 0, w: 800, h: 36 },
+      { id: 'short', kind: 'text', text: '几个字', x: 0, y: 0, w: 200, h: 36, fixedWidth: false },
+      { id: 'fixed', kind: 'text', text: '几个字', x: 0, y: 50, w: 260, h: 36, fixedWidth: true },
+      { id: 'long', kind: 'text', text: '长'.repeat(80), x: 1000, y: 0, w: 200, h: 36, fixedWidth: false },
       { id: 'img', kind: 'image', src: 'a.png', x: 0, y: 100, w: 320, h: 240 },
     ],
-  }, el => (el.id === 'short' ? 60 : el.id === 'long' ? 1200 : 0));
-  assert.deepEqual(measured.elements.map(el => [el.id, el.w, maxWidthOf(el)]), [
-    ['short', 60, 800], ['long', 800, 800], ['img', 320, 320],
+  }, el => (el.id === 'short' || el.id === 'fixed' ? 60 : el.id === 'long' ? 1200 : 0));
+  assert.deepEqual(measured.elements.map(el => [el.id, el.w, el.fixedWidth ?? true, maxWidthOf(el)]), [
+    ['short', 60, false, 800], ['fixed', 260, true, 260], ['long', 800, false, 800], ['img', 320, true, 320],
   ]);
   assert.deepEqual(elementsInMarquee(measured.elements, { left: 0, top: 0, right: 100, bottom: 40 }), ['short']);
   assert.deepEqual(elementsInMarquee(measured.elements, { left: 100, top: 0, right: 900, bottom: 40 }), []);

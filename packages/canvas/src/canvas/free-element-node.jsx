@@ -1,7 +1,8 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   computeAutoTextHeight,
-  maxWidthOf,
+  DEFAULT_FREE_TEXT_WIDTH,
+  isFixedWidthText,
   measureFreeTextNatural,
   oneLineTextHeight,
   renderedTextWidth,
@@ -43,11 +44,15 @@ export const FreeElementNode = memo(function FreeElementNode({
     }
   }, [editing, element.h, element.text]);
 
-  // 编辑态宽度随草稿内容自然宽度增长，直到最大宽度后换行（与展示态一致）。
+  // 编辑态：固定宽文本保持固定宽度换行；自动宽文本随草稿内容自然宽度增长直到默认最大宽度。
   useLayoutEffect(() => {
     if (!editing || element.kind !== 'text') return;
+    if (isFixedWidthText(element)) {
+      setEditorWidth(prev => (prev === element.w ? prev : element.w));
+      return;
+    }
     const size = Number.isFinite(element.fontSize) ? element.fontSize : 16;
-    const nextW = renderedTextWidth(measureFreeTextNatural(draft, size), maxWidthOf(element));
+    const nextW = renderedTextWidth(measureFreeTextNatural(draft, size), DEFAULT_FREE_TEXT_WIDTH);
     setEditorWidth(prev => (prev === nextW ? prev : nextW));
   }, [draft, editing, element]);
 

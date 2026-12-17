@@ -101,9 +101,16 @@ export function useBoardMoves(data, model, patchDocument) {
     setPending(true);
     const failuresAtStart = failures.current;
     try {
+      const toNodePatch = (target, previous) => {
+        if (!target) return null;
+        if (previous && Number.isFinite(previous.w) && !Number.isFinite(target.w)) {
+          return { ...target, w: null };
+        }
+        return target;
+      };
       const nodes = entry.kind === 'batch'
         ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
-        : { [entry.id]: redo === false ? entry.before : entry.after };
+        : { [entry.id]: redo === false ? toNodePatch(entry.before, entry.after) : toNodePatch(entry.after, entry.before) };
       // 基线 = 本次操作开始前节点的值，用于判断 etag 变化是否只是本机上一次保存造成。
       const from = item => (redo === false ? item.after : item.before);
       // 自由元素的基线取真实落盘字段（scene 模型会给缺 w/h 的节点补默认值，不能当基线）。

@@ -123,15 +123,27 @@ export function computeAutoTextHeight(measuredHeight, { minH = MIN_FREE_TEXT_HEI
 }
 
 /**
- * 文本元素的最大宽度：持久化字段 w 即最大宽度；渲染宽度另由内容自然宽度决定（见 renderedTextWidth）。
+ * 判断文本元素是否已设为固定宽度（拖动手柄或落盘含 w 后为固定宽度，否则为自动宽度）。
+ */
+export function isFixedWidthText(element) {
+  if (element?.kind !== 'text') return true;
+  if (typeof element.fixedWidth === 'boolean') return element.fixedWidth;
+  return Number.isFinite(element?.placed?.w);
+}
+
+/**
+ * 文本元素的最大宽度：固定宽文本为当前固定宽度，自动宽文本为 DEFAULT_FREE_TEXT_WIDTH（800）。
  * 图片及无 maxW 的旧数据直接取 w。
  */
 export function maxWidthOf(element) {
+  if (element?.kind === 'text' && !isFixedWidthText(element)) {
+    return Number.isFinite(element?.maxW) ? element.maxW : DEFAULT_FREE_TEXT_WIDTH;
+  }
   return Number.isFinite(element?.maxW) ? element.maxW : element?.w;
 }
 
 /**
- * 文本元素实际渲染宽度 = min(内容自然宽度, 最大宽度)，下限 MIN_FREE_TEXT_WIDTH（不超过最大宽度）。
+ * 自动宽文本的实际渲染宽度 = min(内容自然宽度, 最大宽度)，下限 MIN_FREE_TEXT_WIDTH（不超过最大宽度）。
  * 短文本贴合内容；内容超过最大宽度后才按最大宽度换行。
  */
 export function renderedTextWidth(naturalWidth, maxWidth = DEFAULT_FREE_TEXT_WIDTH) {
@@ -141,8 +153,9 @@ export function renderedTextWidth(naturalWidth, maxWidth = DEFAULT_FREE_TEXT_WID
 }
 
 /**
- * 把场景中的文本元素替换为「实测渲染尺寸」：w = 渲染宽度，maxW = 持久化的最大宽度，naturalW = 内容自然宽度。
- * 选中框、手柄、对齐、框选、批量概览等几何计算都基于 w；持久化与缩放仍用 maxW。图片保持原样。
+ * 把场景中的文本元素替换为「实测渲染尺寸」：
+ * - 自动宽文本（未手动拖宽）：w 贴合内容自然宽度（上限 DEFAULT_FREE_TEXT_WIDTH）；
+ * - 固定宽文本（已手动拖宽或落盘含 w）：保持固定宽度 w 不再随短内容回缩。
  */
 export function withMeasuredScene(scene, naturalWidthOf) {
   if (!scene || !Array.isArray(scene.elements) || !scene.elements.some(el => el?.kind === 'text')) return scene;
@@ -151,35 +164,43 @@ export function withMeasuredScene(scene, naturalWidthOf) {
     elements: scene.elements.map(el => {
       if (el?.kind !== 'text') return el;
       const naturalW = naturalWidthOf(el);
-      return { ...el, maxW: maxWidthOf(el), naturalW, w: renderedTextWidth(naturalW, maxWidthOf(el)) };
+      if (isFixedWidthText(el)) {
+        const fixedW = Math.max(MIN_FREE_TEXT_WIDTH, Math.round(el.w));
+        return { ...el, fixedWidth: true, maxW: fixedW, naturalW, w: fixedW };
+      }
+      return {
+        ...el,
+        fixedWidth: false,
+        maxW: DEFAULT_FREE_TEXT_WIDTH,
+        naturalW,
+        w: renderedTextWidth(naturalW, DEFAULT_FREE_TEXT_WIDTH),
+      };
     }),
   };
 }
 
 /**
- * 计算拖拽文本手柄后的几何：左右手柄（含角点）调整「最大宽度」，渲染宽度随内容重算；
- * 左侧手柄以渲染后的右边缘为锚点，高度按渲染宽度自适应（不可手动改高）。
- * 返回 w 为渲染宽度（用于显示），maxW 为应持久化的最大宽度。
+ * 计算拖拽文本手柄后的几何：始终以当前渲染宽度 origin.w 为起点实时增减，并切换为固定宽度；
+ * 左侧手柄以渲染后的右边缘为锚点，高度按新宽度自适应（不可手动改高）。
  */
 export function resizeTextWidth(origin, handle, pixelDelta, zoom, {
-  naturalW,
   minW = MIN_FREE_TEXT_WIDTH,
   minH = MIN_FREE_TEXT_HEIGHT,
   measureHeight,
 } = {}) {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const dx = (pixelDelta?.x ?? 0) / safeZoom;
-  const startMax = maxWidthOf(origin);
+  const startW = Number.isFinite(origin?.w) ? origin.w : minW;
   const delta = handle.includes('w') ? -dx : handle.includes('e') ? dx : 0;
-  const maxW = Math.max(minW, Math.round(startMax + delta));
-  const w = renderedTextWidth(Number.isFinite(naturalW) ? naturalW : maxW, maxW);
-  const right = origin.x + origin.w;
+  const w = Math.max(minW, Math.round(startW + delta));
+  const right = origin.x + startW;
   const measured = typeof measureHeight === 'function' ? measureHeight(w) : origin.h;
   return {
     x: Math.round(handle.includes('w') ? right - w : origin.x),
     y: Math.round(origin.y),
     w,
-    maxW,
+    maxW: w,
+    fixedWidth: true,
     h: computeAutoTextHeight(measured, { minH }),
   };
 }

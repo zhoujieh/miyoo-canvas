@@ -162,7 +162,7 @@ try {
       ['文本', '[data-element="txt-d1"]', { sel: '[data-element="txt-d1"]' }, false],
       ['图片', '[data-element="img-d1"]', { sel: '[data-element="img-d1"]' }, false],
     ]) {
-      for (const interference of ['blur', 'release-capture']) {
+      for (const interference of ['blur', 'release-capture', 'lost-before-up']) {
         const dx = 100 * direction, dy = board ? 0 : 30 * direction;
         direction = -direction;
         const before = await rectOf(sel);
@@ -172,11 +172,18 @@ try {
         if (board) await b.wait('.canvas-plane[data-board-press]');
         await b.mouse('mouseMoved', p.x + dx / 4, p.y + dy / 4, 'left', 1);
         await b.mouse('mouseMoved', p.x + dx / 2, p.y + dy / 2, 'left', 1);
-        await b.evaluate(mode => {
-          if (mode === 'blur') window.dispatchEvent(new Event('blur'));
-          else { try { document.querySelector('.canvas-plane').releasePointerCapture(1); } catch { /* 无捕获 */ } }
-        }, interference);
+        if (interference !== 'lost-before-up') {
+          await b.evaluate(mode => {
+            if (mode === 'blur') window.dispatchEvent(new Event('blur'));
+            else { try { document.querySelector('.canvas-plane').releasePointerCapture(1); } catch { /* 无捕获 */ } }
+          }, interference);
+        }
         await b.mouse('mouseMoved', p.x + dx * 0.9, p.y + dy * 0.9, 'left', 1);
+        if (interference === 'lost-before-up') {
+          // 阿杰日志：松手时 lostpointercapture（buttons=0）先于 pointerup 到达，不能因此丢掉手势
+          await b.evaluate((x, y) => document.querySelector('.canvas-plane').dispatchEvent(
+            new PointerEvent('lostpointercapture', { pointerId: 1, buttons: 0, bubbles: true, clientX: x, clientY: y })), p.x + dx, p.y + dy);
+        }
         await b.mouse('mouseReleased', p.x + dx, p.y + dy, 'left');
         await sleep(900);
         const after = await rectOf(sel);

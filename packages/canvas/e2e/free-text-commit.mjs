@@ -68,7 +68,10 @@ async function runCase(label, grouped) {
         await waitFor(async () => (await readJson(canvasFile)).elements?.some(e => e.text === text), `文本已落盘：${text}`);
         const saved = (await readJson(canvasFile)).elements.find(e => e.text === text);
         assert.equal(saved.scene, expectedScene);
-        await waitFor(async () => (await readJson(layoutFile)).nodes?.[saved.id]?.w === 800, '默认宽度 800 已落盘');
+        await waitFor(async () => {
+          const node = (await readJson(layoutFile)).nodes?.[saved.id];
+          return Boolean(node && Number.isFinite(node.x) && Number.isFinite(node.y) && node.w === undefined);
+        }, '自动宽度文本布局已落盘');
         const visible = () => b.evaluate((id, t) => {
           const el = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`);
           const body = el?.querySelector('.canvas-free-text-body');

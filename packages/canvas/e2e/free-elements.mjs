@@ -138,11 +138,12 @@ try {
     await b.wait(`[data-element="${txtId}"]:not([data-element-editing="true"])`);
     await waitFor(async () => Boolean((await readJson(layoutFile)).nodes?.[txtId]), '等待新文本元素布局落盘');
     const beforeRect = (await readJson(layoutFile)).nodes[txtId];
-    // 文本 w 为最大宽度：短文本渲染宽度 = min(内容宽, w)，应明显窄于最大宽度且不超过它。
-    await waitFor(async () => b.evaluate((id, max) => {
+    assert.equal(beforeRect.w, undefined, '新建短文本初始为自动宽度，不落盘固定 w');
+    // 自动宽短文本渲染宽度贴合内容，明显窄于默认最大宽度 800。
+    await waitFor(async () => b.evaluate(id => {
       const rendered = parseFloat(document.querySelector(`[data-element="${id}"]`)?.style.width);
-      return rendered > 0 && rendered < max;
-    }, txtId, beforeRect.w), '等待新文本元素按内容渲染宽度（不超过最大宽度）');
+      return rendered > 0 && rendered < 800;
+    }, txtId), '等待新文本元素按内容渲染宽度（自动宽度）');
     const box = await settledCenter(b, id => {
       const r = document.querySelector(`[data-element="${id}"]`).getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -425,20 +426,44 @@ try {
     await b.mouse('mouseReleased', westPt.x + 300, westPt.y, 'left');
     await waitFor(async () => {
       const rect = (await readJson(layoutFile)).nodes[longEl.id];
-      return rect && rect.w < pastedLongRect.w && rect.h > pastedLongRect.h;
-    }, '缩窄文本宽度后自动撑高并落盘');
+      return rect && Number.isFinite(rect.w) && rect.w < 800 && rect.h > pastedLongRect.h;
+    }, '缩窄文本宽度后设为固定宽度、自动撑高并落盘');
     const narrowedRect = (await readJson(layoutFile)).nodes[longEl.id];
     await new Promise(resolve => setTimeout(resolve, 100));
 
-    // 撤销缩窄宽度应还原旧 w 与旧 h
+    // 撤销缩窄宽度应还原自动宽度（移除 w）与旧 h
     await b.focus('.canvas-scene-slot:not([inert]) .canvas-plane');
     await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
     await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
     await waitFor(async () => {
       const rect = (await readJson(layoutFile)).nodes[longEl.id];
-      return rect && rect.w === pastedLongRect.w && rect.h === pastedLongRect.h;
-    }, '撤销调宽同时还原 w 与 h');
+      return rect && rect.w === undefined && rect.h === pastedLongRect.h;
+    }, '撤销调宽同时还原自动宽度与 h');
     assert.ok(narrowedRect.h > pastedLongRect.h);
+
+    // 短文本（自动宽度）同样可直接向右拉宽并切换为固定宽度
+    await b.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', '阿萨德发');
+      window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await waitFor(async () => (await readJson(canvasFile)).elements.some(e => e.text === '阿萨德发'), '短文本粘贴落盘');
+    const shortEl = (await readJson(canvasFile)).elements.find(e => e.text === '阿萨德发');
+    await b.wait(`.canvas-scene-slot:not([inert]) [data-element="${shortEl.id}"][data-element-selected="true"] [data-element-resize-handle="e"]`);
+    const shortInitialW = await b.evaluate(id => parseFloat(document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`).style.width), shortEl.id);
+    const eastPt = await settledCenter(b, id => {
+      const r = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"] [data-element-resize-handle="e"]`).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, shortEl.id);
+    await b.mouse('mouseMoved', eastPt.x, eastPt.y, 'none');
+    await b.mouse('mousePressed', eastPt.x, eastPt.y, 'left', 1);
+    await b.mouse('mouseMoved', eastPt.x + 120, eastPt.y, 'left', 1);
+    await b.mouse('mouseReleased', eastPt.x + 120, eastPt.y, 'left');
+    await waitFor(async () => {
+      const rect = (await readJson(layoutFile)).nodes[shortEl.id];
+      const rendered = await b.evaluate(id => parseFloat(document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`).style.width), shortEl.id);
+      return Number.isFinite(rect?.w) && rect.w > shortInitialW + 40 && rendered === rect.w;
+    }, '短文本向右拉宽后立即变为固定宽度并落盘');
 
     assert.deepEqual(errors, []);
   });
