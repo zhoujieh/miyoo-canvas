@@ -239,6 +239,7 @@ export function installSelectionModule(ctx) {
       ctx.modifierPickPress = false;
       setCanvasPick(false);
       setCanvasHover(null);
+      setHoveredLinkAnchor(null);
       clearCommentPointer();
     }
     for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.CANVAS_SPACE, { active: ctx.hostSpace });
@@ -247,8 +248,10 @@ export function installSelectionModule(ctx) {
     const next = Boolean(active && ctx.canvas && ctx.binding && ctx.canvasInteractive && ctx.canvasTool === 'preview' && !ctx.space && !ctx.hostSpace && !ctx.restoring);
     if (ctx.modifierPick !== next) {
       ctx.modifierPick = next;
-      if (next) document.documentElement?.setAttribute?.('data-miyoo-canvas-pick', 'true');
-      else document.documentElement?.removeAttribute?.('data-miyoo-canvas-pick');
+      if (next) {
+        setHoveredLinkAnchor(null);
+        document.documentElement?.setAttribute?.('data-miyoo-canvas-pick', 'true');
+      } else document.documentElement?.removeAttribute?.('data-miyoo-canvas-pick');
       for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.CANVAS_PICK, { active: next });
     }
     if (!next) {
@@ -325,6 +328,14 @@ export function installSelectionModule(ctx) {
   for (const type of ['pointercancel', 'blur', 'pagehide']) window.addEventListener(type, clearCommentPointer);
   document.addEventListener('visibilitychange', clearCommentPointer);
 
+  let hoveredLinkAnchorId = null;
+  function setHoveredLinkAnchor(edgeId) {
+    const next = typeof edgeId === 'string' && edgeId ? edgeId : null;
+    if (hoveredLinkAnchorId === next) return;
+    hoveredLinkAnchorId = next;
+    ctx.signal(BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER, { edgeId: next });
+  }
+
   function setCanvasTool(tool) {
     if (ctx.canvasTool === tool) {
       if (document.documentElement) document.documentElement.dataset.miyooCanvasTool = tool;
@@ -344,6 +355,7 @@ export function installSelectionModule(ctx) {
       ctx.renderMeasurement();
     }
     setCanvasHover(null);
+    setHoveredLinkAnchor(null);
     clearCommentPointer();
     ctx.canvasTool = tool;
     if (tool !== 'preview') {
@@ -484,6 +496,7 @@ export function installSelectionModule(ctx) {
       if (ctx.space || ctx.hostSpace) {
         setCanvasHover(null);
         setCanvasPick(false);
+        setHoveredLinkAnchor(null);
         block(event);
         return;
       }
@@ -492,12 +505,17 @@ export function installSelectionModule(ctx) {
           ctx.lastPointerClient = Number.isFinite(event.clientX) && Number.isFinite(event.clientY)
             ? { x: event.clientX, y: event.clientY } : null;
           if (ctx.canvasInteractive && hasPickModifier(event) && (!ctx.canvasMetrics.clip || canvasPointToScreen(event.clientX, event.clientY))) {
+            setHoveredLinkAnchor(null);
             setCanvasPick(true);
             const hit = event.composedPath().find(node => node instanceof Element);
             const el = hit && !ctx.nestedFrames.has(hit) ? pickedElementFromNode(hit) : null;
             setCanvasHover(el);
           } else {
             setCanvasPick(false);
+            const hit = ctx.canvasInteractive && (!ctx.canvasMetrics.clip || canvasPointToScreen(event.clientX, event.clientY))
+              ? event.composedPath().find(node => node instanceof Element) : null;
+            const match = hit && !hit.closest?.(miyooOverlaySelector) ? ctx.findMatchingLinkAnchor(hit) : null;
+            setHoveredLinkAnchor(match?.id ?? null);
           }
           return;
         }
@@ -534,6 +552,7 @@ export function installSelectionModule(ctx) {
           const target = event.composedPath().find(node => node instanceof Element);
           const match = target && !target.closest?.(miyooOverlaySelector) ? ctx.findMatchingLinkAnchor(target) : null;
           if (match) {
+            setHoveredLinkAnchor(null);
             block(event);
             ctx.signal(BRIDGE_PAGE_TYPES.FOLLOW_LINK, { edgeId: match.id });
           }
@@ -649,6 +668,7 @@ export function installSelectionModule(ctx) {
     ctx.lastPointerClient = null;
     setCanvasPick(false);
     setCanvasHover(null);
+    setHoveredLinkAnchor(null);
   };
   window.addEventListener('pointerout', event => {
     if (!event.relatedTarget) clearPointerHover();

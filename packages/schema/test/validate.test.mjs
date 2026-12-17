@@ -582,3 +582,20 @@ test('跨站外部 source.url 与 app-* 宿主上下文输出 Cookie 隔离与�
   check(unbridgedOverride, 'APP_HOST_WITHOUT_BRIDGE', 'warning', '/overrides.json/scenes/scene-one/context/host');
   check(unbridgedOverride, 'DIRECT_LOSES_LAX_COOKIES', 'warning', '/overrides.json/scenes/scene-one/source/url');
 });
+
+test('连线 labelPosition 支持 0..1 区间数值并拦截越界值', () => {
+  const withPos = {
+    ...canvas,
+    scenes: [first, { ...first, id: 'scene-two' }],
+    links: [{ id: 'link-pos', from: 'scene-one', to: 'scene-two', label: '前往', labelPosition: 0.35 }],
+  };
+  assert.deepEqual(validateDocument('canvas', withPos), []);
+  check(
+    validateDocument('canvas', { ...withPos, links: [{ ...withPos.links[0], labelPosition: -0.1 }] }),
+    'STRUCTURE_INVALID', 'error', '/canvas.json/links/0/labelPosition',
+  );
+  check(
+    validateDocument('canvas', { ...withPos, links: [{ ...withPos.links[0], labelPosition: 1.2 }] }),
+    'STRUCTURE_INVALID', 'error', '/canvas.json/links/0/labelPosition',
+  );
+});

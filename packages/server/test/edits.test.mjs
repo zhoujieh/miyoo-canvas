@@ -673,3 +673,49 @@ test('画板 PATCH 支持自定义圆角（含 0 与 null 恢复默认），负�
   const badStr = await send('canvas', resReset.body.etag, { scene, changes: { radius: '10px' } });
   assert.equal(badStr.status, 422);
 });
+
+test('连线 PATCH 支持 label/labelPosition 编辑、清空与 deleteLinks/restoreLinks 闭环', async t => {
+  const { get, send } = await fixture(t);
+  const initial = await get();
+  const link = initial.canvas.links[0];
+  assert.ok(link?.id, '示例应包含连线');
+
+  const updated = await send('canvas', initial.etags.canvas, {
+    link: link.id,
+    changes: { label: '确认下单', labelPosition: 0.25 },
+  });
+  assert.equal(updated.status, 200);
+  const afterUpdate = updated.body.data.links.find(item => item.id === link.id);
+  assert.equal(afterUpdate.label, '确认下单');
+  assert.equal(afterUpdate.labelPosition, 0.25);
+
+  const badPos = await send('canvas', updated.body.etag, {
+    link: link.id,
+    changes: { labelPosition: 1.5 },
+  });
+  assert.equal(badPos.status, 422);
+
+  const cleared = await send('canvas', updated.body.etag, {
+    link: link.id,
+    changes: { label: null, labelPosition: null },
+  });
+  assert.equal(cleared.status, 200);
+  const afterClear = cleared.body.data.links.find(item => item.id === link.id);
+  assert.equal(Object.hasOwn(afterClear, 'label'), false);
+  assert.equal(Object.hasOwn(afterClear, 'labelPosition'), false);
+
+  const linkIndex = cleared.body.data.links.findIndex(item => item.id === link.id);
+  const removed = await send('canvas', cleared.body.etag, {
+    op: 'deleteLinks',
+    ids: [link.id],
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.data.links.some(item => item.id === link.id), false);
+
+  const restored = await send('canvas', removed.body.etag, {
+    op: 'restoreLinks',
+    links: [{ index: linkIndex, item: afterClear }],
+  });
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.data.links[linkIndex].id, link.id);
+});

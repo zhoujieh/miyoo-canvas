@@ -413,6 +413,27 @@ function editCanvas(data, body) {
       resolveRestoredItems(body.elements, data.elements, existingIds, '/canvas.json/elements');
       return;
     }
+    if (body.op === 'deleteLinks') {
+      requireObject(body, ['op', 'ids'], '/canvas.json');
+      if (data.links !== undefined && !Array.isArray(data.links)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/links', '现有连线列表格式无效');
+      }
+      const deletedIds = resolveDeleteIds(body.ids, data.links, '/canvas.json/links', '请指定要删除的连线 ID');
+      data.links = (data.links ?? []).filter(item => !deletedIds.has(item?.id));
+      return;
+    }
+    if (body.op === 'restoreLinks') {
+      requireObject(body, ['op', 'links'], '/canvas.json');
+      if (!Array.isArray(body.links) || !body.links.length) {
+        reject(422, 'PATCH_INVALID', '/canvas.json/links', '请指定要恢复的连线列表');
+      }
+      if (data.links !== undefined && !Array.isArray(data.links)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/links', '现有连线列表格式无效');
+      }
+      data.links ??= [];
+      resolveRestoredItems(body.links, data.links, collectCanvasIds(data), '/canvas.json/links');
+      return;
+    }
     reject(422, 'PATCH_INVALID', '/canvas.json', '画布操作无效');
   }
 
@@ -479,13 +500,22 @@ function editCanvas(data, body) {
   const id = scene ? body.scene : body.link;
   const at = '/canvas.json/' + list;
   requireId(id, at);
-  requireObject(body.changes, scene ? sceneFields : ['label'], at);
+  requireObject(body.changes, scene ? sceneFields : ['label', 'labelPosition'], at);
   if (data[list] !== undefined && !Array.isArray(data[list])) reject(422, 'STRUCTURE_INVALID', at, '目标列表格式无效');
   const index = data[list]?.findIndex(item => item?.id === id) ?? -1;
   const target = data[list]?.[index];
   if (!target) reject(422, 'PATCH_TARGET_MISSING', at, '目标已不存在');
   if (scene) applySceneChanges(target, body.changes, at + '/' + index);
-  else assignFields(target, body.changes);
+  else {
+    if (Object.hasOwn(body.changes, 'label') && body.changes.label !== null && typeof body.changes.label !== 'string') {
+      reject(422, 'STRUCTURE_INVALID', at + '/' + index + '/label', '连线文字必须为字符串或 null');
+    }
+    if (Object.hasOwn(body.changes, 'labelPosition') && body.changes.labelPosition !== null &&
+        !(Number.isFinite(body.changes.labelPosition) && body.changes.labelPosition >= 0 && body.changes.labelPosition <= 1)) {
+      reject(422, 'STRUCTURE_INVALID', at + '/' + index + '/labelPosition', '连线文字位置必须在 0 到 1 之间');
+    }
+    assignFields(target, body.changes);
+  }
 }
 
 function editLayout(data, body) {

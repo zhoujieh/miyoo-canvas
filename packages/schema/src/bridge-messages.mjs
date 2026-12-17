@@ -29,6 +29,7 @@ export const BRIDGE_PAGE_TYPES = Object.freeze({
   SHORTCUT: 'shortcut',
   ANNOTATION_ADD: 'annotation-add',
   FOLLOW_LINK: 'follow-link',
+  LINK_ANCHOR_HOVER: 'link-anchor-hover',
   SPACE: 'space',
   CONTEXTMENU: 'contextmenu',
   NAVIGATION_STATE: 'navigationState',
@@ -75,6 +76,7 @@ export const BRIDGE_INSPECTION_EVENTS = Object.freeze({
   SHORTCUT: BRIDGE_PAGE_TYPES.SHORTCUT,
   ANNOTATION_ADD: BRIDGE_PAGE_TYPES.ANNOTATION_ADD,
   FOLLOW_LINK: BRIDGE_PAGE_TYPES.FOLLOW_LINK,
+  LINK_ANCHOR_HOVER: BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER,
   SPACE: BRIDGE_PAGE_TYPES.SPACE,
 });
 
@@ -239,6 +241,13 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.FOLLOW_LINK]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: true,
+      fields: ['edgeId'],
+      nestedForwarding: true,
+    },
+    [BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER]: {
       direction: 'page->host',
       sender: 'bridge',
       envelopeAuth: true,
@@ -437,6 +446,10 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     },
     [BRIDGE_INSPECTION_EVENTS.FOLLOW_LINK]: {
       sourceType: BRIDGE_PAGE_TYPES.FOLLOW_LINK,
+      fields: ['edgeId'],
+    },
+    [BRIDGE_INSPECTION_EVENTS.LINK_ANCHOR_HOVER]: {
+      sourceType: BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER,
       fields: ['edgeId'],
     },
     [BRIDGE_INSPECTION_EVENTS.SPACE]: {

@@ -1756,6 +1756,48 @@ test('bridge #49: 默认 V 态支持 Cmd 悬停拾取与 Cmd+Click 拦截跳转�
   assert.equal(b.signals.filter(m => m.type === 'inspect-select').at(-1).element.selector, '#linked-btn');
 });
 
+test('bridge #45: 默认 V 态 Hover 已连线入口仅发送 link-anchor-hover 不加元素提示，移出/按 Cmd/点击后清零', async () => {
+  const b = gestureBridge();
+  await b.send({ type: 'init' });
+  await b.request('canvas-metrics', {
+    active: true,
+    metrics: { x: 100, y: 80, sx: 0.5, sy: 0.5, dpr: 2, clip: { left: 0, top: 0, right: 1200, bottom: 900 } },
+  });
+  await b.request('syncLinkAnchors', {
+    anchors: [{ id: 'edge-1', anchor: { route: '/home', selector: '#linked-btn' } }],
+  });
+
+  const hovers = () => b.signals.filter(m => m.type === 'link-anchor-hover').map(m => m.edgeId);
+
+  // 1. Hover 已连线按钮：发出 edge-1 且不设置编辑态元素高亮
+  b.emitWindow('pointermove', { target: b.elements.linkedBtn, clientX: 40, clientY: 90 });
+  assert.deepEqual(hovers(), ['edge-1']);
+  assert.equal(b.elements.linkedBtn.hasAttribute('data-miyoo-canvas-hover'), false);
+
+  // 2. 重复在同一按钮上移动不重复发送
+  b.emitWindow('pointermove', { target: b.elements.linkedBtn, clientX: 42, clientY: 92 });
+  assert.deepEqual(hovers(), ['edge-1']);
+
+  // 3. 按住 Cmd 拾取时立即清除连线 hover
+  b.emitWindow('pointermove', { target: b.elements.linkedBtn, clientX: 42, clientY: 92, metaKey: true });
+  assert.deepEqual(hovers(), ['edge-1', null]);
+  assert.equal(b.elements.linkedBtn.hasAttribute('data-miyoo-canvas-hover'), true);
+
+  // 4. 松开 Cmd 再移回已连线按钮重新触发 hover，移到未连线按钮清零
+  b.emitWindow('keyup', { key: 'Meta', metaKey: false });
+  b.emitWindow('pointermove', { target: b.elements.linkedBtn, clientX: 42, clientY: 92 });
+  assert.deepEqual(hovers(), ['edge-1', null, 'edge-1']);
+  b.emitWindow('pointermove', { target: b.elements.normalBtn, clientX: 20, clientY: 20 });
+  assert.deepEqual(hovers(), ['edge-1', null, 'edge-1', null]);
+
+  // 5. Hover 后点击该入口元素，触发 follow-link 同时清零 hover
+  b.emitWindow('pointermove', { target: b.elements.linkedBtn, clientX: 40, clientY: 90 });
+  assert.deepEqual(hovers(), ['edge-1', null, 'edge-1', null, 'edge-1']);
+  b.emitWindow('click', { target: b.elements.linkedBtn });
+  assert.deepEqual(hovers(), ['edge-1', null, 'edge-1', null, 'edge-1', null]);
+  assert.equal(b.signals.filter(m => m.type === 'follow-link').at(-1).edgeId, 'edge-1');
+});
+
 test('bridge #49: 空格抓手最高优先级、跨 iframe blur/hidden 恢复与 Cmd+滚轮缩放收起高亮', async () => {
   const b = gestureBridge();
   await b.send({ type: 'init' });

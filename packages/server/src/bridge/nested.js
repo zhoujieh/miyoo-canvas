@@ -247,6 +247,8 @@ export function installNestedModule(ctx) {
       });
     } else if (data.type === BRIDGE_PAGE_TYPES.FOLLOW_LINK) {
       ctx.signal(BRIDGE_PAGE_TYPES.FOLLOW_LINK, { edgeId: data.edgeId });
+    } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER) {
+      ctx.signal(BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER, { edgeId: data.edgeId ?? null });
     } else if (data.type === BRIDGE_PAGE_TYPES.SPACE) {
       ctx.signal(BRIDGE_PAGE_TYPES.SPACE, { active: data.active === true, ...(data.reason ? { reason: data.reason } : null) });
     }

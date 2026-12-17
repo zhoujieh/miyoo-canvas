@@ -508,7 +508,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       const sanitized = sanitizeCanvasZoomMessage(data);
       if (!sanitized) return;
       for (const listener of inspectionListeners) listener(sanitized);
-    } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK].includes(data.type)) {
+    } else if ([BRIDGE_PAGE_TYPES.INSPECT_SELECT, BRIDGE_PAGE_TYPES.SHORTCUT, BRIDGE_PAGE_TYPES.ANNOTATION_ADD, BRIDGE_PAGE_TYPES.FOLLOW_LINK, BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER].includes(data.type)) {
       for (const listener of inspectionListeners) listener(data);
     } else if (data.type === BRIDGE_PAGE_TYPES.SPACE && typeof data.active === 'boolean') {
       const keepSpace = data.reason === 'blur' && typeof document !== 'undefined' && document.hasFocus?.() && document.activeElement === plane;
