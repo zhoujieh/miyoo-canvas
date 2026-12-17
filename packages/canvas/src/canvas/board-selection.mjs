@@ -283,3 +283,115 @@ export function resolveAlignedOverlaps(positionsById, selectedBoards, allBoards,
   }
   return resolved;
 }
+
+const spacingTolerance = 1;
+
+function overlapClusters(boards, start, size) {
+  const sorted = [...boards].sort((a, b) => (a[start] - b[start]) || a.id.localeCompare(b.id));
+  const clusters = [];
+  let reach = -Infinity;
+  for (const board of sorted) {
+    if (!clusters.length || board[start] >= reach) clusters.push([]);
+    clusters.at(-1).push(board);
+    reach = Math.max(reach, board[start] + board[size]);
+  }
+  return clusters;
+}
+
+/**
+ * 识别多选画板排布形态：按纵向重叠分行、按横向重叠分列。
+ * kind: 'row'（单行横向，含无法区分方向的重叠情形）、'column'（单列纵向）、'grid'（多行多列网格）。
+ */
+export function boardArrangement(boards) {
+  const valid = Array.isArray(boards) ? boards.filter(board => board?.id && Number.isFinite(board.x) && Number.isFinite(board.y)) : [];
+  const rows = overlapClusters(valid, 'y', 'h').map(row => row.sort((a, b) => (a.x - b.x) || a.id.localeCompare(b.id)));
+  const columns = overlapClusters(valid, 'x', 'w').map(column => column.sort((a, b) => (a.y - b.y) || a.id.localeCompare(b.id)));
+  let kind = 'row';
+  if (rows.length > 1 && columns.length > 1) kind = 'grid';
+  else if (rows.length > 1) kind = 'column';
+  return { kind, rows, columns };
+}
+
+// 排布单元：沿轴向的一段连续空间（单个画板或同一行的整行），用于计算与重排相邻间距。
+function unitSpan(boards, axis) {
+  const size = axis === 'x' ? 'w' : 'h';
+  return {
+    boards,
+    start: Math.min(...boards.map(board => board[axis])),
+    end: Math.max(...boards.map(board => board[axis] + board[size])),
+  };
+}
+
+function laneSpans(lane, axis) {
+  return lane.map(boards => unitSpan(boards, axis)).sort((a, b) => a.start - b.start);
+}
+
+function horizontalLanes(layout) {
+  return layout.kind === 'column' ? [] : layout.rows.map(row => row.map(board => [board]));
+}
+
+function verticalLanes(layout) {
+  if (layout.kind === 'row') return [];
+  if (layout.kind === 'column') return [layout.columns[0].map(board => [board])];
+  return [layout.rows];
+}
+
+function summarizeGaps(gaps) {
+  if (!gaps.length) return null;
+  const min = Math.min(...gaps);
+  const max = Math.max(...gaps);
+  const mean = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+  return { value: Math.round(mean), mixed: max - min > spacingTolerance };
+}
+
+function laneGaps(lanes, axis) {
+  const gaps = [];
+  for (const lane of lanes) {
+    const spans = laneSpans(lane, axis);
+    for (let index = 1; index < spans.length; index++) gaps.push(spans[index].start - spans[index - 1].end);
+  }
+  return gaps;
+}
+
+/**
+ * 多选画板当前相邻间距：horizontal / vertical 为 { value, mixed }，不适用的轴为 null。
+ * 相邻间距差值在 1px 容差内视为统一，否则 mixed 为 true（value 为均值，仅供步进参考）。
+ */
+export function boardSpacing(boards) {
+  const layout = boardArrangement(boards);
+  return {
+    kind: layout.kind,
+    horizontal: summarizeGaps(laneGaps(horizontalLanes(layout), 'x')),
+    vertical: summarizeGaps(laneGaps(verticalLanes(layout), 'y')),
+  };
+}
+
+function isSpacing(value) {
+  return Number.isInteger(value) && value >= 0;
+}
+
+/**
+ * 按固定非负整数间距重排所选画板坐标（不改画板宽高）。
+ * 横向：单行取最左画板为锚点，网格按行分别以各行最左画板为锚点；纵向：单列取最上画板为锚点，网格以首行为锚点向下排布。
+ * 返回全部画板的目标坐标；未指定或非法的轴保持原坐标。
+ */
+export function spaceBoards(boards, { horizontal, vertical } = {}) {
+  const valid = Array.isArray(boards) ? boards.filter(board => board?.id && Number.isFinite(board.x) && Number.isFinite(board.y)) : [];
+  const layout = boardArrangement(valid);
+  const result = Object.fromEntries(valid.map(board => [board.id, { x: board.x, y: board.y }]));
+  const pack = (lanes, axis, gap) => {
+    for (const lane of lanes) {
+      const spans = laneSpans(lane, axis);
+      let cursor = spans[0]?.end;
+      for (const span of spans.slice(1)) {
+        const target = cursor + gap;
+        const delta = target - span.start;
+        for (const board of span.boards) result[board.id][axis] = Math.round(board[axis] + delta);
+        cursor = target + (span.end - span.start);
+      }
+    }
+  };
+  if (isSpacing(horizontal)) pack(horizontalLanes(layout), 'x', horizontal);
+  if (isSpacing(vertical)) pack(verticalLanes(layout), 'y', vertical);
+  return result;
+}

@@ -6,6 +6,8 @@ import { loadBundledModule } from './esbuild-test-helper.mjs';
 import { createSceneModel } from '../src/workspace/scene-model.mjs';
 import {
   alignBoards,
+  boardArrangement,
+  boardSpacing,
   boardsInMarquee,
   distributeBoards,
   groupBounds,
@@ -18,6 +20,7 @@ import {
   screenRectToWorld,
   selectSingleBoard,
   snapGroupDrag,
+  spaceBoards,
   toggleBoardSelection,
 } from '../src/canvas/board-selection.mjs';
 import {
@@ -432,4 +435,116 @@ test('BatchBoardProperties 渲染 6 向对齐 + 2 向分布（2 个画板置灰�
   }));
   assert.doesNotMatch(html3, /<button[^>]*disabled=""[^>]*data-batch-arrange="horizontal"/);
   assert.doesNotMatch(html3, /<button[^>]*disabled=""[^>]*data-batch-arrange="vertical"/);
+});
+
+test('固定间距纯算法识别排布形态、汇总统一/混合间距，并按锚点重排且不改画板尺寸', () => {
+  const row = [
+    { id: 'r1', x: 0, y: 0, w: 100, h: 200 },
+    { id: 'r2', x: 150, y: 20, w: 100, h: 200 },
+    { id: 'r3', x: 300, y: 0, w: 100, h: 200 },
+  ];
+  assert.equal(boardArrangement(row).kind, 'row');
+  assert.deepEqual(boardSpacing(row), { kind: 'row', horizontal: { value: 50, mixed: false }, vertical: null });
+  assert.deepEqual(spaceBoards(row, { horizontal: 80 }), {
+    r1: { x: 0, y: 0 },
+    r2: { x: 180, y: 20 },
+    r3: { x: 360, y: 0 },
+  });
+
+  const mixed = [
+    { id: 'm1', x: 0, y: 0, w: 100, h: 100 },
+    { id: 'm2', x: 130, y: 0, w: 100, h: 100 },
+    { id: 'm3', x: 300, y: 0, w: 100, h: 100 },
+  ];
+  assert.deepEqual(boardSpacing(mixed).horizontal, { value: 50, mixed: true });
+  assert.equal(boardSpacing([
+    { id: 't1', x: 0, y: 0, w: 100, h: 100 },
+    { id: 't2', x: 180.5, y: 0, w: 100, h: 100 },
+  ]).horizontal.mixed, false, '1px 浮点容差内视为统一');
+
+  const column = [
+    { id: 'c1', x: 40, y: 0, w: 100, h: 100 },
+    { id: 'c2', x: 0, y: 300, w: 100, h: 100 },
+    { id: 'c3', x: 60, y: 450, w: 100, h: 100 },
+  ];
+  assert.equal(boardArrangement(column).kind, 'column');
+  assert.deepEqual(boardSpacing(column), { kind: 'column', horizontal: null, vertical: { value: 125, mixed: true } });
+  assert.deepEqual(spaceBoards(column, { vertical: 100 }), {
+    c1: { x: 40, y: 0 },
+    c2: { x: 0, y: 200 },
+    c3: { x: 60, y: 400 },
+  });
+
+  const grid = [
+    { id: 'g11', x: 0, y: 0, w: 100, h: 100 },
+    { id: 'g12', x: 150, y: 0, w: 100, h: 100 },
+    { id: 'g21', x: 0, y: 160, w: 100, h: 100 },
+    { id: 'g22', x: 150, y: 160, w: 100, h: 100 },
+  ];
+  assert.equal(boardArrangement(grid).kind, 'grid');
+  assert.deepEqual(boardSpacing(grid), {
+    kind: 'grid',
+    horizontal: { value: 50, mixed: false },
+    vertical: { value: 60, mixed: false },
+  });
+  const gridSpaced = spaceBoards(grid, { horizontal: 10, vertical: 30 });
+  assert.deepEqual(gridSpaced, {
+    g11: { x: 0, y: 0 },
+    g12: { x: 110, y: 0 },
+    g21: { x: 0, y: 130 },
+    g22: { x: 110, y: 130 },
+  });
+  assert.deepEqual(spaceBoards(grid, { horizontal: -1, vertical: 1.5 }), Object.fromEntries(grid.map(board => [board.id, { x: board.x, y: board.y }])), '非法间距保持原坐标');
+});
+
+test('BatchBoardProperties 固定间距输入框随排布形态切换：单行/单列 1 框、网格 2 框，不一致显示混合', async () => {
+  const { BatchBoardProperties } = await loadBundledModule('src/board/batch-board-properties.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const canvas = {
+    groups: [{ id: 'g1', kind: 'flow', title: 'G' }],
+    pages: [],
+    scenes: [
+      { id: 's1', group: 'g1', title: 'S1', device: 'phone' },
+      { id: 's2', group: 'g1', title: 'S2', device: 'phone' },
+      { id: 's3', group: 'g1', title: 'S3', device: 'phone' },
+      { id: 's4', group: 'g1', title: 'S4', device: 'phone' },
+    ],
+  };
+  const render = (layout, selectedIds) => {
+    const model = createSceneModel(canvas, { nodes: layout }, {});
+    return renderToStaticMarkup(React.createElement(BatchBoardProperties, {
+      data: { canvas, devices: {} },
+      selectedIds,
+      boards: model.boards,
+      history: { pending: false, saveBatch: async () => ({ ok: true }), removeBatch: async () => ({ ok: true }), report: () => {} },
+      boardMoves: { pending: false, position: () => null, moveBatch: async () => {}, etag: 'l-1' },
+      canMoveBoards: true,
+    }));
+  };
+  const uniformRow = render({
+    s1: { x: 0, y: 0 }, s2: { x: 500, y: 0 }, s3: { x: 1000, y: 0 },
+  }, ['s1', 's2', 's3']);
+  assert.match(uniformRow, /data-batch-spacing="row"/);
+  assert.equal((uniformRow.match(/data-batch-gap=/g) ?? []).length, 1);
+  const uniformInput = uniformRow.match(/<input[^>]*data-batch-gap="horizontal"[^>]*>/)?.[0] ?? '';
+  assert.match(uniformInput, /aria-label="水平间距"/);
+  assert.match(uniformInput, /value="110"/);
+  assert.doesNotMatch(uniformInput, /placeholder=/);
+
+  const mixedColumn = render({
+    s1: { x: 0, y: 0 }, s2: { x: 0, y: 1000 }, s3: { x: 0, y: 2100 },
+  }, ['s1', 's2', 's3']);
+  assert.match(mixedColumn, /data-batch-spacing="column"/);
+  assert.match(mixedColumn, /<input[^>]*aria-label="垂直间距"[^>]*placeholder="混合"/);
+  assert.doesNotMatch(mixedColumn, /aria-label="水平间距"/);
+
+  const grid = render({
+    s1: { x: 0, y: 0 }, s2: { x: 500, y: 0 }, s3: { x: 0, y: 1000 }, s4: { x: 500, y: 1000 },
+  }, ['s1', 's2', 's3', 's4']);
+  assert.match(grid, /data-batch-spacing="grid"/);
+  assert.equal((grid.match(/data-batch-gap=/g) ?? []).length, 2);
+  assert.match(grid, /aria-label="水平间距"/);
+  assert.match(grid, /aria-label="垂直间距"/);
 });

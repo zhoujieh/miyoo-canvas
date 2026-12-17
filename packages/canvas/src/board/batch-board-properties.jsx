@@ -1,9 +1,16 @@
 import React, { useState } from 'react';
 import { Button, HStack, IconButton, Text, VStack } from '../ui/controls';
+import { Field } from '../ui';
 import { Glyph } from '../ui/icons';
 import { InspectorSection, stepNumericValue } from '../inspector/canvas-inspector-controls';
 import { usePanelState } from '../ui/use-panel-state';
-import { alignBoards, distributeBoards, resolveAlignedOverlaps } from '../canvas/board-selection.mjs';
+import {
+  alignBoards,
+  boardSpacing,
+  distributeBoards,
+  resolveAlignedOverlaps,
+  spaceBoards,
+} from '../canvas/board-selection.mjs';
 import { categoryForDevice, defaultDeviceForCategory, deviceSelectorCategory } from './devices.mjs';
 import { DeviceSelector } from './device-selector';
 import { deviceValue } from './board-properties';
@@ -35,6 +42,7 @@ export function BatchBoardProperties({
 }) {
   const [expanded, setExpanded] = usePanelState('miyoo-batch-board-groups', batchGroups);
   const [sizeDraft, setSizeDraft] = useState(null);
+  const [gapDraft, setGapDraft] = useState(null);
   const [error, setError] = useState('');
 
   const selectedBoards = selectedIds.map(id => boards.get(id)).filter(Boolean);
@@ -65,6 +73,16 @@ export function BatchBoardProperties({
   const heightValue = sizeDraft ? sizeDraft.h : sharedHeight;
   const count = selectedPairs.length;
 
+  const movingBoards = selectedPairs.map(pair => pair.board);
+  const spacing = boardSpacing(movingBoards);
+  const spacingIds = selectedIds.join(',');
+  const activeGapDraft = gapDraft && gapDraft.ids === spacingIds ? gapDraft : null;
+  const gapDisabled = !canMoveBoards || Boolean(boardMoves.pending);
+  const gapAxes = [
+    spacing.kind !== 'column' && { axis: 'horizontal', label: '水平间距', icon: 'AlignHorizontalSpaceBetween' },
+    spacing.kind !== 'row' && { axis: 'vertical', label: '垂直间距', icon: 'AlignVerticalSpaceBetween' },
+  ].filter(Boolean);
+
   const section = (title, content) => (
     <InspectorSection
       title={title}
@@ -88,6 +106,54 @@ export function BatchBoardProperties({
       ? resolveAlignedOverlaps(raw, movingBoards, allBoards, action.id)
       : raw;
     await boardMoves.moveBatch(movingBoards, previousById, nextPositions, boardMoves.etag, { requireClearance: false });
+  }
+
+  function gapDisplay(axis) {
+    if (activeGapDraft?.axis === axis) return activeGapDraft.text;
+    const current = spacing[axis];
+    return current && !current.mixed ? String(current.value) : '';
+  }
+
+  async function spaceAlong(axis, gap) {
+    if (gapDisabled) return;
+    const previousById = Object.fromEntries(movingBoards.map(board => [board.id, boardMoves.position(board.id)]));
+    const positions = spaceBoards(movingBoards, { [axis]: gap });
+    await boardMoves.moveBatch(movingBoards, previousById, positions, boardMoves.etag);
+  }
+
+  async function commitGap(axis, text) {
+    setGapDraft(null);
+    const trimmed = text.trim();
+    if (!/^\d+$/.test(trimmed)) return;
+    await spaceAlong(axis, Number(trimmed));
+  }
+
+  function onGapKeyDown(event, axis) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void commitGap(axis, event.currentTarget.value);
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    const typed = Number(event.currentTarget.value);
+    const current = spacing[axis];
+    const base = event.currentTarget.value.trim() !== '' && Number.isFinite(typed)
+      ? typed
+      : (current?.value ?? 0);
+    setGapDraft(null);
+    void spaceAlong(axis, stepNumericValue(Math.round(base), event.key === 'ArrowUp' ? 1 : -1, { shift: event.shiftKey, min: 0 }));
+  }
+
+  function onGapBlur(event, axis) {
+    const text = event.currentTarget.value;
+    if (activeGapDraft?.axis !== axis || text.trim() === gapDisplay(axis).trim()) {
+      setGapDraft(null);
+      return;
+    }
+    void commitGap(axis, text);
   }
 
   async function commitUpdates(updates) {
@@ -237,6 +303,19 @@ export function BatchBoardProperties({
               onClick={() => { void handleArrange(action); }}
             />
           ))}
+          {gapAxes.length > 0 && (
+            <div className="ui-board-dimensions ui-panel-grid-row" data-batch-spacing={spacing.kind}>
+              {gapAxes.map(({ axis, label, icon }) => (
+                <Field key={axis} icon={<Glyph name={icon} size={14} />} aria-label={label} inputMode="numeric"
+                  data-batch-gap={axis} value={gapDisplay(axis)}
+                  placeholder={spacing[axis]?.mixed ? '混合' : undefined}
+                  disabled={gapDisabled}
+                  onChange={event => setGapDraft({ axis, text: event.target.value, ids: spacingIds })}
+                  onKeyDown={event => onGapKeyDown(event, axis)}
+                  onBlur={event => onGapBlur(event, axis)} />
+              ))}
+            </div>
+          )}
         </div>
       ))}
       <form onSubmit={submitSize} onKeyDown={event => {
