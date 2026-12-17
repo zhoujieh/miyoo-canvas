@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, IconButton, Text, Theme, Tooltip, neutralTheme } from '../ui/controls';
+import { themeStore } from '../workspace/theme.mjs';
 import { Segmented } from '../ui';
 import { Presence } from '../ui/motion';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
@@ -206,17 +207,13 @@ export function AgentPickerPanel({
             const title = agent.sessionTitle || agent.displayName || agent.brandLabel;
             const working = Boolean(agent.working || agent.launching);
             const mode = agent.connectionMode || 'mcp';
-            const statusText = showSessionMeta
-              ? connectionModeLabel(agent)
-              : (agent.launching
-                ? (agent.action === 'thinking' ? '思考中' : '启动中')
-                : (mode === 'orca-direct' ? '直发模式' : (working ? '修改中' : '空闲')));
+            const statusText = connectionModeLabel(agent);
             const isSelected = Boolean(selectedAgentId && selectedAgentId === agent.agentId);
             const isBinding = bindingAgentId === agent.agentId;
             const groupIds = Array.isArray(agent.groupIds) ? agent.groupIds : [];
             return (
               <div key={agent.agentId} className="agent-picker-session-entry" data-agent-session-entry={agent.agentId}>
-                <div className="agent-picker-session-row-wrap">
+                <div className="agent-picker-session-row-wrap" data-target-selected={isSelected ? 'true' : undefined}>
                   <button
                     type="button"
                     role="menuitem"
@@ -234,11 +231,13 @@ export function AgentPickerPanel({
                   >
                     <AgentTargetIcon agent={agent} size={15} />
                     <span className="agent-picker-session-main">
-                      <span className="agent-picker-session-head">
+                      <span className="agent-picker-session-head" data-meta={showSessionMeta && statusText ? 'true' : undefined}>
                         <span className="agent-picker-session-title">{title}</span>
-                        <span className="agent-picker-session-status" data-working={working ? 'true' : 'false'}>
-                          {statusText}
-                        </span>
+                        {statusText && (
+                          <span className="agent-picker-session-status" data-working="true">
+                            {statusText}
+                          </span>
+                        )}
                       </span>
                       {showSessionMeta && groupIds.length > 0 && (
                         <span className="agent-session-tags">
@@ -571,6 +570,12 @@ export function AgentPickerPopover({
 }) {
   const popoverRef = useRef(null);
   const [positioned, setPositioned] = useState(null);
+  const themeSnapshot = useSyncExternalStore(
+    themeStore ? themeStore.subscribe : () => () => {},
+    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
+    () => ({ mode: 'light' }),
+  );
+  const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
 
   const updatePosition = useCallback(() => {
     if (!anchorRef?.current || typeof window === 'undefined') return;
@@ -669,7 +674,7 @@ export function AgentPickerPopover({
       : 'menu-above';
 
   return createPortal(
-    <Theme theme={neutralTheme} mode="dark">
+    <Theme theme={neutralTheme} mode={themeMode}>
       <Presence
         show={open}
         motion={motionName}
@@ -684,7 +689,7 @@ export function AgentPickerPopover({
         onPointerDown={event => event.stopPropagation()}
         onClick={event => event.stopPropagation()}
       >
-        <div ref={popoverRef} className="agent-picker-popover" data-agent-picker-surface="dark">
+        <div ref={popoverRef} className="agent-picker-popover" data-agent-picker-surface={themeMode}>
           <AgentPickerPanel {...panelProps} onClose={onClose} />
         </div>
       </Presence>

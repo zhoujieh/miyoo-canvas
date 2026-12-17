@@ -240,17 +240,24 @@ export function selectElementDeliverableItemIds({ items = [], sceneId, selector,
  * 为修改单面板展示补充每个 Agent 当前与最近处理画板、场景的中文标题。
  */
 export function enrichChangeSheetAgents(mergedAgents = [], { entries = [], model = null } = {}) {
+  const groupTitleMap = new Map((entries ?? []).filter(item => item?.id).map(item => [item.id, item.title || item.id]));
   return mergedAgents.map(agent => {
     const activeScene = entries.find(item => item.id === (model?.groupOf(agent.boardId) ?? agent.sceneId));
     const lastScene = agent.lastBoardId
       ? entries.find(item => item.id === model?.groupOf(agent.lastBoardId))
       : (agent.lastSceneId ? model?.scenes?.find(item => item.id === agent.lastSceneId) : null);
+    const boundSceneTitles = Array.isArray(agent.groupIds)
+      ? agent.groupIds
+        .map(gid => (gid ? (groupTitleMap.get(gid) || gid) : '未分组'))
+        .filter(Boolean)
+      : [];
     return {
       ...agent,
       boardTitle: agent.boardId ? model?.boards?.get(agent.boardId)?.title : null,
       sceneTitle: (activeScene ?? lastScene)?.title,
       lastBoardTitle: agent.lastBoardId ? model?.boards?.get(agent.lastBoardId)?.title : null,
       lastSceneTitle: lastScene?.title ?? null,
+      boundSceneTitles,
     };
   });
 }

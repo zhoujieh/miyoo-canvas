@@ -688,6 +688,7 @@ try {
     await b.wait(`${plane}[data-mode="preview"]`);
     await b.click(triggerPill);
     await b.wait(sheetPopover);
+    await b.mouse('mouseMoved', 20, 20, 'none');
     await waitFor(async () => {
       const t = await b.text(sheetPopover);
       return t?.includes('在按钮文字后显示件数') && t?.includes('12px');
@@ -740,6 +741,8 @@ try {
       }
     };
 
+    await b.mouse('mouseMoved', 20, 20, 'none');
+    await waitFor(async () => await b.evaluate(sel => Math.round(document.querySelector(sel)?.getBoundingClientRect().width ?? 0) === 32, triggerPill), '移开鼠标后修改单 Dock 按钮恢复 32px');
     await verifyLayout({ expectTheme: 'light', selectors: [sheetPopover, triggerPill] });
     await maybeShot('01-light-desktop-sheet-inline.png');
 
@@ -805,7 +808,10 @@ try {
     mcpClients.push(mcpBound, mcpOtherProject, mcpWrongSession, mcpUnboundAgent);
 
     const readSheet = () => b.evaluate(async () => (await fetch(location.pathname.replace(/\/$/, '') + '/api/changes')).json());
-    await clickButtonByText('通知修改', sheetPopover);
+    await b.wait(`${sheetPopover} [data-testid="change-sheet-agent-send"]`);
+    assert.equal(await b.query(`${sheetPopover} .change-sheet-agent-slot`), false, '修改单顶部不再放置 Agent 头像堆叠');
+    assert.equal(await b.query(`${sheetPopover} [data-testid="change-sheet-clear-btn"]`), true, '存在未发送样式时右上角显示清空内容图标按钮');
+    await b.click(`${sheetPopover} [data-testid="change-sheet-agent-send"]`);
     await waitFor(() => sendCalls.length === 1, '应通过宿主适配器派单 1 次');
     const batch1 = sendCalls[0].wokenBatchId;
     await waitFor(async () => !(await b.query(triggerPill)) && !(await b.query(sheetPopover)),
@@ -918,13 +924,14 @@ try {
 
     await b.click(triggerPill);
     await b.wait(sheetPopover);
+    await b.mouse('mouseMoved', 20, 20, 'none');
     await waitFor(async () => await b.query('[data-change-item-id^="comment:"][data-unified-state="pending"]')
       && (await b.text('[data-change-item-id^="comment:"]'))?.includes('件数数字字号再调小到 14px'), '补评后评论条目出现在独立修改单且为待返修');
     const followUpSheet = await readSheet();
     const followUpComment = followUpSheet.data.items.find(item => item.kind === 'comment');
     assert.equal(followUpComment.status, 'pending', '补评后评论条目回到 pending 状态');
     assert.equal(followUpComment.hasUnverifiedFollowUp, true, '补评后标记 hasUnverifiedFollowUp');
-    assert.ok((await b.text(sheetPopover))?.includes('通知返修'), '补评后修改单底部出现通知返修');
+    assert.ok(await b.query(`${sheetPopover} [data-testid="change-sheet-agent-send"]`), '补评后修改单底部直接展示 Agent 发送入口');
     await verifyLayout({ expectTheme: 'dark', selectors: [sheetPopover, triggerPill] });
     await maybeShot('03-dark-desktop-rework-verify.png');
 
@@ -948,7 +955,7 @@ try {
     assert.equal(stale.ok, false);
     assert.equal(stale.ignored[0].reason, 'stale_revision');
 
-    await clickButtonByText('通知返修', sheetPopover);
+    await b.click(`${sheetPopover} [data-testid="change-sheet-agent-send"]`);
     await waitFor(() => sendCalls.length === 2, '返修应发出第 2 个批次');
     const batch2 = sendCalls[1].wokenBatchId;
     const got2 = await mcpBound.tool('miyoo_get_changes', { batchId: batch2 });
@@ -1054,7 +1061,7 @@ try {
     await b.wait(titleRow);
     assert.equal((await readSheet()).data.items.find(item => item.id === title.id).note, expectedNote);
     await maybeShot('style-conflict-saved.png');
-    await clickButtonByText('通知返修', sheetPopover);
+    await b.click(`${sheetPopover} [data-testid="change-sheet-agent-send"]`);
     await waitFor(() => sendCalls.length === 3, '属性补评仅主动交付一次');
     const batchId = sendCalls.at(-1).wokenBatchId;
     const followUp = await mcpBound.tool('miyoo_get_changes', { batchId });
@@ -1112,15 +1119,16 @@ try {
 
     await b.click(triggerPill);
     await b.wait(sheetPopover);
+    await b.mouse('mouseMoved', 20, 20, 'none');
 
     hostMode = 'preflight-fail';
     const sendsBeforeFail = sendCalls.length;
-    await clickButtonByText('通知修改', sheetPopover);
+    await b.click(`${sheetPopover} [data-testid="change-sheet-agent-send"]`);
     await waitFor(async () => (await b.text(sheetPopover))?.includes('模拟宿主离线'), '预检失败提示保留');
     assert.equal(sendCalls.length, sendsBeforeFail, '预检失败不得调用 hostAdapter.send');
 
     hostMode = 'send-timeout';
-    await clickButtonByText('重试通知', sheetPopover);
+    await b.click(`${sheetPopover} [data-testid="change-sheet-agent-send"]`);
     await waitFor(async () => (await b.text(sheetPopover))?.includes('重新确认'), '发送超时后出现 unconfirmed 恢复操作');
     assert.ok((await b.text(sheetPopover))?.includes('放弃重发'));
 

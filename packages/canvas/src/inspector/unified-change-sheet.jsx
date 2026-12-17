@@ -10,8 +10,9 @@ import {
 } from '../ui/controls';
 import { PanelAlertDialog, PanelShell, ToolButton } from '../ui';
 import { Collapse, MotionList, useAnimatedPanelHeight } from '../ui/motion';
-import { AgentAvatarStack, AgentTargetIcon } from '../agents/agent-status-pill';
-import { AgentSendPicker } from '../agents/agent-send-picker';
+import { AgentTargetIcon } from '../agents/agent-status-pill';
+import { AgentPickerPopover } from '../agents/agent-picker-popover';
+import { agentDisplayColor } from '../agents/agent-palette.mjs';
 import {
   CHANGE_STATUS,
   DELIVERY_PHASE,
@@ -22,7 +23,11 @@ import {
 } from './change-sheet-model.mjs';
 import { selectChangeSheetBacklogItems } from './change-sheet-visibility.mjs';
 import { stylePageKey } from './style-handoff-model.mjs';
-import { formatChangeSheetCopyText, resolveDispatchTargetAgent } from '../agents/agent-target.mjs';
+import {
+  agentAvatarInitial,
+  formatAgentSessionLabels,
+  resolveDispatchTargetAgent,
+} from '../agents/agent-target.mjs';
 import { ChangeItemRow } from './change-sheet-row';
 import './unified-change-sheet.css';
 
@@ -37,20 +42,12 @@ function decodeDisplayRoute(route) {
   }
 }
 
-async function copyText(text) {
-  try {
-    await navigator.clipboard?.writeText(text);
-  } catch {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand?.('copy');
-    textarea.remove();
-  }
+function formatSheetAgentTooltip(agent) {
+  const name = agent.sessionTitle || agent.displayName || agent.brandLabel || agent.agentId;
+  const scenes = Array.isArray(agent.boundSceneTitles) && agent.boundSceneTitles.length > 0
+    ? agent.boundSceneTitles.join('、')
+    : (agent.sceneTitle || '');
+  return scenes ? `${name} · ${scenes}` : name;
 }
 
 /**
@@ -94,11 +91,10 @@ export function UnifiedChangeSheet({
   onCreateSession = null,
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
-  const [copiedInstructions, setCopiedInstructions] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [createPopoverOpen, setCreatePopoverOpen] = useState(false);
-  const [createPopoverView, setCreatePopoverView] = useState('create');
   const [createFocusNonce, setCreateFocusNonce] = useState(0);
+  const addAgentBtnRef = useRef(null);
 
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
   const panelRef = useRef(null);
@@ -126,30 +122,27 @@ export function UnifiedChangeSheet({
     item.status === 'pending' && !item.deliveredRevision && !item.activeBatchId);
 
   const { delivery, bindingSummary } = state;
+  const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
   const dispatchTargetAgent = useMemo(() => (targetMode === 'copy' ? null : resolveDispatchTargetAgent({
-    agents,
+    agents: labeledAgents,
     items: visibleItems,
     bindingSummary,
     boardOwners: state?.boardOwners,
     selectedAgentId: selectedTargetAgentId,
-  })), [targetMode, agents, visibleItems, bindingSummary, state?.boardOwners, selectedTargetAgentId]);
-  const targetIcon = dispatchTargetAgent ? <AgentTargetIcon agent={dispatchTargetAgent} size={14} /> : undefined;
+  })), [targetMode, labeledAgents, visibleItems, bindingSummary, state?.boardOwners, selectedTargetAgentId]);
+  const dispatchAgents = useMemo(() => {
+    const active = labeledAgents.filter(agent => agent && agent.canWake);
+    if (active.length > 0) return active;
+    if (targetMode === 'legacy_binding' && bindingSummary?.bound && dispatchTargetAgent) {
+      return [dispatchTargetAgent];
+    }
+    return [];
+  }, [labeledAgents, targetMode, bindingSummary?.bound, dispatchTargetAgent]);
   const hasError = delivery?.phase === DELIVERY_PHASE.ERROR && delivery?.message;
   const unconfirmedBatch = summary.unconfirmedBatch;
   const isUnconfirmed = delivery?.phase === DELIVERY_PHASE.UNCONFIRMED || Boolean(unconfirmedBatch);
   const canLaunchInline = Boolean(launchState?.available);
   const hasVisibleBacklog = visibleItems.length > 0;
-
-  async function handleCopyInstructions() {
-    const text = formatChangeSheetCopyText({
-      projectName,
-      projectId: state?.projectId ?? '',
-      items: visibleItems,
-    });
-    await copyText(text);
-    setCopiedInstructions(true);
-    setTimeout(() => setCopiedInstructions(false), 2000);
-  }
 
   async function handleLaunchAndDispatch(launchConfig) {
     if (!launchState?.launchSession) return { ok: false, message: '当前环境不支持新建会话' };
@@ -165,140 +158,117 @@ export function UnifiedChangeSheet({
     return result;
   }
 
-  function renderCreateOrSendButton(label, phase) {
-    if (targetMode === 'copy') {
-      if (canLaunchInline) {
-        return (
-          <AgentSendPicker
-            agents={agents}
-            targetAgent={dispatchTargetAgent}
-            canSend={hasVisibleBacklog}
-            placement="above"
-            alignment="end"
+  function handleDispatchToAgent(agent, phase) {
+    if (!agent || delivery.inFlight) return;
+    if (pickingTarget) {
+      onSelectTargetAgent?.(agent);
+      return;
+    }
+    onSelectTargetAgent?.(agent);
+    onNotifyAgent?.(phase, agent.agentId);
+  }
+
+  function renderAgentDispatchBar(phase) {
+    if (dispatchAgents.length === 0) {
+      const addBtn = (
+        <button
+          ref={addAgentBtnRef}
+          type="button"
+          className="change-sheet-add-agent-btn"
+          data-testid="change-sheet-add-agent"
+          aria-label="新建连接会话"
+          aria-expanded={createPopoverOpen}
+          disabled={Boolean(delivery.inFlight)}
+          onClick={() => {
+            if (!canLaunchInline && onCreateSession) {
+              onCreateSession();
+              return;
+            }
+            setCreateFocusNonce(n => n + 1);
+            setCreatePopoverOpen(prev => !prev);
+          }}
+        >
+          <Glyph name="Plus" size={16} />
+        </button>
+      );
+      return (
+        <div
+          className="change-sheet-agent-strip"
+          data-testid="change-sheet-agent-strip"
+          role="group"
+          aria-label="新建 Agent 会话并发送"
+        >
+          {createPopoverOpen ? addBtn : (
+            <Tooltip content="新建连接会话" placement="above" alignment="start" hasHoverIndication={false}>
+              {addBtn}
+            </Tooltip>
+          )}
+          <AgentPickerPopover
             open={createPopoverOpen}
-            onOpenChange={setCreatePopoverOpen}
-            view={createPopoverView}
-            onViewChange={setCreatePopoverView}
+            anchorRef={addAgentBtnRef}
+            placement="above"
+            alignment="start"
+            testId="change-sheet-agent-picker"
             focusNonce={createFocusNonce}
-            preventAnchorCloseOnClick
+            view="create"
+            allowSessionSwitch={false}
             launchState={launchState}
+            agents={[]}
             currentGroupId={currentGroupId}
             currentGroupTitle={currentGroupTitle}
             storage={storage}
             confirmLabel="新建并发送"
-            onSelectAgent={agent => onSelectTargetAgent?.(agent)}
-            onSendToAgent={agent => {
-              setCreatePopoverOpen(false);
-              onSelectTargetAgent?.(agent);
-              onNotifyAgent?.(phase, agent.agentId);
-            }}
+            canCreate={canLaunchInline}
             onConfirmLaunch={handleLaunchAndDispatch}
-          >
-            <Button
-              size="sm"
-              variant="primary"
-              data-testid="sheet-create-session-send"
-              icon={<Glyph name="Plus" />}
-              label="新建会话并发送"
-              onClick={() => {
-                setCreatePopoverView('create');
-                setCreateFocusNonce(n => n + 1);
-                setCreatePopoverOpen(true);
-              }}
-            />
-          </AgentSendPicker>
-        );
-      }
-      return (
-        <>
-          {onCreateSession && (
-            <Button
-              size="sm"
-              variant="primary"
-              data-testid="sheet-create-session-send"
-              icon={<Glyph name="Plus" />}
-              label="新建会话并发送"
-              onClick={() => onCreateSession()}
-            />
-          )}
-          <Button
-            size="sm"
-            variant={onCreateSession ? 'secondary' : 'primary'}
-            data-testid="copy-change-instructions"
-            icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-            label={copiedInstructions ? '已复制' : '复制给Agent'}
-            onClick={handleCopyInstructions}
+            onClose={() => setCreatePopoverOpen(false)}
           />
-        </>
+        </div>
       );
     }
 
-    const needsPickOrCreate = targetMode === 'pick' && !selectedTargetAgentId && (canLaunchInline || agents.some(a => a?.canWake));
-    const sendButton = (
-      <Button
-        size="sm"
-        variant="primary"
-        label={label}
-        icon={targetIcon}
-        data-target-agent-id={dispatchTargetAgent?.agentId || undefined}
-        data-target-agent-brand={dispatchTargetAgent ? (dispatchTargetAgent.brand || 'fallback') : undefined}
-        isLoading={delivery.inFlight}
-        isDisabled={delivery.inFlight}
-        onClick={() => {
-          if (needsPickOrCreate) {
-            setCreatePopoverView(canLaunchInline ? 'create' : 'sessions');
-            setCreateFocusNonce(n => n + 1);
-            setCreatePopoverOpen(true);
-            return;
-          }
-          onNotifyAgent?.(phase, selectedTargetAgentId);
-        }}
-      />
-    );
-
-    if (!canLaunchInline && !agents.some(a => a?.canWake)) return sendButton;
     return (
-      <AgentSendPicker
-        agents={agents}
-        targetAgent={dispatchTargetAgent}
-        canSend={hasVisibleBacklog && !delivery.inFlight}
-        placement="above"
-        alignment="end"
-        open={createPopoverOpen}
-        onOpenChange={setCreatePopoverOpen}
-        view={createPopoverView}
-        onViewChange={setCreatePopoverView}
-        focusNonce={createFocusNonce}
-        preventAnchorCloseOnClick={needsPickOrCreate}
-        launchState={launchState}
-        currentGroupId={currentGroupId}
-        currentGroupTitle={currentGroupTitle}
-        storage={storage}
-        confirmLabel="新建并发送"
-        onSelectAgent={agent => onSelectTargetAgent?.(agent)}
-        onSendToAgent={agent => {
-          setCreatePopoverOpen(false);
-          onSelectTargetAgent?.(agent);
-          onNotifyAgent?.(phase, agent.agentId);
-        }}
-        onConfirmLaunch={handleLaunchAndDispatch}
+      <div
+        className="change-sheet-agent-strip"
+        data-testid="change-sheet-agent-strip"
+        role="group"
+        aria-label="选择 Agent 发送修改单"
       >
-        {sendButton}
-      </AgentSendPicker>
+        {dispatchAgents.map(agent => {
+          const tip = formatSheetAgentTooltip(agent);
+          const isSelected = Boolean(selectedTargetAgentId && selectedTargetAgentId === agent.agentId);
+          return (
+            <Tooltip key={agent.agentId} content={tip} placement="above" alignment="center" hasHoverIndication={false}>
+              <button
+                type="button"
+                className="change-sheet-agent-btn"
+                data-testid="change-sheet-agent-send"
+                data-agent-target={agent.agentId}
+                data-target-agent-id={agent.agentId}
+                data-target-agent-brand={agent.brand || 'fallback'}
+                data-target-selected={isSelected ? 'true' : undefined}
+                data-working={agent.working ? 'true' : undefined}
+                aria-label={tip}
+                disabled={Boolean(delivery.inFlight)}
+                style={{ '--agent-color': agentDisplayColor(agent) }}
+                onClick={() => handleDispatchToAgent(agent, phase)}
+              >
+                {agent.brand ? (
+                  <AgentTargetIcon agent={agent} size={16} />
+                ) : (
+                  <span className="agent-avatar-initial" aria-hidden="true">{agentAvatarInitial(agent)}</span>
+                )}
+              </button>
+            </Tooltip>
+          );
+        })}
+      </div>
     );
   }
 
   function renderFooterAction() {
     switch (summary.primaryAction) {
       case 'notify_agent':
-        return <div className="change-sheet-footer-actions">
-          {renderCreateOrSendButton(hasError ? '重试通知' : '通知修改', 'initial')}
-          {!backlogOnly && summary.done > 0 && onRefreshCurrentPage && (
-            <Button size="sm" variant="secondary"
-              label="刷新验收" icon={<Glyph name="RefreshCw" />}
-              onClick={() => onRefreshCurrentPage()} />
-          )}
-        </div>;
+        return renderAgentDispatchBar('initial');
       case 'unconfirmed_batch':
         return <div className="change-sheet-footer-actions">
           {unconfirmedBatch && onRetryBatch && (
@@ -327,14 +297,7 @@ export function UnifiedChangeSheet({
             onClick={() => onRefreshCurrentPage?.()} />
         );
       case 'notify_rework':
-        return <div className="change-sheet-footer-actions">
-          {renderCreateOrSendButton('通知返修', 'rework')}
-          {!backlogOnly && summary.done > 0 && onRefreshCurrentPage && (
-            <Button size="sm" variant="secondary"
-              label="刷新验收" icon={<Glyph name="RefreshCw" />}
-              onClick={() => onRefreshCurrentPage()} />
-          )}
-        </div>;
+        return renderAgentDispatchBar('rework');
       default:
         return null;
     }
@@ -345,7 +308,6 @@ export function UnifiedChangeSheet({
     hasError
     || isUnconfirmed
     || (!backlogOnly && delivery?.message && summary.primaryAction !== 'waiting_agent')
-    || canClear
     || footerActionNode,
   );
 
@@ -359,16 +321,16 @@ export function UnifiedChangeSheet({
         <h2 className="ui-panel-title" data-testid="change-sheet-title">修改单</h2>
       </div>
       <div className="ui-panel-actions change-sheet-header-actions">
-        {agents.length > 0 && (
-          <div className="change-sheet-agent-slot">
-            <AgentAvatarStack
-              agents={agents}
-              maxVisible={4}
-              interactive
-              selectedAgentId={selectedTargetAgentId}
-              onSelectAgent={agent => onSelectTargetAgent?.(agent)}
+        {canClear && (
+          <Tooltip content="清空内容" placement="below" alignment="center" hasHoverIndication={false}>
+            <ToolButton
+              label="清空内容"
+              icon="Trash2"
+              size={16}
+              data-testid="change-sheet-clear-btn"
+              onClick={() => setConfirmClear(true)}
             />
-          </div>
+          </Tooltip>
         )}
         {onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />}
       </div>
@@ -490,8 +452,6 @@ export function UnifiedChangeSheet({
             {!hasError && !isUnconfirmed && !backlogOnly && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
               <Text type="caption" role="status" color="secondary">{delivery.message}</Text>
             )}
-            {canClear && <Button size="sm" label="清空未发送样式" variant="ghost"
-              onClick={() => setConfirmClear(true)} />}
             {footerActionNode}
           </footer>
         </Collapse>

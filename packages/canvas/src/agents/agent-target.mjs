@@ -187,10 +187,10 @@ export function resolveDispatchTargetAgent({
       const matched = labeledAgents.find(agent => agent.agentId === bindingSummary.agentId);
       if (matched) return matched;
     }
-    if (!bindingSummary.agentId && !bindingSummary.label) return null;
+    if (!bindingSummary.agentId && !bindingSummary.label && !bindingSummary.agentLabel) return null;
     return formatAgentSessionLabels([{
       agentId: bindingSummary.agentId || 'bound-agent',
-      name: bindingSummary.label || bindingSummary.agentId,
+      name: bindingSummary.agentLabel || bindingSummary.label || bindingSummary.agentId,
       canWake: true,
     }])[0];
   };

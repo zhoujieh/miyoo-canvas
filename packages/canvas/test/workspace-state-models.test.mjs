@@ -257,6 +257,7 @@ test('agent-selection-model: 目标过滤、派单路由决策、元素可派发
     agentId: 'a1',
     boardId: 'b1',
     lastBoardId: 'b2',
+    groupIds: ['flow-a', null],
   }], {
     entries: [{ id: 'flow-a', title: '流程 A' }, { id: 'flow-b', title: '流程 B' }],
     model: {
@@ -269,10 +270,12 @@ test('agent-selection-model: 目标过滤、派单路由决策、元素可派发
     agentId: 'a1',
     boardId: 'b1',
     lastBoardId: 'b2',
+    groupIds: ['flow-a', null],
     boardTitle: '首页',
     sceneTitle: '流程 A',
     lastBoardTitle: '详情页',
     lastSceneTitle: '流程 B',
+    boundSceneTitles: ['流程 A', '未分组'],
   });
 });
 

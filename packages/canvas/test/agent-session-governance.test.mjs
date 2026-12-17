@@ -72,8 +72,9 @@ test('#129 前端分组绑定路由、跨分组拆批、replied 待验收态与�
 
   // 面板组件渲染：场景标签、连接模式与关联已有会话入口
   const mgrMod = await loadBundledModule('src/agents/agent-session-manager.jsx');
-  assert.equal(mgrMod.connectionModeLabel({ connectionMode: 'orca-direct' }), '未连 MCP · 直发模式');
-  assert.equal(mgrMod.connectionModeLabel({ connectionMode: 'mcp', working: false }), 'MCP 在线');
+  assert.equal(mgrMod.connectionModeLabel({ connectionMode: 'orca-direct' }), '');
+  assert.equal(mgrMod.connectionModeLabel({ connectionMode: 'mcp', working: false }), '');
+  assert.equal(mgrMod.connectionModeLabel({ connectionMode: 'mcp', working: true, action: 'editing' }), '修改中');
 
   const bindMarkup = renderToStaticMarkup(React.createElement(mgrMod.AgentGroupBindMenu, {
     agent: agents[1],

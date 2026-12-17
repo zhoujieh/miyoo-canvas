@@ -266,10 +266,20 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(workingEntryHtml, /data-aurora-variant="toolbar"/);
   assert.doesNotMatch(workingEntryHtml, /change-sheet-trigger-count/, '工具栏 Agent 入口不展示修改单数字角标');
 
-  // 3. 确认已彻底移除居中模态弹窗 Dialog
-  const pickerSrc = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/agents/agent-picker-popover.jsx', import.meta.url), 'utf8'));
-  const workspaceSrc = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/workspace.jsx', import.meta.url), 'utf8'));
+  // 3. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色
+  const fs = await import('node:fs/promises');
+  const pickerSrc = await fs.readFile(new URL('../src/agents/agent-picker-popover.jsx', import.meta.url), 'utf8');
+  const workspaceSrc = await fs.readFile(new URL('../src/workspace.jsx', import.meta.url), 'utf8');
+  const presenceCss = await fs.readFile(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
+  const pickerCssSlice = presenceCss.slice(
+    presenceCss.indexOf('.agent-picker-popover-layer'),
+    presenceCss.indexOf('/* 修改单底部横向 Agent 直发条'),
+  );
   assert.doesNotMatch(pickerSrc, /<Dialog\b/);
+  assert.doesNotMatch(pickerSrc, /mode="dark"/, 'AgentPickerPopover 不得硬编码暗色主题模式');
+  assert.doesNotMatch(pickerCssSlice, /#[0-9a-fA-F]{3,8}|rgba?\(/, 'agent-picker-* 样式必须使用语义主题变量，不得硬编码颜色');
+  assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
+  assert.match(pickerCssSlice, /\.agent-picker-session-row:hover,\s*\.agent-picker-session-row\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*transparent/);
   assert.doesNotMatch(workspaceSrc, /AgentLaunchDialog/);
   assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 });

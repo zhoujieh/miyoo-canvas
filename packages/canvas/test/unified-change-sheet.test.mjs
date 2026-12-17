@@ -367,7 +367,8 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
     agents: [],
     connectGuideOpen: true,
   }));
-  assert.match(draftHtml, /通知修改/);
+  assert.match(draftHtml, /data-testid="change-sheet-add-agent"/, '无已连接 Agent 时底部展示圆形 + 添加入口');
+  assert.doesNotMatch(draftHtml, /通知修改|通知返修|清空未发送样式/);
   assert.match(draftHtml, /4px/);
   assert.match(draftHtml, /12px/);
   assert.match(draftHtml, /在按钮文字后显示商品件数/);
@@ -383,13 +384,15 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
     state,
     open: true,
     agents: [
-      { agentId: 'claude-1', agentType: 'claude-code', name: 'Claude', canWake: true },
-      { agentId: 'codex-1', agentType: 'codex', name: 'Codex', canWake: true },
+      { agentId: 'claude-1', agentType: 'claude-code', name: 'Claude', sessionTitle: '样式重构', boundSceneTitles: ['购物车'], canWake: true },
+      { agentId: 'codex-1', agentType: 'codex', name: 'Codex', sessionTitle: '接口联调', canWake: true },
     ],
     selectedTargetAgentId: 'codex-1',
     connectGuideOpen: true,
   }));
-  assert.match(multiAgentHtml, /data-agent-target="codex-1"[^>]*data-target-selected="true"/);
+  assert.match(multiAgentHtml, /data-testid="change-sheet-agent-strip"/);
+  assert.match(multiAgentHtml, /data-testid="change-sheet-agent-send"[^>]*data-agent-target="codex-1"[^>]*data-target-selected="true"/);
+  assert.match(multiAgentHtml, /aria-label="样式重构 · 购物车"/);
   assert.equal(/agent-connect-trigger/.test(multiAgentHtml), false, '已连接 Agent 时应隐藏未连接虚线按钮');
 
   // 模拟 Agent 改完待验收态
@@ -409,10 +412,15 @@ test('非模态修改单浮层与左下角合体胶囊按状态机渲染各阶�
   assert.match(verifyHtml, /data-change-item-more="comment:a-count"/);
   assert.doesNotMatch(verifyHtml, /ui-verify-button/);
 
-  // 补评后进入返修按钮
+  // 补评后底部仍直接展示横向 Agent 直发条（无旧「通知返修」按钮）
   state = addSheetFollowUpReply(state, 'comment:a-count', { id: 'r-2', text: '仍然没显示件数' });
-  const reworkHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, { state, open: true }));
-  assert.match(reworkHtml, /通知返修/);
+  const reworkHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    agents: [{ agentId: 'claude-1', agentType: 'claude-code', name: 'Claude', canWake: true }],
+  }));
+  assert.match(reworkHtml, /data-testid="change-sheet-agent-send"/);
+  assert.doesNotMatch(reworkHtml, /通知返修/);
 });
 
 test('canVerifyItem 与服务端水合严格校验可验证态并支持超时未确认批次恢复 UI', async () => {
@@ -506,11 +514,12 @@ test('存在待验证 done 项的同时新建未发送草稿，仍保留刷新�
   const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state,
     open: true,
+    agents: [{ agentId: 'agent-mall', agentType: 'claude-code', name: '商城 Agent', canWake: true }],
     onNotifyAgent: () => {},
     onRefreshCurrentPage: () => {},
   }));
-  assert.match(html, /通知返修/);
-  assert.match(html, /刷新验收/);
+  assert.match(html, /data-testid="change-sheet-agent-send"/);
+  assert.doesNotMatch(html, /通知返修/);
 });
 
 test('#28 同批部分完成时保留处理中条目和刷新验收入口', async () => {
@@ -1467,10 +1476,35 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
     agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', color: '#D97757', status: 'idle' }],
     onClose: () => {},
   }));
-  // 头部仅显示静态标题「修改单」，与右侧 Agent、关闭按钮同在单行 .ui-panel-header 内，无分段切换
+  // #133：头部仅显示静态标题「修改单」，不再放置 Agent 头像堆叠；可清空时「清空内容」图标按钮位于关闭按钮左侧
+  const htmlWithClear = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state: createChangeSheetState({
+      projectId: 'proj-mall',
+      items: [{
+        id: 'style:home::#hero-btn::color',
+        kind: 'style',
+        sceneId: 'home',
+        sceneTitle: '首页',
+        route: '/',
+        selector: '#hero-btn',
+        elementText: '主按钮',
+        prop: 'color',
+        label: '文字颜色',
+        before: '#111',
+        after: '#222',
+        status: 'pending',
+      }],
+    }),
+    styles: { drafts: new Map([['home', []]]) },
+    agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', color: '#D97757', status: 'idle', canWake: true }],
+    onClose: () => {},
+  }));
   assert.doesNotMatch(html, /data-value="all"/);
+  assert.doesNotMatch(html, /change-sheet-agent-slot/, '顶部标题栏不再放置 Agent 头像堆叠');
   assert.match(html, /<header[^>]*class="ui-panel-header change-sheet-header"/);
-  assert.match(html, /<header[^>]*change-sheet-header[\s\S]*<h2 class="ui-panel-title"[^>]*>修改单<\/h2>[\s\S]*change-sheet-agent-slot[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
+  assert.match(htmlWithClear, /<header[^>]*change-sheet-header[\s\S]*<h2 class="ui-panel-title"[^>]*>修改单<\/h2>[\s\S]*data-testid="change-sheet-clear-btn"[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
+  assert.doesNotMatch(htmlWithClear, /<footer[\s\S]*清空未发送样式[\s\S]*<\/footer>/);
+  assert.match(htmlWithClear, /<footer[\s\S]*data-testid="change-sheet-agent-strip"[\s\S]*data-testid="change-sheet-agent-send"[\s\S]*<\/footer>/);
   assert.doesNotMatch(html, /待办|历史/);
   // 列表项与折叠区走项目统一 Motion 原语
   assert.match(html, /data-motion-presence="row"/);
@@ -1537,8 +1571,8 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   assert.match(pendingActionsHtml, /comment-entry-actions--hover[\s\S]*data-change-item-more="style:home::#hero-btn::color"[\s\S]*comment-entry-actions--pinned[\s\S]*data-change-item-complete="style:home::#hero-btn::color"/);
   assert.match(pendingActionsHtml, /comment-entry-actions--hover[\s\S]*data-change-item-more="comment:c-1"[\s\S]*comment-entry-actions--pinned[\s\S]*data-change-item-complete="comment:c-1"/);
 
-  // 未连接 Agent 降级为复制模式时，底部按钮文案为「复制给Agent」
-  const copyModeHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+  // #133：未连接 Agent 时底部展示圆形 + 添加入口（不再保留旧的「复制给Agent」按钮）
+  const emptyAgentHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
     state: createChangeSheetState({
       projectId: 'proj-mall',
       items: [{
@@ -1559,8 +1593,8 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
     targetMode: 'copy',
     agents: [],
   }));
-  assert.match(copyModeHtml, /复制给Agent/);
-  assert.doesNotMatch(copyModeHtml, /复制说明/);
+  assert.match(emptyAgentHtml, /data-testid="change-sheet-add-agent"/);
+  assert.doesNotMatch(emptyAgentHtml, /复制给Agent|复制说明/);
 
   // #133：未连接 Agent 时修改单不再展示旧的复制提示词连接引导
   const noGuideHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
