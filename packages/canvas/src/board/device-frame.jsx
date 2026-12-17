@@ -221,7 +221,7 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
+function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive, allowUnloadFlush = false }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
@@ -256,10 +256,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   if (prevLive !== live) {
     setPrevLive(live);
     if (live && flushing) setFlushing(false);
-    else if (!live && display === 'snapshot' && canCaptureNow && schedulerRef.current?.isDirty?.()) {
+    else if (!live && allowUnloadFlush && display === 'snapshot' && canCaptureNow && schedulerRef.current?.isDirty?.()) {
       setFlushing(true);
     }
-  } else if (flushing && (display !== 'snapshot' || !canCaptureNow)) {
+  } else if (flushing && (!allowUnloadFlush || display !== 'snapshot' || !canCaptureNow)) {
     setFlushing(false);
   }
   const effectiveLive = live || flushing;
@@ -388,6 +388,14 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       schedulerRef.current?.markDirty('route');
     }
   }, [frameRoute, effectiveLive, frameReady, canCaptureNow]);
+  useEffect(() => {
+    if (!effectiveLive || !frameReady || !canCaptureNow) return undefined;
+    const onVisibility = () => {
+      if (document.hidden) void schedulerRef.current?.flush();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [effectiveLive, frameReady, canCaptureNow]);
   useEffect(() => {
     if (!flushing) return undefined;
     let done = false;
@@ -583,7 +591,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   </>;
 }
 
-export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, children }) {
+export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, allowUnloadFlush = false, children }) {
   const warm = state === 'warm';
   // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
   const display = warm ? 'live' : state;
@@ -654,7 +662,7 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          tabBar={tabBar} stackActive={stackActive} />
+          tabBar={tabBar} stackActive={stackActive} allowUnloadFlush={allowUnloadFlush} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>;
