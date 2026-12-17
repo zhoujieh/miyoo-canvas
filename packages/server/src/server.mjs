@@ -29,7 +29,7 @@ import {
   resolveProjectLocation,
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
-import { uploadCanvasAsset } from './assets.mjs';
+import { handleAssetsRoute } from './assets.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
@@ -681,9 +681,9 @@ export async function start(options = {}) {
       return json(response, status, body, headers);
     }
     if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
-    if (subpath === '/api/assets') {
-      const { status, body, headers } = await uploadCanvasAsset(request, {
-        projectDir: meta.projectDir, descDir: rt.descDir, origin,
+    if (subpath === '/api/assets' || subpath === '/api/assets/cleanup') {
+      const { status, body, headers } = await handleAssetsRoute(request, subpath, {
+        projectDir: meta.projectDir, descDir: rt.descDir, origin, load: rt.load, readJson: readJsonBody,
       });
       return json(response, status, body, headers);
     }

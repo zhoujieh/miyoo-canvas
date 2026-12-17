@@ -436,7 +436,7 @@ async function inspect(browser, { tools, project, width }, reduced) {
       });
     }
     if (want('连接中断')) {
-      await sample('连接中断', '.workspace-connection > span', async () => {
+      await sample('连接中断', '.workspace-connection[data-connected="false"] > span', async () => {
         await browser.evaluate(() => {
           window.p20Events.close();
           window.p20Events.dispatchEvent(new Event('error'));

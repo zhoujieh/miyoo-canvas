@@ -3,6 +3,12 @@ import { Glyph } from '../ui/icons';
 import { Button, HStack, IconButton, Selector, Text, VStack, redoKeys, undoKeys } from '../ui/controls';
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import {
+  collectHistoryProtectedAssetSrcs,
+  collectImageAssetSrcs,
+  findEvictedAssetSrcs,
+} from '../canvas/free-elements-model.mjs';
+import { projectUrl } from '../canvas/project-path.mjs';
+import {
   commitPropertyHistory,
   executeAddElement,
   executeBatchDelete,
@@ -47,6 +53,53 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState('');
   const busy = useRef(false);
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const elementsRef = useRef(data?.canvas?.elements ?? []);
+  elementsRef.current = data?.canvas?.elements ?? [];
+  const prevHistoryRef = useRef(history);
+  const sweptRef = useRef(false);
+
+  const requestAssetCleanup = (targetSrcs, protectedSrcs, { keepalive = false } = {}) => {
+    if (typeof fetch !== 'function') return;
+    fetch(projectUrl('/api/assets/cleanup'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetSrcs, protectedSrcs }),
+      ...(keepalive ? { keepalive: true } : {}),
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    const prev = prevHistoryRef.current;
+    prevHistoryRef.current = history;
+    if (prev === history) return;
+    const evicted = findEvictedAssetSrcs(prev, history, elementsRef.current);
+    if (evicted.length > 0) {
+      requestAssetCleanup(evicted, [...collectHistoryProtectedAssetSrcs(history)]);
+    }
+  }, [history]);
+
+  useEffect(() => {
+    if (sweptRef.current || !data?.canvas) return;
+    sweptRef.current = true;
+    requestAssetCleanup(null, [...collectHistoryProtectedAssetSrcs(historyRef.current)]);
+  }, [data?.canvas]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPageHide = () => {
+      const protectedSrcs = collectHistoryProtectedAssetSrcs(historyRef.current);
+      if (protectedSrcs.size === 0) return;
+      const activeSrcs = collectImageAssetSrcs(elementsRef.current);
+      const orphans = [...protectedSrcs].filter(src => !activeSrcs.has(src));
+      if (orphans.length > 0) {
+        requestAssetCleanup(orphans, [], { keepalive: true });
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, []);
 
   async function runCommit(executor, layoutWarningPrefix = '相邻画板避让未保存。') {
     if (busy.current) return { ok: false, diagnostics: [{ level: 'error', message: '正在保存另一项修改。' }] };

@@ -264,7 +264,6 @@ export function resizeFreeElement(
 }
 
 const naturalWidthCache = new Map();
-let estimatedNaturalWidth = false;
 if (typeof document !== 'undefined' && typeof document.fonts?.addEventListener === 'function') {
   // 字体加载完成后宽度可能变化，清空缓存重新实测。
   document.fonts.addEventListener('loadingdone', () => naturalWidthCache.clear());
@@ -274,15 +273,16 @@ if (typeof document !== 'undefined' && typeof document.fonts?.addEventListener =
  * 实测文本内容的自然宽度（不换行，取最长一行，含内边距）。依赖画布内同款排版样式，结果按字号+内容缓存。
  * 画布尚未挂载（找不到 .workspace）时退回估算值且不缓存。
  */
-export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE) {
+export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE, options = {}) {
   const size = clampFontSize(fontSize);
   const content = String(text ?? '');
+  const onEstimate = typeof options?.onEstimate === 'function' ? options.onEstimate : null;
   if (typeof document === 'undefined' || !document.body) {
-    return estimateNaturalWidth(content, size);
+    return estimateNaturalWidth(content, size, onEstimate);
   }
   // 可能同时挂载多个隐藏的工作区：取第一个真正参与布局的 .workspace，避免在隐藏容器里量出 0。
   const host = visibleWorkspace();
-  if (!host) return estimateNaturalWidth(content, size);
+  if (!host) return estimateNaturalWidth(content, size, onEstimate);
   const key = `${size}\u0000${content}`;
   if (naturalWidthCache.has(key)) return naturalWidthCache.get(key);
   const mirror = document.createElement('div');
@@ -304,7 +304,7 @@ export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE) 
   host.appendChild(mirror);
   const measured = mirror.getBoundingClientRect().width || mirror.scrollWidth;
   mirror.remove();
-  if (!(measured > 0)) return estimateNaturalWidth(content, size);
+  if (!(measured > 0)) return estimateNaturalWidth(content, size, onEstimate);
   if (naturalWidthCache.size > 2000) naturalWidthCache.clear();
   naturalWidthCache.set(key, measured);
   return measured;
@@ -317,24 +317,86 @@ function visibleWorkspace() {
   return null;
 }
 
-/**
- * 读取并清除「是否有文本宽度退回了估算值」标记：画布首次渲染早于 DOM 挂载时会出现，调用方据此在挂载后重测。
- */
-export function consumeEstimatedNaturalWidth() {
-  const value = estimatedNaturalWidth;
-  estimatedNaturalWidth = false;
-  return value;
-}
-
 /** 当前是否已有参与布局的工作区（DOM 已挂载可实测）。 */
 export function hasLaidOutWorkspace() {
   return typeof document !== 'undefined' && Boolean(visibleWorkspace());
 }
 
-function estimateNaturalWidth(content, size) {
-  estimatedNaturalWidth = true;
+function estimateNaturalWidth(content, size, onEstimate = null) {
+  onEstimate?.();
   const longest = Math.max(0, ...content.split(/\r?\n/).map(line => line.length));
   return longest * size * 0.62 + 2 * FREE_TEXT_PADDING;
+}
+
+/**
+ * 鼠标移动时若按住的按键已全部松开（buttons === 0），结束当前自由元素手势，防止松手事件丢失导致粘鼠。
+ */
+export function shouldStopElementGestureOnMove(gesture, event) {
+  return Boolean(
+    gesture &&
+    event &&
+    gesture.pointerId === event.pointerId &&
+    event.pointerType === 'mouse' &&
+    event.buttons === 0,
+  );
+}
+
+/**
+ * 收集元素列表中引用的项目本地图片资源路径（assets/...）。
+ */
+export function collectImageAssetSrcs(elements = []) {
+  const srcs = new Set();
+  for (const el of elements ?? []) {
+    if (el?.kind === 'image' && typeof el.src === 'string' && el.src.startsWith('assets/')) {
+      srcs.add(el.src);
+    }
+  }
+  return srcs;
+}
+
+function collectEntryAssetSrcs(entry, out) {
+  if (!entry) return;
+  if (entry.kind === 'addElement') {
+    if (entry.element?.kind === 'image' && typeof entry.element.src === 'string' && entry.element.src.startsWith('assets/')) {
+      out.add(entry.element.src);
+    }
+    return;
+  }
+  if (entry.kind === 'deleteElements' || entry.kind === 'deleteMixed') {
+    for (const saved of entry.elements ?? []) {
+      const item = saved?.item;
+      if (item?.kind === 'image' && typeof item.src === 'string' && item.src.startsWith('assets/')) {
+        out.add(item.src);
+      }
+    }
+  }
+}
+
+/**
+ * 收集属性撤销/重做栈中仍受保护的图片资源路径（撤销删除或重做添加时仍可能恢复）。
+ */
+export function collectHistoryProtectedAssetSrcs(history) {
+  const protectedSrcs = new Set();
+  for (const entry of history?.past ?? []) collectEntryAssetSrcs(entry, protectedSrcs);
+  for (const entry of history?.future ?? []) collectEntryAssetSrcs(entry, protectedSrcs);
+  return protectedSrcs;
+}
+
+/**
+ * 计算从历史栈中彻底移出、且当前画布不再引用的孤儿图片资源路径。
+ */
+export function findEvictedAssetSrcs(prevHistory, nextHistory, currentElements = []) {
+  const prevProtected = collectHistoryProtectedAssetSrcs(prevHistory);
+  if (prevProtected.size === 0) return [];
+  const nextProtected = collectHistoryProtectedAssetSrcs(nextHistory);
+  const activeSrcs = collectImageAssetSrcs(currentElements);
+  const evicted = [];
+  for (const src of prevProtected) {
+    if (!nextProtected.has(src) && !activeSrcs.has(src)) {
+      evicted.push(src);
+    }
+  }
+  return evicted;
 }
 
 /**
@@ -408,10 +470,14 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
  * 字号工具条的显示条件：选中的全是文本元素，且非编辑态（新建草稿的编辑态除外）；含图片/画板时不显示。
  */
 export function resolveTextToolbar({ active, selectedList, elements = [], draftId, editingId }) {
-  const none = { ids: [], fontSize: DEFAULT_FREE_FONT_SIZE };
+  const none = { ids: [], fontSize: DEFAULT_FREE_FONT_SIZE, hasFixedWidth: false };
   if (!active || !selectedList?.length) return none;
   const picked = selectedList.map(id => elements.find(item => item.id === id));
   if (!picked.every(item => item?.kind === 'text')) return none;
   if (editingId && editingId !== draftId) return none;
-  return { ids: picked.map(item => item.id), fontSize: picked[0].fontSize ?? DEFAULT_FREE_FONT_SIZE };
+  return {
+    ids: picked.map(item => item.id),
+    fontSize: picked[0].fontSize ?? DEFAULT_FREE_FONT_SIZE,
+    hasFixedWidth: picked.some(item => isFixedWidthText(item)),
+  };
 }

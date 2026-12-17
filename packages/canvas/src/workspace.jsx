@@ -375,6 +375,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }
 
   const {
+    refreshingScene,
+    refreshCurrentScene,
     handleRefreshCurrentPage,
     suppressedAnnotationBoardIds,
   } = useBoardRefresh({
@@ -587,6 +589,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             directTargetAgent={commentTargetAgent} directNeedsAgentPick={commentNeedsAgentPick} directLaunchContext={directLaunchContext} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
             onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
             onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
+            onRefreshScene={refreshCurrentScene}
+            refreshingScene={refreshingScene}
             onRefreshAll={refreshData}
             statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}

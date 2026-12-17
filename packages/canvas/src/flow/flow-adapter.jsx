@@ -178,7 +178,7 @@ function CaptionNode({ data }) {
 }
 
 const ElementNode = memo(function ElementNode({ id, data }) {
-  const { selectedSet, onSelect, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement } = useContext(Selection);
+  const { selectedSet, onSelect, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth } = useContext(Selection);
   return <FreeElementNode
     id={id}
     data={data}
@@ -189,6 +189,7 @@ const ElementNode = memo(function ElementNode({ id, data }) {
     onCommitText={onCommitElementText}
     onCancelEdit={onCancelElementEdit}
     onStartResize={onStartResizeElement}
+    onResetTextAutoWidth={onResetTextAutoWidth}
   />;
 });
 
@@ -325,7 +326,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, flowLinks }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth, flowLinks }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
@@ -334,8 +335,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
   const linkEmphasis = flowLinks?.emphasis;
   const onHoverBoard = flowLinks?.setHoveredBoardId;
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, onResetTextAutoWidth]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

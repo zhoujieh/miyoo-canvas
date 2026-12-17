@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -262,4 +263,63 @@ test('PATCH 校验自由元素负例、updateElement text:null 拦截、layout w
   const afterFail = await request('/api/canvas');
   assert.ok(afterFail.body.canvas.scenes.some(s => s.id === existingSceneId), '失败不得删除画板');
   assert.equal(afterFail.body.canvas.elements.length, 1, '失败不得删除元素');
+});
+
+test('POST /api/assets/cleanup 清理无引用孤儿图片，同时保护画布仍在引用或处于撤销栈中的图片', async t => {
+  const { app, canvas, request } = await fixture(t);
+
+  const up1 = await request('/api/assets', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  const up2 = await request('/api/assets', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  assert.equal(up1.status, 201);
+  assert.equal(up2.status, 201);
+
+  const initial = await request('/api/canvas');
+  let canvasEtag = initial.body.etags.canvas;
+
+  // up1 添加到画布并保持引用
+  const add1 = await request('/api/canvas', {
+    method: 'PATCH',
+    headers: { Origin: app.origin, 'Content-Type': 'application/json', 'If-Match': `"${canvasEtag}"` },
+    body: JSON.stringify({
+      op: 'addElement',
+      element: { id: 'img-keep', kind: 'image', src: up1.body.src, naturalWidth: 10, naturalHeight: 10 },
+    }),
+  });
+  assert.equal(add1.status, 200);
+
+  // up2 不在画布中，但仍在撤销栈（protectedSrcs）中：不得清理
+  const protectedCleanup = await request('/api/assets/cleanup', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      targetSrcs: [up1.body.src, up2.body.src, '../canvas.json'],
+      protectedSrcs: [up2.body.src],
+    }),
+  });
+  assert.equal(protectedCleanup.status, 200);
+  assert.deepEqual(protectedCleanup.body.removed, []);
+  assert.equal(existsSync(path.join(canvas, up1.body.src)), true);
+  assert.equal(existsSync(path.join(canvas, up2.body.src)), true);
+
+  // up2 移出撤销栈后执行清理：仅删除 up2，保留仍在引用的 up1
+  const actualCleanup = await request('/api/assets/cleanup', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      targetSrcs: [up1.body.src, up2.body.src],
+      protectedSrcs: [],
+    }),
+  });
+  assert.equal(actualCleanup.status, 200);
+  assert.deepEqual(actualCleanup.body.removed, [up2.body.src]);
+  assert.equal(existsSync(path.join(canvas, up1.body.src)), true);
+  assert.equal(existsSync(path.join(canvas, up2.body.src)), false);
 });

@@ -6,6 +6,7 @@ import { waitForFrame } from '../review/canvas-review';
 import {
   addBoardIdToSet,
   collectAutoRefreshTargets,
+  collectCurrentSceneRefreshTargets,
   collectSuppressedAnnotationBoardIds,
   pickRefreshTargetSceneId,
   removeBoardIdFromSet,
@@ -24,6 +25,8 @@ export function useBoardRefresh({
   agents,
 }) {
   const [refreshingBoardIds, setRefreshingBoardIds] = useState(() => new Set());
+  const [refreshingScene, setRefreshingScene] = useState(false);
+  const refreshingSceneRef = useRef(false);
   const refreshSceneRef = useRef(null);
   const doneItemTrackerRef = useRef(null);
   const sceneRefresherRef = useRef(null);
@@ -73,6 +76,28 @@ export function useBoardRefresh({
     await refreshScene(targetSceneId);
   }
 
+  async function refreshCurrentScene() {
+    if (refreshingSceneRef.current) return;
+    const { refreshBoardIds, invalidateSnapshotBoardIds } = collectCurrentSceneRefreshTargets({
+      sceneBoards: sceneBoardsRef.current,
+      bridges,
+    });
+    for (const targetSceneId of invalidateSnapshotBoardIds) {
+      bridges.invalidateSnapshots?.(targetSceneId);
+    }
+    if (!refreshBoardIds.length) return;
+    refreshingSceneRef.current = true;
+    setRefreshingScene(true);
+    try {
+      await Promise.allSettled(
+        refreshBoardIds.map(targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true })),
+      );
+    } finally {
+      refreshingSceneRef.current = false;
+      setRefreshingScene(false);
+    }
+  }
+
   useEffect(() => {
     const refresher = createDebouncedSceneRefresher(
       targetSceneId => refreshSceneRef.current?.(targetSceneId, { silent: true }),
@@ -114,7 +139,9 @@ export function useBoardRefresh({
 
   return {
     refreshingBoardIds,
+    refreshingScene,
     refreshScene,
+    refreshCurrentScene,
     handleRefreshCurrentPage,
     suppressedAnnotationBoardIds,
   };

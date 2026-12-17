@@ -151,3 +151,29 @@ export function collectAutoRefreshTargets({
     invalidateSnapshotBoardIds: [...invalidateSnapshotBoardIds],
   };
 }
+
+/**
+ * 收集「刷新当前场景画板」的目标：
+ * - 当前场景内已挂载就绪的画板（bridges.get(id)?.ready）纳入静默刷新（refreshBoardIds）；
+ * - 当前场景内未挂载/未就绪的画板纳入缩略图缓存失效（invalidateSnapshotBoardIds）；
+ * - 不触及无关场景。
+ */
+export function collectCurrentSceneRefreshTargets({
+  sceneBoards = [],
+  bridges = null,
+} = {}) {
+  const refreshBoardIds = new Set();
+  const invalidateSnapshotBoardIds = new Set();
+  for (const entry of normalizeBoardEntries(sceneBoards)) {
+    if (!entry?.id) continue;
+    if (bridges?.get?.(entry.id)?.ready) {
+      refreshBoardIds.add(entry.id);
+    } else {
+      invalidateSnapshotBoardIds.add(entry.id);
+    }
+  }
+  return {
+    refreshBoardIds: [...refreshBoardIds],
+    invalidateSnapshotBoardIds: [...invalidateSnapshotBoardIds],
+  };
+}

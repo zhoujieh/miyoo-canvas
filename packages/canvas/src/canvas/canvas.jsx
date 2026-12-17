@@ -79,7 +79,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
   statusControls, history, propertyHistory = history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
-  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshAll = null, agentTrigger = null, changeSheetTrigger = null }) {
+  cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshScene = null, refreshingScene = false, onRefreshAll = null, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
     Array.isArray(selected) ? selected : selected ? [selected] : [],
   ), [selected]);
@@ -830,7 +830,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     [free.geometryScene, preview, free.draftElement, elementPreview],
   );
 
-  const { ids: toolbarTextIds, fontSize: toolbarFontSize } = useMemo(
+  const { ids: toolbarTextIds, fontSize: toolbarFontSize, hasFixedWidth: toolbarHasFixedWidth } = useMemo(
     () => resolveTextToolbar({ active, selectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
     [active, selectedList, paintedScene.elements, free.draftElement, free.editingElementId],
   );
@@ -886,7 +886,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>
-      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshAll={onRefreshAll}>
+      <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshScene={onRefreshScene} refreshingScene={refreshingScene} onRefreshAll={onRefreshAll}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}
@@ -898,9 +898,12 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
       {toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
-        onChange={value => { void free.setFontSize(toolbarTextIds, value); }} />}
+        hasFixedWidth={toolbarHasFixedWidth} onChange={value => { void free.setFontSize(toolbarTextIds, value); }}
+        onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
       <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
-      {(boardMoves.notice || free.pasteNotice) && <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>}
+      {(boardMoves.notice || free.pasteNotice)
+        ? <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>
+        : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}

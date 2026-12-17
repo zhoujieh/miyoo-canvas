@@ -145,7 +145,7 @@ try {
       await b.key('v');
       await b.wait(plane + '[data-mode="preview"]');
       if (!await b.query(summary)) await b.click(trigger);
-      await visibleText(summary, '待办');
+      await visibleText(summary, '修改单');
     };
     const assertPressed = label => b.evaluate(selector => {
       const button = document.querySelector(selector);
@@ -304,8 +304,8 @@ try {
     await ready('checkout');
     await b.click(focus);
     await b.wait(plane + ':not([data-camera-moving])');
-    assert.equal(await b.query(trigger + '[data-count="0"][data-single-icon="true"]'), true, '零项时合体胶囊常驻并显示正圆占位');
-    assert.equal(await b.query(trigger + ' .change-sheet-trigger-count'), false, '零项时不显示修改数量');
+    assert.equal(await b.query(trigger), false, '零项时修改单入口隐藏');
+    assert.equal(await b.query('[data-testid="agent-toolbar-trigger"]'), true, 'Agent 入口常驻工具栏');
     assert.equal(await b.query(button('属性 / 修改单') + ', ' + button('查看评审')), false);
     assert.equal(await b.query(".inspector-title [role=combobox]"), false);
     assert.equal(await b.query('[data-testid="change-sheet-sidebar"]'), false);
@@ -316,7 +316,7 @@ try {
         gaps: groups.slice(1).map((group, index) => group.getBoundingClientRect().top - groups[index].getBoundingClientRect().bottom),
         dividers: capsule.querySelectorAll('hr, [role="separator"]').length,
       };
-    }), { gaps: [8], dividers: 0 });
+    }), { gaps: [8, 8], dividers: 0 });
     await b.shot(path.join(visualShots, "01-preview-handoff.png"));
     await openInspector();
     await b.wait(plane + '[data-mode="edit"]');
@@ -666,7 +666,7 @@ try {
     }
 
     await preview();
-    await visibleText(trigger, '3 项修改');
+    await visibleText(trigger, '3');
     await waitFor(async () => !(await highlight('checkout', 'selected')), '回到预览后清除元素高亮');
     const rows = summary + ' [data-change-item-id^="style:"]';
     await b.click(rows + ' .comment-entry-body-button');
@@ -801,7 +801,7 @@ try {
     await computed('checkout', 'padding', '14px 20px');
     await computed('checkout', 'color', 'rgb(176, 36, 67)');
     await preview();
-    await clickNamed('清空未发送样式', summary);
+    await clickNamed('清空内容', summary);
     const alert = 'dialog[open]';
     await visibleText(alert, '清空未发送样式？');
     await waitFor(() => b.evaluate(() => {
@@ -810,7 +810,7 @@ try {
       btn.click();
       return true;
     }), '确认清空');
-    await waitFor(async () => await b.query(trigger + '[data-count="0"]') && !await b.query(trigger + ' .change-sheet-trigger-count') && !await b.query(summary), '未发送样式清空后修改数归零且面板收起');
+    await waitFor(async () => !await b.query(trigger) && !await b.query(summary), '未发送样式清空后修改单入口隐藏且面板收起');
     assert.deepEqual(await style('checkout', 'font-size'), ['16px', '', '']);
     assert.deepEqual(await style('checkout', 'color'), ['rgb(18, 52, 86)', 'rgb(18, 52, 86)', 'important']);
     assert.deepEqual(await style('checkout', 'padding'), ['10px 16px', '', '']);

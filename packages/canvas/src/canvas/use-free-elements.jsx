@@ -6,7 +6,6 @@ import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFontSize,
-  consumeEstimatedNaturalWidth,
   clampFreeText,
   computeAutoTextHeight,
   createFreeElementId,
@@ -26,6 +25,7 @@ import {
   resizeFreeElement,
   resizeTextWidth,
   resolvePasteWorldPoint,
+  shouldStopElementGestureOnMove,
   withMeasuredScene,
 } from './free-elements-model.mjs';
 
@@ -105,12 +105,15 @@ function measureTextLayout(text, maxWidth, fontSize = 16, container = null) {
 function useMeasuredTextScene(scene) {
   const [measureEpoch, setMeasureEpoch] = useState(0);
   const remeasures = useRef(0);
-  const measured = useMemo(
-    () => withMeasuredScene(scene, el => measureFreeTextNatural(el.text, el.fontSize ?? 16)),
-    [scene, measureEpoch],
-  );
+  const { measured, estimated } = useMemo(() => {
+    let usedEstimate = false;
+    const next = withMeasuredScene(scene, el =>
+      measureFreeTextNatural(el.text, el.fontSize ?? 16, { onEstimate: () => { usedEstimate = true; } }),
+    );
+    return { measured: next, estimated: usedEstimate };
+  }, [scene, measureEpoch]);
   useLayoutEffect(() => {
-    if (!consumeEstimatedNaturalWidth()) {
+    if (!estimated) {
       remeasures.current = 0;
       return;
     }
@@ -118,7 +121,7 @@ function useMeasuredTextScene(scene) {
       remeasures.current += 1;
       setMeasureEpoch(epoch => epoch + 1);
     }
-  }, [measured]);
+  }, [measured, estimated]);
   return measured;
 }
 
@@ -339,6 +342,25 @@ export function useFreeElements({
     }
   }, []);
 
+  const resetTextAutoWidth = useCallback(async ids => {
+    const targets = Array.isArray(ids) ? ids : [ids];
+    const current = latestRef.current;
+    for (const id of targets) {
+      const existing = (current.scene?.elements ?? []).find(item => item.id === id);
+      if (!existing || existing.kind !== 'text' || !isFixedWidthText(existing)) continue;
+      const { h } = measureTextLayout(existing.text, DEFAULT_FREE_TEXT_WIDTH, existing.fontSize ?? 16, current.area?.current);
+      const beforeRect = { x: existing.x, y: existing.y, w: existing.w, h: existing.h };
+      const afterRect = { x: existing.x, y: existing.y, h };
+      await current.boardMoves?.moveElement(
+        existing,
+        beforeRect,
+        afterRect,
+        current.boardMoves?.etag,
+        current.boardMoves?.rect?.(existing.id) ?? null,
+      );
+    }
+  }, []);
+
   const onCancelElementEdit = useCallback(id => {
     setEditingElementId(null);
     if (latestRef.current.draftElement?.id === id) {
@@ -434,6 +456,10 @@ export function useFreeElements({
   function moveElementGesture(event) {
     const g = gestureRef.current;
     if (!g || g.pointerId !== event.pointerId) return false;
+    if (shouldStopElementGestureOnMove(g, event)) {
+      stopElementGesture();
+      return false;
+    }
     g.point = { x: event.clientX, y: event.clientY };
     g.snap = !event.altKey;
     if (g.kind === 'resize') {
@@ -533,6 +559,7 @@ export function useFreeElements({
     draftElement,
     pasteNotice,
     setFontSize,
+    resetTextAutoWidth,
     handlePointerDown,
     moveElementGesture,
     stopElementGesture,
@@ -544,6 +571,7 @@ export function useFreeElements({
       onCommitElementText,
       onCancelElementEdit,
       onStartResizeElement: startElementResize,
+      onResetTextAutoWidth: id => { void resetTextAutoWidth([id]); },
     },
   };
 }

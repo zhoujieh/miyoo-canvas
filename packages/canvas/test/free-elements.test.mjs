@@ -3,12 +3,16 @@ import test from 'node:test';
 import {
   canHandleCanvasPaste,
   clampFreeText,
+  collectHistoryProtectedAssetSrcs,
+  collectImageAssetSrcs,
   computeAutoTextHeight,
   elementsInMarquee,
+  findEvictedAssetSrcs,
   initialImageSize,
   initialTextSize,
   DEFAULT_FREE_TEXT_WIDTH,
   clampFontSize,
+  measureFreeTextNatural,
   resolveTextToolbar,
   oneLineTextHeight,
   FREE_FONT_SIZE_PRESETS,
@@ -17,6 +21,7 @@ import {
   renderedTextWidth,
   resizeFreeElement,
   resizeTextWidth,
+  shouldStopElementGestureOnMove,
   isUntouchedAutoWidth,
   withMeasuredScene,
   resolvePasteWorldPoint,
@@ -462,10 +467,22 @@ test('字号夹取到 8–256 并取整，非法值回退 16；预设均在范�
   assert.ok(FREE_FONT_SIZE_PRESETS.every(size => clampFontSize(size) === size));
 });
 
-test('字号工具条显示条件：仅全文本选中且非编辑已有文本；含图片或未激活时不显示', () => {
-  const elements = [{ id: 'a', kind: 'text', fontSize: 24 }, { id: 'b', kind: 'text' }, { id: 'i', kind: 'image' }];
-  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements }), { ids: ['a'], fontSize: 24 });
-  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a', 'b'], elements }).ids, ['a', 'b']);
+test('字号工具条显示条件：仅全文本选中且非编辑已有文本；含图片或未激活时不显示，且正确标记固定宽状态', () => {
+  const elements = [
+    { id: 'a', kind: 'text', fontSize: 24, fixedWidth: false },
+    { id: 'b', kind: 'text', fixedWidth: true, w: 200 },
+    { id: 'i', kind: 'image' },
+  ];
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements }), {
+    ids: ['a'],
+    fontSize: 24,
+    hasFixedWidth: false,
+  });
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a', 'b'], elements }), {
+    ids: ['a', 'b'],
+    fontSize: 24,
+    hasFixedWidth: true,
+  });
   assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a', 'i'], elements }).ids, []);
   assert.deepEqual(resolveTextToolbar({ active: false, selectedList: ['a'], elements }).ids, []);
   assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements, editingId: 'a' }).ids, [], '编辑已有文本时不显示');
@@ -495,4 +512,48 @@ test('自动宽文本缩放手柄原地抬起视为未变化；真实拖动或�
   assert.equal(isUntouchedAutoWidth({ kind: 'image', x: 0, y: 0, w: 200, h: 100 }, 200), false);
   // 无渲染宽度的自动宽文本（异常数据）：不做未变化判定，保持原行为。
   assert.equal(isUntouchedAutoWidth({ kind: 'text', x: 0, y: 0, h: 60, fixedWidth: false }, 150), false);
+});
+
+test('shouldStopElementGestureOnMove 仅在鼠标指针 buttons === 0 时触发防粘鼠兜底', () => {
+  const gesture = { pointerId: 7, kind: 'move', dragging: true };
+  assert.equal(shouldStopElementGestureOnMove(gesture, { pointerId: 7, pointerType: 'mouse', buttons: 0 }), true);
+  assert.equal(shouldStopElementGestureOnMove(gesture, { pointerId: 7, pointerType: 'mouse', buttons: 1 }), false);
+  assert.equal(shouldStopElementGestureOnMove(gesture, { pointerId: 7, pointerType: 'touch', buttons: 0 }), false);
+  assert.equal(shouldStopElementGestureOnMove(gesture, { pointerId: 8, pointerType: 'mouse', buttons: 0 }), false);
+  assert.equal(shouldStopElementGestureOnMove(null, { pointerId: 7, pointerType: 'mouse', buttons: 0 }), false);
+});
+
+test('measureFreeTextNatural 估算标记按调用局部隔离，多画布并发测量互不串扰', () => {
+  let estA = false;
+  let estB = false;
+  const sceneA = { elements: [{ id: 't1', kind: 'text', text: '中文折行测试', fixedWidth: false }] };
+  const sceneB = { elements: [{ id: 't2', kind: 'text', text: '另一个画布', fixedWidth: false }] };
+
+  withMeasuredScene(sceneA, el => measureFreeTextNatural(el.text, 16, { onEstimate: () => { estA = true; } }));
+  assert.equal(estA, true, '无 DOM 时 A 触发估算回调');
+  assert.equal(estB, false, 'A 的估算不污染 B 的局部标记');
+
+  // 即使 B 只在未触发估算的测量路径上运行，也不会误消费 A 的标记
+  withMeasuredScene(sceneB, () => 120);
+  assert.equal(estB, false);
+});
+
+test('孤儿图片撤销保护：撤销/重做栈中的图片受保护，移出历史栈且无画布引用后才判定为可清理', () => {
+  const imgA = { id: 'img-a', kind: 'image', src: 'assets/pasted-a.png' };
+  const imgB = { id: 'img-b', kind: 'image', src: 'assets/pasted-b.png' };
+  const addB = { kind: 'addElement', element: imgB, index: 1 };
+  const delA = { kind: 'deleteElements', elements: [{ item: imgA, index: 0 }] };
+
+  const prevHistory = { past: [delA], future: [addB] };
+  assert.deepEqual([...collectImageAssetSrcs([imgA])], ['assets/pasted-a.png']);
+  assert.deepEqual(
+    [...collectHistoryProtectedAssetSrcs(prevHistory)].sort(),
+    ['assets/pasted-a.png', 'assets/pasted-b.png'],
+  );
+
+  // 新操作清空 future（addB 移出重做栈），而 delA 仍在 past 中受撤销保护
+  const nextHistory = { past: [delA, { kind: 'updateElement', id: 'txt-1' }], future: [] };
+  assert.deepEqual(findEvictedAssetSrcs(prevHistory, nextHistory, []), ['assets/pasted-b.png']);
+  // 若画布当前仍引用 imgB（例如其他元素复用同一 src），则不清理
+  assert.deepEqual(findEvictedAssetSrcs(prevHistory, nextHistory, [imgB]), []);
 });
