@@ -31,6 +31,50 @@
 - **统一动效实现**：标记落点、气泡展开、面板高度过渡、列表增删与回复相关动效统一通过 `packages/canvas/src/ui/motion/index.jsx`（接入 `motion` 库）与 `packages/canvas/src/ui/motion/motion.css` 实现。
 - **曲线与减敏**：动效遵循丝滑、连续、自然减速原则（使用 `--ease-out` / `--ease-in-out` 与 `--motion-fast` / `--motion-base` / `--motion-slow` / `--motion-stack` 时长令牌），不强制回弹，且严格响应 `@media (prefers-reduced-motion: reduce)`；非 `packages/canvas/src/ui/` 目录禁止私自编写 `transition` 或 `@keyframes`。
 
+### 6.1 交互反馈动效总表
+
+同一类交互在任何面板、任何位置使用同一套动效；新增交互先在下表找类别，没有对应行时先补表再写代码。
+
+**令牌**（定义于 `packages/canvas/src/tokens.css`，本次未新增令牌）：
+
+| 令牌 | 值 | 用途 |
+| --- | --- | --- |
+| `--motion-fast` | 120ms | 悬停、按下、选中、提示与小状态变化 |
+| `--motion-base` | 180ms | 面板、弹层、菜单进入；高度与选中滑块过渡 |
+| `--motion-slow` | 280ms | 标记等较大位移的确认动效 |
+| `--motion-stack` | 320ms | 设备页栈推入与弹出 |
+| `--motion-exit` | 120ms | 所有退出（消失）动效，短于进入 |
+| `--ease-out` | `cubic-bezier(.2,.8,.2,1)` | 进入、悬停、选中、自然减速 |
+| `--ease-in` | `cubic-bezier(.4,0,1,1)` | 退出（加速离场） |
+| `--ease-in-out` | `cubic-bezier(.4,0,.2,1)` | 尺寸、高度与滑块的连续变化 |
+
+**类别与标准动效**（「实现位置」指 `ui/motion/motion.css` 中的选择器组，或 `ui/motion/index.jsx` 的封装）：
+
+| 交互类别 | 标准动效 | 时长 / 缓动令牌 | 实现位置 |
+| --- | --- | --- | --- |
+| 按钮、图标按钮、工具按钮：悬停 | 背景与前景色淡入，不位移、不缩放 | `--motion-fast` / `--ease-out` | `.ui-button`、`.ui-icon-button`、`.ui-tool-button` 等悬停组 |
+| 按钮、图标按钮：按下 | 背景即时加深为按下色，不缩放 | `--motion-fast` / `--ease-out` | `:active` 与同一过渡组 |
+| 列表行、菜单项、预设项、选项：悬停 | 填充淡入 `--fill-hover` | `--motion-fast` / `--ease-out` | 列表、菜单项、`.ui-preset-option`、`.ui-segmented` 未选项、`.canvas-token-option`、Agent 列表行等 |
+| 选中（`aria-pressed` / `aria-checked` / 当前项） | 背景与颜色淡入；分段控件滑块连续移动 | 颜色 `--motion-fast`；滑块 `--motion-base` / `--ease-in-out` | 按钮与分段组；`.ui-segment-thumb` |
+| 禁用 | 不响应悬停与按下，状态切换沿用同类控件的 `--motion-fast` | `--motion-fast` / `--ease-out` | 选择器排除 `:disabled` / `[aria-disabled="true"]` |
+| 侧栏、面板出现 | 透明度与轻微位移进入 | `--motion-base` / `--ease-out` | `.desktop-panel`、`[data-motion-presence]` |
+| 侧栏、面板消失 | 透明度与位移退出，短于进入 | `--motion-exit` / `--ease-in` | 同上 `[data-motion-exit]` |
+| 弹层（dialog、drawer）、菜单、气泡出现与消失 | 缩放或位移进入，退出反向；菜单按锚点方向展开 | 进入 `--motion-base`，退出 `--motion-exit` | `[popover]`、`dialog.ui-dialog` / `ui-drawer`、`menu-*` presence |
+| Tooltip | 只做透明度淡入淡出，无位移 | `--motion-fast` | `[popover][role="tooltip"]` |
+| 画布元素：选中 | 选中框透明度淡入 | `--motion-fast` / `--ease-out` | `.ui-board-selection` |
+| 画布元素：悬停高亮 | 标题信息、标记透明度淡入 | `--motion-fast` / `--ease-out` | `.board-title-info`、`.scene-edge-mark` |
+| 画布元素：拖拽 | 位置不做过渡；拖拽中关闭选中框与浮动面板过渡，松手后由布局刷新落位 | 无（`transition: none`） | `[data-board-moving]`、`[data-space-pan]` 与 `:active` 守卫 |
+| 画布元素：缩放 | 尺寸跟手，不做尺寸过渡（高频路径） | 无 | 手柄与尺寸直接写入 |
+| 画布元素：吸附 | 对齐与间距参考线透明度淡入，端点不插值 | `--motion-fast` / `--ease-out` | `.ui-alignment-layer [data-motion-presence="guide"]` |
+| 加载、成功、失败状态切换 | 状态徽标与提示淡入，提示轻微下落；连续状态（生成中）只用持续呼吸或旋转，不回弹 | 徽标 `--motion-base`；提示 `--motion-base` / `--motion-fast` | `.ui-change-state-badge`、`[data-motion-presence="notice"]`、`ui-motion-fade` |
+| 列表增删 | 行高度与透明度连续展开或收起 | 进入 `--motion-base` / `--ease-in-out`；退出 `--motion-exit` / `--ease-in` | `[data-motion-presence="row"]`、`[data-motion-collapse]` |
+
+**共同规则**：
+- 进入用 `--ease-out`，退出用 `--ease-in` 且更短；尺寸与高度变化用 `--ease-in-out`。不使用弹簧与回弹曲线。
+- 高频路径（拖拽、缩放、平移、滚轮）上不得给 `transform`、`left`、`top`、`width`、`height` 加 `transition`；需要时用 `transition: none` 守卫。
+- 所有过渡必须在 `@media (prefers-reduced-motion: reduce)` 下降为淡入或直接无过渡。
+- 悬停、按下、选中类过渡在 `ui/` 内统一登记到 `motion.css` 的选择器组，业务目录只写布局与颜色令牌，不私写 `transition`。
+
 ## 7. 视觉令牌参考
 
 - 全量 CSS 变量定义于 [`packages/canvas/src/tokens.css`](../../../packages/canvas/src/tokens.css)，并由 `packages/canvas/test/design-tokens.test.mjs` 守卫数值一致性，语义分为以下层次：
