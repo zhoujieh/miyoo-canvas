@@ -108,6 +108,51 @@ try {
     const bd2After = await rectOf('[data-board="bd2"]');
     assert.ok(near(r.shiftX, -60), `多选 无 move 抬起 bd1 位移 (${r.shiftX})`);
     assert.ok(near(bd2After[0] - bd2Before[0], r.shiftX, 1.5), '多选 bd2 同步移动');
+
+    // 真实输入管线矩阵（CDP Input.dispatchMouseEvent / dispatchTouchEvent）：鼠标按下后停顿 0/300ms、触摸停顿 0/400ms，
+    // 三种移动序列（单次远跳 / 先 2px 再远跳 / 分步快速移动），对象为文本、图片、画板；结果必须与「停顿后再拖」一致落在抬起点。
+    const tp = (x, y) => [{ x, y, id: 1 }];
+    let direction = 1;
+    async function realGesture({ sel, grab, input, hold, seq, board }) {
+      const dx = 90 * direction, dy = board ? 0 : 40 * direction;
+      direction = -direction;
+      const before = await rectOf(sel);
+      const p = await pointOf(grab.sel, grab.fx);
+      const steps = seq === 'jump' ? [[0, dx, dy]]
+        : seq === 'small-then-jump' ? [[0, 2 * Math.sign(dx), 0], [0, dx, dy]]
+          : [[8, dx / 4, dy / 4], [8, dx / 2, dy / 2], [8, dx, dy]];
+      if (input === 'touch') await b.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: tp(p.x, p.y) });
+      else {
+        await b.mouse('mouseMoved', p.x, p.y, 'none');
+        await b.mouse('mousePressed', p.x, p.y, 'left', 1);
+      }
+      if (hold) await sleep(hold);
+      for (const [gap, mx, my] of steps) {
+        if (gap) await sleep(gap);
+        if (input === 'touch') await b.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: tp(p.x + mx, p.y + my) });
+        else await b.mouse('mouseMoved', p.x + mx, p.y + my, 'left', 1);
+      }
+      if (input === 'touch') await b.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else await b.mouse('mouseReleased', p.x + dx, p.y + dy, 'left');
+      await sleep(700);
+      const after = await rectOf(sel);
+      return { shiftX: after[0] - before[0], shiftY: after[1] - before[1], dx, dy };
+    }
+    const bd1Hold = { sel: '[data-board="bd1"] .board-title', fx: 0.15 };
+    for (const [kind, sel, grab, board] of [
+      ['文本', '[data-element="txt-d1"]', { sel: '[data-element="txt-d1"]' }, false],
+      ['图片', '[data-element="img-d1"]', { sel: '[data-element="img-d1"]' }, false],
+      ['画板', '[data-board="bd1"]', bd1Hold, true],
+    ]) {
+      for (const [input, hold] of [['mouse', 0], ['mouse', 300], ['touch', 0], ['touch', 400]]) {
+        for (const seq of ['jump', 'small-then-jump', 'steps']) {
+          const result = await realGesture({ sel, grab, input, hold, seq, board });
+          const label = `${kind} ${input} 停顿${hold}ms ${seq}`;
+          assert.ok(near(result.shiftX, result.dx, 12), `${label}：应落在抬起点 (${result.shiftX} vs ${result.dx})`);
+          if (!board) assert.ok(near(result.shiftY, result.dy, 12), `${label}：纵向应落在抬起点 (${result.shiftY} vs ${result.dy})`);
+        }
+      }
+    }
     assert.deepEqual(errors, []);
   });
 } finally {

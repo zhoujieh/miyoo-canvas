@@ -592,7 +592,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
             origin: point,
             point,
             snap: !event.altKey,
-            touch: event.pointerType === 'touch',
+            touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
             etag: boardMoves.etag,
             peers: scene.boards.filter(item => !movingIds.has(item.id)),
             viewport: area.current,
@@ -605,7 +605,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
           origin: point,
           point,
           snap: !event.altKey,
-          touch: event.pointerType === 'touch',
+          touch: event.pointerType === 'touch' && handle.dataset.boardMoveHandle === 'surface',
           etag: boardMoves.etag,
           before: boardMoves.position(id),
           peers: scene.boards.filter(item => item.id !== id),
@@ -891,7 +891,9 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         event.stopPropagation();
       }}
       onLostPointerCapture={event => {
-        free.stopElementGesture();
+        // 触摸指针按下时浏览器隐式捕获到元素本身，激活拖动改捕获到画布时会先在元素上触发 lostpointercapture（冒泡到此），
+        // 只有画布自己丢失捕获才中止元素手势，否则触摸拖动文本/图片会被立刻中止、松手后回原位。
+        if (event.target === area.current) free.stopElementGesture();
         if (event.target === area.current && boardGesture.current?.id === event.pointerId) stopBoardDrag();
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
