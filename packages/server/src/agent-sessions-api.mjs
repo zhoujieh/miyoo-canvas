@@ -14,6 +14,7 @@ import {
   upsertAgentSession,
 } from './agent-sessions.mjs';
 import { collectBoundAgents, expectedOrcaAgentId, extractOrcaSessionTitle } from './host-wakeup.mjs';
+import { createAgentLaunchHandlers } from './agent-launch-api.mjs';
 import { handleAgents } from './agents.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 
@@ -103,11 +104,36 @@ export function createProjectAgentSessionsBridge({
   agentRegistry,
   hostAdapter,
   broadcastAgents,
+  presenceHub = null,
+  notifyChangesUpdated = null,
 }) {
   let cachedDoc = emptyAgentSessionsDoc(projectId);
   let orcaMetaBySession = new Map();
   let candidateCache = new Map();
   let candidateFetchedAt = 0;
+  const launchingSessions = new Map();
+
+  function pruneLaunching(liveCandidates = []) {
+    const now = Date.now();
+    const liveSids = new Set(
+      liveCandidates.map(item => normalizeOrcaSessionId(item?.sessionId)).filter(Boolean),
+    );
+    for (const [sid, info] of launchingSessions.entries()) {
+      if (!info || info.expiresAt <= now || liveSids.has(sid)) {
+        launchingSessions.delete(sid);
+      }
+    }
+  }
+
+  function markLaunching(sessionId, meta = {}) {
+    const sid = normalizeOrcaSessionId(sessionId);
+    if (!sid) return;
+    launchingSessions.set(sid, {
+      startedAt: Date.now(),
+      expiresAt: Date.now() + 45_000,
+      ...meta,
+    });
+  }
 
   async function reloadDoc() {
     if (!profileDir) {
@@ -123,21 +149,27 @@ export function createProjectAgentSessionsBridge({
   }
 
   function snapshot() {
+    const liveCandidates = agentRegistry.listRoutingCandidates();
+    pruneLaunching(liveCandidates);
     return {
       agents: mergeAgentsWithSessions({
-        liveCandidates: agentRegistry.listRoutingCandidates(),
+        liveCandidates,
         sessionDoc: cachedDoc,
         orcaSessionMeta: orcaMetaBySession,
+        launchingSessions,
         includeSessionId: false,
       }),
     };
   }
 
   function listRoutingCandidates() {
+    const liveCandidates = agentRegistry.listRoutingCandidates();
+    pruneLaunching(liveCandidates);
     return mergeAgentsWithSessions({
-      liveCandidates: agentRegistry.listRoutingCandidates(),
+      liveCandidates,
       sessionDoc: cachedDoc,
       orcaSessionMeta: orcaMetaBySession,
+      launchingSessions,
       includeSessionId: true,
     });
   }
@@ -225,6 +257,23 @@ export function createProjectAgentSessionsBridge({
     }
   }
 
+  const launchHandlers = createAgentLaunchHandlers({
+    projectDir,
+    profileDir,
+    projectId,
+    hostAdapter,
+    presenceHub,
+    notifyChangesUpdated,
+    reloadDoc,
+    snapshot,
+    listRoutingCandidates,
+    broadcastAgents,
+    markLaunching,
+    assertWriteOrigin,
+    readJsonBody,
+    SessionApiError,
+  });
+
   return {
     getSessionDoc: () => cachedDoc,
     reloadDoc,
@@ -234,6 +283,15 @@ export function createProjectAgentSessionsBridge({
     pruneOrphans,
     async handleSessionRoute(request, subpath, origin, { verifyPageToken } = {}) {
       try {
+        if (subpath === '/api/agents/orca-catalog') {
+          return await launchHandlers.handleCatalog(request);
+        }
+        if (subpath === '/api/agents/orca-models') {
+          return await launchHandlers.handleModels(request);
+        }
+        if (subpath === '/api/agents/sessions/launch') {
+          return await launchHandlers.handleLaunch(request, origin, { verifyPageToken });
+        }
         if (subpath === '/api/agents/orca-candidates') {
           if (request.method !== 'GET') {
             return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };

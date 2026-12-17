@@ -498,10 +498,14 @@ export async function pruneOrphanGroupBindings({
  * ② `agent-sessions.json` 已登记的画布会话（无实时 MCP 心跳时 `connectionMode: 'orca-direct'`）。
  * 绝不自动拉取 Orca 其他无关会话，且对公开快照严格隐藏原始 `sessionId`。
  */
+const SETTLED_ORCA_STATES = new Set(['done', 'idle', 'completed', 'error', 'stopped']);
+
 export function mergeAgentsWithSessions({
   liveCandidates = [],
   sessionDoc = null,
   orcaSessionMeta = null,
+  launchingSessions = null,
+  nowMs = Date.now(),
   includeSessionId = false,
 } = {}) {
   const doc = isObject(sessionDoc) ? sessionDoc : emptyAgentSessionsDoc(null);
@@ -521,6 +525,7 @@ export function mergeAgentsWithSessions({
       color: live.color || pickColor(live.agentId),
       canWake: Boolean(sid),
       connectionMode: 'mcp',
+      launching: false,
       origin: persisted?.origin ?? 'mcp',
       provider: persisted?.provider ?? orcaMeta?.provider ?? live.agentType ?? null,
       model: persisted?.model ?? null,
@@ -544,6 +549,9 @@ export function mergeAgentsWithSessions({
     const sid = normalizeOrcaSessionId(persisted.sessionId);
     if (!sid || bySessionId.has(sid)) continue;
     const orcaMeta = orcaSessionMeta instanceof Map ? orcaSessionMeta.get(sid) : null;
+    const rawLaunching = launchingSessions instanceof Map ? launchingSessions.get(sid) : null;
+    const orcaSettled = Boolean(orcaMeta?.state && SETTLED_ORCA_STATES.has(orcaMeta.state));
+    const isLaunching = Boolean(rawLaunching && rawLaunching.expiresAt > nowMs && !orcaSettled);
     const agentId = persisted.agentId || expectedOrcaAgentId(sid);
     const groupIds = getSessionGroupIds(doc, sid);
     const provider = persisted.provider ?? orcaMeta?.provider ?? null;
@@ -555,15 +563,20 @@ export function mergeAgentsWithSessions({
       color: pickColor(agentId),
       canWake: true,
       connectionMode: 'orca-direct',
+      launching: isLaunching,
+      ...(isLaunching ? {
+        working: true,
+        action: rawLaunching.hasPrompt ? 'thinking' : 'starting',
+      } : {}),
       origin: persisted.origin ?? 'linked',
       provider,
       model: persisted.model ?? null,
       effort: persisted.effort ?? null,
       groupIds,
       sessionTitle: title,
-      orcaState: orcaMeta?.state ?? null,
-      lastBoardId: null,
-      lastSceneId: null,
+      orcaState: orcaMeta?.state ?? (isLaunching ? (rawLaunching.hasPrompt ? 'thinking' : 'starting') : null),
+      lastBoardId: isLaunching ? (rawLaunching.boardId ?? null) : null,
+      lastSceneId: isLaunching ? (rawLaunching.sceneId ?? null) : null,
       recentBoardIds: [],
       recentSceneIds: [],
       connectedAt: persisted.createdAt ?? null,

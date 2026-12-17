@@ -4,12 +4,8 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
-import {
-  createOrcaCliOps,
-  ORCA_AGENT_LIST_CACHE_TTL_MS,
-  ORCA_MAX_CONCURRENT_PROCESSES,
-  tryParseOrcaJson as tryParseJson,
-} from './orca-workspace.mjs';
+import { createOrcaCliOps, ORCA_AGENT_LIST_CACHE_TTL_MS, ORCA_MAX_CONCURRENT_PROCESSES, tryParseOrcaJson as tryParseJson } from './orca-workspace.mjs';
+import { createOrcaLaunchOps } from './orca-launch.mjs';
 import { within } from './project-location.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
 
@@ -658,12 +654,12 @@ export function createOrcaHostAdapter({
   realpathImpl,
   nowFn,
 } = {}) {
-  const cli = createOrcaCliOps({
-    execFileImpl, orcaBin, timeoutMs, maxConcurrent, listCacheTtlMs, realpathImpl, nowFn,
-  });
+  const cli = createOrcaCliOps({ execFileImpl, orcaBin, timeoutMs, maxConcurrent, listCacheTtlMs, realpathImpl, nowFn });
+  const launchOps = createOrcaLaunchOps({ cli, timeoutMs, nowFn });
   const adapter = {
     name: 'orca',
     ...ORCA_ADAPTER_CAPABILITIES,
+    ...launchOps,
     limiter: cli.limiter, listCache: cli.listCache, listSessions: cli.listSessions,
     listWorktrees: cli.listWorktrees, resolveWorktree: cli.resolveWorktree,
     listProjectSessions: cli.listProjectSessions, waitForRequest: cli.waitForRequest, readSession: cli.readSession,
@@ -876,11 +872,8 @@ export function resolveHostAdapter(hostAdapter) {
     },
     canWaitForRequest: typeof hostAdapter?.waitForRequest === 'function',
     canReadSession: typeof hostAdapter?.readSession === 'function',
-    waitForRequest: typeof hostAdapter?.waitForRequest === 'function' ? hostAdapter.waitForRequest.bind(hostAdapter) : null,
-    readSession: typeof hostAdapter?.readSession === 'function' ? hostAdapter.readSession.bind(hostAdapter) : null,
-    listSessions: typeof hostAdapter?.listSessions === 'function' ? hostAdapter.listSessions.bind(hostAdapter) : null,
-    listProjectSessions: typeof hostAdapter?.listProjectSessions === 'function' ? hostAdapter.listProjectSessions.bind(hostAdapter) : null,
-    resolveWorktree: typeof hostAdapter?.resolveWorktree === 'function' ? hostAdapter.resolveWorktree.bind(hostAdapter) : null,
+    canLaunchSession: typeof hostAdapter?.launchSession === 'function',
+    ...Object.fromEntries(['waitForRequest', 'readSession', 'listSessions', 'listProjectSessions', 'resolveWorktree', 'getLaunchCapability', 'listInstalledAgents', 'listAgentModels', 'launchSession', 'renameChatSession'].map(fn => [fn, typeof hostAdapter?.[fn] === 'function' ? hostAdapter[fn].bind(hostAdapter) : null])),
   };
 }
 

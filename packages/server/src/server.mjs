@@ -211,7 +211,8 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
     expectedProjectId: projectId, onRemove: id => presence.removeIfPresent(id), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
   });
   sessionsBridge = createProjectAgentSessionsBridge({
-    projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, broadcastAgents: state => broadcast(agentsEvent(state)),
+    projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, presenceHub: presence,
+    notifyChangesUpdated: () => { void poll(); }, broadcastAgents: state => broadcast(agentsEvent(state)),
   });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
