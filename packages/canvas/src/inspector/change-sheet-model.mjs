@@ -1014,21 +1014,6 @@ export function nextUnverifiedItemId(items, currentId) {
   return open[0].id;
 }
 
-export function reopenLegacyItem(state, itemId, { now = new Date().toISOString() } = {}) {
-  const items = state.items.map(item => (
-    item.id === itemId
-      ? {
-          ...item,
-          legacyResolved: false,
-          status: CHANGE_STATUS.PENDING,
-          revision: (item.revision ?? 1) + 1,
-          updatedAt: now,
-        }
-      : item
-  ));
-  return { ...state, items };
-}
-
 export function markItemVerified(state, itemId, { now = new Date().toISOString() } = {}) {
   const nextFocus = nextUnverifiedItemId(
     state.items.filter(item => item.id !== itemId),

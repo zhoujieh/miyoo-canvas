@@ -1497,9 +1497,9 @@ try {
       });
       assert.deepEqual(alignment, { hasPlaceholderSvg: true, hasCount: false, squareCircle: true, topAligned: true }, JSON.stringify(alignment));
       await b.click(triggerPill);
-      await b.wait(comment + '[data-verified]');
-      await b.wait(style + '[data-verified]');
-      await shot('10-history');
+      await waitFor(async () => (await b.evaluate(() => document.querySelectorAll('[data-change-item-id]').length)) === 0, '全部验收后待办面板不再展示已验收条目');
+      await waitFor(async () => ((await b.text(sheetPopover)) ?? '').includes('当前项目暂无待改项'), '待办清空后显示空状态');
+      await shot('10-empty');
       await b.call('Page.reload');
       await b.wait(plane);
       await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
@@ -1509,11 +1509,8 @@ try {
       await waitFor(async () => (await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input')?.value)) === '测试作者', '刷新保留作者');
       await b.key('Escape');
       await b.click(triggerPill);
-      await b.wait(comment + '[data-verified]');
-      await b.wait(style + '[data-verified]');
+      await waitFor(async () => (await b.evaluate(() => document.querySelectorAll('[data-change-item-id]').length)) === 0, '刷新后待办面板仍不展示已验收条目');
       assert.equal(sendCalls.length, 2);
-      if (!(await b.query(style + '[data-selected]'))) await b.click(style + ' .comment-entry-body-button');
-      await b.wait(style + '[data-selected]');
       await b.click(sheetPopover + ' button[aria-label="关闭"]');
       await b.focus(plane);
       await b.key('c');

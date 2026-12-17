@@ -9,8 +9,8 @@ import {
   Tooltip,
   VStack,
 } from '../ui/controls';
-import { PanelAlertDialog, PanelShell, Pill, Segmented, ToolButton } from '../ui';
-import { Collapse, MotionList, Crossfade, useAnimatedPanelHeight } from '../ui/motion';
+import { PanelAlertDialog, PanelShell, Pill, ToolButton } from '../ui';
+import { Collapse, MotionList, useAnimatedPanelHeight } from '../ui/motion';
 import { AgentAvatarStack, AgentHoverTrigger, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { CommentComposerBar, CommentEntryCard } from '../review/comment-components';
@@ -141,7 +141,6 @@ function ChangeItemRow({
   onRecall,
   styleReply,
   editStyleReply,
-  onRestoreLegacy,
   review,
 }) {
   const [replyOpen, setReplyOpen] = useState(false);
@@ -151,9 +150,6 @@ function ChangeItemRow({
   const setReplyText = text => (isStyle ? editStyleReply(item, text) : setLocalText(text));
   const [saving, setSaving] = useState(false);
 
-  const verified = item.status === CHANGE_STATUS.VERIFIED;
-  const legacyResolved = Boolean(item.legacyResolved) && !verified;
-  const isHistory = verified || legacyResolved;
   const isInFlight = item.status === CHANGE_STATUS.NOTIFIED || item.status === CHANGE_STATUS.ACKED;
   const verifiable = canVerifyItem(item);
   const canReply = canReplyToItem(item);
@@ -172,15 +168,14 @@ function ChangeItemRow({
     }
   }
 
-  const canResolve = review && comment && !legacyResolved && item.status === CHANGE_STATUS.PENDING && !item.deliveredRevision && !item.activeBatchId;
-  const canComplete = Boolean(!isHistory && !isInFlight && !item.removedFromSource && (verifiable || onCompleteItem || canResolve));
+  const canResolve = review && comment && item.status === CHANGE_STATUS.PENDING && !item.deliveredRevision && !item.activeBatchId;
+  const canComplete = Boolean(!isInFlight && !item.removedFromSource && (verifiable || onCompleteItem || canResolve));
   const deletableStyle = Boolean(item.kind === 'style' && !isInFlight && !item.removedFromSource && (
     (item.status === CHANGE_STATUS.PENDING && !(item.deliveredRevision > 0) && !item.activeBatchId)
     || Boolean(onDeleteStyleItem)
   ));
   const deletableComment = Boolean(comment && !isInFlight && !item.removedFromSource && (onDeleteCommentItem || review?.requestDelete));
-  const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource && !legacyResolved);
-  const canRestoreLegacy = Boolean(comment && !isInFlight && !verifiable && legacyResolved);
+  const recallable = Boolean(item.batch?.recallable && onRecall && !item.removedFromSource);
 
   // 「标记已完结」外露常驻在卡片右上角最右侧，其余条目操作收敛进 hover 展示的 `...` 更多菜单
   const completeAction = canComplete ? (
@@ -197,7 +192,7 @@ function ChangeItemRow({
         else if (canResolve) review.resolveComment(item.annotationId);
       }}
     />
-  ) : (isInFlight && onMarkHandled && !isHistory ? (
+  ) : (isInFlight && onMarkHandled ? (
     <IconButton
       size="sm"
       variant="ghost"
@@ -210,7 +205,7 @@ function ChangeItemRow({
   ) : null);
 
   const menuItems = [];
-  if (!isHistory && canReply) {
+  if (canReply) {
     menuItems.push({
       id: 'reply',
       label: replyOpen ? '收起评论' : '评论',
@@ -224,14 +219,6 @@ function ChangeItemRow({
       label: '撤回',
       icon: <Glyph name="Undo2" size={14} />,
       onClick: () => onRecall?.(item.id),
-    });
-  }
-  if (canRestoreLegacy) {
-    menuItems.push({
-      id: 'reopen',
-      label: '转为待改',
-      icon: <Glyph name="RotateCcw" size={14} />,
-      onClick: () => onRestoreLegacy?.(item.id),
     });
   }
   if (deletableStyle || deletableComment) {
@@ -339,11 +326,9 @@ function ChangeItemRow({
       footer={footer}
       data-change-item-id={item.id}
       data-annotation-id={item.annotationId}
-      data-resolved={legacyResolved || undefined}
       data-unified-state={item.unifiedState || undefined}
       data-review-highlighted={comment && review?.pinHighlight === item.annotationId || undefined}
       data-selected={selected ? 'true' : undefined}
-      data-verified={verified ? 'true' : undefined}
       onPointerEnter={() => review?.setRowHighlight(item.annotationId)}
       onPointerLeave={() => review?.setRowHighlight(null)}
     />
@@ -397,7 +382,6 @@ export function UnifiedChangeSheet({
   onAddFollowUpReply,
   onDeleteStyleItem,
   onDeleteCommentItem,
-  onRestoreLegacyItem,
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
@@ -406,9 +390,7 @@ export function UnifiedChangeSheet({
   const guideControlled = connectGuideOpen !== undefined;
   const effectiveGuideOpen = (guideControlled ? connectGuideOpen : localGuideOpen) && agents.length === 0;
   const summary = useMemo(() => deriveSheetSummary(state), [state]);
-  const [filter, setFilter] = useState('open');
   const [confirmClear, setConfirmClear] = useState(false);
-  const currentFilter = summary.remaining ? (filter === 'resolved' ? 'resolved' : 'open') : 'resolved';
   const panelRef = useRef(null);
   const headerRef = useRef(null);
   const extraRef = useRef(null);
@@ -431,11 +413,11 @@ export function UnifiedChangeSheet({
     if (guideControlled) onToggleConnectGuide?.(next);
     else setLocalGuideOpen(next);
   }
+  // 面板只展示待办：已验收与旧版已解决条目仍保留在存储中，但不再展示
   const pages = useMemo(() => groupChangeItems((state?.items ?? []).filter(item => {
     if (item.removedFromSource) return false;
-    const history = Boolean(item.legacyResolved) || item.status === CHANGE_STATUS.VERIFIED;
-    return history === (currentFilter === 'resolved');
-  })), [state?.items, currentFilter]);
+    return !(Boolean(item.legacyResolved) || item.status === CHANGE_STATUS.VERIFIED);
+  })), [state?.items]);
   const detachedReplies = [...(state.styleReplies ?? [])].filter(([key]) =>
     !state.items.some(item => styleReplyKey(item) === key && canReplyToItem(item)));
   const orphans = (review?.stored ?? []).filter(note => note.status === 'orphaned' &&
@@ -563,8 +545,8 @@ export function UnifiedChangeSheet({
     hasError
     || isUnconfirmed
     || (delivery?.message && summary.primaryAction !== 'waiting_agent')
-    || (canClear && currentFilter !== 'resolved')
-    || (summary.remaining > 0 && currentFilter !== 'resolved' && summary.primaryAction !== 'none' && summary.primaryAction !== 'all_verified')
+    || canClear
+    || (summary.remaining > 0 && summary.primaryAction !== 'none' && summary.primaryAction !== 'all_verified')
   );
 
   const mergedHeader = (
@@ -573,8 +555,9 @@ export function UnifiedChangeSheet({
       className="ui-panel-header change-sheet-header"
       data-design-panel-header=""
       data-picking={pickingTarget ? 'true' : undefined}>
-      <Segmented label="修改状态" value={currentFilter} onChange={setFilter}
-        options={[{ value: 'open', label: '待办' }, { value: 'resolved', label: '历史' }]} />
+      <div className="ui-panel-heading">
+        <h2 className="ui-panel-title" data-testid="change-sheet-title">修改单</h2>
+      </div>
       <div className="ui-panel-actions change-sheet-header-actions">
         <div className="change-sheet-agent-slot">
           {agents.length > 0 ? (
@@ -676,11 +659,11 @@ export function UnifiedChangeSheet({
 
           <Collapse open={!pages.length && !orphans.length}>
             <Text size="sm" color="secondary" className="change-sheet-empty">
-              {currentFilter === 'resolved' ? '暂无已完成的历史记录。' : '当前项目暂无待改项。'}
+              当前项目暂无待改项。
             </Text>
           </Collapse>
 
-          <Crossfade key={currentFilter} className="change-sheet-list">
+          <div className="change-sheet-list">
             <MotionList items={pages} itemKey={page => stylePageKey(page)} className="change-sheet-motion-item" renderItem={page => {
               const decodedRoute = decodeDisplayRoute(page.route);
               return <VStack gap={0} className="change-sheet-scene-group">
@@ -720,7 +703,6 @@ export function UnifiedChangeSheet({
                             onDeleteStyleItem={onDeleteStyleItem}
                             onDeleteCommentItem={onDeleteCommentItem}
                             onRecall={onRecallItems}
-                            onRestoreLegacy={onRestoreLegacyItem}
                           />
                         )}
                       />
@@ -729,7 +711,7 @@ export function UnifiedChangeSheet({
                 )} />
               </VStack>;
             }} />
-          </Crossfade>
+          </div>
         </div>
       </div>
 
@@ -748,9 +730,9 @@ export function UnifiedChangeSheet({
             {!hasError && !isUnconfirmed && delivery?.message && summary.primaryAction !== 'waiting_agent' && (
               <Text type="caption" role="status" color="secondary">{delivery.message}</Text>
             )}
-            {canClear && currentFilter !== 'resolved' && <Button size="sm" label="清空未发送样式" variant="ghost"
+            {canClear && <Button size="sm" label="清空未发送样式" variant="ghost"
               onClick={() => setConfirmClear(true)} />}
-            {summary.remaining > 0 && currentFilter !== 'resolved' && renderFooterAction()}
+            {summary.remaining > 0 && renderFooterAction()}
           </footer>
         </Collapse>
       </div>

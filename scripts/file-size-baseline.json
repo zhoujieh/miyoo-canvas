@@ -3,7 +3,7 @@
   "tolerance": 30,
   "files": {
     "packages/canvas/src/canvas/canvas.jsx": 901,
-    "packages/canvas/src/inspector/change-sheet-model.mjs": 1250,
+    "packages/canvas/src/inspector/change-sheet-model.mjs": 1235,
     "packages/plugin/src/main.mjs": 913,
     "packages/server/src/bridge/container.js": 936,
     "packages/server/src/changes-delivery.mjs": 1132,
