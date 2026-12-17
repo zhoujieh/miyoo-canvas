@@ -903,13 +903,12 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
       {toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
-        hasFixedWidth={toolbarHasFixedWidth}
-        onChange={value => { void free.setFontSize(toolbarTextIds, value); }}
+        hasFixedWidth={toolbarHasFixedWidth} onChange={value => { void free.setFontSize(toolbarTextIds, value); }}
         onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
       <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
-      {(boardMoves.notice || free.pasteNotice) && <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>}
-      {refreshingScene && !(boardMoves.notice || free.pasteNotice) &&
-        <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
+      {(boardMoves.notice || free.pasteNotice)
+        ? <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>
+        : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}

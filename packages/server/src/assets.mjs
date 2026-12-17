@@ -189,3 +189,36 @@ export async function cleanupOrphanAssets({
   }
   return { status: 200, body: { removed } };
 }
+
+/**
+ * 处理 POST /api/assets/cleanup 请求：校验同源并清理无引用且不在撤销栈中的孤儿图片。
+ */
+export async function handleAssetCleanup(request, { projectDir, descDir, origin, load, readJson }) {
+  if (request.method !== 'POST') {
+    return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
+  }
+  if (request.headers.origin !== origin) {
+    return { status: 403, body: { message: 'Origin 不匹配' } };
+  }
+  const fetchSite = request.headers['sec-fetch-site'];
+  if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+    return { status: 403, body: { message: '跨站请求被拒绝' } };
+  }
+  const payload = await readJson(request).catch(() => ({}));
+  const loaded = await load();
+  return cleanupOrphanAssets({
+    projectDir,
+    descDir,
+    elements: loaded?.canvas?.elements ?? [],
+    protectedSrcs: Array.isArray(payload?.protectedSrcs) ? payload.protectedSrcs : [],
+    targetSrcs: Array.isArray(payload?.targetSrcs) ? payload.targetSrcs : null,
+  });
+}
+
+/**
+ * 统一分发 /api/assets 与 /api/assets/cleanup 请求。
+ */
+export function handleAssetsRoute(request, subpath, context) {
+  if (subpath === '/api/assets/cleanup') return handleAssetCleanup(request, context);
+  return uploadCanvasAsset(request, context);
+}
