@@ -276,6 +276,7 @@ export function useFreeElements({
       point: { x: event.clientX, y: event.clientY },
       zoom: adapter.getCamera().s,
       etag: boardMoves?.etag,
+      baseline: boardMoves?.rect?.(element.id) ?? null,
       snap: !event.altKey,
       dragging: false,
     };
@@ -293,6 +294,7 @@ export function useFreeElements({
       point: { x: event.clientX, y: event.clientY },
       zoom: adapter.getCamera().s,
       etag: boardMoves?.etag,
+      baseline: boardMoves?.rect?.(element.id) ?? null,
       lockAspect: element.kind === 'image',
       dragging: true,
     };
@@ -399,7 +401,7 @@ export function useFreeElements({
       return true;
     }
     // 乐观保存：moveElement 同步登记乐观布局，预览在同一批渲染内清除，保存期间可继续拖动，失败才回退并提示。
-    const saving = boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag);
+    const saving = boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag, g.baseline);
     onElementPreview?.(null);
     await saving;
     return true;

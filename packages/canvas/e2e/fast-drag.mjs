@@ -5,7 +5,7 @@ import path from 'node:path';
 import { start } from '../../server/src/server.mjs';
 import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
 
-// 回归 #109：保存延迟 500ms 下，文本/图片/画板连续快速拖动与缩放不弹回、不吞手势，最终落盘等于最后一次操作。
+// 回归 #109：（文本节点只有 x/y、无 w/h，覆盖基线取真实落盘字段）保存延迟 500ms 下，文本/图片/画板连续快速拖动与缩放不弹回、不吞手势，最终落盘等于最后一次操作。
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-fast-drag-'));
 const project = path.join(temporary, 'project');
 const canvasDir = path.join(project, 'canvas');
@@ -23,7 +23,7 @@ await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
 }));
 await writeFile(path.join(canvasDir, 'layout.json'), JSON.stringify({
   schema: 'miyoo/0',
-  nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, bd2: { x: 1200, y: 0 }, 'txt-f1': { x: 100, y: 600, w: 400, h: 40 }, 'img-f1': { x: 900, y: 760, w: 160, h: 240 } },
+  nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, bd2: { x: 1200, y: 0 }, 'txt-f1': { x: 100, y: 600 }, 'img-f1': { x: 900, y: 760, w: 160, h: 240 } },
   view: { x: 0, y: 0, zoom: 0.6, focus: 'bd1' },
 }));
 const layoutFile = path.join(canvasDir, 'layout.json');
@@ -128,7 +128,7 @@ try {
     await b.wait('[data-element="txt-f1"][data-element-selected="true"] [data-element-resize-handle="e"]');
     await series('文本缩放', '[data-element="txt-f1"]', { grab: { sel: '[data-element="txt-f1"] [data-element-resize-handle="e"]' }, delta: { x: -30, y: 0 }, expect: smaller });
     nodes = await readLayout();
-    assert.ok(nodes['txt-f1'].w < 400 && nodes['txt-f1'].x > 100, '文本最终落盘包含移动与缩放结果');
+    assert.ok(nodes['txt-f1'].w < 200 && nodes['txt-f1'].x > 100, '文本最终落盘包含移动与缩放结果');
 
     await b.click('[data-element="img-f1"]');
     await series('图片拖动', '[data-element="img-f1"]', { grab: { sel: '[data-element="img-f1"]' }, delta: { x: -40, y: 5 }, expect: (a, c) => c[0] < a[0] - 1 });

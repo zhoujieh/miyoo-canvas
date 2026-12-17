@@ -21,7 +21,7 @@ await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
   links: [],
 }));
 await writeFile(path.join(canvasDir, 'layout.json'), JSON.stringify({
-  schema: 'miyoo/0', nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, 'txt-r1': { x: 100, y: 600, w: 400, h: 40 } },
+  schema: 'miyoo/0', nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, 'txt-r1': { x: 100, y: 600 } },
   view: { x: 0, y: 0, zoom: 0.6, focus: 'bd1' },
 }));
 const layoutFile = path.join(canvasDir, 'layout.json');
@@ -125,6 +125,51 @@ try {
     assert.equal(finalNode.x, original.x);
     const finalRect = await rectOf();
     assert.ok(Math.abs(finalRect[0] - originalRect[0]) < 1.5, '渲染位置与落盘一致');
+
+    // 3) 自由元素节点只有 x/y（无 w/h）：拖动期间别的节点被外部改动并刷新（etag 变化），松手保存不得误判冲突
+    {
+      // 先把节点还原成只有 x/y（前面的保存已写入 w/h）
+      const reset = JSON.parse(await readFile(layoutFile, 'utf8'));
+      reset.nodes['txt-r1'] = { x: reset.nodes['txt-r1'].x, y: reset.nodes['txt-r1'].y };
+      await writeFile(layoutFile, JSON.stringify(reset));
+      await sleep(900);
+    }
+    const beforeExt = await readNode();
+    const p = await b.evaluate(() => {
+      const r = document.querySelector('[data-element="txt-r1"]').getBoundingClientRect();
+      return { x: r.left + 20, y: r.top + r.height / 2 };
+    });
+    await b.mouse('mouseMoved', p.x, p.y, 'none');
+    await b.mouse('mousePressed', p.x, p.y, 'left', 1);
+    await b.mouse('mouseMoved', p.x + 20, p.y + 10, 'left', 1);
+    await sleep(50);
+    const external = JSON.parse(await readFile(layoutFile, 'utf8'));
+    external.nodes.bd1 = { ...external.nodes.bd1, x: 30 };
+    await writeFile(layoutFile, JSON.stringify(external));
+    await sleep(900);
+    await b.mouse('mouseMoved', p.x + 60, p.y + 30, 'left', 1);
+    await b.mouse('mouseReleased', p.x + 60, p.y + 30, 'left');
+    await waitFor(async () => (await readNode()).x !== beforeExt.x, '外部改动其他节点后本次拖动仍保存成功', 5000);
+    assert.equal(await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? ''), '', '不应出现冲突提示');
+    assert.equal(JSON.parse(await readFile(layoutFile, 'utf8')).nodes.bd1.x, 30, '外部改动保留');
+
+    // 4) 经真服务端 If-Match 的外部并发冲突：拖动期间外部改了同一节点（SSE 已刷新），松手后回退并提示，外部改动保留
+    const q = await b.evaluate(() => {
+      const r = document.querySelector('[data-element="txt-r1"]').getBoundingClientRect();
+      return { x: r.left + 20, y: r.top + r.height / 2 };
+    });
+    await b.mouse('mouseMoved', q.x, q.y, 'none');
+    await b.mouse('mousePressed', q.x, q.y, 'left', 1);
+    await b.mouse('mouseMoved', q.x + 20, q.y + 10, 'left', 1);
+    await sleep(50);
+    const ext2 = JSON.parse(await readFile(layoutFile, 'utf8'));
+    ext2.nodes['txt-r1'] = { x: 900, y: 900 };
+    await writeFile(layoutFile, JSON.stringify(ext2));
+    await sleep(900);
+    await b.mouse('mouseMoved', q.x + 60, q.y + 30, 'left', 1);
+    await b.mouse('mouseReleased', q.x + 60, q.y + 30, 'left');
+    await waitFor(async () => (await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? '')).includes('已恢复原位'), '外部并发冲突后出现提示', 5000);
+    assert.deepEqual(await readNode(), { x: 900, y: 900 }, '外部改动未被覆盖');
     assert.deepEqual(errors, []);
   });
 } finally {

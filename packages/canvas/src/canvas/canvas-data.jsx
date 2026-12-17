@@ -79,13 +79,13 @@ export function useBoardMoves(data, model, patchDocument) {
   }
 
   // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
-  function save(entry, etag, redo) {
-    const request = persist(entry, etag, redo);
+  function save(entry, etag, redo, baselineOverride) {
+    const request = persist(entry, etag, redo, baselineOverride);
     lastSave.current = Promise.allSettled([lastSave.current, request]);
     return request;
   }
 
-  async function persist(entry, etag, redo) {
+  async function persist(entry, etag, redo, baselineOverride) {
     inflight.current += 1;
     setPending(true);
     try {
@@ -94,9 +94,10 @@ export function useBoardMoves(data, model, patchDocument) {
         : { [entry.id]: redo === false ? entry.before : entry.after };
       // 基线 = 本次操作开始前节点的值，用于判断 etag 变化是否只是本机上一次保存造成。
       const from = item => (redo === false ? item.after : item.before);
+      // 自由元素的基线取真实落盘字段（scene 模型会给缺 w/h 的节点补默认值，不能当基线）。
       const baseline = entry.kind === 'batch'
         ? Object.fromEntries(entry.items.map(item => [item.id, from(item)]))
-        : { [entry.id]: from(entry) };
+        : { [entry.id]: entry.freeElement ? (baselineOverride ?? elementRect(layout?.nodes?.[entry.id])) : from(entry) };
       const result = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
       if (!result.ok) {
         setNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
@@ -155,7 +156,7 @@ export function useBoardMoves(data, model, patchDocument) {
     return save({ kind: 'batch', items: movedItems, skipFit: !requireClearance, order: historyOrder() }, etag);
   }
 
-  function moveElement(element, beforeRect, afterRect, etag) {
+  function moveElement(element, beforeRect, afterRect, etag, baseline) {
     const current = model.elements?.get(element.id);
     if (!current) {
       setNotice('画布布局已变化，请重新操作。');
@@ -168,7 +169,7 @@ export function useBoardMoves(data, model, patchDocument) {
       before: beforeRect,
       after: afterRect,
       order: historyOrder(),
-    }, etag);
+    }, etag, undefined, baseline);
   }
 
   function restore(redo) {
