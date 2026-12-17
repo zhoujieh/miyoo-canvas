@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { editingEvent } from '../review/review-tools';
 import { overviewId } from '../workspace/scene-model.mjs';
 import { boardAlignment, boardDragPosition, snapBoardDrag } from './canvas-guides.mjs';
@@ -7,19 +7,26 @@ import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFontSize,
+  consumeEstimatedNaturalWidth,
   clampFreeText,
   computeAutoTextHeight,
   createFreeElementId,
   DEFAULT_FREE_TEXT_WIDTH,
   extractClipboardPayload,
+  hasLaidOutWorkspace,
   initialImageSize,
   initialTextSize,
   MAX_FREE_TEXT_LENGTH,
   MIN_FREE_TEXT_HEIGHT,
-  oneLineTextHeight,
+  maxWidthOf,
+  measureFreeTextNatural,
   MIN_FREE_TEXT_WIDTH,
+  oneLineTextHeight,
+  renderedTextWidth,
   resizeFreeElement,
+  resizeTextWidth,
   resolvePasteWorldPoint,
+  withMeasuredScene,
 } from './free-elements-model.mjs';
 
 function openLayerPresent() {
@@ -83,9 +90,41 @@ function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
   return computeAutoTextHeight(measured, { minH: oneLineTextHeight(fontSize) });
 }
 
+/**
+ * 文本在给定最大宽度下的渲染宽度与自适应高度（高度按渲染宽度排版）。
+ */
+function measureTextLayout(text, maxWidth, fontSize = 16, container = null) {
+  const width = renderedTextWidth(measureFreeTextNatural(text, fontSize), maxWidth);
+  return { w: width, h: measureTextBoxHeight(text, width, fontSize, container) };
+}
+
+/**
+ * 文本元素按实测渲染宽度的场景视图（几何用），最大宽度仍在 maxW。
+ * 首次渲染早于 DOM 挂载时只能退回估算：挂载后若仍有估算值则重测一次（有上限，防止隐藏工作区下循环）。
+ */
+function useMeasuredTextScene(scene) {
+  const [measureEpoch, setMeasureEpoch] = useState(0);
+  const remeasures = useRef(0);
+  const measured = useMemo(
+    () => withMeasuredScene(scene, el => measureFreeTextNatural(el.text, el.fontSize ?? 16)),
+    [scene, measureEpoch],
+  );
+  useLayoutEffect(() => {
+    if (!consumeEstimatedNaturalWidth()) {
+      remeasures.current = 0;
+      return;
+    }
+    if (remeasures.current < 3 && hasLaidOutWorkspace()) {
+      remeasures.current += 1;
+      setMeasureEpoch(epoch => epoch + 1);
+    }
+  }, [measured]);
+  return measured;
+}
+
 export function useFreeElements({
   active,
-  scene,
+  scene: rawScene,
   mode,
   onMode,
   area,
@@ -96,6 +135,7 @@ export function useFreeElements({
   onSelect,
   onElementPreview,
 }) {
+  const scene = useMeasuredTextScene(rawScene);
   const [editingElementId, setEditingElementId] = useState(null);
   const [draftElement, setDraftElement] = useState(null);
   const [pasteNotice, setPasteNotice] = useState('');
@@ -166,10 +206,10 @@ export function useFreeElements({
 
       if (payload.kind === 'text') {
         const { text, truncated } = clampFreeText(payload.text);
-        const w = DEFAULT_FREE_TEXT_WIDTH;
-        const h = measureTextBoxHeight(text, w, 16, viewport);
+        const { w: renderW, h } = measureTextLayout(text, DEFAULT_FREE_TEXT_WIDTH, 16, viewport);
         const id = createFreeElementId('txt');
-        const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
+        // 按渲染宽度居中；持久化的 w 为最大宽度。
+        const rect = { x: Math.round(point.x - renderW / 2), y: Math.round(point.y - h / 2), w: DEFAULT_FREE_TEXT_WIDTH, h };
         const outcome = await current.history.addElement({
           id,
           kind: 'text',
@@ -222,15 +262,15 @@ export function useFreeElements({
         return;
       }
       const { text, truncated } = clampFreeText(nextText);
-      const w = Number.isFinite(draft.w) ? draft.w : DEFAULT_FREE_TEXT_WIDTH;
-      const h = measureTextBoxHeight(text, w, draft.fontSize ?? 16, latestRef.current.area?.current);
+      const maxW = Number.isFinite(maxWidthOf(draft)) ? maxWidthOf(draft) : DEFAULT_FREE_TEXT_WIDTH;
+      const { h } = measureTextLayout(text, maxW, draft.fontSize ?? 16, latestRef.current.area?.current);
       const outcome = await latestRef.current.history?.addElement({
         id,
         kind: 'text',
         ...(draft.scene ? { scene: draft.scene } : {}),
         ...(Number.isFinite(draft.fontSize) && draft.fontSize !== 16 ? { fontSize: draft.fontSize } : {}),
         text,
-      }, { x: draft.x, y: draft.y, w, h });
+      }, { x: draft.x, y: draft.y, w: maxW, h });
       if (outcome?.ok) {
         latestRef.current.onSelect?.(id, true);
         if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
@@ -247,7 +287,7 @@ export function useFreeElements({
       return;
     }
     const { text, truncated } = clampFreeText(nextText);
-    const nextH = measureTextBoxHeight(text, existing.w, existing.fontSize ?? 16, latestRef.current.area?.current);
+    const { h: nextH } = measureTextLayout(text, maxWidthOf(existing), existing.fontSize ?? 16, latestRef.current.area?.current);
     if (text !== existing.text || nextH !== existing.h) {
       const changes = text !== existing.text ? { text } : {};
       const layoutPatch = nextH !== existing.h ? { h: nextH } : null;
@@ -278,7 +318,7 @@ export function useFreeElements({
         for (const id of targets) {
           const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
           if (!existing || existing.kind !== 'text' || (existing.fontSize ?? 16) === target) continue;
-          const h = measureTextBoxHeight(existing.text, existing.w, target, latestRef.current.area?.current);
+          const { h } = measureTextLayout(existing.text, maxWidthOf(existing), target, latestRef.current.area?.current);
           let outcome = await latestRef.current.history?.updateElement(id, { fontSize: target }, { h });
           // 上一项保存尚未结束（属性历史串行）：稍等重试，避免点击被吞。
           for (let retry = 0; retry < 20 && outcome && !outcome.ok &&
@@ -333,6 +373,9 @@ export function useFreeElements({
       pointerId: event.pointerId,
       element,
       handle,
+      naturalW: element.kind === 'text'
+        ? (element.naturalW ?? measureFreeTextNatural(element.text, element.fontSize ?? 16))
+        : undefined,
       origin: { x: event.clientX, y: event.clientY },
       point: { x: event.clientX, y: event.clientY },
       zoom: adapter.getCamera().s,
@@ -344,6 +387,19 @@ export function useFreeElements({
     area.current?.setPointerCapture?.(event.pointerId);
   }
 
+  function resizeGeometry(g, delta) {
+    if (g.element.kind !== 'text') {
+      return resizeFreeElement(g.element, g.handle, delta, g.zoom, { lockAspect: g.lockAspect, minW: 24, minH: 24 });
+    }
+    const fontSize = g.element.fontSize ?? 16;
+    return resizeTextWidth(g.element, g.handle, delta, g.zoom, {
+      naturalW: g.naturalW,
+      minW: MIN_FREE_TEXT_WIDTH,
+      minH: oneLineTextHeight(g.element.fontSize),
+      measureHeight: renderW => measureTextBoxHeight(g.element.text, renderW, fontSize, area.current),
+    });
+  }
+
   function scheduleElementPreview(gesture) {
     if (frameRef.current) return;
     frameRef.current = requestAnimationFrame(() => {
@@ -352,16 +408,7 @@ export function useFreeElements({
       if (!g || !g.dragging) return;
       const delta = { x: g.point.x - g.origin.x, y: g.point.y - g.origin.y };
       if (g.kind === 'resize') {
-        const isText = g.element.kind === 'text';
-        const next = resizeFreeElement(g.element, g.handle, delta, g.zoom, {
-          lockAspect: g.lockAspect,
-          widthOnly: isText,
-          minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
-          minH: isText ? oneLineTextHeight(g.element.fontSize) : 24,
-          measureHeight: isText
-            ? nextW => measureTextBoxHeight(g.element.text, nextW, g.element.fontSize ?? 16, area.current)
-            : undefined,
-        });
+        const next = resizeGeometry(g, delta);
         onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
       } else {
         const grid = boardDragPosition(g.element, delta, g.zoom, g.snap);
@@ -422,24 +469,17 @@ export function useFreeElements({
     if (!g.dragging && !lateMove) return true;
     if (lateMove) onSelect?.(g.element.id, true);
     const delta = { x: event.clientX - g.origin.x, y: event.clientY - g.origin.y };
-    const beforeRect = { x: g.element.x, y: g.element.y, w: g.element.w, h: g.element.h };
+    const beforeRect = { x: g.element.x, y: g.element.y, w: maxWidthOf(g.element), h: g.element.h };
     let afterRect;
     if (g.kind === 'resize') {
-      const isText = g.element.kind === 'text';
-      afterRect = resizeFreeElement(g.element, g.handle, delta, g.zoom, {
-        lockAspect: g.element.kind === 'image',
-        widthOnly: isText,
-        minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
-        minH: isText ? oneLineTextHeight(g.element.fontSize) : 24,
-        measureHeight: isText
-          ? nextW => measureTextBoxHeight(g.element.text, nextW, g.element.fontSize ?? 16, area.current)
-          : undefined,
-      });
+      const next = resizeGeometry(g, delta);
+      // 持久化的是最大宽度（文本）；渲染宽度仅用于显示。
+      afterRect = { x: next.x, y: next.y, w: next.maxW ?? next.w, h: next.h };
     } else {
       const snap = !event.altKey;
       const grid = boardDragPosition(g.element, delta, g.zoom, snap);
       const { position } = snapBoardDrag(grid, g.element, g.peers, g.zoom, snap);
-      afterRect = { x: position.x, y: position.y, w: g.element.w, h: g.element.h };
+      afterRect = { x: position.x, y: position.y, w: maxWidthOf(g.element), h: g.element.h };
     }
     const changed = afterRect.x !== beforeRect.x || afterRect.y !== beforeRect.y ||
       afterRect.w !== beforeRect.w || afterRect.h !== beforeRect.h;
@@ -476,6 +516,7 @@ export function useFreeElements({
   }
 
   return {
+    geometryScene: scene,
     editingElementId,
     draftElement,
     pasteNotice,

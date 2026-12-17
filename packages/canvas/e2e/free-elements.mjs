@@ -11,6 +11,17 @@ const shift = 8;
 const mod = process.platform === 'darwin' ? meta : ctrl;
 const plane = '.canvas-plane';
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
+// 相机可能仍在动画中：等目标矩形连续两次采样不变后再取点击坐标，避免按到过期位置（文本元素宽度随内容变化后尤为明显）。
+async function settledCenter(b, read, arg) {
+  let last = null;
+  for (let i = 0; i < 40; i++) {
+    const cur = await b.evaluate(read, arg);
+    if (last && Math.abs(cur.x - last.x) < 0.5 && Math.abs(cur.y - last.y) < 0.5) return cur;
+    last = cur;
+    await new Promise(resolve => setTimeout(resolve, 120));
+  }
+  return last;
+}
 
 const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-free-elements-'));
 const project = path.join(temporary, 'project');
@@ -127,8 +138,12 @@ try {
     await b.wait(`[data-element="${txtId}"]:not([data-element-editing="true"])`);
     await waitFor(async () => Boolean((await readJson(layoutFile)).nodes?.[txtId]), '等待新文本元素布局落盘');
     const beforeRect = (await readJson(layoutFile)).nodes[txtId];
-    await waitFor(async () => b.evaluate((id, w) => document.querySelector(`[data-element="${id}"]`)?.style.width === `${w}px`, txtId, beforeRect.w), '等待新文本元素布局同步到画布');
-    const box = await b.evaluate(id => {
+    // 文本 w 为最大宽度：短文本渲染宽度 = min(内容宽, w)，应明显窄于最大宽度且不超过它。
+    await waitFor(async () => b.evaluate((id, max) => {
+      const rendered = parseFloat(document.querySelector(`[data-element="${id}"]`)?.style.width);
+      return rendered > 0 && rendered < max;
+    }, txtId, beforeRect.w), '等待新文本元素按内容渲染宽度（不超过最大宽度）');
+    const box = await settledCenter(b, id => {
       const r = document.querySelector(`[data-element="${id}"]`).getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }, txtId);
@@ -151,7 +166,7 @@ try {
         return nativeFetch(input, init);
       };
     });
-    const dragStart = await b.evaluate(id => {
+    const dragStart = await settledCenter(b, id => {
       const r = document.querySelector(`[data-element="${id}"]`).getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }, txtId);
@@ -395,19 +410,19 @@ try {
     assert.ok(pastedMetrics.scrollHeight <= pastedMetrics.clientHeight + 1, `长文本高度应完整撑开 (${pastedMetrics.scrollHeight} <= ${pastedMetrics.clientHeight})`);
     assert.ok(pastedMetrics.scrollWidth <= pastedMetrics.clientWidth + 1, `长连续字符串应在宽度内换行 (${pastedMetrics.scrollWidth} <= ${pastedMetrics.clientWidth})`);
 
-    // 缩窄宽度手柄，高度应随换行增加自动撑大并落盘
+    // 拖动左侧（w）手柄向右收窄最大宽度：右边缘锚定，高度应随换行增加自动撑大并落盘
     await b.evaluate(id => {
       document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`)?.click();
     }, longEl.id);
-    await b.wait(`.canvas-scene-slot:not([inert]) [data-element="${longEl.id}"][data-element-selected="true"] [data-element-resize-handle="e"]`);
-    const eastPt = await b.evaluate(id => {
-      const r = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"] [data-element-resize-handle="e"]`).getBoundingClientRect();
+    await b.wait(`.canvas-scene-slot:not([inert]) [data-element="${longEl.id}"][data-element-selected="true"] [data-element-resize-handle="w"]`);
+    const westPt = await settledCenter(b, id => {
+      const r = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"] [data-element-resize-handle="w"]`).getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }, longEl.id);
-    await b.mouse('mouseMoved', eastPt.x, eastPt.y, 'none');
-    await b.mouse('mousePressed', eastPt.x, eastPt.y, 'left', 1);
-    await b.mouse('mouseMoved', eastPt.x - 300, eastPt.y, 'left', 1);
-    await b.mouse('mouseReleased', eastPt.x - 300, eastPt.y, 'left');
+    await b.mouse('mouseMoved', westPt.x, westPt.y, 'none');
+    await b.mouse('mousePressed', westPt.x, westPt.y, 'left', 1);
+    await b.mouse('mouseMoved', westPt.x + 300, westPt.y, 'left', 1);
+    await b.mouse('mouseReleased', westPt.x + 300, westPt.y, 'left');
     await waitFor(async () => {
       const rect = (await readJson(layoutFile)).nodes[longEl.id];
       return rect && rect.w < pastedLongRect.w && rect.h > pastedLongRect.h;

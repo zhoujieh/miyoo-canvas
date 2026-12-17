@@ -123,14 +123,76 @@ export function computeAutoTextHeight(measuredHeight, { minH = MIN_FREE_TEXT_HEI
 }
 
 /**
- * 计算拖拽缩放手柄后的自由元素几何矩形（支持角点等比缩放，文本元素仅调整宽度并按内容重算高度）。
+ * 文本元素的最大宽度：持久化字段 w 即最大宽度；渲染宽度另由内容自然宽度决定（见 renderedTextWidth）。
+ * 图片及无 maxW 的旧数据直接取 w。
+ */
+export function maxWidthOf(element) {
+  return Number.isFinite(element?.maxW) ? element.maxW : element?.w;
+}
+
+/**
+ * 文本元素实际渲染宽度 = min(内容自然宽度, 最大宽度)，下限 MIN_FREE_TEXT_WIDTH（不超过最大宽度）。
+ * 短文本贴合内容；内容超过最大宽度后才按最大宽度换行。
+ */
+export function renderedTextWidth(naturalWidth, maxWidth = DEFAULT_FREE_TEXT_WIDTH) {
+  const max = Number.isFinite(maxWidth) ? maxWidth : DEFAULT_FREE_TEXT_WIDTH;
+  const natural = Number.isFinite(naturalWidth) ? Math.ceil(naturalWidth) : max;
+  return Math.min(max, Math.max(MIN_FREE_TEXT_WIDTH, natural));
+}
+
+/**
+ * 把场景中的文本元素替换为「实测渲染尺寸」：w = 渲染宽度，maxW = 持久化的最大宽度，naturalW = 内容自然宽度。
+ * 选中框、手柄、对齐、框选、批量概览等几何计算都基于 w；持久化与缩放仍用 maxW。图片保持原样。
+ */
+export function withMeasuredScene(scene, naturalWidthOf) {
+  if (!scene || !Array.isArray(scene.elements) || !scene.elements.some(el => el?.kind === 'text')) return scene;
+  return {
+    ...scene,
+    elements: scene.elements.map(el => {
+      if (el?.kind !== 'text') return el;
+      const naturalW = naturalWidthOf(el);
+      return { ...el, maxW: maxWidthOf(el), naturalW, w: renderedTextWidth(naturalW, maxWidthOf(el)) };
+    }),
+  };
+}
+
+/**
+ * 计算拖拽文本手柄后的几何：左右手柄（含角点）调整「最大宽度」，渲染宽度随内容重算；
+ * 左侧手柄以渲染后的右边缘为锚点，高度按渲染宽度自适应（不可手动改高）。
+ * 返回 w 为渲染宽度（用于显示），maxW 为应持久化的最大宽度。
+ */
+export function resizeTextWidth(origin, handle, pixelDelta, zoom, {
+  naturalW,
+  minW = MIN_FREE_TEXT_WIDTH,
+  minH = MIN_FREE_TEXT_HEIGHT,
+  measureHeight,
+} = {}) {
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  const dx = (pixelDelta?.x ?? 0) / safeZoom;
+  const startMax = maxWidthOf(origin);
+  const delta = handle.includes('w') ? -dx : handle.includes('e') ? dx : 0;
+  const maxW = Math.max(minW, Math.round(startMax + delta));
+  const w = renderedTextWidth(Number.isFinite(naturalW) ? naturalW : maxW, maxW);
+  const right = origin.x + origin.w;
+  const measured = typeof measureHeight === 'function' ? measureHeight(w) : origin.h;
+  return {
+    x: Math.round(handle.includes('w') ? right - w : origin.x),
+    y: Math.round(origin.y),
+    w,
+    maxW,
+    h: computeAutoTextHeight(measured, { minH }),
+  };
+}
+
+/**
+ * 计算拖拽缩放手柄后的自由图片几何矩形（等比缩放，角点拖动）。
  */
 export function resizeFreeElement(
   origin,
   handle,
   pixelDelta,
   zoom,
-  { lockAspect = false, widthOnly = false, minW = 24, minH = 24, measureHeight } = {},
+  { lockAspect = false, minW = 24, minH = 24 } = {},
 ) {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const dx = (pixelDelta?.x ?? 0) / safeZoom;
@@ -143,17 +205,6 @@ export function resizeFreeElement(
   if (handle.includes('w')) {
     w = Math.max(minW, origin.w - dx);
     x = right - w;
-  }
-  if (widthOnly) {
-    const nextW = Math.max(minW, Math.round(w));
-    const nextX = handle.includes('w') ? Math.round(right - nextW) : Math.round(origin.x);
-    const measured = typeof measureHeight === 'function' ? measureHeight(nextW) : origin.h;
-    return {
-      x: nextX,
-      y: Math.round(origin.y),
-      w: nextW,
-      h: computeAutoTextHeight(measured, { minH }),
-    };
   }
   if (handle.includes('s')) h = Math.max(minH, origin.h + dy);
   if (handle.includes('n')) {
@@ -180,6 +231,80 @@ export function resizeFreeElement(
     w: Math.max(minW, Math.round(w)),
     h: Math.max(minH, Math.round(h)),
   };
+}
+
+const naturalWidthCache = new Map();
+let estimatedNaturalWidth = false;
+if (typeof document !== 'undefined' && typeof document.fonts?.addEventListener === 'function') {
+  // 字体加载完成后宽度可能变化，清空缓存重新实测。
+  document.fonts.addEventListener('loadingdone', () => naturalWidthCache.clear());
+}
+
+/**
+ * 实测文本内容的自然宽度（不换行，取最长一行，含内边距）。依赖画布内同款排版样式，结果按字号+内容缓存。
+ * 画布尚未挂载（找不到 .workspace）时退回估算值且不缓存。
+ */
+export function measureFreeTextNatural(text, fontSize = DEFAULT_FREE_FONT_SIZE) {
+  const size = clampFontSize(fontSize);
+  const content = String(text ?? '');
+  if (typeof document === 'undefined' || !document.body) {
+    return estimateNaturalWidth(content, size);
+  }
+  // 可能同时挂载多个隐藏的工作区：取第一个真正参与布局的 .workspace，避免在隐藏容器里量出 0。
+  const host = visibleWorkspace();
+  if (!host) return estimateNaturalWidth(content, size);
+  const key = `${size}\u0000${content}`;
+  if (naturalWidthCache.has(key)) return naturalWidthCache.get(key);
+  const mirror = document.createElement('div');
+  mirror.className = 'canvas-free-text-body';
+  mirror.setAttribute('aria-hidden', 'true');
+  Object.assign(mirror.style, {
+    position: 'fixed',
+    left: '-99999px',
+    top: '0',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    display: 'block',
+    width: 'max-content',
+    height: 'auto',
+    minHeight: '0',
+    fontSize: `${size}px`,
+  });
+  mirror.textContent = content || ' ';
+  host.appendChild(mirror);
+  const measured = mirror.getBoundingClientRect().width || mirror.scrollWidth;
+  mirror.remove();
+  if (!(measured > 0)) return estimateNaturalWidth(content, size);
+  if (naturalWidthCache.size > 2000) naturalWidthCache.clear();
+  naturalWidthCache.set(key, measured);
+  return measured;
+}
+
+function visibleWorkspace() {
+  for (const node of document.querySelectorAll('.workspace')) {
+    if (node.getClientRects().length > 0) return node;
+  }
+  return null;
+}
+
+/**
+ * 读取并清除「是否有文本宽度退回了估算值」标记：画布首次渲染早于 DOM 挂载时会出现，调用方据此在挂载后重测。
+ */
+export function consumeEstimatedNaturalWidth() {
+  const value = estimatedNaturalWidth;
+  estimatedNaturalWidth = false;
+  return value;
+}
+
+/** 当前是否已有参与布局的工作区（DOM 已挂载可实测）。 */
+export function hasLaidOutWorkspace() {
+  return typeof document !== 'undefined' && Boolean(visibleWorkspace());
+}
+
+function estimateNaturalWidth(content, size) {
+  estimatedNaturalWidth = true;
+  const longest = Math.max(0, ...content.split(/\r?\n/).map(line => line.length));
+  return longest * size * 0.62 + 2 * FREE_TEXT_PADDING;
 }
 
 /**

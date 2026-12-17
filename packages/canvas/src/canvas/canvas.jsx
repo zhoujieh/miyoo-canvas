@@ -744,7 +744,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     const heading = titleGeometry(camera.current.zoom).height / (camera.current.zoom || 1);
     const hits = [
       ...boardsInMarquee(scene.boards, worldBox, { heading }),
-      ...elementsInMarquee(scene.elements, worldBox),
+      ...elementsInMarquee(free.geometryScene.elements, worldBox),
     ];
     return { box, hits };
   }
@@ -834,8 +834,8 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   }
 
   const paintedScene = useMemo(
-    () => mergePaintedScene(scene, preview, free.draftElement, elementPreview),
-    [scene, preview, free.draftElement, elementPreview],
+    () => mergePaintedScene(free.geometryScene, preview, free.draftElement, elementPreview),
+    [free.geometryScene, preview, free.draftElement, elementPreview],
   );
 
   const { ids: toolbarTextIds, fontSize: toolbarFontSize } = useMemo(

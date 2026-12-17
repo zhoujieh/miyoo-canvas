@@ -23,7 +23,7 @@ await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
 }));
 await writeFile(path.join(canvasDir, 'layout.json'), JSON.stringify({
   schema: 'miyoo/0',
-  nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, bd2: { x: 1200, y: 0 }, 'txt-f1': { x: 100, y: 600 }, 'img-f1': { x: 900, y: 760, w: 160, h: 240 } },
+  nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, bd2: { x: 1200, y: 0 }, 'txt-f1': { x: 100, y: 600, w: 120 }, 'img-f1': { x: 900, y: 760, w: 160, h: 240 } },
   view: { x: 0, y: 0, zoom: 0.6, focus: 'bd1' },
 }));
 const layoutFile = path.join(canvasDir, 'layout.json');
@@ -126,7 +126,8 @@ try {
     const textRect = await rectOf('[data-element="txt-f1"]');
     await b.click('[data-element="txt-f1"]');
     await b.wait('[data-element="txt-f1"][data-element-selected="true"] [data-element-resize-handle="e"]');
-    await series('文本缩放', '[data-element="txt-f1"]', { grab: { sel: '[data-element="txt-f1"] [data-element-resize-handle="e"]' }, delta: { x: -30, y: 0 }, expect: smaller });
+    // 文本最大宽度 120 大于内容宽度（约 104）时，收窄最大宽度才会看得见；每次手柄位移约 20 世界单位，可逐次看见渲染宽度变窄（超出下限 48 后不再变窄）。
+    await series('文本缩放', '[data-element="txt-f1"]', { grab: { sel: '[data-element="txt-f1"] [data-element-resize-handle="e"]' }, delta: { x: -12, y: 0 }, expect: smaller });
     nodes = await readLayout();
     assert.ok(nodes['txt-f1'].w < 200 && nodes['txt-f1'].x > 100, '文本最终落盘包含移动与缩放结果');
 

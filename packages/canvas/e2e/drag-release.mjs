@@ -24,7 +24,7 @@ await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
 }));
 await writeFile(path.join(canvasDir, 'layout.json'), JSON.stringify({
   schema: 'miyoo/0',
-  nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, bd2: { x: 1200, y: 0 }, 'txt-d1': { x: 100, y: 600, w: 400, h: 40 }, 'img-d1': { x: 900, y: 760, w: 160, h: 240 } },
+  nodes: { grp: { x: 0, y: 0 }, bd1: { x: 0, y: 0 }, bd2: { x: 1200, y: 0 }, 'txt-d1': { x: 300, y: 600, w: 400, h: 40 }, 'img-d1': { x: 900, y: 760, w: 160, h: 240 } },
   view: { x: 0, y: 0, zoom: 0.6, focus: 'bd1' },
 }));
 const layoutFile = path.join(canvasDir, 'layout.json');

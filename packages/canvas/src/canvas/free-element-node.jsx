@@ -1,5 +1,11 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { computeAutoTextHeight, oneLineTextHeight } from './free-elements-model.mjs';
+import {
+  computeAutoTextHeight,
+  maxWidthOf,
+  measureFreeTextNatural,
+  oneLineTextHeight,
+  renderedTextWidth,
+} from './free-elements-model.mjs';
 import { projectUrl } from './project-path.mjs';
 
 const cornerHandles = ['nw', 'ne', 'sw', 'se'];
@@ -18,6 +24,7 @@ export const FreeElementNode = memo(function FreeElementNode({
 }) {
   const [draft, setDraft] = useState(element.text ?? '');
   const [editorHeight, setEditorHeight] = useState(element.h);
+  const [editorWidth, setEditorWidth] = useState(element.w);
   const textareaRef = useRef(null);
   const committedRef = useRef(false);
 
@@ -36,6 +43,14 @@ export const FreeElementNode = memo(function FreeElementNode({
     }
   }, [editing, element.h, element.text]);
 
+  // 编辑态宽度随草稿内容自然宽度增长，直到最大宽度后换行（与展示态一致）。
+  useLayoutEffect(() => {
+    if (!editing || element.kind !== 'text') return;
+    const size = Number.isFinite(element.fontSize) ? element.fontSize : 16;
+    const nextW = renderedTextWidth(measureFreeTextNatural(draft, size), maxWidthOf(element));
+    setEditorWidth(prev => (prev === nextW ? prev : nextW));
+  }, [draft, editing, element]);
+
   useLayoutEffect(() => {
     if (!editing || element.kind !== 'text') return;
     const node = textareaRef.current;
@@ -44,7 +59,7 @@ export const FreeElementNode = memo(function FreeElementNode({
     const nextH = computeAutoTextHeight(node.scrollHeight, { minH: oneLineTextHeight(element.fontSize) });
     node.style.height = `${nextH}px`;
     setEditorHeight(prev => (prev === nextH ? prev : nextH));
-  }, [draft, editing, element.fontSize, element.kind, element.w]);
+  }, [draft, editing, editorWidth, element.fontSize, element.kind, element.w]);
 
   function finish(cancelled = false) {
     if (committedRef.current) return;
@@ -68,7 +83,7 @@ export const FreeElementNode = memo(function FreeElementNode({
       data-element-move-handle={editing ? undefined : id}
       className="canvas-free-element"
       style={{
-        width: element.w,
+        width: editing && element.kind === 'text' ? editorWidth : element.w,
         height: editing && element.kind === 'text' ? editorHeight : element.h,
         ...(element.kind === 'text' ? { fontSize: `${fontSize}px` } : {}),
         ...(element.color ? { color: element.color } : {}),
