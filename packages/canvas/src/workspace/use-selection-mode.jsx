@@ -69,7 +69,7 @@ export function useSelectionMode({
   }, [selectedBoardIds, model.boards, board]);
 
   const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
-    if (entry?.kind !== 'deleteScenes' && entry?.kind !== 'deleteMixed') return;
+    if (entry?.kind !== 'deleteScenes' && entry?.kind !== 'deleteMixed' && entry?.kind !== 'addScene') return;
     const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
     setSelectedIds(restoredIds);
     setBoardFocus(null);
@@ -81,7 +81,7 @@ export function useSelectionMode({
       setShowingBoard?.(next.showingBoard);
       setInspectorOpen?.(next.open);
     }
-    if (redo && !restoredIds.length) {
+    if (!restoredIds.length && (redo || entry?.kind === 'addScene')) {
       setShowingBoard?.(false);
       setInspectorOpen?.(false);
     }

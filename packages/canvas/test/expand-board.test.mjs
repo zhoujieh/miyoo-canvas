@@ -10,7 +10,19 @@ import {
   findExistingTargetBoard,
   makeUniqueCanvasId,
   normalizeTargetPath,
+  resolveExpandableSource,
+  resolveRuntimeService,
+  resolveServiceThemeParam,
+  runExpandSelectedElement,
 } from '../src/flow/expand-board-model.mjs';
+import {
+  commitPropertyHistory,
+  executeAddLink,
+  executeAddScene,
+  executePropertyRestore,
+  planPropertyRestore,
+  restoredSceneIds,
+} from '../src/canvas/property-history.mjs';
 
 test('normalizeTargetPath 规范化尾斜杠、查询参数排序与内部参数过滤', () => {
   const a = normalizeTargetPath('/detail/?b=2&__miyoo_board=x&theme=dark&a=1#info', { themeParam: 'theme' });
@@ -137,4 +149,313 @@ test('makeUniqueCanvasId、deriveExpandedBoardTitle 与 buildExpandedLink 处理
     existingIds: new Set(['link-home-detail']),
   });
   assert.equal(link.id, 'link-home-detail-2');
+});
+
+test('normalizeTargetPath 与 buildExpandedSceneAndLink 严格防御双斜杠与反斜杠 authority 混淆 (Refs #46)', () => {
+  for (const dangerous of [
+    '//evil.com/x',
+    '///evil.com/x',
+    '/\\evil.com',
+    '/\\evil.com/x',
+    '\\/evil.com/x',
+    '\\\\evil.com/x',
+    '\\evil.com',
+    '/safe\\..\\evil',
+    'http://127.0.0.1:4100//evil.com/x',
+    'http://127.0.0.1:4100/\\evil.com/x',
+    'http:/\\evil.com/x',
+    'javascript:alert(1)',
+    'data:text/html,<h1>x</h1>',
+    '/detail\r\nHost: evil.com',
+  ]) {
+    assert.equal(normalizeTargetPath(dangerous), null, `应拒绝危险路径：${dangerous}`);
+  }
+
+  const urlSource = { id: 'u1', source: { kind: 'url', url: 'http://127.0.0.1:4100/home' }, x: 0, y: 0, w: 390, h: 844 };
+  for (const attackPath of ['//evil.com/x', '/\\evil.com', 'http://127.0.0.1:4100//evil.com/x']) {
+    const built = buildExpandedSceneAndLink({
+      rawSourceScene: urlSource,
+      sourceBoard: urlSource,
+      targetPath: attackPath,
+      element: { selector: '#btn', text: '跳转' },
+      existingIds: new Set(['u1']),
+    });
+    assert.equal(built, null, `不得生成逃逸 URL 画板：${attackPath}`);
+  }
+});
+
+test('runtime.services 数组查找与 overrides.json 来源兜底正确工作 (Refs #46)', () => {
+  const serviceArray = [
+    { id: 'shop', themeVia: 'query', themeParam: 'theme' },
+    { id: 'bridge-only', themeVia: 'bridge', themeParam: 'ignored' },
+  ];
+  assert.equal(resolveRuntimeService(serviceArray, 'shop')?.id, 'shop');
+  assert.equal(resolveServiceThemeParam(serviceArray, 'shop'), 'theme');
+  assert.equal(resolveServiceThemeParam(serviceArray, 'bridge-only'), '');
+  assert.equal(resolveServiceThemeParam(serviceArray, 'missing'), '');
+  // 兼容 Map 与对象索引
+  assert.equal(resolveServiceThemeParam(new Map([['shop', { id: 'shop', themeVia: 'query', themeParam: 'mode' }]]), 'shop'), 'mode');
+  assert.equal(resolveServiceThemeParam({ shop: { id: 'shop', themeParam: 't' } }, 'shop'), 't');
+
+  // overrides.json 覆盖 canvas.json 的 image 来源为本地 service 来源时，优先采用视图有效来源
+  const rawImageScene = { id: 'home', source: { kind: 'image', src: 'home.png' } };
+  const overriddenBoard = {
+    id: 'home',
+    source: { kind: 'url', service: 'local-shop', path: '/home' },
+    x: 0, y: 0, w: 390, h: 844,
+  };
+  assert.deepEqual(resolveExpandableSource(overriddenBoard, rawImageScene), overriddenBoard.source);
+  const builtFromOverride = buildExpandedSceneAndLink({
+    rawSourceScene: rawImageScene,
+    sourceBoard: overriddenBoard,
+    targetPath: '/detail?theme=dark&id=1',
+    element: { selector: '#go', text: '详情' },
+    existingIds: new Set(['home']),
+    themeParam: 'theme',
+  });
+  assert.ok(builtFromOverride);
+  assert.deepEqual(builtFromOverride.scene.source, { kind: 'url', service: 'local-shop', path: '/detail?id=1' });
+
+  // overrides.json 覆盖为直连 URL 时同样生效，避免误读 canvas.json 旧 service
+  const rawOldService = { id: 'home', source: { kind: 'url', service: 'prod-shop', path: '/home' } };
+  const overriddenUrlBoard = {
+    id: 'home',
+    source: { kind: 'url', url: 'http://127.0.0.1:4100/home' },
+    x: 0, y: 0, w: 390, h: 844,
+  };
+  const builtUrlOverride = buildExpandedSceneAndLink({
+    rawSourceScene: rawOldService,
+    sourceBoard: overriddenUrlBoard,
+    targetPath: '/orders',
+    element: { selector: '#go', text: '订单' },
+    existingIds: new Set(['home']),
+  });
+  assert.deepEqual(builtUrlOverride?.scene.source, { kind: 'url', url: 'http://127.0.0.1:4100/orders' });
+
+  // sourceBoard 缺失 source 时回退到 rawSourceScene.source
+  assert.deepEqual(resolveExpandableSource({ id: 'home' }, rawOldService), rawOldService.source);
+});
+
+test('executeAddScene / executeAddLink 完整接入 usePropertyHistory 撤销与重做闭环 (Refs #46)', async () => {
+  const state = {
+    canvas: {
+      schema: 'miyoo/0',
+      groups: [{ id: 'g1', title: '主流程', kind: 'flow' }],
+      scenes: [
+        { id: 'home', parent: 'g1', title: '首页', source: { kind: 'url', service: 'shop', path: '/home' } },
+        { id: 'existing-orders', parent: 'g1', title: '订单', source: { kind: 'url', service: 'shop', path: '/orders' } },
+      ],
+      links: [],
+    },
+    layout: { schema: 'miyoo/0', nodes: { home: { x: 0, y: 0 } } },
+    etags: { canvas: 'c1', layout: 'l1' },
+  };
+  let canvasVer = 1;
+  let layoutVer = 1;
+  const patchDocument = async (name, body) => {
+    if (name === 'canvas') {
+      if (body.op === 'addScene') {
+        state.canvas.scenes.push(structuredClone(body.scene));
+        if (body.link) state.canvas.links.push(structuredClone(body.link));
+      } else if (body.op === 'deleteScenes') {
+        const ids = new Set(body.ids);
+        state.canvas.scenes = state.canvas.scenes.filter(s => !ids.has(s.id));
+        state.canvas.links = state.canvas.links.filter(l => !ids.has(l.from) && !ids.has(l.to));
+      } else if (body.op === 'addLink') {
+        state.canvas.links.push(structuredClone(body.link));
+      } else if (body.op === 'deleteLinks') {
+        const ids = new Set(body.ids);
+        state.canvas.links = state.canvas.links.filter(l => !ids.has(l.id));
+      }
+      state.etags.canvas = `c${++canvasVer}`;
+      return { ok: true, data: structuredClone(state.canvas), etag: state.etags.canvas };
+    }
+    if (name === 'layout') {
+      for (const [id, value] of Object.entries(body.nodes ?? {})) {
+        if (value === null) delete state.layout.nodes[id];
+        else state.layout.nodes[id] = structuredClone(value);
+      }
+      state.etags.layout = `l${++layoutVer}`;
+      return { ok: true, data: structuredClone(state.layout), etag: state.etags.layout };
+    }
+    return { ok: false, status: 400 };
+  };
+
+  let hist = { past: [], future: [] };
+
+  // 1. 新增画板 + 锚点连线 + 布局坐标（含未落盘 sibling 锁定）
+  const addSceneOutcome = await executeAddScene({
+    data: state,
+    patchDocument,
+    scene: { id: 'page-detail', parent: 'g1', title: '详情', source: { kind: 'url', service: 'shop', path: '/detail' } },
+    link: { id: 'link-home-page-detail', from: 'home', to: 'page-detail', anchor: { selector: '#go' } },
+    layoutNodes: { 'page-detail': { x: 550, y: 0 }, 'existing-orders': { x: 1100, y: 0 } },
+    order: 10,
+  });
+  assert.equal(addSceneOutcome.ok, true);
+  hist = commitPropertyHistory(hist, addSceneOutcome.entry);
+  assert.equal(state.canvas.scenes.length, 3);
+  assert.equal(state.canvas.links.length, 1);
+  assert.deepEqual(state.layout.nodes['page-detail'], { x: 550, y: 0 });
+  assert.deepEqual(state.layout.nodes['existing-orders'], { x: 1100, y: 0 });
+  assert.deepEqual(restoredSceneIds(addSceneOutcome.entry, false), []);
+  assert.deepEqual(restoredSceneIds(addSceneOutcome.entry, true), ['page-detail']);
+
+  // 撤销 addScene：同时清理新画板、附带连线与新写入的布局节点
+  const undoScene = await executePropertyRestore({ entry: hist.past.at(-1), data: state, patchDocument, redo: false });
+  assert.equal(undoScene.ok, true);
+  hist = commitPropertyHistory(hist, hist.past.at(-1), false, 11);
+  assert.deepEqual(state.canvas.scenes.map(s => s.id), ['home', 'existing-orders']);
+  assert.equal(state.canvas.links.length, 0);
+  assert.equal(state.layout.nodes['page-detail'], undefined);
+  assert.equal(state.layout.nodes['existing-orders'], undefined);
+
+  // 重做 addScene：完整恢复新画板、附带连线与布局坐标
+  const redoScene = await executePropertyRestore({ entry: hist.future.at(-1), data: state, patchDocument, redo: true });
+  assert.equal(redoScene.ok, true);
+  hist = commitPropertyHistory(hist, hist.future.at(-1), true);
+  assert.deepEqual(state.canvas.scenes.map(s => s.id), ['home', 'existing-orders', 'page-detail']);
+  assert.deepEqual(state.canvas.links.map(l => l.id), ['link-home-page-detail']);
+  assert.deepEqual(state.layout.nodes['page-detail'], { x: 550, y: 0 });
+
+  // 2. 查重命中已有画板时单独新增连线（addLink）并验证撤销/重做
+  const addLinkOutcome = await executeAddLink({
+    data: state,
+    patchDocument,
+    link: { id: 'link-home-existing-orders', from: 'home', to: 'existing-orders', anchor: { selector: '#orders' } },
+    order: 20,
+  });
+  assert.equal(addLinkOutcome.ok, true);
+  assert.equal(state.canvas.links.length, 2);
+
+  const undoLink = await executePropertyRestore({ entry: addLinkOutcome.entry, data: state, patchDocument, redo: false });
+  assert.equal(undoLink.ok, true);
+  assert.deepEqual(state.canvas.links.map(l => l.id), ['link-home-page-detail']);
+
+  const redoLink = await executePropertyRestore({ entry: addLinkOutcome.entry, data: state, patchDocument, redo: true });
+  assert.equal(redoLink.ok, true);
+  assert.deepEqual(state.canvas.links.map(l => l.id), ['link-home-page-detail', 'link-home-existing-orders']);
+
+  // 3. 陈旧保护：若有额外连线依赖新画板，撤销 addScene 返回 stale 不误删
+  state.canvas.links.push({ id: 'extra-link', from: 'page-detail', to: 'existing-orders' });
+  const staleCheck = planPropertyRestore(addSceneOutcome.entry, state, false);
+  assert.deepEqual(staleCheck, { ok: false, reason: 'stale' });
+});
+
+test('runExpandSelectedElement 在异步探测完成后读取最新画布快照并经由 history 提交 (Refs #46)', async () => {
+  // 场景 A：探测期间外部新增了同路径画板（带 themeParam 差异），探测返回后应基于最新快照命中查重并调用 history.addLink
+  let resolveProbeA;
+  const probePromiseA = new Promise(resolve => { resolveProbeA = resolve; });
+  const homeBoard = { id: 'home', parent: 'g1', source: { kind: 'url', service: 'shop', path: '/home' }, x: 0, y: 0, w: 390, h: 844 };
+  const addedLinks = [];
+  const addedScenes = [];
+  const located = [];
+
+  let latestA = {
+    data: {
+      canvas: { scenes: [homeBoard], links: [] },
+      layout: { nodes: { home: { x: 0, y: 0 } } },
+      runtime: { services: [{ id: 'shop', themeVia: 'query', themeParam: 'theme' }] },
+      etags: { canvas: 'old-etag', layout: 'old-l' },
+    },
+    model: { boards: new Map([['home', homeBoard]]) },
+    scene: { id: 'g1', boards: [homeBoard], edges: [] },
+    styles: {
+      frame: { request: () => probePromiseA, state: { viewport: { w: 390, h: 844 } } },
+      element: { selector: '#go-detail', text: '查看详情', rect: { x: 10, y: 20, w: 100, h: 36 } },
+      selectedPage: { sceneId: 'home', route: '/home' },
+    },
+    history: {
+      addLink: async link => { addedLinks.push(link); return { ok: true }; },
+      addScene: async (scene, opts) => { addedScenes.push({ scene, opts }); return { ok: true }; },
+    },
+    locateBoard: (id, animate) => located.push({ id, animate }),
+    changeMode: () => {},
+    showTransientStatus: () => {},
+  };
+
+  const runningA = runExpandSelectedElement({
+    getLatest: () => latestA,
+    probeCommand: 'probeElementNavigation',
+    toLocalPosition: (_model, _board, pos) => pos,
+    formatWriteError: () => 'err',
+  });
+
+  // 探测尚在进行时，画布收到更新：/detail?theme=dark 画板已出现
+  const arrivedDetail = { id: 'detail-arrived', parent: 'g1', source: { kind: 'url', service: 'shop', path: '/detail?theme=dark' }, x: 550, y: 0, w: 390, h: 844 };
+  latestA = {
+    ...latestA,
+    data: {
+      ...latestA.data,
+      canvas: { scenes: [homeBoard, arrivedDetail], links: [] },
+      etags: { canvas: 'fresh-etag', layout: 'fresh-l' },
+    },
+    model: { boards: new Map([['home', homeBoard], ['detail-arrived', arrivedDetail]]) },
+    scene: { id: 'g1', boards: [homeBoard, arrivedDetail], edges: [] },
+  };
+
+  resolveProbeA({ status: 'captured', path: '/detail?theme=light', url: 'http://127.0.0.1:4100/detail?theme=light' });
+  const okA = await runningA;
+  assert.equal(okA, true);
+  assert.equal(addedScenes.length, 0, '探测期间已出现同路径画板时不得重复新建');
+  assert.equal(addedLinks.length, 1, '应通过 history.addLink 补充锚点连线');
+  assert.equal(addedLinks[0].to, 'detail-arrived');
+  assert.deepEqual(located, [{ id: 'detail-arrived', animate: true }]);
+
+  // 场景 B：探测期间右侧空位被新画板占住，探测返回后应基于最新快照避让落位并经由 history.addScene 提交
+  let resolveProbeB;
+  const probePromiseB = new Promise(resolve => { resolveProbeB = resolve; });
+  const focusedIds = [];
+  let latestB = {
+    data: {
+      canvas: { scenes: [homeBoard], links: [] },
+      layout: { nodes: { home: { x: 0, y: 0 } } },
+      runtime: { services: [{ id: 'shop', themeVia: 'query', themeParam: 'theme' }] },
+      etags: { canvas: 'c-old', layout: 'l-old' },
+    },
+    model: { boards: new Map([['home', homeBoard]]) },
+    scene: { id: 'g1', boards: [homeBoard], edges: [] },
+    styles: {
+      frame: { request: () => probePromiseB, state: { viewport: { w: 390, h: 844 } } },
+      element: { selector: '#go-orders', text: '订单列表' },
+      selectedPage: { sceneId: 'home', route: '/home' },
+    },
+    history: {
+      addLink: async link => { addedLinks.push(link); return { ok: true }; },
+      addScene: async (scene, opts) => { addedScenes.push({ scene, opts }); return { ok: true }; },
+    },
+    locateBoard: () => {},
+    changeMode: () => {},
+    showTransientStatus: () => {},
+  };
+
+  const runningB = runExpandSelectedElement({
+    getLatest: () => latestB,
+    onPendingFocus: id => focusedIds.push(id),
+    probeCommand: 'probeElementNavigation',
+    toLocalPosition: (_model, _board, pos) => pos,
+    formatWriteError: () => 'err',
+  });
+
+  // 探测进行中：右侧 (550, 0) 位置出现新占位画板
+  const blocker = { id: 'blocker', parent: 'g1', source: { kind: 'url', service: 'shop', path: '/other' }, x: 550, y: 0, w: 390, h: 844 };
+  latestB = {
+    ...latestB,
+    data: {
+      ...latestB.data,
+      canvas: { scenes: [homeBoard, blocker], links: [] },
+      layout: { nodes: { home: { x: 0, y: 0 }, blocker: { x: 550, y: 0 } } },
+      etags: { canvas: 'c-fresh', layout: 'l-fresh' },
+    },
+    model: { boards: new Map([['home', homeBoard], ['blocker', blocker]]) },
+    scene: { id: 'g1', boards: [homeBoard, blocker], edges: [] },
+  };
+
+  resolveProbeB({ status: 'captured', path: '/orders?theme=dark', url: 'http://127.0.0.1:4100/orders?theme=dark' });
+  const okB = await runningB;
+  assert.equal(okB, true);
+  assert.equal(addedScenes.length, 1);
+  assert.equal(addedScenes[0].scene.source.path, '/orders');
+  assert.deepEqual(addedScenes[0].opts.layoutNodes[addedScenes[0].scene.id], { x: 550, y: 844 + 44 + 120 });
+  assert.deepEqual(focusedIds, [addedScenes[0].scene.id]);
 });

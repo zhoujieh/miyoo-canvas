@@ -11,6 +11,8 @@ import { projectUrl } from '../canvas/project-path.mjs';
 import {
   commitPropertyHistory,
   executeAddElement,
+  executeAddLink,
+  executeAddScene,
   executeBatchDelete,
   executeBatchPropertyCommit,
   executeDeleteElements,
@@ -55,6 +57,8 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   const busy = useRef(false);
   const historyRef = useRef(history);
   historyRef.current = history;
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const elementsRef = useRef(data?.canvas?.elements ?? []);
   elementsRef.current = data?.canvas?.elements ?? [];
   const prevHistoryRef = useRef(history);
@@ -191,6 +195,28 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function addLink(link) {
+    return runCommit(
+      () => executeAddLink({ data: dataRef.current, patchDocument, link, order: historyOrder() }),
+      '连线创建失败。',
+    );
+  }
+
+  function addScene(scene, { link = null, layoutNodes = null } = {}) {
+    return runCommit(
+      () => executeAddScene({
+        data: dataRef.current,
+        patchDocument,
+        scene,
+        link,
+        layoutNodes,
+        getLayoutEtag: () => dataRef.current?.etags?.layout ?? null,
+        order: historyOrder(),
+      }),
+      '画板已创建，但保存位置失败。',
+    );
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -220,7 +246,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, restore, report: result => setNotice(writeMessage(result)),
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, addLink, addScene, restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };

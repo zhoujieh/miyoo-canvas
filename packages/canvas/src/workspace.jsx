@@ -523,7 +523,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   </>;
   const statusToast = browserStatus || directPromptToast;
 
-  const expandBoard = useExpandBoard({ data, model, scene, styles, patchDocument, locateBoard, changeMode, showTransientStatus });
+  const expandBoard = useExpandBoard({ data, model, scene, styles, history, patchDocument, locateBoard, changeMode, showTransientStatus });
 
   const inspector = mode === 'edit' && styles.element
     ? <StyleInspector styles={styles} notice={fileError || styles.notice}

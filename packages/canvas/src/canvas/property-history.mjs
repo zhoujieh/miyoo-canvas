@@ -1,7 +1,13 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
 import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
+import {
+  executeAddLink,
+  executeAddScene,
+  planAddLinkRestore,
+  planAddSceneRestore,
+} from '../flow/expand-board-model.mjs';
 
-export { executeDeleteLinks };
+export { executeAddLink, executeAddScene, executeDeleteLinks };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -56,6 +62,9 @@ export function restoredSceneIds(entry, redo = false) {
   }
   if (entry.kind === 'deleteScenes' || entry.kind === 'deleteMixed') {
     return redo ? [] : (entry.scenes ?? []).map(item => item?.item?.id).filter(Boolean);
+  }
+  if (entry.kind === 'addScene') {
+    return redo ? (entry.scene?.id ? [entry.scene.id] : []) : [];
   }
   return entry.target?.scene ? [entry.target.scene] : [];
 }
@@ -206,6 +215,9 @@ export function planPropertyRestore(entry, data, redo = false) {
     }
     return { ok: true, canvasBody: { scenes }, layoutNodes };
   }
+
+  if (entry.kind === 'addLink') return planAddLinkRestore(entry, data, redo);
+  if (entry.kind === 'addScene') return planAddSceneRestore(entry, data, redo, layoutNodes);
 
   if (entry.kind === 'deleteScenes') {
     if (!Array.isArray(entry.scenes) || !entry.scenes.length) return { ok: false, reason: 'missing' };

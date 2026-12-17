@@ -255,6 +255,9 @@ try {
     await waitFor(async () => Boolean((await readLayout()).nodes?.[ordersScene.id]), '新 /orders 画板应落位');
     const layoutAfterOrders = await readLayout();
     assert.ok(layoutAfterOrders.nodes[ordersScene.id].y > layoutAfterOrders.nodes[detailScene.id].y + 420, '右侧被占时应向下错位不重叠');
+    await waitFor(() => b.evaluate(() => !document.querySelector('.canvas-style-inspector')), '新建 /orders 画板后应退出编辑态');
+    await b.wait(`[data-board="${ordersScene.id}"] iframe[data-miyoo-bridge="ready"]`);
+    await sleep(250);
 
     // 5. 非跳转按钮兜底：提示「当前元素未触发页面跳转」，不新建画板
     await cmdSelectInHome('#tab-toggle');
@@ -270,12 +273,35 @@ try {
     await waitFor(() => b.evaluate(() => document.body.textContent.includes('不支持展开跨域或不安全协议链接')), '跨域跳转应给出安全拦截提示');
     const canvasAfterCross = await readCanvas();
     assert.equal(canvasAfterCross.scenes.length, 3, '跨域跳转不应新建画板');
+    await exitEditMode();
+
+    // 7. 撤销/重做闭环：Cmd+Z 干净撤回新建的 /orders 画板、连线与布局坐标，Cmd+Shift+Z 完整恢复
+    const mod = process.platform === 'darwin' ? 4 : 2;
+    const shift = 8;
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await waitFor(async () => {
+      const doc = await readCanvas();
+      const lay = await readLayout();
+      return doc.scenes.length === 2 && doc.links.length === 1 && !lay.nodes?.[ordersScene.id];
+    }, 'Cmd+Z 应撤回新建的 /orders 画板、锚点连线与布局节点');
+    await waitFor(() => b.evaluate(id => !document.querySelector(`[data-board="${id}"]`), ordersScene.id), '撤回后 /orders 画板 DOM 应移除');
+    await sleep(100);
+
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod | shift });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod | shift });
+    await waitFor(async () => {
+      const doc = await readCanvas();
+      const lay = await readLayout();
+      return doc.scenes.length === 3 && doc.links.length === 2 && Boolean(lay.nodes?.[ordersScene.id]);
+    }, 'Cmd+Shift+Z 应恢复新建的 /orders 画板、锚点连线与布局节点');
+    await b.wait(`[data-board="${ordersScene.id}"]`);
 
     // 验证源画板始终停留在 /home 未被污染
     const homeStillReady = await b.evaluate(() => Boolean(document.querySelector('[data-board="board-home"] iframe[data-miyoo-bridge="ready"]')));
     assert.equal(homeStillReady, true, '源画板应保持连接并停留在原页');
     assert.deepEqual(errors, [], `不应产生运行时异常: ${errors.join('; ')}`);
-    console.log('实测 一键展开为新画板 E2E 全部通过（过滤显示、静态链接新建、SPA 查重、右侧顺延、非跳转提示与跨域拦截）');
+    console.log('实测 一键展开为新画板 E2E 全部通过（过滤显示、静态链接新建、SPA 查重、右侧顺延、非跳转提示、跨域拦截与撤销/重做闭环）');
   });
 } finally {
   await app.close();
