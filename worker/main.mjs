@@ -220,7 +220,7 @@ async function hasValidCanvasProject(projectDir) {
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.3.4";
+var RUNTIME_VERSION = "0.4.0";
 
 // ../server/src/control.mjs
 var RECENT_PROJECTS_VERSION = 1;
@@ -1400,7 +1400,7 @@ function formatStatusBarState({
   if (running && updateAvailable) {
     return {
       id: "miyoo-status",
-      text: "MiYoo \u25CF \xB7 \u6709\u65B0\u7248",
+      text: "MiYoo \xB7 \u6709\u65B0\u7248",
       tone: "accent",
       tooltip: `\u53D1\u73B0\u65B0\u7248\u672C v${latestVersion}\uFF08\u5F53\u524D v${currentVersion}\uFF09\xB7 \u70B9\u51FB\u67E5\u770B\u66F4\u65B0\u5185\u5BB9\u6216\u4E00\u952E\u66F4\u65B0`
     };
@@ -1408,14 +1408,14 @@ function formatStatusBarState({
   if (running) {
     return {
       id: "miyoo-status",
-      text: "MiYoo \u25CF",
+      text: "MiYoo",
       tone: "success",
       tooltip: `MiYoo v${ver} \xB7 \u8FD0\u884C\u4E2D\uFF08${label}\uFF09\xB7 \u70B9\u51FB\u67E5\u770B\u72B6\u6001\u6216\u68C0\u67E5\u66F4\u65B0`
     };
   }
   return {
     id: "miyoo-status",
-    text: "MiYoo \u25CB",
+    text: "MiYoo",
     tone: "warning",
     tooltip: updateAvailable ? `MiYoo \u672A\u8FD0\u884C\uFF08\u7AEF\u53E3 ${port}\uFF09\xB7 \u70B9\u51FB\u6253\u5F00\u9762\u677F\u542F\u52A8\uFF08\u6709\u65B0\u7248 v${latestVersion}\uFF09` : `MiYoo \u672A\u8FD0\u884C\uFF08\u7AEF\u53E3 ${port}\uFF09\xB7 \u70B9\u51FB\u6253\u5F00\u9762\u677F\u542F\u52A8`
   };
