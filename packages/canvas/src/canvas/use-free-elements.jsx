@@ -14,6 +14,7 @@ import {
   initialTextSize,
   MAX_FREE_TEXT_LENGTH,
   MIN_FREE_TEXT_HEIGHT,
+  oneLineTextHeight,
   MIN_FREE_TEXT_WIDTH,
   resizeFreeElement,
   resolvePasteWorldPoint,
@@ -77,7 +78,7 @@ function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
   host.appendChild(mirror);
   const measured = mirror.getBoundingClientRect().height || mirror.scrollHeight;
   mirror.remove();
-  return computeAutoTextHeight(measured, { minH: MIN_FREE_TEXT_HEIGHT });
+  return computeAutoTextHeight(measured, { minH: oneLineTextHeight(fontSize) });
 }
 
 export function useFreeElements({
@@ -200,7 +201,7 @@ export function useFreeElements({
       x,
       y,
       w: DEFAULT_FREE_TEXT_WIDTH,
-      h: MIN_FREE_TEXT_HEIGHT,
+      h: oneLineTextHeight(),
     };
     setDraftElement(draft);
     setEditingElementId(id);
@@ -314,7 +315,7 @@ export function useFreeElements({
           lockAspect: g.lockAspect,
           widthOnly: isText,
           minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
-          minH: isText ? MIN_FREE_TEXT_HEIGHT : 24,
+          minH: isText ? oneLineTextHeight(g.element.fontSize) : 24,
           measureHeight: isText
             ? nextW => measureTextBoxHeight(g.element.text, nextW, g.element.fontSize ?? 16, area.current)
             : undefined,
@@ -383,7 +384,7 @@ export function useFreeElements({
         lockAspect: g.element.kind === 'image',
         widthOnly: isText,
         minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
-        minH: isText ? MIN_FREE_TEXT_HEIGHT : 24,
+        minH: isText ? oneLineTextHeight(g.element.fontSize) : 24,
         measureHeight: isText
           ? nextW => measureTextBoxHeight(g.element.text, nextW, g.element.fontSize ?? 16, area.current)
           : undefined,

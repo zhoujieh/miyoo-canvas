@@ -8,6 +8,9 @@ import {
   initialImageSize,
   initialTextSize,
   DEFAULT_FREE_TEXT_WIDTH,
+  clampFontSize,
+  oneLineTextHeight,
+  FREE_FONT_SIZE_PRESETS,
   MIN_FREE_TEXT_HEIGHT,
   resizeFreeElement,
   resolvePasteWorldPoint,
@@ -383,4 +386,34 @@ test('文本元素高度自适应纯计算、仅调宽缩放与编辑同步还�
   assert.equal(redo.ok, true);
   assert.deepEqual(redo.canvasBody, { op: 'updateElement', id: 'txt-1', changes: { text: '更长的一段自动换行文本内容' } });
   assert.deepEqual(redo.layoutNodes, { 'txt-1': { h: 92 } });
+});
+
+test('文本单行高度按字号×行高+上下内边距计算，随字号重算；编辑态最小高度即一行', () => {
+  assert.equal(oneLineTextHeight(16), 32);
+  assert.equal(oneLineTextHeight(8), Math.ceil(8 * 1.45) + 8);
+  assert.equal(oneLineTextHeight(96), Math.ceil(96 * 1.45) + 8);
+  assert.ok(oneLineTextHeight(32) > oneLineTextHeight(16), '字号变大单行高度同步变大');
+  assert.equal(oneLineTextHeight(undefined), 32, '缺省字号按 16');
+  assert.equal(oneLineTextHeight(1000), oneLineTextHeight(256), '超范围字号先夹取');
+  // 初始一行：测得 0 / 一行内容时都不会撑成两行（最小高度 = 一行）
+  assert.equal(computeAutoTextHeight(0, { minH: oneLineTextHeight(16) }), 32);
+  assert.equal(computeAutoTextHeight(31.2, { minH: oneLineTextHeight(16) }), 32);
+});
+
+test('内容行数变化时高度同步：两行测量值撑高，删回一行缩回最小一行', () => {
+  const lineH = Math.ceil(16 * 1.45);
+  const minH = oneLineTextHeight(16);
+  const oneLine = computeAutoTextHeight(lineH + 8, { minH });
+  const twoLines = computeAutoTextHeight(lineH * 2 + 8, { minH });
+  assert.ok(twoLines > oneLine);
+  assert.equal(computeAutoTextHeight(lineH + 8, { minH }), oneLine, '删除内容后高度缩回');
+});
+
+test('字号夹取到 8–256 并取整，非法值回退 16；预设均在范围内', () => {
+  assert.equal(clampFontSize(7), 8);
+  assert.equal(clampFontSize(257), 256);
+  assert.equal(clampFontSize(12.6), 13);
+  assert.equal(clampFontSize('abc'), 16);
+  assert.equal(clampFontSize(null), 16);
+  assert.ok(FREE_FONT_SIZE_PRESETS.every(size => clampFontSize(size) === size));
 });

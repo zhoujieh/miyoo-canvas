@@ -4,6 +4,28 @@ export const MAX_FREE_TEXT_LENGTH = 20000;
 export const DEFAULT_FREE_TEXT_WIDTH = 800;
 export const MIN_FREE_TEXT_WIDTH = 48;
 export const MIN_FREE_TEXT_HEIGHT = 32;
+export const FREE_TEXT_LINE_HEIGHT = 1.45;
+export const FREE_TEXT_PADDING = 4;
+export const DEFAULT_FREE_FONT_SIZE = 16;
+export const MIN_FREE_FONT_SIZE = 8;
+export const MAX_FREE_FONT_SIZE = 256;
+export const FREE_FONT_SIZE_PRESETS = [12, 14, 16, 18, 20, 24, 32, 48, 64, 96];
+
+/**
+ * 字号夹取到 schema 范围 8–256（取整）；非数字回退默认 16。
+ */
+export function clampFontSize(value) {
+  const numeric = value === null || value === '' || value === undefined ? Number.NaN : Number(value);
+  if (!Number.isFinite(numeric)) return DEFAULT_FREE_FONT_SIZE;
+  return Math.min(MAX_FREE_FONT_SIZE, Math.max(MIN_FREE_FONT_SIZE, Math.round(numeric)));
+}
+
+/**
+ * 单行文本框高度：字号 × 行高 向上取整 + 上下内边距。编辑态与展示态共用，保证初始即一行。
+ */
+export function oneLineTextHeight(fontSize = DEFAULT_FREE_FONT_SIZE) {
+  return Math.ceil(clampFontSize(fontSize) * FREE_TEXT_LINE_HEIGHT) + 2 * FREE_TEXT_PADDING;
+}
 
 /**
  * 裁剪超长自由文本到服务端与 Schema 一致的长度上限。

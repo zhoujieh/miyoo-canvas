@@ -908,8 +908,7 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   cursor: text;
   user-select: text;
 }
-.canvas-free-element[data-element-selected="true"],
-.canvas-free-element[data-element-editing="true"] {
+.canvas-free-element[data-element-selected="true"]:not([data-element-editing="true"]) {
   outline: 1.5px solid var(--colors-inspect);
   outline-offset: 1px;
 }
@@ -917,7 +916,7 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   width: 100%;
   min-height: 100%;
   height: auto;
-  padding: var(--spacing-xs);
+  padding: 4px;
   box-sizing: border-box;
   color: var(--colors-text);
   line-height: 1.45;
@@ -928,13 +927,15 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .canvas-free-text-editor {
   display: block;
   width: 100%;
-  min-height: 100%;
-  padding: var(--spacing-xs);
+  min-height: 0;
+  margin: 0;
+  padding: 4px;
   box-sizing: border-box;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--colors-text);
+  caret-color: var(--colors-text);
   font: inherit;
   line-height: 1.45;
   white-space: pre-wrap;

@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { computeAutoTextHeight } from './free-elements-model.mjs';
+import { computeAutoTextHeight, oneLineTextHeight } from './free-elements-model.mjs';
 import { projectUrl } from './project-path.mjs';
 
 const cornerHandles = ['nw', 'ne', 'sw', 'se'];
@@ -41,7 +41,7 @@ export const FreeElementNode = memo(function FreeElementNode({
     const node = textareaRef.current;
     if (!node) return;
     node.style.height = 'auto';
-    const nextH = computeAutoTextHeight(node.scrollHeight);
+    const nextH = computeAutoTextHeight(node.scrollHeight, { minH: oneLineTextHeight(element.fontSize) });
     node.style.height = `${nextH}px`;
     setEditorHeight(prev => (prev === nextH ? prev : nextH));
   }, [draft, editing, element.fontSize, element.kind, element.w]);
@@ -94,8 +94,8 @@ export const FreeElementNode = memo(function FreeElementNode({
             className="canvas-free-text-editor nodrag"
             data-testid="free-text-editor"
             aria-label="编辑画布文本"
+            rows={1}
             value={draft}
-            placeholder="输入文字…"
             onChange={event => setDraft(event.target.value)}
             onPointerDown={event => event.stopPropagation()}
             onKeyDown={event => {
