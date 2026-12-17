@@ -78,6 +78,27 @@ try {
       return Math.abs(r[0] - originalRect[0]) < 1.5 && Math.abs(r[1] - originalRect[1]) < 1.5;
     }, '乐观位置回退到服务端真值', 5000);
     assert.deepEqual(await readNode(), original, '409 后落盘位置未变');
+    // 失败提示不会被紧接着的下一次保存开头清掉：此时再拖一次（保存会成功），提示在保存成功前仍在
+    await b.evaluate(() => {
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        if (String(init?.method).toUpperCase() === 'PATCH' && String(input).includes('/api/layout')) {
+          await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        return nativeFetch(input, init);
+      };
+    });
+    await drag(30, 0);
+    await sleep(150);
+    assert.ok((await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? '')).includes('已恢复原位'), '失败提示在下一次保存成功前保留');
+    await waitFor(async () => (await readNode()).x !== original.x, '下一次成功保存落盘', 5000);
+    await waitFor(async () => !(await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? '')), '成功保存后提示清除', 5000);
+    // 还原，进入撤销排队场景
+    await b.focus('.canvas-plane');
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await waitFor(async () => (await readNode()).x === original.x, '还原到原位', 5000);
+    await sleep(600);
 
     // 2) 保存进行中立刻撤销不被吞：PATCH 延迟 500ms，拖动后 100ms 内 Cmd+Z，最终回到原位
     await b.evaluate(() => {

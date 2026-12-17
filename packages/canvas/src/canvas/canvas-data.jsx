@@ -50,6 +50,13 @@ export function useBoardMoves(data, model, patchDocument) {
   const restoreRef = useRef(null);
   const { layout, etags } = data;
 
+  // 失败提示保留到下一次成功手势或 8 秒后自动消失，不被后续保存开头清掉。
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   function fitsMany(updates) {
     const nodes = { ...layout?.nodes };
     for (const { id, target } of updates) {
@@ -81,7 +88,6 @@ export function useBoardMoves(data, model, patchDocument) {
   async function persist(entry, etag, redo) {
     inflight.current += 1;
     setPending(true);
-    setNotice('');
     try {
       const nodes = entry.kind === 'batch'
         ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
@@ -96,6 +102,7 @@ export function useBoardMoves(data, model, patchDocument) {
         setNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
         return;
       }
+      setNotice('');
       const next = setBoardMove(historyRef.current, entry, redo, historyOrder());
       historyRef.current = next;
       setHistory(next);
