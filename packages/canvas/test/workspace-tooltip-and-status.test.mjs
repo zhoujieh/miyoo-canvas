@@ -55,7 +55,7 @@ test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tool
   assert.match(tooltipMatch[0], /\balignment="center"/);
 });
 
-test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格选中抓手、具备路径动画且统一全局 Tooltip', async () => {
+test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格选中抓手、不再具备路径动画且统一全局 Tooltip', async () => {
   const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
   const { WorkspaceHeader, ScenePanelHeader } = await loadComponent('src/workspace/workspace-header.jsx');
   const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
@@ -90,7 +90,8 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(markup, /data-glyph="Hand"/);
   assert.match(markup, /data-glyph="MousePointer2"/);
   assert.equal(/data-glyph="PaintbrushVertical"/.test(markup), false, '右侧工具栏不得出现 PaintbrushVertical');
-  assert.equal((markup.match(/ui-path-glyph/g) ?? []).length, 7, '右侧工具栏 7 个图标均应接入 PathGlyph 路径动画');
+  assert.equal((markup.match(/ui-path-glyph/g) ?? []).length, 0, '右侧工具栏不应再接入 PathGlyph 路径动画');
+  assert.equal((markup.match(/canvas-dock-slot/g) ?? []).length, 7, '右侧工具栏 7 个按钮均应包裹在 Dock 槽位中');
 
   const spaceMarkup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
     onZoomCommand: () => {},
