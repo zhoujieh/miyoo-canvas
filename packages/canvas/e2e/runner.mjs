@@ -36,6 +36,7 @@ export const SCRIPTS = [
   { file: 'free-elements.mjs', tier: 'canvas' },
   { file: 'free-text-commit.mjs', tier: 'canvas' },
   { file: 'fast-drag.mjs', tier: 'canvas' },
+  { file: 'layout-save-recovery.mjs', tier: 'canvas' },
   { file: 'annotations.mjs', tier: 'canvas' },
   { file: 'floating-panel-visibility.mjs', tier: 'canvas' },
   { file: 'canvas-bg-context-menu.mjs', tier: 'canvas' },

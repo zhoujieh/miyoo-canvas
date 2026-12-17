@@ -46,6 +46,8 @@ export function useBoardMoves(data, model, patchDocument) {
   const [pending, setPending] = useState(false);
   const inflight = useRef(0);
   const historyRef = useRef(history);
+  const lastSave = useRef(Promise.resolve());
+  const restoreRef = useRef(null);
   const { layout, etags } = data;
 
   function fitsMany(updates) {
@@ -70,7 +72,13 @@ export function useBoardMoves(data, model, patchDocument) {
   }
 
   // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
-  async function save(entry, etag, redo) {
+  function save(entry, etag, redo) {
+    const request = persist(entry, etag, redo);
+    lastSave.current = Promise.allSettled([lastSave.current, request]);
+    return request;
+  }
+
+  async function persist(entry, etag, redo) {
     inflight.current += 1;
     setPending(true);
     setNotice('');
@@ -157,9 +165,13 @@ export function useBoardMoves(data, model, patchDocument) {
   }
 
   function restore(redo) {
-    const entry = (redo ? history.future : history.past).at(-1);
+    if (inflight.current > 0) {
+      // 保存中立刻撤销/重做：排到当前保存之后再执行（此时历史才包含刚保存的这一步），不吞。
+      void lastSave.current.then(() => new Promise(resolve => setTimeout(resolve, 50))).then(() => restoreRef.current?.(redo));
+      return true;
+    }
+    const entry = (redo ? historyRef.current.future : historyRef.current.past).at(-1);
     if (!entry) return false;
-    if (inflight.current > 0) return true;
     if (entry.freeElement) {
       const node = layout?.nodes?.[entry.id];
       const expected = redo ? entry.before : entry.after;
@@ -191,6 +203,7 @@ export function useBoardMoves(data, model, patchDocument) {
     return true;
   }
 
+  restoreRef.current = restore;
   return { move, moveBatch, moveElement, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
     rect: id => elementRect(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };

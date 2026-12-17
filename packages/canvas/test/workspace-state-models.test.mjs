@@ -189,6 +189,7 @@ test('panel-toggles-model: 场景栏开关、浮层动作、Escape 决策与撤�
   });
 
   assert.equal(resolveCanvasRestoreTarget({ historyPending: true }), 'busy');
+  assert.equal(resolveCanvasRestoreTarget({ boardMovesPending: true }), 'boardMoves', '保存中撤销交给 boardMoves 排队执行');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: undefined, hasStyleElement: true, mode: 'edit' }), 'styles');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: undefined, hasStyleElement: true, mode: 'preview' }), 'history');
   assert.equal(resolveCanvasRestoreTarget({ boardMovesOrder: 5, historyOrder: 3 }), 'boardMoves');

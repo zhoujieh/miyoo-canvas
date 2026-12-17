@@ -65,7 +65,9 @@ export function resolveCanvasRestoreTarget({
   hasStyleElement = false,
   mode = 'preview',
 } = {}) {
-  if (historyPending || boardMovesPending) return 'busy';
+  if (historyPending) return 'busy';
+  // 画板/自由元素保存进行中：撤销/重做交给 boardMoves 排到保存之后执行，不吞。
+  if (boardMovesPending) return 'boardMoves';
   if (boardMovesOrder === undefined) {
     return hasStyleElement && mode === 'edit' ? 'styles' : 'history';
   }
