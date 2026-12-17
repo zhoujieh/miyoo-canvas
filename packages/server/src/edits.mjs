@@ -12,6 +12,8 @@ const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 
 const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const elementFields = ['id', 'kind', 'scene', 'text', 'fontSize', 'color', 'src', 'alt', 'naturalWidth', 'naturalHeight'];
+const elementPatchFields = ['scene', 'text', 'fontSize', 'color', 'src', 'alt', 'naturalWidth', 'naturalHeight'];
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
 const annotationFields = ['id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
   'route', 'device', 'scrollY', 'sceneTitle'];
@@ -178,8 +180,35 @@ function resolveRestoredItems(entries, list, existingIds, at) {
   }
 }
 
+function validateElement(element, at) {
+  requireObject(element, elementFields, at, true);
+  requireId(element.id, at + '/id');
+  if (element.kind !== 'text' && element.kind !== 'image') {
+    reject(422, 'PATCH_INVALID', at + '/kind', '自由元素类型必须是 text 或 image');
+  }
+  if (element.kind === 'text' && typeof element.text !== 'string') {
+    reject(422, 'PATCH_INVALID', at + '/text', '文本元素缺少 text 字段');
+  }
+  if (element.kind === 'image' && (typeof element.src !== 'string' || !element.src)) {
+    reject(422, 'PATCH_INVALID', at + '/src', '图片元素缺少 src 字段');
+  }
+  if (Object.hasOwn(element, 'fontSize') && !(Number.isFinite(element.fontSize) && element.fontSize >= 8 && element.fontSize <= 256)) {
+    reject(422, 'STRUCTURE_INVALID', at + '/fontSize', '字号必须在 8 到 256 之间');
+  }
+}
+
+function collectCanvasIds(data) {
+  const existingIds = new Set();
+  for (const type of ['groups', 'pages', 'scenes', 'links', 'elements']) {
+    for (const entry of data[type] ?? []) {
+      if (entry?.id) existingIds.add(entry.id);
+    }
+  }
+  return existingIds;
+}
+
 function editCanvas(data, body) {
-  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'scenes', 'op', 'ids', 'links', 'variants'], '/canvas.json');
+  requireObject(body, ['scene', 'link', 'changes', 'defaults', 'scenes', 'op', 'ids', 'links', 'variants', 'element', 'elements', 'id'], '/canvas.json');
   const hasScene = Object.hasOwn(body, 'scene');
   const hasLink = Object.hasOwn(body, 'link');
   const hasDefaults = Object.hasOwn(body, 'defaults');
@@ -187,7 +216,7 @@ function editCanvas(data, body) {
   const hasOp = Object.hasOwn(body, 'op');
 
   if (hasOp) {
-    if (hasScene || hasLink || hasDefaults || Object.hasOwn(body, 'changes')) {
+    if (hasScene || hasLink || hasDefaults || (Object.hasOwn(body, 'changes') && body.op !== 'updateElement')) {
       reject(422, 'PATCH_INVALID', '/canvas.json', '批量操作不能与单目标修改混用');
     }
     if (body.op === 'deleteScenes') {
@@ -228,12 +257,7 @@ function editCanvas(data, body) {
         reject(422, 'STRUCTURE_INVALID', '/canvas.json/links', '现有连线列表格式无效');
       }
       data.scenes ??= [];
-      const existingIds = new Set();
-      for (const type of ['groups', 'pages', 'scenes', 'links']) {
-        for (const entry of data[type] ?? []) {
-          if (entry?.id) existingIds.add(entry.id);
-        }
-      }
+      const existingIds = collectCanvasIds(data);
       resolveRestoredItems(body.scenes, data.scenes, existingIds, '/canvas.json/scenes');
       if (Object.hasOwn(body, 'links')) {
         data.links ??= [];
@@ -249,6 +273,69 @@ function editCanvas(data, body) {
           if (target) target.variantOf = entry.variantOf;
         }
       }
+      return;
+    }
+    if (body.op === 'addElement') {
+      requireObject(body, ['op', 'element'], '/canvas.json');
+      if (data.elements !== undefined && !Array.isArray(data.elements)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/elements', '现有元素列表格式无效');
+      }
+      validateElement(body.element, '/canvas.json/elements');
+      const existingIds = collectCanvasIds(data);
+      if (existingIds.has(body.element.id)) {
+        reject(422, 'ID_DUPLICATE', '/canvas.json/elements/id', '内容 ID 重复');
+      }
+      data.elements ??= [];
+      data.elements.push(structuredClone(body.element));
+      return;
+    }
+    if (body.op === 'updateElement') {
+      requireObject(body, ['op', 'id', 'changes'], '/canvas.json');
+      requireId(body.id, '/canvas.json/elements');
+      requireObject(body.changes, elementPatchFields, '/canvas.json/elements', true);
+      if (data.elements !== undefined && !Array.isArray(data.elements)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/elements', '现有元素列表格式无效');
+      }
+      const target = data.elements?.find(item => item?.id === body.id);
+      if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/elements', '目标已不存在');
+      if (Object.hasOwn(body.changes, 'fontSize') && body.changes.fontSize !== null &&
+          !(Number.isFinite(body.changes.fontSize) && body.changes.fontSize >= 8 && body.changes.fontSize <= 256)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/elements/fontSize', '字号必须在 8 到 256 之间');
+      }
+      assignFields(target, body.changes);
+      return;
+    }
+    if (body.op === 'deleteElements') {
+      requireObject(body, ['op', 'ids'], '/canvas.json');
+      if (!Array.isArray(body.ids) || !body.ids.length) {
+        reject(422, 'PATCH_INVALID', '/canvas.json/elements', '请指定要删除的元素 ID');
+      }
+      if (data.elements !== undefined && !Array.isArray(data.elements)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/elements', '现有元素列表格式无效');
+      }
+      const deletedIds = new Set();
+      for (const id of body.ids) {
+        requireId(id, '/canvas.json/elements');
+        deletedIds.add(id);
+      }
+      const existing = new Set((data.elements ?? []).map(item => item?.id).filter(Boolean));
+      for (const id of deletedIds) {
+        if (!existing.has(id)) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/elements', '目标已不存在');
+      }
+      data.elements = (data.elements ?? []).filter(item => !deletedIds.has(item?.id));
+      return;
+    }
+    if (body.op === 'restoreElements') {
+      requireObject(body, ['op', 'elements'], '/canvas.json');
+      if (!Array.isArray(body.elements) || !body.elements.length) {
+        reject(422, 'PATCH_INVALID', '/canvas.json/elements', '请指定要恢复的元素列表');
+      }
+      if (data.elements !== undefined && !Array.isArray(data.elements)) {
+        reject(422, 'STRUCTURE_INVALID', '/canvas.json/elements', '现有元素列表格式无效');
+      }
+      data.elements ??= [];
+      const existingIds = collectCanvasIds(data);
+      resolveRestoredItems(body.elements, data.elements, existingIds, '/canvas.json/elements');
       return;
     }
     reject(422, 'PATCH_INVALID', '/canvas.json', '画布操作无效');

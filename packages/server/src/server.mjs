@@ -29,6 +29,7 @@ import {
   resolveProjectLocation,
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
+import { uploadCanvasAsset } from './assets.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { collectBoundAgents, createOrcaHostAdapter, extractOrcaSessionTitle } from './host-wakeup.mjs';
@@ -666,6 +667,12 @@ export async function start(options = {}) {
       return json(response, status, body, headers);
     }
     if (subpath === '/api/annotations/media') return await rt.media.handle(request, response, origin);
+    if (subpath === '/api/assets') {
+      const { status, body, headers } = await uploadCanvasAsset(request, {
+        projectDir: meta.projectDir, descDir: rt.descDir, origin,
+      });
+      return json(response, status, body, headers);
+    }
     if (subpath === '/api/presence' || subpath.startsWith('/api/presence/')) {
       const leaseToken = request.headers['x-miyoo-agent-token'];
       const tokenAgent = leaseToken !== undefined ? rt.events.agents.getByLeaseToken(leaseToken) : null;
