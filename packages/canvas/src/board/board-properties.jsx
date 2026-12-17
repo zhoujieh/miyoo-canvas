@@ -8,6 +8,7 @@ import {
   executeBatchDelete,
   executeBatchPropertyCommit,
   executeDeleteElements,
+  executeDeleteMixed,
   executePropertyCommit,
   executePropertyRestore,
   executeUpdateElement,
@@ -117,6 +118,13 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function deleteMixed(sceneIds, elementIds) {
+    return runCommit(
+      () => executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order: historyOrder() }),
+      '选中内容已删除，但清理布局失败。',
+    );
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -146,7 +154,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, restore, report: result => setNotice(writeMessage(result)),
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };

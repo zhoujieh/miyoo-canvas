@@ -69,7 +69,7 @@ export function useSelectionMode({
   }, [selectedBoardIds, model.boards, board]);
 
   const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
-    if (entry?.kind !== 'deleteScenes') return;
+    if (entry?.kind !== 'deleteScenes' && entry?.kind !== 'deleteMixed') return;
     const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
     setSelectedIds(restoredIds);
     setBoardFocus(null);
@@ -227,22 +227,24 @@ export function useSelectionMode({
     const elementIds = selectedList.filter(id => model.elements?.has(id));
     const boardIds = selectedList.filter(id => model.boards.has(id));
     if (!elementIds.length && boardIds.length < 2) return;
-    let ok = true;
-    if (elementIds.length) {
-      const elResult = await history.deleteElements(elementIds);
-      if (!elResult?.ok) {
-        ok = false;
-        if (elResult) history.report(elResult);
-      }
+    let result;
+    if (elementIds.length && boardIds.length >= 2) {
+      result = await history.deleteMixed(boardIds, elementIds);
+    } else if (elementIds.length) {
+      result = await history.deleteElements(elementIds);
+    } else {
+      result = await history.removeBatch(boardIds);
     }
-    if (boardIds.length >= 2) {
-      const boardResult = await history.removeBatch(boardIds);
-      if (!boardResult?.ok) {
-        ok = false;
-        if (boardResult) history.report(boardResult);
-      }
+    if (!result?.ok) {
+      if (result) history.report(result);
+      return;
     }
-    if (ok) handleSelectBoard(null, true);
+    if (boardIds.length === 1 && elementIds.length) {
+      setSelectedIds(boardIds);
+      setBoardFocus(null);
+      return;
+    }
+    handleSelectBoard(null, true);
   }
 
   useEffect(() => {
@@ -263,6 +265,7 @@ export function useSelectionMode({
     selectedIds,
     setSelectedIds,
     selectedList,
+    selectedBoardIds,
     selected,
     board,
     floatingTarget,

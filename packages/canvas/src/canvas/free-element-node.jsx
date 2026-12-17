@@ -86,6 +86,7 @@ export const FreeElementNode = memo(function FreeElementNode({
             onChange={event => setDraft(event.target.value)}
             onPointerDown={event => event.stopPropagation()}
             onKeyDown={event => {
+              if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.key === 'Process') return;
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();

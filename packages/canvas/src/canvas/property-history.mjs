@@ -51,7 +51,7 @@ export function restoredSceneIds(entry, redo = false) {
   if (entry.kind === 'batchUpdate') {
     return (entry.items ?? []).map(item => item.id).filter(Boolean);
   }
-  if (entry.kind === 'deleteScenes') {
+  if (entry.kind === 'deleteScenes' || entry.kind === 'deleteMixed') {
     return redo ? [] : (entry.scenes ?? []).map(item => item?.item?.id).filter(Boolean);
   }
   return entry.target?.scene ? [entry.target.scene] : [];
@@ -120,6 +120,54 @@ export function planPropertyRestore(entry, data, redo = false) {
       ok: true,
       canvasBody: { op: 'restoreElements', elements: entry.elements },
       layoutNodes: entry.layout?.before ?? null,
+    };
+  }
+
+  if (entry.kind === 'deleteMixed') {
+    const hasScenes = Array.isArray(entry.scenes) && entry.scenes.length > 0;
+    const hasElements = Array.isArray(entry.elements) && entry.elements.length > 0;
+    if (!hasScenes || !hasElements) return { ok: false, reason: 'missing' };
+    const sceneIds = new Set((data.canvas?.scenes ?? []).map(item => item?.id).filter(Boolean));
+    const linkIds = new Set((data.canvas?.links ?? []).map(item => item?.id).filter(Boolean));
+    const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
+    const deletedSceneIds = entry.scenes.map(item => item?.item?.id).filter(Boolean);
+    const deletedElementIds = entry.elements.map(item => item?.item?.id).filter(Boolean);
+    const nodes = data.layout?.nodes ?? {};
+    const expectedLayout = redo ? entry.layout?.before : entry.layout?.after;
+    for (const [id, expected] of Object.entries(expectedLayout ?? {})) {
+      const actual = deletedElementIds.includes(id) ? rectOf(nodes[id]) : coordinateOf(nodes[id]);
+      if (!same(actual, expected)) return { ok: false, reason: 'stale' };
+    }
+    const mixedLayoutNodes = entry.layout ? (redo ? entry.layout.after : entry.layout.before) : null;
+    if (redo) {
+      const scenesById = new Map((data.canvas?.scenes ?? []).map(item => [item?.id, item]));
+      const elementsById = new Map((data.canvas?.elements ?? []).map(item => [item?.id, item]));
+      if (entry.scenes.some(saved => !same(scenesById.get(saved?.item?.id), saved?.item))) {
+        return { ok: false, reason: 'stale' };
+      }
+      if (entry.elements.some(saved => !same(elementsById.get(saved?.item?.id), saved?.item))) {
+        return { ok: false, reason: 'stale' };
+      }
+      return {
+        ok: true,
+        canvasBody: { op: 'deleteMixed', sceneIds: deletedSceneIds, elementIds: deletedElementIds },
+        layoutNodes: mixedLayoutNodes,
+      };
+    }
+    if (deletedSceneIds.some(id => sceneIds.has(id))) return { ok: false, reason: 'stale' };
+    if (deletedElementIds.some(id => elementIds.has(id))) return { ok: false, reason: 'stale' };
+    if ((entry.links ?? []).some(link => linkIds.has(link?.item?.id))) return { ok: false, reason: 'stale' };
+    if ((entry.variants ?? []).some(variant => !sceneIds.has(variant.id))) return { ok: false, reason: 'stale' };
+    return {
+      ok: true,
+      canvasBody: {
+        op: 'restoreMixed',
+        scenes: entry.scenes,
+        ...(entry.links?.length ? { links: entry.links } : {}),
+        ...(entry.variants?.length ? { variants: entry.variants } : {}),
+        elements: entry.elements,
+      },
+      layoutNodes: mixedLayoutNodes,
     };
   }
 
@@ -551,6 +599,94 @@ export async function executeDeleteElements({ data, patchDocument, ids, order })
     layoutWarning,
     entry: {
       kind: 'deleteElements',
+      elements,
+      layout: layoutDiff,
+      order,
+    },
+  };
+}
+
+/**
+ * 原子删除选中的多个画板与自由元素，生成一条可一步完整撤销/重做的历史记录。
+ */
+export async function executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order }) {
+  const uniqueSceneIds = [...new Set((sceneIds ?? []).filter(Boolean))];
+  const uniqueElementIds = [...new Set((elementIds ?? []).filter(Boolean))];
+  if (!uniqueSceneIds.length || !uniqueElementIds.length) {
+    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的画板与自由元素。' }] } };
+  }
+  const beforeCanvas = structuredClone(data.canvas);
+  const beforeLayout = structuredClone(data.layout);
+  const layoutEtag = data.etags?.layout;
+  const sceneIdSet = new Set(uniqueSceneIds);
+  const elementIdSet = new Set(uniqueElementIds);
+
+  const scenes = (beforeCanvas.scenes ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => sceneIdSet.has(item?.id));
+  const elements = (beforeCanvas.elements ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => elementIdSet.has(item?.id));
+  if (!scenes.length || !elements.length) {
+    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的画板或自由元素。' }] } };
+  }
+
+  const links = (beforeCanvas.links ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => sceneIdSet.has(item?.from) || sceneIdSet.has(item?.to));
+  const variants = (beforeCanvas.scenes ?? [])
+    .filter(item => item && !sceneIdSet.has(item.id) && sceneIdSet.has(item.variantOf))
+    .map(item => ({ id: item.id, variantOf: item.variantOf }));
+
+  const beforeNodes = {};
+  const afterNodes = {};
+  const existingNodes = beforeLayout?.nodes ?? {};
+  for (const { item } of scenes) {
+    const coord = coordinateOf(existingNodes[item.id]);
+    if (coord) {
+      beforeNodes[item.id] = coord;
+      afterNodes[item.id] = null;
+    }
+  }
+  for (const { item } of elements) {
+    const rect = rectOf(existingNodes[item.id]);
+    if (rect) {
+      beforeNodes[item.id] = rect;
+      afterNodes[item.id] = null;
+    }
+  }
+
+  let result;
+  try {
+    result = await patchDocument('canvas', {
+      op: 'deleteMixed',
+      sceneIds: scenes.map(entry => entry.item.id),
+      elementIds: elements.map(entry => entry.item.id),
+    }, data.etags?.canvas);
+  } catch {
+    return {
+      ok: false,
+      result: { ok: false, diagnostics: [{ level: 'error', message: '无法删除选中内容，请检查画板服务连接。' }] },
+    };
+  }
+  if (!result?.ok) return { ok: false, result };
+
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
+    afterNodes,
+    beforeNodes,
+    layoutEtag,
+    patchDocument,
+    '选中内容已删除，但清理布局坐标失败。',
+  );
+  return {
+    ok: true,
+    result,
+    layoutWarning,
+    entry: {
+      kind: 'deleteMixed',
+      scenes,
+      links,
+      variants,
       elements,
       layout: layoutDiff,
       order,

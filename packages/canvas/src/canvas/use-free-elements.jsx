@@ -5,10 +5,12 @@ import { boardAlignment, boardDragPosition, snapBoardDrag } from './canvas-guide
 import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
+  clampFreeText,
   createFreeElementId,
   extractClipboardPayload,
   initialImageSize,
   initialTextSize,
+  MAX_FREE_TEXT_LENGTH,
   resizeFreeElement,
   resolvePasteWorldPoint,
 } from './free-elements-model.mjs';
@@ -91,7 +93,11 @@ export function useFreeElements({
       event.preventDefault();
 
       const viewport = current.area.current;
-      if (!viewport || !current.history || current.history.pending) return;
+      if (!viewport || !current.history) return;
+      if (current.history.pending) {
+        setPasteNotice('正在保存上一次修改，请稍后再粘贴。');
+        return;
+      }
       const point = resolvePasteWorldPoint({
         pointer: current.lastPointer.current,
         viewportRect: viewport.getBoundingClientRect(),
@@ -125,17 +131,20 @@ export function useFreeElements({
       }
 
       if (payload.kind === 'text') {
-        const { w, h } = initialTextSize(payload.text);
+        const { text, truncated } = clampFreeText(payload.text);
+        const { w, h } = initialTextSize(text);
         const id = createFreeElementId('txt');
         const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
         const outcome = await current.history.addElement({
           id,
           kind: 'text',
           ...sceneScope,
-          text: payload.text,
+          text,
         }, rect);
-        if (outcome?.ok) current.onSelect?.(id, true);
-        else if (outcome) current.history.report(outcome);
+        if (outcome?.ok) {
+          current.onSelect?.(id, true);
+          if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
+        } else if (outcome) current.history.report(outcome);
       }
     }
 
@@ -177,15 +186,18 @@ export function useFreeElements({
         latestRef.current.onSelect?.(null, true);
         return;
       }
-      const { w, h } = initialTextSize(nextText);
+      const { text, truncated } = clampFreeText(nextText);
+      const { w, h } = initialTextSize(text);
       const outcome = await latestRef.current.history?.addElement({
         id,
         kind: 'text',
         ...(draft.scene ? { scene: draft.scene } : {}),
-        text: nextText,
+        text,
       }, { x: draft.x, y: draft.y, w, h });
-      if (outcome?.ok) latestRef.current.onSelect?.(id, true);
-      else if (outcome) latestRef.current.history?.report(outcome);
+      if (outcome?.ok) {
+        latestRef.current.onSelect?.(id, true);
+        if (truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
+      } else if (outcome) latestRef.current.history?.report(outcome);
       return;
     }
 
@@ -197,9 +209,11 @@ export function useFreeElements({
       else if (outcome) latestRef.current.history?.report(outcome);
       return;
     }
-    if (nextText !== existing.text) {
-      const outcome = await latestRef.current.history?.updateElement(id, { text: nextText });
-      if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
+    const { text, truncated } = clampFreeText(nextText);
+    if (text !== existing.text) {
+      const outcome = await latestRef.current.history?.updateElement(id, { text });
+      if (outcome?.ok && truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
+      else if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
     }
   }, []);
 

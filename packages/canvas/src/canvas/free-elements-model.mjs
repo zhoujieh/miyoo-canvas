@@ -1,5 +1,16 @@
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
+export const MAX_FREE_TEXT_LENGTH = 20000;
+
+/**
+ * 裁剪超长自由文本到服务端与 Schema 一致的长度上限。
+ */
+export function clampFreeText(value) {
+  const text = String(value ?? '');
+  if (text.length <= MAX_FREE_TEXT_LENGTH) return { text, truncated: false };
+  return { text: text.slice(0, MAX_FREE_TEXT_LENGTH), truncated: true };
+}
+
 /**
  * 生成符合 schema ID 规则（^[a-z][a-z0-9_-]{1,63}$）的自由元素 ID。
  */
