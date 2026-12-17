@@ -132,6 +132,15 @@ export function isFixedWidthText(element) {
 }
 
 /**
+ * 自动宽文本的缩放手柄结束时，新宽度等于当前渲染宽度（点住手柄原地抬起）即视为未变化，
+ * 不应落盘固定宽度 w、不进撤销栈。固定宽文本与图片不适用。
+ */
+export function isUntouchedAutoWidth(element, nextW) {
+  if (element?.kind !== 'text' || isFixedWidthText(element)) return false;
+  return Number.isFinite(element.w) && nextW === Math.round(element.w);
+}
+
+/**
  * 文本元素的最大宽度：固定宽文本为当前固定宽度，自动宽文本为 DEFAULT_FREE_TEXT_WIDTH（800）。
  * 图片及无 maxW 的旧数据直接取 w。
  */

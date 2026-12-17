@@ -17,6 +17,7 @@ import {
   renderedTextWidth,
   resizeFreeElement,
   resizeTextWidth,
+  isUntouchedAutoWidth,
   withMeasuredScene,
   resolvePasteWorldPoint,
 } from '../src/canvas/free-elements-model.mjs';
@@ -469,4 +470,29 @@ test('字号工具条显示条件：仅全文本选中且非编辑已有文本�
   assert.deepEqual(resolveTextToolbar({ active: false, selectedList: ['a'], elements }).ids, []);
   assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements, editingId: 'a' }).ids, [], '编辑已有文本时不显示');
   assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements, editingId: 'a', draftId: 'a' }).ids, ['a'], '新建草稿编辑中显示');
+});
+
+test('自动宽文本缩放手柄原地抬起视为未变化；真实拖动或固定宽/图片照常', () => {
+  const autoText = { kind: 'text', x: 100, y: 120, w: 150, h: 60, fixedWidth: false, maxW: 800 };
+  // 点住手柄不拖动：resizeTextWidth 以渲染宽度为起点，新宽度与渲染宽度相等 → 未变化（不写 w、不进撤销栈）。
+  const untouched = resizeTextWidth(autoText, 'e', { x: 0, y: 0 }, 1, { measureHeight: () => 60 });
+  assert.equal(untouched.w, 150);
+  assert.equal(isUntouchedAutoWidth(autoText, untouched.w), true);
+  // 亚像素位移四舍五入后仍是同宽，也视为未变化。
+  const subpixel = resizeTextWidth(autoText, 'e', { x: 0.3, y: 0 }, 1, { measureHeight: () => 60 });
+  assert.equal(isUntouchedAutoWidth(autoText, subpixel.w), true);
+
+  // 真实拖动：新宽度不同 → 照常改最大宽度并落盘固定宽。
+  const dragged = resizeTextWidth(autoText, 'e', { x: 40, y: 0 }, 1, { measureHeight: () => 60 });
+  assert.equal(dragged.w, 190);
+  assert.equal(dragged.fixedWidth, true);
+  assert.equal(isUntouchedAutoWidth(autoText, dragged.w), false);
+
+  // 固定宽文本：同宽也不走未变化分支（行为不变）。
+  const fixedText = { kind: 'text', x: 100, y: 120, w: 150, h: 60, fixedWidth: true, maxW: 150 };
+  assert.equal(isUntouchedAutoWidth(fixedText, 150), false);
+  // 图片：不适用。
+  assert.equal(isUntouchedAutoWidth({ kind: 'image', x: 0, y: 0, w: 200, h: 100 }, 200), false);
+  // 无渲染宽度的自动宽文本（异常数据）：不做未变化判定，保持原行为。
+  assert.equal(isUntouchedAutoWidth({ kind: 'text', x: 0, y: 0, h: 60, fixedWidth: false }, 150), false);
 });

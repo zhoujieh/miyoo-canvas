@@ -16,6 +16,7 @@ import {
   initialImageSize,
   initialTextSize,
   isFixedWidthText,
+  isUntouchedAutoWidth,
   MAX_FREE_TEXT_LENGTH,
   MIN_FREE_TEXT_HEIGHT,
   measureFreeTextNatural,
@@ -477,8 +478,11 @@ export function useFreeElements({
       ? { x: g.element.x, y: g.element.y, h: g.element.h }
       : { x: g.element.x, y: g.element.y, w: g.element.w, h: g.element.h };
     let afterRect;
+    let autoWidthUntouched = false;
     if (g.kind === 'resize') {
       const next = resizeGeometry(g, delta);
+      // 自动宽文本的新宽度等于当前渲染宽度（如点住手柄原地抬起）视为未变化，不落盘固定宽、不进撤销栈。
+      autoWidthUntouched = isUntouchedAutoWidth(g.element, next.w);
       // 拖动宽度后即落盘固定宽度 w。
       afterRect = { x: next.x, y: next.y, w: next.w, h: next.h };
     } else {
@@ -489,8 +493,8 @@ export function useFreeElements({
         ? { x: position.x, y: position.y, h: g.element.h }
         : { x: position.x, y: position.y, w: g.element.w, h: g.element.h };
     }
-    const changed = afterRect.x !== beforeRect.x || afterRect.y !== beforeRect.y ||
-      afterRect.w !== beforeRect.w || afterRect.h !== beforeRect.h;
+    const changed = !autoWidthUntouched && (afterRect.x !== beforeRect.x || afterRect.y !== beforeRect.y ||
+      afterRect.w !== beforeRect.w || afterRect.h !== beforeRect.h);
     if (!changed) {
       onElementPreview?.(null);
       return true;
