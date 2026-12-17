@@ -22,7 +22,6 @@ import {
   groupChangeItems,
   hydrateServerChangeSheet,
   markItemVerified,
-  reopenLegacyItem,
   resolveUnifiedChangeItemState,
   resolveUnifiedChangeState,
   styleItemOnOtherPage,
@@ -155,9 +154,9 @@ test('旧 resolved 标注不擅自等同人工验收、不丢记录、也不自�
   assert.equal(payload.items.length, 1);
   assert.equal(payload.items[0].id, 'comment:a-open');
 
-  // 人工可手动将其重新转为待改
-  state = reopenLegacyItem(state, legacy.id);
-  assert.equal(deriveSheetSummary(state).remaining, 2);
+  // 旧记录仍保留在存储中（面板只展示待办，不再提供历史视图与转为待改入口）
+  assert.equal(state.items.length, 2);
+  assert.equal(state.items.find(item => item.id === legacy.id)?.legacyResolved, true);
 });
 
 test('交付路由保护：防连点、跨项目拒绝、缺绑定/离线保单不冒充接单、断线回滚重试', () => {
@@ -1254,6 +1253,7 @@ test('#76 修改单 4 层架构：移除评论身份栏、解码 URL、尺寸徽
   // 分组弱化无背景，只显示单行画板标题，不再渲染尺寸徽标与路由行
   assert.match(html, /data-testid="change-sheet-scene-header"[^>]*data-scene-route="\/页面\/详情\?tab=规格"/);
   assert.match(html, /商品详情页超长画板标题测试单行省略展示/);
+  assert.doesNotMatch(html, /已处理的旧评论/, '旧版已解决条目不再展示');
   assert.doesNotMatch(html, /change-sheet-scene-card|390×844|%E9%A1%B5%E9%9D%A2/);
   // 属性项复用评论卡片样式，简化为「简短元素名 · 属性 旧值 → 新值」，使用当前画布用户信息，不出现未署名
   assert.match(html, /comment-entry-card/);
@@ -1445,11 +1445,11 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
     agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', color: '#D97757', status: 'idle' }],
     onClose: () => {},
   }));
-  // 头部合并：无独立 .ui-panel-title 标题文字、无「全部」tab，tabs 与右侧 Agent、关闭按钮同在单行 .ui-panel-header 内
-  assert.doesNotMatch(html, /class="ui-panel-title"/);
+  // 头部仅显示静态标题「修改单」，与右侧 Agent、关闭按钮同在单行 .ui-panel-header 内，无分段切换
   assert.doesNotMatch(html, /data-value="all"/);
   assert.match(html, /<header[^>]*class="ui-panel-header change-sheet-header"/);
-  assert.match(html, /<header[^>]*change-sheet-header[\s\S]*待办[\s\S]*历史[\s\S]*change-sheet-agent-slot[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
+  assert.match(html, /<header[^>]*change-sheet-header[\s\S]*<h2 class="ui-panel-title"[^>]*>修改单<\/h2>[\s\S]*change-sheet-agent-slot[\s\S]*aria-label="关闭"[\s\S]*<\/header>/);
+  assert.doesNotMatch(html, /待办|历史/);
   // 列表项与折叠区走项目统一 Motion 原语
   assert.match(html, /data-motion-presence="row"/);
   assert.match(html, /data-motion-collapse=""/);
@@ -1572,4 +1572,37 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
     onMarkHandled: () => {},
   }));
   assert.match(stuckHtml, /data-change-item-mark-handled="comment:stuck-1"/);
+});
+
+test('修改单只展示待办：待办清空时显示空状态，不落到已验收旧记录', async () => {
+  const { UnifiedChangeSheet } = await loadBundledModule('src/inspector/unified-change-sheet.jsx');
+  const state = createChangeSheetState({
+    projectId: 'proj-mall',
+    items: [{
+      id: 'comment:verified-122',
+      kind: 'comment',
+      annotationId: 'verified-122',
+      sceneId: 'cart',
+      sceneTitle: '购物车',
+      route: '/cart',
+      elementText: '页面标注',
+      text: '已验收的旧评论文案',
+      author: '阿杰',
+      status: CHANGE_STATUS.VERIFIED,
+      createdAt: '2026-12-13T10:00:00.000Z',
+      updatedAt: '2026-12-13T12:00:00.000Z',
+    }],
+  });
+  const html = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
+    state,
+    open: true,
+    authorProfile: { name: 'Jee' },
+    onChangeAuthorName: () => {},
+  }));
+
+  assert.match(html, /<h2 class="ui-panel-title"[^>]*>修改单<\/h2>/);
+  assert.doesNotMatch(html, /待办|历史/);
+  assert.match(html, /当前项目暂无待改项。/);
+  assert.doesNotMatch(html, /已验收的旧评论文案/);
+  assert.doesNotMatch(html, /data-change-item-id=/);
 });

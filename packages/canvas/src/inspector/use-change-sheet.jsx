@@ -636,14 +636,6 @@ export function useChangeSheet({
     });
   }, [enqueue, fetchChanges, applyServerPayload]);
 
-  const reopenLegacyItem = useCallback(async itemId => {
-    if (!itemId) return null;
-    return mutateDraftWithRetry(() => ({
-      op: 'reopen',
-      id: itemId,
-    }));
-  }, [mutateDraftWithRetry]);
-
   const addFollowUpReply = useCallback(async (itemOrId, text, authorProfile) => {
     const trimmed = String(text ?? '').trim();
     if (!trimmed) return false;
@@ -733,7 +725,6 @@ export function useChangeSheet({
     completeItem: id => verifyItems([id], { allowPending: true }),
     verifyItems,
     markHandled,
-    reopenLegacyItem,
     addFollowUpReply,
   };
 }

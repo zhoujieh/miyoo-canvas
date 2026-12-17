@@ -710,7 +710,6 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
           if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
           review.requestDelete({ id: item.annotationId });
         }}
-        onRestoreLegacyItem={id => void changeSheet.reopenLegacyItem(id)}
         onChangeAuthorName={review.changeAuthorName}
         onSelectAuthorPreset={review.selectAuthorPreset}
         onUploadAuthorAvatar={review.uploadAuthorAvatar}
