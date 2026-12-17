@@ -4,6 +4,12 @@ import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import {
+  createOrcaCliOps,
+  ORCA_AGENT_LIST_CACHE_TTL_MS,
+  ORCA_MAX_CONCURRENT_PROCESSES,
+  tryParseOrcaJson as tryParseJson,
+} from './orca-workspace.mjs';
 import { within } from './project-location.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
 
@@ -312,21 +318,6 @@ export function collectBoundAgents({ profile, projectId } = {}) {
     }
   }
   return { ok: true, agents };
-}
-
-function tryParseJson(text) {
-  if (typeof text !== 'string' || !text.trim()) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    const lines = text.trim().split(/\r?\n/).reverse();
-    for (const line of lines) {
-      try {
-        return JSON.parse(line);
-      } catch { /* 尝试下一行 */ }
-    }
-    return null;
-  }
 }
 
 function failResult(reason, message, { definiteNotSent = true, unconfirmed = false, ...extra } = {}) {
@@ -662,15 +653,25 @@ export function createOrcaHostAdapter({
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
   timeoutMs = 8000,
+  maxConcurrent = ORCA_MAX_CONCURRENT_PROCESSES,
+  listCacheTtlMs = ORCA_AGENT_LIST_CACHE_TTL_MS,
+  realpathImpl,
+  nowFn,
 } = {}) {
+  const cli = createOrcaCliOps({
+    execFileImpl, orcaBin, timeoutMs, maxConcurrent, listCacheTtlMs, realpathImpl, nowFn,
+  });
   const adapter = {
     name: 'orca',
     ...ORCA_ADAPTER_CAPABILITIES,
+    limiter: cli.limiter, listCache: cli.listCache, listSessions: cli.listSessions,
+    listWorktrees: cli.listWorktrees, resolveWorktree: cli.resolveWorktree,
+    listProjectSessions: cli.listProjectSessions, waitForRequest: cli.waitForRequest, readSession: cli.readSession,
     async inspectSession({ sessionId, environment }) {
       const args = ['agent', 'show', sessionId, '--json'];
       if (environment) args.push('--environment', environment);
       try {
-        const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
+        const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
         const data = tryParseJson(stdout);
         if (!data) {
           return { ok: true, verified: false };
@@ -695,41 +696,32 @@ export function createOrcaHostAdapter({
         }
         const mcpMissing = payload.hasMiyooMcp === false || payload.mcpAvailable === false
           || payload.capabilities?.mcp === false;
-        if (mcpMissing) {
-          return {
-            ok: false, definiteNotSent: true, unconfirmed: false, reason: 'mcp_unavailable',
-            message: '目标 Agent 会话未挂载 MiYoo 画板工具，无法领取修改单；请确认该会话已启用 miyoo MCP 后再试',
-          };
-        }
         const title = extractOrcaSessionTitle(payload, sessionId);
-        return { ok: true, verified: true, ...(title ? { title } : {}), data: payload };
+        return {
+          ok: true,
+          verified: true,
+          ...(mcpMissing ? { hasMiyooMcp: false, connectionMode: 'orca-direct' } : {}),
+          ...(title ? { title } : {}),
+          data: payload,
+        };
       } catch (error) {
         return classifyOrcaError(error, { phase: 'preflight' });
       }
     },
 
-    async listSessionTitles({ environment } = {}) {
-      const args = ['agent', 'list', '--json', ...(environment ? ['--environment', environment] : [])];
-      try {
-        const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
-        const data = tryParseJson(stdout);
-        if (!data || data.ok === false) return { ok: false, titles: null };
-        const payload = isObject(data.result) ? data.result : data;
-        const list = Array.isArray(payload.agents) ? payload.agents : (Array.isArray(payload) ? payload : []);
-        const titles = new Map();
-        for (const item of list) {
-          if (!isObject(item)) continue;
-          const rawId = item.orcaSessionId ?? item.sessionId ?? item.id;
-          if (typeof rawId !== 'string' || !rawId.trim()) continue;
-          const bareId = rawId.startsWith('orca_session_id:') ? rawId.slice('orca_session_id:'.length) : rawId;
-          const title = extractOrcaSessionTitle(item, rawId) ?? null;
-          titles.set(`orca_session_id:${bareId}`, title);
-          titles.set(bareId, title);
-        }
-        return { ok: true, titles };
-      } catch {
-        return { ok: false, titles: null };
+    async listSessionTitles({ environment, force = false } = {}) {
+      const res = await cli.listSessions({ environment, force });
+      if (!res.ok) return { ok: false, titles: null };
+      const titles = new Map();
+      for (const item of res.agents) {
+        const rawId = item.orcaSessionId ?? item.sessionId ?? item.id;
+        if (typeof rawId !== 'string' || !rawId.trim()) continue;
+        const bareId = rawId.startsWith('orca_session_id:') ? rawId.slice('orca_session_id:'.length) : rawId;
+        const title = extractOrcaSessionTitle(item, rawId) ?? null;
+        titles.set(`orca_session_id:${bareId}`, title);
+        titles.set(bareId, title);
       }
+      return { ok: true, titles };
     },
 
     async send({ sessionId, text, environment, now = false, retryRequestId = null }) {
@@ -740,7 +732,7 @@ export function createOrcaHostAdapter({
         args.push('--retry-request', retryRequestId);
       }
       try {
-        const { stdout } = await execFileImpl(orcaBin, args, { timeout: timeoutMs });
+        const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
         const parsed = tryParseJson(stdout);
         const sendResult = parsed && isObject(parsed.result) ? parsed.result : parsed;
         const rawRequestId = sendResult?.requestId ?? sendResult?.request_id
@@ -882,6 +874,13 @@ export function resolveHostAdapter(hostAdapter) {
         retryRequestId,
       });
     },
+    canWaitForRequest: typeof hostAdapter?.waitForRequest === 'function',
+    canReadSession: typeof hostAdapter?.readSession === 'function',
+    waitForRequest: typeof hostAdapter?.waitForRequest === 'function' ? hostAdapter.waitForRequest.bind(hostAdapter) : null,
+    readSession: typeof hostAdapter?.readSession === 'function' ? hostAdapter.readSession.bind(hostAdapter) : null,
+    listSessions: typeof hostAdapter?.listSessions === 'function' ? hostAdapter.listSessions.bind(hostAdapter) : null,
+    listProjectSessions: typeof hostAdapter?.listProjectSessions === 'function' ? hostAdapter.listProjectSessions.bind(hostAdapter) : null,
+    resolveWorktree: typeof hostAdapter?.resolveWorktree === 'function' ? hostAdapter.resolveWorktree.bind(hostAdapter) : null,
   };
 }
 

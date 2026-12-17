@@ -199,7 +199,7 @@ export function createAgentRegistry(broadcast = () => {}, {
       let changed = pruned;
       const fetchedAt = Date.now();
       if (typeof resolveSessionTitles === 'function') {
-        const titles = await Promise.resolve(resolveSessionTitles()).catch(() => null);
+        const titles = await Promise.resolve(resolveSessionTitles({ force })).catch(() => null);
         if (titles && typeof titles === 'object') {
           for (const target of targets) {
             const hasKey = titles instanceof Map

@@ -974,16 +974,18 @@ test('服务重启与短暂重连后依据持久化画板归属自动路由，�
       changes: [{ prop: 'color', before: '#222', after: '#333', label: '文字色' }],
     },
   });
-  await assert.rejects(
-    () => notifyChanges({
-      projectDir: proj,
-      profileDir,
-      body: { projectId },
-      hostAdapter,
-      connectedAgents: freshRegistry.listRoutingCandidates(),
-    }),
-    err => err.code === 'AMBIGUOUS',
-  );
+  const splitRes = await notifyChanges({
+    projectDir: proj,
+    profileDir,
+    body: { projectId },
+    hostAdapter,
+    connectedAgents: freshRegistry.listRoutingCandidates(),
+  });
+  assert.equal(splitRes.ok, true);
+  assert.equal(splitRes.split, true);
+  assert.equal(splitRes.targetCount, 2);
+  assert.equal(splitRes.message, '已分别发给 2 个会话');
+  assert.deepEqual(splitRes.batches.map(b => b.agentId).sort(), [agentA, agentB].sort());
 });
 
 test('S1: GET /api/agents 不注入 ownedBoardIds/ownedSceneIds，与 SSE 快照保持一致', async t => {
@@ -1238,8 +1240,8 @@ test('Issue #100: listSessionTitles 批量刷新在线会话标题、节流与 S
     hasActiveClients: () => hasClients,
     sessionTitleRefreshIntervalMs: 40,
     sessionTitleRefreshMinIntervalMs: 3_000,
-    resolveSessionTitles: async () => {
-      const listed = await adapter.listSessionTitles();
+    resolveSessionTitles: async opts => {
+      const listed = await adapter.listSessionTitles(opts);
       return listed.ok ? listed.titles : null;
     },
   });
