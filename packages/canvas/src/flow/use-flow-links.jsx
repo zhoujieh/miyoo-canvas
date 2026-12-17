@@ -23,6 +23,14 @@ export function useFlowLinks({
   const [draggingLabel, setDraggingLabel] = useState(null);
   const stateRef = useRef({ selectedLinkId: null, editingLink: null });
   stateRef.current = { selectedLinkId, editingLink };
+  const latestRef = useRef({ edges: scene.edges, history });
+  latestRef.current = { edges: scene.edges, history };
+  const writeQueueRef = useRef(Promise.resolve());
+  const enqueueWrite = useCallback(task => {
+    const next = writeQueueRef.current.then(() => task(), () => task());
+    writeQueueRef.current = next.catch(() => {});
+    return next;
+  }, []);
 
   // 场景变化或连线被删除时，自动清理失效的连线状态
   const edgeIds = useMemo(() => new Set((scene.edges ?? []).map(edge => edge.id)), [scene.edges]);
@@ -92,47 +100,65 @@ export function useFlowLinks({
     setEditingLink(null);
   }, []);
 
-  const commitEditLink = useCallback(async (id, rawText, newLabelPosition) => {
+  const commitEditLink = useCallback((id, rawText, newLabelPosition) => {
     setEditingLink(null);
-    const edge = (scene.edges ?? []).find(item => item.id === id);
-    if (!edge || !history?.updateLink) return;
-    const trimmed = String(rawText ?? '').trim();
-    const currentLabel = String(edge.label ?? '').trim();
-    if (!trimmed && !currentLabel) return;
-    const changes = {};
-    if (trimmed !== currentLabel) changes.label = trimmed || null;
-    if (!trimmed) {
-      if (edge.labelPosition !== undefined) changes.labelPosition = null;
-    } else if (!currentLabel && Number.isFinite(newLabelPosition)) {
-      changes.labelPosition = roundPosition(newLabelPosition);
-    }
-    if (!Object.keys(changes).length) return;
-    await history.updateLink(id, changes);
-  }, [scene.edges, history]);
+    return enqueueWrite(async () => {
+      const { edges, history: hist } = latestRef.current;
+      const edge = (edges ?? []).find(item => item.id === id);
+      if (!edge || !hist?.updateLink) return;
+      const trimmed = String(rawText ?? '').trim();
+      const currentLabel = String(edge.label ?? '').trim();
+      if (!trimmed && !currentLabel) return;
+      const changes = {};
+      if (trimmed !== currentLabel) changes.label = trimmed || null;
+      if (!trimmed) {
+        if (edge.labelPosition !== undefined) changes.labelPosition = null;
+      } else if (!currentLabel && Number.isFinite(newLabelPosition)) {
+        changes.labelPosition = roundPosition(newLabelPosition);
+      }
+      if (!Object.keys(changes).length) return;
+      await hist.updateLink(id, changes);
+    });
+  }, [enqueueWrite]);
 
   const previewLabelDrag = useCallback((id, t) => {
     if (!id) setDraggingLabel(null);
     else setDraggingLabel({ id, t: roundPosition(t) });
   }, []);
 
-  const commitLabelDrag = useCallback(async (id, t) => {
-    setDraggingLabel(null);
-    if (!id || !Number.isFinite(t) || !history?.updateLink) return;
+  const commitLabelDrag = useCallback((id, t) => {
+    if (!id || !Number.isFinite(t)) {
+      setDraggingLabel(null);
+      return Promise.resolve();
+    }
     const nextPos = roundPosition(t);
-    const edge = (scene.edges ?? []).find(item => item.id === id);
-    if (!edge || edge.labelPosition === nextPos) return;
-    await history.updateLink(id, { labelPosition: nextPos });
-  }, [scene.edges, history]);
+    setDraggingLabel({ id, t: nextPos });
+    return enqueueWrite(async () => {
+      try {
+        const { edges, history: hist } = latestRef.current;
+        if (!hist?.updateLink) return;
+        const edge = (edges ?? []).find(item => item.id === id);
+        if (!edge || edge.labelPosition === nextPos) return;
+        await hist.updateLink(id, { labelPosition: nextPos });
+      } finally {
+        setDraggingLabel(prev => (prev?.id === id && prev?.t === nextPos ? null : prev));
+      }
+    });
+  }, [enqueueWrite]);
 
-  const deleteLink = useCallback(async id => {
-    if (!id || !history?.deleteLinks) return false;
+  const deleteLink = useCallback(id => {
+    if (!id) return Promise.resolve(false);
     setSelectedLinkId(prev => (prev === id ? null : prev));
     setEditingLink(prev => (prev?.id === id ? null : prev));
     setHoveredLinkId(prev => (prev === id ? null : prev));
     setHoveredAnchorLinkId(prev => (prev === id ? null : prev));
-    const result = await history.deleteLinks([id]);
-    return Boolean(result?.ok);
-  }, [history]);
+    return enqueueWrite(async () => {
+      const { history: hist } = latestRef.current;
+      if (!hist?.deleteLinks) return false;
+      const result = await hist.deleteLinks([id]);
+      return Boolean(result?.ok);
+    });
+  }, [enqueueWrite]);
 
   const emphasis = useMemo(() => computeLinkEmphasis({
     edges: scene.edges,

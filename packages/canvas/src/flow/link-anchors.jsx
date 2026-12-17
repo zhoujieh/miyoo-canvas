@@ -102,16 +102,11 @@ export function useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomRea
 
 const BoardLinkLeadsInner = memo(function BoardLinkLeadsInner({ board, leads, emphasis }) {
   const zoom = useViewportStore(selectLinkZoom);
-  const baseStroke = 1.5 / zoom;
-  const hiStroke = 2 / zoom;
-  const baseRadius = 3.8 / zoom;
-  const hiRadius = 4.2 / zoom;
+  const strokeWidth = 1.5 / zoom;
+  const radius = 4 / zoom;
   return <LinkLeadLayer width={board.w} height={board.h}>
     {leads.map(item => {
       const state = linkEmphasisState(emphasis, item.id);
-      const hi = state === 'highlighted';
-      const strokeWidth = hi ? hiStroke : baseStroke;
-      const radius = hi ? hiRadius : baseRadius;
       return <g key={item.id} data-link-lead={item.id} data-link-lead-side={item.lead.side} data-link-state={state}>
         <path className="flow-link flow-link-lead" d={item.lead.path} strokeWidth={strokeWidth} />
         <circle className="flow-link flow-link-dot" cx={item.lead.start.x} cy={item.lead.start.y}

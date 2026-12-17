@@ -588,7 +588,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
             onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
             onRefreshAll={refreshData}
-            statusControls={statusControls} history={styles.element ? styles : history} styleHistory={styles} onHelp={openHelp}
+            statusControls={statusControls} history={styles.element ? styles : history} propertyHistory={history} styleHistory={styles} onHelp={openHelp}
             scope={data.scope} cameraSession={cameraSession}
             boardMoves={boardMoves} restoreCanvas={restoreCanvas} canMoveBoards={scene.id !== overviewId}
             cameraOrigin={cameraOrigin.current} initialView={current.id === model.initialGroup ? data.layout?.view : undefined}

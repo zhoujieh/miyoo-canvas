@@ -77,7 +77,7 @@ function fit(view, entries, ceiling) {
 
 export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectBoard, onUnbridgedEditAttempt, onDeleteSelected, active, overlays, onToggleOverlays, scope, cameraSession, initialView, cameraOrigin, title,
   mode, onMode, review, bridges, runtime, previews = [], mobile, inspecting, boardFocus,
-  statusControls, history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
+  statusControls, history, propertyHistory = history, styleHistory, onHelp, agents = noAgents, connectedAgents = noAgents,
   changeItems = noAgents, changeBatches = noAgents, hasWakeableAgent = true, canCreateSession = false, directTargetAgent = null, directNeedsAgentPick = false, directLaunchContext = null, directAgents = noAgents, onSelectDirectTargetAgent = null, boardMoves, restoreCanvas, canMoveBoards,
   cameraControlRef, changeItemsByAnnotationId, suppressedBoardIds = null, onMarkVerified, onCompleteComment, onMarkHandled, onRefreshAll = null, agentTrigger = null, changeSheetTrigger = null }) {
   const selectedList = useMemo(() => normalizeSelection(
@@ -360,7 +360,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     fitView('focus', id, animate ?? true);
   }, [select, fitView]);
   const selectedBoardIds = useMemo(() => new Set(selectedList.filter(id => scene.boards.some(b => b.id === id))), [scene.boards, selectedList]);
-  const flowLinks = useFlowLinks({ active, scene, selectedBoardIds, area, cameraRef: camera, history, onFollow: follow });
+  const flowLinks = useFlowLinks({ active, scene, selectedBoardIds, area, cameraRef: camera, history: propertyHistory, onFollow: follow });
   const flowLinksRef = useRef(flowLinks);
   flowLinksRef.current = flowLinks;
 

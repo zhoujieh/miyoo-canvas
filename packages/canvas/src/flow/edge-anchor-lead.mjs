@@ -8,7 +8,7 @@ import {
 
 const LEAD_CORNER_RADIUS = 14;
 const ANCHOR_SIDES = ['top', 'right', 'bottom', 'left'];
-export const anchorSideThreshold = 80;
+export const anchorSideThreshold = 100;
 
 export function boardElementRect(board, measurement) {
   if (!board || !measurement || measurement.status !== 'resolved' || !measurement.rect || !measurement.viewport) return null;

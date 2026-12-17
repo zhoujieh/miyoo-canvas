@@ -131,7 +131,7 @@ export const FlowLink = memo(function FlowLink({
 
   const { path, mode, route } = { ...data.route, route: data.route };
   const isHighlighted = emphasis === 'highlighted' || selected || hovered || Boolean(editing) || draggingT !== null;
-  const strokeWidth = (isHighlighted ? 2 : 1.5) / zoom;
+  const strokeWidth = 1.5 / zoom;
   const hitWidth = 16 / zoom;
   const attributes = {
     'data-link-id': data.id,
@@ -189,43 +189,57 @@ export const FlowLink = memo(function FlowLink({
   const handleLabelPointerDown = event => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.stopPropagation();
-    dragRef.current = {
+    const drag = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       moved: false,
       lastT: data.labelPosition ?? position?.t ?? 0.3,
     };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
+    dragRef.current = drag;
 
-  const handleLabelPointerMove = event => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      cancelFollow();
-    }
-    const world = actions?.screenToWorld?.(event.clientX, event.clientY);
-    if (!world) return;
-    const proj = projectPointOntoRoute(route, world);
-    drag.lastT = proj.t;
-    actions?.previewLabelDrag?.(data.id, proj.t);
-  };
+    const onMove = moveEvent => {
+      if (moveEvent.pointerId !== drag.pointerId) return;
+      if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 4) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        cancelFollow();
+      }
+      const world = actions?.screenToWorld?.(moveEvent.clientX, moveEvent.clientY);
+      if (!world) return;
+      const proj = projectPointOntoRoute(route, world);
+      drag.lastT = proj.t;
+      actions?.previewLabelDrag?.(data.id, proj.t);
+    };
 
-  const finishLabelDrag = (event, commit) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    if (drag.moved) {
-      suppressClickRef.current = true;
-      if (commit) void actions?.commitLabelDrag?.(data.id, drag.lastT);
-      else actions?.previewLabelDrag?.(null);
-    }
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      if (dragRef.current === drag) dragRef.current = null;
+    };
+
+    const onUp = upEvent => {
+      if (upEvent.pointerId !== drag.pointerId) return;
+      cleanup();
+      if (drag.moved) {
+        suppressClickRef.current = true;
+        void actions?.commitLabelDrag?.(data.id, drag.lastT);
+      }
+    };
+
+    const onCancel = cancelEvent => {
+      if (cancelEvent.pointerId !== drag.pointerId) return;
+      cleanup();
+      if (drag.moved) {
+        suppressClickRef.current = true;
+        actions?.previewLabelDrag?.(null);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
   };
 
   const editorCenter = editing
@@ -270,9 +284,6 @@ export const FlowLink = memo(function FlowLink({
             onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
             onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
             onPointerDown={handleLabelPointerDown}
-            onPointerMove={handleLabelPointerMove}
-            onPointerUp={event => finishLabelDrag(event, true)}
-            onPointerCancel={event => finishLabelDrag(event, false)}
             onClick={handleLinkClick}
             onDoubleClick={handleLinkDoubleClick}
             style={{ fontSize: label.fontSize }}>{data.label}</button>
@@ -281,8 +292,8 @@ export const FlowLink = memo(function FlowLink({
     </g>;
   }
 
-  const radius = (isHighlighted ? 4.2 : 3.8) / zoom;
-  const arrow = (isHighlighted ? 4 : 3.5) / zoom;
+  const radius = 4 / zoom;
+  const arrow = 3.5 / zoom;
   const direction = route.direction;
   const arrowPath = arrowPathOf({ x: tx, y: ty }, direction, arrow);
 
