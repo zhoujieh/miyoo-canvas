@@ -37,6 +37,7 @@ import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
+import { createSnapshotImageProxy } from './snapshot-image.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { createAgentRegistry } from './agents.mjs';
@@ -503,6 +504,7 @@ export async function start(options = {}) {
       homeDir: capturedMiyooHome,
     });
     const snapshots = createBoardSnapshots();
+    const snapshotImages = createSnapshotImageProxy();
     let lastLoggedMismatch = null;
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
@@ -516,14 +518,7 @@ export async function start(options = {}) {
       }
     };
     const load = async () => {
-      const data = await loadProject(
-        meta.projectDir,
-        resolveEffectiveProfileDir(meta),
-        undefined,
-        host,
-        events.previews.active(),
-        meta.slug,
-      );
+      const data = await loadProject(meta.projectDir, resolveEffectiveProfileDir(meta), undefined, host, events.previews.active(), meta.slug);
       logProfileDiagnostics(data.diagnostics);
       return data;
     };
@@ -533,6 +528,7 @@ export async function start(options = {}) {
       events,
       media,
       snapshots,
+      snapshotImages,
       validPageTokens,
       issuePageToken,
       verifyPageToken,
@@ -674,6 +670,10 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/board-snapshot') {
       const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, rt.load, rt.snapshots, { slug: meta.slug });
+      return send(response, status, body, headers);
+    }
+    if (subpath === '/api/snapshot-image') {
+      const { status, body, headers } = await rt.snapshotImages.handle(request, origin, rt.load, { slug: meta.slug, verifyPageToken: rt.verifyPageToken });
       return send(response, status, body, headers);
     }
     if (subpath === '/api/open-external') {
@@ -837,13 +837,7 @@ export async function start(options = {}) {
     }
     if (!isMainHost) {
       lastActivity = Date.now();
-      if (pathname === '/api/annotations/media' || pathname === '/api/open-external' || pathname === '/api/board-snapshot' ||
-          pathname === '/api/status' || pathname === '/api/shutdown' || pathname === '/api/projects' ||
-          pathname.startsWith('/api/projects/') ||
-          pathname === '/api/changes' || pathname.startsWith('/api/changes/') ||
-          pathname === '/api/previews' || pathname.startsWith('/api/previews/') ||
-          pathname === '/api/boards' || pathname.startsWith('/api/boards/') ||
-          /^\/[a-z0-9-]+\/api\/boards\//.test(pathname)) {
+      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-image|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|snapshot-image$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 http://${host}`);
       }
       if (legacyMatch) {

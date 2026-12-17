@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { connect as netConnect } from 'node:net';
+import { Readable } from 'node:stream';
+import { test } from 'node:test';
+import { proxyRuntime } from '../src/proxy.mjs';
+import {
+  createSnapshotImageProxy,
+  isBlockedIp,
+  matchesImageSignature,
+  parseExternalImageUrl,
+} from '../src/snapshot-image.mjs';
+
+const host = 'miyoo.localhost:47631';
+const origin = 'http://' + host;
+const slug = 'demo-app';
+const validToken = 'a'.repeat(64);
+
+const PNG_1X1 = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
+  'hex',
+);
+const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+const GIF_MAGIC = Buffer.from('GIF89a\x01\x00\x01\x00', 'binary');
+const WEBP_MAGIC = Buffer.concat([Buffer.from('RIFF\x10\x00\x00\x00WEBP'), Buffer.from('VP8 ')]);
+
+const projectData = {
+  canvas: {
+    scenes: [
+      { id: 'home', source: { kind: 'url', service: 'web', path: '/' } },
+      { id: 'direct', source: { kind: 'url', url: 'https://example.com/' } },
+      { id: 'img', source: { kind: 'image', src: 'assets/a.png' } },
+    ],
+  },
+  routing: proxyRuntime({ id: 'p1', slug, services: [{ id: 'web', origin: 'http://127.0.0.1:3000', proxy: true }] }, host, [], slug),
+};
+
+function makeReq(body, { method = 'POST', headers = {} } = {}) {
+  const payload = typeof body === 'string' ? body : JSON.stringify(body);
+  const stream = Readable.from(payload ? [Buffer.from(payload)] : []);
+  stream.method = method;
+  stream.headers = {
+    host,
+    origin,
+    'sec-fetch-site': 'same-origin',
+    referer: `${origin}/${slug}/`,
+    'content-type': 'application/json',
+    'x-miyoo-page-token': validToken,
+    cookie: 'session=secret-cookie-value',
+    authorization: 'Bearer secret-bearer',
+    ...headers,
+  };
+  return stream;
+}
+
+const opts = { slug, verifyPageToken: token => token === validToken };
+
+test('isBlockedIp 拦截回环、内网、链路本地、云元数据与非全球单播 IPv6，放行公网地址', () => {
+  const blocked = [
+    '', 'not-an-ip', '0.0.0.0', '0.1.2.3',
+    '10.0.0.1', '10.255.255.255',
+    '100.64.0.1', '100.100.100.200', '100.127.255.255',
+    '127.0.0.1', '127.255.255.254',
+    '169.254.0.1', '169.254.169.254',
+    '172.16.0.1', '172.31.255.255',
+    '192.0.0.1', '192.0.2.1', '192.88.99.1', '192.168.0.1',
+    '198.18.0.1', '198.51.100.1', '203.0.113.1',
+    '224.0.0.1', '240.0.0.1', '255.255.255.255',
+    '::', '::1', '[::1]', '::ffff:127.0.0.1', '::ffff:169.254.169.254', '::ffff:93.184.216.34',
+    'fc00::1', 'fd12:3456::1', 'fe80::1', 'fe80::1%en0', 'fec0::1', 'ff02::1',
+    '64:ff9b::127.0.0.1', '2001::1', '2001:db8::1', '2002:7f00:0001::1',
+  ];
+  for (const ip of blocked) {
+    assert.equal(isBlockedIp(ip), true, `应拦截 ${ip}`);
+  }
+  for (const ip of ['1.1.1.1', '8.8.8.8', '93.184.216.34', '172.15.255.255', '172.32.0.1', '100.63.255.255', '2606:2800:220:1:248:1893:25c8:1946']) {
+    assert.equal(isBlockedIp(ip), false, `应放行公网 ${ip}`);
+  }
+});
+
+test('parseExternalImageUrl 严格校验协议、端口、userinfo、非规范 IPv4 与本地主机名', () => {
+  const rejected = [
+    '', 'ftp://example.com/a.png', 'file:///etc/passwd', 'javascript:alert(1)', 'data:image/png;base64,AA==',
+    'http://user:pass@example.com/a.png', 'https://user@example.com/a.png',
+    'http://example.com:8080/a.png', 'https://example.com:8443/a.png',
+    'http://localhost/a.png', 'http://sub.localhost/a.png', 'http://foo.local/a.png',
+    'http://metadata.google.internal/computeMetadata/v1/', 'http://169.254.169.254/latest/meta-data/',
+    'http://127.0.0.1/a.png', 'http://0x7f000001/a.png', 'http://2130706433/a.png',
+    'http://127.1/a.png', 'http://0177.0.0.1/a.png', 'http://[::1]/a.png',
+    'http://[fe80::1%25en0]/a.png', 'http://example.com\\a.png', 'http://example.com/a\nb.png',
+    'https://example.com/' + 'a'.repeat(2100),
+  ];
+  for (const raw of rejected) {
+    assert.equal(parseExternalImageUrl(raw), null, `应拒绝 ${raw}`);
+  }
+  assert.ok(parseExternalImageUrl('https://cdn.example.com/img/a.png'));
+  assert.ok(parseExternalImageUrl('http://cdn.example.com:80/a.jpg'));
+  assert.ok(parseExternalImageUrl('https://a.b.cc/pic.webp'), '合法含 hex 字母域名不应被误伤');
+});
+
+test('matchesImageSignature 校验魔数并拒绝伪装类型', () => {
+  assert.equal(matchesImageSignature(PNG_1X1, 'image/png'), true);
+  assert.equal(matchesImageSignature(JPEG_MAGIC, 'image/jpeg'), true);
+  assert.equal(matchesImageSignature(GIF_MAGIC, 'image/gif'), true);
+  assert.equal(matchesImageSignature(WEBP_MAGIC, 'image/webp'), true);
+  assert.equal(matchesImageSignature(Buffer.from('<svg></svg>'), 'image/png'), false);
+  assert.equal(matchesImageSignature(Buffer.from('<html></html>'), 'image/jpeg'), false);
+  assert.equal(matchesImageSignature(Buffer.alloc(0), 'image/png'), false);
+});
+
+test('鉴权与上下文门禁：拒绝非 POST、跨源、缺令牌、Agent 头与非代理画板', async () => {
+  const proxy = createSnapshotImageProxy();
+  const load = async () => projectData;
+  const check = async (req, expected) => {
+    const res = await proxy.handle(req, origin, load, opts);
+    assert.equal(res.status, expected);
+  };
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { method: 'GET' }), 405);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { host: 'evil.localhost:47631' } }), 421);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { origin: 'https://evil.example' } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'sec-fetch-site': 'cross-site' } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { referer: `${origin}/other-project/` } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'x-miyoo-page-token': '' } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'x-miyoo-page-token': 'b'.repeat(64) } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'x-miyoo-agent': '1' } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'x-miyoo-mcp': '1' } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'x-miyoo-agent-token': 'tok' } }), 403);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png' }, { headers: { 'content-type': 'text/plain' } }), 415);
+  await check(makeReq({ boardId: 'home', url: 'https://cdn.example.com/a.png', extra: 1 }), 422);
+  await check(makeReq('{invalid'), 400);
+  await check(makeReq({ boardId: 'missing', url: 'https://cdn.example.com/a.png' }), 404);
+  await check(makeReq({ boardId: 'direct', url: 'https://cdn.example.com/a.png' }), 404);
+  await check(makeReq({ boardId: 'img', url: 'https://cdn.example.com/a.png' }), 404);
+});
+
+test('端到端抓取、DNS 复验与固定 IP、重定向、MIME/体积/超时/并发与零凭据透传', async () => {
+  const seenHeaders = [];
+  let releaseSlow;
+  const upstream = createServer((req, res) => {
+    seenHeaders.push(req.headers);
+    if (req.url === '/ok.png') {
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Set-Cookie': 'upstream_sid=should-not-forward; Path=/',
+      });
+      return res.end(PNG_1X1);
+    }
+    if (req.url === '/svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      return res.end('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+    }
+    if (req.url === '/html') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      return res.end('<h1>not image</h1>');
+    }
+    if (req.url === '/spoof.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      return res.end('<html>not a png</html>');
+    }
+    if (req.url === '/gzip.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Encoding': 'gzip' });
+      return res.end(PNG_1X1);
+    }
+    if (req.url === '/big-header.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': '999999' });
+      return res.end(PNG_1X1);
+    }
+    if (req.url === '/big-stream.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.write(PNG_1X1);
+      res.write(Buffer.alloc(2048));
+      return res.end();
+    }
+    if (req.url === '/redir-ok') {
+      res.writeHead(302, { Location: '/ok.png' });
+      return res.end();
+    }
+    if (req.url === '/redir-ssrf') {
+      res.writeHead(302, { Location: 'http://169.254.169.254/latest/meta-data/' });
+      return res.end();
+    }
+    if (req.url === '/redir-loop') {
+      res.writeHead(302, { Location: '/redir-loop' });
+      return res.end();
+    }
+    if (req.url === '/slow') {
+      releaseSlow = () => {
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        res.end(PNG_1X1);
+      };
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const port = upstream.address().port;
+
+  // 在不绕过真实 isBlockedIp 的前提下，将公网 DNS 93.184.216.34 路由到本地测试端口。
+  const connected = [];
+  const lookup = async hostname => {
+    if (hostname === 'rebind.example') return [{ address: '127.0.0.1', family: 4 }];
+    if (hostname === 'mixed.example') return [{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.5', family: 4 }];
+    return [{ address: '93.184.216.34', family: 4 }];
+  };
+  const createConnection = options => {
+    connected.push(options.host);
+    return netConnect(port, '127.0.0.1');
+  };
+
+  const proxy = createSnapshotImageProxy({
+    maxBytes: 512,
+    timeoutMs: 200,
+    maxRedirects: 2,
+    maxConcurrent: 1,
+    maxQueue: 0,
+    lookup,
+    createConnection,
+  });
+  const load = async () => projectData;
+  const call = url => proxy.handle(makeReq({ boardId: 'home', url }), origin, load, opts);
+
+  try {
+    // 1. 合法外链 PNG：成功返回、剥离所有凭据与 Set-Cookie
+    const ok = await call('http://cdn.example/ok.png');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers['Content-Type'], 'image/png');
+    assert.equal(ok.headers['X-Content-Type-Options'], 'nosniff');
+    assert.equal(ok.headers['set-cookie'], undefined);
+    assert.equal(ok.headers['Set-Cookie'], undefined);
+    assert.deepEqual(ok.body, PNG_1X1);
+    const outHeaders = seenHeaders.at(-1);
+    assert.equal(outHeaders.cookie, undefined);
+    assert.equal(outHeaders.authorization, undefined);
+    assert.equal(outHeaders.referer, undefined);
+    assert.equal(outHeaders.origin, undefined);
+    assert.equal(outHeaders['x-miyoo-page-token'], undefined);
+
+    // 2. DNS 解析到内网或混合公私网 IP 均拦截
+    assert.equal((await call('http://rebind.example/ok.png')).status, 403);
+    assert.equal((await call('http://mixed.example/ok.png')).status, 403);
+
+    // 3. SVG / HTML / 魔数伪装 / 压缩编码拦截
+    assert.equal((await call('http://cdn.example/svg')).status, 415);
+    assert.equal((await call('http://cdn.example/html')).status, 415);
+    assert.equal((await call('http://cdn.example/spoof.png')).status, 415);
+    assert.equal((await call('http://cdn.example/gzip.png')).status, 502);
+
+    // 4. 超大体积（头声明 & 流式溢出）拦截
+    assert.equal((await call('http://cdn.example/big-header.png')).status, 413);
+    assert.equal((await call('http://cdn.example/big-stream.png')).status, 413);
+
+    // 5. 重定向：合法同公网放行，跳内网 403，超次 502
+    assert.equal((await call('http://cdn.example/redir-ok')).status, 200);
+    assert.equal((await call('http://cdn.example/redir-ssrf')).status, 403);
+    assert.equal((await call('http://cdn.example/redir-loop')).status, 502);
+
+    // 6. 并发上限 429 与超时 504
+    const slowPromise = call('http://cdn.example/slow');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const over = await call('http://cdn.example/ok.png');
+    assert.equal(over.status, 429);
+    const timedOut = await slowPromise;
+    assert.equal(timedOut.status, 504);
+    releaseSlow?.();
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
