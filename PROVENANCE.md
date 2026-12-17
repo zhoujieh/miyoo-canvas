@@ -146,6 +146,7 @@
 - `packages/canvas/src/board/live-scheduler.mjs`
 - `packages/canvas/src/board/route-recovery.mjs`
 - `packages/canvas/src/board/snapshot-cache.mjs`
+- `packages/canvas/src/board/snapshot-capture.mjs`
 - `packages/canvas/src/inspector/change-sheet-model.mjs`
 - `packages/canvas/src/inspector/change-sheet-row.jsx`
 - `packages/canvas/src/inspector/change-sheet-trigger.jsx`

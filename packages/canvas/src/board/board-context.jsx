@@ -80,7 +80,7 @@ export function BoardContext({ area, onFocusBoard, onRefreshAll, guides, bridges
   else if (menu?.boardId) prefix.push(
     { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
     { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
-    { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame, onClick: () => navigate('reload') },
+    { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame && !sources?.get(menu.boardId), onClick: () => navigate('reload') },
     { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
     {
       label: '在新标签页打开页面',
