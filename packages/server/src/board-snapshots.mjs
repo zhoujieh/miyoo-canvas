@@ -204,9 +204,9 @@ async function launchRenderer() {
   };
 }
 
-export function createBoardSnapshots({ render, launch = launchRenderer, lifetime = cacheLifetime } = {}) {
+export function createBoardSnapshots({ render, launch = launchRenderer, lifetime = cacheLifetime, authThrottleMs = 1000 } = {}) {
   let renderer, idle, closed = false, running = 0, bytes = 0;
-  const cache = new Map(), requests = new Map(), authNotifyAt = new Map(), queue = [];
+  const cache = new Map(), requests = new Map(), authNotifyAt = new Map(), authPending = new Map(), queue = [];
 
   async function browserRender(input) {
     renderer ??= launch();
@@ -324,15 +324,42 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
       meta => meta?.serviceId === serviceId || (includeShared && meta?.shareCookies === true),
     ),
     notifyAuthChanged(serviceId, includeShared = false) {
-      if (!serviceId) return false;
+      if (!serviceId || closed) return false;
+      const runInvalidate = shared => invalidateWhere(
+        meta => meta?.serviceId === serviceId || (shared && meta?.shareCookies === true),
+      );
       const now = Date.now();
-      if (now - (authNotifyAt.get(serviceId) ?? 0) < 1000) return false;
-      authNotifyAt.set(serviceId, now);
-      return invalidateWhere(meta => meta?.serviceId === serviceId || (includeShared && meta?.shareCookies === true));
+      const last = authNotifyAt.get(serviceId) ?? -Infinity;
+      const remaining = authThrottleMs - (now - last);
+      const pending = authPending.get(serviceId);
+      if (remaining <= 0) {
+        if (pending) {
+          clearTimeout(pending.timer);
+          authPending.delete(serviceId);
+        }
+        authNotifyAt.set(serviceId, now);
+        return runInvalidate(Boolean(includeShared || pending?.includeShared));
+      }
+      if (pending) {
+        pending.includeShared = Boolean(pending.includeShared || includeShared);
+        return false;
+      }
+      const entry = { includeShared: Boolean(includeShared), timer: null };
+      entry.timer = setTimeout(() => {
+        authPending.delete(serviceId);
+        if (closed) return;
+        authNotifyAt.set(serviceId, Date.now());
+        runInvalidate(entry.includeShared);
+      }, remaining);
+      entry.timer.unref?.();
+      authPending.set(serviceId, entry);
+      return false;
     },
     async close() {
       closed = true;
       clearTimeout(idle);
+      for (const entry of authPending.values()) clearTimeout(entry.timer);
+      authPending.clear();
       while (queue.length) await queue.shift()();
       await stopRenderer();
       await Promise.allSettled([...requests.values()].map(entry => entry.promise));

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   createExternalImageCache,
   createSnapshotCaptureScheduler,
+  rasterizeSnapshotResult,
   resolveExternalSnapshotImages,
   TRANSPARENT_PIXEL,
 } from '../src/board/snapshot-capture.mjs';
@@ -205,4 +206,30 @@ test('resolveExternalSnapshotImages 缓存命中、去重、失败降级透明�
   });
   assert.equal(calls.length, 3);
   assert.ok(out2.includes('data:image/webp;base64,UklGRh4AAABXRUJQ'));
+});
+
+test('rasterizeSnapshotResult 校验 MIME 白名单、字节上限与画布尺寸/像素边界', async () => {
+  const sample = new Uint8Array([1, 2, 3, 4]);
+  const okWebp = await rasterizeSnapshotResult({ bytes: sample });
+  assert.equal(okWebp?.type, 'image/webp');
+  const okPng = await rasterizeSnapshotResult({ bytes: sample, mime: 'image/png; charset=binary' });
+  assert.equal(okPng?.type, 'image/png');
+
+  // 拒绝危险/未知 MIME、非字符串 MIME、空字节与超限字节
+  assert.equal(await rasterizeSnapshotResult({ bytes: sample, mime: 'text/html' }), null);
+  assert.equal(await rasterizeSnapshotResult({ bytes: sample, mime: 'image/svg+xml' }), null);
+  assert.equal(await rasterizeSnapshotResult({ bytes: sample, mime: 'application/javascript' }), null);
+  assert.equal(await rasterizeSnapshotResult({ bytes: sample, mime: 123 }), null);
+  assert.equal(await rasterizeSnapshotResult({ bytes: new Uint8Array(0), mime: 'image/png' }), null);
+  assert.equal(await rasterizeSnapshotResult({ bytes: new Uint8Array(9 * 1024 * 1024), mime: 'image/png' }), null);
+  assert.equal(await rasterizeSnapshotResult({ bytes: 'not-binary', mime: 'image/png' }), null);
+
+  // 拒绝非法/超大 SVG 尺寸与总像素上限（4096*4096 = 16M > 4M），以及空/超大 svgXml
+  assert.equal(await rasterizeSnapshotResult({ svgXml: '', outW: 100, outH: 100 }), null);
+  assert.equal(await rasterizeSnapshotResult({ svgXml: '<svg/>', outW: 0, outH: 100 }), null);
+  assert.equal(await rasterizeSnapshotResult({ svgXml: '<svg/>', outW: -10, outH: 100 }), null);
+  assert.equal(await rasterizeSnapshotResult({ svgXml: '<svg/>', outW: NaN, outH: 100 }), null);
+  assert.equal(await rasterizeSnapshotResult({ svgXml: '<svg/>', outW: 5000, outH: 100 }), null);
+  assert.equal(await rasterizeSnapshotResult({ svgXml: '<svg/>', outW: 4096, outH: 4096 }), null);
+  assert.equal(await rasterizeSnapshotResult({ svgXml: 'x'.repeat(13 * 1024 * 1024), outW: 10, outH: 10 }), null);
 });

@@ -16,6 +16,9 @@ const SAME_ORIGIN_IMAGE_TIMEOUT_MS = 1200;
 const DIRTY_THROTTLE_MS = 160;
 const SKIP_BG_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'HEAD', 'TITLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME']);
 const LOCAL_HOSTNAMES = new Set(['localhost', 'localhost.localdomain', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+const NON_IMAGE_BLOCK_AT_RULE_RE = /^@(?:font-face|font-palette-values|font-feature-values)\b/i;
+const NON_IMAGE_STMT_AT_RULE_RE = /^@(?:import|namespace|charset)\b/i;
+const FONT_EXT_RE = /\.(?:woff2?|ttf|otf|eot)(?:[?#]|$)/i;
 
 function randomNonce() {
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -77,6 +80,72 @@ function unescapeCssString(raw) {
   return raw.replace(/\\(.)/g, '$1').trim();
 }
 
+function skipCssBlockAtRule(css, start) {
+  let i = start;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      i = end < 0 ? css.length : end + 2;
+    } else if (ch === '"' || ch === "'") {
+      i = scanCssQuoted(css, i);
+    } else if (ch === ';') {
+      return i + 1;
+    } else if (ch === '{') {
+      let depth = 1;
+      i += 1;
+      while (i < css.length && depth > 0) {
+        const c = css[i];
+        if (c === '/' && css[i + 1] === '*') {
+          const end = css.indexOf('*/', i + 2);
+          i = end < 0 ? css.length : end + 2;
+        } else if (c === '"' || c === "'") {
+          i = scanCssQuoted(css, i);
+        } else if (c === '{') {
+          depth += 1;
+          i += 1;
+        } else if (c === '}') {
+          depth -= 1;
+          i += 1;
+        } else {
+          i += 1;
+        }
+      }
+      return i;
+    } else {
+      i += 1;
+    }
+  }
+  return css.length;
+}
+
+function skipCssStmtAtRule(css, start) {
+  let i = start;
+  let paren = 0;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2);
+      i = end < 0 ? css.length : end + 2;
+    } else if (ch === '"' || ch === "'") {
+      i = scanCssQuoted(css, i);
+    } else if (ch === '(') {
+      paren += 1;
+      i += 1;
+    } else if (ch === ')') {
+      paren = Math.max(0, paren - 1);
+      i += 1;
+    } else if (ch === ';' && paren === 0) {
+      return i + 1;
+    } else if (ch === '{' && paren === 0) {
+      return skipCssBlockAtRule(css, i);
+    } else {
+      i += 1;
+    }
+  }
+  return css.length;
+}
+
 function walkCssUrls(css, onUrl) {
   if (typeof css !== 'string' || !/url\s*\(/i.test(css)) return css;
   let out = '';
@@ -86,15 +155,32 @@ function walkCssUrls(css, onUrl) {
     if (ch === '/' && css[i + 1] === '*') {
       const end = css.indexOf('*/', i + 2);
       const next = end < 0 ? css.length : end + 2;
-      if (onUrl) out += css.slice(i, next);
+      out += css.slice(i, next);
       i = next;
       continue;
     }
     if (ch === '"' || ch === "'") {
       const next = scanCssQuoted(css, i);
-      if (onUrl) out += css.slice(i, next);
+      out += css.slice(i, next);
       i = next;
       continue;
+    }
+    if (ch === '@') {
+      const tail = css.slice(i);
+      const blockMatch = NON_IMAGE_BLOCK_AT_RULE_RE.exec(tail);
+      if (blockMatch) {
+        const next = skipCssBlockAtRule(css, i + blockMatch[0].length);
+        out += css.slice(i, next);
+        i = next;
+        continue;
+      }
+      const stmtMatch = NON_IMAGE_STMT_AT_RULE_RE.exec(tail);
+      if (stmtMatch) {
+        const next = skipCssStmtAtRule(css, i + stmtMatch[0].length);
+        out += css.slice(i, next);
+        i = next;
+        continue;
+      }
     }
     if ((ch === 'u' || ch === 'U') && (i === 0 || !/[\w-]/.test(css[i - 1]))) {
       const match = /^url\s*\(/i.exec(css.slice(i));
@@ -477,6 +563,7 @@ export function installSnapshotModule(ctx) {
     }
     for (const entry of styleEntries) {
       for (const raw of extractCssUrls(entry.style.textContent || '')) {
+        if (FONT_EXT_RE.test(raw)) continue;
         const info = classifyUrl(raw, entry.baseHref);
         if (info.kind === 'same-origin') sameOriginNeeded.add(info.url);
         else if (info.kind === 'external') registerExternal(info.url);
@@ -502,7 +589,7 @@ export function installSnapshotModule(ctx) {
     for (const entry of styleEntries) {
       const text = entry.style.textContent || '';
       if (text.includes('url(')) {
-        entry.style.textContent = replaceCssUrls(text, raw => resolveCssTarget(raw, entry.baseHref));
+        entry.style.textContent = replaceCssUrls(text, raw => (FONT_EXT_RE.test(raw) ? undefined : resolveCssTarget(raw, entry.baseHref)));
       }
     }
 

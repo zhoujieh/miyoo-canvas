@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
@@ -38,11 +39,67 @@ const ALLOWED_IMAGE_MIMES = new Map([
 ]);
 
 class SnapshotImageError extends Error {
-  constructor(status, message, headers) {
+  constructor(status, message, headers, { retryable = false } = {}) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.retryable = retryable;
   }
+}
+
+const DEFAULT_PAGE_TOKEN_LIMIT = 512;
+
+function defaultCompareToken(provided, candidate) {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(candidate);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * Determine whether an incoming project root request should be issued a fresh page token.
+ * Blocks non-document / non-navigate / cross-site subresource floods from exhausting active tokens.
+ */
+export function shouldIssuePageToken(request) {
+  if (!request || request.method !== 'GET') return false;
+  const headers = request.headers ?? {};
+  const fetchSite = String(headers['sec-fetch-site'] ?? '').trim().toLowerCase();
+  const fetchDest = String(headers['sec-fetch-dest'] ?? '').trim().toLowerCase();
+  const fetchMode = String(headers['sec-fetch-mode'] ?? '').trim().toLowerCase();
+  // 浏览器发送 Fetch Metadata 时必然附带 Sec-Fetch-Site/Dest；Node undici fetch 仅发 sec-fetch-mode: cors。
+  if (fetchDest && fetchDest !== 'document') return false;
+  if ((fetchSite || fetchDest) && fetchMode && fetchMode !== 'navigate') return false;
+  if (fetchSite === 'cross-site') {
+    return fetchDest === 'document' && fetchMode === 'navigate' && String(headers['sec-fetch-user'] ?? '').trim() === '?1';
+  }
+  return true;
+}
+
+/**
+ * LRU-bounded store for X-Miyoo-Page-Token values so active canvas tabs are refreshed on use
+ * and cannot be trivially evicted by bursts of fresh page loads.
+ */
+export function createPageTokenStore({ limit = DEFAULT_PAGE_TOKEN_LIMIT, compare = defaultCompareToken } = {}) {
+  const tokens = new Set();
+  const issue = () => {
+    const token = randomBytes(32).toString('hex');
+    tokens.add(token);
+    while (tokens.size > limit) {
+      tokens.delete(tokens.values().next().value);
+    }
+    return token;
+  };
+  const verify = provided => {
+    if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
+    let matched = null;
+    for (const candidate of tokens) {
+      if (compare(provided, candidate)) matched = candidate;
+    }
+    if (!matched) return false;
+    tokens.delete(matched);
+    tokens.add(matched);
+    return true;
+  };
+  return { tokens, issue, verify };
 }
 
 function isBlockedIpv4(ip) {
@@ -235,10 +292,10 @@ function defaultLookupAll(hostname) {
   });
 }
 
-async function resolvePinnedAddress(target, lookupAll) {
+async function resolvePinnedAddresses(target, lookupAll) {
   if (target.ipKind) {
     if (isBlockedIp(target.hostname)) throw new SnapshotImageError(403, '禁止访问内网或受限地址');
-    return { address: target.hostname, family: target.ipKind };
+    return [{ address: target.hostname, family: target.ipKind }];
   }
   let records;
   try {
@@ -249,13 +306,18 @@ async function resolvePinnedAddress(target, lookupAll) {
   if (!Array.isArray(records) || records.length === 0) {
     throw new SnapshotImageError(502, '外链图片域名未解析到有效地址');
   }
+  const validated = [];
+  const seen = new Set();
   for (const record of records) {
     if (!record || typeof record.address !== 'string' || isBlockedIp(record.address)) {
       throw new SnapshotImageError(403, '禁止访问内网或受限地址');
     }
+    if (!seen.has(record.address)) {
+      seen.add(record.address);
+      validated.push({ address: record.address, family: record.family === 6 ? 6 : 4 });
+    }
   }
-  const first = records[0];
-  return { address: first.address, family: first.family === 6 ? 6 : 4 };
+  return validated;
 }
 
 function createSemaphore(maxConcurrent, maxQueue) {
@@ -415,7 +477,11 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
       method: 'GET',
       agent: createConnection ? Object.assign(new transport.Agent({ keepAlive: false }), { createConnection }) : false,
       lookup: pinnedLookup,
-      ...(target.url.protocol === 'https:' && { servername: target.hostname, rejectUnauthorized: true }),
+      ...(target.url.protocol === 'https:' && {
+        rejectUnauthorized: true,
+        // RFC 6066 禁止在 TLS SNI servername 中填入 IP 字面量。
+        ...(target.ipKind ? {} : { servername: target.hostname }),
+      }),
       headers: {
         Host: target.url.host,
         Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,*/*;q=0.1',
@@ -425,6 +491,7 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
     });
 
     let settled = false;
+    let responseReceived = false;
     const fail = error => {
       if (settled) return;
       settled = true;
@@ -447,46 +514,54 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection }) {
 
     req.on('error', () => {
       cleanup();
-      fail(new SnapshotImageError(502, '外链图片请求失败'));
+      fail(new SnapshotImageError(502, '外链图片请求失败', undefined, { retryable: !responseReceived }));
     });
 
     req.on('response', res => {
+      responseReceived = true;
       const status = res.statusCode ?? 0;
       if (REDIRECT_STATUSES.has(status)) {
         const location = res.headers.location;
-        res.resume();
         cleanup();
-        if (settled) return;
-        settled = true;
-        resolve({ kind: 'redirect', location: typeof location === 'string' ? location : '' });
+        if (!settled) {
+          settled = true;
+          resolve({ kind: 'redirect', location: typeof location === 'string' ? location : '' });
+        }
+        res.resume();
+        res.destroy();
+        req.destroy();
         return;
       }
       if (status !== 200) {
-        res.resume();
         cleanup();
         fail(new SnapshotImageError(502, '外链图片返回异常状态'));
+        res.resume();
+        res.destroy();
         return;
       }
       const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
       if (encoding && encoding !== 'identity') {
-        res.resume();
         cleanup();
         fail(new SnapshotImageError(502, '不支持压缩编码的外链图片响应'));
+        res.resume();
+        res.destroy();
         return;
       }
       const rawMime = String(res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
       const mime = ALLOWED_IMAGE_MIMES.get(rawMime);
       if (!mime) {
-        res.resume();
         cleanup();
         fail(new SnapshotImageError(415, '外链资源不是允许的图片类型'));
+        res.resume();
+        res.destroy();
         return;
       }
       const declared = Number(res.headers['content-length']);
       if (Number.isFinite(declared) && declared > maxBytes) {
-        res.resume();
         cleanup();
         fail(new SnapshotImageError(413, '外链图片超过大小限制'));
+        res.resume();
+        res.destroy();
         return;
       }
       const chunks = [];
@@ -541,12 +616,24 @@ export function createSnapshotImageProxy({
     let current = parseExternalImageUrl(rawUrl, { allowedPorts });
     if (!current) throw new SnapshotImageError(403, '外链图片地址不受支持或被拒绝');
     for (let hop = 0; hop <= maxRedirects; hop++) {
-      const pinned = await resolvePinnedAddress(current, lookup);
+      const pinnedList = await resolvePinnedAddresses(current, lookup);
       if (signal?.aborted) {
         const timedOut = signal.reason === 'timeout';
         throw new SnapshotImageError(timedOut ? 504 : 499, timedOut ? '外链图片请求超时' : '请求已取消');
       }
-      const outcome = await fetchHop({ target: current, pinned, signal, maxBytes, createConnection });
+      let outcome;
+      let lastError;
+      for (const pinned of pinnedList) {
+        try {
+          outcome = await fetchHop({ target: current, pinned, signal, maxBytes, createConnection });
+          lastError = null;
+          break;
+        } catch (error) {
+          lastError = error;
+          if (!(error instanceof SnapshotImageError) || !error.retryable || signal?.aborted) throw error;
+        }
+      }
+      if (lastError) throw lastError;
       if (outcome.kind === 'image') return outcome;
       if (hop === maxRedirects) throw new SnapshotImageError(502, '外链图片重定向次数过多');
       if (!outcome.location) throw new SnapshotImageError(502, '外链图片重定向缺少目标地址');
@@ -566,7 +653,7 @@ export function createSnapshotImageProxy({
     throw new SnapshotImageError(502, '外链图片重定向次数过多');
   }
 
-  async function handle(request, origin, load, { slug, verifyPageToken } = {}) {
+  async function handle(request, origin, load, { slug, verifyPageToken, response } = {}) {
     try {
       assertAuthorized(request, origin, { slug, verifyPageToken });
       const { boardId, url } = await readStrictJsonBody(request);
@@ -581,7 +668,18 @@ export function createSnapshotImageProxy({
       const onClose = () => {
         if (!controller.signal.aborted) controller.abort('client-closed');
       };
+      const onRequestClose = () => {
+        if (request.aborted || request.complete === false) onClose();
+      };
+      const onResponseClose = () => {
+        if (!response?.writableEnded) onClose();
+      };
+      if (request.aborted || (request.destroyed && request.complete === false) || response?.destroyed) {
+        onClose();
+      }
       request.once?.('aborted', onClose);
+      request.once?.('close', onRequestClose);
+      response?.once?.('close', onResponseClose);
       let acquired = false;
       try {
         await semaphore.acquire(controller.signal);
@@ -602,6 +700,8 @@ export function createSnapshotImageProxy({
       } finally {
         clearTimeout(timer);
         request.off?.('aborted', onClose);
+        request.off?.('close', onRequestClose);
+        response?.off?.('close', onResponseClose);
         if (acquired) semaphore.release();
       }
     } catch (error) {

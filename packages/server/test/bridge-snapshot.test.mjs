@@ -103,3 +103,28 @@ test('markSnapshotDirty 节流上报并保留高优先级原因（route/auth/ima
   ctx.markSnapshotDirty('dom');
   assert.equal(timers.length, 1);
 });
+
+test('extractCssUrls 与 replaceCssUrls 跳过 @font-face/@import/@namespace 等非图片 at-rule，保留 @media 内图片', () => {
+  const css = `
+    @charset "utf-8";
+    @import url("https://cdn.example/base.css");
+    @namespace url(http://www.w3.org/1999/xhtml);
+    @font-face {
+      font-family: "Inter";
+      src: url("https://fonts.example/inter.woff2") format("woff2"),
+           url("https://fonts.example/inter.ttf") format("truetype");
+    }
+    @media (min-width: 600px) {
+      .hero { background-image: url("https://cdn.example/hero.webp"); }
+    }
+    .card { background: url('/card.png') no-repeat; }
+  `;
+  assert.deepEqual(extractCssUrls(css), [
+    'https://cdn.example/hero.webp',
+    '/card.png',
+  ]);
+  const rewritten = replaceCssUrls(css, () => 'data:img-ok');
+  assert.ok(rewritten.includes('url("https://fonts.example/inter.woff2")'));
+  assert.ok(rewritten.includes('url("https://cdn.example/base.css")'));
+  assert.ok(rewritten.includes('url("data:img-ok")'));
+});

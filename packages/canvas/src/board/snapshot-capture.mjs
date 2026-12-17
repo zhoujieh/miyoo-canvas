@@ -6,6 +6,12 @@ const VALID_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|v
 const VALID_TOKEN_RE = /^data:miyoo-snapshot-img-\d+-[a-f0-9]{16}$/;
 const MAX_EXTERNAL_IMAGES = 32;
 const MAX_IMAGE_DIM = 1200;
+const ALLOWED_SNAPSHOT_MIMES = new Set(['image/webp', 'image/png', 'image/jpeg', 'image/gif', 'image/avif']);
+const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+const MAX_SNAPSHOT_SVG_CHARS = 12 * 1024 * 1024;
+const MAX_SNAPSHOT_RESOLVED_SVG_CHARS = 32 * 1024 * 1024;
+const MAX_SNAPSHOT_DIM = 4096;
+const MAX_SNAPSHOT_PIXELS = 4 * 1024 * 1024;
 
 export function readPageToken(doc = typeof document === 'undefined' ? null : document) {
   return doc?.querySelector?.('meta[name="miyoo-page-token"]')?.getAttribute?.('content') || '';
@@ -299,11 +305,25 @@ export async function rasterizeSnapshotResult(result, {
   signal,
   resolveExternal = resolveExternalSnapshotImages,
 } = {}) {
-  if (!result) return null;
-  if (result.bytes) {
-    return new Blob([result.bytes], { type: result.mime || 'image/webp' });
+  if (!result || typeof result !== 'object') return null;
+  if (result.bytes !== undefined) {
+    const rawBytes = result.bytes;
+    const byteLength = ArrayBuffer.isView(rawBytes) || rawBytes instanceof ArrayBuffer ? rawBytes.byteLength : -1;
+    if (byteLength <= 0 || byteLength > MAX_SNAPSHOT_BYTES) return null;
+    if (result.mime !== undefined && typeof result.mime !== 'string') return null;
+    const mime = typeof result.mime === 'string' && result.mime
+      ? result.mime.split(';')[0].trim().toLowerCase()
+      : 'image/webp';
+    if (!ALLOWED_SNAPSHOT_MIMES.has(mime)) return null;
+    return new Blob([rawBytes], { type: mime });
   }
-  if (!result.svgXml || !(result.outW > 0) || !(result.outH > 0)) return null;
+  if (typeof result.svgXml !== 'string' || !result.svgXml || result.svgXml.length > MAX_SNAPSHOT_SVG_CHARS) return null;
+  if (!Number.isFinite(result.outW) || !Number.isFinite(result.outH)) return null;
+  const outW = Math.round(result.outW);
+  const outH = Math.round(result.outH);
+  if (outW < 1 || outH < 1 || outW > MAX_SNAPSHOT_DIM || outH > MAX_SNAPSHOT_DIM || outW * outH > MAX_SNAPSHOT_PIXELS) {
+    return null;
+  }
   let xml = result.svgXml;
   if (Array.isArray(result.externalImages) && result.externalImages.length > 0) {
     xml = await resolveExternal({
@@ -315,7 +335,7 @@ export async function rasterizeSnapshotResult(result, {
       pageToken,
       signal,
     });
-    if (signal?.aborted) return null;
+    if (signal?.aborted || typeof xml !== 'string' || xml.length > MAX_SNAPSHOT_RESOLVED_SVG_CHARS) return null;
   }
   const svgImg = new Image();
   svgImg.decoding = 'sync';
@@ -323,13 +343,13 @@ export async function rasterizeSnapshotResult(result, {
   await svgImg.decode();
   if (signal?.aborted) return null;
   const canvas = document.createElement('canvas');
-  canvas.width = result.outW;
-  canvas.height = result.outH;
+  canvas.width = outW;
+  canvas.height = outH;
   const ctx = canvas.getContext('2d');
-  if (result.bgColor) {
+  if (typeof result.bgColor === 'string' && result.bgColor.length > 0 && result.bgColor.length <= 64) {
     ctx.fillStyle = result.bgColor;
-    ctx.fillRect(0, 0, result.outW, result.outH);
+    ctx.fillRect(0, 0, outW, outH);
   }
-  ctx.drawImage(svgImg, 0, 0, result.outW, result.outH);
+  ctx.drawImage(svgImg, 0, 0, outW, outH);
   return await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84));
 }

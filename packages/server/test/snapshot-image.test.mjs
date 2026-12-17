@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
-import { connect as netConnect } from 'node:net';
+import { connect as netConnect, Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { proxyRuntime } from '../src/proxy.mjs';
 import {
+  createPageTokenStore,
   createSnapshotImageProxy,
   isBlockedIp,
   matchesImageSignature,
   parseExternalImageUrl,
+  shouldIssuePageToken,
 } from '../src/snapshot-image.mjs';
 
 const host = 'miyoo.localhost:47631';
@@ -265,6 +267,138 @@ test('端到端抓取、DNS 复验与固定 IP、重定向、MIME/体积/超时/
     const timedOut = await slowPromise;
     assert.equal(timedOut.status, 504);
     releaseSlow?.();
+  } finally {
+    upstream.closeAllConnections();
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
+
+test('createPageTokenStore 采用 LRU 保活活跃令牌，shouldIssuePageToken 过滤跨站/子资源刷空', () => {
+  const store = createPageTokenStore({ limit: 3 });
+  const active = store.issue();
+  const t2 = store.issue();
+  const t3 = store.issue();
+  // 访问 active 刷新其 LRU 顺序
+  assert.equal(store.verify(active), true);
+  // 签发第 4 个应淘汰最久未用的 t2，而非 active
+  store.issue();
+  assert.equal(store.verify(active), true);
+  assert.equal(store.verify(t2), false);
+  assert.equal(store.verify(t3), true);
+
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: {} }), true);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-mode': 'cors' } }), true);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' } }), false);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' } }), true);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-user': '?1' } }), true);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate' } }), false);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'image' } }), false);
+  assert.equal(shouldIssuePageToken({ method: 'GET', headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'empty' } }), false);
+  assert.equal(shouldIssuePageToken({ method: 'POST', headers: {} }), false);
+});
+
+test('DNS Pinning 双栈回退、IP 字面量不传 TLS SNI、3xx 及时销毁及响应关闭中止上游', async () => {
+  let slowClosed;
+  const slowClosedPromise = new Promise(resolve => { slowClosed = resolve; });
+  let slowStarted;
+  const slowStartedPromise = new Promise(resolve => { slowStarted = resolve; });
+  let redirClosed;
+  const redirClosedPromise = new Promise(resolve => { redirClosed = resolve; });
+
+  const upstream = createServer((req, res) => {
+    if (req.url === '/ok.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      return res.end(PNG_1X1);
+    }
+    if (req.url === '/redir-huge') {
+      res.writeHead(302, { Location: '/ok.png', 'Content-Length': '10485760' });
+      res.flushHeaders();
+      req.on('close', () => redirClosed());
+      res.on('close', () => redirClosed());
+      return;
+    }
+    if (req.url === '/slow') {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(PNG_1X1.length + 100) });
+      res.write(PNG_1X1);
+      slowStarted();
+      req.on('close', () => slowClosed());
+      res.on('close', () => slowClosed());
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const port = upstream.address().port;
+
+  const attemptedIps = [];
+  const lookup = async hostname => {
+    if (hostname === 'dual.example') {
+      return [
+        { address: '2606:2800:220:1:248:1893:25c8:1946', family: 6 },
+        { address: '93.184.216.34', family: 4 },
+      ];
+    }
+    return [{ address: '93.184.216.34', family: 4 }];
+  };
+  const createConnection = options => {
+    let resolvedIp = options.host;
+    if (typeof options.lookup === 'function') {
+      options.lookup(options.host, {}, (_err, addr) => { resolvedIp = addr; });
+    }
+    attemptedIps.push(resolvedIp);
+    if (resolvedIp === '2606:2800:220:1:248:1893:25c8:1946') {
+      const sock = new Socket();
+      queueMicrotask(() => sock.destroy(new Error('ENETUNREACH')));
+      return sock;
+    }
+    return netConnect(port, '127.0.0.1');
+  };
+
+  const proxy = createSnapshotImageProxy({ timeoutMs: 2000, lookup, createConnection });
+  const load = async () => projectData;
+
+  try {
+    // 1. 双栈首选 IPv6 不可达时自动回退到第二个已校验公网 IPv4
+    const dualRes = await proxy.handle(makeReq({ boardId: 'home', url: 'http://dual.example/ok.png' }), origin, load, opts);
+    assert.equal(dualRes.status, 200);
+    assert.deepEqual(attemptedIps.slice(-2), ['2606:2800:220:1:248:1893:25c8:1946', '93.184.216.34']);
+
+    // 2. 3xx 重定向未读完的大响应体应立即 destroy 释放 socket
+    const redirRes = await proxy.handle(makeReq({ boardId: 'home', url: 'http://cdn.example/redir-huge' }), origin, load, opts);
+    assert.equal(redirRes.status, 200);
+    await Promise.race([redirClosedPromise, new Promise((_, rej) => setTimeout(() => rej(new Error('3xx socket 未销毁')), 500))]);
+
+    // 3. 请求体读完后，客户端提前关闭 response 应中止上游请求
+    const fakeRes = new EventEmitter();
+    fakeRes.writableEnded = false;
+    fakeRes.destroyed = false;
+    const req = makeReq({ boardId: 'home', url: 'http://cdn.example/slow' });
+    const slowPromise = proxy.handle(req, origin, load, { ...opts, response: fakeRes });
+    await slowStartedPromise;
+    fakeRes.destroyed = true;
+    fakeRes.emit('close');
+    const aborted = await slowPromise;
+    assert.equal(aborted.status, 499);
+    await Promise.race([slowClosedPromise, new Promise((_, rej) => setTimeout(() => rej(new Error('上游慢连接未中止')), 500))]);
+
+    // 4. HTTPS 公网 IP 字面量不传 servername，域名正常传 servername
+    const seenSni = [];
+    const tlsProxy = createSnapshotImageProxy({
+      timeoutMs: 500,
+      lookup,
+      createConnection: options => {
+        seenSni.push({ host: options.host, servername: options.servername });
+        const sock = new Socket();
+        queueMicrotask(() => sock.destroy(new Error('stop')));
+        return sock;
+      },
+    });
+    await tlsProxy.handle(makeReq({ boardId: 'home', url: 'https://93.184.216.34/a.png' }), origin, load, opts);
+    await tlsProxy.handle(makeReq({ boardId: 'home', url: 'https://cdn.example/a.png' }), origin, load, opts);
+    assert.ok(!seenSni[0].servername, 'HTTPS IP 字面量不应设置 SNI servername');
+    assert.equal(seenSni[1].servername, 'cdn.example', 'HTTPS 域名应设置 SNI servername');
   } finally {
     upstream.closeAllConnections();
     await new Promise(resolve => upstream.close(resolve));

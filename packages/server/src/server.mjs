@@ -37,7 +37,7 @@ import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
-import { createSnapshotImageProxy } from './snapshot-image.mjs';
+import { createPageTokenStore, createSnapshotImageProxy, shouldIssuePageToken } from './snapshot-image.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { createAgentRegistry } from './agents.mjs';
@@ -476,22 +476,7 @@ export async function start(options = {}) {
       return existing;
     }
     const descDir = path.join(meta.projectDir, 'canvas');
-    const validPageTokens = new Set();
-    const issuePageToken = () => {
-      const token = randomBytes(32).toString('hex');
-      validPageTokens.add(token);
-      if (validPageTokens.size > 128) {
-        validPageTokens.delete(validPageTokens.values().next().value);
-      }
-      return token;
-    };
-    const verifyPageToken = provided => {
-      if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
-      for (const candidate of validPageTokens) {
-        if (validControlToken(provided, candidate)) return true;
-      }
-      return false;
-    };
+    const { tokens: validPageTokens, issue: issuePageToken, verify: verifyPageToken } = createPageTokenStore({ compare: validControlToken });
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
     const events = projectEvents(descDir, {
@@ -673,7 +658,7 @@ export async function start(options = {}) {
       return send(response, status, body, headers);
     }
     if (subpath === '/api/snapshot-image') {
-      const { status, body, headers } = await rt.snapshotImages.handle(request, origin, rt.load, { slug: meta.slug, verifyPageToken: rt.verifyPageToken });
+      const { status, body, headers } = await rt.snapshotImages.handle(request, origin, rt.load, { slug: meta.slug, verifyPageToken: rt.verifyPageToken, response });
       return send(response, status, body, headers);
     }
     if (subpath === '/api/open-external') {
@@ -804,7 +789,7 @@ export async function start(options = {}) {
     if (subpath === '/') {
       const { routing, ...data } = await rt.load();
       const sources = routing ? frameSources(data, routing) : "'none'";
-      const pageToken = rt.issuePageToken();
+      const pageToken = shouldIssuePageToken(request) ? rt.issuePageToken() : null;
       return await serveHtml(response, { pageToken, sources });
     }
     return send(response, 404, '路径不存在');

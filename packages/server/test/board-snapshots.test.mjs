@@ -222,6 +222,38 @@ test('invalidateBoard 与 invalidateService 清除全部变体并阻止在途旧
   }
 });
 
+test('notifyAuthChanged 采用 leading + trailing 节流并合并 includeShared，窗口内后续登录态切换不被吞', async () => {
+  const cache = createBoardSnapshots({
+    render: async input => Buffer.from(input.tag),
+    authThrottleMs: 1000,
+  });
+  mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  try {
+    await cache.get('w1', { tag: 'v1' }, false, { boardId: 'b1', serviceId: 'web', shareCookies: true });
+    await cache.get('s1', { tag: 'v1' }, false, { boardId: 'b2', serviceId: 'shop', shareCookies: true });
+
+    // t=0: leading 立即清除 web（includeShared=false，shop 保留）
+    assert.equal(cache.notifyAuthChanged('web', false), true);
+    assert.equal(cache.peek('w1'), undefined);
+    assert.ok(cache.peek('s1'));
+
+    // t=100: web 重新写入旧图；t=200: 窗口内再次收到 Set-Cookie（includeShared=true），应延迟到 t=1000 补发
+    mock.timers.tick(100);
+    await cache.get('w1', { tag: 'stale-between' }, false, { boardId: 'b1', serviceId: 'web', shareCookies: true });
+    mock.timers.tick(100);
+    assert.equal(cache.notifyAuthChanged('web', true), false);
+    assert.ok(cache.peek('w1'), '窗口内尚未到 trailing 触发点');
+
+    // t=1000: trailing 触发，清除 w1 且合并了 includeShared=true 一并清除 s1
+    mock.timers.tick(800);
+    assert.equal(cache.peek('w1'), undefined);
+    assert.equal(cache.peek('s1'), undefined);
+  } finally {
+    mock.timers.reset();
+    await cache.close();
+  }
+});
+
 test('多项目下 App 容器画板快照打开对应项目路径返回 200 实图，且根列表页保持 frame-src none', async () => {
   const upstream = createServer((req, res) => {
     const color = req.url.startsWith('/alpha') ? '#1d4ed8' : '#15803d';
