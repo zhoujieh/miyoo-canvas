@@ -69,6 +69,36 @@ test('canvas.elements 校验 ID 唯一性、图片路径越界与必填字段', 
       },
     }, { descDir: dir });
     assert.ok(missingSrcIssues.some(item => item.code === 'STRUCTURE_INVALID'));
+
+    const invalidCases = [
+      {
+        label: 'fontSize 越界',
+        doc: { canvas: { schema: 'miyoo/0', scenes: [], elements: [{ id: 'el-f1', kind: 'text', text: 'a', fontSize: 4 }] } },
+      },
+      {
+        label: 'naturalWidth 负数',
+        doc: { canvas: { schema: 'miyoo/0', scenes: [], elements: [{ id: 'el-nw', kind: 'image', src: 'assets/a.png', naturalWidth: -1 }] } },
+      },
+      {
+        label: '未知 kind',
+        doc: { canvas: { schema: 'miyoo/0', scenes: [], elements: [{ id: 'el-k', kind: 'shape' }] } },
+      },
+      {
+        label: '文本超 20000 字',
+        doc: { canvas: { schema: 'miyoo/0', scenes: [], elements: [{ id: 'el-long', kind: 'text', text: 'x'.repeat(20001) }] } },
+      },
+      {
+        label: 'layout 节点 w/h 为 0 或负数',
+        doc: {
+          canvas: { schema: 'miyoo/0', scenes: [], elements: [{ id: 'el-ok', kind: 'text', text: 'ok' }] },
+          layout: { schema: 'miyoo/0', nodes: { 'el-ok': { x: 0, y: 0, w: 0, h: -5 } } },
+        },
+      },
+    ];
+    for (const { label, doc } of invalidCases) {
+      const issues = await validate(doc, { descDir: dir });
+      assert.ok(issues.some(item => item.level === 'error'), `应拦截：${label}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

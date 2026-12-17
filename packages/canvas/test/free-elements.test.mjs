@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canHandleCanvasPaste,
+  clampFreeText,
   elementsInMarquee,
   initialImageSize,
   initialTextSize,
   resizeFreeElement,
   resolvePasteWorldPoint,
 } from '../src/canvas/free-elements-model.mjs';
+import { resolveLocalAvoidance } from '../src/canvas/board-avoidance.mjs';
 import { planPropertyRestore } from '../src/canvas/property-history.mjs';
 import { loadBundledModule } from './esbuild-test-helper.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
@@ -194,4 +196,86 @@ test('快捷键 T 切换文本模式，Delete/Backspace 支持删除单个选中
   });
   assert.equal(handledDel, true);
   assert.equal(deleted, true);
+});
+
+test('B1: 第二个分组的自由元素与总览共享世界坐标，全局元素在各分组位置一致，且支持撤销重做', () => {
+  const canvas = {
+    schema: 'miyoo/0',
+    groups: [
+      { id: 'ga', title: '分组 A', kind: 'flow' },
+      { id: 'gb', title: '分组 B', kind: 'flow' },
+    ],
+    scenes: [
+      { id: 'sa1', parent: 'ga', title: 'A1', source: { kind: 'placeholder' } },
+      { id: 'sb1', parent: 'gb', title: 'B1', source: { kind: 'placeholder' } },
+    ],
+    elements: [
+      { id: 'el-gb', kind: 'text', scene: 'gb', text: 'B 分组便签' },
+      { id: 'el-global', kind: 'text', text: '全局便签' },
+    ],
+  };
+  const layout = {
+    schema: 'miyoo/0',
+    nodes: {
+      'el-gb': { x: 100, y: 100, w: 120, h: 40 },
+      'el-global': { x: 240, y: 180, w: 140, h: 40 },
+    },
+  };
+  const model = createSceneModel(canvas, layout, {});
+  const gbEl = model.scene('gb').elements.find(e => e.id === 'el-gb');
+  const overviewEl = model.scene(overviewId).elements.find(e => e.id === 'el-gb');
+  assert.equal(gbEl.x, 100);
+  assert.equal(gbEl.y, 100);
+  assert.equal(overviewEl.x, 100);
+  assert.equal(overviewEl.y, 100);
+
+  const gaGlobal = model.scene('ga').elements.find(e => e.id === 'el-global');
+  const gbGlobal = model.scene('gb').elements.find(e => e.id === 'el-global');
+  const ovGlobal = model.scene(overviewId).elements.find(e => e.id === 'el-global');
+  assert.deepEqual([gaGlobal.x, gaGlobal.y], [240, 180]);
+  assert.deepEqual([gbGlobal.x, gbGlobal.y], [240, 180]);
+  assert.deepEqual([ovGlobal.x, ovGlobal.y], [240, 180]);
+
+  const addEntry = {
+    kind: 'addElement',
+    element: { id: 'el-gb', kind: 'text', scene: 'gb', text: 'B 分组便签' },
+    index: 0,
+    layout: { before: { 'el-gb': null }, after: { 'el-gb': { x: 100, y: 100, w: 120, h: 40 } } },
+  };
+  const undo = planPropertyRestore(addEntry, { canvas: { elements: [addEntry.element] }, layout }, false);
+  assert.equal(undo.ok, true);
+  assert.deepEqual(undo.layoutNodes, { 'el-gb': null });
+  const redo = planPropertyRestore(addEntry, { canvas: { elements: [] }, layout: { nodes: {} } }, true);
+  assert.equal(redo.ok, true);
+  assert.deepEqual(redo.layoutNodes, { 'el-gb': { x: 100, y: 100, w: 120, h: 40 } });
+});
+
+test('S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让不移动自由元素', () => {
+  const clamped = clampFreeText('a'.repeat(20050));
+  assert.equal(clamped.truncated, true);
+  assert.equal(clamped.text.length, 20000);
+
+  const mixedEntry = {
+    kind: 'deleteMixed',
+    scenes: [{ index: 0, item: { id: 's1', parent: 'g1', title: 'S1', source: { kind: 'placeholder' } } }],
+    links: [],
+    variants: [],
+    elements: [{ index: 0, item: { id: 'el-1', kind: 'text', text: 'hi' } }],
+    layout: { before: { s1: { x: 10, y: 20 }, 'el-1': { x: 50, y: 60, w: 100, h: 36 } }, after: { s1: null, 'el-1': null } },
+  };
+  const undoMixed = planPropertyRestore(mixedEntry, { canvas: { scenes: [], elements: [] }, layout: { nodes: {} } }, false);
+  assert.equal(undoMixed.ok, true);
+  assert.equal(undoMixed.canvasBody.op, 'restoreMixed');
+  assert.deepEqual(undoMixed.layoutNodes, mixedEntry.layout.before);
+
+  const avoidance = resolveLocalAvoidance(
+    [
+      { id: 'b1', parent: 'g1', x: 0, y: 0, w: 390, h: 844 },
+      { id: 'b2', parent: 'g1', x: 480, y: 0, w: 390, h: 844 },
+    ],
+    [{ id: 'b1', w: 700, h: 1200 }],
+  );
+  assert.equal(avoidance.movedIds.includes('b2'), true);
+  assert.equal(avoidance.positions['el-free'], undefined);
+  assert.equal(avoidance.movedIds.includes('el-free'), false);
 });

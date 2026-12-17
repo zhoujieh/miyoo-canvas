@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,9 @@ import { start } from '../src/server.mjs';
 
 const example = new URL('./fixtures/schema-v0/canvas/', import.meta.url);
 const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+const gifBytes = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
+const webpBytes = Buffer.from('RIFF\x10\x00\x00\x00WEBP', 'latin1');
 
 async function fixture(t) {
   const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-server-el-'));
@@ -166,4 +169,97 @@ test('PATCH /api/canvas 支持自由元素 addElement / updateElement / deleteEl
   });
   assert.equal(restoreRes.status, 200);
   assert.equal(restoreRes.body.data.elements[0].text, '修改后备注');
+});
+
+test('POST /api/assets 校验安全边界、JPEG/GIF/WebP 成功及大小/符号链接/SVG 拦截', async t => {
+  const { app, canvas, request } = await fixture(t);
+
+  const missingOrigin = await request('/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  assert.equal(missingOrigin.status, 403);
+
+  const crossSite = await request('/api/assets', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  assert.equal(crossSite.status, 403);
+
+  const svgReject = await request('/api/assets', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'image/svg+xml' },
+    body: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+  });
+  assert.equal(svgReject.status, 415);
+
+  const tooBig = await request('/api/assets', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'image/png' },
+    body: Buffer.alloc(10 * 1024 * 1024 + 1),
+  });
+  assert.equal(tooBig.status, 413);
+
+  for (const [mime, bytes, ext] of [
+    ['image/jpeg', jpegBytes, 'jpg'],
+    ['image/gif', gifBytes, 'gif'],
+    ['image/webp', webpBytes, 'webp'],
+  ]) {
+    const res = await request('/api/assets', {
+      method: 'POST',
+      headers: { Origin: app.origin, 'Content-Type': mime },
+      body: bytes,
+    });
+    assert.equal(res.status, 201, `${mime} 应上传成功`);
+    assert.match(res.body.src, new RegExp(`^assets/pasted-[a-f0-9-]+\\.${ext}$`));
+  }
+
+  const assetsPath = path.join(canvas, 'assets');
+  await rm(assetsPath, { recursive: true, force: true });
+  await symlink('/tmp', assetsPath);
+  const symlinkRes = await request('/api/assets', {
+    method: 'POST',
+    headers: { Origin: app.origin, 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  assert.ok(symlinkRes.status >= 400 && symlinkRes.status < 500, 'assets 为符号链接时应拒绝写入');
+});
+
+test('PATCH 校验自由元素负例、updateElement text:null 拦截、layout w/h 及原子 deleteMixed', async t => {
+  const { app, request } = await fixture(t);
+  const initial = await request('/api/canvas');
+  let canvasEtag = initial.body.etags.canvas;
+  const layoutEtag = initial.body.etags.layout;
+
+  const patch = (url, body, etag) => request(url, {
+    method: 'PATCH',
+    headers: { Origin: app.origin, 'Content-Type': 'application/json', 'If-Match': `"${etag}"` },
+    body: JSON.stringify(body),
+  });
+
+  assert.equal((await patch('/api/canvas', { op: 'addElement', element: { id: 'el-k', kind: 'shape' } }, canvasEtag)).status, 422);
+  assert.equal((await patch('/api/canvas', { op: 'addElement', element: { id: 'el-f', kind: 'text', text: 'a', fontSize: 4 } }, canvasEtag)).status, 422);
+  assert.equal((await patch('/api/canvas', { op: 'addElement', element: { id: 'el-nw', kind: 'image', src: 'assets/a.png', naturalWidth: -5 } }, canvasEtag)).status, 422);
+  assert.equal((await patch('/api/canvas', { op: 'addElement', element: { id: 'el-long', kind: 'text', text: 'x'.repeat(20001) } }, canvasEtag)).status, 422);
+  assert.equal((await patch('/api/layout', { nodes: { 'el-x': { x: 0, y: 0, w: 0, h: -1 } } }, layoutEtag)).status, 422);
+
+  const added = await patch('/api/canvas', { op: 'addElement', element: { id: 'el-t1', kind: 'text', text: 'hi' } }, canvasEtag);
+  assert.equal(added.status, 200);
+  canvasEtag = added.body.etag;
+
+  assert.equal((await patch('/api/canvas', { op: 'updateElement', id: 'el-t1', changes: { text: null } }, canvasEtag)).status, 422);
+  assert.equal((await patch('/api/canvas', { op: 'updateElement', id: 'el-t1', changes: { text: 'x'.repeat(20001) } }, canvasEtag)).status, 422);
+
+  const existingSceneId = initial.body.canvas.scenes[0].id;
+  const partialFail = await patch('/api/canvas', {
+    op: 'deleteMixed',
+    sceneIds: [existingSceneId],
+    elementIds: ['missing-el'],
+  }, canvasEtag);
+  assert.equal(partialFail.status, 422);
+  const afterFail = await request('/api/canvas');
+  assert.ok(afterFail.body.canvas.scenes.some(s => s.id === existingSceneId), '失败不得删除画板');
+  assert.equal(afterFail.body.canvas.elements.length, 1, '失败不得删除元素');
 });
