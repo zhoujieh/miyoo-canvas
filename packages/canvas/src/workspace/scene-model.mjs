@@ -95,7 +95,6 @@ export function createSceneModel(canvas, layout, devices) {
     groups.push({ id: ungroupedId, type: 'group', title: '未分组' });
   }
   const topLevel = arrange(groups, 'flow', true).items;
-  const groupWorldPos = new Map(topLevel.map(group => [group.id, { x: group.x, y: group.y }]));
   for (const group of topLevel) {
     const members = flatten(group.children, group.x, group.y, group.id);
     graph.set(group.id, members);
@@ -136,13 +135,10 @@ export function createSceneModel(canvas, layout, devices) {
       const items = graph.get(id) ?? [];
       const boards = items.filter(item => item.type === 'board');
       const ids = new Set(boards.map(item => item.id));
-      const sceneElements = [...elements.values()].flatMap(element => {
-        if (id === overviewId) {
-          const offset = element.scene ? groupWorldPos.get(element.scene) : null;
-          return [{ ...element, x: element.x + (offset?.x ?? 0), y: element.y + (offset?.y ?? 0) }];
-        }
-        return !element.scene || element.scene === id ? [element] : [];
-      });
+      // 自由元素在 layout.nodes 中一律保存世界坐标；scene 仅决定在哪个分组视图显示，
+      // 未指定 scene 的全局元素会在总览及每个分组视图中以同一世界坐标出现。
+      const sceneElements = [...elements.values()].filter(element =>
+        id === overviewId || !element.scene || element.scene === id);
       return {
         id, boards, captions: items.filter(item => item.type !== 'board'),
         elements: sceneElements,
