@@ -7,6 +7,7 @@ import {
   elementsInMarquee,
   initialImageSize,
   initialTextSize,
+  DEFAULT_FREE_TEXT_WIDTH,
   MIN_FREE_TEXT_HEIGHT,
   resizeFreeElement,
   resolvePasteWorldPoint,
@@ -64,6 +65,15 @@ test('resizeFreeElement 支持等比缩放图片与自由缩放文本，并限�
   const clamped = resizeFreeElement(imgOrigin, 'nw', { x: 400, y: 400 }, 1, { lockAspect: false, minW: 24, minH: 24 });
   assert.equal(clamped.w, 24);
   assert.equal(clamped.h, 24);
+
+  // 四角等比：nw/ne/sw 同样保持比例；极端缩小时最小尺寸保护且比例不变形
+  const nw = resizeFreeElement(imgOrigin, 'nw', { x: -100, y: 0 }, 1, { lockAspect: true });
+  assert.deepEqual(nw, { x: 0, y: 50, w: 300, h: 150 });
+  const wide = { x: 0, y: 0, w: 400, h: 40 };
+  const tiny = resizeFreeElement(wide, 'se', { x: -9999, y: -9999 }, 1, { lockAspect: true, minW: 24, minH: 24 });
+  assert.ok(tiny.w >= 24 && tiny.h >= 24);
+  assert.ok(Math.abs(tiny.w / tiny.h - 10) < 0.5, `比例应保持 (${tiny.w}x${tiny.h})`);
+  assert.equal(DEFAULT_FREE_TEXT_WIDTH, 800);
 
   assert.deepEqual(initialImageSize(1920, 960, 480), { w: 480, h: 240 });
   const textSize = initialTextSize('你好世界');

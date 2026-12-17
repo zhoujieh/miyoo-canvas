@@ -1,7 +1,7 @@
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
 export const MAX_FREE_TEXT_LENGTH = 20000;
-export const DEFAULT_FREE_TEXT_WIDTH = 200;
+export const DEFAULT_FREE_TEXT_WIDTH = 800;
 export const MIN_FREE_TEXT_WIDTH = 48;
 export const MIN_FREE_TEXT_HEIGHT = 32;
 
@@ -141,16 +141,15 @@ export function resizeFreeElement(
 
   const isCorner = (handle.includes('n') || handle.includes('s')) && (handle.includes('e') || handle.includes('w'));
   if (lockAspect && isCorner && origin.w > 0 && origin.h > 0) {
+    // 等比缩放：取位移更大的轴为主导，并保证两条边都不小于最小尺寸（不变形）。
     const ratio = origin.w / origin.h;
-    if (Math.abs(w / origin.w - 1) >= Math.abs(h / origin.h - 1)) {
-      h = Math.max(minH, w / ratio);
-      w = h * ratio;
-    } else {
-      w = Math.max(minW, h * ratio);
-      h = w / ratio;
-    }
+    const dominant = Math.abs(w / origin.w - 1) >= Math.abs(h / origin.h - 1) ? w / origin.w : h / origin.h;
+    const scale = Math.max(dominant, minW / origin.w, minH / origin.h);
+    w = Math.round(origin.w * scale);
+    h = Math.max(1, Math.round(w / ratio));
     if (handle.includes('w')) x = right - w;
     if (handle.includes('n')) y = bottom - h;
+    return { x: Math.round(x), y: Math.round(y), w, h };
   }
 
   return {

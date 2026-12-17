@@ -162,7 +162,7 @@ export function useFreeElements({
 
       if (payload.kind === 'text') {
         const { text, truncated } = clampFreeText(payload.text);
-        const { w } = initialTextSize(text);
+        const w = DEFAULT_FREE_TEXT_WIDTH;
         const h = measureTextBoxHeight(text, w, 16, viewport);
         const id = createFreeElementId('txt');
         const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
@@ -293,7 +293,7 @@ export function useFreeElements({
       point: { x: event.clientX, y: event.clientY },
       zoom: adapter.getCamera().s,
       etag: boardMoves?.etag,
-      lockAspect: element.kind === 'image' && !event.shiftKey,
+      lockAspect: element.kind === 'image',
       dragging: true,
     };
     area.current?.setPointerCapture?.(event.pointerId);
@@ -341,7 +341,7 @@ export function useFreeElements({
     g.point = { x: event.clientX, y: event.clientY };
     g.snap = !event.altKey;
     if (g.kind === 'resize') {
-      g.lockAspect = g.element.kind === 'image' && !event.shiftKey;
+      g.lockAspect = g.element.kind === 'image';
     }
     if (!g.dragging) {
       if (Math.hypot(g.point.x - g.origin.x, g.point.y - g.origin.y) < 4) return true;
@@ -377,7 +377,7 @@ export function useFreeElements({
     if (g.kind === 'resize') {
       const isText = g.element.kind === 'text';
       afterRect = resizeFreeElement(g.element, g.handle, delta, g.zoom, {
-        lockAspect: g.element.kind === 'image' && !event.shiftKey,
+        lockAspect: g.element.kind === 'image',
         widthOnly: isText,
         minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
         minH: isText ? MIN_FREE_TEXT_HEIGHT : 24,
@@ -399,6 +399,12 @@ export function useFreeElements({
     if (mode === 'text' && !space && event.isPrimary && event.button === 0 &&
         !event.target.closest('[data-canvas-controls], [data-element], textarea')) {
       event.preventDefault();
+      // 正在编辑时点空白只负责提交当前文本（失焦触发），不另起新草稿，避免丢字。
+      if (editingElementId) {
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        if (active?.matches?.('[data-testid="free-text-editor"]')) active.blur();
+        return true;
+      }
       startTextAtClientPoint(event.clientX, event.clientY);
       return true;
     }

@@ -177,6 +177,45 @@ try {
       return afterImgRect && afterImgRect.w > beforeImgRect.w;
     }, '图片元素缩放已保存');
     await new Promise(resolve => setTimeout(resolve, 100));
+    const seRect = (await readJson(layoutFile)).nodes[imgId];
+    assert.ok(Math.abs(seRect.w / seRect.h - 1.5) < 0.03, `图片 se 缩放应保持原始 3:2 比例 (${seRect.w}x${seRect.h})`);
+
+    // 4d. 图片 nw 角拖到极小：最小尺寸保护且不变形；撤销还原
+    await b.wait(`[data-element="${imgId}"][data-element-selected="true"] [data-element-resize-handle="nw"]`);
+    const nwPoint = await b.evaluate(id => {
+      const r = document.querySelector(`[data-element="${id}"] [data-element-resize-handle="nw"]`).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, imgId);
+    await b.mouse('mouseMoved', nwPoint.x, nwPoint.y, 'none');
+    await b.mouse('mousePressed', nwPoint.x, nwPoint.y, 'left', 1);
+    await b.mouse('mouseMoved', nwPoint.x + 400, nwPoint.y + 300, 'left', 1);
+    await b.mouse('mouseReleased', nwPoint.x + 400, nwPoint.y + 300, 'left');
+    await waitFor(async () => {
+      const r = (await readJson(layoutFile)).nodes[imgId];
+      return r && r.w < seRect.w;
+    }, '图片 nw 缩小已保存');
+    const tinyRect = (await readJson(layoutFile)).nodes[imgId];
+    assert.ok(tinyRect.w >= 24 && tinyRect.h >= 24, `最小尺寸保护 (${tinyRect.w}x${tinyRect.h})`);
+    assert.ok(Math.abs(tinyRect.w / tinyRect.h - 1.5) < 0.1, `极小尺寸仍保持比例 (${tinyRect.w}x${tinyRect.h})`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await b.focus('.canvas-plane');
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await waitFor(async () => {
+      const r = (await readJson(layoutFile)).nodes[imgId];
+      return r && r.w === seRect.w && r.h === seRect.h;
+    }, '撤销图片缩放还原宽高');
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // 4e. 图片上传路由：带项目 slug 前缀可达，无前缀路径不可上传
+    const uploadStatus = await b.evaluate(async slug => {
+      const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+      const withSlug = await fetch(`/${slug}/api/assets`, { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png });
+      const bare = await fetch('/api/assets', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: png });
+      return { withSlug: withSlug.status, bare: bare.status };
+    }, app.slug);
+    assert.equal(uploadStatus.withSlug, 201);
+    assert.equal(uploadStatus.bare, 404);
 
     // 5. 选中删除与撤销重做
     await b.evaluate(id => {
@@ -248,13 +287,16 @@ try {
       const r = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`).getBoundingClientRect();
       return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
     }, gbEl.id);
-    await b.clickAt(gbBox.left - 30, gbBox.top - 30);
+    // 默认宽 800 的文本会压在画板上方，框选起点取画板左侧外的空白画布，拖入元素范围。
+    const boardLeft = await b.evaluate(() => document.querySelector('.canvas-scene-slot:not([inert]) [data-board="b2"]').getBoundingClientRect().left);
+    const marqueeStart = { x: boardLeft - 60, y: gbBox.bottom + 40 };
+    await b.clickAt(marqueeStart.x, marqueeStart.y);
     await waitFor(async () => !(await b.query(`.canvas-scene-slot:not([inert]) [data-element="${gbEl.id}"][data-element-selected="true"]`)), '清空选中');
-    await b.mouse('mouseMoved', gbBox.left - 30, gbBox.top - 30, 'none');
-    await b.mouse('mousePressed', gbBox.left - 30, gbBox.top - 30, 'left', 1);
-    await b.mouse('mouseMoved', gbBox.right + 30, gbBox.bottom + 30, 'left', 1);
+    await b.mouse('mouseMoved', marqueeStart.x, marqueeStart.y, 'none');
+    await b.mouse('mousePressed', marqueeStart.x, marqueeStart.y, 'left', 1);
+    await b.mouse('mouseMoved', gbBox.left + 100, gbBox.top - 10, 'left', 1);
     await b.wait('[data-testid="canvas-marquee"]');
-    await b.mouse('mouseReleased', gbBox.right + 30, gbBox.bottom + 30);
+    await b.mouse('mouseReleased', gbBox.left + 100, gbBox.top - 10);
     await b.wait(`.canvas-scene-slot:not([inert]) [data-element="${gbEl.id}"][data-element-selected="true"]`);
 
     // 切换到全部场景（总览），验证世界坐标与分组视图完全一致
@@ -313,8 +355,8 @@ try {
     }, longEl.id);
     await b.mouse('mouseMoved', eastPt.x, eastPt.y, 'none');
     await b.mouse('mousePressed', eastPt.x, eastPt.y, 'left', 1);
-    await b.mouse('mouseMoved', eastPt.x - 100, eastPt.y, 'left', 1);
-    await b.mouse('mouseReleased', eastPt.x - 100, eastPt.y, 'left');
+    await b.mouse('mouseMoved', eastPt.x - 300, eastPt.y, 'left', 1);
+    await b.mouse('mouseReleased', eastPt.x - 300, eastPt.y, 'left');
     await waitFor(async () => {
       const rect = (await readJson(layoutFile)).nodes[longEl.id];
       return rect && rect.w < pastedLongRect.w && rect.h > pastedLongRect.h;
