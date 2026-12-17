@@ -61,7 +61,7 @@ async function readJsonResponse(response) {
 function isAwaitingVerifyItem(item) {
   if (!item || item.removedFromSource || item.legacyResolved) return false;
   if (item.unifiedState) return item.unifiedState === 'awaiting_verify';
-  return item.status === 'done'
+  return (item.status === 'done' || item.status === 'replied')
     && !item.hasUnverifiedFollowUp
     && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
 }

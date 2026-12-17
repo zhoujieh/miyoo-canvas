@@ -57,7 +57,9 @@ export function pickRefreshTargetSceneId({
   changeItems = [],
 } = {}) {
   return boardId
-    ?? sceneBoards.find(entry => changeItems.some(item => item.sceneId === entry.id && item.status === 'done'))?.id
+    ?? sceneBoards.find(entry => changeItems.some(item =>
+      item.sceneId === entry.id
+      && (item.status === 'done' || item.status === 'replied' || item.unifiedState === 'awaiting_verify')))?.id
     ?? sceneBoards[0]?.id;
 }
 

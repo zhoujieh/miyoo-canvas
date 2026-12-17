@@ -307,6 +307,16 @@ test('board-refresh-model: 刷新集合引用稳定、抑制画板计算、目�
   assert.equal(pickRefreshTargetSceneId({
     boardId: null,
     sceneBoards: [{ id: 'b1' }, { id: 'b2' }],
+    changeItems: [{ sceneId: 'b2', status: 'replied' }],
+  }), 'b2');
+  assert.equal(pickRefreshTargetSceneId({
+    boardId: null,
+    sceneBoards: [{ id: 'b1' }, { id: 'b2' }],
+    changeItems: [{ sceneId: 'b2', status: 'acked', unifiedState: 'awaiting_verify' }],
+  }), 'b2');
+  assert.equal(pickRefreshTargetSceneId({
+    boardId: null,
+    sceneBoards: [{ id: 'b1' }, { id: 'b2' }],
     changeItems: [],
   }), 'b1');
 

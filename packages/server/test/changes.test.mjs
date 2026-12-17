@@ -789,7 +789,7 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   });
 
   // 验证 real Orca CLI { id, ok: true, result: ... } 格式解析：
-  // 1) kind: terminal 或 places: [] 均判为离线/不支持
+  // 1) kind: terminal 判为 terminal_unsupported；open: false / online: false / ok: false 判为离线
   // 2) send 返回 { id: 'rpc-outer', ok: true, result: { accepted: true, requestId: 'real-req-42' } } 取 result.requestId，
   //    而 { id: 'rpc-outer', ok: true, result: { accepted: true } } 绝不能把 rpc-outer 误当 requestId
   let showPayload = { id: 'rpc-show-1', ok: true, result: { kind: 'terminal', places: [{ paneId: 't1' }] } };
@@ -824,13 +824,31 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   assert.equal(termRes.json.reason, 'terminal_unsupported');
   assert.equal(sendCount, 0);
 
-  showPayload = { id: 'rpc-show-2', ok: true, result: { kind: 'chat', places: [] } };
-  const emptyPlacesRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+  showPayload = { id: 'rpc-show-2a', ok: true, result: { kind: 'chat', open: false, places: [] } };
+  const closedRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: { serviceId: 'shop-web' },
   });
-  assert.equal(emptyPlacesRes.status, 422);
-  assert.equal(emptyPlacesRes.json.reason, 'offline');
+  assert.equal(closedRes.status, 422);
+  assert.equal(closedRes.json.reason, 'offline');
+  assert.equal(sendCount, 0);
+
+  showPayload = { id: 'rpc-show-2b', ok: true, result: { kind: 'chat', online: false } };
+  const offlineRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(offlineRes.status, 422);
+  assert.equal(offlineRes.json.reason, 'offline');
+  assert.equal(sendCount, 0);
+
+  showPayload = { id: 'rpc-show-2c', ok: false, error: { code: 'agent_unknown', message: 'No agent on this Orca instance' } };
+  const showErrRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(showErrRes.status, 422);
+  assert.equal(showErrRes.json.reason, 'offline');
   assert.equal(sendCount, 0);
 
   // places 非空 + send 返回缺 result.requestId（仅有外层 RPC id）：不得把 rpc-send-outer 当成 requestId
@@ -938,6 +956,62 @@ test('H2 真实 Orca JSON 包装格式检测、未确认批 supersede（带 If-M
   });
   assert.equal(nonZeroRes.status, 202);
   assert.equal(nonZeroRes.json.deliveryState, 'notified_unconfirmed');
+});
+
+test('新建空聊天会话（places: []）通过 inspectSession 预检并正常调用 orca agent send', async t => {
+  const env = await setupIsolatedProject(t, {
+    annotations: [
+      { id: 'c-fresh', scene: 'home', point: { x: 0.4, y: 0.6 }, text: '首次派发空会话', status: 'open' },
+    ],
+  });
+
+  const sessionId = 'orca_session_id:11111111-2222-4333-8444-555555555555';
+  let sendCount = 0;
+  const hostAdapter = createOrcaHostAdapter({
+    execFileImpl: async (_bin, args) => {
+      if (args[1] === 'show') {
+        return {
+          stdout: JSON.stringify({
+            id: 'rpc-show-fresh',
+            ok: true,
+            result: { orcaSessionId: sessionId, kind: 'chat', places: [] },
+          }),
+          stderr: '',
+        };
+      }
+      if (args[1] === 'send') {
+        sendCount += 1;
+        return {
+          stdout: JSON.stringify({
+            id: 'rpc-send-fresh',
+            ok: true,
+            result: { status: 'accepted', requestId: 'req-fresh-1' },
+          }),
+          stderr: '',
+        };
+      }
+      throw new Error(`unexpected cli call: ${args.join(' ')}`);
+    },
+  });
+
+  const inspected = await hostAdapter.inspectSession({ sessionId, environment: 'local' });
+  assert.equal(inspected.ok, true);
+  assert.equal(inspected.verified, true);
+  assert.equal(inspected.emptyPlaces, true);
+
+  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0, hostAdapter }));
+  const app = holder.get();
+
+  const notifyRes = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { serviceId: 'shop-web' },
+  });
+  assert.equal(notifyRes.status, 200);
+  assert.equal(notifyRes.json.deliveryState, 'notified');
+  assert.equal(sendCount, 1);
+
+  const deliveries = JSON.parse(await readFile(path.join(env.profileDir, 'change-deliveries.json'), 'utf8'));
+  assert.equal(deliveries.deliveries[notifyRes.json.batchId].requestId, 'req-fresh-1');
 });
 
 test('M2/M3/M4/M5 与 Low-1/Low-3：禁用 body.now 与远端环境、不可信 canvas.title 不注入唤醒文本、重放漂移拦截、orphaned/删除保留、防伪造核验与幂等 ack/reopen', async t => {

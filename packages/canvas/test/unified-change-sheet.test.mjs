@@ -1384,6 +1384,28 @@ test('返修 #2：done 状态静默刷新跟踪器跳过首次加载、去重合
       { id: 's-shared', kind: 'style', sceneId: 'home', status: 'done', deliveredRevision: 1, affectedScenes: ['home', 'detail', 'cart'] },
     ],
   }), ['home', 'detail', 'cart']);
+
+  // 无 unifiedState 回退分支下，status 转 replied 也应触发自动刷新
+  const repliedTracker = createDoneSceneTracker();
+  assert.deepEqual(repliedTracker({
+    loaded: true,
+    items: [
+      { id: 'c-replied', kind: 'comment', sceneId: 'checkout', status: 'notified', revision: 1, deliveredRevision: 1 },
+    ],
+  }), []);
+  assert.deepEqual(repliedTracker({
+    loaded: true,
+    items: [
+      { id: 'c-replied', kind: 'comment', sceneId: 'checkout', status: 'replied', revision: 1, deliveredRevision: 1 },
+    ],
+  }), ['checkout']);
+  // 已处于 replied 状态不再重复触发
+  assert.deepEqual(repliedTracker({
+    loaded: true,
+    items: [
+      { id: 'c-replied', kind: 'comment', sceneId: 'checkout', status: 'replied', revision: 1, deliveredRevision: 1 },
+    ],
+  }), []);
 });
 
 test('返修 #5/#8/#9/#10：修改意图默认折叠且样式卡统一复用极简列表风格与 hover 浮现操作', async () => {

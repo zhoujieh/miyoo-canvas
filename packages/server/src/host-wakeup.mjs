@@ -684,18 +684,20 @@ export function createOrcaHostAdapter({
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'terminal_unsupported', message: '目标 Orca 会话为终端会话，不支持聊天唤醒' };
         }
         const places = Array.isArray(payload.places) ? payload.places : (Array.isArray(payload.panes) ? payload.panes : null);
-        if (payload.open === false || payload.online === false || (places && places.length === 0)) {
+        if (payload.open === false || payload.online === false) {
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: '目标 Orca 会话当前未打开或已离线' };
         }
         if (places && places.length > 0 && places.every(place => place?.kind === 'terminal' || place?.isTerminal === true)) {
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'terminal_unsupported', message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒' };
         }
+        const emptyPlaces = Boolean(places && places.length === 0);
         const mcpMissing = payload.hasMiyooMcp === false || payload.mcpAvailable === false
           || payload.capabilities?.mcp === false;
         const title = extractOrcaSessionTitle(payload, sessionId);
         return {
           ok: true,
           verified: true,
+          ...(emptyPlaces ? { emptyPlaces: true } : {}),
           ...(mcpMissing ? { hasMiyooMcp: false, connectionMode: 'orca-direct' } : {}),
           ...(title ? { title } : {}),
           data: payload,
