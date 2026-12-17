@@ -2,7 +2,9 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
 import { computeLayoutAvoidance } from '../../../canvas/src/canvas/board-avoidance.mjs';
+import { autoBindSessionGroup, resolveBoardGroupId } from '../../../server/src/agent-sessions.mjs';
 import { sanitizeDisplayName } from '../../../server/src/presence.mjs';
+import { projectIdFor } from '../../../server/src/project-location.mjs';
 import { iconNames } from '../../../canvas/src/ui/icon-names.mjs';
 import { computeAutoPosition, DEVICE_PRESETS, resolveBoardSize } from '../layout-helper.mjs';
 import {
@@ -19,6 +21,7 @@ import {
   projectFiles,
   readLayout,
   readOptionalProfile,
+  resolveEffectiveProfileDir,
   retryConflict,
   title,
   tool,
@@ -171,7 +174,7 @@ async function getState(file) {
   };
 }
 
-async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
+async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null) {
   const { boardId: id, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
   const canvasFile = await file('canvas');
@@ -182,6 +185,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
   let hasAvoidance = false;
   let priorCanvasSnapshot = null;
   let warnings = [];
+  let boardPlacedIntoGroup = false;
 
   const result = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
@@ -189,6 +193,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
     const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
     const parentChanged = fields.parent !== undefined && fields.parent !== existingScene?.parent;
+    boardPlacedIntoGroup = !existingScene || parentChanged;
     const ignoreExplicitPosition = Boolean(existingScene && !parentChanged && explicitPosition);
     applyExplicitPosition = explicitPosition && !ignoreExplicitPosition;
     shouldAutoPlace = !applyExplicitPosition && (!existingPos || parentChanged);
@@ -210,6 +215,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
             title: parentTitle ?? fields.parent,
             kind: parentKind ?? 'free',
           });
+          boardPlacedIntoGroup = true;
         }
       }
       const index = canvas.scenes.findIndex(board => board.id === id);
@@ -385,6 +391,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir) {
       throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message);
     }
   }
+  onBoardWritten?.(result.data, file.projectRoot, { placedIntoGroup: boardPlacedIntoGroup });
   return {
     board: result.data.scenes.find(board => board.id === id),
     ...(layout && { position: layout.data.nodes[id] }),
@@ -540,12 +547,38 @@ export async function handleBoardTool(toolName, args, ctx) {
     await ctx.waitForPendingWrite();
     return getState(await projectFiles(ctx.project));
   }
+  let writtenCanvas = null;
+  let writtenProjectRoot = null;
+  let placedIntoGroup = false;
   const result = await ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
-    if (toolName === 'miyoo_upsert_board') return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir);
+    if (toolName === 'miyoo_upsert_board') {
+      return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
+        writtenCanvas = canvasDoc;
+        writtenProjectRoot = rootDir;
+        placedIntoGroup = Boolean(meta?.placedIntoGroup);
+      });
+    }
     if (toolName === 'miyoo_remove') return removeTarget(file, args);
     throw new Error('未知工具：' + toolName);
   });
+  if (toolName === 'miyoo_upsert_board' && placedIntoGroup && writtenCanvas && writtenProjectRoot && ctx.trustedCaller?.sessionId) {
+    const resolvedGroupId = resolveBoardGroupId(writtenCanvas, args.boardId);
+    if (resolvedGroupId) {
+      const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
+      await autoBindSessionGroup({
+        projectDir: writtenProjectRoot,
+        profileDir,
+        projectId: projectIdFor(writtenProjectRoot),
+        sessionId: ctx.trustedCaller.sessionId,
+        agentId: ctx.registeredAgentId ?? null,
+        groupId: resolvedGroupId,
+        origin: 'mcp',
+        provider: ctx.getClientType?.() ?? null,
+        label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,
+      }).catch(() => {});
+    }
+  }
   if (toolName === 'miyoo_upsert_board' && (ctx.registeredAgentId || args.agentId)) {
     const effectiveAgentId = ctx.registeredAgentId ?? args.agentId;
     void ctx.enqueuePresence(() => ctx.report({

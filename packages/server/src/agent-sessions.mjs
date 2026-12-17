@@ -1,0 +1,575 @@
+import { lstat, mkdir, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
+import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
+import { normalizeOrcaSessionId } from './orca-workspace.mjs';
+import { sanitizeDisplayName } from './presence.mjs';
+import { within } from './project-location.mjs';
+
+export const AGENT_SESSIONS_FILENAME = 'agent-sessions.json';
+export const UNGROUPED_GROUP_KEY = ':ungrouped';
+export const VALID_ORIGINS = new Set(['canvas', 'linked', 'mcp']);
+const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
+const GROUP_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
+const MAX_PATCH_ATTEMPTS = 24;
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function pickColor(agentId) {
+  let hash = 2166136261;
+  for (const ch of String(agentId ?? '')) {
+    hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+  }
+  return AGENT_PALETTE[(hash >>> 0) % AGENT_PALETTE.length];
+}
+
+export function normalizeGroupKey(groupId) {
+  if (groupId === null || groupId === undefined || groupId === '' || groupId === UNGROUPED_GROUP_KEY || groupId === 'null') {
+    return UNGROUPED_GROUP_KEY;
+  }
+  if (typeof groupId !== 'string') return null;
+  const trimmed = groupId.trim();
+  if (!trimmed || trimmed === ':overview') return null;
+  if (trimmed === UNGROUPED_GROUP_KEY) return UNGROUPED_GROUP_KEY;
+  return GROUP_ID_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+export function publicGroupId(groupKey) {
+  return groupKey === UNGROUPED_GROUP_KEY ? null : groupKey;
+}
+
+export function emptyAgentSessionsDoc(projectId) {
+  return {
+    schema: SCHEMA_VERSION,
+    projectId: projectId ?? null,
+    sessions: {},
+    groups: {},
+    protocolSent: {},
+  };
+}
+
+function sanitizeOptionalString(value, maxLen = 80) {
+  if (typeof value !== 'string') return null;
+  const cleaned = sanitizeDisplayName(value, maxLen);
+  return cleaned || null;
+}
+
+function normalizeSessionEntry(sessionId, raw = {}, now = new Date().toISOString()) {
+  const normalizedId = normalizeOrcaSessionId(sessionId);
+  if (!normalizedId || !ORCA_SESSION_ID_RE.test(normalizedId)) return null;
+  const agentId = typeof raw.agentId === 'string' && raw.agentId.trim()
+    ? raw.agentId.trim()
+    : expectedOrcaAgentId(normalizedId);
+  const origin = VALID_ORIGINS.has(raw.origin) ? raw.origin : 'linked';
+  return {
+    sessionId: normalizedId,
+    agentId,
+    origin,
+    provider: sanitizeOptionalString(raw.provider, 40),
+    model: sanitizeOptionalString(raw.model, 80),
+    effort: sanitizeOptionalString(raw.effort, 32),
+    label: sanitizeSessionTitle(raw.label, 60) || null,
+    protocolSent: Boolean(raw.protocolSent),
+    createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : now,
+    lastActiveAt: typeof raw.lastActiveAt === 'string' && raw.lastActiveAt ? raw.lastActiveAt : now,
+  };
+}
+
+function normalizeDoc(raw, projectId = null) {
+  const doc = emptyAgentSessionsDoc(projectId ?? raw?.projectId ?? null);
+  if (!isObject(raw)) return doc;
+  if (isObject(raw.sessions)) {
+    for (const [key, entry] of Object.entries(raw.sessions)) {
+      if (!isObject(entry)) continue;
+      const normalized = normalizeSessionEntry(entry.sessionId ?? key, entry);
+      if (normalized) doc.sessions[normalized.sessionId] = normalized;
+    }
+  }
+  if (isObject(raw.groups)) {
+    for (const [rawKey, rawSessionId] of Object.entries(raw.groups)) {
+      const groupKey = normalizeGroupKey(rawKey);
+      const sessionId = normalizeOrcaSessionId(rawSessionId);
+      if (groupKey && sessionId && doc.sessions[sessionId]) {
+        doc.groups[groupKey] = sessionId;
+      }
+    }
+  }
+  if (isObject(raw.protocolSent)) {
+    for (const [rawKey, val] of Object.entries(raw.protocolSent)) {
+      const sessionId = normalizeOrcaSessionId(rawKey);
+      if (sessionId && val) doc.protocolSent[sessionId] = true;
+    }
+  }
+  return doc;
+}
+
+async function ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir = false } = {}) {
+  if (!profileDir) return null;
+  const projectReal = await realpath(projectDir);
+  const parentDir = path.dirname(profileDir);
+  const parentStat = await lstat(parentDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (parentStat?.isSymbolicLink()) {
+    throw new Error('本机配置父目录禁止符号链接');
+  }
+  if (createDir) {
+    await mkdir(profileDir, { recursive: true, mode: 0o700 });
+  }
+  const profileStat = await lstat(profileDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (!profileStat) return null;
+  if (profileStat.isSymbolicLink() || !profileStat.isDirectory()) {
+    throw new Error('本机配置目录必须是普通目录');
+  }
+  const profileReal = await realpath(profileDir);
+  if (within(projectReal, profileReal)) {
+    throw new Error('本机配置目录不得位于项目仓库内');
+  }
+  const file = path.join(profileReal, AGENT_SESSIONS_FILENAME);
+  const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  if (fileStat && (fileStat.isSymbolicLink() || !fileStat.isFile())) {
+    throw new Error('会话登记表文件必须是普通文件');
+  }
+  return file;
+}
+
+export async function readAgentSessions({ projectDir, profileDir, projectId = null } = {}) {
+  if (!profileDir) return emptyAgentSessionsDoc(projectId);
+  const file = await ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir: false });
+  if (!file) return emptyAgentSessionsDoc(projectId);
+  try {
+    const { data } = await read(file);
+    if (data?.projectId && projectId && data.projectId !== projectId) {
+      throw new Error('会话登记表的 projectId 与当前项目不一致');
+    }
+    return normalizeDoc(data, projectId ?? data?.projectId ?? null);
+  } catch (error) {
+    if (error.code === 'ENOENT') return emptyAgentSessionsDoc(projectId);
+    throw error;
+  }
+}
+
+/**
+ * 复用 `@miyoo/schema` 文件锁与 ETag 乐观并发重试原子更新 `~/.miyoo/projects/<id>/agent-sessions.json`。
+ */
+export async function mutateAgentSessions({ projectDir, profileDir, projectId, mutator }) {
+  const file = await ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir: true });
+  if (!file) return null;
+
+  for (let attempt = 0; attempt < MAX_PATCH_ATTEMPTS; attempt += 1) {
+    let existing = null;
+    try {
+      existing = await read(file);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    try {
+      if (!existing) {
+        const fresh = emptyAgentSessionsDoc(projectId);
+        const result = await mutator(fresh);
+        if (result === false) return fresh;
+        const written = await write(file, fresh, { expectedEtag: null });
+        return normalizeDoc(written.data, projectId);
+      }
+      if (existing.data?.projectId && projectId && existing.data.projectId !== projectId) {
+        throw new Error('会话登记表的 projectId 与当前项目不一致');
+      }
+      let skipped = false;
+      const written = await patch(file, async draft => {
+        const normalized = normalizeDoc(draft, projectId);
+        const result = await mutator(normalized);
+        if (result === false) {
+          skipped = true;
+          return draft;
+        }
+        return normalized;
+      }, { expectedEtag: existing.etag });
+      return normalizeDoc(written.data, projectId);
+    } catch (error) {
+      if (
+        error instanceof StoreError
+        && (error.code === 'ETAG_CONFLICT' || error.code === 'LOCK_TIMEOUT')
+        && attempt < MAX_PATCH_ATTEMPTS - 1
+      ) {
+        await delay(5 + Math.floor(Math.random() * 15));
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error('保存会话登记表冲突重试耗尽');
+}
+
+/**
+ * 从 `canvas.json` 的 `parent` 链实时解析画板当前所属顶级分组（`groupId`）；未分组画板返回 `null`。
+ * 绝不把画板 ID 写入分组绑定表。
+ */
+export function resolveBoardGroupId(canvas, sceneId) {
+  if (!isObject(canvas) || typeof sceneId !== 'string' || !sceneId.trim()) return null;
+  const groupIds = new Set((canvas.groups ?? []).map(item => item?.id).filter(Boolean));
+  const parentById = new Map();
+  for (const list of [canvas.groups, canvas.pages, canvas.scenes]) {
+    for (const item of list ?? []) {
+      if (item?.id && typeof item.parent === 'string' && item.parent.trim()) {
+        parentById.set(item.id, item.parent.trim());
+      }
+    }
+  }
+  let current = sceneId.trim();
+  let topGroup = groupIds.has(current) ? current : null;
+  const visited = new Set([current]);
+  for (let depth = 0; depth < 32; depth += 1) {
+    const parent = parentById.get(current);
+    if (!parent || visited.has(parent)) break;
+    visited.add(parent);
+    if (groupIds.has(parent)) topGroup = parent;
+    current = parent;
+  }
+  return topGroup;
+}
+
+export function getGroupSessionId(doc, groupId) {
+  if (!isObject(doc?.groups)) return null;
+  const key = normalizeGroupKey(groupId);
+  if (!key) return null;
+  const sessionId = doc.groups[key] ?? (key === UNGROUPED_GROUP_KEY ? doc.groups.null : null) ?? null;
+  if (!sessionId || !doc.sessions?.[sessionId]) return null;
+  return sessionId;
+}
+
+export function getSessionGroupIds(doc, sessionId) {
+  const normalizedId = normalizeOrcaSessionId(sessionId);
+  if (!normalizedId || !isObject(doc?.groups)) return [];
+  const result = [];
+  for (const [key, mappedSessionId] of Object.entries(doc.groups)) {
+    if (mappedSessionId === normalizedId) {
+      result.push(publicGroupId(key));
+    }
+  }
+  return result;
+}
+
+export function findSessionByAgentId(doc, agentId) {
+  if (!isObject(doc?.sessions) || typeof agentId !== 'string' || !agentId.trim()) return null;
+  for (const entry of Object.values(doc.sessions)) {
+    if (entry?.agentId === agentId) return entry;
+  }
+  return null;
+}
+
+function mergeSessionRecord(existing, incoming, now) {
+  const sessionId = normalizeOrcaSessionId(incoming.sessionId);
+  if (!sessionId) throw new Error('无效的 Orca sessionId');
+  const nextOrigin = existing?.origin === 'canvas'
+    ? 'canvas'
+    : (VALID_ORIGINS.has(incoming.origin) ? incoming.origin : (existing?.origin ?? 'linked'));
+  return {
+    sessionId,
+    agentId: incoming.agentId || existing?.agentId || expectedOrcaAgentId(sessionId),
+    origin: nextOrigin,
+    provider: sanitizeOptionalString(incoming.provider, 40) ?? existing?.provider ?? null,
+    model: sanitizeOptionalString(incoming.model, 80) ?? existing?.model ?? null,
+    effort: sanitizeOptionalString(incoming.effort, 32) ?? existing?.effort ?? null,
+    label: sanitizeSessionTitle(incoming.label, 60) ?? existing?.label ?? null,
+    protocolSent: Boolean(incoming.protocolSent ?? existing?.protocolSent),
+    createdAt: existing?.createdAt ?? now,
+    lastActiveAt: now,
+  };
+}
+
+export async function upsertAgentSession({
+  projectDir,
+  profileDir,
+  projectId,
+  session,
+  bindGroupId = undefined,
+  now = new Date().toISOString(),
+}) {
+  const sessionId = normalizeOrcaSessionId(session?.sessionId);
+  if (!sessionId) throw new Error('无效的 Orca sessionId');
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      doc.sessions[sessionId] = mergeSessionRecord(doc.sessions[sessionId], { ...session, sessionId }, now);
+      if (bindGroupId !== undefined) {
+        const key = normalizeGroupKey(bindGroupId);
+        if (key) doc.groups[key] = sessionId;
+      }
+    },
+  });
+}
+
+/**
+ * MCP 建场景自动绑定：仅在该分组尚无有效绑定时生效，绝不抢占已有绑定。
+ */
+export async function autoBindSessionGroup({
+  projectDir,
+  profileDir,
+  projectId,
+  sessionId: rawSessionId,
+  agentId = null,
+  groupId,
+  origin = 'mcp',
+  provider = null,
+  model = null,
+  effort = null,
+  label = null,
+  now = new Date().toISOString(),
+}) {
+  const sessionId = normalizeOrcaSessionId(rawSessionId);
+  const groupKey = normalizeGroupKey(groupId);
+  if (!sessionId || !groupKey || groupKey === UNGROUPED_GROUP_KEY || !profileDir) return { bound: false, doc: null };
+  let didBind = false;
+  const doc = await mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: current => {
+      current.sessions[sessionId] = mergeSessionRecord(current.sessions[sessionId], {
+        sessionId,
+        agentId: agentId || expectedOrcaAgentId(sessionId),
+        origin,
+        provider,
+        model,
+        effort,
+        label,
+      }, now);
+      const existingOwner = current.groups[groupKey];
+      if (!existingOwner || !current.sessions[existingOwner]) {
+        current.groups[groupKey] = sessionId;
+        didBind = true;
+      }
+    },
+  });
+  return { bound: didBind, doc };
+}
+
+/**
+ * 显式改绑某场景（或未分组默认）到指定已登记会话；或解绑单个分组（sessionId === null）。
+ */
+export async function bindGroupSession({
+  projectDir,
+  profileDir,
+  projectId,
+  groupId,
+  sessionId: rawSessionId = null,
+  agentId = null,
+  sessionMeta = null,
+  now = new Date().toISOString(),
+}) {
+  const groupKey = normalizeGroupKey(groupId);
+  if (!groupKey) throw new Error('无效的场景分组 ID');
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      if (rawSessionId === null && !agentId) {
+        delete doc.groups[groupKey];
+        return;
+      }
+      let targetSessionId = rawSessionId ? normalizeOrcaSessionId(rawSessionId) : null;
+      if (!targetSessionId && agentId) {
+        targetSessionId = findSessionByAgentId(doc, agentId)?.sessionId ?? null;
+      }
+      if (!targetSessionId) throw new Error('找不到要绑定的会话');
+      if (sessionMeta) {
+        doc.sessions[targetSessionId] = mergeSessionRecord(doc.sessions[targetSessionId], {
+          ...sessionMeta,
+          sessionId: targetSessionId,
+          agentId: agentId || sessionMeta.agentId || expectedOrcaAgentId(targetSessionId),
+        }, now);
+      } else if (!doc.sessions[targetSessionId]) {
+        throw new Error('目标会话尚未在画布登记');
+      } else {
+        doc.sessions[targetSessionId].lastActiveAt = now;
+      }
+      doc.groups[groupKey] = targetSessionId;
+    },
+  });
+}
+
+/**
+ * 从画布解绑/移除会话：仅清理 `agent-sessions.json` 中的登记与分组绑定，绝不触碰 Orca 聊天。
+ */
+export async function unlinkAgentSession({
+  projectDir,
+  profileDir,
+  projectId,
+  sessionId: rawSessionId = null,
+  agentId = null,
+}) {
+  let removed = false;
+  const doc = await mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: current => {
+      let targetSessionId = rawSessionId ? normalizeOrcaSessionId(rawSessionId) : null;
+      if (!targetSessionId && agentId) {
+        targetSessionId = findSessionByAgentId(current, agentId)?.sessionId ?? null;
+      }
+      if (!targetSessionId || !current.sessions[targetSessionId]) {
+        return false;
+      }
+      delete current.sessions[targetSessionId];
+      for (const [key, mapped] of Object.entries(current.groups)) {
+        if (mapped === targetSessionId) delete current.groups[key];
+      }
+      removed = true;
+    },
+  });
+  return { removed, doc };
+}
+
+export function hasSessionProtocolSent(doc, rawSessionId) {
+  const sessionId = normalizeOrcaSessionId(rawSessionId);
+  if (!sessionId || !isObject(doc)) return false;
+  return Boolean(doc.sessions?.[sessionId]?.protocolSent || doc.protocolSent?.[sessionId]);
+}
+
+export async function markSessionProtocolSent({
+  projectDir,
+  profileDir,
+  projectId,
+  sessionId: rawSessionId,
+  now = new Date().toISOString(),
+}) {
+  const sessionId = normalizeOrcaSessionId(rawSessionId);
+  if (!sessionId || !profileDir) return null;
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      doc.protocolSent ??= {};
+      const existing = doc.sessions[sessionId];
+      if (doc.protocolSent[sessionId] && (!existing || existing.protocolSent)) {
+        return false;
+      }
+      doc.protocolSent[sessionId] = true;
+      if (existing) {
+        existing.protocolSent = true;
+        existing.lastActiveAt = now;
+      }
+    },
+  });
+}
+
+/**
+ * 清理 `agent-sessions.json` 中已删除分组的孤儿绑定及指向不存在会话的绑定。
+ */
+export async function pruneOrphanGroupBindings({
+  projectDir,
+  profileDir,
+  projectId,
+  canvas,
+}) {
+  if (!profileDir || !isObject(canvas)) return { pruned: [], doc: null };
+  const validGroupIds = new Set((canvas.groups ?? []).map(item => item?.id).filter(Boolean));
+  const pruned = [];
+  const doc = await mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: current => {
+      let changed = false;
+      for (const [key, mappedSessionId] of Object.entries(current.groups)) {
+        const missingSession = !current.sessions[mappedSessionId];
+        const missingGroup = key !== UNGROUPED_GROUP_KEY && !validGroupIds.has(key);
+        if (missingSession || missingGroup) {
+          delete current.groups[key];
+          pruned.push(publicGroupId(key));
+          changed = true;
+        }
+      }
+      return changed ? undefined : false;
+    },
+  });
+  return { pruned, doc };
+}
+
+/**
+ * 合并去重（按 `sessionId`）两类来源：
+ * ① 实时 MCP 心跳在线会话（`connectionMode: 'mcp'`）；
+ * ② `agent-sessions.json` 已登记的画布会话（无实时 MCP 心跳时 `connectionMode: 'orca-direct'`）。
+ * 绝不自动拉取 Orca 其他无关会话，且对公开快照严格隐藏原始 `sessionId`。
+ */
+export function mergeAgentsWithSessions({
+  liveCandidates = [],
+  sessionDoc = null,
+  orcaSessionMeta = null,
+  includeSessionId = false,
+} = {}) {
+  const doc = isObject(sessionDoc) ? sessionDoc : emptyAgentSessionsDoc(null);
+  const bySessionId = new Map();
+  const extraNoSession = [];
+
+  for (const live of liveCandidates ?? []) {
+    if (!live?.agentId) continue;
+    const sid = normalizeOrcaSessionId(live.sessionId);
+    const persisted = sid ? doc.sessions?.[sid] ?? null : null;
+    const orcaMeta = sid && orcaSessionMeta instanceof Map ? orcaSessionMeta.get(sid) : null;
+    const groupIds = sid ? getSessionGroupIds(doc, sid) : [];
+    const entry = {
+      agentId: live.agentId,
+      agentType: live.agentType ?? persisted?.provider ?? orcaMeta?.provider ?? null,
+      name: live.name || persisted?.label || orcaMeta?.title || live.agentId,
+      color: live.color || pickColor(live.agentId),
+      canWake: Boolean(sid),
+      connectionMode: 'mcp',
+      origin: persisted?.origin ?? 'mcp',
+      provider: persisted?.provider ?? orcaMeta?.provider ?? live.agentType ?? null,
+      model: persisted?.model ?? null,
+      effort: persisted?.effort ?? null,
+      groupIds,
+      sessionTitle: live.sessionTitle ?? orcaMeta?.title ?? persisted?.label ?? null,
+      orcaState: orcaMeta?.state ?? null,
+      lastBoardId: live.lastBoardId ?? null,
+      lastSceneId: live.lastSceneId ?? null,
+      recentBoardIds: Array.isArray(live.recentBoardIds) ? [...live.recentBoardIds] : [],
+      recentSceneIds: Array.isArray(live.recentSceneIds) ? [...live.recentSceneIds] : [],
+      connectedAt: live.connectedAt ?? persisted?.createdAt ?? null,
+      ...(includeSessionId ? { sessionId: sid } : {}),
+    };
+    if (sid) bySessionId.set(sid, entry);
+    else extraNoSession.push(entry);
+  }
+
+  for (const persisted of Object.values(doc.sessions ?? {})) {
+    if (!persisted?.sessionId) continue;
+    const sid = normalizeOrcaSessionId(persisted.sessionId);
+    if (!sid || bySessionId.has(sid)) continue;
+    const orcaMeta = orcaSessionMeta instanceof Map ? orcaSessionMeta.get(sid) : null;
+    const agentId = persisted.agentId || expectedOrcaAgentId(sid);
+    const groupIds = getSessionGroupIds(doc, sid);
+    const provider = persisted.provider ?? orcaMeta?.provider ?? null;
+    const title = orcaMeta?.title ?? persisted.label ?? null;
+    bySessionId.set(sid, {
+      agentId,
+      agentType: provider,
+      name: title || provider || agentId,
+      color: pickColor(agentId),
+      canWake: true,
+      connectionMode: 'orca-direct',
+      origin: persisted.origin ?? 'linked',
+      provider,
+      model: persisted.model ?? null,
+      effort: persisted.effort ?? null,
+      groupIds,
+      sessionTitle: title,
+      orcaState: orcaMeta?.state ?? null,
+      lastBoardId: null,
+      lastSceneId: null,
+      recentBoardIds: [],
+      recentSceneIds: [],
+      connectedAt: persisted.createdAt ?? null,
+      ...(includeSessionId ? { sessionId: sid } : {}),
+    });
+  }
+
+  return [...bySessionId.values(), ...extraNoSession];
+}

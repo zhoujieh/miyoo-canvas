@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import test from 'node:test';
+import { SCHEMA_VERSION } from '@miyoo/schema';
+import {
+  AGENT_SESSIONS_FILENAME,
+  autoBindSessionGroup,
+  bindGroupSession,
+  getGroupSessionId,
+  getSessionGroupIds,
+  mergeAgentsWithSessions,
+  pruneOrphanGroupBindings,
+  readAgentSessions,
+  resolveBoardGroupId,
+  unlinkAgentSession,
+  upsertAgentSession,
+} from '../src/agent-sessions.mjs';
+import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.mjs';
+import { projectIdFor } from '../src/project-location.mjs';
+import { start } from '../src/server.mjs';
+
+const execFileAsync = promisify(execFile);
+const agentSessionsModuleUrl = new URL('../src/agent-sessions.mjs', import.meta.url).href;
+
+function httpJson(origin, pathname, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(origin);
+    const basePath = parsed.pathname.replace(/\/$/, '');
+    const req = http.request({
+      host: '127.0.0.1',
+      port: Number(parsed.port),
+      path: basePath + pathname,
+      method,
+      headers: {
+        Host: parsed.host,
+        ...(method !== 'GET' ? { Origin: parsed.origin } : {}),
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
+      },
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try { json = JSON.parse(raw); } catch {}
+        resolve({ status: res.statusCode, json, raw });
+      });
+    });
+    req.on('error', reject);
+    if (body !== undefined) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+test('#129 agent-sessions.json 双进程并发读写锁压测（模拟 47631 与 47632 同时写）且绝不触碰 profile.json', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-sessions-lock-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const projectDir = path.join(root, 'repo');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  const profilePath = path.join(profileDir, 'profile.json');
+  const originalProfileRaw = JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: 'Dual Process Lock Test',
+    agentBindings: {
+      scenes: {
+        lockedBoard: {
+          agentId: 'manual-agent',
+          host: 'orca',
+          sessionId: 'orca_session_id:99999999-9999-4999-8999-999999999999',
+        },
+      },
+    },
+  }, null, 2) + '\n';
+  await writeFile(profilePath, originalProfileRaw);
+
+  const workerCode = `
+    import { upsertAgentSession } from ${JSON.stringify(agentSessionsModuleUrl)};
+    const [projectDir, profileDir, projectId, workerTag, countStr] = process.argv.slice(1);
+    const count = Number(countStr);
+    for (let i = 0; i < count; i += 1) {
+      const hex = String(i + 1).padStart(4, '0');
+      const prefix = workerTag === '47631' ? 'aaaa' : 'bbbb';
+      const sessionId = 'orca_session_id:' + prefix + hex + '-1111-4222-8333-444444444444';
+      const groupId = 'grp-' + workerTag + '-' + i;
+      await upsertAgentSession({
+        projectDir,
+        profileDir,
+        projectId,
+        session: {
+          sessionId,
+          origin: workerTag === '47631' ? 'canvas' : 'linked',
+          provider: workerTag === '47631' ? 'claude' : 'codex',
+          label: 'Worker-' + workerTag + '-' + i,
+        },
+        bindGroupId: groupId,
+      });
+    }
+  `;
+
+  // 两个独立子进程并发写入同一个 ~/.miyoo/projects/<id>/agent-sessions.json
+  await Promise.all([
+    execFileAsync(process.execPath, ['--input-type=module', '-e', workerCode, projectDir, profileDir, projectId, '47631', '8']),
+    execFileAsync(process.execPath, ['--input-type=module', '-e', workerCode, projectDir, profileDir, projectId, '47632', '8']),
+  ]);
+
+  const doc = await readAgentSessions({ projectDir, profileDir, projectId });
+  assert.equal(Object.keys(doc.sessions).length, 16, '双进程并发写入不得丢失任何会话条目');
+  assert.equal(Object.keys(doc.groups).length, 16, '双进程并发写入不得丢失任何分组绑定');
+  for (let i = 0; i < 8; i += 1) {
+    assert.ok(getGroupSessionId(doc, `grp-47631-${i}`), `缺少 47631 的第 ${i} 个分组绑定`);
+    assert.ok(getGroupSessionId(doc, `grp-47632-${i}`), `缺少 47632 的第 ${i} 个分组绑定`);
+  }
+
+  // 严禁写入 profile.json，且 agent-sessions.json 不得出现在仓库 canvas/ 下
+  assert.equal(await readFile(profilePath, 'utf8'), originalProfileRaw, 'profile.json 必须保持只读字节完全不变');
+  const sessionsFile = path.join(profileDir, AGENT_SESSIONS_FILENAME);
+  assert.ok(JSON.parse(await readFile(sessionsFile, 'utf8')).sessions);
+  await assert.rejects(() => readFile(path.join(projectDir, 'canvas', AGENT_SESSIONS_FILENAME), 'utf8'));
+});
+
+test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、孤儿清理与 /api/agents 合并去重', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-sessions-api-')));
+  const prevHome = process.env.MIYOO_HOME;
+  const miyooHome = path.join(root, 'miyoo-home');
+  process.env.MIYOO_HOME = miyooHome;
+  t.after(async () => {
+    if (prevHome === undefined) delete process.env.MIYOO_HOME;
+    else process.env.MIYOO_HOME = prevHome;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const projectDir = path.join(root, 'shop');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  const canvasDoc = {
+    schema: SCHEMA_VERSION,
+    groups: [
+      { id: 'grp-home', title: '首页流程', kind: 'flow' },
+      { id: 'grp-checkout', title: '结账流程', kind: 'flow' },
+    ],
+    pages: [
+      { id: 'page-pay', title: '支付页组', parent: 'grp-checkout' },
+    ],
+    scenes: [
+      { id: 'home', title: '首页', parent: 'grp-home', source: { kind: 'placeholder' } },
+      { id: 'pay', title: '支付页', parent: 'page-pay', source: { kind: 'placeholder' } },
+      { id: 'orphan-board', title: '未分组板', source: { kind: 'placeholder' } },
+    ],
+  };
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify(canvasDoc, null, 2));
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({ schema: SCHEMA_VERSION, id: projectId, name: '测试店' }, null, 2));
+
+  // 1) 按 parent 链动态解析画板分组（含 page 中间节点与未分组 -> null）
+  assert.equal(resolveBoardGroupId(canvasDoc, 'home'), 'grp-home');
+  assert.equal(resolveBoardGroupId(canvasDoc, 'pay'), 'grp-checkout');
+  assert.equal(resolveBoardGroupId(canvasDoc, 'orphan-board'), null);
+
+  // 2) 非抢占自动绑定 + 多对一合法 + 孤儿清理
+  const sess1 = 'orca_session_id:11111111-2222-4333-8444-555555555501';
+  const sess2 = 'orca_session_id:11111111-2222-4333-8444-555555555502';
+  const sessUnrelated = 'orca_session_id:11111111-2222-4333-8444-555555555599';
+
+  const ab1 = await autoBindSessionGroup({ projectDir, profileDir, projectId, sessionId: sess1, groupId: 'grp-home', provider: 'claude', label: '会话一' });
+  assert.equal(ab1.bound, true);
+  // 同一会话绑定第二个分组（多对一合法）
+  const ab1b = await autoBindSessionGroup({ projectDir, profileDir, projectId, sessionId: sess1, groupId: 'grp-checkout', provider: 'claude', label: '会话一' });
+  assert.equal(ab1b.bound, true);
+  // 另一会话尝试自动绑定已有分组 -> 绝不抢占
+  const ab2 = await autoBindSessionGroup({ projectDir, profileDir, projectId, sessionId: sess2, groupId: 'grp-home', provider: 'codex', label: '会话二' });
+  assert.equal(ab2.bound, false);
+  assert.equal(getGroupSessionId(ab2.doc, 'grp-home'), sess1);
+  assert.deepEqual(getSessionGroupIds(ab2.doc, sess1).sort(), ['grp-checkout', 'grp-home']);
+
+  // 手动写入一个已删除分组的孤儿绑定，启动/清理时自动移除
+  await bindGroupSession({ projectDir, profileDir, projectId, groupId: 'grp-deleted', sessionId: sess1 });
+  const pruned = await pruneOrphanGroupBindings({ projectDir, profileDir, projectId, canvas: canvasDoc });
+  assert.deepEqual(pruned.pruned, ['grp-deleted']);
+  assert.equal(getGroupSessionId(pruned.doc, 'grp-deleted'), null);
+
+  // 3) 启动服务验证：/api/agents 仅合并 MCP 在线 + agent-sessions.json（按 sessionId 去重），绝不自动拉取 Orca 无关会话
+  let orcaListCount = 0;
+  const hostAdapter = createOrcaHostAdapter({
+    execFileImpl: async (_bin, args) => {
+      if (args[0] === 'worktree' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ id: `repo-shop::${projectDir}`, path: projectDir }] } }), stderr: '' };
+      }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        orcaListCount += 1;
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              agents: [
+                { orcaSessionId: sess1.slice('orca_session_id:'.length), kind: 'chat', agent: 'claude', state: 'done', worktreeId: `repo-shop::${projectDir}`, title: '会话一' },
+                { orcaSessionId: sess2.slice('orca_session_id:'.length), kind: 'chat', agent: 'codex', state: 'done', worktreeId: `repo-shop::${projectDir}`, title: '会话二' },
+                { orcaSessionId: sessUnrelated.slice('orca_session_id:'.length), kind: 'chat', agent: 'antigravity', state: 'done', worktreeId: `repo-shop::${projectDir}`, title: 'Orca 未关联聊天' },
+              ],
+            },
+          }),
+          stderr: '',
+        };
+      }
+      return { stdout: '{}', stderr: '' };
+    },
+  });
+
+  // 先解绑 sess2，确保只有 sess1 在登记表中
+  await unlinkAgentSession({ projectDir, profileDir, projectId, sessionId: sess2 });
+
+  const app = await start({ project: projectDir, profile: profileDir, port: 0, hostAdapter });
+  t.after(() => app.close());
+
+  const initial = await httpJson(app.origin + '/' + app.slug, '/api/agents');
+  assert.equal(initial.status, 200);
+  assert.equal(orcaListCount, 0, '加载 /api/agents 不得自动调用 orca agent list 拉取无关会话');
+  assert.equal(initial.json.agents.length, 1);
+  assert.equal(initial.json.agents[0].agentId, expectedOrcaAgentId(sess1));
+  assert.equal(initial.json.agents[0].connectionMode, 'orca-direct');
+  assert.deepEqual(initial.json.agents[0].groupIds.sort(), ['grp-checkout', 'grp-home']);
+  assert.equal(Object.hasOwn(initial.json.agents[0], 'sessionId'), false, '绝不向前端暴露原始 sessionId');
+
+  // sess1 建立实时 MCP 心跳后：按 sessionId 去重为 1 条，connectionMode 升级为 'mcp'
+  const mcpReg = await httpJson(app.origin + '/' + app.slug, '/api/agents', {
+    method: 'POST',
+    body: { agentId: expectedOrcaAgentId(sess1), agentType: 'claude', name: 'Claude', sessionId: sess1, projectId },
+  });
+  assert.equal(mcpReg.status, 200);
+  const afterMcp = await httpJson(app.origin + '/' + app.slug, '/api/agents');
+  assert.equal(afterMcp.json.agents.length, 1, '同 sessionId 应去重合并为 1 条');
+  assert.equal(afterMcp.json.agents[0].connectionMode, 'mcp');
+  assert.deepEqual(afterMcp.json.agents[0].groupIds.sort(), ['grp-checkout', 'grp-home']);
+
+  // 4) 仅点击「关联已有会话…」才调 /api/agents/orca-candidates，手动勾选绑定 sess2 到 grp-checkout，随后解绑不删 Orca
+  const candRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/orca-candidates');
+  assert.equal(candRes.status, 200);
+  assert.equal(candRes.json.candidates.length, 3);
+  assert.equal(candRes.json.candidates.every(c => !Object.hasOwn(c, 'sessionId')), true);
+
+  const linkRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/link', {
+    method: 'POST',
+    body: { agentIds: [expectedOrcaAgentId(sess2)], groupId: 'grp-checkout' },
+  });
+  assert.equal(linkRes.status, 200);
+  assert.equal(linkRes.json.agents.length, 2);
+  const linkedAgent2 = linkRes.json.agents.find(a => a.agentId === expectedOrcaAgentId(sess2));
+  assert.equal(linkedAgent2.connectionMode, 'orca-direct');
+  assert.deepEqual(linkedAgent2.groupIds, ['grp-checkout']);
+
+  // 改绑未分组默认（groupId: null）
+  const rebindRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/bind', {
+    method: 'POST',
+    body: { agentId: expectedOrcaAgentId(sess2), groupId: null },
+  });
+  assert.equal(rebindRes.status, 200);
+  assert.ok(rebindRes.json.agents.find(a => a.agentId === expectedOrcaAgentId(sess2)).groupIds.includes(null));
+
+  // 断开（仅解绑，不删 Orca 会话）
+  const unlinkRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/unlink', {
+    method: 'POST',
+    body: { agentId: expectedOrcaAgentId(sess2) },
+  });
+  assert.equal(unlinkRes.status, 200);
+  assert.equal(unlinkRes.json.removed, true);
+  assert.equal(unlinkRes.json.agents.length, 1);
+
+  const merged = mergeAgentsWithSessions({ liveCandidates: [], sessionDoc: null });
+  assert.deepEqual(merged, []);
+});

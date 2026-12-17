@@ -32,13 +32,14 @@ import { editDocument, writable } from './edits.mjs';
 import { uploadCanvasAsset } from './assets.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
-import { collectBoundAgents, createOrcaHostAdapter, extractOrcaSessionTitle } from './host-wakeup.mjs';
+import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
 import { createReviewMedia } from './review-media.mjs';
 import { handleOpenExternal } from './open-external.mjs';
-import { createAgentRegistry, handleAgents } from './agents.mjs';
+import { createAgentRegistry } from './agents.mjs';
+import { createOrcaTitleResolvers, createProjectAgentSessionsBridge, readAgentSessionsEtag } from './agent-sessions-api.mjs';
 import { announceWrite, createPresenceHub, handlePresence, validAgentId } from './presence.mjs';
 import { createPreviewHub, handlePreviews } from './previews.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
@@ -192,7 +193,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir, { projectId = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, projectId = null, hostAdapter = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -205,18 +206,19 @@ function projectEvents(descDir, { projectId = null, resolveSessionTitle = null, 
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
-  const agents = createAgentRegistry(state => broadcast(agentsEvent(state)), {
-    expectedProjectId: projectId,
-    onRemove: id => presence.removeIfPresent(id),
-    resolveSessionTitle,
-    resolveSessionTitles,
-    hasActiveClients: () => clients.size > 0,
+  let sessionsBridge = null;
+  const agents = createAgentRegistry(() => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())), {
+    expectedProjectId: projectId, onRemove: id => presence.removeIfPresent(id), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
+  });
+  sessionsBridge = createProjectAgentSessionsBridge({
+    projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, broadcastAgents: state => broadcast(agentsEvent(state)),
   });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
   let snapshot;
   let changesEtag;
+  let sessionsEtag;
   let reading = false;
   async function readChangesEtag() {
     const file = path.join(descDir, 'changes.json');
@@ -250,6 +252,12 @@ function projectEvents(descDir, { projectId = null, resolveSessionTitle = null, 
         changesEtag = nextChangesEtag;
         broadcast(changesEvent({ etag: changesEtag }));
       }
+      const nextSessionsEtag = await readAgentSessionsEtag(profileDir);
+      if (nextSessionsEtag !== sessionsEtag) {
+        sessionsEtag = nextSessionsEtag;
+        await sessionsBridge.reloadDoc();
+        broadcast(agentsEvent(sessionsBridge.snapshot()));
+      }
     } finally {
       reading = false;
     }
@@ -258,6 +266,7 @@ function projectEvents(descDir, { projectId = null, resolveSessionTitle = null, 
   return {
     presence,
     agents,
+    sessionsBridge,
     previews,
     oversizedServices: () => [...oversized],
     notifyChangesUpdated: () => { void poll(); },
@@ -271,7 +280,7 @@ function projectEvents(descDir, { projectId = null, resolveSessionTitle = null, 
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + (snapshot ?? 'null') + '\n\n');
       response.write(presenceEvent(presence.snapshot()));
-      response.write(agentsEvent(agents.snapshot()));
+      response.write(agentsEvent(sessionsBridge.snapshot()));
       response.write(previewsEvent(previews.snapshot()));
       response.write(safeAreaEvent(oversizedSnapshot()));
       clients.add(response);
@@ -469,21 +478,15 @@ export async function start(options = {}) {
       }
       return false;
     };
-    const resolveSessionTitle = async ({ sessionId }) => {
-      if (!sessionId || typeof hostAdapter?.inspectSession !== 'function') return null;
-      if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
-      const inspected = await hostAdapter.inspectSession({ sessionId });
-      if (!inspected || inspected.ok === false) return null;
-      return inspected.title ?? extractOrcaSessionTitle(inspected.data, sessionId);
-    };
-    const resolveSessionTitles = typeof hostAdapter?.listSessionTitles === 'function'
-      ? async () => (hostAdapter.name && hostAdapter.name !== 'orca' ? null : ((await hostAdapter.listSessionTitles())?.titles ?? null))
-      : null;
-    const events = projectEvents(descDir, { projectId: meta.projectId, resolveSessionTitle, resolveSessionTitles });
+    const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
+    const profileDir = resolveEffectiveProfileDir(meta);
+    const events = projectEvents(descDir, {
+      projectDir: meta.projectDir, profileDir, projectId: meta.projectId, hostAdapter, resolveSessionTitle, resolveSessionTitles,
+    });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
       descDir,
-      profileDir: resolveEffectiveProfileDir(meta),
+      profileDir,
       homeDir: capturedMiyooHome,
     });
     const snapshots = createBoardSnapshots();
@@ -528,9 +531,12 @@ export async function start(options = {}) {
       },
     };
     runtimes.set(meta.slug, runtime);
+    await events.sessionsBridge.reloadDoc().catch(() => {});
     if (!reconciledProjects.has(meta.projectDir)) {
       reconciledProjects.add(meta.projectDir);
       await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
+      const canvasDoc = await readOptionalJson(path.join(descDir, 'canvas.json'));
+      if (canvasDoc) await events.sessionsBridge.pruneOrphans(canvasDoc).catch(() => {});
     }
     return runtime;
   };
@@ -694,23 +700,11 @@ export async function start(options = {}) {
       }
       return json(response, status, body, headers);
     }
-    if (subpath === '/api/agents/refresh') {
-      if (request.method !== 'POST') return json(response, 405, { message: '请求方法不受支持' }, { Allow: 'POST' });
-      if (request.headers.origin !== undefined && request.headers.origin !== origin) return json(response, 403, { message: 'Origin 不匹配' });
-      const result = await rt.events.agents.refreshSessionTitles();
-      return json(response, 200, { ok: true, ...result, ...rt.events.agents.snapshot() });
-    }
     if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
-      const profileDir = resolveEffectiveProfileDir(meta);
-      const resolveBoundAgent = async agentId => {
-        if (!profileDir || !agentId) return null;
-        const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
-        if (!profile) return null;
-        const collected = collectBoundAgents({ profile, projectId: meta.projectId });
-        if (!collected.ok) return null;
-        return collected.agents.get(agentId) ?? null;
-      };
-      const { status, body, headers } = await handleAgents(rt.events.agents, request, subpath, origin, { resolveBoundAgent });
+      const { status, body, headers } = await rt.events.sessionsBridge.handleAgentsRoute(request, subpath, origin, {
+        verifyPageToken: rt.verifyPageToken,
+        readOptionalJson,
+      });
       return json(response, status, body, headers);
     }
     if (subpath === '/api/previews' || subpath.startsWith('/api/previews/')) {
@@ -723,7 +717,8 @@ export async function start(options = {}) {
     }
     if (subpath === '/api/changes' || subpath.startsWith('/api/changes/')) {
       const presenceById = new Map(rt.events.presence.snapshot().agents.map(agent => [agent.agentId, agent]));
-      const connectedAgents = rt.events.agents.listRoutingCandidates().map(entry => {
+      await rt.events.sessionsBridge.reloadDoc().catch(() => {});
+      const connectedAgents = rt.events.sessionsBridge.listRoutingCandidates().map(entry => {
         const live = presenceById.get(entry.agentId);
         return {
           ...entry,

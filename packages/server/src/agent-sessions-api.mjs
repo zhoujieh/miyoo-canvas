@@ -1,0 +1,382 @@
+import { createHash } from 'node:crypto';
+import { lstat, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import {
+  AGENT_SESSIONS_FILENAME,
+  bindGroupSession,
+  emptyAgentSessionsDoc,
+  getSessionGroupIds,
+  mergeAgentsWithSessions,
+  normalizeGroupKey,
+  pruneOrphanGroupBindings,
+  readAgentSessions,
+  unlinkAgentSession,
+  upsertAgentSession,
+} from './agent-sessions.mjs';
+import { collectBoundAgents, expectedOrcaAgentId, extractOrcaSessionTitle } from './host-wakeup.mjs';
+import { handleAgents } from './agents.mjs';
+import { normalizeOrcaSessionId } from './orca-workspace.mjs';
+
+const MAX_BODY_BYTES = 16 * 1024;
+const CANDIDATE_TTL_MS = 5 * 60 * 1000;
+
+class SessionApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function assertWriteOrigin(request, origin, { verifyPageToken } = {}) {
+  if (request.headers.origin !== undefined && request.headers.origin !== origin) {
+    throw new SessionApiError(403, 'ORIGIN_FORBIDDEN', 'Origin 不匹配');
+  }
+  const fetchSite = request.headers['sec-fetch-site'];
+  if (fetchSite !== undefined && fetchSite !== 'same-origin') {
+    throw new SessionApiError(403, 'CROSS_SITE_FORBIDDEN', '禁止跨站调用会话管理接口');
+  }
+  const pageToken = request.headers['x-miyoo-page-token'];
+  const hasBrowserSignals = fetchSite !== undefined || request.headers.referer !== undefined;
+  if (typeof verifyPageToken === 'function' && (hasBrowserSignals || pageToken !== undefined)) {
+    if (typeof pageToken !== 'string' || !verifyPageToken(pageToken)) {
+      throw new SessionApiError(403, 'PAGE_TOKEN_INVALID', '缺少或无效的画布页面令牌');
+    }
+  }
+}
+
+async function readJsonBody(request) {
+  const ct = request.headers['content-type'] ?? '';
+  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(ct)) {
+    throw new SessionApiError(415, 'CONTENT_TYPE_UNSUPPORTED', '请求体必须是 application/json');
+  }
+  if (Number(request.headers['content-length']) > MAX_BODY_BYTES) {
+    throw new SessionApiError(413, 'BODY_TOO_LARGE', '请求体超过 16 KiB');
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    length += chunk.length;
+    if (length > MAX_BODY_BYTES) throw new SessionApiError(413, 'BODY_TOO_LARGE', '请求体超过 16 KiB');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    throw new SessionApiError(422, 'INVALID_JSON', '请求体不是有效的 UTF-8 JSON');
+  }
+}
+
+export function createOrcaTitleResolvers(hostAdapter) {
+  const resolveSessionTitle = async ({ sessionId }) => {
+    if (!sessionId || typeof hostAdapter?.inspectSession !== 'function') return null;
+    if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
+    const inspected = await hostAdapter.inspectSession({ sessionId });
+    if (!inspected || inspected.ok === false) return null;
+    return inspected.title ?? extractOrcaSessionTitle(inspected.data, sessionId);
+  };
+  const resolveSessionTitles = typeof hostAdapter?.listSessionTitles === 'function'
+    ? async ({ force = false } = {}) => (hostAdapter.name && hostAdapter.name !== 'orca' ? null : ((await hostAdapter.listSessionTitles({ force }))?.titles ?? null))
+    : null;
+  return { resolveSessionTitle, resolveSessionTitles };
+}
+
+export async function readAgentSessionsEtag(profileDir) {
+  if (!profileDir) return null;
+  const file = path.join(profileDir, AGENT_SESSIONS_FILENAME);
+  try {
+    if ((await lstat(file)).isFile()) {
+      return createHash('sha256').update(await readFile(file)).digest('hex');
+    }
+  } catch { /* 文件尚未创建或短暂不可读 */ }
+  return null;
+}
+
+/**
+ * 为单个项目维护合并后的 Agent 视图（MCP 实时在线 + agent-sessions.json 已登记），
+ * 并管理按需获取的 Orca 候选会话缓存（仅用户点击「关联已有会话…」时拉取，不暴露原始 sessionId）。
+ */
+export function createProjectAgentSessionsBridge({
+  projectDir,
+  profileDir,
+  projectId,
+  agentRegistry,
+  hostAdapter,
+  broadcastAgents,
+}) {
+  let cachedDoc = emptyAgentSessionsDoc(projectId);
+  let orcaMetaBySession = new Map();
+  let candidateCache = new Map();
+  let candidateFetchedAt = 0;
+
+  async function reloadDoc() {
+    if (!profileDir) {
+      cachedDoc = emptyAgentSessionsDoc(projectId);
+      return cachedDoc;
+    }
+    try {
+      cachedDoc = await readAgentSessions({ projectDir, profileDir, projectId });
+    } catch {
+      cachedDoc = emptyAgentSessionsDoc(projectId);
+    }
+    return cachedDoc;
+  }
+
+  function snapshot() {
+    return {
+      agents: mergeAgentsWithSessions({
+        liveCandidates: agentRegistry.listRoutingCandidates(),
+        sessionDoc: cachedDoc,
+        orcaSessionMeta: orcaMetaBySession,
+        includeSessionId: false,
+      }),
+    };
+  }
+
+  function listRoutingCandidates() {
+    return mergeAgentsWithSessions({
+      liveCandidates: agentRegistry.listRoutingCandidates(),
+      sessionDoc: cachedDoc,
+      orcaSessionMeta: orcaMetaBySession,
+      includeSessionId: true,
+    });
+  }
+
+  async function refreshFromOrca({ force = false } = {}) {
+    await reloadDoc();
+    let changed = false;
+    if (typeof hostAdapter?.listSessions === 'function') {
+      const res = await hostAdapter.listSessions({ force }).catch(() => ({ ok: false, agents: [] }));
+      if (res?.ok && Array.isArray(res.agents)) {
+        const nextMeta = new Map();
+        for (const item of res.agents) {
+          const sid = normalizeOrcaSessionId(item?.orcaSessionId ?? item?.sessionId ?? item?.id);
+          if (!sid) continue;
+          nextMeta.set(sid, {
+            title: extractOrcaSessionTitle(item, sid) ?? null,
+            provider: typeof item.agent === 'string' ? item.agent : null,
+            state: typeof item.state === 'string' ? item.state.trim().toLowerCase() : null,
+          });
+        }
+        const prevSerialized = JSON.stringify([...orcaMetaBySession.entries()]);
+        const nextSerialized = JSON.stringify([...nextMeta.entries()]);
+        orcaMetaBySession = nextMeta;
+        if (prevSerialized !== nextSerialized) changed = true;
+      }
+    }
+    const titleRes = await agentRegistry.refreshSessionTitles({ force }).catch(() => ({ ok: false, changed: false }));
+    if (changed || titleRes?.changed) {
+      broadcastAgents?.(snapshot());
+    }
+    return { ok: true, changed: Boolean(changed || titleRes?.changed) };
+  }
+
+  async function fetchOrcaCandidates({ force = true } = {}) {
+    if (typeof hostAdapter?.listProjectSessions !== 'function') {
+      return { ok: false, message: '当前宿主适配器不支持查询已有 Orca 会话', candidates: [] };
+    }
+    const [res, doc] = await Promise.all([
+      hostAdapter.listProjectSessions({ projectDir, includeSubdirs: true, includeTerminals: false, force }),
+      reloadDoc(),
+    ]);
+    if (!res?.ok) {
+      return { ok: false, message: '无法读取本机 Orca 会话列表', candidates: [] };
+    }
+    const liveBySid = new Set(
+      agentRegistry.listRoutingCandidates()
+        .map(item => normalizeOrcaSessionId(item.sessionId))
+        .filter(Boolean),
+    );
+    const nextCache = new Map();
+    const candidates = [];
+    for (const item of res.sessions ?? []) {
+      const agentId = doc.sessions?.[item.sessionId]?.agentId ?? expectedOrcaAgentId(item.sessionId);
+      nextCache.set(agentId, { ...item, agentId });
+      candidates.push({
+        agentId,
+        title: item.title,
+        provider: item.provider,
+        state: item.state,
+        relativePath: item.relativePath,
+        connectionMode: liveBySid.has(item.sessionId) ? 'mcp' : 'orca-direct',
+        alreadyLinked: Boolean(doc.sessions?.[item.sessionId]),
+        groupIds: getSessionGroupIds(doc, item.sessionId),
+      });
+    }
+    candidateCache = nextCache;
+    candidateFetchedAt = Date.now();
+    return { ok: true, candidates };
+  }
+
+  async function resolveCandidate(agentId) {
+    if (candidateCache.has(agentId) && (Date.now() - candidateFetchedAt) < CANDIDATE_TTL_MS) {
+      return candidateCache.get(agentId);
+    }
+    await fetchOrcaCandidates({ force: true });
+    return candidateCache.get(agentId) ?? null;
+  }
+
+  async function pruneOrphans(canvas) {
+    if (!profileDir || !canvas) return;
+    const res = await pruneOrphanGroupBindings({ projectDir, profileDir, projectId, canvas }).catch(() => null);
+    if (res?.doc) {
+      cachedDoc = res.doc;
+      if (res.pruned?.length) broadcastAgents?.(snapshot());
+    }
+  }
+
+  return {
+    getSessionDoc: () => cachedDoc,
+    reloadDoc,
+    snapshot,
+    listRoutingCandidates,
+    refreshFromOrca,
+    pruneOrphans,
+    async handleSessionRoute(request, subpath, origin, { verifyPageToken } = {}) {
+      try {
+        if (subpath === '/api/agents/orca-candidates') {
+          if (request.method !== 'GET') {
+            return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
+          }
+          const result = await fetchOrcaCandidates({ force: true });
+          return { status: result.ok ? 200 : 502, body: result };
+        }
+
+        if (subpath === '/api/agents/sessions/link') {
+          if (request.method !== 'POST') {
+            return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
+          }
+          assertWriteOrigin(request, origin, { verifyPageToken });
+          if (!profileDir) throw new SessionApiError(422, 'PROFILE_DIR_MISSING', '缺少本机配置目录，无法保存会话登记');
+          const body = await readJsonBody(request);
+          const agentIds = Array.isArray(body?.agentIds)
+            ? body.agentIds.filter(id => typeof id === 'string' && id.trim())
+            : (typeof body?.agentId === 'string' && body.agentId.trim() ? [body.agentId.trim()] : []);
+          if (!agentIds.length) throw new SessionApiError(422, 'INVALID_AGENT_ID', '请选择要关联的 Orca 会话');
+          const hasGroup = Object.hasOwn(body ?? {}, 'groupId');
+          const groupId = hasGroup ? body.groupId : undefined;
+          if (hasGroup && groupId !== null && !normalizeGroupKey(groupId)) {
+            throw new SessionApiError(422, 'INVALID_GROUP_ID', '场景分组 ID 无效');
+          }
+          for (const id of agentIds) {
+            const candidate = await resolveCandidate(id);
+            if (!candidate) {
+              throw new SessionApiError(404, 'CANDIDATE_NOT_FOUND', `未找到属于当前项目的 Orca 会话：${id}`);
+            }
+            cachedDoc = await upsertAgentSession({
+              projectDir,
+              profileDir,
+              projectId,
+              session: {
+                sessionId: candidate.sessionId,
+                agentId: candidate.agentId,
+                origin: 'linked',
+                provider: candidate.provider,
+                label: candidate.title,
+              },
+              bindGroupId: groupId,
+            });
+          }
+          const nextSnap = snapshot();
+          broadcastAgents?.(nextSnap);
+          return { status: 200, body: { ok: true, ...nextSnap } };
+        }
+
+        if (subpath === '/api/agents/sessions/bind') {
+          if (request.method !== 'POST') {
+            return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
+          }
+          assertWriteOrigin(request, origin, { verifyPageToken });
+          if (!profileDir) throw new SessionApiError(422, 'PROFILE_DIR_MISSING', '缺少本机配置目录，无法保存场景绑定');
+          const body = await readJsonBody(request);
+          const groupId = body?.groupId ?? null;
+          if (groupId !== null && !normalizeGroupKey(groupId)) {
+            throw new SessionApiError(422, 'INVALID_GROUP_ID', '场景分组 ID 无效');
+          }
+          const targetAgentId = typeof body?.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : null;
+          let sessionId = null;
+          let sessionMeta = null;
+          if (targetAgentId) {
+            const live = agentRegistry.getRoutingCandidate(targetAgentId);
+            if (live?.sessionId) {
+              sessionId = live.sessionId;
+              sessionMeta = {
+                agentId: live.agentId,
+                origin: 'mcp',
+                provider: live.agentType,
+                label: live.sessionTitle || live.name,
+              };
+            }
+          }
+          try {
+            cachedDoc = await bindGroupSession({
+              projectDir,
+              profileDir,
+              projectId,
+              groupId,
+              sessionId,
+              agentId: targetAgentId,
+              sessionMeta,
+            });
+          } catch (error) {
+            throw new SessionApiError(422, 'BIND_FAILED', error.message || '绑定场景会话失败');
+          }
+          const nextSnap = snapshot();
+          broadcastAgents?.(nextSnap);
+          return { status: 200, body: { ok: true, ...nextSnap } };
+        }
+
+        if (subpath === '/api/agents/sessions/unlink') {
+          if (request.method !== 'POST') {
+            return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
+          }
+          assertWriteOrigin(request, origin, { verifyPageToken });
+          if (!profileDir) throw new SessionApiError(422, 'PROFILE_DIR_MISSING', '缺少本机配置目录');
+          const body = await readJsonBody(request);
+          const targetAgentId = typeof body?.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : null;
+          if (!targetAgentId) throw new SessionApiError(422, 'INVALID_AGENT_ID', '请指定要断开的会话');
+          const res = await unlinkAgentSession({ projectDir, profileDir, projectId, agentId: targetAgentId });
+          if (res.doc) cachedDoc = res.doc;
+          const nextSnap = snapshot();
+          broadcastAgents?.(nextSnap);
+          return { status: 200, body: { ok: true, removed: res.removed, ...nextSnap } };
+        }
+
+        return null;
+      } catch (error) {
+        if (error instanceof SessionApiError) {
+          return { status: error.status, body: { code: error.code, message: error.message } };
+        }
+        throw error;
+      }
+    },
+    async handleAgentsRoute(request, subpath, origin, { verifyPageToken, readOptionalJson } = {}) {
+      if (subpath === '/api/agents/refresh') {
+        if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
+        if (request.headers.origin !== undefined && request.headers.origin !== origin) {
+          return { status: 403, body: { message: 'Origin 不匹配' } };
+        }
+        const result = await refreshFromOrca({ force: false });
+        return { status: 200, body: { ok: true, ...result, ...snapshot() } };
+      }
+      const sessionRes = await this.handleSessionRoute(request, subpath, origin, { verifyPageToken });
+      if (sessionRes) return sessionRes;
+      if (subpath === '/api/agents' && request.method === 'GET') {
+        await reloadDoc();
+        return { status: 200, body: snapshot() };
+      }
+      const resolveBoundAgent = async agentId => {
+        if (!profileDir || !agentId || typeof readOptionalJson !== 'function') return null;
+        const profile = await readOptionalJson(path.join(profileDir, 'profile.json'));
+        if (!profile) return null;
+        const collected = collectBoundAgents({ profile, projectId });
+        return collected.ok ? (collected.agents.get(agentId) ?? null) : null;
+      };
+      const res = await handleAgents(agentRegistry, request, subpath, origin, { resolveBoundAgent });
+      if (res.status === 200 && subpath === '/api/agents' && request.method === 'POST') {
+        broadcastAgents?.(snapshot());
+      }
+      return res;
+    },
+  };
+}
