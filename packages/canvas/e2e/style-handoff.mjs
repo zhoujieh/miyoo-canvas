@@ -22,6 +22,11 @@ const trigger = '[data-testid="change-sheet-trigger"]';
 const selected = '[data-testid="selected-element"]';
 const summary = '#unified-change-sheet-popover';
 const focus = button('聚焦当前页面');
+// 工作区标签条暂时隐藏（与 edit.mjs 同一开关），恢复标签条后改为 true。
+const workspaceTabsVisible = false;
+const address = 'input[aria-label="网页地址"]';
+const embedded = '.workspace-webpage iframe[sandbox="allow-scripts allow-forms"]';
+const fallback = '.workspace-webpage a[target="_blank"][rel="noopener noreferrer"]';
 
 function html(sandbox) {
   return `<!doctype html><html lang="zh-CN" style="--radius-card: 16px"><meta charset="utf-8">
@@ -624,41 +629,41 @@ try {
     await computed('checkout', 'border-top-width', '1px', 'article:nth-of-type(1)');
     await b.wait('[data-style-property="borderColor"]');
 
-    const viewport = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
-    const savedCamera = await viewport();
-    const webUrl = await b.evaluate(sel => {
-      const url = new URL(document.querySelector(sel).src);
-      url.searchParams.set('workspace-tab', '1');
-      return url.href;
-    }, iframe('checkout'));
-    await openWebTab();
-    const address = 'input[aria-label="网页地址"]';
-    await waitFor(async () => !await b.query('.board-live-frame'), '切离画布时暂停实时 iframe 预算');
-    await b.fill(address, 'javascript:alert(1)');
-    await b.key('Enter');
-    await visibleText('.workspace-webpage [role="alert"]', 'http:// 或 https://');
-    await b.fill(address, webUrl);
-    await b.key('Enter');
-    const embedded = '.workspace-webpage iframe[sandbox="allow-scripts allow-forms"]';
-    await b.wait(embedded);
-    await waitFor(async () => {
-      const { targetInfos } = await b.call('Target.getTargets');
-      const { frameTree } = await b.call('Page.getFrameTree');
-      return targetInfos.some(target => target.type === 'iframe' && target.url === webUrl) ||
-        frameTree.childFrames?.some(({ frame }) => frame.url === webUrl && !frame.unreachableUrl);
-    }, '已登记来源的网页实际内嵌');
-    await visibleText('.workspace-webpage', '如果网站限制内嵌');
-    const fallback = '.workspace-webpage a[target="_blank"][rel="noopener noreferrer"]';
-    assert.equal(await b.evaluate(sel => document.querySelector(sel).href, fallback), webUrl);
-    await shot('p5a-webpage');
-    await b.click('#workspace-tab-canvas');
-    await b.click('.workspace-tab[data-active="false"] button[aria-label^="关闭 "]');
-    await ready('checkout');
-    await b.wait(selected);
-    await waitFor(() => highlight('checkout', 'selected'), '切回画布恢复元素点选');
-    await computed('checkout', 'font-size', '22px');
-    assert.equal(await viewport(), savedCamera);
-    console.log('实测 网页标签地址校验与已登记来源内嵌、切离画布暂停实时帧、切回恢复相机与元素选中及样式草稿通过');
+    // 工作区标签条暂时隐藏（与 edit.mjs 同一开关）：网页标签及切回画布步骤在隐藏期内跳过，恢复标签条后改为 true。
+    if (workspaceTabsVisible) {
+      const viewport = () => b.evaluate(() => document.querySelector('.react-flow__viewport').style.transform);
+      const savedCamera = await viewport();
+      const webUrl = await b.evaluate(sel => {
+        const url = new URL(document.querySelector(sel).src);
+        url.searchParams.set('workspace-tab', '1');
+        return url.href;
+      }, iframe('checkout'));
+      await openWebTab();
+      await waitFor(async () => !await b.query('.board-live-frame'), '切离画布时暂停实时 iframe 预算');
+      await b.fill(address, 'javascript:alert(1)');
+      await b.key('Enter');
+      await visibleText('.workspace-webpage [role="alert"]', 'http:// 或 https://');
+      await b.fill(address, webUrl);
+      await b.key('Enter');
+      await b.wait(embedded);
+      await waitFor(async () => {
+        const { targetInfos } = await b.call('Target.getTargets');
+        const { frameTree } = await b.call('Page.getFrameTree');
+        return targetInfos.some(target => target.type === 'iframe' && target.url === webUrl) ||
+          frameTree.childFrames?.some(({ frame }) => frame.url === webUrl && !frame.unreachableUrl);
+      }, '已登记来源的网页实际内嵌');
+      await visibleText('.workspace-webpage', '如果网站限制内嵌');
+      assert.equal(await b.evaluate(sel => document.querySelector(sel).href, fallback), webUrl);
+      await shot('p5a-webpage');
+      await b.click('#workspace-tab-canvas');
+      await b.click('.workspace-tab[data-active="false"] button[aria-label^="关闭 "]');
+      await ready('checkout');
+      await b.wait(selected);
+      await waitFor(() => highlight('checkout', 'selected'), '切回画布恢复元素点选');
+      await computed('checkout', 'font-size', '22px');
+      assert.equal(await viewport(), savedCamera);
+      console.log('实测 网页标签地址校验与已登记来源内嵌、切离画布暂停实时帧、切回恢复相机与元素选中及样式草稿通过');
+    }
 
     await preview();
     await visibleText(trigger, '3 项修改');
@@ -993,33 +998,36 @@ try {
     await b.key('Escape');
     await waitFor(async () => !await b.query(summary), '关闭窄屏修改单');
     await b.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1320, deviceScaleFactor: 1, mobile: false });
-    await openWebTab();
-    const unlistedOriginUrl = new URL('/checkout?workspace-tab=fallback', origin).href;
-    const activeAddress = '.workspace-tab-content:not([hidden]) ' + address;
-    await b.evaluate(() => {
-      window.miyooFrameViolations = [];
-      document.addEventListener('securitypolicyviolation', event => {
-        if (event.effectiveDirective === 'frame-src') window.miyooFrameViolations.push(event.blockedURI);
+    // 标签条隐藏期内跳过网页标签的地址校验与 CSP 兜底链接步骤（同上开关）。
+    if (workspaceTabsVisible) {
+      await openWebTab();
+      const unlistedOriginUrl = new URL('/checkout?workspace-tab=fallback', origin).href;
+      const activeAddress = '.workspace-tab-content:not([hidden]) ' + address;
+      await b.evaluate(() => {
+        window.miyooFrameViolations = [];
+        document.addEventListener('securitypolicyviolation', event => {
+          if (event.effectiveDirective === 'frame-src') window.miyooFrameViolations.push(event.blockedURI);
+        });
       });
-    });
-    const enterUrl = new URL("/checkout?workspace-tab=enter", origin).href;
-    await b.fill(activeAddress, enterUrl);
-    await b.key("Enter");
-    await waitFor(() => b.evaluate((selector, url) => document.querySelector(".workspace-tab-content:not([hidden]) " + selector)?.src === url,
-      embedded, enterUrl), "地址栏 Enter 提交到当前网页标签");
-    await b.fill(activeAddress, unlistedOriginUrl);
-    await clickNamed('加载', '.workspace-tab-content:not([hidden])');
-    await waitFor(() => b.evaluate((selector, url) => document.querySelector('.workspace-tab-content:not([hidden]) ' + selector)?.src === url,
-      embedded, unlistedOriginUrl), '未登记来源已提交到当前网页标签');
-    await waitFor(() => b.evaluate(origin => window.miyooFrameViolations.some(uri => uri.startsWith(origin)),
-      new URL(unlistedOriginUrl).origin), '收到该来源的 frame-src 拒绝事件');
-    await waitFor(() => b.consoleIssues.some(entry => entry.text?.includes('frame-src') && entry.text.includes('Content Security Policy')),
-      '宿主 CSP 阻止未登记来源内嵌');
-    await b.click('.workspace-tab-content:not([hidden]) ' + fallback);
-    const opened = await waitFor(async () => (await b.call('Target.getTargets')).targetInfos
-      .find(target => target.type === 'page' && target.url === unlistedOriginUrl), '新窗口兜底链接');
-    await b.call('Target.closeTarget', { targetId: opened.targetId });
-    console.log('实测 地址栏 Enter 和加载按钮均提交，未登记来源被宿主 CSP 拦截后，兜底链接实际打开新窗口');
+      const enterUrl = new URL("/checkout?workspace-tab=enter", origin).href;
+      await b.fill(activeAddress, enterUrl);
+      await b.key("Enter");
+      await waitFor(() => b.evaluate((selector, url) => document.querySelector(".workspace-tab-content:not([hidden]) " + selector)?.src === url,
+        embedded, enterUrl), "地址栏 Enter 提交到当前网页标签");
+      await b.fill(activeAddress, unlistedOriginUrl);
+      await clickNamed('加载', '.workspace-tab-content:not([hidden])');
+      await waitFor(() => b.evaluate((selector, url) => document.querySelector('.workspace-tab-content:not([hidden]) ' + selector)?.src === url,
+        embedded, unlistedOriginUrl), '未登记来源已提交到当前网页标签');
+      await waitFor(() => b.evaluate(origin => window.miyooFrameViolations.some(uri => uri.startsWith(origin)),
+        new URL(unlistedOriginUrl).origin), '收到该来源的 frame-src 拒绝事件');
+      await waitFor(() => b.consoleIssues.some(entry => entry.text?.includes('frame-src') && entry.text.includes('Content Security Policy')),
+        '宿主 CSP 阻止未登记来源内嵌');
+      await b.click('.workspace-tab-content:not([hidden]) ' + fallback);
+      const opened = await waitFor(async () => (await b.call('Target.getTargets')).targetInfos
+        .find(target => target.type === 'page' && target.url === unlistedOriginUrl), '新窗口兜底链接');
+      await b.call('Target.closeTarget', { targetId: opened.targetId });
+      console.log('实测 地址栏 Enter 和加载按钮均提交，未登记来源被宿主 CSP 拦截后，兜底链接实际打开新窗口');
+    }
   });
 } finally {
   await app?.close();

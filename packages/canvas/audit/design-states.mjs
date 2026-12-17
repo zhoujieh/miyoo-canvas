@@ -298,11 +298,12 @@ async function verifySlice(b, state, width, height) {
       attribution: visible('.react-flow__attribution').length,
       projectTitle: document.querySelector('.workspace-title').textContent,
       duplicate: document.querySelector('.workspace-scene-heading')?.textContent,
-      connection: document.querySelector('[data-slot="status-left"] [role="status"]')?.textContent,
+      // 连接状态已迁入画布工具栏的修改单触发器（左下状态栏不再渲染连接文案，文案「服务已连接」已移除）。
+      connection: document.querySelector('[data-testid="change-sheet-trigger"]')?.dataset.connected,
     };
   });
   assert.equal(visuals.attribution, 0, '画布水印隐藏');
-  assert.match(visuals.connection, /服务已连接/);
+  assert.equal(visuals.connection, 'true', '工具栏连接状态为已连接');
   assert.ok(!visuals.duplicate?.includes(visuals.projectTitle), '项目标题只显示在左上入口');
   if (state === 'S1') {
     assert.equal(visuals.nav, undefined);
