@@ -45,6 +45,8 @@ export function CanvasToolbar({ onZoomCommand, onFocus, mode, onMode, spacePanni
         icon="Hand" pathAnimate onClick={() => onMode('preview')} />
       <ModeTool label="属性编辑" shortcut="V" selected={!spacePanning && mode === 'edit'} icon="MousePointer2"
         pathAnimate onClick={() => onMode(mode === 'edit' ? 'preview' : 'edit')} />
+      <ModeTool label="文本" shortcut="T" selected={!spacePanning && mode === 'text'} icon="Type"
+        pathAnimate onClick={() => onMode(mode === 'text' ? 'preview' : 'text')} />
       <ModeTool label={mobile && mode === 'comment' ? '退出标注' : '添加标注'} shortcut="C"
         selected={!spacePanning && mode === 'comment'} icon="MessageSquarePlus" pathAnimate
         onClick={() => onMode(mode === 'comment' ? 'preview' : 'comment')} />

@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  canHandleCanvasPaste,
+  elementsInMarquee,
+  initialImageSize,
+  initialTextSize,
+  resizeFreeElement,
+  resolvePasteWorldPoint,
+} from '../src/canvas/free-elements-model.mjs';
+import { planPropertyRestore } from '../src/canvas/property-history.mjs';
+import { loadBundledModule } from './esbuild-test-helper.mjs';
+import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
+
+const { dispatchCanvasDeleteKeydown, dispatchReviewKeydown } = await loadBundledModule('src/review/review-tools.jsx');
+
+test('canHandleCanvasPaste 仅焦点在画布且无输入框/弹窗时允许粘贴', () => {
+  const makeNode = (tag, matched = '') => ({
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    isContentEditable: false,
+    matches: sel => matched.split(',').filter(Boolean).some(part => sel.includes(part)),
+    closest: sel => (matched && matched.split(',').filter(Boolean).some(part => sel.includes(part)) ? {} : null),
+  });
+
+  const canvasTarget = makeNode('div', '');
+  assert.equal(canHandleCanvasPaste({ target: canvasTarget, defaultPrevented: false }, { active: true }), true);
+  assert.equal(canHandleCanvasPaste({ target: canvasTarget, defaultPrevented: false }, { active: false }), false);
+  assert.equal(canHandleCanvasPaste({ target: canvasTarget, defaultPrevented: false }, { active: true, hasOpenLayer: true }), false);
+
+  const textareaTarget = makeNode('textarea', 'textarea');
+  assert.equal(canHandleCanvasPaste({ target: textareaTarget, defaultPrevented: false }, { active: true, isEditing: true }), false);
+
+  const inspectorTarget = makeNode('div', '.inspector-panel');
+  assert.equal(canHandleCanvasPaste({ target: inspectorTarget, defaultPrevented: false }, { active: true }), false);
+
+  const commentPopoverTarget = makeNode('div', '[data-review-popover]');
+  assert.equal(canHandleCanvasPaste({ target: commentPopoverTarget, defaultPrevented: false }, { active: true }), false);
+});
+
+test('resolvePasteWorldPoint 优先落在画布内鼠标位置，否则落在视图中心', () => {
+  const viewportRect = { left: 100, top: 50, width: 800, height: 600, right: 900, bottom: 650 };
+  const camera = { x: 200, y: 100, s: 2 };
+
+  const atPointer = resolvePasteWorldPoint({ pointer: { x: 300, y: 250 }, viewportRect, camera });
+  assert.deepEqual(atPointer, { x: 300, y: 200 });
+
+  const atCenterNoPointer = resolvePasteWorldPoint({ pointer: null, viewportRect, camera });
+  assert.deepEqual(atCenterNoPointer, { x: 400, y: 250 });
+
+  const atCenterOutside = resolvePasteWorldPoint({ pointer: { x: 20, y: 20 }, viewportRect, camera });
+  assert.deepEqual(atCenterOutside, { x: 400, y: 250 });
+});
+
+test('resizeFreeElement 支持等比缩放图片与自由缩放文本，并限制最小尺寸', () => {
+  const imgOrigin = { x: 100, y: 100, w: 200, h: 100 };
+  const resizedImg = resizeFreeElement(imgOrigin, 'se', { x: 100, y: 20 }, 1, { lockAspect: true });
+  assert.deepEqual(resizedImg, { x: 100, y: 100, w: 300, h: 150 });
+
+  const clamped = resizeFreeElement(imgOrigin, 'nw', { x: 400, y: 400 }, 1, { lockAspect: false, minW: 24, minH: 24 });
+  assert.equal(clamped.w, 24);
+  assert.equal(clamped.h, 24);
+
+  assert.deepEqual(initialImageSize(1920, 960, 480), { w: 480, h: 240 });
+  const textSize = initialTextSize('你好世界');
+  assert.ok(textSize.w >= 80 && textSize.h >= 32);
+});
+
+test('elementsInMarquee 命中相交自由元素', () => {
+  const elements = [
+    { id: 'el-1', x: 10, y: 10, w: 50, h: 30 },
+    { id: 'el-2', x: 200, y: 200, w: 80, h: 40 },
+  ];
+  assert.deepEqual(elementsInMarquee(elements, { left: 0, top: 0, right: 40, bottom: 40 }), ['el-1']);
+});
+
+test('createSceneModel 自由元素不触发未分组也不影响画板自动排版', () => {
+  const baseCanvas = {
+    schema: 'miyoo/0',
+    groups: [{ id: 'g-main', title: '主流程', kind: 'flow' }],
+    scenes: [
+      { id: 'b1', parent: 'g-main', title: 'A', source: { kind: 'placeholder' } },
+      { id: 'b2', parent: 'g-main', title: 'B', source: { kind: 'placeholder' } },
+    ],
+  };
+  const withElementsCanvas = {
+    ...baseCanvas,
+    elements: [
+      { id: 'txt-1', kind: 'text', scene: 'g-main', text: '备注' },
+      { id: 'img-1', kind: 'image', src: 'assets/a.png', naturalWidth: 100, naturalHeight: 80 },
+    ],
+  };
+  const layout = {
+    schema: 'miyoo/0',
+    nodes: {
+      'txt-1': { x: 20, y: 30, w: 120, h: 40 },
+      'img-1': { x: 50, y: 60, w: 100, h: 80 },
+    },
+  };
+
+  const m1 = createSceneModel(baseCanvas, { schema: 'miyoo/0', nodes: {} }, {});
+  const m2 = createSceneModel(withElementsCanvas, layout, {});
+  assert.deepEqual(m2.scene('g-main').boards, m1.scene('g-main').boards);
+  assert.equal(m2.navigation.flatMap(g => g.items).some(item => item.id === ':ungrouped'), false);
+  assert.equal(m2.scene('g-main').elements.length, 2);
+  assert.equal(m2.scene(overviewId).elements.length, 2);
+});
+
+test('planPropertyRestore 支持自由元素 addElement / updateElement / deleteElements 撤销重做', () => {
+  const el = { id: 'txt-1', kind: 'text', text: 'hello' };
+  const addEntry = {
+    kind: 'addElement',
+    element: el,
+    index: 0,
+    layout: { before: { 'txt-1': null }, after: { 'txt-1': { x: 10, y: 20, w: 100, h: 36 } } },
+  };
+  const dataWithEl = {
+    canvas: { schema: 'miyoo/0', elements: [el] },
+    layout: { schema: 'miyoo/0', nodes: { 'txt-1': { x: 10, y: 20, w: 100, h: 36 } } },
+  };
+  const undoAdd = planPropertyRestore(addEntry, dataWithEl, false);
+  assert.equal(undoAdd.ok, true);
+  assert.deepEqual(undoAdd.canvasBody, { op: 'deleteElements', ids: ['txt-1'] });
+  assert.deepEqual(undoAdd.layoutNodes, { 'txt-1': null });
+
+  const redoAdd = planPropertyRestore(addEntry, { canvas: { schema: 'miyoo/0', elements: [] }, layout: { nodes: {} } }, true);
+  assert.equal(redoAdd.ok, true);
+  assert.equal(redoAdd.canvasBody.op, 'restoreElements');
+
+  const updateEntry = {
+    kind: 'updateElement',
+    id: 'txt-1',
+    before: { text: 'hello' },
+    after: { text: 'world' },
+  };
+  const undoUpdate = planPropertyRestore(updateEntry, { canvas: { elements: [{ id: 'txt-1', kind: 'text', text: 'world' }] } }, false);
+  assert.equal(undoUpdate.ok, true);
+  assert.deepEqual(undoUpdate.canvasBody, { op: 'updateElement', id: 'txt-1', changes: { text: 'hello' } });
+
+  const delEntry = {
+    kind: 'deleteElements',
+    elements: [{ index: 0, item: el }],
+    layout: { before: { 'txt-1': { x: 10, y: 20, w: 100, h: 36 } }, after: { 'txt-1': null } },
+  };
+  const undoDel = planPropertyRestore(delEntry, { canvas: { elements: [] }, layout: { nodes: {} } }, false);
+  assert.equal(undoDel.ok, true);
+  assert.equal(undoDel.canvasBody.op, 'restoreElements');
+});
+
+test('快捷键 T 切换文本模式，Delete/Backspace 支持删除单个选中的自由元素', () => {
+  let mode = 'preview';
+  let prevented = false;
+  const handledT = dispatchReviewKeydown({
+    key: 't',
+    defaultPrevented: false,
+    repeat: false,
+    altKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    target: { closest: () => null },
+    preventDefault: () => { prevented = true; },
+  }, {
+    active: true,
+    mode,
+    changeMode: next => { mode = next; },
+    togglePanels: () => {},
+    openHelp: () => {},
+    dismissExpanded: () => false,
+    dismissInspector: () => false,
+    restore: () => false,
+  }, () => false);
+  assert.equal(handledT, true);
+  assert.equal(prevented, true);
+  assert.equal(mode, 'text');
+
+  let deleted = false;
+  const handledDel = dispatchCanvasDeleteKeydown({
+    key: 'Backspace',
+    defaultPrevented: false,
+    repeat: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    target: { isContentEditable: false, closest: () => null },
+    preventDefault: () => {},
+  }, {
+    active: true,
+    mode: 'preview',
+    hasGuideSelection: false,
+    selectedCount: 1,
+    canDeleteSingle: true,
+    onDelete: () => { deleted = true; },
+  });
+  assert.equal(handledDel, true);
+  assert.equal(deleted, true);
+});

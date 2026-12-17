@@ -1,0 +1,364 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { editingEvent } from '../review/review-tools';
+import { overviewId } from '../workspace/scene-model.mjs';
+import { boardAlignment, boardDragPosition, snapBoardDrag } from './canvas-guides.mjs';
+import { projectUrl } from './project-path.mjs';
+import {
+  canHandleCanvasPaste,
+  createFreeElementId,
+  extractClipboardPayload,
+  initialImageSize,
+  initialTextSize,
+  resizeFreeElement,
+  resolvePasteWorldPoint,
+} from './free-elements-model.mjs';
+
+function openLayerPresent() {
+  if (typeof document === 'undefined') return false;
+  const role = ':is([role="menu"],[role="dialog"],[role="listbox"])';
+  return Boolean(document.querySelector('dialog[open], [popover]:popover-open' + role + ', [popover]:popover-open ' + role));
+}
+
+function measureImageFile(file) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve({ naturalWidth: img.naturalWidth || 320, naturalHeight: img.naturalHeight || 240 });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve({ naturalWidth: 320, naturalHeight: 240 });
+    };
+    img.src = url;
+  });
+}
+
+async function uploadPastedImage(file) {
+  const response = await fetch(projectUrl('/api/assets'), {
+    method: 'POST',
+    headers: { 'Content-Type': file.type || 'image/png' },
+    body: file,
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.message || '图片上传失败');
+  }
+  return response.json();
+}
+
+export function useFreeElements({
+  active,
+  scene,
+  mode,
+  onMode,
+  area,
+  adapter,
+  lastPointer,
+  history,
+  boardMoves,
+  onSelect,
+  onElementPreview,
+}) {
+  const [editingElementId, setEditingElementId] = useState(null);
+  const [draftElement, setDraftElement] = useState(null);
+  const [pasteNotice, setPasteNotice] = useState('');
+  const gestureRef = useRef(null);
+  const frameRef = useRef(0);
+
+  const latestRef = useRef({});
+  latestRef.current = { active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect, draftElement };
+
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+
+  useEffect(() => {
+    if (!pasteNotice) return;
+    const timer = setTimeout(() => setPasteNotice(''), 3200);
+    return () => clearTimeout(timer);
+  }, [pasteNotice]);
+
+  useEffect(() => {
+    async function onPaste(event) {
+      const current = latestRef.current;
+      if (!canHandleCanvasPaste(event, {
+        active: current.active,
+        hasOpenLayer: openLayerPresent(),
+        isEditing: editingEvent(event),
+      })) return;
+      const payload = extractClipboardPayload(event.clipboardData);
+      if (!payload) return;
+      event.preventDefault();
+
+      const viewport = current.area.current;
+      if (!viewport || !current.history || current.history.pending) return;
+      const point = resolvePasteWorldPoint({
+        pointer: current.lastPointer.current,
+        viewportRect: viewport.getBoundingClientRect(),
+        camera: current.adapter.getCamera(),
+      });
+      const sceneScope = current.scene.id !== overviewId ? { scene: current.scene.id } : {};
+
+      if (payload.kind === 'image') {
+        try {
+          const [{ naturalWidth, naturalHeight }, uploaded] = await Promise.all([
+            measureImageFile(payload.file),
+            uploadPastedImage(payload.file),
+          ]);
+          const { w, h } = initialImageSize(naturalWidth, naturalHeight);
+          const id = createFreeElementId('img');
+          const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
+          const outcome = await current.history.addElement({
+            id,
+            kind: 'image',
+            ...sceneScope,
+            src: uploaded.src,
+            naturalWidth,
+            naturalHeight,
+          }, rect);
+          if (outcome?.ok) current.onSelect?.(id, true);
+          else if (outcome) current.history.report(outcome);
+        } catch (error) {
+          setPasteNotice(error?.message || '粘贴图片失败');
+        }
+        return;
+      }
+
+      if (payload.kind === 'text') {
+        const { w, h } = initialTextSize(payload.text);
+        const id = createFreeElementId('txt');
+        const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
+        const outcome = await current.history.addElement({
+          id,
+          kind: 'text',
+          ...sceneScope,
+          text: payload.text,
+        }, rect);
+        if (outcome?.ok) current.onSelect?.(id, true);
+        else if (outcome) current.history.report(outcome);
+      }
+    }
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
+  const startTextAtClientPoint = useCallback((clientX, clientY) => {
+    const viewport = area.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    const cam = adapter.getCamera();
+    const x = Math.round(cam.x + (clientX - rect.left) / cam.s);
+    const y = Math.round(cam.y + (clientY - rect.top) / cam.s);
+    const id = createFreeElementId('txt');
+    const draft = {
+      id,
+      kind: 'text',
+      type: 'element',
+      ...(scene.id !== overviewId ? { scene: scene.id } : {}),
+      text: '',
+      x,
+      y,
+      w: 200,
+      h: 36,
+    };
+    setDraftElement(draft);
+    setEditingElementId(id);
+    onSelect?.(id, true);
+  }, [adapter, area, onSelect, scene.id]);
+
+  const onCommitElementText = useCallback(async (id, nextText) => {
+    setEditingElementId(null);
+    const draft = latestRef.current.draftElement;
+    if (draft?.id === id) {
+      setDraftElement(null);
+      latestRef.current.onMode?.('preview');
+      if (!nextText.trim()) {
+        latestRef.current.onSelect?.(null, true);
+        return;
+      }
+      const { w, h } = initialTextSize(nextText);
+      const outcome = await latestRef.current.history?.addElement({
+        id,
+        kind: 'text',
+        ...(draft.scene ? { scene: draft.scene } : {}),
+        text: nextText,
+      }, { x: draft.x, y: draft.y, w, h });
+      if (outcome?.ok) latestRef.current.onSelect?.(id, true);
+      else if (outcome) latestRef.current.history?.report(outcome);
+      return;
+    }
+
+    const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+    if (!existing) return;
+    if (!nextText.trim()) {
+      const outcome = await latestRef.current.history?.deleteElements([id]);
+      if (outcome?.ok) latestRef.current.onSelect?.(null, true);
+      else if (outcome) latestRef.current.history?.report(outcome);
+      return;
+    }
+    if (nextText !== existing.text) {
+      const outcome = await latestRef.current.history?.updateElement(id, { text: nextText });
+      if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
+    }
+  }, []);
+
+  const onCancelElementEdit = useCallback(id => {
+    setEditingElementId(null);
+    if (latestRef.current.draftElement?.id === id) {
+      setDraftElement(null);
+      latestRef.current.onMode?.('preview');
+      latestRef.current.onSelect?.(null, true);
+    }
+  }, []);
+
+  function startElementDrag(event, element) {
+    if (boardMoves?.pending || gestureRef.current || !event.isPrimary || event.button !== 0) return false;
+    const peers = [
+      ...(scene.boards ?? []),
+      ...(scene.elements ?? []).filter(item => item.id !== element.id),
+    ];
+    gestureRef.current = {
+      kind: 'move',
+      pointerId: event.pointerId,
+      element,
+      peers,
+      origin: { x: event.clientX, y: event.clientY },
+      point: { x: event.clientX, y: event.clientY },
+      zoom: adapter.getCamera().s,
+      etag: boardMoves?.etag,
+      snap: !event.altKey,
+      dragging: false,
+    };
+    return true;
+  }
+
+  function startElementResize(event, element, handle) {
+    if (boardMoves?.pending || gestureRef.current || !event.isPrimary || event.button !== 0) return;
+    gestureRef.current = {
+      kind: 'resize',
+      pointerId: event.pointerId,
+      element,
+      handle,
+      origin: { x: event.clientX, y: event.clientY },
+      point: { x: event.clientX, y: event.clientY },
+      zoom: adapter.getCamera().s,
+      etag: boardMoves?.etag,
+      lockAspect: element.kind === 'image' && !event.shiftKey,
+      dragging: true,
+    };
+    area.current?.setPointerCapture?.(event.pointerId);
+  }
+
+  function scheduleElementPreview(gesture) {
+    if (frameRef.current) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = 0;
+      const g = gestureRef.current;
+      if (!g || !g.dragging) return;
+      const delta = { x: g.point.x - g.origin.x, y: g.point.y - g.origin.y };
+      if (g.kind === 'resize') {
+        const next = resizeFreeElement(g.element, g.handle, delta, g.zoom, { lockAspect: g.lockAspect });
+        onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
+      } else {
+        const grid = boardDragPosition(g.element, delta, g.zoom, g.snap);
+        const { position, spacing } = snapBoardDrag(grid, g.element, g.peers, g.zoom, g.snap);
+        const alignment = g.snap ? boardAlignment({ ...g.element, ...position }, g.peers, g.zoom, { markers: true }) : null;
+        onElementPreview?.({
+          id: g.element.id,
+          x: position.x,
+          y: position.y,
+          w: g.element.w,
+          h: g.element.h,
+          alignment,
+          spacing: g.snap ? spacing : [],
+        });
+      }
+    });
+  }
+
+  function moveElementGesture(event) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== event.pointerId) return false;
+    g.point = { x: event.clientX, y: event.clientY };
+    g.snap = !event.altKey;
+    if (g.kind === 'resize') {
+      g.lockAspect = g.element.kind === 'image' && !event.shiftKey;
+    }
+    if (!g.dragging) {
+      if (Math.hypot(g.point.x - g.origin.x, g.point.y - g.origin.y) < 4) return true;
+      g.dragging = true;
+      area.current?.setPointerCapture?.(event.pointerId);
+      onSelect?.(g.element.id, true);
+    }
+    scheduleElementPreview(g);
+    return true;
+  }
+
+  function stopElementGesture() {
+    const g = gestureRef.current;
+    if (!g) return null;
+    gestureRef.current = null;
+    cancelAnimationFrame(frameRef.current);
+    frameRef.current = 0;
+    if (area.current?.hasPointerCapture?.(g.pointerId)) {
+      area.current.releasePointerCapture(g.pointerId);
+    }
+    onElementPreview?.(null);
+    return g;
+  }
+
+  async function endElementGesture(event) {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== event.pointerId) return false;
+    stopElementGesture();
+    if (!g.dragging) return true;
+    const delta = { x: event.clientX - g.origin.x, y: event.clientY - g.origin.y };
+    const beforeRect = { x: g.element.x, y: g.element.y, w: g.element.w, h: g.element.h };
+    let afterRect;
+    if (g.kind === 'resize') {
+      afterRect = resizeFreeElement(g.element, g.handle, delta, g.zoom, {
+        lockAspect: g.element.kind === 'image' && !event.shiftKey,
+      });
+    } else {
+      const snap = !event.altKey;
+      const grid = boardDragPosition(g.element, delta, g.zoom, snap);
+      const { position } = snapBoardDrag(grid, g.element, g.peers, g.zoom, snap);
+      afterRect = { x: position.x, y: position.y, w: g.element.w, h: g.element.h };
+    }
+    await boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag);
+    return true;
+  }
+
+  function handlePointerDown(event, space) {
+    if (mode === 'text' && !space && event.isPrimary && event.button === 0 &&
+        !event.target.closest('[data-canvas-controls], [data-element], textarea')) {
+      event.preventDefault();
+      startTextAtClientPoint(event.clientX, event.clientY);
+      return true;
+    }
+    const elHandle = event.target.closest('[data-element-move-handle]');
+    if (elHandle && !space && !event.target.closest('[data-element-resize-handle]')) {
+      const element = scene.elements?.find(item => item.id === elHandle.dataset.elementMoveHandle);
+      if (element && startElementDrag(event, element)) return true;
+    }
+    return false;
+  }
+
+  return {
+    editingElementId,
+    draftElement,
+    pasteNotice,
+    handlePointerDown,
+    moveElementGesture,
+    stopElementGesture,
+    endElementGesture,
+    flowProps: {
+      editingElementId,
+      onStartEditElement: setEditingElementId,
+      onCommitElementText,
+      onCancelElementEdit,
+      onStartResizeElement: startElementResize,
+    },
+  };
+}

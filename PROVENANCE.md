@@ -232,7 +232,10 @@
 - `packages/canvas/src/workspace/use-board-refresh.jsx`
 - `packages/canvas/src/canvas/board-avoidance.mjs`
 - `packages/canvas/src/canvas/board-selection.mjs`
+- `packages/canvas/src/canvas/free-element-node.jsx`
+- `packages/canvas/src/canvas/free-elements-model.mjs`
 - `packages/canvas/src/canvas/property-history.mjs`
+- `packages/canvas/src/canvas/use-free-elements.jsx`
 - `packages/server/src/bridge/anchors.js`
 - `packages/server/src/bridge/index.js`
 - `packages/server/src/bridge/measure.js`

@@ -138,15 +138,16 @@ test('ReviewShortcuts 支持 V 进出编辑态、Esc 逐层回退，移除单键
   assert.equal(calls.length, 0);
 });
 
-test('ShortcutGuide 保持 22 行并与 V 切换编辑态、Cmd+点击拾取及工具栏一致', async () => {
+test('ShortcutGuide 保持 23 行并与 V/T 切换工具态、Cmd+点击拾取及工具栏一致', async () => {
   const { ShortcutGuide } = await loadBundledModule('src/review/review-tools.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
   const markup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
   const rows = [...markup.matchAll(/class="ui-shortcut-row"/g)];
-  assert.equal(rows.length, 22, '快捷键一览保持 22 行');
+  assert.equal(rows.length, 23, '快捷键一览保持 23 行');
   assert.match(markup, /进入／切换元素编辑模式/);
+  assert.match(markup, /进入／切换文本工具/);
   assert.match(markup, /进入属性编辑，点选画板内元素/);
   assert.doesNotMatch(markup, /回到选择 \/ 交互常态/);
   assert.doesNotMatch(markup, /回到预览/);

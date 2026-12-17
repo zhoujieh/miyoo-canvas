@@ -14,6 +14,15 @@ const coordinateOf = node => (node && Number.isFinite(node.x) && Number.isFinite
   ? { x: node.x, y: node.y }
   : null);
 
+const rectOf = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
+  ? {
+      x: node.x,
+      y: node.y,
+      ...(Number.isFinite(node.w) ? { w: node.w } : {}),
+      ...(Number.isFinite(node.h) ? { h: node.h } : {}),
+    }
+  : null);
+
 function deviceRestoreDiff(nextDevice, currentDevice) {
   if (plainObject(nextDevice) && plainObject(currentDevice)) {
     // 旧设备对象里的未知键会在服务端合并时保留，无需重新送入白名单校验。
@@ -53,6 +62,66 @@ export function restoredSceneIds(entry, redo = false) {
  */
 export function planPropertyRestore(entry, data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
+
+  if (entry.kind === 'addElement') {
+    const id = entry.element?.id;
+    if (!id) return { ok: false, reason: 'missing' };
+    const existing = (data.canvas?.elements ?? []).find(item => item?.id === id);
+    const nodes = data.layout?.nodes ?? {};
+    if (redo) {
+      if (existing) return { ok: false, reason: 'stale' };
+      return {
+        ok: true,
+        canvasBody: { op: 'restoreElements', elements: [{ index: entry.index ?? 0, item: entry.element }] },
+        layoutNodes: entry.layout?.after ?? null,
+      };
+    }
+    if (!existing || !same(existing, entry.element)) return { ok: false, reason: 'stale' };
+    if (entry.layout?.after?.[id] && !same(rectOf(nodes[id]), entry.layout.after[id])) {
+      return { ok: false, reason: 'stale' };
+    }
+    return {
+      ok: true,
+      canvasBody: { op: 'deleteElements', ids: [id] },
+      layoutNodes: entry.layout?.before ?? { [id]: null },
+    };
+  }
+
+  if (entry.kind === 'updateElement') {
+    const current = (data.canvas?.elements ?? []).find(item => item?.id === entry.id);
+    const expected = redo ? entry.before : entry.after;
+    if (!current || Object.entries(expected ?? {}).some(([key, value]) => !same(value, current[key] ?? null))) {
+      return { ok: false, reason: 'stale' };
+    }
+    return {
+      ok: true,
+      canvasBody: { op: 'updateElement', id: entry.id, changes: redo ? entry.after : entry.before },
+      layoutNodes: null,
+    };
+  }
+
+  if (entry.kind === 'deleteElements') {
+    if (!Array.isArray(entry.elements) || !entry.elements.length) return { ok: false, reason: 'missing' };
+    const elementIds = new Set((data.canvas?.elements ?? []).map(item => item?.id).filter(Boolean));
+    const deletedIds = entry.elements.map(item => item?.item?.id).filter(Boolean);
+    if (redo) {
+      const byId = new Map((data.canvas?.elements ?? []).map(item => [item?.id, item]));
+      if (entry.elements.some(saved => !same(byId.get(saved?.item?.id), saved?.item))) {
+        return { ok: false, reason: 'stale' };
+      }
+      return {
+        ok: true,
+        canvasBody: { op: 'deleteElements', ids: deletedIds },
+        layoutNodes: entry.layout?.after ?? null,
+      };
+    }
+    if (deletedIds.some(id => elementIds.has(id))) return { ok: false, reason: 'stale' };
+    return {
+      ok: true,
+      canvasBody: { op: 'restoreElements', elements: entry.elements },
+      layoutNodes: entry.layout?.before ?? null,
+    };
+  }
 
   if (entry.layout) {
     const expectedLayout = redo ? entry.layout.before : entry.layout.after;
@@ -390,6 +459,103 @@ export async function executeBatchDelete({ data, patchDocument, ids, order }) {
   };
 
   return { ok: true, result, entry, layoutWarning };
+}
+
+/**
+ * 创建自由元素并写入画布与布局坐标，生成可撤销记录。
+ */
+export async function executeAddElement({ data, patchDocument, element, rect, order }) {
+  const beforeElements = data.canvas?.elements ?? [];
+  const index = beforeElements.length;
+  const result = await patchDocument('canvas', { op: 'addElement', element }, data.etags?.canvas);
+  if (!result?.ok) return { ok: false, result };
+  const layoutPatch = { [element.id]: rect };
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
+    layoutPatch,
+    { [element.id]: null },
+    data.etags?.layout,
+    patchDocument,
+    '自由元素已创建，但保存位置尺寸失败。',
+  );
+  return {
+    ok: true,
+    result,
+    layoutWarning,
+    entry: {
+      kind: 'addElement',
+      element,
+      index,
+      layout: layoutDiff ?? { before: { [element.id]: null }, after: layoutPatch },
+      order,
+    },
+  };
+}
+
+/**
+ * 更新自由元素内容（如文本），生成可撤销记录。
+ */
+export async function executeUpdateElement({ data, patchDocument, id, changes, order }) {
+  const current = (data.canvas?.elements ?? []).find(item => item?.id === id);
+  if (!current) {
+    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标元素不存在。' }] } };
+  }
+  const before = Object.fromEntries(Object.keys(changes).map(key => [key, current[key] ?? null]));
+  const after = Object.fromEntries(Object.keys(changes).map(key => [key, changes[key] ?? null]));
+  if (same(before, after)) return { ok: true, entry: null };
+  const result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas);
+  if (!result?.ok) return { ok: false, result };
+  return {
+    ok: true,
+    result,
+    entry: { kind: 'updateElement', id, before, after, order },
+  };
+}
+
+/**
+ * 批量删除自由元素并清理其布局坐标，生成可一步完整撤销的记录。
+ */
+export async function executeDeleteElements({ data, patchDocument, ids, order }) {
+  const uniqueIds = [...new Set((ids ?? []).filter(Boolean))];
+  if (!uniqueIds.length) {
+    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '请选择要删除的元素。' }] } };
+  }
+  const idSet = new Set(uniqueIds);
+  const elements = (data.canvas?.elements ?? [])
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => idSet.has(item?.id));
+  if (!elements.length) {
+    return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '找不到可删除的元素。' }] } };
+  }
+  const beforeNodes = {};
+  const afterNodes = {};
+  const existingNodes = data.layout?.nodes ?? {};
+  for (const { item } of elements) {
+    const rect = rectOf(existingNodes[item.id]);
+    if (rect) {
+      beforeNodes[item.id] = rect;
+      afterNodes[item.id] = null;
+    }
+  }
+  const result = await patchDocument('canvas', { op: 'deleteElements', ids: elements.map(e => e.item.id) }, data.etags?.canvas);
+  if (!result?.ok) return { ok: false, result };
+  const { layoutDiff, layoutWarning } = await commitLayoutPatch(
+    afterNodes,
+    beforeNodes,
+    data.etags?.layout,
+    patchDocument,
+    '元素已删除，但清理布局坐标失败。',
+  );
+  return {
+    ok: true,
+    result,
+    layoutWarning,
+    entry: {
+      kind: 'deleteElements',
+      elements,
+      layout: layoutDiff,
+      order,
+    },
+  };
 }
 
 /**

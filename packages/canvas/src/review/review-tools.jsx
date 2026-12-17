@@ -5,10 +5,11 @@ import { Dialog, KbdCombo, redoKeys, undoKeys } from '../ui/controls';
 const shortcutGroups = [
   ['编辑', [
     [['V'], '进入／切换元素编辑模式'],
+    [['T'], '进入／切换文本工具'],
     [[['⌘', '点击'], ['⌃', '点击']], '进入属性编辑，点选画板内元素'],
     [undoKeys, '撤销当前的属性或样式修改（输入框外）'],
     [redoKeys, '重做当前的属性或样式修改（输入框外）'],
-    [[['Delete'], ['⌫']], '删除选中的辅助线'],
+    [[['Delete'], ['⌫']], '删除选中的辅助线或自由元素'],
     [[...undoKeys, ...redoKeys], '撤销／重做移动（输入框外）'],
   ]],
   ['标注', [
@@ -94,14 +95,15 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   else if (key === '?') openHelp();
   else if (event.shiftKey) return false;
   else if (key === 'v') changeMode(mode === 'edit' ? 'preview' : 'edit');
+  else if (key === 't') changeMode(mode === 'text' ? 'preview' : 'text');
   else if (key === 'c') changeMode('comment');
   else handled = false;
   if (handled) event.preventDefault();
   return handled;
 }
 
-export function dispatchCanvasDeleteKeydown(event, { active, mode, hasGuideSelection, selectedCount, onDelete }) {
-  if (!active || mode !== 'preview' || hasGuideSelection || selectedCount < 2) return false;
+export function dispatchCanvasDeleteKeydown(event, { active, mode, hasGuideSelection, selectedCount, canDeleteSingle = false, onDelete }) {
+  if (!active || mode !== 'preview' || hasGuideSelection || (selectedCount < 2 && !(canDeleteSingle && selectedCount >= 1))) return false;
   if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key !== 'Delete' && event.key !== 'Backspace') return false;
   if (composingEvent(event) || editingEvent(event)) return false;

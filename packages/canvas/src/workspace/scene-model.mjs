@@ -95,10 +95,26 @@ export function createSceneModel(canvas, layout, devices) {
     groups.push({ id: ungroupedId, type: 'group', title: '未分组' });
   }
   const topLevel = arrange(groups, 'flow', true).items;
+  const groupWorldPos = new Map(topLevel.map(group => [group.id, { x: group.x, y: group.y }]));
   for (const group of topLevel) {
     const members = flatten(group.children, group.x, group.y, group.id);
     graph.set(group.id, members);
     groupOf.set(group.id, group.id);
+  }
+  const elements = new Map();
+  for (const element of canvas.elements ?? []) {
+    const placed = Object.hasOwn(positions, element.id) ? positions[element.id] : undefined;
+    const defaultW = element.kind === 'image' ? (element.naturalWidth ?? 320) : 200;
+    const defaultH = element.kind === 'image' ? (element.naturalHeight ?? 240) : 36;
+    elements.set(element.id, {
+      ...element,
+      type: 'element',
+      placed,
+      x: placed?.x ?? 0,
+      y: placed?.y ?? 0,
+      w: placed?.w ?? defaultW,
+      h: placed?.h ?? defaultH,
+    });
   }
   const overview = topLevel.flatMap(group => [
     { ...group, hiddenInOverview: false },
@@ -113,15 +129,23 @@ export function createSceneModel(canvas, layout, devices) {
   ];
 
   return {
-    navigation, boards,
+    navigation, boards, elements,
     groupOf: id => groupOf.get(id),
     initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? overviewId,
     scene(id) {
       const items = graph.get(id) ?? [];
       const boards = items.filter(item => item.type === 'board');
       const ids = new Set(boards.map(item => item.id));
+      const sceneElements = [...elements.values()].flatMap(element => {
+        if (id === overviewId) {
+          const offset = element.scene ? groupWorldPos.get(element.scene) : null;
+          return [{ ...element, x: element.x + (offset?.x ?? 0), y: element.y + (offset?.y ?? 0) }];
+        }
+        return !element.scene || element.scene === id ? [element] : [];
+      });
       return {
         id, boards, captions: items.filter(item => item.type !== 'board'),
+        elements: sceneElements,
         edges: (canvas.links ?? []).filter(link => ids.has(link.from) && ids.has(link.to)),
       };
     },
