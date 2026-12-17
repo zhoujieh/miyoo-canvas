@@ -235,6 +235,34 @@ export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
   if (board['x-agent-status'] === 'building') return { text: '构建中' };
 }
 
+/**
+ * 判断画板是否应渲染整板外圈流光：
+ * 当画板处于 building、直发模式，或存在尚未命中有效元素级高亮目标的活跃 Agent 时返回 true；
+ * 若当前画板上所有正在修改的活跃 Agent 均已命中有效的元素级 glowTargets，则仅高亮元素而不再点亮整板。
+ */
+export function shouldShowBoardGlow({ board, work, glowTargets = noAgents } = {}) {
+  if (!work) return false;
+  if (board?.['x-agent-status'] === 'building') return true;
+  const boardAgents = Array.isArray(work.agents) ? work.agents : noAgents;
+  if (!boardAgents.length) return true;
+  const activeAgents = boardAgents.filter(agent => agent && agent.action !== 'idle' && agent.action !== 'done');
+  if (!activeAgents.length) return false;
+  const locatedAgentIds = new Set(
+    (Array.isArray(glowTargets) ? glowTargets : noAgents)
+      .filter(target => (
+        target
+        && target.active
+        && target.boardId === board?.id
+        && target.box
+        && target.box.w > 0
+        && target.box.h > 0
+        && target.agentId
+      ))
+      .map(target => target.agentId),
+  );
+  return activeAgents.some(agent => !locatedAgentIds.has(agent.agentId));
+}
+
 export function AgentBoardSkeleton() {
   return <section className="agent-board-skeleton" role="status">
     <span className="agent-skeleton-preview" aria-hidden="true" />

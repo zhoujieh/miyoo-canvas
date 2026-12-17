@@ -9,7 +9,7 @@ import { DeviceFrame } from '../board/device-frame';
 import { previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
 import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
-import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
+import { AgentBoardSkeleton, boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
 import { FreeElementNode } from '../canvas/free-element-node';
@@ -84,8 +84,9 @@ const toIdSet = value => (
 );
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, glowTargets, canMoveBoards, boardLeads } = useContext(Selection);
   const work = boardWork(board, agents, changeBatches);
+  const showBoardGlow = shouldShowBoardGlow({ board, work, glowTargets });
   const preview = previewBadge(board, previews);
   const pressed = selectedSet.has(id);
   const singlePressed = pressed && selectedSet.size === 1;
@@ -151,8 +152,14 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
         onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
     </div>
     <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
-    {work && <div className="agent-board-aurora" aria-hidden="true">
-      <AgentAuroraGlow active variant="board" borderRadius={board.device.radius} amplitude={1.15} blend={0.6} speed={1.0} />
+    {showBoardGlow && <div className="agent-board-aurora" aria-hidden="true">
+      <AgentAuroraGlow
+        active
+        variant="board"
+        width={board.w}
+        height={board.h}
+        borderRadius={board.device?.radius}
+      />
     </div>}
     <span className="ui-board-selection" aria-hidden="true" />
     {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
@@ -303,7 +310,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, glowTargets, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
@@ -312,8 +319,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
   const selectedSet = useMemo(() => toIdSet(selected), [selected]);
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, glowTargets, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, glowTargets, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>
