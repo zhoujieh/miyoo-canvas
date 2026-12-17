@@ -466,7 +466,11 @@ try {
 
     const handPt = await b.point('.canvas-controls button[aria-label="预览 / 抓手"]');
     await b.mouse('mouseMoved', ...handPt, 'none');
-    await waitFor(() => b.evaluate(() => (window.__handAnimCount ?? 0) > 0), '右侧抓手图标 hover 触发 SVG 路径动画');
+    await waitFor(() => b.evaluate(() => {
+      const rect = document.querySelector('.canvas-controls button[aria-label="预览 / 抓手"]')?.getBoundingClientRect();
+      return (rect?.width ?? 0) > 36;
+    }), '右侧抓手按钮 hover 后按 Dock 邻近放大');
+    assert.equal(await b.evaluate(() => window.__handAnimCount ?? 0), 0, '右侧工具栏不再触发 SVG 路径动画');
     await b.click('.workspace-scene-trigger');
     await waitFor(() => b.evaluate(() => (window.__menuAnimCount ?? 0) > 0), '左上角菜单图标切换触发路径动画');
     await b.click('.workspace-scene-trigger');
