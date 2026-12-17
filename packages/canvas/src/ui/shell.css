@@ -850,6 +850,32 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   border: 0;
   box-shadow: var(--elevation-float);
 }
+.global-settings-drawer .ui-panel-title {
+  color: var(--colors-text);
+  font: var(--typography-title-lg);
+}
+.global-settings-drawer .ui-section-header {
+  min-block-size: auto;
+  color: var(--colors-text);
+  font: var(--typography-title);
+}
+.global-settings-drawer .astryx-field-label {
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  letter-spacing: var(--typography-caption-letter-spacing);
+}
+.global-settings-drawer .ui-panel-body > .ui-stack {
+  gap: var(--spacing-md);
+}
+.global-settings-drawer .ui-divider {
+  margin-block: var(--spacing-xs);
+}
+.global-settings-drawer .global-settings-section .ui-stack[data-gap="sm"] {
+  gap: var(--spacing-sm);
+}
+.global-settings-drawer .astryx-form-layout {
+  gap: var(--spacing-md);
+}
 .canvas-plane[data-mode="preview"]:not([data-space-pan]) {
   cursor: default;
 }

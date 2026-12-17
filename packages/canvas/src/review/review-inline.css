@@ -188,7 +188,8 @@
   align-items: center;
   gap: var(--spacing-xs);
   padding: var(--spacing-xs);
-  margin: calc(-1 * var(--spacing-xs));
+  margin-block: calc(-1 * var(--spacing-xs));
+  margin-inline: 0;
 }
 
 .review-portrait-option {
