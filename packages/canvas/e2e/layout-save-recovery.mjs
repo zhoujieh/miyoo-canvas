@@ -170,6 +170,40 @@ try {
     await b.mouse('mouseReleased', q.x + 60, q.y + 30, 'left');
     await waitFor(async () => (await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? '')).includes('已恢复原位'), '外部并发冲突后出现提示', 5000);
     assert.deepEqual(await readNode(), { x: 900, y: 900 }, '外部改动未被覆盖');
+
+    // 5) 保存失败时，排队中的撤销被丢弃：不能静默撤销更早的一步
+    await b.evaluate(() => {
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => nativeFetch(input, init);
+    });
+    await b.call('Page.reload', { ignoreCache: true });
+    await b.wait('[data-element="txt-r1"]');
+    await sleep(800);
+    await drag(40, 0);
+    await waitFor(async () => (await readNode()).x !== 900, '前一步移动已落盘', 5000);
+    await sleep(500);
+    const posA = await readNode();
+    await b.evaluate(() => {
+      const nativeFetch = window.fetch.bind(window);
+      let fired = false;
+      window.fetch = async (input, init) => {
+        if (!fired && String(init?.method).toUpperCase() === 'PATCH' && String(input).includes('/api/layout')) {
+          fired = true;
+          await new Promise(resolve => setTimeout(resolve, 400));
+          return new Response(JSON.stringify({ message: 'boom' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+        }
+        return nativeFetch(input, init);
+      };
+    });
+    await drag(40, 0);
+    await sleep(100);
+    await b.focus('.canvas-plane');
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await waitFor(async () => (await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? '')).includes('已恢复原位'), '失败提示出现', 5000);
+    await sleep(1200);
+    assert.deepEqual(await readNode(), posA, '失败后排队的撤销被丢弃，更早的一步未被撤销');
+    assert.ok((await b.evaluate(() => document.querySelector('.board-move-notice')?.textContent ?? '')).includes('已恢复原位'), '失败提示保留');
     assert.deepEqual(errors, []);
   });
 } finally {

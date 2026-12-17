@@ -46,16 +46,29 @@ export function useBoardMoves(data, model, patchDocument) {
   const [pending, setPending] = useState(false);
   const inflight = useRef(0);
   const historyRef = useRef(history);
-  const lastSave = useRef(Promise.resolve());
   const restoreRef = useRef(null);
+  const deferredRestores = useRef([]);
+  const failures = useRef(0);
+  const [noticeKey, setNoticeKey] = useState(0);
   const { layout, etags } = data;
 
-  // 失败提示保留到下一次成功手势或 8 秒后自动消失，不被后续保存开头清掉。
+  // 失败提示保留到下一次成功手势或 8 秒后自动消失，不被后续保存开头清掉；
+  // 相同文案再次出现也重新计时（noticeKey 每次提示递增）。
+  const showNotice = text => { setNotice(text); if (text) setNoticeKey(key => key + 1); };
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 8000);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, noticeKey]);
+
+  // 保存期间排队的撤销/重做：保存全部结束后的下一次渲染（拿到最新历史与布局）再执行；期间有保存失败则丢弃，保留失败提示。
+  useEffect(() => {
+    if (pending || !deferredRestores.current.length) return;
+    const items = deferredRestores.current.splice(0);
+    for (const item of items) {
+      if (item.failures === failures.current) restoreRef.current?.(item.redo);
+    }
+  }, [pending, history, layout]);
 
   function fitsMany(updates) {
     const nodes = { ...layout?.nodes };
@@ -80,14 +93,13 @@ export function useBoardMoves(data, model, patchDocument) {
 
   // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
   function save(entry, etag, redo, baselineOverride) {
-    const request = persist(entry, etag, redo, baselineOverride);
-    lastSave.current = Promise.allSettled([lastSave.current, request]);
-    return request;
+    return persist(entry, etag, redo, baselineOverride);
   }
 
   async function persist(entry, etag, redo, baselineOverride) {
     inflight.current += 1;
     setPending(true);
+    const failuresAtStart = failures.current;
     try {
       const nodes = entry.kind === 'batch'
         ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
@@ -100,16 +112,19 @@ export function useBoardMoves(data, model, patchDocument) {
         : { [entry.id]: entry.freeElement ? (baselineOverride ?? elementRect(layout?.nodes?.[entry.id])) : from(entry) };
       const result = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
       if (!result.ok) {
-        setNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
+        failures.current += 1;
+        showNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
         return;
       }
-      setNotice('');
+      // 仅当本次保存期间没有其他保存失败时才清提示，不清掉别的失败项的提示。
+      if (failures.current === failuresAtStart) setNotice('');
       const next = setBoardMove(historyRef.current, entry, redo, historyOrder());
       historyRef.current = next;
       setHistory(next);
       try { sessionStorage.setItem(key, JSON.stringify(next)); } catch { /* 本机会话存储是可选的。 */ }
     } catch {
-      setNotice('画板移动未保存，已恢复原位。请检查画板服务连接。');
+      failures.current += 1;
+      showNotice('画板移动未保存，已恢复原位。请检查画板服务连接。');
     } finally {
       inflight.current -= 1;
       if (inflight.current === 0) setPending(false);
@@ -172,10 +187,11 @@ export function useBoardMoves(data, model, patchDocument) {
     }, etag, undefined, baseline);
   }
 
+  // 撤销/重做一律作用于最近一次已落盘的画板/元素移动，不区分「最近一次操作类型」（已知取舍，与属性历史按 order 仲裁）。
   function restore(redo) {
     if (inflight.current > 0) {
       // 保存中立刻撤销/重做：排到当前保存之后再执行（此时历史才包含刚保存的这一步），不吞。
-      void lastSave.current.then(() => new Promise(resolve => setTimeout(resolve, 50))).then(() => restoreRef.current?.(redo));
+      deferredRestores.current.push({ redo, failures: failures.current });
       return true;
     }
     const entry = (redo ? historyRef.current.future : historyRef.current.past).at(-1);
