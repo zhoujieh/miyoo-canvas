@@ -306,6 +306,21 @@ dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
 .canvas-plane:is([data-board-moving], [data-space-pan], :active) .ui-board-selection {
   transition: none;
 }
+[data-link-state],
+.flow-link,
+.flow-link-label-frame {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.canvas-plane:is([data-board-moving], [data-space-pan]) :is([data-link-state], .flow-link, .flow-link-label-frame) {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-link-state],
+  .flow-link,
+  .flow-link-label-frame {
+    transition: none;
+  }
+}
 .ui-motion-marker::before {
   animation: ui-motion-marker var(--motion-slow) var(--ease-in-out);
 }

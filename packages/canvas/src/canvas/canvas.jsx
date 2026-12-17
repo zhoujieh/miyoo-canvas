@@ -9,6 +9,7 @@ import { boardAlignment, boardDragPosition, sameBoardPosition, snapBoardDrag } f
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
+import { useFlowLinks } from '../flow/use-flow-links';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
 import { elementsInMarquee, mergePaintedScene, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
@@ -347,6 +348,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
 
   const select = useCallback((id, user = true, options) => {
     behavior.current = 'free';
+    if (user) flowLinksRef.current?.clearLinkSelection();
     onSelect(id, user, options);
   }, [onSelect]);
   const free = useFreeElements({
@@ -357,6 +359,10 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     select(id, false);
     fitView('focus', id, animate ?? true);
   }, [select, fitView]);
+  const selectedBoardIds = useMemo(() => new Set(selectedList.filter(id => scene.boards.some(b => b.id === id))), [scene.boards, selectedList]);
+  const flowLinks = useFlowLinks({ active, scene, selectedBoardIds, area, cameraRef: camera, history, onFollow: follow });
+  const flowLinksRef = useRef(flowLinks);
+  flowLinksRef.current = flowLinks;
 
   const canvasBridgeRef = useRef(null);
   canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan };
@@ -382,8 +388,12 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         current.zoomAt(previous => previous * factor, sanitized.x - rect.left, sanitized.y - rect.top, sanitized.dx, sanitized.dy);
       } else if (message.type === BRIDGE_PAGE_TYPES.FOLLOW_LINK && typeof message.edgeId === 'string') {
         if (current.mode !== 'preview' || viewport.hasAttribute('data-space-pan')) return;
+        flowLinksRef.current?.setHoveredAnchorLinkId(null);
         const edge = current.edges.find(item => item.id === message.edgeId && item.from === boardId);
         if (edge) current.follow(edge.to);
+      } else if (message.type === BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER) {
+        const nextId = current.mode === 'preview' && typeof message.edgeId === 'string' && message.edgeId ? message.edgeId : null;
+        flowLinksRef.current?.setHoveredAnchorLinkId(nextId);
       } else if (message.type === BRIDGE_PAGE_TYPES.SPACE && typeof message.active === 'boolean') {
         if (message.active) {
           current.setSpacePan(true, frame);
@@ -475,6 +485,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         event.preventDefault();
         return;
       }
+      if (flowLinksRef.current?.handleKeyDown(event, { active, mode: viewport.dataset.mode, hasGuideSelection: Boolean(guidesRef.current?.selected) })) return;
       if (dispatchCanvasDeleteKeydown(event, {
         active,
         mode: viewport.dataset.mode,
@@ -735,7 +746,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     const handle = event.target.closest('[data-board-move-handle]');
     if (handle && !space) { startBoardDrag(event, handle); return; }
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
-        (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id]'))) return;
+        (!space && event.target.closest('button,a,input,textarea,select,[contenteditable],[data-board-surface],[data-guide-id],.flow-link-hit'))) return;
     if (space) event.preventDefault();
     if (review.draft?.type === 'add') stopCamera();
     if (mode === 'preview' && !space) {
@@ -787,6 +798,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
           review.leave();
           onSelect(null);
           guides.setSelected(null);
+          flowLinksRef.current?.clearLinkSelection();
         }
         return;
       }
@@ -803,6 +815,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       review.leave();
       onSelect(null);
       guides.setSelected(null);
+      flowLinksRef.current?.clearLinkSelection();
     }
   }
 
@@ -877,6 +890,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}
+          flowLinks={flowLinks}
           {...free.flowProps}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}

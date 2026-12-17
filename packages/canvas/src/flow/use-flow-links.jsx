@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { clampValue, projectPointOntoRoute } from './edge-geometry.mjs';
+import { computeLinkEmphasis, linkEmphasisState } from './flow-links-model.mjs';
+
+export { computeLinkEmphasis, linkEmphasisState };
+
+const roundPosition = t => Math.round(clampValue(t, 0.04, 0.96) * 10000) / 10000;
+
+export function useFlowLinks({
+  active,
+  scene,
+  selectedBoardIds,
+  area,
+  cameraRef,
+  history,
+  onFollow,
+}) {
+  const [selectedLinkId, setSelectedLinkId] = useState(null);
+  const [hoveredLinkId, setHoveredLinkId] = useState(null);
+  const [hoveredAnchorLinkId, setHoveredAnchorLinkId] = useState(null);
+  const [hoveredBoardId, setHoveredBoardId] = useState(null);
+  const [editingLink, setEditingLink] = useState(null);
+  const [draggingLabel, setDraggingLabel] = useState(null);
+  const stateRef = useRef({ selectedLinkId: null, editingLink: null });
+  stateRef.current = { selectedLinkId, editingLink };
+
+  // 场景变化或连线被删除时，自动清理失效的连线状态
+  const edgeIds = useMemo(() => new Set((scene.edges ?? []).map(edge => edge.id)), [scene.edges]);
+  useEffect(() => {
+    if (selectedLinkId && !edgeIds.has(selectedLinkId)) setSelectedLinkId(null);
+    if (hoveredLinkId && !edgeIds.has(hoveredLinkId)) setHoveredLinkId(null);
+    if (hoveredAnchorLinkId && !edgeIds.has(hoveredAnchorLinkId)) setHoveredAnchorLinkId(null);
+    if (editingLink && !edgeIds.has(editingLink.id)) setEditingLink(null);
+    if (draggingLabel && !edgeIds.has(draggingLabel.id)) setDraggingLabel(null);
+  }, [edgeIds, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, editingLink, draggingLabel]);
+
+  useEffect(() => {
+    if (!active) {
+      setHoveredLinkId(null);
+      setHoveredAnchorLinkId(null);
+      setHoveredBoardId(null);
+      setEditingLink(null);
+      setDraggingLabel(null);
+    }
+  }, [active]);
+
+  const screenToWorld = useCallback((clientX, clientY) => {
+    const viewport = area.current;
+    const cam = cameraRef.current;
+    if (!viewport || !cam) return null;
+    const rect = viewport.getBoundingClientRect();
+    const zoom = cam.zoom || 1;
+    return {
+      x: (clientX - rect.left - cam.x) / zoom,
+      y: (clientY - rect.top - cam.y) / zoom,
+    };
+  }, [area, cameraRef]);
+
+  const clearLinkSelection = useCallback(() => {
+    setSelectedLinkId(null);
+    setEditingLink(null);
+  }, []);
+
+  const selectLink = useCallback((id, { follow = false, targetId } = {}) => {
+    setSelectedLinkId(id);
+    if (stateRef.current.editingLink && stateRef.current.editingLink.id !== id) {
+      setEditingLink(null);
+    }
+    if (follow && targetId) onFollow?.(targetId);
+  }, [onFollow]);
+
+  const startEditLink = useCallback((edge, route, clickClient) => {
+    if (!edge?.id) return;
+    let labelPosition = edge.labelPosition;
+    if (!edge.label && route && clickClient) {
+      const world = screenToWorld(clickClient.x, clickClient.y);
+      if (world) {
+        const proj = projectPointOntoRoute(route, world);
+        labelPosition = roundPosition(proj.t);
+      }
+    }
+    setSelectedLinkId(edge.id);
+    setEditingLink({
+      id: edge.id,
+      initial: edge.label ?? '',
+      labelPosition,
+      isNew: !edge.label,
+    });
+  }, [screenToWorld]);
+
+  const cancelEditLink = useCallback(() => {
+    setEditingLink(null);
+  }, []);
+
+  const commitEditLink = useCallback(async (id, rawText, newLabelPosition) => {
+    setEditingLink(null);
+    const edge = (scene.edges ?? []).find(item => item.id === id);
+    if (!edge || !history?.updateLink) return;
+    const trimmed = String(rawText ?? '').trim();
+    const currentLabel = String(edge.label ?? '').trim();
+    if (!trimmed && !currentLabel) return;
+    const changes = {};
+    if (trimmed !== currentLabel) changes.label = trimmed || null;
+    if (!trimmed) {
+      if (edge.labelPosition !== undefined) changes.labelPosition = null;
+    } else if (!currentLabel && Number.isFinite(newLabelPosition)) {
+      changes.labelPosition = roundPosition(newLabelPosition);
+    }
+    if (!Object.keys(changes).length) return;
+    await history.updateLink(id, changes);
+  }, [scene.edges, history]);
+
+  const previewLabelDrag = useCallback((id, t) => {
+    if (!id) setDraggingLabel(null);
+    else setDraggingLabel({ id, t: roundPosition(t) });
+  }, []);
+
+  const commitLabelDrag = useCallback(async (id, t) => {
+    setDraggingLabel(null);
+    if (!id || !Number.isFinite(t) || !history?.updateLink) return;
+    const nextPos = roundPosition(t);
+    const edge = (scene.edges ?? []).find(item => item.id === id);
+    if (!edge || edge.labelPosition === nextPos) return;
+    await history.updateLink(id, { labelPosition: nextPos });
+  }, [scene.edges, history]);
+
+  const deleteLink = useCallback(async id => {
+    if (!id || !history?.deleteLinks) return false;
+    setSelectedLinkId(prev => (prev === id ? null : prev));
+    setEditingLink(prev => (prev?.id === id ? null : prev));
+    setHoveredLinkId(prev => (prev === id ? null : prev));
+    setHoveredAnchorLinkId(prev => (prev === id ? null : prev));
+    const result = await history.deleteLinks([id]);
+    return Boolean(result?.ok);
+  }, [history]);
+
+  const emphasis = useMemo(() => computeLinkEmphasis({
+    edges: scene.edges,
+    selectedLinkId,
+    hoveredLinkId,
+    hoveredAnchorLinkId,
+    hoveredBoardId,
+    selectedBoardIds,
+    editingLinkId: editingLink?.id ?? null,
+    draggingLinkId: draggingLabel?.id ?? null,
+  }), [scene.edges, selectedLinkId, hoveredLinkId, hoveredAnchorLinkId, hoveredBoardId, selectedBoardIds, editingLink, draggingLabel]);
+
+  const handleKeyDown = useCallback((event, { active: isActive, mode, hasGuideSelection }) => {
+    const { selectedLinkId: selId, editingLink: editing } = stateRef.current;
+    if (!selId) return false;
+    if (event.key === 'Escape') {
+      clearLinkSelection();
+      event.preventDefault();
+      return true;
+    }
+    if ((event.key === 'Delete' || event.key === 'Backspace') && isActive && mode === 'preview' &&
+        !hasGuideSelection && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !editing) {
+      event.preventDefault();
+      void deleteLink(selId);
+      return true;
+    }
+    return false;
+  }, [clearLinkSelection, deleteLink]);
+
+  return {
+    selectedLinkId,
+    hoveredLinkId,
+    hoveredAnchorLinkId,
+    hoveredBoardId,
+    editingLink,
+    draggingLabel,
+    emphasis,
+    stateRef,
+    setHoveredLinkId,
+    setHoveredAnchorLinkId,
+    setHoveredBoardId,
+    selectLink,
+    clearLinkSelection,
+    startEditLink,
+    cancelEditLink,
+    commitEditLink,
+    previewLabelDrag,
+    commitLabelDrag,
+    deleteLink,
+    handleKeyDown,
+    screenToWorld,
+  };
+}

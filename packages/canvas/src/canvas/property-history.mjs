@@ -1,4 +1,7 @@
 import { computeLayoutAvoidance } from './board-avoidance.mjs';
+import { executeDeleteLinks, planDeleteLinksRestore } from '../flow/flow-links-model.mjs';
+
+export { executeDeleteLinks };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const plainObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -62,6 +65,7 @@ export function restoredSceneIds(entry, redo = false) {
  */
 export function planPropertyRestore(entry, data, redo = false) {
   if (!entry) return { ok: false, reason: 'missing' };
+  if (entry.kind === 'deleteLinks') return planDeleteLinksRestore(entry, data, redo);
 
   if (entry.kind === 'addElement') {
     const id = entry.element?.id;

@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { computeLinkEmphasis, linkEmphasisState } from '../src/flow/flow-links-model.mjs';
+import { executeDeleteLinks, executePropertyCommit, planPropertyRestore } from '../src/canvas/property-history.mjs';
+
+const edges = [
+  { id: 'e1', from: 'a', to: 'b', label: '去结算' },
+  { id: 'e2', from: 'b', to: 'c', label: '去支付' },
+  { id: 'e3', from: 'd', to: 'e', label: '看物流' },
+];
+
+test('computeLinkEmphasis 遵循优先级：单线焦点（含入口悬停）> 选中连线 > 悬停画板 > 选中画板 > 常态', () => {
+  const idle = computeLinkEmphasis({ edges });
+  assert.equal(idle.active, false);
+  assert.equal(linkEmphasisState(idle, 'e1'), 'normal');
+
+  // 选中画板 b：高亮 e1、e2，弱化无关的 e3
+  const boardSel = computeLinkEmphasis({ edges, selectedBoardIds: new Set(['b']) });
+  assert.equal(boardSel.active, true);
+  assert.equal(linkEmphasisState(boardSel, 'e1'), 'highlighted');
+  assert.equal(linkEmphasisState(boardSel, 'e2'), 'highlighted');
+  assert.equal(linkEmphasisState(boardSel, 'e3'), 'dimmed');
+
+  // 悬停画板 d 优先于选中画板 b
+  const boardHover = computeLinkEmphasis({ edges, selectedBoardIds: new Set(['b']), hoveredBoardId: 'd' });
+  assert.equal(linkEmphasisState(boardHover, 'e3'), 'highlighted');
+  assert.equal(linkEmphasisState(boardHover, 'e1'), 'dimmed');
+
+  // 选中连线 e2 优先于悬停画板
+  const linkSel = computeLinkEmphasis({ edges, hoveredBoardId: 'd', selectedLinkId: 'e2' });
+  assert.equal(linkEmphasisState(linkSel, 'e2'), 'highlighted');
+  assert.equal(linkEmphasisState(linkSel, 'e3'), 'dimmed');
+
+  // Hover 画板内已连线入口元素（hoveredAnchorLinkId）仅高亮对应连线
+  const anchorHover = computeLinkEmphasis({ edges, selectedBoardIds: new Set(['a']), hoveredBoardId: 'a', hoveredAnchorLinkId: 'e1' });
+  assert.equal(linkEmphasisState(anchorHover, 'e1'), 'highlighted');
+  assert.equal(linkEmphasisState(anchorHover, 'e2'), 'dimmed');
+  assert.equal(linkEmphasisState(anchorHover, 'e3'), 'dimmed');
+
+  // 拖动或编辑标签时锁定单线焦点
+  const dragging = computeLinkEmphasis({ edges, hoveredLinkId: 'e1', draggingLinkId: 'e3' });
+  assert.equal(linkEmphasisState(dragging, 'e3'), 'highlighted');
+  assert.equal(linkEmphasisState(dragging, 'e1'), 'dimmed');
+});
+
+test('连线文字、沿线位置持久化与删除支持撤销和重做', async () => {
+  let current = {
+    canvas: {
+      schema: 'miyoo/0',
+      scenes: [{ id: 'a' }, { id: 'b' }],
+      links: [
+        { id: 'e1', kind: 'navigate', from: 'a', to: 'b', label: '旧文案' },
+        { id: 'e2', kind: 'navigate', from: 'b', to: 'a', label: '返回' },
+      ],
+    },
+    layout: { schema: 'miyoo/0', nodes: {} },
+    etags: { canvas: 'c1', layout: 'l1' },
+  };
+  const calls = [];
+  const patchDocument = async (name, body) => {
+    calls.push({ name, body });
+    if (name === 'canvas') {
+      if (body.link) {
+        const target = current.canvas.links.find(item => item.id === body.link);
+        for (const [k, v] of Object.entries(body.changes)) {
+          if (v === null) delete target[k];
+          else target[k] = v;
+        }
+      } else if (body.op === 'deleteLinks') {
+        const set = new Set(body.ids);
+        current.canvas.links = current.canvas.links.filter(item => !set.has(item.id));
+      } else if (body.op === 'restoreLinks') {
+        for (const { index, item } of body.links) {
+          current.canvas.links.splice(index, 0, structuredClone(item));
+        }
+      }
+    }
+    return { ok: true, data: structuredClone(current.canvas) };
+  };
+
+  // 1. 更新文字与 labelPosition 并生成可撤销历史
+  const edited = await executePropertyCommit({
+    data: current,
+    patchDocument,
+    target: { link: 'e1' },
+    changes: { label: '新文案', labelPosition: 0.32 },
+    order: 1,
+  });
+  assert.equal(edited.ok, true);
+  assert.equal(current.canvas.links[0].label, '新文案');
+  assert.equal(current.canvas.links[0].labelPosition, 0.32);
+
+  const undoEdit = planPropertyRestore(edited.entry, current, false);
+  assert.equal(undoEdit.ok, true);
+  assert.deepEqual(undoEdit.canvasBody, { link: 'e1', changes: { label: '旧文案', labelPosition: null } });
+
+  // 2. 删除连线并验证 Undo（restoreLinks）与 Redo（deleteLinks）
+  const deleted = await executeDeleteLinks({
+    data: current,
+    patchDocument,
+    ids: ['e1'],
+    order: 2,
+  });
+  assert.equal(deleted.ok, true);
+  assert.deepEqual(current.canvas.links.map(l => l.id), ['e2']);
+
+  const undoDelete = planPropertyRestore(deleted.entry, current, false);
+  assert.equal(undoDelete.ok, true);
+  assert.equal(undoDelete.canvasBody.op, 'restoreLinks');
+  assert.equal(undoDelete.canvasBody.links[0].index, 0);
+  assert.equal(undoDelete.canvasBody.links[0].item.id, 'e1');
+
+  await patchDocument('canvas', undoDelete.canvasBody);
+  assert.deepEqual(current.canvas.links.map(l => l.id), ['e1', 'e2']);
+
+  const redoDelete = planPropertyRestore(deleted.entry, current, true);
+  assert.equal(redoDelete.ok, true);
+  assert.deepEqual(redoDelete.canvasBody, { op: 'deleteLinks', ids: ['e1'] });
+});

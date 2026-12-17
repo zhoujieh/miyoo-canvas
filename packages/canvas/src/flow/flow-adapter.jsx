@@ -12,6 +12,7 @@ import { routeAllEdges } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
+import { linkEmphasisState } from './use-flow-links';
 import { FreeElementNode } from '../canvas/free-element-node';
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
@@ -84,7 +85,7 @@ const toIdSet = value => (
 );
 
 const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
-  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads } = useContext(Selection);
+  const { active = true, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard } = useContext(Selection);
   const work = boardWork(board, agents, changeBatches);
   const showBoardGlow = shouldShowBoardGlow({ board, work });
   const preview = previewBadge(board, previews);
@@ -103,6 +104,8 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
   const unbridgedElementAttempt = unbridgedDirect && (mode === 'edit' || (mode === 'preview' && hostPick));
   const directInteractive = liveSurface && !unbridgedElementAttempt && (mode === 'preview' || mode === 'edit');
   return <section data-board={id} inert={offscreen} className="canvas-board" aria-label={board.title} data-board-selected={pressed || undefined} data-agent-working={work ? '' : undefined}
+    onPointerEnter={() => onHoverBoard?.(id)}
+    onPointerLeave={() => onHoverBoard?.(prev => (prev === id ? null : prev))}
     style={{ '--board-radius': board.device.radius + 'px',
       ...(work && { '--agent-color': work.color, '--agent-board-radius': board.device.radius + 'px' }) }}>
     <div className="board-heading" data-board-move-handle="" style={{ '--board-heading-world-width': board.w + 'px' }} title={canMoveBoards ? undefined : '请打开所属场景移动画板'}>
@@ -162,7 +165,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
           onClick={event => onSelect(id, true, { shiftKey: event.shiftKey })} />}
       </div>
     </div>
-    <BoardLinkLeads board={board} leads={boardLeads?.get(id)} />
+    <BoardLinkLeads board={board} leads={boardLeads?.get(id)} emphasis={linkEmphasis} />
     <span className="ui-board-selection" aria-hidden="true" />
     {pressed && canMoveBoards && <div className="board-move-border" aria-hidden="true">
       {['top', 'right', 'bottom', 'left'].map(side => <i key={side} data-board-move-handle={side} />)}
@@ -228,11 +231,26 @@ function ScheduledBoard(props) {
 const nodeTypes = { board: BoardNode, caption: memo(CaptionNode), element: ElementNode };
 const scheduledTypes = { ...nodeTypes, board: ScheduledBoard };
 const selectLinkZoom = ({ transform }) => transform[2];
-const HoverLink = createContext(null);
+const FlowLinksContext = createContext(null);
 const edgeTypes = { link: memo(function CanvasLink(props) {
   const zoom = useViewportStore(selectLinkZoom);
-  const [hovered, setHovered] = useContext(HoverLink);
-  return <FlowLink {...props} zoom={zoom} hovered={hovered === props.data.id} setHovered={setHovered} />;
+  const flowLinks = useContext(FlowLinksContext);
+  const id = props.data.id;
+  const emphasis = linkEmphasisState(flowLinks?.emphasis, id);
+  const selected = flowLinks?.selectedLinkId === id;
+  const hovered = flowLinks?.hoveredLinkId === id || flowLinks?.hoveredAnchorLinkId === id;
+  const editing = flowLinks?.editingLink?.id === id ? flowLinks.editingLink : null;
+  const draggingT = flowLinks?.draggingLabel?.id === id ? flowLinks.draggingLabel.t : null;
+  return <FlowLink
+    {...props}
+    zoom={zoom}
+    selected={selected}
+    hovered={hovered}
+    emphasis={emphasis}
+    editing={editing}
+    draggingT={draggingT}
+    actions={flowLinks}
+  />;
 }) };
 const noEdges = [];
 
@@ -307,22 +325,22 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, changeBatches, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement, flowLinks }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
-  const [hovered, setHovered] = useState(null);
-  const hover = useMemo(() => [hovered, setHovered], [hovered]);
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
   const selectedSet = useMemo(() => toIdSet(selected), [selected]);
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement]);
+  const linkEmphasis = flowLinks?.emphasis;
+  const onHoverBoard = flowLinks?.setHoveredBoardId;
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, changeBatches, previews, canMoveBoards, boardLeads, linkEmphasis, onHoverBoard, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>
       <Selection.Provider value={choice}>
-        <HoverLink.Provider value={hover}>
+        <FlowLinksContext.Provider value={flowLinks}>
           <ReactFlow nodes={nodes} edges={overlays ? edges : noEdges} nodeTypes={sources.size ? scheduledTypes : nodeTypes} edgeTypes={edgeTypes}
             proOptions={{ hideAttribution: true }}
             defaultViewport={adapter.initialViewport} onInit={init} minZoom={minimumZoom} maxZoom={maximumZoom}
@@ -333,7 +351,7 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
             <PreserveStaticPorts />
             <LinkAnchorZoomGuard onChange={setZoomReady} />
           </ReactFlow>
-        </HoverLink.Provider>
+        </FlowLinksContext.Provider>
       </Selection.Provider>
     </Schedule.Provider>
   </div>;

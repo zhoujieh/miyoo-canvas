@@ -1,21 +1,26 @@
-import React, { memo, useId } from 'react';
-import { arrowPathOf, boardBounds, placeEdgeLabel } from './edge-routing.mjs';
+import React, { memo, useEffect, useId, useRef, useState } from 'react';
+import { arrowPathOf, boardBounds, placeEdgeLabel, pointAtLength, projectPointOntoRoute } from './edge-routing.mjs';
+import { Glyph } from '../ui/icons';
 import './flow-links.css';
 
 function labelGeometry(text, start, end, zoom, narrower = false) {
-  const gap = Math.abs(end - start) * zoom;
+  const gap = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y)) * zoom;
   const inset = Math.min(16, Math.max(10, gap * 0.2));
   const fontSize = 10 * (0.65 + 0.35 * zoom);
-  const textWidth = Array.from(text).reduce((total, char) =>
+  const textWidth = Array.from(text || '输入文字').reduce((total, char) =>
     total + (char.codePointAt(0) < 128 ? 0.55 : 1), 0) * fontSize;
   const padding = fontSize * 0.84;
-  // 间距过小时沿用胶囊字号和内边距，将标签居中保留在曲线上。
   const preferred = Math.max(gap - 2 * inset - padding, fontSize * 4, textWidth / 2);
   const available = narrower ? Math.min(preferred, Math.max(fontSize * 4, gap - padding - 8 * zoom)) : preferred;
   const lines = Math.max(1, Math.ceil(textWidth / available));
   const height = Math.max(fontSize * 1.9, (lines * 1.2 + 0.36) * fontSize);
-  return { width: (available + padding) / zoom, collisionWidth: (Math.min(textWidth, available) + padding) / zoom,
-    height: height / zoom, fontSize: fontSize / zoom, allowOffset: true };
+  return {
+    width: (available + padding) / zoom,
+    collisionWidth: (Math.min(textWidth, available) + padding) / zoom,
+    height: height / zoom,
+    fontSize: fontSize / zoom,
+    allowOffset: true,
+  };
 }
 
 export function flowLabelPositions(edges, boards) {
@@ -30,10 +35,10 @@ export function flowLabelPositions(edges, boards) {
         if (!data.label) continue;
         const start = data.route.start;
         const end = data.route.end;
-        let size = labelGeometry(data.label, start.x, end.x, zoom);
+        let size = labelGeometry(data.label, start, end, zoom);
         let placement = placeEdgeLabel(data.route, size, obstacles, occupied, { labelPosition: data.labelPosition });
         if (!placement.rest && zoom < 0.6) {
-          size = labelGeometry(data.label, start.x, end.x, zoom, true);
+          size = labelGeometry(data.label, start, end, zoom, true);
           placement = placeEdgeLabel(data.route, size, obstacles, occupied, { labelPosition: data.labelPosition });
         }
         const { rest, active } = placement;
@@ -45,49 +50,295 @@ export function flowLabelPositions(edges, boards) {
   };
 }
 
-export const FlowLink = memo(function FlowLink({ sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, data, zoom, selected, hovered, setHovered }) {
+function LinkLabelEditor({ id, initial, labelPosition, center, fontSize, zoom, onCommit, onCancel }) {
+  const [value, setValue] = useState(initial ?? '');
+  const inputRef = useRef(null);
+  const settledRef = useRef(false);
+
+  useEffect(() => {
+    const node = inputRef.current;
+    if (!node) return;
+    node.focus({ preventScroll: true });
+    node.select();
+  }, []);
+
+  const commit = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    void onCommit(id, value, labelPosition);
+  };
+  const cancel = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    onCancel();
+  };
+
+  const width = Math.max(96, Math.min(260, (value.length + 3) * 11)) / zoom;
+  const height = Math.max(24, fontSize * zoom * 2.2) / zoom;
+
+  return <foreignObject className="flow-link-label-frame flow-link-editor-frame"
+    x={center.x - width / 2} y={center.y - height / 2} width={width} height={height}>
+    <div className="flow-link-label-box" onPointerDown={event => event.stopPropagation()}>
+      <input
+        ref={inputRef}
+        type="text"
+        className="flow-link-label-input"
+        data-testid="flow-link-label-input"
+        aria-label="编辑连线文字"
+        placeholder="输入连线文字"
+        value={value}
+        style={{ fontSize }}
+        onChange={event => setValue(event.target.value)}
+        onBlur={commit}
+        onPointerDown={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
+        onDoubleClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            commit();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            cancel();
+          }
+        }}
+      />
+    </div>
+  </foreignObject>;
+}
+
+export const FlowLink = memo(function FlowLink({
+  sourceX: sx,
+  sourceY: sy,
+  targetX: tx,
+  targetY: ty,
+  data,
+  zoom,
+  selected,
+  hovered,
+  emphasis = 'normal',
+  editing = null,
+  draggingT = null,
+  actions,
+}) {
   const hitClip = useId();
-  const { path, mode } = data.route;
-  const attributes = { 'data-link-from': data.from, 'data-link-to': data.to, 'data-link-route': mode };
-  // 与 React Flow 的视口变换使用同一个缩放快照。
-  const strokeWidth = 1.5 / zoom;
-  if (zoom < 0.12) return data.adornment ? null :
-    <path d={path} className="flow-link" strokeWidth={strokeWidth} {...attributes} />;
+  const dragRef = useRef(null);
+  const suppressClickRef = useRef(false);
+  const followTimerRef = useRef(0);
+
+  useEffect(() => () => clearTimeout(followTimerRef.current), []);
+
+  const { path, mode, route } = { ...data.route, route: data.route };
+  const isHighlighted = emphasis === 'highlighted' || selected || hovered || Boolean(editing) || draggingT !== null;
+  const strokeWidth = (isHighlighted ? 2 : 1.5) / zoom;
+  const hitWidth = 16 / zoom;
+  const attributes = {
+    'data-link-id': data.id,
+    'data-link-from': data.from,
+    'data-link-to': data.to,
+    'data-link-route': mode,
+    'data-link-state': emphasis,
+    'data-link-selected': selected ? '' : undefined,
+  };
+
+  if (zoom < 0.12) {
+    return data.adornment ? null :
+      <path d={path} className="flow-link" strokeWidth={strokeWidth} {...attributes} />;
+  }
 
   const label = data.label && data.labelAt(data.id, zoom);
-  const position = label && (label.rest ?? label.active);
+  const draggingCenter = draggingT !== null ? pointAtLength(route, draggingT * route.length) : null;
+  const position = draggingCenter
+    ? { center: draggingCenter }
+    : (label && (label.rest ?? label.active));
   const compact = zoom < 0.6 || !label?.rest;
-  const follow = () => data.onFollow(data.to);
-  if (!data.adornment) return <g {...attributes} data-compact-link={compact && !selected && !hovered ? "" : undefined}
-    data-link-label-hidden={data.label && !position ? '' : undefined} style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
-    <path d={path} className="flow-link" strokeWidth={strokeWidth} />
-    {position && compact && <path d={path} className="flow-link-hover-track" strokeWidth={12 / zoom} aria-hidden="true" />}
-    {position && <foreignObject className="flow-link-label-frame" x={position.center.x - label.width / 2}
-      y={position.center.y - label.height / 2} width={label.width} height={label.height}>
-      <div className="flow-link-label-box">
-        <button type="button" className="flow-link-label" aria-label={'查看下一步：' + data.targetTitle}
-          onPointerDown={event => event.stopPropagation()} onClick={follow}
-          style={{ fontSize: label.fontSize }}>{data.label}</button>
-      </div>
-    </foreignObject>}
-  </g>;
 
-  const radius = 4 / zoom;
-  const arrow = 3.5 / zoom;
-  const direction = data.route.direction;
+  const scheduleFollow = () => {
+    clearTimeout(followTimerRef.current);
+    followTimerRef.current = setTimeout(() => {
+      followTimerRef.current = 0;
+      data.onFollow?.(data.to);
+    }, 200);
+  };
+  const cancelFollow = () => {
+    clearTimeout(followTimerRef.current);
+    followTimerRef.current = 0;
+  };
+
+  const handleLinkClick = event => {
+    event.stopPropagation();
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    if (event.detail >= 2) {
+      cancelFollow();
+      return;
+    }
+    actions?.selectLink?.(data.id, { follow: false });
+    scheduleFollow();
+  };
+
+  const handleLinkDoubleClick = event => {
+    event.stopPropagation();
+    cancelFollow();
+    actions?.startEditLink?.(data, route, { x: event.clientX, y: event.clientY });
+  };
+
+  const handleLabelPointerDown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.stopPropagation();
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      lastT: data.labelPosition ?? position?.t ?? 0.3,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handleLabelPointerMove = event => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      cancelFollow();
+    }
+    const world = actions?.screenToWorld?.(event.clientX, event.clientY);
+    if (!world) return;
+    const proj = projectPointOntoRoute(route, world);
+    drag.lastT = proj.t;
+    actions?.previewLabelDrag?.(data.id, proj.t);
+  };
+
+  const finishLabelDrag = (event, commit) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (drag.moved) {
+      suppressClickRef.current = true;
+      if (commit) void actions?.commitLabelDrag?.(data.id, drag.lastT);
+      else actions?.previewLabelDrag?.(null);
+    }
+  };
+
+  const editorCenter = editing
+    ? (Number.isFinite(editing.labelPosition)
+        ? pointAtLength(route, editing.labelPosition * route.length)
+        : (position?.center ?? pointAtLength(route, Math.min(route.length * 0.32, 64))))
+    : null;
+  const editorFontSize = label?.fontSize ?? ((10 * (0.65 + 0.35 * zoom)) / zoom);
+
+  if (!data.adornment) {
+    return <g {...attributes}
+      data-compact-link={compact && !selected && !hovered && !isHighlighted ? '' : undefined}
+      data-link-label-hidden={data.label && !position && !editing ? '' : undefined}
+      style={{ '--flow-link-focus': 2 / zoom + 'px' }}>
+      <path d={path} className="flow-link" strokeWidth={strokeWidth} />
+      <path d={path} className="flow-link-hit" strokeWidth={hitWidth} aria-hidden="true"
+        onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
+        onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
+        onPointerDown={event => event.stopPropagation()}
+        onClick={handleLinkClick}
+        onDoubleClick={handleLinkDoubleClick} />
+      {editing && editorCenter && <LinkLabelEditor
+        id={data.id}
+        initial={editing.initial}
+        labelPosition={editing.labelPosition}
+        center={editorCenter}
+        fontSize={editorFontSize}
+        zoom={zoom}
+        onCommit={actions.commitEditLink}
+        onCancel={actions.cancelEditLink}
+      />}
+      {!editing && position && label && <foreignObject className="flow-link-label-frame"
+        x={position.center.x - label.width / 2}
+        y={position.center.y - label.height / 2}
+        width={label.width}
+        height={label.height}>
+        <div className="flow-link-label-box">
+          <button type="button" className="flow-link-label"
+            data-link-label={data.id}
+            data-dragging={draggingT !== null ? '' : undefined}
+            aria-label={'查看下一步：' + data.targetTitle}
+            onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
+            onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
+            onPointerDown={handleLabelPointerDown}
+            onPointerMove={handleLabelPointerMove}
+            onPointerUp={event => finishLabelDrag(event, true)}
+            onPointerCancel={event => finishLabelDrag(event, false)}
+            onClick={handleLinkClick}
+            onDoubleClick={handleLinkDoubleClick}
+            style={{ fontSize: label.fontSize }}>{data.label}</button>
+        </div>
+      </foreignObject>}
+    </g>;
+  }
+
+  const radius = (isHighlighted ? 4.2 : 3.8) / zoom;
+  const arrow = (isHighlighted ? 4 : 3.5) / zoom;
+  const direction = route.direction;
   const arrowPath = arrowPathOf({ x: tx, y: ty }, direction, arrow);
-  // 限制透明命中区的向内延伸，保留 12px 描边在画板外的可点击范围。
+
+  // 四向通用箭头裁剪框：允许沿 -direction 方向向画板外延展，避免进入画板内部抢点击。
   const inside = 3 / zoom;
   const outside = arrow * 1.8 + 12 / zoom;
-  const height = arrow + 12 / zoom;
-  return <g data-link-adornment={data.id}>
+  const spread = arrow + 12 / zoom;
+  const clipX = Math.abs(direction.x) >= Math.abs(direction.y)
+    ? tx - (direction.x >= 0 ? outside : inside)
+    : tx - spread;
+  const clipY = Math.abs(direction.x) >= Math.abs(direction.y)
+    ? ty - spread
+    : ty - (direction.y >= 0 ? outside : inside);
+  const clipW = Math.abs(direction.x) >= Math.abs(direction.y) ? outside + inside : 2 * spread;
+  const clipH = Math.abs(direction.x) >= Math.abs(direction.y) ? 2 * spread : outside + inside;
+
+  const deleteSize = 20 / zoom;
+  const deleteAnchor = selected && !editing
+    ? (position && label
+        ? { x: position.center.x + label.collisionWidth / 2 + deleteSize * 0.72, y: position.center.y }
+        : pointAtLength(route, Math.min(route.length * 0.4, 72)))
+    : null;
+
+  return <g data-link-adornment={data.id} data-link-state={emphasis} data-link-selected={selected ? '' : undefined}>
     <clipPath id={hitClip}>
-      <rect x={tx - (direction.x >= 0 ? outside : inside)} y={ty - height} width={outside + inside} height={2 * height} />
+      <rect x={clipX} y={clipY} width={clipW} height={clipH} />
     </clipPath>
     {!data.hasLead && <circle className="flow-link flow-link-dot" cx={sx} cy={sy} r={radius} strokeWidth={strokeWidth} />}
     <path d={arrowPath} className="flow-link" strokeWidth={strokeWidth} />
-    <path d={arrowPath} className="flow-link-hit" strokeWidth={12 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
-      onPointerEnter={() => setHovered(data.id)} onPointerLeave={() => setHovered(null)}
-      onPointerDown={event => event.stopPropagation()} onClick={follow} />
+    <path d={arrowPath} className="flow-link-hit" strokeWidth={14 / zoom} clipPath={`url(#${hitClip})`} aria-hidden="true"
+      onPointerEnter={() => actions?.setHoveredLinkId?.(data.id)}
+      onPointerLeave={() => actions?.setHoveredLinkId?.(prev => (prev === data.id ? null : prev))}
+      onPointerDown={event => event.stopPropagation()}
+      onClick={handleLinkClick}
+      onDoubleClick={handleLinkDoubleClick} />
+    {deleteAnchor && <foreignObject className="flow-link-delete-frame"
+      x={deleteAnchor.x - deleteSize / 2}
+      y={deleteAnchor.y - deleteSize / 2}
+      width={deleteSize}
+      height={deleteSize}>
+      <div className="flow-link-delete-box">
+        <button type="button" className="flow-link-delete"
+          data-testid="flow-link-delete"
+          data-delete-link={data.id}
+          aria-label="删除连线"
+          title="删除连线"
+          style={{ width: deleteSize, height: deleteSize, fontSize: 11 / zoom }}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            cancelFollow();
+            void actions?.deleteLink?.(data.id);
+          }}>
+          <Glyph name="X" size={Math.max(8, Math.round(11 / zoom))} />
+        </button>
+      </div>
+    </foreignObject>}
   </g>;
 });

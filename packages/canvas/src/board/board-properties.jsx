@@ -8,6 +8,7 @@ import {
   executeBatchDelete,
   executeBatchPropertyCommit,
   executeDeleteElements,
+  executeDeleteLinks,
   executeDeleteMixed,
   executePropertyCommit,
   executePropertyRestore,
@@ -126,6 +127,17 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function updateLink(id, changes) {
+    return save({ link: id }, changes);
+  }
+
+  function deleteLinks(ids) {
+    return runCommit(
+      () => executeDeleteLinks({ data, patchDocument, ids, order: historyOrder() }),
+      '连线删除失败。',
+    );
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -155,7 +167,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, restore, report: result => setNotice(writeMessage(result)),
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, updateLink, deleteLinks, restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };

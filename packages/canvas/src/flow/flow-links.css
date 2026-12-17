@@ -4,32 +4,101 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
+  opacity: 0.78;
 }
 .flow-link-dot { fill: var(--colors-white); }
 .flow-link-hit {
   fill: none;
   stroke: transparent;
+  stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: stroke;
   cursor: pointer;
 }
-.flow-link-label-frame { overflow: visible; }
-.flow-link-label-box { display: grid; place-items: center; width: 100%; height: 100%; }
+[data-link-state="highlighted"] .flow-link,
+[data-link-selected] .flow-link {
+  opacity: 1;
+}
+[data-link-state="dimmed"] {
+  opacity: 0.18;
+}
+[data-link-state="dimmed"] .flow-link-label {
+  pointer-events: auto;
+}
+.flow-link-label-frame,
+.flow-link-delete-frame {
+  overflow: visible;
+}
+.flow-link-label-box,
+.flow-link-delete-box {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
 .flow-link-label {
-  justify-self: center; width: fit-content; max-width: 100%; overflow-wrap: anywhere;
-  padding: .18em .42em; border: 0; border-radius: .3em; cursor: pointer; pointer-events: auto;
-  background: var(--canvas-highlight); color: var(--colors-on-primary); font-family: inherit; line-height: 1.2;
-  text-align: center; white-space: normal;
+  justify-self: center;
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: .18em .46em;
+  border: 0;
+  border-radius: .34em;
+  cursor: grab;
+  pointer-events: auto;
+  background: var(--canvas-highlight);
+  color: var(--colors-on-primary);
+  font-family: inherit;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  user-select: none;
 }
-html[data-input-modality="keyboard"] .flow-link-label:focus-visible {
-  outline: var(--flow-link-focus) solid var(--canvas-highlight); outline-offset: var(--flow-link-focus);
+.flow-link-label[data-dragging] {
+  cursor: grabbing;
 }
-[data-compact-link]:not(:hover):not(:focus-within) .flow-link-label-frame { opacity: 0; pointer-events: none; }
-[data-compact-link]:not(:hover):not(:focus-within) .flow-link-label { pointer-events: none; }
-.flow-link-hover-track {
-  fill: none;
-  stroke: none;
-  pointer-events: stroke;
+.flow-link-label-input {
+  width: 100%;
+  padding: .16em .42em;
+  border: 1px solid var(--canvas-highlight);
+  border-radius: .34em;
+  background: var(--colors-surface);
+  color: var(--colors-text);
+  font-family: inherit;
+  line-height: 1.25;
+  text-align: center;
+  outline: none;
+  pointer-events: auto;
+  box-shadow: var(--elevation-floating);
+}
+.flow-link-delete {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--colors-border);
+  border-radius: 999px;
+  background: var(--colors-surface);
+  color: var(--colors-text-secondary);
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: var(--elevation-floating);
+}
+.flow-link-delete:hover {
+  background: var(--colors-danger);
+  border-color: var(--colors-danger);
+  color: var(--colors-white);
+}
+html[data-input-modality="keyboard"] .flow-link-label:focus-visible,
+html[data-input-modality="keyboard"] .flow-link-delete:focus-visible {
+  outline: var(--flow-link-focus) solid var(--canvas-highlight);
+  outline-offset: var(--flow-link-focus);
+}
+[data-compact-link]:not(:hover):not(:focus-within) .flow-link-label-frame {
+  opacity: 0;
+  pointer-events: none;
+}
+[data-compact-link]:not(:hover):not(:focus-within) .flow-link-label {
+  pointer-events: none;
 }
 
 .flow-viewport .react-flow__nodes { position: relative; z-index: 1; }
