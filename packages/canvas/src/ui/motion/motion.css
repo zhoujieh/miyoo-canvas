@@ -67,6 +67,36 @@
   animation: none;
 }
 dialog.ui-drawer { --motion-from: translateY(8px); }
+dialog.ui-drawer.global-settings-drawer:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+  --motion-from: translateX(calc(100% + var(--spacing-sm)));
+  --motion-to: translateX(0);
+  opacity: 0;
+  transform: var(--motion-from);
+  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in),
+    display var(--motion-exit) allow-discrete, overlay var(--motion-exit) allow-discrete;
+}
+dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+  opacity: 1;
+  transform: var(--motion-to);
+  pointer-events: auto;
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
+}
+dialog.ui-drawer.global-settings-drawer[data-state="closing"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+  opacity: 0;
+  transform: var(--motion-from);
+  pointer-events: none;
+  transition: opacity var(--motion-exit) var(--ease-in), transform var(--motion-exit) var(--ease-in);
+}
+dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
+  opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-in);
+}
+@starting-style {
+  dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+    opacity: 0;
+    transform: var(--motion-from);
+  }
+}
 :is([popover]:popover-open, dialog.ui-dialog[open], dialog.ui-drawer[open]) {
   opacity: 1;
   transform: var(--motion-to);
@@ -144,6 +174,24 @@ dialog.ui-drawer { --motion-from: translateY(8px); }
   }
   .desktop-panel, .desktop-panel[inert] { transition: opacity var(--motion-fast); }
   :is(dialog.ui-dialog, dialog.ui-drawer)[open]::backdrop { transition-duration: var(--motion-fast); }
+  dialog.ui-drawer.global-settings-drawer:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
+  dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g),
+  dialog.ui-drawer.global-settings-drawer[data-state="closing"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+    --motion-from: none;
+    --motion-to: none;
+    transform: none;
+    transition: opacity var(--motion-fast) var(--ease-out), visibility var(--motion-fast) allow-discrete,
+      display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
+  }
+  dialog.ui-drawer.global-settings-drawer[data-state="closing"]::backdrop {
+    transition-duration: var(--motion-fast);
+  }
+  @starting-style {
+    dialog.ui-drawer.global-settings-drawer[data-state="open"]:not(#_a):not(#_b):not(#_c):not(#_d):not(#_e):not(#_f):not(#_g) {
+      opacity: 0;
+      transform: none;
+    }
+  }
   :is(.ui-list-row, .ui-section-header, .review-row-main, .ui-button, .ui-icon-button, .ui-tool-button) { transition: none; }
   .workspace-connection > span { animation-duration: var(--motion-fast); }
   [data-motion-presence="row"][data-motion-exit] { transition: opacity var(--motion-fast); }

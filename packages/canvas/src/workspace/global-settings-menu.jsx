@@ -80,10 +80,13 @@ export function GlobalSettingsMenu({
   disabled = false,
 }) {
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [error, setError] = useState('');
   const drawerId = useId();
   const name = normalizeAuthorName(profile?.name);
   const avatar = profile?.avatar;
+
+  if (open && !mounted) setMounted(true);
 
   function closeDrawer() {
     setOpen(false);
@@ -119,12 +122,14 @@ export function GlobalSettingsMenu({
       id={drawerId}
       className="global-settings-drawer"
       data-testid="global-settings-drawer"
+      data-state={open ? 'open' : 'closing'}
       isOpen={open}
       onOpenChange={next => { if (!next) closeDrawer(); }}
+      onClose={() => { if (!open) setMounted(false); }}
       side="end"
       label={triggerLabel}
       padding={0}>
-      {open && (
+      {mounted && (
         <PanelShell header={<PanelHeader title={triggerLabel} onClose={closeDrawer} />}>
           <div className="global-settings-panel-body">
             <section className="global-settings-section" data-setting-id="profile">

@@ -353,6 +353,20 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
 
   const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
   assert.doesNotMatch(statusBarSource, /ThemeToggle/);
+
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
+  assert.match(shellCss, /global-settings-drawer[\s\S]*inset-block-start:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)/);
+  assert.match(motionCss, /global-settings-drawer[\s\S]*translateX\(calc\(100% \+ var\(--spacing-sm\)\)\)/);
+  assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*global-settings-drawer[\s\S]*transform:\s*none/);
+
+  const { ReviewAuthorEditor } = await loadBundledModule('src/review/review-author-popover.jsx');
+  const editorMarkup = renderToStaticMarkup(React.createElement(ReviewAuthorEditor, {
+    profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+  }));
+  assert.match(editorMarkup, /class="review-portrait-grid"[\s\S]*data-portrait-id="miyoo-6"[\s\S]*data-testid="review-avatar-upload"/);
+  assert.match(editorMarkup, /<button(?=[^>]*data-testid="review-avatar-upload")(?=[^>]*aria-label="上传头像")[^>]*>/);
+  assert.doesNotMatch(editorMarkup, />上传头像</);
 });
 
 test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {

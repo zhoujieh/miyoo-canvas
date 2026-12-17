@@ -78,6 +78,8 @@ export function ReviewAuthorEditor({
       placeholder="我" isDisabled={disabled} onChange={value => onChangeName?.(value)} />
     <VStack gap={0.5}>
       <Text type="caption" color="secondary">选择 MiYoo 头像</Text>
+      <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
+        aria-label="上传自定义头像" onChange={handleFileChange} />
       <div className="review-portrait-grid" role="group" aria-label="预设头像">
         {PRESET_PORTRAITS.map(preset => {
           const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
@@ -89,18 +91,26 @@ export function ReviewAuthorEditor({
             <ReviewAvatar name={name} src={preset.src} size={32} />
           </button>;
         })}
+        <IconButton
+          size="sm"
+          variant="ghost"
+          className="review-portrait-option review-portrait-upload"
+          data-testid="review-avatar-upload"
+          data-selected={isCustomUpload || undefined}
+          label="上传头像"
+          tooltip="上传头像"
+          aria-pressed={isCustomUpload}
+          isDisabled={disabled || uploading}
+          onClick={() => fileInputRef.current?.click()}
+          icon={<Glyph name="Plus" size={16} />}
+        />
       </div>
     </VStack>
-    <HStack gap={1} align="center" justify="between">
-      <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
-        aria-label="上传自定义头像" onChange={handleFileChange} />
-      <Button size="sm" variant="secondary" label={uploading ? '处理中…' : (isCustomUpload ? '更换头像' : '上传头像')}
-        icon={<Glyph name="ImagePlus" />} isDisabled={disabled || uploading}
-        onClick={() => fileInputRef.current?.click()} />
-      {isCustomUpload && onResetAvatar && <Button size="sm" variant="ghost" label="恢复预设"
+    {isCustomUpload && onResetAvatar && <HStack gap={1} align="center" justify="end">
+      <Button size="sm" variant="ghost" label="恢复预设"
         isDisabled={disabled || uploading}
-        onClick={() => { setError(''); onResetAvatar(); }} />}
-    </HStack>
+        onClick={() => { setError(''); onResetAvatar(); }} />
+    </HStack>}
     {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
   </VStack>;
 }

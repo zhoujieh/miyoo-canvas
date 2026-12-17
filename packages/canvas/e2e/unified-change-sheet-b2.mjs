@@ -533,9 +533,19 @@ try {
     await b.mouse('mouseMoved', ptHomeHover[0], ptHomeHover[1], 'none');
     await b.wait(commentPointerAvatar);
 
+    const waitDrawerSettled = async (readySelector = '[data-testid="global-settings-drawer"][open]') => {
+      await waitFor(() => b.evaluate(sel => {
+        const el = document.querySelector(sel);
+        const drawer = document.querySelector('[data-testid="global-settings-drawer"][open]');
+        if (!el || !drawer) return false;
+        const t = getComputedStyle(drawer).transform;
+        return t === 'none' || t === 'matrix(1, 0, 0, 1, 0, 0)';
+      }, readySelector), '全局设置侧边栏滑入到位');
+    };
+
     const openSettingsDrawer = async (readySelector = '[data-testid="global-settings-drawer"][open]') => {
       await b.click(`${commentAuthorChip} button`);
-      await waitFor(() => b.evaluate(sel => Boolean(document.querySelector(sel)), readySelector), '直接打开全局设置右侧侧边栏');
+      await waitDrawerSettled(readySelector);
     };
 
     // 默认 pointer 模式下不显示聚焦环；主题(图标)与字体大小通过右上角头像直接打开右侧侧边栏配置且持久化
@@ -553,6 +563,10 @@ try {
       const drawer = document.querySelector('[data-testid="global-settings-drawer"]');
       const rect = drawer?.getBoundingClientRect();
       const themeRadios = [...(drawer?.querySelectorAll('[data-testid="global-settings-theme"] [role="radio"]') ?? [])];
+      const portraitBtns = [...(drawer?.querySelectorAll('.review-portrait-grid > button') ?? [])];
+      const uploadBtn = drawer?.querySelector('.review-portrait-grid > [data-testid="review-avatar-upload"]');
+      const firstRect = portraitBtns[0]?.getBoundingClientRect();
+      const uploadRect = uploadBtn?.getBoundingClientRect();
       return {
         hasMenu: [...document.querySelectorAll('[role="menu"], [role="menuitem"]')].some((el) => {
           const r = el.getBoundingClientRect();
@@ -563,7 +577,16 @@ try {
         hasA11y: Boolean(drawer?.querySelector('[data-testid="global-settings-a11y"]')),
         hasFontSize: Boolean(drawer?.querySelector('[data-testid="global-settings-font-size"]')),
         themeIconOnly: themeRadios.length === 3 && themeRadios.every(el => el.textContent.trim() === '' && Boolean(el.querySelector('svg'))),
-        rightAligned: rect ? Math.abs(rect.right - window.innerWidth) <= 2 : false,
+        insetTop: rect ? Math.abs(rect.top - 8) <= 2 : false,
+        insetRight: rect ? Math.abs((window.innerWidth - rect.right) - 8) <= 2 : false,
+        insetBottom: rect ? Math.abs((window.innerHeight - rect.bottom) - 8) <= 2 : false,
+        rounded: drawer ? parseFloat(getComputedStyle(drawer).borderRadius) > 0 : false,
+        uploadInRow: Boolean(uploadBtn && portraitBtns.at(-1) === uploadBtn
+          && uploadBtn.getAttribute('aria-label') === '上传头像'
+          && firstRect && uploadRect
+          && Math.abs(firstRect.width - uploadRect.width) <= 1
+          && Math.abs(firstRect.height - uploadRect.height) <= 1
+          && Math.abs(firstRect.top - uploadRect.top) <= 2),
       };
     });
     assert.equal(drawerLayout.hasMenu, false, '点击头像不再先弹出下拉菜单');
@@ -571,7 +594,9 @@ try {
     assert.equal(drawerLayout.hasA11y, false, '已移除无障碍模式设置');
     assert.equal(drawerLayout.hasProfile && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示个人信息、主题与字体大小设置');
     assert.equal(drawerLayout.themeIconOnly, true, '主题切换组件仅用图标展示不用文字');
-    assert.equal(drawerLayout.rightAligned, true, '全局设置侧边栏贴右展示');
+    assert.equal(drawerLayout.insetTop && drawerLayout.insetRight && drawerLayout.insetBottom, true, '全局设置侧边栏四周预留 8px 间距');
+    assert.equal(drawerLayout.rounded, true, '全局设置侧边栏采用圆角悬浮卡片');
+    assert.equal(drawerLayout.uploadInRow, true, '上传头像圆形入口与头像列表同排且位于末尾');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '主题切换为深色生效');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="system"]');
@@ -713,7 +738,7 @@ try {
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
     await b.click(`${commentAuthorChip} button`);
-    await b.wait('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
+    await waitDrawerSettled('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '深色主题生效');
     await b.key('Escape');
@@ -1468,7 +1493,7 @@ try {
       await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
       await b.key('c');
       await b.click(commentAuthorChip + ' button');
-      await b.wait('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-profile-panel"] input');
+      await waitDrawerSettled('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-profile-panel"] input');
       await waitFor(async () => (await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input')?.value)) === '测试作者', '刷新保留作者');
       await b.key('Escape');
       await b.click(triggerPill);

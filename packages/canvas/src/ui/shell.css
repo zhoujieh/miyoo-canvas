@@ -834,8 +834,21 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
-.global-settings-drawer {
-  inline-size: min(360px, 100vw);
+dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-drawer.global-settings-drawer {
+  inset-block-start: var(--spacing-sm);
+  inset-block-end: var(--spacing-sm);
+  inset-inline-end: var(--spacing-sm);
+  inset-inline-start: auto;
+  inline-size: min(360px, calc(100dvw - 2 * var(--spacing-sm)));
+  max-inline-size: calc(100dvw - 2 * var(--spacing-sm));
+  block-size: calc(100dvh - 2 * var(--spacing-sm));
+  max-block-size: calc(100dvh - 2 * var(--spacing-sm));
+  border-radius: var(--rounded-lg);
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 0;
+  box-shadow: var(--elevation-float);
 }
 .global-settings-panel-body {
   display: flex;

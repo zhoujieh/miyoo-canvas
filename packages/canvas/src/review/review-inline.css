@@ -183,8 +183,9 @@
 .canvas-inline-composer .review-author-error { width: 100%; padding: var(--spacing-xs) var(--spacing-md); }
 
 .review-portrait-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--spacing-xs);
 }
 
@@ -195,6 +196,16 @@
   cursor: pointer;
   display: grid;
   place-items: center;
+}
+
+.review-portrait-upload.ui-icon-button {
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
+}
+
+.review-portrait-upload.ui-icon-button:hover:not(:disabled) {
+  background: var(--fill-selected);
+  color: var(--colors-text);
 }
 
 .review-author-error {
