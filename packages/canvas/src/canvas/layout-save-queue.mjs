@@ -5,8 +5,13 @@
 //   （首项为调用方给出的基线）才改用最新 etag；否则视为外部并发修改，返回 409 冲突，不覆盖。
 // - 某项失败（含冲突、网络异常）时，同节点且尚未开始的排队项一并作废，避免其历史 before 指向从未落盘的位置。
 
-const sameFields = (expected, actual) => expected == null ||
-  Object.entries(expected).every(([key, value]) => actual?.[key] === value);
+// 基线三态：undefined = 未知（放行）；null = 节点应当不存在（自动排布画板首次拖动、撤销到「删除节点」）；对象 = 字段应相等。
+// null 必须要求最新布局里该节点仍不存在（或不含 x/y），外部已建出该节点就按冲突处理。
+const sameFields = (expected, actual) => {
+  if (expected === undefined) return true;
+  if (expected === null) return !actual || (actual.x === undefined && actual.y === undefined);
+  return Object.entries(expected).every(([key, value]) => actual?.[key] === value);
+};
 
 const mergeNode = (base, value) => {
   const merged = { ...base, ...value };
@@ -40,7 +45,7 @@ export function createLayoutSaveQueue({ send, getLatestEtag, getLayoutNodes, onO
   function enqueue({ nodes, etag, baseline = {} }) {
     const item = { token: ++sequence, ids: Object.keys(nodes ?? {}), voided: false };
     for (const id of item.ids) {
-      if (!(pendingById.get(id) > 0)) expected.set(id, baseline[id] ?? null);
+      if (!(pendingById.get(id) > 0)) expected.set(id, Object.hasOwn(baseline, id) ? baseline[id] : undefined);
       pendingById.set(id, (pendingById.get(id) ?? 0) + 1);
     }
     queued.add(item);
