@@ -591,7 +591,7 @@ try {
     assert.equal(await b.query(plane + '[data-space-pan]'), false);
     console.log('模式、缩放、面板、排序、拖动、快捷键一览与 R 无行为通过');
 
-    const blank = await b.evaluate(() => {
+    const findBlank = () => b.evaluate(() => {
       const isBlank = (px, py) => {
         const node = document.elementFromPoint(px, py);
         return Boolean(node?.closest('.canvas-plane') && !node.closest('[data-board], [data-canvas-controls], [data-guide-id], a, button'));
@@ -605,6 +605,7 @@ try {
       }
       throw new Error('找不到空白画布');
     });
+    const blank = await findBlank();
     const blankRight = async () => { await b.clickAt(...blank, 'right'); await openMenu(); };
     await blankRight();
     await shot('context-canvas');
@@ -770,17 +771,21 @@ try {
     await b.click('dialog[open]', 'right');
     assert.equal(await b.query(liveMenu), false);
     await b.key('Escape');
-    await blankRight();
+    const blankAfter = await findBlank();
+    await b.clickAt(...blankAfter, 'right');
+    await openMenu();
     await selectMenu('添加竖向辅助线');
     await waitGuide(1);
-    await b.clickAt(blank[0] + 40, blank[1] + 40, 'right');
+    await b.clickAt(blankAfter[0] + 40, blankAfter[1] + 40, 'right');
     await openMenu();
     await selectMenu('隐藏辅助线');
     await waitGuide(0);
     await b.call('Page.reload');
     await b.wait(titleButton);
     await waitGuide(0);
-    await blankRight();
+    const blankReload = await findBlank();
+    await b.clickAt(...blankReload, 'right');
+    await openMenu();
     await selectMenu('显示辅助线');
     await waitGuide(1);
     const guidePrefs = await b.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('miyoo-canvas-guides:')));
