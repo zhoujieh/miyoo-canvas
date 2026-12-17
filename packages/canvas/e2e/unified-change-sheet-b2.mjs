@@ -439,8 +439,20 @@ try {
           && [...(el.labels ?? [])].some(l => l.textContent.trim() === lbl));
         return input?.id ? `#${CSS.escape(input.id)}` : null;
       }, inputLabel), `找到${inputLabel}输入框`);
-      await b.click(inputSel);
-      await b.fill(inputSel, String(nextVal));
+      const text = String(nextVal);
+      await waitFor(async () => {
+        await b.focus(inputSel);
+        const ok = await b.evaluate(s => {
+          const field = document.querySelector(s);
+          if (!field || field.disabled || document.activeElement !== field) return false;
+          field.select();
+          return field.selectionStart === 0 && field.selectionEnd === field.value.length;
+        }, inputSel);
+        if (!ok) return false;
+        await b.insert(text);
+        return b.evaluate((s, v) => document.querySelector(s)?.value === v, inputSel, text);
+      }, `${inputLabel} 输入值生效`);
+      await b.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
       await b.key('Enter');
     };
 
