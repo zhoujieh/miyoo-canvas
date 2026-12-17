@@ -9,7 +9,7 @@ import {
   resizeFreeElement,
   resolvePasteWorldPoint,
 } from '../src/canvas/free-elements-model.mjs';
-import { resolveLocalAvoidance } from '../src/canvas/board-avoidance.mjs';
+import { computeLayoutAvoidance } from '../src/canvas/board-avoidance.mjs';
 import { planPropertyRestore } from '../src/canvas/property-history.mjs';
 import { loadBundledModule } from './esbuild-test-helper.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
@@ -268,14 +268,40 @@ test('S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让
   assert.equal(undoMixed.canvasBody.op, 'restoreMixed');
   assert.deepEqual(undoMixed.layoutNodes, mixedEntry.layout.before);
 
-  const avoidance = resolveLocalAvoidance(
-    [
-      { id: 'b1', parent: 'g1', x: 0, y: 0, w: 390, h: 844 },
-      { id: 'b2', parent: 'g1', x: 480, y: 0, w: 390, h: 844 },
+  const devices = {
+    mobile: { w: 390, h: 844 },
+    desktop: { w: 1440, h: 900 },
+  };
+  const beforeCanvas = {
+    scenes: [
+      { id: 'b1', parent: 'g1', title: 'B1', device: 'mobile', source: { kind: 'placeholder' } },
+      { id: 'b2', parent: 'g1', title: 'B2', device: 'mobile', source: { kind: 'placeholder' } },
     ],
-    [{ id: 'b1', w: 700, h: 1200 }],
-  );
+    groups: [{ id: 'g1', kind: 'flow', title: 'G1' }],
+    elements: [{ id: 'el-free', kind: 'text', text: 'note' }],
+  };
+  const afterCanvas = {
+    ...beforeCanvas,
+    scenes: [
+      { id: 'b1', parent: 'g1', title: 'B1', device: 'desktop', source: { kind: 'placeholder' } },
+      { id: 'b2', parent: 'g1', title: 'B2', device: 'mobile', source: { kind: 'placeholder' } },
+    ],
+  };
+  const avoidance = computeLayoutAvoidance({
+    beforeCanvas,
+    afterCanvas,
+    devices,
+    layout: {
+      nodes: {
+        g1: { x: 0, y: 0 },
+        b1: { x: 0, y: 0 },
+        b2: { x: 480, y: 0 },
+        'el-free': { x: 420, y: 120, w: 180, h: 48 },
+      },
+    },
+  });
   assert.equal(avoidance.movedIds.includes('b2'), true);
-  assert.equal(avoidance.positions['el-free'], undefined);
+  assert.equal(Object.hasOwn(avoidance.after, 'el-free'), false);
+  assert.equal(Object.hasOwn(avoidance.before, 'el-free'), false);
   assert.equal(avoidance.movedIds.includes('el-free'), false);
 });
