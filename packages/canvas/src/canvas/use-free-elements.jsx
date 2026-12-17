@@ -482,6 +482,7 @@ export function useFreeElements({
     moveElementGesture,
     stopElementGesture,
     endElementGesture,
+    recapture: pointerId => Boolean(gestureRef.current?.dragging && gestureRef.current.pointerId === pointerId),
     flowProps: {
       editingElementId,
       onStartEditElement: setEditingElementId,

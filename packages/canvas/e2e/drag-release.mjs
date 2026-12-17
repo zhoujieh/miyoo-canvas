@@ -153,6 +153,38 @@ try {
         }
       }
     }
+
+    // 阿杰真机日志：拖动中途（鼠标仍按着）窗口触发 blur（live iframe 抢焦点等）或画布捕获被提前释放，
+    // 之后 pointerup 落到未捕获元素上，画板回到原位。CPU 4x 节流下复现中途 blur / 强制释放捕获，松手仍须落在抬起点。
+    await b.call('Emulation.setCPUThrottlingRate', { rate: 4 });
+    for (const [kind, sel, grab, board] of [
+      ['画板', '[data-board="bd1"]', bd1Hold, true],
+      ['文本', '[data-element="txt-d1"]', { sel: '[data-element="txt-d1"]' }, false],
+      ['图片', '[data-element="img-d1"]', { sel: '[data-element="img-d1"]' }, false],
+    ]) {
+      for (const interference of ['blur', 'release-capture']) {
+        const dx = 100 * direction, dy = board ? 0 : 30 * direction;
+        direction = -direction;
+        const before = await rectOf(sel);
+        const p = await pointOf(grab.sel, grab.fx);
+        await b.mouse('mouseMoved', p.x, p.y, 'none');
+        await b.mouse('mousePressed', p.x, p.y, 'left', 1);
+        if (board) await b.wait('.canvas-plane[data-board-press]');
+        await b.mouse('mouseMoved', p.x + dx / 4, p.y + dy / 4, 'left', 1);
+        await b.mouse('mouseMoved', p.x + dx / 2, p.y + dy / 2, 'left', 1);
+        await b.evaluate(mode => {
+          if (mode === 'blur') window.dispatchEvent(new Event('blur'));
+          else { try { document.querySelector('.canvas-plane').releasePointerCapture(1); } catch { /* 无捕获 */ } }
+        }, interference);
+        await b.mouse('mouseMoved', p.x + dx * 0.9, p.y + dy * 0.9, 'left', 1);
+        await b.mouse('mouseReleased', p.x + dx, p.y + dy, 'left');
+        await sleep(900);
+        const after = await rectOf(sel);
+        assert.ok(near(after[0] - before[0], dx, 12), `${kind} 拖动中途 ${interference}：应落在抬起点 (${after[0] - before[0]} vs ${dx})`);
+        if (!board) assert.ok(near(after[1] - before[1], dy, 12), `${kind} 拖动中途 ${interference}：纵向 (${after[1] - before[1]} vs ${dy})`);
+      }
+    }
+    await b.call('Emulation.setCPUThrottlingRate', { rate: 1 });
     assert.deepEqual(errors, []);
   });
 } finally {

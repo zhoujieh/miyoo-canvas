@@ -560,13 +560,14 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     };
     const cancel = () => stopBoardDrag();
     if (!active) { cancel(); return; }
+    // 不再监听 window blur 取消拖动：页面内 live iframe 获取焦点（自动聚焦等）会让父窗口触发 blur，
+    // 鼠标仍按着时取消手势会提前释放画布捕获，松手落到未捕获元素上，画板就回到原位。
+    // 窗口真正失焦造成的「卡住」改由 moveBoardDrag 里 buttons===0 的兜底结束。
     window.addEventListener('keydown', updateAlt);
     window.addEventListener('keyup', updateAlt);
-    window.addEventListener('blur', cancel);
     return () => {
       window.removeEventListener('keydown', updateAlt);
       window.removeEventListener('keyup', updateAlt);
-      window.removeEventListener('blur', cancel);
       cancel();
     };
   }, [active]);
@@ -669,6 +670,8 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   function moveBoardDrag(event) {
     const drag = boardGesture.current;
     if (drag?.id !== event.pointerId) return;
+    // 兜底：鼠标键已松开却没收到 pointerup（窗口失焦等）时结束遗留手势。
+    if (event.pointerType === 'mouse' && event.buttons === 0) { stopBoardDrag(); return; }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
     if (!drag.dragging) {
@@ -893,6 +896,14 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       onLostPointerCapture={event => {
         // 触摸指针按下时浏览器隐式捕获到元素本身，激活拖动改捕获到画布时会先在元素上触发 lostpointercapture（冒泡到此），
         // 只有画布自己丢失捕获才中止元素手势，否则触摸拖动文本/图片会被立刻中止、松手后回原位。
+        if (event.target === area.current && event.buttons !== 0) {
+          // 鼠标仍按着时画布的捕获被意外释放：重新捕获继续手势，松手时才能按抬起点落位；真正结束（buttons===0）才中止。
+          const board = boardGesture.current;
+          if ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId)) {
+            try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
+            return;
+          }
+        }
         if (event.target === area.current) free.stopElementGesture();
         if (event.target === area.current && boardGesture.current?.id === event.pointerId) stopBoardDrag();
         guides.end(event);
