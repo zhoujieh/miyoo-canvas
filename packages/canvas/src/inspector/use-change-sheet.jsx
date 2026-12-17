@@ -159,6 +159,7 @@ export function useChangeSheet({
   const notifyDepthRef = useRef(0);
   const prevRemainingRef = useRef(0);
   const errorRef = useRef('');
+  const noticeRef = useRef('');
   const reportError = useCallback(message => {
     const normalized = message || '';
     errorRef.current = normalized;
@@ -398,6 +399,7 @@ export function useChangeSheet({
     inFlightRef.current = true;
     setInFlight(true);
     reportError('');
+    noticeRef.current = '';
     try {
       return await enqueue(async () => {
         const current = payloadRef.current ?? await fetchChanges();
@@ -413,6 +415,9 @@ export function useChangeSheet({
           }),
         });
         const result = await readJsonResponse(response);
+        if (result?.split && typeof result.message === 'string' && result.message) {
+          noticeRef.current = result.message;
+        }
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
         return true;
       });
@@ -714,6 +719,7 @@ export function useChangeSheet({
       reportError('');
     },
     getLastError: () => errorRef.current,
+    getLastNotice: () => noticeRef.current,
     missingTargetIds,
     otherPageIds,
     markOtherPage,

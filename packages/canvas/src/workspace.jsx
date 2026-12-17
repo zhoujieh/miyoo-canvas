@@ -6,6 +6,7 @@ import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
+import { useAgentSessionActions } from './agents/agent-session-manager';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { BoardProperties, usePropertyHistory } from './board/board-properties';
 import { BatchBoardProperties } from './board/batch-board-properties';
@@ -457,6 +458,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     return ok;
   }
 
+  const sessionActions = useAgentSessionActions({ onNotify: showTransientStatus });
+
   const {
     activeSelectedTargetAgentId,
     selectedBoardTargetAgentId,
@@ -584,6 +587,10 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
               open={canvasActive && changeSheet.open}
               loadError={Boolean(changeSheet.loadError)}
               hasHistory={hasHistory}
+              groups={entries}
+              currentGroupId={current.id}
+              currentGroupTitle={current.title}
+              sessionActions={sessionActions}
               onToggle={() => {
                 if (!canvasActive) {
                   tabs.activate(canvasTabId);

@@ -36,6 +36,7 @@ export function resolveDispatchDecision({
   boardOwners = null,
   requestedAgentId = null,
   serviceId = null,
+  groupOf = null,
 } = {}) {
   const scopedItems = itemIds?.length
     ? sourceItems.filter(item => itemIds.includes(item.id))
@@ -46,11 +47,15 @@ export function resolveDispatchDecision({
     items: scopedItems,
     bindingSummary,
     boardOwners,
+    groupOf,
   });
 
   const resolvedTargetId = resolveActiveTargetAgentId(requestedAgentId, wakeableAgents);
   if (resolvedTargetId && resolution.mode !== 'legacy_binding') {
     return { kind: 'notify', targetAgentId: resolvedTargetId, resolution };
+  }
+  if (resolution.mode === 'split') {
+    return { kind: 'notify', targetAgentId: null, resolution };
   }
   if (resolution.mode === 'auto' && resolution.agentId) {
     return { kind: 'notify', targetAgentId: resolution.agentId, resolution };

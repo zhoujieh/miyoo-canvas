@@ -185,7 +185,7 @@ export function resolveAgentCursorPosition({ agent, scene, board, elementBox = n
   return cursorWorldPoint(agent, scene, board);
 }
 
-export function boardWork(board, agents = noAgents) {
+export function boardWork(board, agents = noAgents, changeBatches = noAgents) {
   const list = Array.isArray(agents) ? agents : noAgents;
   const activeRaw = list.filter(agent => agent.boardId === board.id && agent.action !== 'idle');
   if (activeRaw.length) {
@@ -209,6 +209,27 @@ export function boardWork(board, agents = noAgents) {
         working: true,
         color: agentDisplayColor(item),
       })),
+    };
+  }
+  const directBatches = (Array.isArray(changeBatches) ? changeBatches : noAgents).filter(batch => (
+    batch
+    && batch.dispatchOptions?.dispatchMode === 'orca-direct'
+    && ['notified', 'acked'].includes(batch.status)
+    && batch.hasHostReceipt
+    && (
+      (Array.isArray(batch.sceneIds) && batch.sceneIds.includes(board.id))
+      || (Array.isArray(batch.frozenItems) && batch.frozenItems.some(fi => fi?.sceneId === board.id))
+    )
+  ));
+  if (directBatches.length) {
+    const latest = directBatches.at(-1);
+    const pseudo = { agentId: latest.agentId || 'orca-direct', name: latest.agentLabel || 'Agent' };
+    const label = latest.agentLabel || 'Agent';
+    return {
+      color: agentDisplayColor(pseudo),
+      text: `${label} · 处理中`,
+      title: `${label} · 处理中（直发模式）`,
+      agents: [],
     };
   }
   if (board['x-agent-status'] === 'building') return { text: '构建中' };

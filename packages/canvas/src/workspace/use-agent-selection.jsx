@@ -67,7 +67,8 @@ export function useAgentSelection({
     items: selectActiveChangeItems(changeSheet.state?.items),
     bindingSummary: changeSheet.state?.bindingSummary,
     boardOwners: changeSheet.state?.boardOwners,
-  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners]);
+    groupOf: model?.groupOf ?? null,
+  }), [mergedAgents, changeSheet.state?.items, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, model]);
 
   const commentBoardId = review.draft?.type === 'add' ? (review.draft.anchor?.scene ?? selected) : (review.note?.scene ?? selected);
   const explicitCommentTargetAgent = useMemo(() => resolveDispatchTargetAgent({
@@ -115,6 +116,7 @@ export function useAgentSelection({
       boardOwners,
       requestedAgentId: effectiveRequestedAgentId,
       serviceId,
+      groupOf: model?.groupOf ?? null,
     });
 
     if (decision.kind === 'notify') {
@@ -124,7 +126,10 @@ export function useAgentSelection({
         itemIds,
         serviceId,
       });
-      if (!ok && itemIds?.length) {
+      if (ok) {
+        const notice = changeSheet.getLastNotice?.();
+        if (notice) showTransientStatus(notice, 3500);
+      } else if (itemIds?.length) {
         showTransientStatus(changeSheet.getLastError?.() || '派单失败，修改已保留在修改单');
       }
       return ok;

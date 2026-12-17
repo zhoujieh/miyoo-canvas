@@ -39,7 +39,8 @@ function decodeDisplayRoute(route) {
 
 /** 修改单与 Agent 状态入口按钮：toolbar 模式为右侧工具栏首分组 32px 按钮，pill 模式为 28px 胶囊。 */
 export function ChangeSheetTriggerPill({
-  connected = true, agents = [], count = 0, open = false, loadError = false, hasHistory = false, layout = 'pill', onToggle,
+  connected = true, agents = [], count = 0, open = false, loadError = false, hasHistory = false, layout = 'pill',
+  groups = [], currentGroupId = null, currentGroupTitle = null, sessionActions = null, onToggle,
 }) {
   const isConnected = Boolean(connected);
   const isToolbar = layout === 'toolbar';
@@ -79,8 +80,9 @@ export function ChangeSheetTriggerPill({
       </span>
     )}
   </Pill>;
-  if (isConnected && agentCount > 0) {
+  if (isConnected && (agentCount > 0 || Boolean(sessionActions))) {
     return <AgentHoverTrigger agents={agents} disabled={!isConnected} sheetOpen={open}
+      groups={groups} currentGroupId={currentGroupId} currentGroupTitle={currentGroupTitle} sessionActions={sessionActions}
       placement={isToolbar ? 'start' : 'above-start'}>{pill}</AgentHoverTrigger>;
   }
   return <Tooltip placement={isToolbar ? 'start' : 'above'} alignment={isToolbar ? 'center' : 'start'}
@@ -280,6 +282,11 @@ function ChangeItemRow({
 
   const footer = (
     <>
+      {item.status === CHANGE_STATUS.REPLIED && !isHistory && (
+        <Text type="caption" role="status" color="secondary" maxLines={3} className="comment-entry-body" data-testid="agent-replied-summary">
+          {`Agent 已回复，待你验收${item.agentSummary ? `：${item.agentSummary}` : ''}`}
+        </Text>
+      )}
       {otherPage && !missingTarget && (
         <Text type="caption" role="status" className="change-sheet-status-warning comment-entry-body">
           请先打开修改对应的页面

@@ -57,8 +57,9 @@ function setsIntersect(a, b) {
 }
 
 /**
- * 根据当前已连接 Agent、在场光标及修改单条目自动选择发送对象。
- * 优先级：正在处理该画板的 > 持久化/最近处理该画板的 > 唯一连接的 > 弹出左下角头像点选；
+ * 根据当前已连接 Agent、场景分组绑定、在场光标及修改单条目自动选择发送对象。
+ * 优先级：正在处理该画板的 > 分组绑定 > 持久化/最近处理该画板的 > 唯一连接的 > 在右侧工具栏 Agent 面板中指定；
+ * 若跨分组条目分别命中多个已绑定会话，则返回 mode: 'split' 由服务端自动拆批派发；
  * 若无可用连接且未配置传统 agentBindings，则降级为「复制修改说明」。
  */
 export function selectChangeSheetTarget({
@@ -66,6 +67,7 @@ export function selectChangeSheetTarget({
   items = [],
   bindingSummary = null,
   boardOwners = null,
+  groupOf = null,
 } = {}) {
   if (bindingSummary?.bound && bindingSummary?.explicit) {
     return { mode: 'legacy_binding', agentId: bindingSummary.agentId ?? null, candidates: [] };
@@ -79,6 +81,25 @@ export function selectChangeSheetTarget({
       return { mode: 'legacy_binding', agentId: null, candidates: [] };
     }
     return { mode: 'copy', agentId: null, candidates: [] };
+  }
+
+  if (typeof groupOf === 'function' && items.length > 0) {
+    const matchedGroupAgents = new Map();
+    let allMatched = true;
+    for (const item of items) {
+      const rawGroup = item?.sceneId ? groupOf(item.sceneId) : null;
+      const normalizedGroup = !rawGroup || rawGroup === ':ungrouped' || rawGroup === ':overview' ? null : rawGroup;
+      const hit = wakeable.find(agent => Array.isArray(agent.groupIds) && agent.groupIds.includes(normalizedGroup));
+      if (hit) matchedGroupAgents.set(hit.agentId, hit);
+      else allMatched = false;
+    }
+    if (allMatched && matchedGroupAgents.size === 1) {
+      const only = [...matchedGroupAgents.values()][0];
+      return { mode: 'auto', agentId: only.agentId, agent: only, candidates: wakeable };
+    }
+    if (allMatched && matchedGroupAgents.size > 1) {
+      return { mode: 'split', agentId: null, targetCount: matchedGroupAgents.size, candidates: wakeable };
+    }
   }
 
   const itemSceneIds = new Set(items.map(item => item.sceneId).filter(Boolean));

@@ -183,6 +183,7 @@
 - `packages/canvas/src/agents/agent-element-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
 - `packages/canvas/src/agents/agent-presence.jsx`
+- `packages/canvas/src/agents/agent-session-manager.jsx`
 - `packages/canvas/src/agents/agent-status-pill.jsx`
 - `packages/canvas/src/tokens.css`
 - `packages/canvas/src/ui/controls.jsx`

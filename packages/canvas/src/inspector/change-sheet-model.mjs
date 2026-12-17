@@ -2,6 +2,7 @@ export const CHANGE_STATUS = Object.freeze({
   PENDING: 'pending',
   NOTIFIED: 'notified',
   ACKED: 'acked',
+  REPLIED: 'replied',
   DONE: 'done',
   VERIFIED: 'verified',
 });
@@ -52,7 +53,7 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
   let unifiedState = UNIFIED_CHANGE_STATE.PENDING;
   if (item.status === CHANGE_STATUS.VERIFIED) {
     unifiedState = UNIFIED_CHANGE_STATE.VERIFIED;
-  } else if (item.status === CHANGE_STATUS.DONE) {
+  } else if (item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED) {
     const upToDate = !item.hasUnverifiedFollowUp && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
     if (upToDate) {
       unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
@@ -64,13 +65,13 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
       unifiedState = UNIFIED_CHANGE_STATE.PENDING;
     }
   } else if (item.status === CHANGE_STATUS.ACKED) {
-    unifiedState = activeBatch?.status === 'done'
+    unifiedState = (activeBatch?.status === 'done' || activeBatch?.status === 'replied')
       ? UNIFIED_CHANGE_STATE.AWAITING_VERIFY
       : UNIFIED_CHANGE_STATE.PROCESSING;
   } else if (item.status === CHANGE_STATUS.NOTIFIED) {
-    if (activeBatch?.status === 'acked') {
+    if (activeBatch?.status === 'acked' || (activeBatch?.dispatchOptions?.dispatchMode === 'orca-direct' && activeBatch?.hasHostReceipt)) {
       unifiedState = UNIFIED_CHANGE_STATE.PROCESSING;
-    } else if (activeBatch?.status === 'done') {
+    } else if (activeBatch?.status === 'done' || activeBatch?.status === 'replied') {
       unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
     } else {
       unifiedState = UNIFIED_CHANGE_STATE.QUEUED;
@@ -111,7 +112,9 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
 
   return {
     unifiedState,
-    unifiedLabel: UNIFIED_STATE_LABELS[unifiedState] ?? '待发送',
+    unifiedLabel: unifiedState === UNIFIED_CHANGE_STATE.AWAITING_VERIFY && item.status === CHANGE_STATUS.REPLIED
+      ? 'Agent 已回复，待你验收'
+      : (UNIFIED_STATE_LABELS[unifiedState] ?? '待发送'),
     boardId,
     anchorInfo: item.anchorInfo ?? {
       boardId,
@@ -228,7 +231,7 @@ export function isOpenChangeItem(item) {
 
 export function canVerifyItem(item) {
   if (!item || item.legacyResolved || item.removedFromSource) return false;
-  return item.status === CHANGE_STATUS.DONE
+  return (item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED)
     && !item.hasUnverifiedFollowUp
     && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
 }
@@ -245,7 +248,7 @@ export const styleReplyKey = item => JSON.stringify([item.id, item.createdAt]);
 export function canReplyToItem(item) {
   return item && !item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED
     && (item.kind !== 'style' || !['missing', 'orphaned'].includes(item.anchorState))
-    && ((item.deliveredRevision ?? 0) > 0 || item.status === CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp);
+    && ((item.deliveredRevision ?? 0) > 0 || item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED || item.hasUnverifiedFollowUp);
 }
 
 export function createChangeSheetState({
@@ -1078,7 +1081,7 @@ export function deriveSheetSummary(state) {
     if (item.status === CHANGE_STATUS.PENDING) counts.pending += 1;
     else if (item.status === CHANGE_STATUS.NOTIFIED) counts.notified += 1;
     else if (item.status === CHANGE_STATUS.ACKED) counts.acked += 1;
-    else if (item.status === CHANGE_STATUS.DONE) counts.done += 1;
+    else if (item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED) counts.done += 1;
   }
 
   const batchesById = Array.isArray(state?.batches)

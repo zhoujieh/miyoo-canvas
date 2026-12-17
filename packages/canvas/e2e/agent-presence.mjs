@@ -23,6 +23,8 @@ const board = agent => '[data-board="' + agent.boardId + '"]';
 const pill = agent => '.canvas-controls [data-testid="change-sheet-trigger"] [data-agent-avatar="' + agent.agentId + '"]';
 const sheetAgent = agent => '#unified-change-sheet-popover [data-agent-target="' + agent.agentId + '"]';
 const triggerPill = '[data-testid="change-sheet-trigger"]';
+// 工作区标签条暂时隐藏（与 edit.mjs / style-handoff.mjs 同一开关），恢复标签条后改为 true。
+const workspaceTabsVisible = false;
 const snapshot = () => Promise.all(['canvas', 'layout'].map(name => readFile(path.join(project, 'canvas', name + '.json'), 'utf8')));
 
 try {
@@ -196,13 +198,15 @@ try {
     await waitFor(() => b.evaluate(() => new Set(window.agentCursorFrames.filter(Boolean)).size >= 4), '光标样条插值的中间帧');
     console.log('实测 同场景两枚彩色光标、异场景可见状态、构建描边及占位、坐标投影和样条中间帧通过');
 
-    await b.click('button[aria-label="新建标签页"]');
-    await b.wait('[role="menuitem"]');
-    await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
-      .find(item => item.textContent.includes('需求文档'))?.click());
-    await b.wait('#workspace-panel-canvas[inert]');
-    await b.click('#workspace-tab-canvas');
-    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '切回画布标签');
+    if (workspaceTabsVisible) {
+      await b.click('button[aria-label="新建标签页"]');
+      await b.wait('[role="menuitem"]');
+      await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
+        .find(item => item.textContent.includes('需求文档'))?.click());
+      await b.wait('#workspace-panel-canvas[inert]');
+      await b.click('#workspace-tab-canvas');
+      await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '切回画布标签');
+    }
     await b.click(triggerPill);
     await b.wait('#unified-change-sheet-popover [data-agent-status-pill]');
     assert.equal(await b.evaluate(() => document.querySelectorAll('#unified-change-sheet-popover [data-agent-target]').length), 3);
