@@ -373,8 +373,12 @@ export function useFreeElements({
     const g = gestureRef.current;
     if (!g || g.pointerId !== event.pointerId) return false;
     // 松手后保留预览（与画板拖动一致），待布局保存并刷新后再清除，避免保存期间弹回旧位置。
-    stopElementGesture({ keepPreview: g.dragging });
-    if (!g.dragging) return true;
+    // 快速一拽时可能没有足够的 pointermove：松手时按抬起点补激活移动（≥4px），否则视为点击。
+    const lateMove = !g.dragging && g.kind === 'move' &&
+      Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) >= 4;
+    stopElementGesture({ keepPreview: g.dragging || lateMove });
+    if (!g.dragging && !lateMove) return true;
+    if (lateMove) onSelect?.(g.element.id, true);
     const delta = { x: event.clientX - g.origin.x, y: event.clientY - g.origin.y };
     const beforeRect = { x: g.element.x, y: g.element.y, w: g.element.w, h: g.element.h };
     let afterRect;

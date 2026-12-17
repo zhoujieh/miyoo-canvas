@@ -694,7 +694,14 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   async function dropBoard(event) {
     if (boardGesture.current?.id !== event.pointerId) return;
     const drag = stopBoardDrag();
-    if (!drag.dragging) return;
+    if (!drag.dragging) {
+      // 快速一拽时浏览器可能没有给出（或只给出不足阈值的）pointermove：松手时按抬起点补激活拖动，距离不足仍视为点击。
+      // 触摸拖动只能由长按激活，松手仍按点击处理。
+      if (drag.touch || Math.hypot(event.clientX - drag.origin.x, event.clientY - drag.origin.y) < 4) return;
+      drag.dragging = true;
+      drag.zoom = camera.current.zoom;
+      suppressBoardClick.current = true;
+    }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
     if (drag.boards) {
