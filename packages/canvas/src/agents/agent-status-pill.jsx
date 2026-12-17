@@ -255,11 +255,13 @@ export function resetAgentRefreshThrottleForTest() {
 
 function AgentSessionRowContent({ agent, showCheck = false, checked = false, groupTitleMap = null, showSessionMeta = false }) {
   const title = agent.sessionTitle || agent.displayName || agent.brandLabel;
-  const working = Boolean(agent.working);
+  const working = Boolean(agent.working || agent.launching);
   const mode = agent.connectionMode || 'mcp';
   const statusLabel = showSessionMeta
     ? connectionModeLabel(agent)
-    : (mode === 'orca-direct' ? '直发模式' : (working ? '修改中' : '空闲'));
+    : (agent.launching
+      ? (agent.action === 'thinking' ? '思考中' : '启动中')
+      : (mode === 'orca-direct' ? '直发模式' : (working ? '修改中' : '空闲')));
   const groupIds = Array.isArray(agent.groupIds) ? agent.groupIds : [];
   return <>
     <AgentTargetIcon agent={agent} size={14} />
@@ -297,6 +299,7 @@ export function AgentHoverTrigger({
   sheetOpen = false,
   placement = 'above-start',
   createSlot = null,
+  onCreateSession = null,
   groups = [],
   currentGroupId = null,
   currentGroupTitle = null,
@@ -451,9 +454,23 @@ export function AgentHoverTrigger({
             onClose={() => setLinkOpen(false)}
           />
         ) : null}
-        {(createSlot || hasActions) ? (
+        {(createSlot || onCreateSession || hasActions) ? (
           <div className="agent-hover-popover-footer" data-agent-create-slot="">
             {createSlot}
+            {onCreateSession && !linkOpen && (
+              <Button size="sm" variant="ghost"
+                data-testid="agent-create-session-trigger"
+                label="新建会话"
+                icon={<Glyph name="Plus" size={12} />}
+                onClick={event => {
+                  event.stopPropagation();
+                  clearLeaveTimer();
+                  setHoverOpen(false);
+                  setLinkOpen(false);
+                  setBindingAgentId(null);
+                  onCreateSession();
+                }} />
+            )}
             {hasActions && !linkOpen && (
               <Button size="sm" variant="ghost"
                 data-testid="agent-link-existing-trigger"
@@ -489,6 +506,7 @@ export function AgentSendPicker({
   onEscapeClose = null,
   onSelectAgent = null,
   onSendToAgent = null,
+  onCreateSession = null,
   children,
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -627,7 +645,7 @@ export function AgentSendPicker({
   };
 
   const handleMenuKeyDown = event => {
-    const items = [...(popoverRef.current?.querySelectorAll('[data-testid="agent-send-option"]') ?? [])];
+    const items = [...(popoverRef.current?.querySelectorAll('[role="menuitem"]') ?? [])];
     if (!items.length) return;
     const currentIndex = items.indexOf(document.activeElement);
     let nextIndex = -1;
@@ -677,6 +695,27 @@ export function AgentSendPicker({
             </button>
           );
         })}
+        {onCreateSession && (
+          <>
+            <div className="agent-send-picker-divider" role="separator" />
+            <button type="button" role="menuitem"
+              className="agent-avatar-popover-item agent-hover-popover-row agent-send-picker-item agent-send-picker-create"
+              data-testid="agent-send-create-session"
+              onClick={event => {
+                event.stopPropagation();
+                clearTimers();
+                setOpen(false);
+                onCreateSession();
+              }}>
+              <span className="agent-send-picker-create-icon" aria-hidden="true">
+                <Glyph name="Plus" size={14} />
+              </span>
+              <span className="agent-hover-popover-main">
+                <span className="agent-hover-popover-title">新建会话…</span>
+              </span>
+            </button>
+          </>
+        )}
       </div>
     </Presence>,
     document.body,

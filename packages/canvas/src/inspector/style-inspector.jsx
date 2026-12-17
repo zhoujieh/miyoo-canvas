@@ -352,7 +352,7 @@ export function DraftRefresh({ styles }) {
   </HStack>;
 }
 
-export function StyleInspector({ styles, notice, changeItems = [], agents = [], targetAgent = null, onSelectTargetAgent = null, onDirectDispatch }) {
+export function StyleInspector({ styles, notice, changeItems = [], agents = [], targetAgent = null, canCreateSession = false, onSelectTargetAgent = null, onDirectDispatch }) {
   const [dispatching, setDispatching] = useState(false);
   const { frame, element, selectedPage, refreshed } = styles;
   const target = elementDraft(styles.drafts, selectedPage.sceneId, element.selector, selectedPage.route);
@@ -379,6 +379,7 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
   async function handleDirectDispatch(targetAgentOverride = null) {
     if (!canDirectDispatch || dispatching) return;
     const overrideId = typeof targetAgentOverride?.agentId === 'string' ? targetAgentOverride.agentId : null;
+    const createNewSession = Boolean(targetAgentOverride?.createNewSession);
     setDispatching(true);
     try {
       await styles.flush?.();
@@ -388,6 +389,7 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
         selector: element.selector,
         serviceId: selectedPage.serviceId ?? null,
         ...(overrideId ? { targetAgentId: overrideId } : {}),
+        ...(createNewSession ? { createNewSession: true } : {}),
       });
     } finally {
       setDispatching(false);
@@ -411,12 +413,19 @@ export function StyleInspector({ styles, notice, changeItems = [], agents = [], 
             placement="below"
             alignment="end"
             onSelectAgent={agent => onSelectTargetAgent?.(agent, selectedPage.sceneId)}
+            onCreateSession={canCreateSession ? () => {
+              void handleDirectDispatch({ createNewSession: true });
+            } : null}
             onSendToAgent={agent => {
               onSelectTargetAgent?.(agent, selectedPage.sceneId);
               void handleDirectDispatch(agent);
             }}>
             <IconButton size="sm" variant="secondary" label="交给 Agent"
-              tooltip={agents.some(agent => agent?.canWake) ? undefined : (targetAgent ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}` : '交给 Agent')}
+              tooltip={agents.some(agent => agent?.canWake)
+                ? undefined
+                : (targetAgent
+                  ? `交给 ${targetAgent.displayName || targetAgent.brandLabel}`
+                  : (canCreateSession ? '新建 Agent 会话并发送' : '交给 Agent'))}
               data-testid="inspector-direct-dispatch"
               data-target-agent-id={targetAgent?.agentId || undefined}
               data-target-agent-brand={targetAgent ? (targetAgent.brand || 'fallback') : undefined}

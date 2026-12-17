@@ -231,7 +231,8 @@ export function mergeConnectedAndPresence(connectedAgents = [], presenceAgents =
       color: conn.color ?? live?.color,
       sessionTitle: live?.sessionTitle || conn.sessionTitle || null,
       canWake: Boolean(conn.canWake),
-      working: Boolean(live && live.action !== 'idle'),
+      launching: Boolean(conn.launching) && !live,
+      working: Boolean(live ? live.action !== 'idle' : (conn.working || conn.launching)),
     });
   }
 

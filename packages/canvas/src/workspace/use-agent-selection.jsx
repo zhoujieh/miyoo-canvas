@@ -22,6 +22,10 @@ export function useAgentSelection({
   entries,
   selected,
   board,
+  currentGroupId = null,
+  currentGroupTitle = null,
+  canCreateSession = false,
+  onRequestCreateSession = null,
   showTransientStatus,
   clearBrowserStatus,
 }) {
@@ -92,7 +96,15 @@ export function useAgentSelection({
     boardId: inspectorTargetBoardId,
   }) ?? defaultWakeableAgent) : null), [mergedAgents, changeSheet.state?.bindingSummary, changeSheet.state?.boardOwners, resolveBoardTargetAgentId, inspectorTargetBoardId, defaultWakeableAgent]);
 
-  async function dispatchTargetItems({ itemIds = null, serviceId = null, refreshFirst = false, targetAgentId = null, boardId = null } = {}) {
+  async function dispatchTargetItems({
+    itemIds = null,
+    serviceId = null,
+    refreshFirst = false,
+    targetAgentId = null,
+    boardId = null,
+    createNewSession = false,
+    onDispatched = null,
+  } = {}) {
     const payload = refreshFirst ? await changeSheet.refresh().catch(() => null) : null;
     const sourceItems = payload?.data?.items ?? changeSheet.getLatestItems?.() ?? changeSheet.state?.items ?? [];
     const bindingSummary = payload?.bindingSummary ?? changeSheet.state?.bindingSummary;
@@ -104,6 +116,23 @@ export function useAgentSelection({
     const inferredBoardId = boardId
       ?? (scopedItems.length === 1 ? (scopedItems[0].boardId ?? scopedItems[0].sceneId ?? null) : null)
       ?? null;
+    const inferredGroupId = (inferredBoardId && model?.groupOf?.(inferredBoardId)) || currentGroupId || null;
+    const inferredGroupTitle = entries.find(entry => entry.id === inferredGroupId)?.title ?? currentGroupTitle ?? null;
+
+    if (createNewSession && canCreateSession && onRequestCreateSession) {
+      setPendingTargetPick(null);
+      onRequestCreateSession({
+        itemIds: itemIds?.length ? itemIds : null,
+        serviceId,
+        boardId: inferredBoardId,
+        groupId: inferredGroupId,
+        groupTitle: inferredGroupTitle,
+        dispatchChanges: true,
+        onDispatched,
+      });
+      return false;
+    }
+
     const effectiveRequestedAgentId = targetAgentId
       || (inferredBoardId ? resolveBoardTargetAgentId(inferredBoardId) : activeSelectedTargetAgentId);
 
@@ -152,6 +181,20 @@ export function useAgentSelection({
       return false;
     }
 
+    if (canCreateSession && onRequestCreateSession) {
+      setPendingTargetPick(null);
+      onRequestCreateSession({
+        itemIds: itemIds?.length ? itemIds : null,
+        serviceId,
+        boardId: inferredBoardId,
+        groupId: inferredGroupId,
+        groupTitle: inferredGroupTitle,
+        dispatchChanges: true,
+        onDispatched,
+      });
+      return false;
+    }
+
     setPendingTargetPick(null);
     showTransientStatus({
       text: '已存到修改单，暂未连接 Agent',
@@ -160,7 +203,14 @@ export function useAgentSelection({
     return false;
   }
 
-  async function handleDirectDispatchElement({ sceneId, route, selector, serviceId = null, targetAgentId = null } = {}) {
+  async function handleDirectDispatchElement({
+    sceneId,
+    route,
+    selector,
+    serviceId = null,
+    targetAgentId = null,
+    createNewSession = false,
+  } = {}) {
     if (!sceneId || !selector) return false;
     await styles.flush?.();
     const refreshed = await changeSheet.refresh().catch(() => null);
@@ -178,8 +228,10 @@ export function useAgentSelection({
     return dispatchTargetItems({
       itemIds: elementDeliverableIds,
       serviceId,
+      boardId: sceneId,
       refreshFirst: false,
       targetAgentId: targetAgentId ?? resolveBoardTargetAgentId(sceneId),
+      createNewSession,
     });
   }
 

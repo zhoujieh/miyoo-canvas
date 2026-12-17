@@ -460,7 +460,7 @@ export function useCanvasReview({
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null);
+        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, options);
       } finally {
         setPending(false);
       }
@@ -502,7 +502,7 @@ export function useCanvasReview({
     if (onDirectDispatchComment) {
       setPending(true);
       try {
-        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null);
+        await onDirectDispatchComment(annotationId, options?.targetAgentId ?? null, options);
       } finally {
         setPending(false);
       }
@@ -588,6 +588,7 @@ export function CanvasAnnotations({
   suppressedBoardIds = null,
   mode = 'preview',
   hasWakeableAgent = true,
+  canCreateSession = false,
   directTargetAgent = null,
   directNeedsAgentPick = false,
   directAgents = emptyItems,
@@ -668,6 +669,7 @@ export function CanvasAnnotations({
       suppressedBoardIds={suppressedBoards}
       commentMode={mode === 'comment'}
       hasWakeableAgent={hasWakeableAgent}
+      canCreateSession={canCreateSession}
       targetAgent={directTargetAgent}
       needsAgentPick={directNeedsAgentPick}
       onSelectTargetAgent={onSelectDirectTargetAgent}

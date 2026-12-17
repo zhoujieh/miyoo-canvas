@@ -213,6 +213,8 @@
 - `packages/canvas/src/board/back-boundary.mjs`
 - `packages/canvas/src/board/direct-board-connect.mjs`
 - `packages/canvas/src/ui/icon-names.mjs`
+- `packages/canvas/src/agents/agent-launch-dialog.jsx`
+- `packages/canvas/src/agents/agent-launch-model.mjs`
 - `packages/canvas/src/agents/agent-palette.mjs`
 - `packages/canvas/src/agents/agent-target.mjs`
 - `packages/canvas/src/canvas/project-path.mjs`

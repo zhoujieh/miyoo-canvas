@@ -20,6 +20,7 @@ export function formatAgentGroupTag(groupId, groupTitleMap = null) {
 }
 
 export function connectionModeLabel(agent) {
+  if (agent?.launching) return agent.action === 'thinking' ? '思考中' : '启动中';
   if (agent?.connectionMode === 'orca-direct') return '未连 MCP · 直发模式';
   if (agent?.working) return '修改中';
   return 'MCP 在线';

@@ -40,7 +40,7 @@ function decodeDisplayRoute(route) {
 /** 修改单与 Agent 状态入口按钮：toolbar 模式为右侧工具栏首分组 32px 按钮，pill 模式为 28px 胶囊。 */
 export function ChangeSheetTriggerPill({
   connected = true, agents = [], count = 0, open = false, loadError = false, hasHistory = false, layout = 'pill',
-  groups = [], currentGroupId = null, currentGroupTitle = null, sessionActions = null, onToggle,
+  groups = [], currentGroupId = null, currentGroupTitle = null, sessionActions = null, onCreateSession = null, onToggle,
 }) {
   const isConnected = Boolean(connected);
   const isToolbar = layout === 'toolbar';
@@ -80,9 +80,10 @@ export function ChangeSheetTriggerPill({
       </span>
     )}
   </Pill>;
-  if (isConnected && (agentCount > 0 || Boolean(sessionActions))) {
+  if (isConnected && (agentCount > 0 || Boolean(sessionActions) || Boolean(onCreateSession))) {
     return <AgentHoverTrigger agents={agents} disabled={!isConnected} sheetOpen={open}
       groups={groups} currentGroupId={currentGroupId} currentGroupTitle={currentGroupTitle} sessionActions={sessionActions}
+      onCreateSession={onCreateSession}
       placement={isToolbar ? 'start' : 'above-start'}>{pill}</AgentHoverTrigger>;
   }
   return <Tooltip placement={isToolbar ? 'start' : 'above'} alignment={isToolbar ? 'center' : 'start'}
@@ -382,6 +383,7 @@ export function UnifiedChangeSheet({
   onAddFollowUpReply,
   onDeleteStyleItem,
   onDeleteCommentItem,
+  onCreateSession = null,
 }) {
   const [confirmSupersede, setConfirmSupersede] = useState(null);
   const [copiedInstructions, setCopiedInstructions] = useState(false);
@@ -470,11 +472,20 @@ export function UnifiedChangeSheet({
       case 'notify_agent':
         return <div className="change-sheet-footer-actions">
           {targetMode === 'copy' ? (
-            <Button size="sm" variant="primary"
-              data-testid="copy-change-instructions"
-              icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-              label={copiedInstructions ? '已复制' : '复制给Agent'}
-              onClick={handleCopyInstructions} />
+            <>
+              {onCreateSession && (
+                <Button size="sm" variant="primary"
+                  data-testid="sheet-create-session-send"
+                  icon={<Glyph name="Plus" />}
+                  label="新建会话并发送"
+                  onClick={() => onCreateSession()} />
+              )}
+              <Button size="sm" variant={onCreateSession ? 'secondary' : 'primary'}
+                data-testid="copy-change-instructions"
+                icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
+                label={copiedInstructions ? '已复制' : '复制给Agent'}
+                onClick={handleCopyInstructions} />
+            </>
           ) : (
             <Button size="sm" variant="primary"
               label={hasError ? '重试通知' : '通知修改'}
@@ -516,11 +527,20 @@ export function UnifiedChangeSheet({
       case 'notify_rework':
         return <div className="change-sheet-footer-actions">
           {targetMode === 'copy' ? (
-            <Button size="sm" variant="primary"
-              data-testid="copy-change-instructions"
-              icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
-              label={copiedInstructions ? '已复制' : '复制给Agent'}
-              onClick={handleCopyInstructions} />
+            <>
+              {onCreateSession && (
+                <Button size="sm" variant="primary"
+                  data-testid="sheet-create-session-send"
+                  icon={<Glyph name="Plus" />}
+                  label="新建会话并发送"
+                  onClick={() => onCreateSession()} />
+              )}
+              <Button size="sm" variant={onCreateSession ? 'secondary' : 'primary'}
+                data-testid="copy-change-instructions"
+                icon={<Glyph name={copiedInstructions ? 'Check' : 'Copy'} />}
+                label={copiedInstructions ? '已复制' : '复制给Agent'}
+                onClick={handleCopyInstructions} />
+            </>
           ) : (
             <Button size="sm" variant="primary"
               label="通知返修"

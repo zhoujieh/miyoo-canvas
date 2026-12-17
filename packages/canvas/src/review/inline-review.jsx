@@ -138,6 +138,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
   pending = false,
   error = '',
   hasWakeableAgent = true,
+  canCreateSession = false,
   agents = emptyList,
   targetAgent = null,
   needsAgentPick = false,
@@ -164,6 +165,7 @@ export const InlineCommentComposer = React.memo(function InlineCommentComposer({
     pending={pending}
     error={error}
     hasWakeableAgent={hasWakeableAgent}
+    canCreateSession={canCreateSession}
     agents={agents}
     targetAgent={targetAgent}
     needsAgentPick={needsAgentPick}
@@ -217,6 +219,7 @@ export function InlineCommentBubble({
   onSendReply,
   onSendReplyDirect,
   hasWakeableAgent = true,
+  canCreateSession = false,
   agents = emptyList,
   targetAgent = null,
   needsAgentPick = false,
@@ -425,6 +428,7 @@ export function InlineCommentBubble({
         pending={pending || Boolean(replyDraft?.waiting)}
         canSubmit={canSendReply}
         hasWakeableAgent={hasWakeableAgent}
+        canCreateSession={canCreateSession}
         agents={agents}
         targetAgent={targetAgent}
         needsAgentPick={needsAgentPick}
@@ -502,6 +506,7 @@ export function InlineReviewOverlay({
   suppressedBoardIds = null,
   commentMode = false,
   hasWakeableAgent = true,
+  canCreateSession = false,
   targetAgent = null,
   needsAgentPick = false,
   onSelectTargetAgent = null,
@@ -692,7 +697,7 @@ export function InlineReviewOverlay({
             preview={Boolean(previewNote)} onMeasure={setHeight}>
             {isAdding ? (
               <InlineCommentComposer key={draft.id} text={draft.text} pending={pending} error={message}
-                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
+                hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, draft.anchor?.scene ?? null)}
                 authorProfile={authorProfile} onChangeText={onChangeDraftText}
                 onSubmit={onSubmitDraft} onDirectSubmit={onSubmitDirect} onDismiss={onDismiss}
@@ -711,7 +716,7 @@ export function InlineReviewOverlay({
                 onChangeReplyText={onChangeReplyText} onEnqueueReplyFiles={onEnqueueReplyFiles}
                 onRemoveReplyAttachment={onRemoveReplyAttachment} onSendReply={onSendReply}
                 onSendReplyDirect={onSendReplyDirect}
-                hasWakeableAgent={hasWakeableAgent} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
+                hasWakeableAgent={hasWakeableAgent} canCreateSession={canCreateSession} agents={agents} targetAgent={targetAgent} needsAgentPick={needsAgentPick}
                 onSelectTargetAgent={agent => onSelectTargetAgent?.(agent, viewing.scene ?? null)}
                 onMarkVerified={onMarkVerified} onCompleteComment={onCompleteComment} onMarkHandled={onMarkHandled} onResolve={onResolve} onRecall={onRecallItem}
                 onDismiss={previewNote ? clearHover : onDismiss} />

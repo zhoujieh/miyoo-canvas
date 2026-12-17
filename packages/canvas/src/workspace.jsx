@@ -8,6 +8,7 @@ import { BACK_BOUNDARY_NOTICE } from './board/back-boundary.mjs';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
 import { mergeConnectedAndPresence } from './agents/agent-target.mjs';
 import { useAgentSessionActions } from './agents/agent-session-manager';
+import { AgentLaunchDialog, useAgentLaunch } from './agents/agent-launch-dialog';
 import { useCanvasReview, waitForFrame } from './review/canvas-review';
 import { BoardProperties, usePropertyHistory } from './board/board-properties';
 import { BatchBoardProperties } from './board/batch-board-properties';
@@ -462,6 +463,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   }
 
   const sessionActions = useAgentSessionActions({ onNotify: showTransientStatus });
+  const agentLaunch = useAgentLaunch({ connected, storage: storage(), onNotify: showTransientStatus });
 
   const {
     activeSelectedTargetAgentId,
@@ -488,19 +490,19 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     tabs,
     model,
     entries,
-    selected,
-    board,
-    showTransientStatus,
-    clearBrowserStatus,
+    selected, board, currentGroupId: current.id, currentGroupTitle: current.title,
+    canCreateSession: agentLaunch.available, onRequestCreateSession: agentLaunch.openDialog,
+    showTransientStatus, clearBrowserStatus,
   });
 
-  async function handleDirectDispatchComment(annotationId, targetAgentId = null) {
+  async function handleDirectDispatchComment(annotationId, targetAgentId = null, options = null) {
     if (!annotationId) return false;
-    const ok = await dispatchTargetItems({ itemIds: [`comment:${annotationId}`], refreshFirst: true, targetAgentId });
-    if (ok) {
-      if (review.active === annotationId) review.closeActive();
-      else review.leave();
-    }
+    const ok = await dispatchTargetItems({
+      itemIds: [`comment:${annotationId}`], refreshFirst: true, targetAgentId,
+      createNewSession: Boolean(options?.createNewSession),
+      onDispatched: () => { if (review.active === annotationId) review.closeActive(); else review.leave(); },
+    });
+    if (ok) { if (review.active === annotationId) review.closeActive(); else review.leave(); }
     return ok;
   }
 
@@ -517,6 +519,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const inspector = mode === 'edit' && styles.element
     ? <StyleInspector styles={styles} notice={fileError || styles.notice}
       changeItems={changeSheet.state.items} agents={mergedAgents} targetAgent={inspectorTargetAgent}
+      canCreateSession={agentLaunch.available}
       onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} />
     : selectedBoardIds.length >= 2
       ? <InspectorPanel title={`已选 ${selectedBoardIds.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
@@ -573,7 +576,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             mobile={drawerLayout}
             cameraControlRef={cameraControlRef}
             changeItemsByAnnotationId={changeItemsByAnnotationId}
-            hasWakeableAgent={hasWakeableAgent}
+            hasWakeableAgent={hasWakeableAgent} canCreateSession={agentLaunch.available}
             directTargetAgent={commentTargetAgent} directNeedsAgentPick={commentNeedsAgentPick} directAgents={mergedAgents} onSelectDirectTargetAgent={handleSelectTargetAgent}
             onMarkVerified={handleVerifyNote} onCompleteComment={handleCompleteNote}
             onMarkHandled={note => { const item = changeItemsByAnnotationId.get(note?.id); if (item) void changeSheet.markHandled([item.id]); }}
@@ -594,6 +597,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
               currentGroupId={current.id}
               currentGroupTitle={current.title}
               sessionActions={sessionActions}
+              onCreateSession={agentLaunch.available ? () => agentLaunch.openDialog(null) : null}
               onToggle={() => {
                 if (!canvasActive) {
                   tabs.activate(canvasTabId);
@@ -724,8 +728,14 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
         onSelectAuthorPreset={review.selectAuthorPreset}
         onUploadAuthorAvatar={review.uploadAuthorAvatar}
         onResetAuthorAvatar={review.resetAuthorAvatar}
+        onCreateSession={agentLaunch.available ? () => agentLaunch.openDialog({
+          dispatchChanges: true, groupId: current.id, groupTitle: current.title, boardId: selected,
+        }) : null}
       />
     </Presence>
+    <AgentLaunchDialog isOpen={agentLaunch.dialogOpen} onClose={agentLaunch.closeDialog} launchState={agentLaunch}
+      pendingDispatch={agentLaunch.pendingDispatch} currentGroupId={current.id} currentGroupTitle={current.title}
+      storage={storage()} onLaunched={res => { agentLaunch.pendingDispatch?.onDispatched?.(res); void changeSheet.refresh(); }} />
     <ShortcutGuide open={helpOpen} setOpen={setHelpOpen} />
   </div>;
 }
