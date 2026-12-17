@@ -980,3 +980,13 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   background-color: var(--canvas-swatch);
   flex: none;
 }
+
+/* 自由文本字号工具条的外形（圆角/阴影归 ui/）。 */
+.canvas-free-text-toolbar {
+  border-radius: var(--rounded-capsule);
+  box-shadow: var(--elevation-float);
+}
+.canvas-free-text-toolbar .canvas-free-text-size .astryx-number-input {
+  border-radius: var(--rounded-full);
+  box-shadow: none;
+}

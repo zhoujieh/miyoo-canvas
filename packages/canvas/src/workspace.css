@@ -977,7 +977,6 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 .canvas-free-handle--se { left: 100%; top: 100%; cursor: nwse-resize; }
 .canvas-free-handle--e { left: 100%; top: 50%; cursor: ew-resize; }
 .canvas-free-handle--w { left: 0; top: 50%; cursor: ew-resize; }
-
 .canvas-free-text-toolbar {
   position: absolute;
   z-index: 20;
@@ -985,17 +984,13 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   align-items: center;
   gap: var(--spacing-xs);
   padding: var(--spacing-xs);
-  border-radius: var(--rounded-capsule);
   background: var(--colors-surface);
-  box-shadow: var(--elevation-float);
   color: var(--colors-text);
 }
 .canvas-free-text-toolbar .canvas-free-text-size { inline-size: 56px; }
 .canvas-free-text-toolbar .canvas-free-text-size .astryx-number-input {
   min-block-size: 28px;
   block-size: 28px;
-  border-radius: var(--rounded-full);
   background-color: var(--fill-control);
-  box-shadow: none;
 }
 .canvas-free-text-toolbar .canvas-free-text-size input { text-align: center; font: var(--typography-label); }
