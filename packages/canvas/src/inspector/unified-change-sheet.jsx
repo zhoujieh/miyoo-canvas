@@ -11,7 +11,7 @@ import {
 } from '../ui/controls';
 import { PanelAlertDialog, PanelShell, Pill, Segmented, ToolButton } from '../ui';
 import { Collapse, MotionList, Crossfade, useAnimatedPanelHeight } from '../ui/motion';
-import { AgentAvatarStack, AgentHoverTrigger, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
+import { AgentAvatarStack, AgentTargetIcon, formatAgentsSummary } from '../agents/agent-status-pill';
 import { resolveAuthorIdentity } from '../review/review-author.mjs';
 import { CommentComposerBar, CommentEntryCard } from '../review/comment-components';
 import { relativeAnnotationTime } from '../review/annotation-time.mjs';
@@ -51,8 +51,9 @@ export function ChangeSheetTriggerPill({
   const singleIcon = iconOnly && agentCount <= 1;
   const mode = !isConnected ? 'disconnected' : hasChanges ? 'changes' : agentCount > 0 ? 'connected'
     : loadError ? 'error' : hasHistory ? 'history' : 'idle';
-  const tooltipText = !isConnected ? '服务连接中断' : agentCount > 0 ? agentSummary
-    : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
+  const tooltipText = !isConnected ? '服务连接中断'
+    : agentCount > 0 ? (hasChanges ? `${agentSummary} · ${count} 项修改` : agentSummary)
+      : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
   const ariaLabel = !isConnected ? '服务连接中断'
     : agentCount > 0 ? (hasChanges ? `${agentSummary} · ${count} 项修改` : `${agentSummary} · 打开修改单`)
       : (hasChanges ? `未连接 Agent · ${count} 项修改` : '未连接 Agent · 点击查看连接方式');
@@ -79,10 +80,6 @@ export function ChangeSheetTriggerPill({
       </span>
     )}
   </Pill>;
-  if (isConnected && agentCount > 0) {
-    return <AgentHoverTrigger agents={agents} disabled={!isConnected} sheetOpen={open}
-      placement={isToolbar ? 'start' : 'above-start'}>{pill}</AgentHoverTrigger>;
-  }
   return <Tooltip placement={isToolbar ? 'start' : 'above'} alignment={isToolbar ? 'center' : 'start'}
     focusTrigger="always" hasHoverIndication={false} content={tooltipText}>{pill}</Tooltip>;
 }

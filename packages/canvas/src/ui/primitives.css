@@ -218,10 +218,16 @@ button.ui-section-header { cursor: pointer; }
 }
 .ui-tool-button:hover { background: var(--fill-hover); }
 .ui-tool-button[aria-pressed="true"] { background: var(--colors-primary); color: var(--colors-on-primary); }
-/* 右侧工具栏 Dock 邻近放大：槽位宽高与内容缩放由 motion 驱动；按钮自身不再做悬停过渡。 */
-.canvas-controls .canvas-dock-slot { display: grid; place-items: center; flex: none; }
+/* 右侧工具栏 Dock 邻近放大：槽位宽高与内容缩放由 motion 驱动，向右对齐并向左侧放大，胶囊背景随槽位一并伸缩；按钮自身不再做悬停过渡。 */
+.canvas-controls .ui-tool-capsule {
+  justify-items: end;
+  min-inline-size: var(--workspace-toolbar-width);
+  inline-size: max-content;
+}
+.canvas-controls .ui-tool-capsule > [role="group"] { justify-items: end; }
+.canvas-controls .canvas-dock-slot { display: grid; justify-items: end; align-items: center; flex: none; }
 .canvas-controls .canvas-dock-slot[data-fluid-block] { height: auto; }
-.canvas-controls .canvas-dock-item { display: grid; place-items: center; }
+.canvas-controls .canvas-dock-item { display: grid; place-items: center; transform-origin: right center; }
 .canvas-controls .ui-tool-button,
 .canvas-controls .change-sheet-trigger[data-layout="toolbar"] { transition: none; }
 .ui-empty-state {

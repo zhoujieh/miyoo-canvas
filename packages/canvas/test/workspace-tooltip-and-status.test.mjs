@@ -402,4 +402,15 @@ test('右侧工具栏将修改单与 Agent 入口置于独立首分组，菜单�
   const popoverLayer = blockFor(sheetCss, '.change-sheet-popover-layer');
   assert.match(popoverLayer.get('right') ?? '', /--workspace-toolbar-width/);
   assert.equal(popoverLayer.get('left'), undefined);
+  assert.doesNotMatch(markup, /agent-hover-list|agent-hover-trigger/, '工具栏入口悬停只显示 Tooltip，不出菜单');
+
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const canvasControls = blockFor(workspaceCss, '.canvas-controls');
+  assert.equal(canvasControls.get('inline-size'), 'max-content', '右侧工具栏容器宽度应随 Dock 放大一并伸缩');
+  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
+  const toolCapsule = blockFor(primitivesCss, '.canvas-controls .ui-tool-capsule');
+  assert.equal(toolCapsule.get('inline-size'), 'max-content', '胶囊背景宽度应随槽位放大一并伸缩');
+  assert.equal(toolCapsule.get('justify-items'), 'end', '右侧工具栏胶囊内元素向右对齐并向左放大');
+  const dockItem = blockFor(primitivesCss, '.canvas-controls .canvas-dock-item');
+  assert.equal(dockItem.get('transform-origin'), 'right center', '放大原点应在右侧居中以向左展开');
 });
