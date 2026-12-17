@@ -146,24 +146,31 @@ try {
     await b.wait(ready(0));
     assert.deepEqual(requests, ['/page-0']);
 
+    // 工作区标签条暂时隐藏（未发布变更，阿杰已验收）：界面无法切到需求文档标签，下面依赖标签切换的步骤在隐藏期内跳过；恢复标签条后改为 true。
+    const workspaceTabsVisible = false;
+    // 切回画布会重新挂载实时画板，因此 page-0 的请求次数比「未切走」多 1 次。
+    const page0Requests = workspaceTabsVisible ? 2 : 1;
+
     // 1. 100% 缩放切到需求文档标签：按 P5a 契约释放实时 iframe 预算并显示已捕获快照（不请求服务端快照），切回画布主动恢复实时画板
     const initialInstance = await pageValue(b, '/page-0', 'document.body.dataset.instance');
     assert.ok(initialInstance);
     // 等待 page-0 180ms 实时捕获完成后再切离画布。
     await delay(260);
-    await b.click('button[aria-label="新建标签页"]');
-    await b.wait('[role="menuitem"]');
-    await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
-      .find(item => item.textContent.includes('需求文档')).click());
-    await b.wait('#workspace-panel-canvas[inert]');
-    await waitFor(async () => !(await b.query('.board-live-frame')), '切离画布释放实时 iframe 预算');
-    assert.equal(await b.query(board(0) + ' img[data-content-state="snapshot"]'), true, '切离画布期间保留卸载前捕获快照');
-    assert.equal(b.networkRequests.filter(url => url.includes('/api/board-snapshot?id=page-0')).length, 0);
-    await delay(300);
-    await b.click('#workspace-tab-canvas');
-    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '100% 缩放切回画布标签');
+    if (workspaceTabsVisible) {
+      await b.click('button[aria-label="新建标签页"]');
+      await b.wait('[role="menuitem"]');
+      await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
+        .find(item => item.textContent.includes('需求文档')).click());
+      await b.wait('#workspace-panel-canvas[inert]');
+      await waitFor(async () => !(await b.query('.board-live-frame')), '切离画布释放实时 iframe 预算');
+      assert.equal(await b.query(board(0) + ' img[data-content-state="snapshot"]'), true, '切离画布期间保留卸载前捕获快照');
+      assert.equal(b.networkRequests.filter(url => url.includes('/api/board-snapshot?id=page-0')).length, 0);
+      await delay(300);
+      await b.click('#workspace-tab-canvas');
+      await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '100% 缩放切回画布标签');
+    }
     await b.wait(ready(0));
-    assert.equal(requests.filter(url => url === '/page-0').length, 2);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests);
     const restoredInstance = await pageValue(b, '/page-0', 'document.body.dataset.instance');
     assert.ok(restoredInstance);
 
@@ -173,13 +180,13 @@ try {
     await wheel(b, 0, 1 / 0.24);
     await b.wait(ready(0));
     assert.equal(await pageValue(b, '/page-0', 'document.body.dataset.instance'), restoredInstance);
-    assert.equal(requests.filter(url => url === '/page-0').length, 2);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests);
 
     // 3. 低缩放超过保活时间卸载 live iframe：已打开过的画板保留卸载前捕获快照（不空白），不触发后台快照重加载，冷相邻画板只渲染一次快照
     await wheel(b, 0, 0.24);
     await waitFor(async () => !(await b.query(board(0) + ' iframe')), '低缩放卸载实时画板', 4000);
     await waitFor(async () => Boolean(await b.query(board(1) + ' img[data-content-state="snapshot"]')), '冷相邻画板生成快照', 8000);
-    assert.equal(requests.filter(url => url === '/page-0').length, 2);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests);
     assert.equal(await b.query(board(0) + ' [data-content-state="loading"]'), false);
     assert.equal(await b.query(board(0) + ' [data-content-state="failed"]'), false);
     assert.equal(await b.evaluate(sel => (document.querySelector(sel)?.naturalWidth ?? 0) > 0,
@@ -188,17 +195,19 @@ try {
     // 4. 缩略快照态切换工作区标签页再切回：复用快照缓存，不后台触发页面或服务端快照加载
     const snapshotCalls = id => b.networkRequests.filter(url => url.includes('/api/board-snapshot?id=' + id)).length;
     const beforePan = snapshotCalls('page-1');
-    await b.click('button[aria-label="新建标签页"]');
-    await b.wait('[role="menuitem"]');
-    await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
-      .find(item => item.textContent.includes('需求文档')).click());
-    await b.wait('#workspace-panel-canvas[inert]');
-    await delay(500);
-    await b.click('#workspace-tab-canvas');
-    await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '切回画布标签');
+    if (workspaceTabsVisible) {
+      await b.click('button[aria-label="新建标签页"]');
+      await b.wait('[role="menuitem"]');
+      await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
+        .find(item => item.textContent.includes('需求文档')).click());
+      await b.wait('#workspace-panel-canvas[inert]');
+      await delay(500);
+      await b.click('#workspace-tab-canvas');
+      await waitFor(async () => !(await b.query('#workspace-panel-canvas[inert]')), '切回画布标签');
+    }
     await b.wait(board(1) + ' img[data-content-state="snapshot"]');
     assert.equal(snapshotCalls('page-1'), beforePan);
-    assert.equal(requests.filter(url => url === '/page-0').length, 2);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests);
     assert.equal(requests.filter(url => url === '/page-1').length, 1);
 
     // 5. 缩略快照态平移触发 deferred -> snapshot 切换：命中客户端缓存，不再请求服务端快照，不闪加载中
@@ -217,7 +226,7 @@ try {
     await b.evaluate(() => document.querySelector('[data-scene-order-id="extra"] .scene-nav-item').click());
     await b.wait('.canvas-plane[aria-label="附加 · 场景画布"]');
     await delay(300);
-    assert.equal(requests.filter(url => url === '/page-0').length, 2);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests);
     assert.equal(requests.filter(url => url === '/page-1').length, 1);
     assert.equal(snapshotCalls('page-1'), beforePan);
 
@@ -226,7 +235,7 @@ try {
     await b.wait('.canvas-plane[aria-label="流程 · 场景画布"]');
     await b.click('button[aria-label="聚焦当前页面"]');
     await b.wait(ready(0));
-    assert.equal(requests.filter(url => url === '/page-0').length, 3);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests + 1);
 
     const beforeReloadSrc = await b.evaluate(sel => document.querySelector(sel)?.src ?? null,
       board(0) + ' img[data-content-state="snapshot"]');
@@ -234,7 +243,7 @@ try {
     await b.wait('[role="menu"]');
     await b.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')]
       .find(item => item.textContent.includes('刷新当前画板')).click());
-    await waitFor(() => requests.filter(url => url === '/page-0').length === 4, '显式刷新正常加载');
+    await waitFor(() => requests.filter(url => url === '/page-0').length === page0Requests + 2, '显式刷新正常加载');
     await b.wait(ready(0));
     await wheel(b, 0, 0.24);
     await waitFor(async () => !(await b.query(board(0) + ' iframe')), '显式刷新后缩小卸载', 4000);
@@ -242,7 +251,7 @@ try {
       board(0) + ' img[data-content-state="snapshot"]');
     assert.ok(afterReloadSrc);
     assert.notEqual(afterReloadSrc, beforeReloadSrc, '显式刷新应同步更新客户端快照');
-    assert.equal(requests.filter(url => url === '/page-0').length, 4);
+    assert.equal(requests.filter(url => url === '/page-0').length, page0Requests + 2);
 
     // 8. App 容器画板快照（#62 回归防线）：从 live-scheduler.mjs 搬运冷/热入口快照渲染与蓝底像素断言
     await b.evaluate(() => document.querySelector('[data-scene-order-id="app"] .scene-nav-item').click());

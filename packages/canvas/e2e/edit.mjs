@@ -120,6 +120,8 @@ try {
     await b.wait(titleButton);
     const canvasTab = '#workspace-tab-canvas';
     const canvasPanel = '#workspace-panel-canvas';
+    // 工作区标签条暂时隐藏（未发布变更，阿杰已验收）：界面无法切到需求文档标签，依赖标签的断言在隐藏期内跳过；恢复标签条后改为 true。
+    const workspaceTabsVisible = false;
     const inspectorPanel = '#canvas-inspector';
     const statusHelp = '[data-slot="status-right"] ' + action('打开快捷键一览');
     const planeRect = () => b.evaluate(sel => document.querySelector(sel).getBoundingClientRect().toJSON(), plane);
@@ -154,7 +156,8 @@ try {
     await b.wait('#desktop-scenes[inert]');
     await b.click(menuTrigger);
     await b.wait('#desktop-scenes:not([inert])');
-    if (!smoke) {
+    // 标签条隐藏期内跳过「新建需求文档标签」全流程（标签条暂时隐藏）
+    if (!smoke && workspaceTabsVisible) {
       await b.click(action('新建标签页'));
       await selectMenuItem('需求文档');
       await b.wait(canvasPanel + '[inert]');
@@ -185,15 +188,16 @@ try {
     const configuredIcon = '[data-scene-order-id="secondary-flow"] [data-glyph="LockKeyhole"]';
     await b.wait(configuredIcon);
     await b.click('[data-scene-order-id="secondary-flow"] .scene-nav-item');
-    await b.wait(canvasTab + '[aria-selected="true"]');
+    // 画布主体就绪（标签条隐藏时不依赖 #workspace-tab-canvas）
+    await b.wait(canvasPanel + ':not([inert])');
     await b.wait(plane + '[aria-label="排序验证 · 场景画布"]');
     await b.click('[data-scene-order-id="checkout-flow"] .scene-nav-item');
     await b.wait(titleButton);
-    if (!smoke) {
+    if (!smoke && workspaceTabsVisible) {
       await b.click(action('关闭 本地需求'));
       assert.equal(await b.query('#workspace-tab-extension-1'), false);
     }
-    console.log('实测 场景菜单收放和跨标签切场景' + (smoke ? '' : '、Markdown 粘贴与本地读取、画布节点与相机及选中状态保留') + '、状态栏入口和按需检查器通过');
+    console.log('实测 场景菜单收放和跨标签切场景' + (smoke || !workspaceTabsVisible ? '' : '、Markdown 粘贴与本地读取、画布节点与相机及选中状态保留') + '、状态栏入口和按需检查器通过');
     let outsideBoard, titleRaw, addedRaw, editedRaw;
     if (!smoke) {
     await focusBoard();
