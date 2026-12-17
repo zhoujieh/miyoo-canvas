@@ -58,7 +58,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 .canvas-plane {
   position: relative; isolation: isolate; overflow: hidden; min-width: 0; min-height: 0;
   background-color: var(--workspace-canvas-background);
-  cursor: grab; touch-action: none;
+  cursor: default; touch-action: none;
 }
 .canvas-grid {
   position: absolute;
@@ -69,6 +69,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .flow-viewport { position: absolute; inset: 0; }
 .flow-viewport .react-flow { background: transparent; }
+.flow-viewport .react-flow__pane,
+.flow-viewport .react-flow__pane.draggable { cursor: inherit; }
 /* 空节点保留图坐标，离屏保活仅保留实例，均无需绘制内容。 */
 .flow-viewport .react-flow__node-board:empty { display: none; }
 .flow-viewport .canvas-board[inert] { content-visibility: hidden; contain: strict; height: 100%; }
@@ -82,8 +84,9 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .canvas-group-title[data-kind="group"] { top: calc(-1 * var(--spacing-sm)); }
 .canvas-plane[data-density="overview"] .canvas-group-title[data-kind="page"] { display: none; }
-.canvas-plane:active { cursor: grabbing; }
 .canvas-plane:focus-visible { outline: none; }
+.canvas-plane[data-space-pan] { cursor: grab; }
+.canvas-plane[data-space-pan]:active { cursor: grabbing; }
 .canvas-plane[data-space-pan]::after {
   content: ""; position: absolute; inset: 0; z-index: 4; cursor: grab;
 }

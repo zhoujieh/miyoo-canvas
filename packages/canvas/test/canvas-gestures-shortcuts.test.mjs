@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -227,4 +228,13 @@ test('N7：sanitizeCanvasZoomMessage 对非有限 dx/dy 归零并夹紧 factor �
     sanitizeCanvasZoomMessage({ type: 'canvas-zoom', x: 10, y: 20, deltaY: -120, deltaMode: 1, pageHeight: 800, dx: Infinity, dy: -4 }),
     { type: 'canvas-zoom', x: 10, y: 20, deltaY: -120, deltaMode: 1, pageHeight: 800, dx: 0, dy: -4 },
   );
+});
+
+test('#137 V 模式下画布默认保持箭头光标，仅按住空格平移时切换抓手并阻止 ReactFlow 面板覆盖', () => {
+  const workspaceCss = readFileSync(new URL('../src/workspace.css', import.meta.url), 'utf8');
+  assert.match(workspaceCss, /\.canvas-plane\s*\{[^}]*cursor:\s*default\s*;/);
+  assert.doesNotMatch(workspaceCss, /(?:^|\n)\.canvas-plane:active\s*\{\s*cursor:\s*grabbing;/);
+  assert.match(workspaceCss, /\.flow-viewport\s+\.react-flow__pane,\s*\.flow-viewport\s+\.react-flow__pane\.draggable\s*\{\s*cursor:\s*inherit;\s*\}/);
+  assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]\s*\{\s*cursor:\s*grab;\s*\}/);
+  assert.match(workspaceCss, /\.canvas-plane\[data-space-pan\]:active\s*\{\s*cursor:\s*grabbing;\s*\}/);
 });
