@@ -35,6 +35,7 @@ export const SCRIPTS = [
   { file: 'board-selection.mjs', tier: 'canvas' },
   { file: 'free-elements.mjs', tier: 'canvas' },
   { file: 'free-text-commit.mjs', tier: 'canvas' },
+  { file: 'free-text-typing.mjs', tier: 'canvas' },
   { file: 'fast-drag.mjs', tier: 'canvas' },
   { file: 'drag-release.mjs', tier: 'canvas' },
   { file: 'layout-save-recovery.mjs', tier: 'canvas' },

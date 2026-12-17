@@ -5,6 +5,7 @@ import { boardAlignment, boardDragPosition, snapBoardDrag } from './canvas-guide
 import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
+  clampFontSize,
   clampFreeText,
   computeAutoTextHeight,
   createFreeElementId,
@@ -220,11 +221,12 @@ export function useFreeElements({
       }
       const { text, truncated } = clampFreeText(nextText);
       const w = Number.isFinite(draft.w) ? draft.w : DEFAULT_FREE_TEXT_WIDTH;
-      const h = measureTextBoxHeight(text, w, 16, latestRef.current.area?.current);
+      const h = measureTextBoxHeight(text, w, draft.fontSize ?? 16, latestRef.current.area?.current);
       const outcome = await latestRef.current.history?.addElement({
         id,
         kind: 'text',
         ...(draft.scene ? { scene: draft.scene } : {}),
+        ...(Number.isFinite(draft.fontSize) && draft.fontSize !== 16 ? { fontSize: draft.fontSize } : {}),
         text,
       }, { x: draft.x, y: draft.y, w, h });
       if (outcome?.ok) {
@@ -250,6 +252,44 @@ export function useFreeElements({
       const outcome = await latestRef.current.history?.updateElement(id, changes, layoutPatch);
       if (outcome?.ok && truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
       else if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
+    }
+  }, []);
+
+  // 字号调整：新建草稿直接改草稿；已落盘文本走属性历史 updateElement（高度按新字号重算，撤销重做一致）。
+  // 连续点击合并为「最后一次目标值」串行应用，避免被「正在保存另一项修改」吞掉。
+  const fontJob = useRef({ running: false, next: null });
+  const setFontSize = useCallback(async (ids, value) => {
+    const size = clampFontSize(value);
+    const draft = latestRef.current.draftElement;
+    if (draft && ids.includes(draft.id)) {
+      setDraftElement(old => (old ? { ...old, fontSize: size } : old));
+      return;
+    }
+    const job = fontJob.current;
+    job.next = { ids, size };
+    if (job.running) return;
+    job.running = true;
+    try {
+      while (job.next) {
+        const { ids: targets, size: target } = job.next;
+        job.next = null;
+        for (const id of targets) {
+          const existing = (latestRef.current.scene?.elements ?? []).find(item => item.id === id);
+          if (!existing || existing.kind !== 'text' || (existing.fontSize ?? 16) === target) continue;
+          const h = measureTextBoxHeight(existing.text, existing.w, target, latestRef.current.area?.current);
+          let outcome = await latestRef.current.history?.updateElement(id, { fontSize: target }, { h });
+          // 上一项保存尚未结束（属性历史串行）：稍等重试，避免点击被吞。
+          for (let retry = 0; retry < 20 && outcome && !outcome.ok &&
+            outcome.diagnostics?.some(item => item.message === '正在保存另一项修改。'); retry++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
+            outcome = await latestRef.current.history?.updateElement(id, { fontSize: target }, { h });
+          }
+          if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+      }
+    } finally {
+      job.running = false;
     }
   }, []);
 
@@ -437,6 +477,7 @@ export function useFreeElements({
     editingElementId,
     draftElement,
     pasteNotice,
+    setFontSize,
     handlePointerDown,
     moveElementGesture,
     stopElementGesture,

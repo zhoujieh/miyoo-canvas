@@ -12,6 +12,7 @@ import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
 import { elementsInMarquee, mergePaintedScene } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
+import { FreeTextToolbar } from './free-text-toolbar';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
 import { capacity, liveSource } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
@@ -839,6 +840,18 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     () => mergePaintedScene(scene, preview, free.draftElement, elementPreview),
     [scene, preview, free.draftElement, elementPreview],
   );
+
+  // 字号工具条：选中的全是文本元素且非编辑态（新建草稿的编辑态除外）时显示；多选文本同时改字号；含图片/画板时不显示。
+  const toolbarTextIds = useMemo(() => {
+    if (!active || !selectedList.length) return [];
+    const draft = free.draftElement;
+    const elements = [...(paintedScene.elements ?? [])];
+    const picked = selectedList.map(id => elements.find(item => item.id === id));
+    if (!picked.every(item => item?.kind === 'text')) return [];
+    if (free.editingElementId && free.editingElementId !== draft?.id) return [];
+    return picked.map(item => item.id);
+  }, [active, selectedList, free.draftElement, free.editingElementId, paintedScene.elements]);
+  const toolbarFontSize = (paintedScene.elements ?? []).find(item => item.id === toolbarTextIds[0])?.fontSize ?? 16;
   const effectiveSelected = marquee ? marquee.selection : selectedList;
 
   return <>
@@ -893,6 +906,8 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       </BoardContext>
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
+      {toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
+        onChange={value => { void free.setFontSize(toolbarTextIds, value); }} />}
       <AgentElementGlowLayer targets={glowTargets} />
       <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
       {(boardMoves.notice || free.pasteNotice) && <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>}
