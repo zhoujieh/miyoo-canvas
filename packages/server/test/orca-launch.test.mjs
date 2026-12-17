@@ -5,16 +5,29 @@ import path from 'node:path';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 import { expectedOrcaAgentId } from '../src/agents.mjs';
-import { readAgentSessions } from '../src/agent-sessions.mjs';
+import { buildBudgetedLaunchChangePrompt } from '../src/agent-launch-api.mjs';
+import { AGENT_SESSIONS_FILENAME, readAgentSessions } from '../src/agent-sessions.mjs';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
 import {
   formatSceneChatTitle,
   parseAgentModelsPayload,
   parseInstalledAgentsPayload,
   parseLaunchSessionPayload,
+  VALID_ORCA_EFFORT_RE,
+  VALID_ORCA_MODEL_RE,
+  VALID_ORCA_OPERATION_RE,
 } from '../src/orca-launch.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
+
+async function fetchPageToken(origin, slug) {
+  const res = await fetch(`${origin}/${slug}/`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html);
+  assert.ok(match, '主画布 HTML 应注入 64 hex 页面令牌');
+  return match[1];
+}
 
 test('#101 orca-launch 解析器：已安装 Agent、动态模型与思考深度、启动回执及场景标题格式化', () => {
   const installed = parseInstalledAgentsPayload({
@@ -329,10 +342,39 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
     assert.equal(modBody.ok, true);
     assert.equal(modBody.models[0].id, 'gemini-4-neon');
 
-    // 3. 拒绝非法字段
+    // 3. 拒绝非法字段（带合法同源 Origin + 页面令牌）
+    const pageToken = await fetchPageToken(app.origin, app.slug);
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Origin: app.origin,
+      'X-Miyoo-Page-Token': pageToken,
+    };
+
+    // S4: 缺 Origin / 带 x-miyoo-agent / 缺页面令牌均应被拒（403）
+    const noOriginRes = await fetch(`${base}/api/agents/sessions/launch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': pageToken },
+      body: JSON.stringify({ agent: 'antigravity' }),
+    });
+    assert.equal(noOriginRes.status, 403);
+
+    const agentHeaderRes = await fetch(`${base}/api/agents/sessions/launch`, {
+      method: 'POST',
+      headers: { ...authHeaders, 'X-Miyoo-Agent': 'rogue-agent' },
+      body: JSON.stringify({ agent: 'antigravity' }),
+    });
+    assert.equal(agentHeaderRes.status, 403);
+
+    const noTokenRes = await fetch(`${base}/api/agents/sessions/launch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: app.origin },
+      body: JSON.stringify({ agent: 'antigravity' }),
+    });
+    assert.equal(noTokenRes.status, 403);
+
     const badRes = await fetch(`${base}/api/agents/sessions/launch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ agent: 'antigravity', sessionId: 'forged' }),
     });
     assert.equal(badRes.status, 422);
@@ -341,7 +383,7 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
     failNextWithOp = true;
     const retryErrRes = await fetch(`${base}/api/agents/sessions/launch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders,
       body: JSON.stringify({ agent: 'antigravity', model: 'gemini-4-neon', effort: 'high' }),
     });
     assert.equal(retryErrRes.status, 502);
@@ -363,8 +405,8 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
       clientLaunchId: 'client-launch-key-001',
     });
     const [r1, r2] = await Promise.all([
-      fetch(`${base}/api/agents/sessions/launch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: launchReqBody }),
-      fetch(`${base}/api/agents/sessions/launch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: launchReqBody }),
+      fetch(`${base}/api/agents/sessions/launch`, { method: 'POST', headers: authHeaders, body: launchReqBody }),
+      fetch(`${base}/api/agents/sessions/launch`, { method: 'POST', headers: authHeaders, body: launchReqBody }),
     ]);
     assert.equal(r1.status, 200);
     assert.equal(r2.status, 200);
@@ -429,9 +471,14 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
     });
     const nonOrcaCat = await (await fetch(`${nonOrcaApp.origin}/${nonOrcaApp.slug}/api/agents/orca-catalog`)).json();
     assert.equal(nonOrcaCat.available, false);
+    const nonOrcaToken = await fetchPageToken(nonOrcaApp.origin, nonOrcaApp.slug);
     const nonOrcaLaunch = await fetch(`${nonOrcaApp.origin}/${nonOrcaApp.slug}/api/agents/sessions/launch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: nonOrcaApp.origin,
+        'X-Miyoo-Page-Token': nonOrcaToken,
+      },
       body: JSON.stringify({ agent: 'claude' }),
     });
     assert.equal(nonOrcaLaunch.status, 422);
@@ -442,4 +489,119 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
     await nonOrcaApp?.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('S3 & N5: launch 拒绝 - 开头参数注入并剥离错误消息中的 Command failed 与本机绝对路径', async t => {
+  assert.equal(VALID_ORCA_MODEL_RE.test('-foo'), false);
+  assert.equal(VALID_ORCA_MODEL_RE.test('--worktree'), false);
+  assert.equal(VALID_ORCA_EFFORT_RE.test('-high'), false);
+  assert.equal(VALID_ORCA_EFFORT_RE.test('--worktree'), false);
+  assert.equal(VALID_ORCA_OPERATION_RE.test('-op'), false);
+  assert.equal(VALID_ORCA_OPERATION_RE.test('--worktree'), false);
+
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-s3-n5-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  await mkdir(projectDir, { recursive: true });
+
+  let execCalls = 0;
+  const adapter = createOrcaHostAdapter({
+    execFileImpl: async (_bin, args) => {
+      execCalls += 1;
+      if (args[0] === 'worktree' && args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { worktrees: [{ id: `id:repo::${projectDir}`, path: projectDir }] } }), stderr: '' };
+      }
+      const err = new Error(`Command failed: orca agent launch --worktree id:repo::${projectDir}\nLaunch failed at ${projectDir}/canvas/changes.json`);
+      err.stderr = `Launch failed at ${projectDir}/canvas/changes.json`;
+      throw err;
+    },
+  });
+
+  assert.equal((await adapter.launchSession({ projectDir, agent: 'claude', model: '--worktree' })).code, 'INVALID_MODEL');
+  assert.equal((await adapter.launchSession({ projectDir, agent: 'claude', model: 'sonnet', effort: '-foo' })).code, 'INVALID_EFFORT');
+  assert.equal((await adapter.launchSession({ projectDir, agent: 'claude', retryLaunch: '--worktree' })).code, 'INVALID_RETRY_LAUNCH');
+  assert.equal(execCalls, 0, '非法 - 开头参数不得触发 Orca CLI 子进程');
+
+  const failed = await adapter.launchSession({ projectDir, agent: 'claude' });
+  assert.equal(failed.ok, false);
+  assert.doesNotMatch(failed.message, /Command failed:/);
+  assert.doesNotMatch(failed.message, new RegExp(projectDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+});
+
+test('S2 & S8: 登记表损坏时 launch 仍返回 200+registered:false 且按 clientLaunchId 防重复建废会话；首轮 prompt 超预算不截断条目', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-s2-s8-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  // S8: 预算内逐条累加，超出预算的条目不进入 prompt 也不进入本次批次
+  const items = [
+    { id: 'c1', kind: 'comment', sceneId: 'b1', sceneTitle: '首页', text: 'A'.repeat(240) },
+    { id: 'c2', kind: 'comment', sceneId: 'b1', sceneTitle: '首页', text: 'B'.repeat(240) },
+    { id: 'c3', kind: 'comment', sceneId: 'b1', sceneTitle: '首页', text: 'C'.repeat(240) },
+  ];
+  const singlePrompt = buildBudgetedLaunchChangePrompt({ projectName: '测试', items: [items[0]] });
+  const budgetForOne = [...singlePrompt.prompt].length + 10;
+  const budgeted = buildBudgetedLaunchChangePrompt({ projectName: '测试', items, maxChars: budgetForOne });
+  assert.equal(budgeted.includedItems.length, 1);
+  assert.equal(budgeted.omittedItems.length, 2);
+  assert.match(budgeted.prompt, /A{10,}/);
+  assert.doesNotMatch(budgeted.prompt, /B{10,}/);
+
+  // S2: 破坏 agent-sessions.json（缺少 schema 导致 upsertAgentSession 抛错），验证不重复建废会话
+  await writeFile(path.join(projectDir, 'canvas', 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: 'S2 测试',
+    scenes: [{ id: 'cart', title: '购物车', source: { kind: 'placeholder' } }],
+  }, null, 2));
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: 'S2 测试',
+  }, null, 2));
+  await writeFile(path.join(profileDir, AGENT_SESSIONS_FILENAME), JSON.stringify({ broken: true }), 'utf8');
+
+  let launchCount = 0;
+  const createdSid = 'orca_session_id:99999999-1111-4222-8333-444444444499';
+  const app = await start({
+    project: projectDir,
+    profile: profileDir,
+    port: 0,
+    hostAdapter: {
+      name: 'orca',
+      async getLaunchCapability() { return { available: true, reason: null, agents: [{ id: 'claude', name: 'Claude', isDefault: true }] }; },
+      async launchSession() {
+        launchCount += 1;
+        return { ok: true, available: true, sessionId: createdSid, requestId: 'req-s2' };
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const pageToken = await fetchPageToken(app.origin, app.slug);
+  const headers = {
+    'Content-Type': 'application/json',
+    Origin: app.origin,
+    'X-Miyoo-Page-Token': pageToken,
+  };
+  const body = JSON.stringify({ agent: 'claude', clientLaunchId: 's2-dedup-key-1' });
+
+  const first = await fetch(`${app.origin}/${app.slug}/api/agents/sessions/launch`, { method: 'POST', headers, body });
+  assert.equal(first.status, 200);
+  const firstJson = await first.json();
+  assert.equal(firstJson.ok, true);
+  assert.equal(firstJson.launched, true);
+  assert.equal(firstJson.registered, false);
+  assert.equal(firstJson.agent?.launching, true, '登记失败时会话仍保留在内存占位中');
+  assert.equal(launchCount, 1);
+
+  // 用同一 clientLaunchId 重试 -> 命中缓存，不得再次调用 launchSession
+  const second = await fetch(`${app.origin}/${app.slug}/api/agents/sessions/launch`, { method: 'POST', headers, body });
+  assert.equal(second.status, 200);
+  const secondJson = await second.json();
+  assert.equal(secondJson.registered, false);
+  assert.equal(launchCount, 1, '重试不得重复创建废会话');
 });

@@ -16,6 +16,7 @@ import {
 import { collectBoundAgents, expectedOrcaAgentId, extractOrcaSessionTitle } from './host-wakeup.mjs';
 import { createAgentLaunchHandlers } from './agent-launch-api.mjs';
 import { handleAgents } from './agents.mjs';
+import { assertBrowserWriteAuthorized } from './changes.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 
 const MAX_BODY_BYTES = 16 * 1024;
@@ -30,19 +31,17 @@ class SessionApiError extends Error {
 }
 
 function assertWriteOrigin(request, origin, { verifyPageToken } = {}) {
-  if (request.headers.origin !== undefined && request.headers.origin !== origin) {
-    throw new SessionApiError(403, 'ORIGIN_FORBIDDEN', 'Origin 不匹配');
-  }
-  const fetchSite = request.headers['sec-fetch-site'];
-  if (fetchSite !== undefined && fetchSite !== 'same-origin') {
-    throw new SessionApiError(403, 'CROSS_SITE_FORBIDDEN', '禁止跨站调用会话管理接口');
-  }
-  const pageToken = request.headers['x-miyoo-page-token'];
-  const hasBrowserSignals = fetchSite !== undefined || request.headers.referer !== undefined;
-  if (typeof verifyPageToken === 'function' && (hasBrowserSignals || pageToken !== undefined)) {
-    if (typeof pageToken !== 'string' || !verifyPageToken(pageToken)) {
-      throw new SessionApiError(403, 'PAGE_TOKEN_INVALID', '缺少或无效的画布页面令牌');
+  try {
+    assertBrowserWriteAuthorized(request, origin, {
+      forbidAgentHeader: true,
+      verifyPageToken,
+      requirePageToken: true,
+    });
+  } catch (error) {
+    if (Number.isInteger(error?.status) && typeof error?.code === 'string') {
+      throw new SessionApiError(error.status, error.code, error.message);
     }
+    throw error;
   }
 }
 
@@ -103,6 +102,7 @@ export function createProjectAgentSessionsBridge({
   projectId,
   agentRegistry,
   hostAdapter,
+  directManager = null,
   broadcastAgents,
   presenceHub = null,
   notifyChangesUpdated = null,
@@ -112,27 +112,61 @@ export function createProjectAgentSessionsBridge({
   let candidateCache = new Map();
   let candidateFetchedAt = 0;
   const launchingSessions = new Map();
+  const launchingTimers = new Map();
+
+  function clearLaunchingTimer(sid) {
+    const timer = launchingTimers.get(sid);
+    if (timer) {
+      clearTimeout(timer);
+      launchingTimers.delete(sid);
+    }
+  }
 
   function pruneLaunching(liveCandidates = []) {
     const now = Date.now();
     const liveSids = new Set(
       liveCandidates.map(item => normalizeOrcaSessionId(item?.sessionId)).filter(Boolean),
     );
+    let removed = false;
     for (const [sid, info] of launchingSessions.entries()) {
       if (!info || info.expiresAt <= now || liveSids.has(sid)) {
         launchingSessions.delete(sid);
+        clearLaunchingTimer(sid);
+        removed = true;
       }
     }
+    return removed;
   }
 
   function markLaunching(sessionId, meta = {}) {
     const sid = normalizeOrcaSessionId(sessionId);
     if (!sid) return;
+    const now = Date.now();
+    const expiresAt = Number.isFinite(meta.expiresAt) ? meta.expiresAt : (now + 45_000);
     launchingSessions.set(sid, {
-      startedAt: Date.now(),
-      expiresAt: Date.now() + 45_000,
+      startedAt: now,
       ...meta,
+      expiresAt,
     });
+    clearLaunchingTimer(sid);
+    const delayMs = Math.max(1, expiresAt - now + 10);
+    const timer = setTimeout(() => {
+      launchingTimers.delete(sid);
+      const removed = pruneLaunching(agentRegistry.listRoutingCandidates());
+      if (removed) {
+        broadcastAgents?.(snapshot());
+      }
+    }, delayMs);
+    timer.unref?.();
+    launchingTimers.set(sid, timer);
+  }
+
+  function close() {
+    for (const timer of launchingTimers.values()) {
+      clearTimeout(timer);
+    }
+    launchingTimers.clear();
+    launchingSessions.clear();
   }
 
   async function reloadDoc() {
@@ -262,6 +296,7 @@ export function createProjectAgentSessionsBridge({
     profileDir,
     projectId,
     hostAdapter,
+    directManager,
     presenceHub,
     notifyChangesUpdated,
     reloadDoc,
@@ -281,6 +316,8 @@ export function createProjectAgentSessionsBridge({
     listRoutingCandidates,
     refreshFromOrca,
     pruneOrphans,
+    markLaunching,
+    close,
     async handleSessionRoute(request, subpath, origin, { verifyPageToken } = {}) {
       try {
         if (subpath === '/api/agents/orca-catalog') {

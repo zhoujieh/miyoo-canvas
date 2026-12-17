@@ -328,6 +328,10 @@ export async function autoBindSessionGroup({
     profileDir,
     projectId,
     mutator: current => {
+      const existingOwner = current.groups[groupKey];
+      if (existingOwner && current.sessions[existingOwner]) {
+        return false;
+      }
       current.sessions[sessionId] = mergeSessionRecord(current.sessions[sessionId], {
         sessionId,
         agentId: agentId || expectedOrcaAgentId(sessionId),
@@ -337,11 +341,8 @@ export async function autoBindSessionGroup({
         effort,
         label,
       }, now);
-      const existingOwner = current.groups[groupKey];
-      if (!existingOwner || !current.sessions[existingOwner]) {
-        current.groups[groupKey] = sessionId;
-        didBind = true;
-      }
+      current.groups[groupKey] = sessionId;
+      didBind = true;
     },
   });
   return { bound: didBind, doc };
@@ -459,6 +460,35 @@ export async function markSessionProtocolSent({
   });
 }
 
+export async function clearSessionProtocolSent({
+  projectDir,
+  profileDir,
+  projectId,
+  sessionId: rawSessionId,
+  now = new Date().toISOString(),
+}) {
+  const sessionId = normalizeOrcaSessionId(rawSessionId);
+  if (!sessionId || !profileDir) return null;
+  return mutateAgentSessions({
+    projectDir,
+    profileDir,
+    projectId,
+    mutator: doc => {
+      const existing = doc.sessions?.[sessionId];
+      const hasTopFlag = Boolean(doc.protocolSent?.[sessionId]);
+      const hasSessionFlag = Boolean(existing?.protocolSent);
+      if (!hasTopFlag && !hasSessionFlag) return false;
+      if (doc.protocolSent && Object.hasOwn(doc.protocolSent, sessionId)) {
+        delete doc.protocolSent[sessionId];
+      }
+      if (existing) {
+        existing.protocolSent = false;
+        existing.lastActiveAt = now;
+      }
+    },
+  });
+}
+
 /**
  * 清理 `agent-sessions.json` 中已删除分组的孤儿绑定及指向不存在会话的绑定。
  */
@@ -544,6 +574,8 @@ export function mergeAgentsWithSessions({
     else extraNoSession.push(entry);
   }
 
+  const hasOrcaSnapshot = orcaSessionMeta instanceof Map && orcaSessionMeta.size > 0;
+
   for (const persisted of Object.values(doc.sessions ?? {})) {
     if (!persisted?.sessionId) continue;
     const sid = normalizeOrcaSessionId(persisted.sessionId);
@@ -573,6 +605,7 @@ export function mergeAgentsWithSessions({
       model: persisted.model ?? null,
       effort: persisted.effort ?? null,
       groupIds,
+      inOrcaSessions: hasOrcaSnapshot ? Boolean(orcaMeta) : (orcaMeta ? true : null),
       sessionTitle: title,
       orcaState: orcaMeta?.state ?? (isLaunching ? (rawLaunching.hasPrompt ? 'thinking' : 'starting') : null),
       lastBoardId: isLaunching ? (rawLaunching.boardId ?? null) : null,
@@ -582,6 +615,41 @@ export function mergeAgentsWithSessions({
       connectedAt: persisted.createdAt ?? null,
       ...(includeSessionId ? { sessionId: sid } : {}),
     });
+  }
+
+  if (launchingSessions instanceof Map) {
+    for (const [rawSid, rawLaunching] of launchingSessions.entries()) {
+      const sid = normalizeOrcaSessionId(rawSid);
+      if (!sid || bySessionId.has(sid) || !rawLaunching || rawLaunching.expiresAt <= nowMs) continue;
+      const agentId = rawLaunching.agentId || expectedOrcaAgentId(sid);
+      const provider = rawLaunching.provider ?? null;
+      const title = rawLaunching.label ?? provider ?? agentId;
+      bySessionId.set(sid, {
+        agentId,
+        agentType: provider,
+        name: title,
+        color: pickColor(agentId),
+        canWake: true,
+        connectionMode: 'orca-direct',
+        launching: true,
+        working: true,
+        action: rawLaunching.hasPrompt ? 'thinking' : 'starting',
+        origin: 'canvas',
+        provider,
+        model: rawLaunching.model ?? null,
+        effort: rawLaunching.effort ?? null,
+        groupIds: rawLaunching.sceneId ? [rawLaunching.sceneId] : [],
+        inOrcaSessions: true,
+        sessionTitle: title,
+        orcaState: rawLaunching.hasPrompt ? 'thinking' : 'starting',
+        lastBoardId: rawLaunching.boardId ?? null,
+        lastSceneId: rawLaunching.sceneId ?? null,
+        recentBoardIds: [],
+        recentSceneIds: [],
+        connectedAt: rawLaunching.startedAt ? new Date(rawLaunching.startedAt).toISOString() : null,
+        ...(includeSessionId ? { sessionId: sid } : {}),
+      });
+    }
   }
 
   return [...bySessionId.values(), ...extraNoSession];

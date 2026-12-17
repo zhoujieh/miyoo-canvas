@@ -36,6 +36,7 @@ export function releaseQueuedBatchesForAgent(batches, agentId, now) {
 export function applyExpiredUnackedUnlock(doc, {
   now = new Date().toISOString(),
   unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
+  directManager = defaultOrcaDirectManager,
 } = {}) {
   if (!doc || typeof doc !== 'object' || !Number.isFinite(unackedTimeoutMs) || unackedTimeoutMs <= 0) {
     return { changed: false, doc, unlockedBatchIds: [], unlockedItemIds: [], notice: null };
@@ -49,7 +50,7 @@ export function applyExpiredUnackedUnlock(doc, {
   const expiredIds = new Set();
   for (const batch of doc.batches ?? []) {
     if (!batch || batch.status !== 'notified') continue;
-    if (defaultOrcaDirectManager.isActiveBatch(batch.batchId)) continue;
+    if (directManager?.isActiveBatch?.(batch.batchId)) continue;
     if (batch.agentId && ackedAgentIds.has(batch.agentId)) continue;
     const frozenTs = Date.parse(batch.frozenAt ?? batch.updatedAt ?? '');
     const releasedTs = Date.parse(batch.queueReleasedAt ?? '');
@@ -223,13 +224,14 @@ export async function reconcileAndUnlockChanges(deps, {
   now,
   unackedTimeoutMs,
   presenceHub,
+  directManager = defaultOrcaDirectManager,
 } = {}) {
   if (!changesRes?.data) return { changesRes, autoUnlockedNotice: null };
   if (changesRes.data.projectId !== projectId) {
     deps.reject(403, 'PROJECT_MISMATCH', 'changes.json 所属项目与工作区不一致');
   }
   const checkStale = deps.reconcileInFlightDoc(changesRes.data, { serverInstanceId });
-  const checkExpired = applyExpiredUnackedUnlock(checkStale.doc, { now, unackedTimeoutMs });
+  const checkExpired = applyExpiredUnackedUnlock(checkStale.doc, { now, unackedTimeoutMs, directManager });
   if (!checkStale.changed && !checkExpired.changed) {
     reconcileZombiePresence(presenceHub, changesRes.data);
     return { changesRes, autoUnlockedNotice: null };
@@ -241,7 +243,7 @@ export async function reconcileAndUnlockChanges(deps, {
     projectId,
     mutator: current => {
       const r1 = deps.reconcileInFlightDoc(current, { serverInstanceId }).doc;
-      const r2 = applyExpiredUnackedUnlock(r1, { now, unackedTimeoutMs });
+      const r2 = applyExpiredUnackedUnlock(r1, { now, unackedTimeoutMs, directManager });
       if (r2.changed) {
         autoUnlockedNotice = r2.notice;
         unlockedBatches = r2.unlockedBatchIds;

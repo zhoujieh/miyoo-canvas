@@ -11,6 +11,7 @@ import {
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
 import {
   formatSceneChatTitle,
+  MAX_LAUNCH_PROMPT_CHARS,
   VALID_ORCA_AGENT_RE,
   VALID_ORCA_EFFORT_RE,
   VALID_ORCA_MODEL_RE,
@@ -46,28 +47,53 @@ function isDeliverableItem(item) {
 }
 
 /**
- * 为新建会话首轮 `--prompt` 生成自然中文修改单摘要：
- * - 展开全部条目详情（含用户标注边界说明），既支持自动挂载 MCP 的会话接单回报，
- *   也支持免 MCP 会话直接完成修改并回复；
+ * 按 MAX_LAUNCH_PROMPT_CHARS 预算逐条累加，为新建会话首轮 `--prompt` 生成自然中文修改单摘要：
+ * - 超出预算的条目不进入本次 prompt 与冻结批次（留在待发送，绝不静默截断后标成处理中）；
  * - 绝不包含 batchId、agentId、payloadHash 或 changes.json 文件路径。
  */
-export function buildLaunchChangePrompt({ projectName = null, items = [] } = {}) {
+export function buildBudgetedLaunchChangePrompt({
+  projectName = null,
+  items = [],
+  maxChars = MAX_LAUNCH_PROMPT_CHARS,
+} = {}) {
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
-  if (!list.length) return null;
-  const sharedGuidances = list
-    .filter(item => item.kind === 'style' && (item.scopeMode === 'rule' || item.scopeMode === 'fallback'))
-    .map(item => buildSharedStyleGuidance(item))
-    .filter(Boolean);
-  const directText = formatWakeupBatchMessage({
-    projectName,
-    frozenItems: list,
-    sharedGuidances,
-    isReminder: false,
-    protocolSent: false,
-    connectionMode: 'orca-direct',
-  });
+  if (!list.length) return { prompt: null, includedItems: [], omittedItems: [] };
+  const budget = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : MAX_LAUNCH_PROMPT_CHARS;
   const mcpHint = '若当前会话已挂载 MiYoo MCP 工具（查找 <mcp_servers> 中 miyoo-canvas 开头的服务器名），请调用 miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes 领取并逐项回报进度；若未挂载 MCP，请直接完成上述修改并回复一句做了什么。';
-  return directText.replace(/改完回复一句做了什么。$/, mcpHint);
+  const render = subset => {
+    const sharedGuidances = subset
+      .filter(item => item.kind === 'style' && (item.scopeMode === 'rule' || item.scopeMode === 'fallback'))
+      .map(item => buildSharedStyleGuidance(item))
+      .filter(Boolean);
+    const directText = formatWakeupBatchMessage({
+      projectName,
+      frozenItems: subset,
+      sharedGuidances,
+      isReminder: false,
+      protocolSent: false,
+      connectionMode: 'orca-direct',
+    });
+    return directText.replace(/改完回复一句做了什么。$/, mcpHint);
+  };
+
+  const includedItems = [];
+  let prompt = null;
+  for (const item of list) {
+    const candidateItems = [...includedItems, item];
+    const candidatePrompt = render(candidateItems);
+    if ([...candidatePrompt].length <= budget) {
+      includedItems.push(item);
+      prompt = candidatePrompt;
+    } else {
+      break;
+    }
+  }
+  const omittedItems = list.slice(includedItems.length);
+  return { prompt, includedItems, omittedItems };
+}
+
+export function buildLaunchChangePrompt({ projectName = null, items = [], maxChars = MAX_LAUNCH_PROMPT_CHARS } = {}) {
+  return buildBudgetedLaunchChangePrompt({ projectName, items, maxChars }).prompt;
 }
 
 function createLaunchedReceiptAdapter({ baseAdapter, launchRes }) {
@@ -98,6 +124,7 @@ export function createAgentLaunchHandlers({
   profileDir,
   projectId,
   hostAdapter,
+  directManager = null,
   presenceHub = null,
   notifyChangesUpdated = null,
   reloadDoc,
@@ -111,11 +138,15 @@ export function createAgentLaunchHandlers({
 }) {
   const inflightByClientKey = new Map();
   const completedByClientKey = new Map();
+  const launchedByClientKey = new Map();
 
   function pruneDedupCache() {
     const now = Date.now();
     for (const [key, entry] of completedByClientKey.entries()) {
       if (entry.expiresAt <= now) completedByClientKey.delete(key);
+    }
+    for (const [key, entry] of launchedByClientKey.entries()) {
+      if (entry.expiresAt <= now) launchedByClientKey.delete(key);
     }
   }
 
@@ -189,7 +220,7 @@ export function createAgentLaunchHandlers({
     };
   }
 
-  async function executeLaunch(body) {
+  async function executeLaunch(body, { clientLaunchId = null } = {}) {
     if (typeof hostAdapter?.launchSession !== 'function') {
       return {
         status: 422,
@@ -265,11 +296,16 @@ export function createAgentLaunchHandlers({
       }
     }
 
-    const prompt = targetItems.length > 0
-      ? buildLaunchChangePrompt({ projectName, items: targetItems })
-      : null;
+    const {
+      prompt,
+      includedItems: budgetedItems,
+      omittedItems,
+    } = targetItems.length > 0
+      ? buildBudgetedLaunchChangePrompt({ projectName, items: targetItems })
+      : { prompt: null, includedItems: [], omittedItems: [] };
 
-    const launchRes = await hostAdapter.launchSession({
+    const cachedLaunch = clientLaunchId ? launchedByClientKey.get(clientLaunchId) : null;
+    const launchRes = cachedLaunch?.launchRes ?? await hostAdapter.launchSession({
       projectDir,
       agent,
       model,
@@ -293,6 +329,13 @@ export function createAgentLaunchHandlers({
       };
     }
 
+    if (clientLaunchId && !cachedLaunch) {
+      launchedByClientKey.set(clientLaunchId, {
+        launchRes,
+        expiresAt: Date.now() + LAUNCH_DEDUP_TTL_MS,
+      });
+    }
+
     const sessionId = normalizeOrcaSessionId(launchRes.sessionId);
     if (!sessionId) {
       return {
@@ -309,31 +352,43 @@ export function createAgentLaunchHandlers({
     const agentId = expectedOrcaAgentId(sessionId);
     const sceneChatTitle = groupId && groupTitle ? formatSceneChatTitle(groupTitle) : null;
     const initialLabel = sceneChatTitle || sanitizeDisplayName(agent, 40) || agent;
-    const effectiveBoardId = boardId || targetItems[0]?.sceneId || null;
+    const effectiveBoardId = boardId || budgetedItems[0]?.sceneId || targetItems[0]?.sceneId || null;
 
     // 写入独立会话登记表 agent-sessions.json（绝不写 profile.json）
+    // 若登记失败，仍保留已建会话在内存中并返回 200 + registered: false，防止重试重复建废会话。
+    let registered = true;
+    let registrationError = null;
     if (profileDir) {
-      await upsertAgentSession({
-        projectDir,
-        profileDir,
-        projectId,
-        session: {
-          sessionId,
-          agentId,
-          origin: 'canvas',
-          provider: agent,
-          model,
-          effort,
-          label: initialLabel,
-          protocolSent: Boolean(prompt),
-        },
-        bindGroupId: groupId,
-      });
-      await reloadDoc();
+      try {
+        await upsertAgentSession({
+          projectDir,
+          profileDir,
+          projectId,
+          session: {
+            sessionId,
+            agentId,
+            origin: 'canvas',
+            provider: agent,
+            model,
+            effort,
+            label: initialLabel,
+            protocolSent: false,
+          },
+          bindGroupId: groupId,
+        });
+        await reloadDoc();
+      } catch {
+        registered = false;
+        registrationError = '会话已创建，但写入本机会话登记表失败';
+      }
     }
 
     // 立即登记「启动中/思考中」内存占位并广播，消除 5-10 秒真空期
     markLaunching?.(sessionId, {
+      agentId,
+      provider: agent,
+      model,
+      effort,
       startedAt: Date.now(),
       expiresAt: Date.now() + LAUNCHING_PLACEHOLDER_TTL_MS,
       hasPrompt: Boolean(prompt),
@@ -364,7 +419,7 @@ export function createAgentLaunchHandlers({
 
     let dispatched = false;
     let dispatchError = null;
-    if (prompt && targetItems.length > 0) {
+    if (prompt && budgetedItems.length > 0) {
       try {
         const freshSheet = await loadChangeSheet({
           projectDir,
@@ -372,6 +427,7 @@ export function createAgentLaunchHandlers({
           connectedAgents: listRoutingCandidates(),
           hostAdapter,
           presenceHub,
+          ...(directManager ? { directManager } : {}),
         });
         const receiptAdapter = createLaunchedReceiptAdapter({ baseAdapter: hostAdapter, launchRes });
         const notifyRes = await notifyChanges({
@@ -381,13 +437,14 @@ export function createAgentLaunchHandlers({
           body: {
             projectId: freshSheet.projectId,
             targetAgentId: agentId,
-            itemIds: targetItems.map(item => item.id),
+            itemIds: budgetedItems.map(item => item.id),
             ...(serviceId ? { serviceId } : {}),
           },
           connectedAgents: listRoutingCandidates(),
           hostAdapter: receiptAdapter,
           presenceHub,
           onMutated: notifyChangesUpdated,
+          ...(directManager ? { directManager } : {}),
         });
         dispatched = Boolean(notifyRes?.ok);
         notifyChangesUpdated?.();
@@ -405,8 +462,11 @@ export function createAgentLaunchHandlers({
       body: {
         ok: true,
         launched: true,
+        registered,
+        ...(registrationError ? { registrationError } : {}),
         dispatched,
         ...(dispatchError ? { dispatchError } : {}),
+        ...(omittedItems.length > 0 ? { omittedItemCount: omittedItems.length } : {}),
         agent: createdAgent,
         ...nextSnap,
       },
@@ -442,7 +502,7 @@ export function createAgentLaunchHandlers({
       if (inflight) return inflight;
     }
 
-    const promise = executeLaunch(body)
+    const promise = executeLaunch(body, { clientLaunchId })
       .then(response => {
         if (clientLaunchId && response.status === 200 && response.body?.ok) {
           completedByClientKey.set(clientLaunchId, {

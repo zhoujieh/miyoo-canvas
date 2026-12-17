@@ -1,4 +1,8 @@
-import { createConcurrencyLimiter, normalizeOrcaSessionId } from './orca-workspace.mjs';
+import {
+  createConcurrencyLimiter,
+  normalizeOrcaSessionId,
+  sanitizeOrcaCliErrorMessage,
+} from './orca-workspace.mjs';
 
 export const ORCA_DIRECT_WAIT_TIMEOUT_SEC = 600;
 export const ORCA_DIRECT_MAX_WAIT_ROUNDS = 12;
@@ -14,8 +18,9 @@ function buildDirectFailureMessage(state, rawMessage = null) {
   if (state === 'unproven') {
     return '无法确认该会话是否处理了本次消息，修改已退回「待发送」，请改发或改绑场景';
   }
-  return rawMessage
-    ? `直发等待未成功完成（${rawMessage}），修改已退回「待发送」，请改发或改绑场景`
+  const cleanMsg = sanitizeOrcaCliErrorMessage(rawMessage ?? '', 160);
+  return cleanMsg
+    ? `直发等待未成功完成（${cleanMsg}），修改已退回「待发送」，请改发或改绑场景`
     : '直发等待未成功完成，修改已退回「待发送」，请改发其他会话或改绑场景';
 }
 
@@ -35,8 +40,12 @@ export function createOrcaDirectManager({
   const activeBySession = new Map();
   const queueBySession = new Map();
   const activeBatchIds = new Set();
+  const queuedBatchIds = new Set();
   const inFlightPromises = new Set();
-  const waitLimiter = createConcurrencyLimiter(maxConcurrentWaits);
+  const waitLimiter = createConcurrencyLimiter(maxConcurrentWaits, {
+    maxQueueSize: 64,
+    queueTimeoutMs: 0,
+  });
   let closed = false;
 
   function trackPromise(promise) {
@@ -55,8 +64,9 @@ export function createOrcaDirectManager({
     const nextEntry = queue.shift();
     if (!queue.length) queueBySession.delete(sessionKey);
     if (nextEntry) {
+      queuedBatchIds.delete(nextEntry.batchId);
       const controller = new AbortController();
-      activeBySession.set(sessionKey, { batchId: nextEntry.batchId, controller });
+      activeBySession.set(sessionKey, { batchId: nextEntry.batchId, controller, reserved: false });
       activeBatchIds.add(nextEntry.batchId);
       trackPromise(
         Promise.resolve()
@@ -91,6 +101,7 @@ export function createOrcaDirectManager({
     restoreItemFromNotSentBatch,
     readDeliveryReceipt,
     saveDeliveryReceipt,
+    onFenced = null,
     signal,
     timeoutSec = waitTimeoutSec,
     rounds = maxWaitRounds,
@@ -206,8 +217,15 @@ export function createOrcaDirectManager({
 
     // refused / fenced / unproven / wait failed -> 批次退回「待发送」并明确提示用户改发或改绑
     const reason = finalWait.state === 'timed_out' ? 'unproven' : (finalWait.state || 'wait_failed');
+    const isUnconfirmedOutcome = reason === 'unproven';
+    const nextDeliveryState = isUnconfirmedOutcome ? 'notified_unconfirmed' : 'failed_not_sent';
+    const nextReceiptState = isUnconfirmedOutcome ? 'unconfirmed' : 'failed_not_sent';
     const errorMessage = buildDirectFailureMessage(reason, finalWait.message);
     let rolledBack = false;
+
+    if (reason === 'fenced') {
+      await onFenced?.();
+    }
 
     await retryAtomicChanges({
       changesFile,
@@ -226,7 +244,7 @@ export function createOrcaDirectManager({
           ? {
               ...entry,
               status: 'delivery_failed',
-              deliveryState: 'failed_not_sent',
+              deliveryState: nextDeliveryState,
               errorReason: reason,
               errorMessage,
               updatedAt: settleNow,
@@ -243,12 +261,29 @@ export function createOrcaDirectManager({
           projectDir: projectReal,
           profileDir,
           projectId,
-          receipt: { ...existingReceipt, state: 'failed_not_sent', errorReason: reason, updatedAt: settleNow },
+          receipt: { ...existingReceipt, state: nextReceiptState, errorReason: reason, updatedAt: settleNow },
         }).catch(() => {});
       }
       onMutated?.();
     }
     return { ok: false, state: reason, errorMessage };
+  }
+
+  function enqueueSessionTask({ sessionId, batchId, run }) {
+    if (closed) return false;
+    const sessionKey = normalizeOrcaSessionId(sessionId) ?? sessionId;
+    if (!sessionKey || !batchId || typeof run !== 'function') return false;
+    let queue = queueBySession.get(sessionKey);
+    if (!queue) {
+      queue = [];
+      queueBySession.set(sessionKey, queue);
+    }
+    queuedBatchIds.add(batchId);
+    queue.push({ batchId, run });
+    if (!activeBySession.has(sessionKey)) {
+      drainSession(sessionKey);
+    }
+    return true;
   }
 
   return {
@@ -257,14 +292,61 @@ export function createOrcaDirectManager({
       return Boolean(key && activeBySession.has(key));
     },
     isActiveBatch(batchId) {
-      return Boolean(batchId && activeBatchIds.has(batchId));
+      return Boolean(batchId && (activeBatchIds.has(batchId) || queuedBatchIds.has(batchId)));
+    },
+    reserveSession(sessionId, batchId) {
+      if (closed) return false;
+      const sessionKey = normalizeOrcaSessionId(sessionId) ?? sessionId;
+      if (!sessionKey || !batchId) return false;
+      if (activeBySession.has(sessionKey)) return false;
+      activeBySession.set(sessionKey, { batchId, controller: new AbortController(), reserved: true });
+      activeBatchIds.add(batchId);
+      return true;
+    },
+    releaseReservation(sessionId, batchId) {
+      const sessionKey = normalizeOrcaSessionId(sessionId) ?? sessionId;
+      if (!sessionKey || !batchId) return;
+      const current = activeBySession.get(sessionKey);
+      if (current?.batchId === batchId && current.reserved) {
+        activeBySession.delete(sessionKey);
+        activeBatchIds.delete(batchId);
+        drainSession(sessionKey);
+      }
     },
     startBatchWait(params) {
       if (closed) return null;
       const sessionKey = normalizeOrcaSessionId(params.sessionId) ?? params.sessionId;
       if (!sessionKey || !params.batchId) return null;
+      const existing = activeBySession.get(sessionKey);
+      if (existing) {
+        if (existing.batchId !== params.batchId) {
+          // 同会话已有其他 active 批次：改为入队串行，绝不覆盖在途 controller
+          enqueueSessionTask({
+            sessionId: sessionKey,
+            batchId: params.batchId,
+            run: signal => executeWaitAndSettle({ ...params, signal }),
+          });
+          return null;
+        }
+        if (!existing.reserved) {
+          return null;
+        }
+        existing.reserved = false;
+        const { controller } = existing;
+        return trackPromise(
+          executeWaitAndSettle({ ...params, signal: controller.signal })
+            .catch(() => null)
+            .finally(() => {
+              activeBatchIds.delete(params.batchId);
+              if (activeBySession.get(sessionKey)?.batchId === params.batchId) {
+                activeBySession.delete(sessionKey);
+              }
+              drainSession(sessionKey);
+            }),
+        );
+      }
       const controller = new AbortController();
-      activeBySession.set(sessionKey, { batchId: params.batchId, controller });
+      activeBySession.set(sessionKey, { batchId: params.batchId, controller, reserved: false });
       activeBatchIds.add(params.batchId);
       return trackPromise(
         executeWaitAndSettle({ ...params, signal: controller.signal })
@@ -278,21 +360,7 @@ export function createOrcaDirectManager({
           }),
       );
     },
-    enqueueSessionTask({ sessionId, batchId, run }) {
-      if (closed) return false;
-      const sessionKey = normalizeOrcaSessionId(sessionId) ?? sessionId;
-      if (!sessionKey || !batchId || typeof run !== 'function') return false;
-      let queue = queueBySession.get(sessionKey);
-      if (!queue) {
-        queue = [];
-        queueBySession.set(sessionKey, queue);
-      }
-      queue.push({ batchId, run });
-      if (!activeBySession.has(sessionKey)) {
-        drainSession(sessionKey);
-      }
-      return true;
-    },
+    enqueueSessionTask,
     executeWaitAndSettle,
     async waitForIdle() {
       while (inFlightPromises.size > 0) {
@@ -307,6 +375,17 @@ export function createOrcaDirectManager({
       activeBySession.clear();
       queueBySession.clear();
       activeBatchIds.clear();
+      queuedBatchIds.clear();
+    },
+    reset() {
+      for (const entry of activeBySession.values()) {
+        entry.controller.abort();
+      }
+      activeBySession.clear();
+      queueBySession.clear();
+      activeBatchIds.clear();
+      queuedBatchIds.clear();
+      closed = false;
     },
   };
 }
@@ -351,6 +430,71 @@ export function aggregateSplitNotifyResults(results, projectId) {
 }
 
 /**
+ * 扫描未结算的 `orca-direct` `notified` 批次与投递回执，恢复重启前的在途 wait 等待。
+ */
+export async function resumePendingDirectWaitsForProject({
+  projectReal,
+  profileDir,
+  projectId,
+  changesFile,
+  annotationsFile,
+  adapter,
+  directManager = defaultOrcaDirectManager,
+  onMutated = null,
+  readOptionalDoc,
+  readAllDeliveryReceipts,
+  retryAtomicChanges,
+  syncCommentResolutions,
+  restoreItemFromNotSentBatch,
+  readDeliveryReceipt,
+  saveDeliveryReceipt,
+  onFencedForSession = null,
+}) {
+  if (!profileDir || !directManager || !adapter?.canWaitForRequest) return { resumedBatchIds: [] };
+  const [changesRes, deliveries] = await Promise.all([
+    readOptionalDoc(changesFile),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+  ]);
+  const doc = changesRes?.data;
+  if (!doc || (doc.projectId && doc.projectId !== projectId)) return { resumedBatchIds: [] };
+  const resumedBatchIds = [];
+  for (const batch of doc.batches ?? []) {
+    if (!batch || batch.status !== 'notified') continue;
+    if (batch.dispatchOptions?.dispatchMode !== 'orca-direct') continue;
+    if (directManager.isActiveBatch(batch.batchId)) continue;
+    const receipt = deliveries?.[batch.batchId];
+    if (!receipt || receipt.state !== 'notified') continue;
+    const requestId = typeof receipt.requestId === 'string' && receipt.requestId.trim() ? receipt.requestId.trim() : null;
+    const sessionId = typeof receipt.sessionId === 'string' && receipt.sessionId.trim()
+      ? receipt.sessionId.trim()
+      : (typeof receipt.targetAddress === 'string' && receipt.targetAddress.trim() ? receipt.targetAddress.trim() : null);
+    if (!requestId || !sessionId) continue;
+    directManager.startBatchWait({
+      projectReal,
+      profileDir,
+      projectId,
+      changesFile,
+      annotationsFile,
+      batchId: batch.batchId,
+      sessionId,
+      requestId,
+      environment: receipt.environment ?? batch.dispatchOptions?.environment ?? null,
+      adapter,
+      onMutated,
+      retryAtomicChanges,
+      readOptionalDoc,
+      syncCommentResolutions,
+      restoreItemFromNotSentBatch,
+      readDeliveryReceipt,
+      saveDeliveryReceipt,
+      onFenced: onFencedForSession ? () => onFencedForSession(sessionId) : null,
+    });
+    resumedBatchIds.push(batch.batchId);
+  }
+  return { resumedBatchIds };
+}
+
+/**
  * 将同一会话的后续直发批次排入队列，待前一批完成后自动发送并进入 wait -> read 闭环。
  */
 export function enqueueQueuedDirectDelivery({
@@ -374,7 +518,7 @@ export function enqueueQueuedDirectDelivery({
   restoreItemFromNotSentBatch,
   readDeliveryReceipt,
   saveDeliveryReceipt,
-  markProtocolSent = null,
+  onFenced = null,
 }) {
   return directManager.enqueueSessionTask({
     sessionId: routing.sessionId,
@@ -421,7 +565,6 @@ export function enqueueQueuedDirectDelivery({
             updatedAt: nowIso,
           },
         }).catch(() => {});
-        await markProtocolSent?.();
         onMutated?.();
         await directManager.executeWaitAndSettle({
           projectReal,
@@ -441,6 +584,7 @@ export function enqueueQueuedDirectDelivery({
           restoreItemFromNotSentBatch,
           readDeliveryReceipt,
           saveDeliveryReceipt,
+          onFenced,
           signal,
         });
         return;

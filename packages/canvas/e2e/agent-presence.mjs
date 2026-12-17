@@ -65,6 +65,12 @@ try {
     assert.match(await b.evaluate(sel => document.querySelector(sel).getAttribute('aria-label'), sheetAgent(remote)), /异常与补充状态/);
     await b.click(triggerPill);
     await waitFor(async () => !(await b.query('#unified-change-sheet-popover')), '关闭修改单');
+    // 移开指针让右侧 Dock 邻近放大回落到静息宽度（32px）后再测量
+    await b.mouse('mouseMoved', 20, 20, 'none');
+    await waitFor(
+      () => b.evaluate(sel => Math.round(document.querySelector(sel)?.getBoundingClientRect()?.width ?? 0) === 32, triggerPill),
+      '等待右侧 Dock 放大回落至静息 32px',
+    );
 
     const compactDesktop = await b.evaluate((selectors, remoteSel, triggerSel) => {
       const conn = document.querySelector(triggerSel);

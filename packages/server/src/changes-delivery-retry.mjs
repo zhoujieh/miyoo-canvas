@@ -1,3 +1,4 @@
+import { clearSessionProtocolSent } from './agent-sessions.mjs';
 import {
   createDefaultHostAdapter,
   hashDeliveryText,
@@ -5,6 +6,7 @@ import {
   resolveHostAdapter,
   saveDeliveryReceipt,
 } from './host-wakeup.mjs';
+import { defaultOrcaDirectManager, enqueueQueuedDirectDelivery } from './orca-direct.mjs';
 import { formatWakeupBatchMessage, resolveDispatchRouting } from './wakeup-message.mjs';
 
 export function confirmedRetryResult(projectId, batch, etag) {
@@ -40,9 +42,11 @@ export function createChangesDeliveryRetry(deps) {
     lockBatchInFlightMutation,
     reconcileInFlightDoc,
     syncDocumentWithAnnotations,
+    syncCommentResolutions,
     restoreItemFromNotSentBatch,
     hydrateItemsForView,
     summarizeView,
+    derivePersistedBoardOwners,
     buildSharedStyleGuidance,
     assertHostAdapterSupported,
     executeHostDeliveryAndSettle,
@@ -60,6 +64,8 @@ export function createChangesDeliveryRetry(deps) {
     now = new Date().toISOString(),
     connectedAgents = [],
     presenceHub = null,
+    onMutated = null,
+    directManager = defaultOrcaDirectManager,
   } = {}) {
     assertNoForbiddenCanvasFields(body);
     const { projectId: reqProjectId, batchId } = body;
@@ -198,22 +204,29 @@ export function createChangesDeliveryRetry(deps) {
       });
       textHash = hashDeliveryText(messageText);
 
-      await lockBatchInFlightMutation({
-        changesFile,
-        annotationsFile,
-        projectId,
-        batchId,
-        mutator: async current => {
-          const [annotationsRes, canvasRes] = await Promise.all([
-            readOptionalDoc(annotationsFile),
-            readOptionalDoc(canvasFile),
-          ]);
-          const synced = syncDocumentWithAnnotations(current, {
-            projectId,
-            canvas: canvasRes?.data ?? null,
-            annotations: annotationsRes?.data ?? null,
-            now,
-          });
+      const isDirectRetry = dispatchRouting?.connectionMode === 'orca-direct';
+      let retryDirectQueued = false;
+      let retryReservedSessionId = null;
+      let queuedLockResult = null;
+      let queuedAnnotations = null;
+      try {
+        queuedLockResult = await lockBatchInFlightMutation({
+          changesFile,
+          annotationsFile,
+          projectId,
+          batchId,
+          mutator: async current => {
+            const [annotationsRes, canvasRes] = await Promise.all([
+              readOptionalDoc(annotationsFile),
+              readOptionalDoc(canvasFile),
+            ]);
+            queuedAnnotations = annotationsRes?.data ?? null;
+            const synced = syncDocumentWithAnnotations(current, {
+              projectId,
+              canvas: canvasRes?.data ?? null,
+              annotations: queuedAnnotations,
+              now,
+            });
 
           const curBatchIndex = (synced.batches ?? []).findIndex(b => b.batchId === batchId);
           const curBatch = curBatchIndex >= 0 ? synced.batches[curBatchIndex] : null;
@@ -270,6 +283,21 @@ export function createChangesDeliveryRetry(deps) {
             }
           }
 
+          let queueRetryDirect = false;
+          if (isDirectRetry && dispatchRouting?.sessionId) {
+            if (retryReservedSessionId === dispatchRouting.sessionId) {
+              queueRetryDirect = false;
+            } else if (directManager.hasActiveForSession(dispatchRouting.sessionId)) {
+              queueRetryDirect = true;
+            } else if (directManager.reserveSession?.(dispatchRouting.sessionId, batchId)) {
+              retryReservedSessionId = dispatchRouting.sessionId;
+              queueRetryDirect = false;
+            } else {
+              queueRetryDirect = directManager.hasActiveForSession(dispatchRouting.sessionId);
+            }
+          }
+          retryDirectQueued = queueRetryDirect;
+
           return {
             ...synced,
             items: (synced.items ?? []).map(item => {
@@ -287,8 +315,8 @@ export function createChangesDeliveryRetry(deps) {
             batches: (synced.batches ?? []).map(b => (b.batchId === batchId
               ? {
                   ...b,
-                  status: BATCH_STATUS.PREPARING,
-                  deliveryState: 'preparing',
+                  status: queueRetryDirect ? BATCH_STATUS.NOTIFIED : BATCH_STATUS.PREPARING,
+                  deliveryState: queueRetryDirect ? 'notified' : 'preparing',
                   textHash,
                   dispatchOptions: {
                     host: routing.host,
@@ -296,15 +324,77 @@ export function createChangesDeliveryRetry(deps) {
                     now: Boolean(routing.now),
                     dispatchMode: routing.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
                   },
-                  ownerInstanceId: serverInstanceId ?? null,
-                  ownerPid: process.pid,
-                  leaseExpiresAt: new Date(Date.now() + leaseMs).toISOString(),
+                  hasHostReceipt: false,
+                  ownerInstanceId: queueRetryDirect ? null : (serverInstanceId ?? null),
+                  ownerPid: queueRetryDirect ? null : process.pid,
+                  leaseExpiresAt: queueRetryDirect ? null : new Date(Date.now() + leaseMs).toISOString(),
+                  errorReason: null,
+                  errorMessage: null,
                   updatedAt: now,
                 }
               : b)),
           };
         },
-      });
+        });
+      } catch (error) {
+        if (retryReservedSessionId) {
+          directManager.releaseReservation?.(retryReservedSessionId, batchId);
+        }
+        throw error;
+      }
+
+      if (retryDirectQueued && queuedLockResult) {
+        const adapter = resolveHostAdapter(hostAdapter);
+        const targetBatch = (queuedLockResult.data.batches ?? []).find(b => b.batchId === batchId);
+        enqueueQueuedDirectDelivery({
+          directManager,
+          projectReal,
+          profileDir,
+          projectId,
+          changesFile,
+          annotationsFile,
+          batchId,
+          routing: dispatchRouting,
+          messageText,
+          textHash,
+          payloadHash: batch.payloadHash,
+          caller,
+          adapter,
+          onMutated,
+          retryAtomicChanges,
+          readOptionalDoc,
+          syncCommentResolutions,
+          restoreItemFromNotSentBatch,
+          readDeliveryReceipt,
+          saveDeliveryReceipt,
+          onFenced: () => clearSessionProtocolSent({
+            projectDir: projectReal,
+            profileDir,
+            projectId,
+            sessionId: dispatchRouting.sessionId,
+          }).catch(() => {}),
+        });
+        const hydratedItems = hydrateItemsForView(queuedLockResult.data, queuedAnnotations, { connectedAgents });
+        const boardOwners = typeof derivePersistedBoardOwners === 'function'
+          ? derivePersistedBoardOwners({ doc: queuedLockResult.data, deliveries: {}, hostAdapter })
+          : {};
+        return {
+          ok: true,
+          statusCode: 200,
+          queued: true,
+          projectId,
+          batchId,
+          deliveryState: 'notified',
+          connectionMode: 'orca-direct',
+          reason: null,
+          message: `已加入 ${dispatchRouting.agentLabel} 的直发排队队列，将在当前任务完成后自动发送`,
+          etag: queuedLockResult.etag,
+          batch: targetBatch,
+          boardOwners,
+          data: { ...queuedLockResult.data, items: hydratedItems },
+          summary: summarizeView(hydratedItems, queuedLockResult.data.batches),
+        };
+      }
     }
 
     return executeHostDeliveryAndSettle({
@@ -329,6 +419,8 @@ export function createChangesDeliveryRetry(deps) {
       replayMode: batch.status === BATCH_STATUS.UNCONFIRMED,
       connectedAgents,
       presenceHub,
+      onMutated,
+      directManager,
       projectName: profile?.name ?? null,
       frozenItems: batch.frozenItems ?? [],
     });

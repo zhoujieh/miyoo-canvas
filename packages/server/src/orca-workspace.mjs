@@ -8,9 +8,38 @@ import { sanitizeDisplayName } from './presence.mjs';
 const execFileAsync = promisify(execFile);
 
 export const ORCA_MAX_CONCURRENT_PROCESSES = 4;
+export const ORCA_MAX_CONCURRENT_WAITS = 3;
+export const ORCA_LIMITER_MAX_QUEUE_SIZE = 64;
+export const ORCA_LIMITER_QUEUE_TIMEOUT_MS = 30_000;
 export const ORCA_AGENT_LIST_CACHE_TTL_MS = 12_000;
 const ORCA_SESSION_PREFIX = 'orca_session_id:';
-const RAW_UUID_RE = /^[0-9a-f-]{8,64}$/i;
+const RAW_UUID_RE = /^[0-9a-f][0-9a-f-]{7,63}$/i;
+export const VALID_ORCA_REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+/**
+ * 清理 Orca CLI 原始错误消息：剥离 `Command failed:` 命令行回显与本机绝对路径，
+ * 防止敏感本机路径落盘到仓库文件（如 `canvas/changes.json`）或返回给前端。
+ */
+export function sanitizeOrcaCliErrorMessage(raw, maxLen = 160) {
+  if (typeof raw !== 'string') return '';
+  const cleanedLines = raw
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(line => line && !/^Command failed:/i.test(line));
+  const joined = cleanedLines.join(' ');
+  if (!joined) return '';
+  const redacted = joined
+    .replace(/\bid:[^\s"']+::(?:\/|[A-Za-z]:\\)[^\s"']+/g, '[worktree]')
+    .replace(/(?:^|[\s"'(=:,])(?:\/(?:Users|home|var|tmp|private|opt|etc|Volumes|mnt|root|srv|Library|Applications)\/[^\s"'(),;:]+)/g, match => {
+      const prefix = /^[\s"'(=:,]/.test(match) ? match[0] : '';
+      return `${prefix}[path]`;
+    })
+    .replace(/(?:^|[\s"'(=:,])[A-Za-z]:\\[^\s"'(),;:]+/g, match => {
+      const prefix = /^[\s"'(=:,]/.test(match) ? match[0] : '';
+      return `${prefix}[path]`;
+    });
+  return sanitizeDisplayName(redacted, maxLen) || '';
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -31,9 +60,10 @@ export function bareOrcaSessionId(sessionId) {
   if (typeof sessionId !== 'string') return null;
   const trimmed = sessionId.trim();
   if (!trimmed) return null;
-  return trimmed.startsWith(ORCA_SESSION_PREFIX)
+  const bare = trimmed.startsWith(ORCA_SESSION_PREFIX)
     ? trimmed.slice(ORCA_SESSION_PREFIX.length)
     : trimmed;
+  return VALID_ORCA_REQUEST_ID_RE.test(bare) ? bare : null;
 }
 
 export function tryParseOrcaJson(text) {
@@ -52,10 +82,18 @@ export function tryParseOrcaJson(text) {
 }
 
 /**
- * 创建 Orca 子进程并发上限控制信号量（默认上限 4，防止子进程风暴）。
+ * 创建 Orca 子进程并发上限控制信号量（默认上限 4，带队列上限与排队超时，防止子进程风暴与交互饿死）。
  */
-export function createConcurrencyLimiter(maxConcurrent = ORCA_MAX_CONCURRENT_PROCESSES) {
+export function createConcurrencyLimiter(
+  maxConcurrent = ORCA_MAX_CONCURRENT_PROCESSES,
+  {
+    maxQueueSize = ORCA_LIMITER_MAX_QUEUE_SIZE,
+    queueTimeoutMs = ORCA_LIMITER_QUEUE_TIMEOUT_MS,
+  } = {},
+) {
   const limit = Number.isInteger(maxConcurrent) && maxConcurrent > 0 ? maxConcurrent : ORCA_MAX_CONCURRENT_PROCESSES;
+  const normalizedMaxQueue = Number.isInteger(maxQueueSize) && maxQueueSize >= 0 ? maxQueueSize : ORCA_LIMITER_MAX_QUEUE_SIZE;
+  const defaultQueueTimeoutMs = Number.isFinite(queueTimeoutMs) && queueTimeoutMs >= 0 ? queueTimeoutMs : ORCA_LIMITER_QUEUE_TIMEOUT_MS;
   let active = 0;
   let peak = 0;
   const queue = [];
@@ -63,6 +101,7 @@ export function createConcurrencyLimiter(maxConcurrent = ORCA_MAX_CONCURRENT_PRO
   function drain() {
     while (active < limit && queue.length > 0) {
       const next = queue.shift();
+      next.cleanup();
       active += 1;
       if (active > peak) peak = active;
       next.run();
@@ -74,14 +113,39 @@ export function createConcurrencyLimiter(maxConcurrent = ORCA_MAX_CONCURRENT_PRO
     stats() {
       return { active, queued: queue.length, peak, limit };
     },
-    run(fn, { signal = null } = {}) {
+    run(fn, { signal = null, queueTimeoutMs: callQueueTimeoutMs = defaultQueueTimeoutMs } = {}) {
       if (signal?.aborted) {
         return Promise.reject(Object.assign(new Error('操作已取消'), { name: 'AbortError', code: 'ABORT_ERR' }));
       }
+      if (active >= limit && normalizedMaxQueue > 0 && queue.length >= normalizedMaxQueue) {
+        return Promise.reject(Object.assign(new Error('Orca CLI 并发队列已满，请稍后重试'), { code: 'ORCA_QUEUE_FULL' }));
+      }
       return new Promise((resolve, reject) => {
+        let settled = false;
+        let timeoutTimer = null;
+        let onAbort = null;
+
+        const cleanup = () => {
+          if (timeoutTimer) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = null;
+          }
+          if (signal && onAbort) {
+            signal.removeEventListener('abort', onAbort);
+            onAbort = null;
+          }
+        };
+
         const entry = {
+          cleanup,
           run: () => {
+            if (settled) {
+              active -= 1;
+              drain();
+              return;
+            }
             if (signal?.aborted) {
+              settled = true;
               active -= 1;
               drain();
               reject(Object.assign(new Error('操作已取消'), { name: 'AbortError', code: 'ABORT_ERR' }));
@@ -96,18 +160,37 @@ export function createConcurrencyLimiter(maxConcurrent = ORCA_MAX_CONCURRENT_PRO
               });
           },
         };
+
         if (signal) {
-          const onAbort = () => {
+          onAbort = () => {
             const idx = queue.indexOf(entry);
             if (idx >= 0) {
               queue.splice(idx, 1);
+              settled = true;
+              cleanup();
               reject(Object.assign(new Error('操作已取消'), { name: 'AbortError', code: 'ABORT_ERR' }));
             }
           };
           signal.addEventListener('abort', onAbort, { once: true });
         }
+
         queue.push(entry);
         drain();
+
+        // 若仍滞留在队列中且设置了排队超时，则定时清理并拒绝，避免调用方无限期挂起
+        const effectiveTimeout = Number.isFinite(callQueueTimeoutMs) && callQueueTimeoutMs > 0 ? callQueueTimeoutMs : 0;
+        if (effectiveTimeout > 0 && queue.includes(entry)) {
+          timeoutTimer = setTimeout(() => {
+            const idx = queue.indexOf(entry);
+            if (idx >= 0) {
+              queue.splice(idx, 1);
+              settled = true;
+              cleanup();
+              reject(Object.assign(new Error('等待 Orca CLI 并发槽位超时'), { code: 'ORCA_QUEUE_TIMEOUT' }));
+            }
+          }, effectiveTimeout);
+          timeoutTimer.unref?.();
+        }
       });
     },
   };
@@ -390,30 +473,36 @@ export function parseOrcaWaitOutput({ stdout = '', stderr = '', error = null } =
   const rawOutcome = root?.outcome ?? root?.turnOutcome ?? parsed?.outcome ?? null;
   const outcome = typeof rawOutcome === 'string' && rawOutcome.trim() ? rawOutcome.trim().toLowerCase() : null;
   const exitCode = typeof error?.code === 'number' ? error.code : null;
+  const rawErrText = `${stderr || ''}\n${error?.stderr || ''}\n${error?.message || ''}`;
+  const isCliUsageError = /\b(usage:|unknown option|unknown flag|unrecognized option|unexpected argument|missing required|invalid.*(argument|option|flag|value))\b/i.test(rawErrText)
+    || ['invalid_argument', 'invalid_option', 'usage_error', 'bad_request'].includes(String(parsed?.error?.code ?? parsed?.code ?? '').toLowerCase());
+  const isProcessTimeout = Boolean(error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT');
 
-  if (state === 'timed_out' || state === 'timeout' || exitCode === 2) {
+  if (state === 'timed_out' || state === 'timeout' || isProcessTimeout || (exitCode === 2 && !isCliUsageError)) {
     return { ok: false, state: 'timed_out', outcome: null, raw: parsed };
   }
   if (state === 'refused' || state === 'fenced' || state === 'unproven') {
+    const rawMsg = root?.message ?? parsed?.error?.message ?? parsed?.message ?? null;
     return {
       ok: false,
       state,
       outcome,
-      message: root?.message ?? parsed?.error?.message ?? parsed?.message ?? null,
+      message: rawMsg ? (sanitizeOrcaCliErrorMessage(rawMsg, 160) || null) : null,
       raw: parsed,
     };
   }
-  if (state === 'done' || (!error && parsed?.ok !== false && !state)) {
+  if (parsed && parsed.ok !== false && state === 'done') {
     const succeeded = !outcome || outcome === 'success' || outcome === 'ok' || outcome === 'completed';
+    const rawMsg = root?.message ?? parsed?.error?.message ?? null;
     return {
       ok: succeeded,
       state: 'done',
       outcome: outcome ?? (succeeded ? 'success' : 'failed'),
-      message: root?.message ?? parsed?.error?.message ?? null,
+      message: rawMsg ? (sanitizeOrcaCliErrorMessage(rawMsg, 160) || null) : null,
       raw: parsed,
     };
   }
-  if (state === 'shared') {
+  if (parsed && parsed.ok !== false && state === 'shared') {
     const succeeded = !outcome || outcome === 'success' || outcome === 'ok' || outcome === 'completed';
     return {
       ok: succeeded,
@@ -423,15 +512,22 @@ export function parseOrcaWaitOutput({ stdout = '', stderr = '', error = null } =
     };
   }
   if (error) {
+    const rawMsg = parsed?.error?.message ?? parsed?.message ?? error.message ?? '';
     return {
       ok: false,
-      state: state || 'error',
+      state: isCliUsageError ? 'error' : (state || 'error'),
       outcome: null,
-      message: parsed?.error?.message ?? parsed?.message ?? error.message ?? '等待 Orca 会话响应失败',
+      message: sanitizeOrcaCliErrorMessage(rawMsg, 160) || '等待 Orca 会话响应失败',
       raw: parsed,
     };
   }
-  return { ok: false, state: state || 'unproven', outcome, raw: parsed };
+  return {
+    ok: false,
+    state: state || 'unproven',
+    outcome,
+    message: parsed ? (sanitizeOrcaCliErrorMessage(root?.message ?? parsed?.error?.message ?? parsed?.message ?? '', 160) || null) : '无法解析 Orca 等待结果',
+    raw: parsed,
+  };
 }
 
 /**
@@ -484,21 +580,34 @@ export function extractLastAssistantReply(payload, maxLen = 400) {
 }
 
 /**
- * 构建带并发上限（≤ 4）与共享列表缓存（10–15s）的 Orca CLI 操作集，供 host-wakeup 与 #101 复用。
+ * 构建带并发上限（交互通道 ≤ 4 + 长 wait 独立通道 ≤ 3）与共享列表缓存（10–15s）的 Orca CLI 操作集，供 host-wakeup 与 #101 复用。
  */
 export function createOrcaCliOps({
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
   timeoutMs = 8000,
   maxConcurrent = ORCA_MAX_CONCURRENT_PROCESSES,
+  maxConcurrentWaits = ORCA_MAX_CONCURRENT_WAITS,
+  maxQueueSize = ORCA_LIMITER_MAX_QUEUE_SIZE,
+  queueTimeoutMs = ORCA_LIMITER_QUEUE_TIMEOUT_MS,
+  maxWaitQueueSize = ORCA_LIMITER_MAX_QUEUE_SIZE,
+  waitQueueTimeoutMs = 0,
   listCacheTtlMs = ORCA_AGENT_LIST_CACHE_TTL_MS,
   realpathImpl = realpath,
   nowFn = () => Date.now(),
 } = {}) {
-  const limiter = createConcurrencyLimiter(maxConcurrent);
+  const limiter = createConcurrencyLimiter(maxConcurrent, { maxQueueSize, queueTimeoutMs });
+  const waitLimiter = createConcurrencyLimiter(maxConcurrentWaits, {
+    maxQueueSize: maxWaitQueueSize,
+    queueTimeoutMs: waitQueueTimeoutMs,
+  });
   const listCache = createOrcaListCache({ ttlMs: listCacheTtlMs, nowFn });
 
   const runExec = (args, options = {}) => limiter.run(
+    () => execFileImpl(orcaBin, args, options),
+    { signal: options.signal ?? null },
+  );
+  const runWaitExec = (args, options = {}) => waitLimiter.run(
     () => execFileImpl(orcaBin, args, options),
     { signal: options.signal ?? null },
   );
@@ -535,8 +644,10 @@ export function createOrcaCliOps({
 
   return {
     limiter,
+    waitLimiter,
     listCache,
     runExec,
+    runWaitExec,
     listSessions,
     listWorktrees,
     async resolveWorktree({ projectDir, environment = null, force = false } = {}) {
@@ -568,11 +679,15 @@ export function createOrcaCliOps({
       return { ok: true, sessions };
     },
     async waitForRequest({ requestId, timeoutSec = 600, environment = null, signal = null } = {}) {
+      const cleanRequestId = typeof requestId === 'string' ? requestId.trim() : '';
+      if (!VALID_ORCA_REQUEST_ID_RE.test(cleanRequestId)) {
+        return { ok: false, state: 'error', outcome: null, message: '请求 ID 格式无效', raw: null };
+      }
       const clampedSec = Math.max(1, Math.min(600, Math.floor(Number(timeoutSec) || 600)));
-      const args = ['agent', 'wait', requestId, '--timeout', String(clampedSec), '--json'];
+      const args = ['agent', 'wait', cleanRequestId, '--timeout', String(clampedSec), '--json'];
       if (environment) args.push('--environment', environment);
       try {
-        const { stdout, stderr } = await runExec(args, {
+        const { stdout, stderr } = await runWaitExec(args, {
           timeout: (clampedSec + 15) * 1000,
           ...(signal ? { signal } : {}),
         });
@@ -583,8 +698,12 @@ export function createOrcaCliOps({
       }
     },
     async readSession({ sessionId, limit = 20, environment = null, signal = null } = {}) {
+      const cleanSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+      if (!VALID_ORCA_REQUEST_ID_RE.test(cleanSessionId)) {
+        return { ok: false, reply: '', error: new Error('会话 ID 格式无效') };
+      }
       const clampedLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 20)));
-      const args = ['agent', 'read', sessionId, '--limit', String(clampedLimit), '--json'];
+      const args = ['agent', 'read', cleanSessionId, '--limit', String(clampedLimit), '--json'];
       if (environment) args.push('--environment', environment);
       try {
         const { stdout } = await runExec(args, { timeout: timeoutMs, ...(signal ? { signal } : {}) });

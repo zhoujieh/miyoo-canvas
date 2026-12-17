@@ -1,6 +1,7 @@
 import {
   bareOrcaSessionId,
   normalizeOrcaSessionId,
+  sanitizeOrcaCliErrorMessage,
   tryParseOrcaJson,
 } from './orca-workspace.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
@@ -11,9 +12,9 @@ export const ORCA_LAUNCH_ERROR_CACHE_TTL_MS = 15_000;
 export const MAX_LAUNCH_PROMPT_CHARS = 16_000;
 
 export const VALID_ORCA_AGENT_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-export const VALID_ORCA_MODEL_RE = /^[A-Za-z0-9._:/@-]{1,128}$/;
-export const VALID_ORCA_EFFORT_RE = /^[A-Za-z0-9._-]{1,32}$/;
-export const VALID_ORCA_OPERATION_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+export const VALID_ORCA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+export const VALID_ORCA_EFFORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+export const VALID_ORCA_OPERATION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -294,14 +295,16 @@ function classifyCliError(error, fallbackMessage) {
   const raw = `${error?.stderr || ''}\n${error?.message || ''}`;
   const isMissingBin = code === 'ENOENT';
   const isDaemonDown = /ECONNREFUSED|not running|no running orca|cannot connect|socket/i.test(raw);
-  const opMatch = /--retry-launch\s+([A-Za-z0-9._:-]{1,128})/.exec(raw);
+  const opMatch = /--retry-launch\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})/.exec(raw);
+  const sanitizedErrorMsg = sanitizeOrcaCliErrorMessage(error?.stderr || '', 160)
+    || sanitizeOrcaCliErrorMessage(error?.message || '', 160);
   return {
     ok: false,
     unavailable: isMissingBin || isDaemonDown,
     operationId: opMatch ? opMatch[1] : null,
     message: isMissingBin
       ? '本机未检测到 Orca CLI'
-      : (isDaemonDown ? '无法连接本机 Orca 服务' : (sanitizeDisplayName(error?.message, 160) || fallbackMessage)),
+      : (isDaemonDown ? '无法连接本机 Orca 服务' : (sanitizedErrorMsg || fallbackMessage)),
   };
 }
 
@@ -579,7 +582,7 @@ export function createOrcaLaunchOps({
       }
       return { ok: true, name: cleanName };
     } catch (error) {
-      return { ok: false, message: sanitizeDisplayName(error?.message, 120) || '重命名会话失败' };
+      return { ok: false, message: sanitizeOrcaCliErrorMessage(error?.message || '', 120) || '重命名会话失败' };
     }
   }
 

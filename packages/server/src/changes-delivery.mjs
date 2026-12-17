@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  clearSessionProtocolSent,
   hasSessionProtocolSent,
   markSessionProtocolSent,
   pruneOrphanGroupBindings,
@@ -9,6 +10,7 @@ import {
   aggregateSplitNotifyResults,
   defaultOrcaDirectManager,
   enqueueQueuedDirectDelivery,
+  resumePendingDirectWaitsForProject,
 } from './orca-direct.mjs';
 import { confirmedRetryResult, createChangesDeliveryRetry } from './changes-delivery-retry.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
@@ -462,7 +464,7 @@ export function createChangesDelivery(deps) {
         || hostResult?.raw?.status === 'accepted'
         || hostResult?.raw?.result?.status === 'accepted',
       );
-      if (hostResult?.ok && activeRouting.sessionId) {
+      if (!isDirect && !protocolSent && hostResult?.ok && activeRouting.sessionId) {
         await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId, now: settleNow }).catch(() => {});
       }
       if (!isDirect && (finalBatch.status === BATCH_STATUS.NOTIFIED || (finalBatch.status === BATCH_STATUS.UNCONFIRMED && hostAccepted))) {
@@ -493,6 +495,7 @@ export function createChangesDelivery(deps) {
           restoreItemFromNotSentBatch,
           readDeliveryReceipt,
           saveDeliveryReceipt,
+          onFenced: () => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId }).catch(() => {}),
         });
       }
       const statusCode = isDelivered
@@ -519,6 +522,7 @@ export function createChangesDelivery(deps) {
         summary: summarizeView(hydratedItems, finalSaved.data.batches),
       };
     } finally {
+      directManager.releaseReservation?.(activeRouting?.sessionId, batchId);
       activeInFlightDeliveries.delete(batchId);
     }
   }
@@ -690,9 +694,11 @@ export function createChangesDelivery(deps) {
     });
 
     let lockResult = null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let needsPreflightRouting = null;
-      lockResult = await lockBatchInFlightMutation({
+    let directReservedSessionId = null;
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        let needsPreflightRouting = null;
+        lockResult = await lockBatchInFlightMutation({
         changesFile,
         annotationsFile,
         projectId,
@@ -889,7 +895,10 @@ export function createChangesDelivery(deps) {
           agentId: routing.agentId,
           frozenItems,
         });
-        const hasActiveDirect = isDirect && directManager.hasActiveForSession(routing.sessionId);
+        const hasActiveDirect = Boolean(isDirect && routing.sessionId && directReservedSessionId !== routing.sessionId && (
+          directManager.hasActiveForSession(routing.sessionId)
+          || !(directManager.reserveSession?.(routing.sessionId, batchId) && (directReservedSessionId = routing.sessionId))
+        ));
         const queueOnly = isDirect
           ? hasActiveDirect
           : (pendingNotifiedBatches.length > 0 && !shouldSendIdleReminder && (!preflight || preflight.ok));
@@ -967,11 +976,20 @@ export function createChangesDelivery(deps) {
         };
       },
     });
-      if (!needsPreflightRouting || attempt === 1) break;
-      await getCachedPreflight(adapter, needsPreflightRouting, preflightCache, sanitizeOrcaErrorMessage);
+        if (!needsPreflightRouting || attempt === 1) break;
+        await getCachedPreflight(adapter, needsPreflightRouting, preflightCache, sanitizeOrcaErrorMessage);
+      }
+    } catch (error) {
+      if (directReservedSessionId) {
+        directManager.releaseReservation?.(directReservedSessionId, batchId);
+      }
+      throw error;
     }
 
     if (mergedResult || queuedResult) {
+      if (directReservedSessionId) {
+        directManager.releaseReservation?.(directReservedSessionId, batchId);
+      }
       activeInFlightDeliveries.delete(batchId);
       const targetBatch = (mergedResult ?? queuedResult).batch;
       const targetAnnotations = (mergedResult ?? queuedResult).annotations;
@@ -992,7 +1010,7 @@ export function createChangesDelivery(deps) {
         const sent = await adapter.sendToTarget(routing, { text: reminderText, retryRequestId: null }).catch(() => null);
         if (sent?.ok) {
           wakeupSkipped = false;
-          if (routing.sessionId) {
+          if (routing.connectionMode !== 'orca-direct' && !usedProtocolSent && routing.sessionId) {
             await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId, now }).catch(() => {});
           }
         }
@@ -1019,7 +1037,7 @@ export function createChangesDelivery(deps) {
           restoreItemFromNotSentBatch,
           readDeliveryReceipt,
           saveDeliveryReceipt,
-          markProtocolSent: () => markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId }).catch(() => {}),
+          onFenced: () => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId }).catch(() => {}),
         });
       }
       const existingReceipt = deliveries?.[targetBatch.batchId]
@@ -1122,12 +1140,14 @@ export function createChangesDelivery(deps) {
     notifyChanges,
   });
 
-  return {
-    assertHostAdapterSupported,
-    resolveDispatchRouting,
-    executeHostDeliveryAndSettle,
-    notifyChanges,
-    retryBatchDelivery,
-    supersedeUnconfirmedBatch,
+  const resumePendingDirectWaits = async ({ projectDir, profileDir, hostAdapter = createDefaultHostAdapter(), directManager = defaultOrcaDirectManager, onMutated = null } = {}) => {
+    if (!projectDir || !profileDir || !directManager) return { resumedBatchIds: [] };
+    const { projectReal, projectId, changesFile, annotationsFile } = await assertSafeProjectDir(projectDir);
+    return resumePendingDirectWaitsForProject({
+      projectReal, profileDir, projectId, changesFile, annotationsFile, adapter: resolveHostAdapter(hostAdapter), directManager, onMutated,
+      readOptionalDoc, readAllDeliveryReceipts, retryAtomicChanges, syncCommentResolutions, restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
+      onFencedForSession: sessionId => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId }).catch(() => {}),
+    });
   };
+  return { assertHostAdapterSupported, resolveDispatchRouting, executeHostDeliveryAndSettle, notifyChanges, retryBatchDelivery, supersedeUnconfirmedBatch, resumePendingDirectWaits };
 }

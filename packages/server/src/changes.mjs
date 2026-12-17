@@ -5,6 +5,7 @@ import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from
 import { projectIdFor, within } from './project-location.mjs';
 import { applyBatchPresence, PRESENCE_MAX_TTL_MS, reconcileZombiePresence } from './presence.mjs';
 import { createChangesDelivery } from './changes-delivery.mjs';
+import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import {
   DEFAULT_UNACKED_TIMEOUT_MS,
   reconcileAndUnlockChanges,
@@ -1157,10 +1158,10 @@ export async function readPersistedBoardOwners({ projectDir, profileDir, hostAda
   return derivePersistedBoardOwners({ doc: changesRes.data, deliveries, hostAdapter });
 }
 
-export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null, now = new Date().toISOString(), unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS, presenceHub = null } = {}) {
+export async function loadChangeSheet({ projectDir, profileDir, serverInstanceId = null, connectedAgents = [], hostAdapter = null, now = new Date().toISOString(), unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS, presenceHub = null, directManager = defaultOrcaDirectManager } = {}) {
   const { projectReal, projectId, changesFile, annotationsFile, canvasFile } = await assertSafeProjectDir(projectDir);
   let changesRes = await readOptionalDoc(changesFile);
-  const reconciledRes = await reconcileAndUnlockChanges({ reject, reconcileInFlightDoc, retryAtomicChanges }, { changesRes, changesFile, projectId, serverInstanceId, now, unackedTimeoutMs, presenceHub });
+  const reconciledRes = await reconcileAndUnlockChanges({ reject, reconcileInFlightDoc, retryAtomicChanges }, { changesRes, changesFile, projectId, serverInstanceId, now, unackedTimeoutMs, presenceHub, directManager });
   changesRes = reconciledRes.changesRes;
   const autoUnlockedNotice = reconciledRes.autoUnlockedNotice;
   const [annotationsRes, canvasRes, profile, deliveries] = await Promise.all([
@@ -1508,6 +1509,7 @@ const {
   notifyChanges,
   retryBatchDelivery,
   supersedeUnconfirmedBatch,
+  resumePendingDirectWaits,
 } = createChangesDelivery({
   CHANGE_STATUS,
   BATCH_STATUS,
@@ -1539,11 +1541,7 @@ const {
   derivePersistedBoardOwners,
 });
 
-export {
-  notifyChanges,
-  retryBatchDelivery,
-  supersedeUnconfirmedBatch,
-};
+export { notifyChanges, retryBatchDelivery, supersedeUnconfirmedBatch, resumePendingDirectWaits };
 
 /**
  * 人工验证专属接口（仅限画布同源浏览器调用，MCP Agent 工具不可触发）。
@@ -2423,7 +2421,7 @@ function isValidSameOriginReferer(referer, origin) {
   }
 }
 
-function assertBrowserWriteAuthorized(request, origin, {
+export function assertBrowserWriteAuthorized(request, origin, {
   forbidAgentHeader = false,
   verifyPageToken,
   requirePageToken = false,
@@ -2478,6 +2476,7 @@ export async function handleChangesRequest(request, {
   onMutated,
   connectedAgents = [],
   presenceHub = null,
+  directManager = defaultOrcaDirectManager,
 }) {
   try {
     if (pathname === '/api/changes' && request.method === 'GET') {
@@ -2488,7 +2487,7 @@ export async function handleChangesRequest(request, {
       if (!isValidSameOriginReferer(request.headers.referer, origin)) {
         reject(403, 'ORIGIN_FORBIDDEN', 'Referer 来源不匹配');
       }
-      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub });
+      const data = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub, directManager });
       return { status: 200, body: data };
     }
 
@@ -2504,7 +2503,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/notify' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated });
+      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, directManager });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }
@@ -2512,7 +2511,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/retry' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents });
+      const result = await retryBatchDelivery({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated, directManager });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }

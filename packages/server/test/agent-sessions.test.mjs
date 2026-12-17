@@ -21,9 +21,21 @@ import {
   unlinkAgentSession,
   upsertAgentSession,
 } from '../src/agent-sessions.mjs';
+import { createProjectAgentSessionsBridge } from '../src/agent-sessions-api.mjs';
+import { createAgentRegistry } from '../src/agents.mjs';
 import { createOrcaHostAdapter, expectedOrcaAgentId } from '../src/host-wakeup.mjs';
 import { projectIdFor } from '../src/project-location.mjs';
 import { start } from '../src/server.mjs';
+import { resolveItemRouting } from '../src/wakeup-message.mjs';
+
+async function fetchPageToken(origin, slug) {
+  const res = await fetch(`${origin}/${slug}/`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const match = /<meta\s+name="miyoo-page-token"\s+content="([a-f0-9]{64})">/i.exec(html);
+  assert.ok(match, '主画布 HTML 应注入 64 hex 页面令牌');
+  return match[1];
+}
 
 const execFileAsync = promisify(execFile);
 const agentSessionsModuleUrl = new URL('../src/agent-sessions.mjs', import.meta.url).href;
@@ -247,13 +259,48 @@ test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、
   assert.deepEqual(afterMcp.json.agents[0].groupIds.sort(), ['grp-checkout', 'grp-home']);
 
   // 4) 仅点击「关联已有会话…」才调 /api/agents/orca-candidates，手动勾选绑定 sess2 到 grp-checkout，随后解绑不删 Orca
+  const pageToken = await fetchPageToken(app.origin, app.slug);
+  const writeHeaders = { 'X-Miyoo-Page-Token': pageToken };
+
   const candRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/orca-candidates');
   assert.equal(candRes.status, 200);
   assert.equal(candRes.json.candidates.length, 3);
   assert.equal(candRes.json.candidates.every(c => !Object.hasOwn(c, 'sessionId')), true);
 
+  // S4: 缺页面令牌 / 缺失 Origin / 带 x-miyoo-agent 均应被拒绝（403）
+  const noTokenLink = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/link', {
+    method: 'POST',
+    body: { agentIds: [expectedOrcaAgentId(sess2)], groupId: 'grp-checkout' },
+  });
+  assert.equal(noTokenLink.status, 403);
+  assert.equal(noTokenLink.json.code, 'PAGE_TOKEN_REQUIRED');
+
+  const noOriginLink = await fetch(`${app.origin}/${app.slug}/api/agents/sessions/link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': pageToken },
+    body: JSON.stringify({ agentIds: [expectedOrcaAgentId(sess2)], groupId: 'grp-checkout' }),
+  });
+  assert.equal(noOriginLink.status, 403);
+
+  const agentHeaderBind = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/bind', {
+    method: 'POST',
+    headers: { ...writeHeaders, 'X-Miyoo-Agent': 'agent-rogue' },
+    body: { agentId: expectedOrcaAgentId(sess2), groupId: null },
+  });
+  assert.equal(agentHeaderBind.status, 403);
+  assert.equal(agentHeaderBind.json.code, 'AGENT_HEADER_FORBIDDEN');
+
+  const agentHeaderUnlink = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/unlink', {
+    method: 'POST',
+    headers: { ...writeHeaders, 'X-Miyoo-Mcp': 'agent-rogue' },
+    body: { agentId: expectedOrcaAgentId(sess2) },
+  });
+  assert.equal(agentHeaderUnlink.status, 403);
+  assert.equal(agentHeaderUnlink.json.code, 'AGENT_HEADER_FORBIDDEN');
+
   const linkRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/link', {
     method: 'POST',
+    headers: writeHeaders,
     body: { agentIds: [expectedOrcaAgentId(sess2)], groupId: 'grp-checkout' },
   });
   assert.equal(linkRes.status, 200);
@@ -265,6 +312,7 @@ test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、
   // 改绑未分组默认（groupId: null）
   const rebindRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/bind', {
     method: 'POST',
+    headers: writeHeaders,
     body: { agentId: expectedOrcaAgentId(sess2), groupId: null },
   });
   assert.equal(rebindRes.status, 200);
@@ -273,6 +321,7 @@ test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、
   // 断开（仅解绑，不删 Orca 会话）
   const unlinkRes = await httpJson(app.origin + '/' + app.slug, '/api/agents/sessions/unlink', {
     method: 'POST',
+    headers: writeHeaders,
     body: { agentId: expectedOrcaAgentId(sess2) },
   });
   assert.equal(unlinkRes.status, 200);
@@ -281,4 +330,94 @@ test('#129 动态计算画板分组、多对一合法、非抢占自动绑定、
 
   const merged = mergeAgentsWithSessions({ liveCandidates: [], sessionDoc: null });
   assert.deepEqual(merged, []);
+});
+
+test('S7: autoBindSessionGroup 未真正绑定时不写入幽灵会话，且未绑定失效会话不污染第 5 级唯一启发式', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-s7-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  const sessOwner = 'orca_session_id:11111111-aaaa-4bbb-8ccc-000000000001';
+  const sessIntrusive = 'orca_session_id:22222222-aaaa-4bbb-8ccc-000000000002';
+  const sessGhost = 'orca_session_id:33333333-aaaa-4bbb-8ccc-000000000003';
+  const sessLiveMcp = 'orca_session_id:44444444-aaaa-4bbb-8ccc-000000000004';
+
+  const first = await autoBindSessionGroup({
+    projectDir, profileDir, projectId, sessionId: sessOwner, groupId: 'grp-home', label: 'Owner',
+  });
+  assert.equal(first.bound, true);
+
+  // 分组已被 sessOwner 绑定，sessIntrusive 调用 autoBind 不得抢占也不得写入 sessions 登记表
+  const second = await autoBindSessionGroup({
+    projectDir, profileDir, projectId, sessionId: sessIntrusive, groupId: 'grp-home', label: 'Intrusive',
+  });
+  assert.equal(second.bound, false);
+  const doc = await readAgentSessions({ projectDir, profileDir, projectId });
+  assert.equal(doc.groups['grp-home'], sessOwner);
+  assert.equal(doc.sessions[sessIntrusive], undefined, '未真正绑定时不得写入幽灵会话记录');
+
+  // 写入一个未绑定分组且不在 Orca 列表中的历史会话，验证其不会污染第 5 级唯一启发式
+  await upsertAgentSession({
+    projectDir, profileDir, projectId,
+    session: { sessionId: sessGhost, origin: 'linked', label: 'Ghost' },
+  });
+  const docWithGhost = await readAgentSessions({ projectDir, profileDir, projectId });
+  const candidates = mergeAgentsWithSessions({
+    liveCandidates: [{ agentId: expectedOrcaAgentId(sessLiveMcp), name: 'LiveMCP', sessionId: sessLiveMcp }],
+    sessionDoc: docWithGhost,
+    orcaSessionMeta: new Map([[sessLiveMcp, { title: 'LiveMCP', state: 'idle' }]]),
+    includeSessionId: true,
+  });
+  // 移除 grp-home 绑定，只剩 sessLiveMcp（MCP 在线）与 sessGhost（未绑定且不在 Orca 列表）
+  const routing = resolveItemRouting({
+    item: { id: 'i-unbound', sceneId: 'board-unbound' },
+    profile: { id: projectId },
+    projectId,
+    canvas: { groups: [], scenes: [{ id: 'board-unbound' }] },
+    agentSessions: { ...docWithGhost, groups: {} },
+    connectedAgents: candidates.filter(c => c.sessionId === sessLiveMcp || c.sessionId === sessGhost),
+  });
+  assert.equal(routing.ok, true, '未绑定且已失效的幽灵会话不得让唯一 MCP 会话误报 ambiguous');
+  assert.equal(routing.agentId, expectedOrcaAgentId(sessLiveMcp));
+});
+
+test('N2: markLaunching 到期时自动定时清理并触发广播，避免界面停留在启动中', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-n2-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  const profileDir = path.join(root, 'profile');
+  await mkdir(path.join(projectDir, 'canvas'), { recursive: true });
+  await mkdir(profileDir, { recursive: true });
+  const projectId = projectIdFor(projectDir);
+
+  const broadcasts = [];
+  const agents = createAgentRegistry(() => {}, { expectedProjectId: projectId });
+  t.after(() => agents.close());
+  const bridge = createProjectAgentSessionsBridge({
+    projectDir,
+    profileDir,
+    projectId,
+    agentRegistry: agents,
+    hostAdapter: null,
+    broadcastAgents: snap => broadcasts.push(snap),
+  });
+  t.after(() => bridge.close());
+
+  const sid = 'orca_session_id:55555555-aaaa-4bbb-8ccc-000000000005';
+  bridge.markLaunching(sid, {
+    provider: 'claude',
+    label: 'Claude',
+    hasPrompt: true,
+    expiresAt: Date.now() + 50,
+  });
+  assert.equal(bridge.snapshot().agents.length, 1);
+  assert.equal(bridge.snapshot().agents[0].launching, true);
+
+  await new Promise(resolve => setTimeout(resolve, 110));
+  assert.ok(broadcasts.length >= 1, '到期后应自动触发一次广播');
+  assert.equal(broadcasts.at(-1).agents.length, 0, '到期广播后占位应已清除');
 });

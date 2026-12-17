@@ -5,7 +5,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
 import {
+  bareOrcaSessionId,
   createConcurrencyLimiter,
+  createOrcaCliOps,
   createOrcaListCache,
   extractLastAssistantReply,
   extractWorktreePath,
@@ -14,6 +16,8 @@ import {
   ORCA_MAX_CONCURRENT_PROCESSES,
   parseOrcaWaitOutput,
   resolveOrcaWorktree,
+  sanitizeOrcaCliErrorMessage,
+  VALID_ORCA_REQUEST_ID_RE,
 } from '../src/orca-workspace.mjs';
 
 test('#129 软链接工作区 realpath 归一化匹配：准确拿到 Orca worktreeId 与 --worktree 选择器', async t => {
@@ -182,4 +186,105 @@ test('#129 parseOrcaWaitOutput 与 extractLastAssistantReply 解析状态并过�
   assert.equal(reply, '已把主按钮圆角改为 12px，并同步更新了 hover 态。');
   const cache = createOrcaListCache({ ttlMs: 1000 });
   assert.equal(typeof cache.clear, 'function');
+});
+
+test('S1: 长 wait 独立并发信号量不占交互槽位，且 limiter 支持队列上限与排队超时', async () => {
+  const releaseWaits = [];
+  const cli = createOrcaCliOps({
+    maxConcurrent: 4,
+    maxConcurrentWaits: 3,
+    execFileImpl: async (_bin, args) => {
+      if (args[1] === 'wait') {
+        await new Promise(resolve => releaseWaits.push(resolve));
+        return { stdout: JSON.stringify({ ok: true, result: { state: 'done', outcome: 'success' } }), stderr: '' };
+      }
+      if (args[1] === 'list') {
+        return { stdout: JSON.stringify({ ok: true, result: { agents: [] } }), stderr: '' };
+      }
+      return { stdout: '{}', stderr: '' };
+    },
+  });
+
+  // 占满全部 3 个长 wait 槽位
+  const w1 = cli.waitForRequest({ requestId: 'req-1' });
+  const w2 = cli.waitForRequest({ requestId: 'req-2' });
+  const w3 = cli.waitForRequest({ requestId: 'req-3' });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(cli.waitLimiter.stats().active, 3);
+  assert.equal(cli.limiter.stats().active, 0, '长 wait 不得占用交互式 CLI 的 4 个槽位');
+
+  // 交互式命令同时并发 4 个立即完成，不被长 wait 饿死
+  const interactive = await Promise.all([
+    cli.listSessions({ force: true }),
+    cli.runExec(['agent', 'show', 'sess-1']),
+    cli.runExec(['agent', 'show', 'sess-2']),
+    cli.runExec(['agent', 'show', 'sess-3']),
+  ]);
+  assert.equal(interactive[0].ok, true);
+  assert.equal(cli.waitLimiter.stats().active, 3);
+
+  while (releaseWaits.length) releaseWaits.shift()();
+  const waitResults = await Promise.all([w1, w2, w3]);
+  assert.equal(waitResults.every(r => r.ok && r.state === 'done'), true);
+
+  // limiter 队列上限与排队超时
+  const tight = createConcurrencyLimiter(1, { maxQueueSize: 1, queueTimeoutMs: 40 });
+  let releaseFirst;
+  const p1 = tight.run(() => new Promise(resolve => { releaseFirst = resolve; }));
+  const p2 = tight.run(() => 'second');
+  await assert.rejects(() => tight.run(() => 'third'), { code: 'ORCA_QUEUE_FULL' });
+  await assert.rejects(() => p2, { code: 'ORCA_QUEUE_TIMEOUT' });
+  releaseFirst('first');
+  assert.equal(await p1, 'first');
+});
+
+test('S3 / S9 / N5: 拒绝 - 开头参数注入、收紧 wait 判定并剥离本机绝对路径与 Command failed 行', async () => {
+  // S3: bareOrcaSessionId 与 requestId / readSession 拒绝 - 开头
+  assert.equal(bareOrcaSessionId('-foo'), null);
+  assert.equal(bareOrcaSessionId('--worktree'), null);
+  assert.equal(bareOrcaSessionId('orca_session_id:-bad'), null);
+  assert.equal(bareOrcaSessionId('orca_session_id:11111111-2222-4333-8444-555555555555'), '11111111-2222-4333-8444-555555555555');
+  assert.equal(VALID_ORCA_REQUEST_ID_RE.test('-req'), false);
+  assert.equal(VALID_ORCA_REQUEST_ID_RE.test('--worktree'), false);
+  assert.equal(VALID_ORCA_REQUEST_ID_RE.test('req-123'), true);
+
+  let execCalls = 0;
+  const cli = createOrcaCliOps({
+    execFileImpl: async () => {
+      execCalls += 1;
+      return { stdout: '{}', stderr: '' };
+    },
+  });
+  const badWait = await cli.waitForRequest({ requestId: '--worktree' });
+  assert.equal(badWait.ok, false);
+  assert.equal(badWait.state, 'error');
+  const badRead = await cli.readSession({ sessionId: '-foo' });
+  assert.equal(badRead.ok, false);
+  assert.equal(execCalls, 0, '非法 - 开头参数必须在调用子进程前被拦截');
+
+  // S9: 退出码 0 但输出为空或无法解析 -> 必须是 unproven，绝不当 done
+  const emptyOk = parseOrcaWaitOutput({ stdout: '' });
+  assert.equal(emptyOk.ok, false);
+  assert.equal(emptyOk.state, 'unproven');
+  const noState = parseOrcaWaitOutput({ stdout: JSON.stringify({ ok: true }) });
+  assert.equal(noState.ok, false);
+  assert.equal(noState.state, 'unproven');
+
+  // S9: CLI 用法错误（exitCode=2 但 stderr 含 unknown option / usage:）不得误判为 timed_out
+  const usageErr = parseOrcaWaitOutput({
+    error: Object.assign(new Error('Command failed: orca agent wait --bad\nunknown option: --bad'), {
+      code: 2,
+      stderr: 'usage: orca agent wait <requestId>\nunknown option: --bad',
+    }),
+  });
+  assert.equal(usageErr.ok, false);
+  assert.equal(usageErr.state, 'error');
+  assert.doesNotMatch(usageErr.message, /Command failed:/);
+
+  // N5: 错误消息剥离 Command failed: 行及本机绝对路径
+  const fakeLocalDir = ['', 'Users', 'alice', 'secret', 'project'].join('/');
+  const leaked = `Command failed: orca agent launch --worktree id:repo::${fakeLocalDir}\nFailed to open ${fakeLocalDir}/canvas/changes.json`;
+  const cleaned = sanitizeOrcaCliErrorMessage(leaked);
+  assert.doesNotMatch(cleaned, /Command failed:/);
+  assert.equal(cleaned.includes(fakeLocalDir), false);
 });

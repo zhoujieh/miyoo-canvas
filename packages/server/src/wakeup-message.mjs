@@ -313,6 +313,15 @@ function resolveItemHeuristic(item, ctx) {
   return resolveItemsHeuristic(item ? [item] : [], ctx);
 }
 
+function isEligibleHeuristicAgent(agent, adapter) {
+  if (!adapter.isWakeableAgent(agent)) return false;
+  if (agent.connectionMode !== 'orca-direct') return true;
+  if (Array.isArray(agent.groupIds) && agent.groupIds.length > 0) return true;
+  if (agent.inOrcaSessions === true) return true;
+  if (agent.launching === true) return true;
+  return false;
+}
+
 /**
  * 单条修改项的 6 级权威路由解析（人工声明永远压过自动绑定）：
  * 1. 用户显式指定的 Agent；
@@ -398,8 +407,9 @@ export function resolveItemRouting({
     if (isProfileHardError(serviceBound)) return serviceBound;
   }
 
-  // 5) 现有启发式（working / boardOwners / owned / recent / 唯一可唤醒）
-  const wakeable = connectedAgents.filter(agent => adapter.isWakeableAgent(agent));
+  // 5) 现有启发式（working / boardOwners / owned / recent / 唯一可唤醒；
+  //    仅纳入实时 MCP 会话，或已绑定分组 / 仍在 Orca 列表中存在的直发会话，防止未绑定幽灵记录污染唯一启发式）
+  const wakeable = connectedAgents.filter(agent => isEligibleHeuristicAgent(agent, adapter));
   const heuristic = resolveItemHeuristic(item, { wakeable, boardOwners, adapter, connectedAgents, agentSessions });
   if (heuristic) return heuristic;
 
@@ -485,7 +495,7 @@ export function resolveDispatchPlan({
   }
   if (ambiguousItems.length > 0) {
     const adapter = resolveHostAdapter(hostAdapter);
-    const wakeable = connectedAgents.filter(agent => adapter.isWakeableAgent(agent));
+    const wakeable = connectedAgents.filter(agent => isEligibleHeuristicAgent(agent, adapter));
     const batchFallback = resolveItemsHeuristic(items, { wakeable, boardOwners, adapter, connectedAgents, agentSessions });
     if (!batchFallback?.ok) return firstAmbiguous;
     const key = `${batchFallback.host ?? 'orca'}:${batchFallback.agentId}:${batchFallback.targetAddress ?? batchFallback.sessionId ?? ''}`;

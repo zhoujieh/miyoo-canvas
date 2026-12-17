@@ -30,9 +30,10 @@ import {
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
 import { uploadCanvasAsset } from './assets.mjs';
-import { handleChangesRequest, reconcileInterruptedBatches } from './changes.mjs';
+import { handleChangesRequest, reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
+import { createOrcaDirectManager } from './orca-direct.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { frameSources, proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { boardSnapshot, createBoardSnapshots } from './board-snapshots.mjs';
@@ -193,7 +194,7 @@ async function serveAsset(response, descDir, parts) {
   await pipeline(handle.createReadStream(), response);
 }
 
-function projectEvents(descDir, { projectDir = null, profileDir = null, projectId = null, hostAdapter = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
+function projectEvents(descDir, { projectDir = null, profileDir = null, projectId = null, hostAdapter = null, directManager = null, resolveSessionTitle = null, resolveSessionTitles = null } = {}) {
   const clients = new Set();
   const broadcast = message => {
     for (const client of clients) {
@@ -211,7 +212,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
     expectedProjectId: projectId, onRemove: id => presence.removeIfPresent(id), resolveSessionTitle, resolveSessionTitles, hasActiveClients: () => clients.size > 0,
   });
   sessionsBridge = createProjectAgentSessionsBridge({
-    projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, presenceHub: presence,
+    projectDir, profileDir, projectId, agentRegistry: agents, hostAdapter, directManager, presenceHub: presence,
     notifyChangesUpdated: () => { void poll(); }, broadcastAgents: state => broadcast(agentsEvent(state)),
   });
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
@@ -290,6 +291,7 @@ function projectEvents(descDir, { projectDir = null, profileDir = null, projectI
     },
     close() {
       clearInterval(timer);
+      sessionsBridge.close();
       presence.close();
       agents.close();
       previews.close();
@@ -332,6 +334,7 @@ export async function start(options = {}) {
     lock = port > 0,
     idleMs = Number(process.env.MIYOO_IDLE_MS) || 0,
     hostAdapter = createOrcaHostAdapter(),
+    directManager = createOrcaDirectManager(),
   } = options;
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
@@ -352,6 +355,14 @@ export async function start(options = {}) {
   const projectsBySlug = new Map();
   const runtimes = new Map();
   const reconciledProjects = new Set();
+  const reconcileProject = async (meta, { onMutated = null, descDir = null, sessionsBridge = null } = {}) => {
+    if (reconciledProjects.has(meta.projectDir)) return;
+    reconciledProjects.add(meta.projectDir);
+    await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
+    await resumePendingDirectWaits({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta), hostAdapter, directManager, onMutated }).catch(() => {});
+    const canvasDoc = descDir && sessionsBridge ? await readOptionalJson(path.join(descDir, 'canvas.json')) : null;
+    if (canvasDoc) await sessionsBridge.pruneOrphans(canvasDoc).catch(() => {});
+  };
 
   const resolveEffectiveProfileDir = meta => {
     if (meta.profileDir !== undefined && meta.profileDir !== null) return meta.profileDir;
@@ -482,7 +493,7 @@ export async function start(options = {}) {
     const { resolveSessionTitle, resolveSessionTitles } = createOrcaTitleResolvers(hostAdapter);
     const profileDir = resolveEffectiveProfileDir(meta);
     const events = projectEvents(descDir, {
-      projectDir: meta.projectDir, profileDir, projectId: meta.projectId, hostAdapter, resolveSessionTitle, resolveSessionTitles,
+      projectDir: meta.projectDir, profileDir, projectId: meta.projectId, hostAdapter, directManager, resolveSessionTitle, resolveSessionTitles,
     });
     const media = createReviewMedia({
       projectDir: meta.projectDir,
@@ -533,12 +544,7 @@ export async function start(options = {}) {
     };
     runtimes.set(meta.slug, runtime);
     await events.sessionsBridge.reloadDoc().catch(() => {});
-    if (!reconciledProjects.has(meta.projectDir)) {
-      reconciledProjects.add(meta.projectDir);
-      await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
-      const canvasDoc = await readOptionalJson(path.join(descDir, 'canvas.json'));
-      if (canvasDoc) await events.sessionsBridge.pruneOrphans(canvasDoc).catch(() => {});
-    }
+    await reconcileProject(meta, { onMutated: events.notifyChangesUpdated, descDir, sessionsBridge: events.sessionsBridge });
     return runtime;
   };
 
@@ -734,6 +740,7 @@ export async function start(options = {}) {
         projectDir: meta.projectDir,
         profileDir: resolveEffectiveProfileDir(meta),
         hostAdapter,
+        directManager,
         serverInstanceId,
         verifyPageToken: rt.verifyPageToken,
         onMutated: rt.events.notifyChangesUpdated,
@@ -960,10 +967,7 @@ export async function start(options = {}) {
           }
           throw error;
         }
-        if (!reconciledProjects.has(meta.projectDir)) {
-          reconciledProjects.add(meta.projectDir);
-          await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
-        }
+        await reconcileProject(meta);
         return json(response, 200, {
           ok: true,
           project: {
@@ -1057,6 +1061,7 @@ export async function start(options = {}) {
     if (closing) return;
     closing = true;
     clearInterval(idleTimer);
+    directManager.close();
     for (const rt of runtimes.values()) {
       await rt.close().catch(() => {});
     }
@@ -1099,12 +1104,7 @@ export async function start(options = {}) {
         }, capturedMiyooHome)
       : async () => {};
     // 监听或实例锁失败的进程不得参与项目批次恢复。
-    for (const meta of projectsBySlug.values()) {
-      if (!reconciledProjects.has(meta.projectDir)) {
-        reconciledProjects.add(meta.projectDir);
-        await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
-      }
-    }
+    for (const meta of projectsBySlug.values()) await reconcileProject(meta);
     const projectIdleMs = Number.isFinite(idleMs) && idleMs > 0 ? idleMs : 300000;
     const interval = Math.min(5000, Math.max(200, Math.floor(projectIdleMs / 4)));
     idleTimer = setInterval(() => {
@@ -1127,6 +1127,7 @@ export async function start(options = {}) {
     }, interval).unref();
   } catch (error) {
     clearInterval(idleTimer);
+    directManager.close();
     for (const rt of runtimes.values()) {
       await rt.close().catch(() => {});
     }
@@ -1136,6 +1137,7 @@ export async function start(options = {}) {
   }
   return {
     server,
+    directManager,
     port: server.address().port,
     origin: 'http://' + host,
     slug: primaryMeta?.slug ?? null,
