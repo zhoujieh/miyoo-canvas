@@ -365,6 +365,8 @@ export function StyleInspector({
   onSelectTargetAgent = null,
   onDirectDispatch,
   onDirectLaunch = null,
+  onExpandElement = null,
+  expandingElement = false,
 }) {
   const [dispatching, setDispatching] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -440,14 +442,29 @@ export function StyleInspector({
     }
   }
 
+  const canExpand = Boolean(element.expandable && onExpandElement);
+
   return <InspectorPanel title={name} subtitle={[element.tag, element.selector].filter(Boolean).join(' · ')}
     className="canvas-style-inspector" notice={notice} actions={
-    (styles.sharedCount > 1 || onDirectDispatch) && (
+    (styles.sharedCount > 1 || canExpand || onDirectDispatch) && (
       <HStack gap={0.5} align="center">
         {styles.sharedCount > 1 && (
           <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
             {styles.sharedCount}
           </span>
+        )}
+        {canExpand && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label="展开为新画板"
+            tooltip="展开为新画板"
+            data-testid="inspector-expand-board"
+            icon={<Glyph name="ExternalLink" />}
+            isLoading={expandingElement}
+            isDisabled={expandingElement || refreshed}
+            onClick={() => { void onExpandElement(); }}
+          />
         )}
         {onDirectDispatch && (
           <AgentSendPicker

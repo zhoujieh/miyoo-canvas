@@ -47,6 +47,7 @@ import { useSelectionMode } from './workspace/use-selection-mode';
 import { usePanelToggles } from './workspace/use-panel-toggles';
 import { useBoardRefresh } from './workspace/use-board-refresh';
 import { useAgentSelection } from './workspace/use-agent-selection';
+import { useExpandBoard } from './flow/use-expand-board';
 import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
@@ -522,6 +523,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   </>;
   const statusToast = browserStatus || directPromptToast;
 
+  const expandBoard = useExpandBoard({ data, model, scene, styles, patchDocument, locateBoard, changeMode, showTransientStatus });
+
   const inspector = mode === 'edit' && styles.element
     ? <StyleInspector styles={styles} notice={fileError || styles.notice}
       changeItems={changeSheet.state.items} agents={mergedAgents} targetAgent={inspectorTargetAgent}
@@ -529,7 +532,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       canCreateSession={agentLaunch.available}
       launchContext={directLaunchContext}
       onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement}
-      onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })} />
+      onDirectLaunch={args => handleDirectLaunchElement({ ...args, launchSession: agentLaunch.launchSession })}
+      onExpandElement={expandBoard.expandSelectedElement} expandingElement={expandBoard.expanding} />
     : selectedBoardIds.length >= 2
       ? <InspectorPanel title={`已选 ${selectedBoardIds.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
         <BatchBoardProperties

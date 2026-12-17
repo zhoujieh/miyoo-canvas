@@ -209,8 +209,10 @@
 - `packages/canvas/src/flow/edge-anchor-lead.mjs`
 - `packages/canvas/src/flow/edge-geometry.mjs`
 - `packages/canvas/src/flow/edge-routing.mjs`
+- `packages/canvas/src/flow/expand-board-model.mjs`
 - `packages/canvas/src/flow/flow-layout.mjs`
 - `packages/canvas/src/flow/flow-links-model.mjs`
+- `packages/canvas/src/flow/use-expand-board.jsx`
 - `packages/canvas/src/flow/use-flow-links.jsx`
 - `packages/canvas/src/board/board-status.mjs`
 - `packages/canvas/src/board/board-open-url.mjs`
