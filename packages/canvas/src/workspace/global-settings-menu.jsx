@@ -1,7 +1,7 @@
 import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { Divider, Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, VStack } from '../ui/controls';
-import { PanelHeader, PanelShell, SectionHeader } from '../ui';
+import { Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, VStack } from '../ui/controls';
+import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
 import { themeStore } from './theme.mjs';
@@ -128,39 +128,32 @@ export function GlobalSettingsMenu({
       {mounted && (
         <PanelShell header={<PanelHeader title={triggerLabel} onClose={closeDrawer} />}>
           <VStack gap={2} className="global-settings-panel-body">
-            <section className="global-settings-section" data-setting-id="profile">
-              <VStack gap={1}>
-                <SectionHeader title="个人资料" />
-                <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
-                  <ReviewAuthorEditor
-                    profile={profile}
-                    onChangeName={onChangeName}
-                    onSelectPreset={onSelectPreset}
-                    onUploadFile={onUploadFile}
-                    onResetAvatar={onResetAvatar}
-                    disabled={disabled}
-                    error={error}
-                    onErrorChange={setError}
-                    showHeader={false}
-                  />
-                </div>
-              </VStack>
+            <section className="global-settings-card" data-setting-id="profile">
+              <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
+                <ReviewAuthorEditor
+                  profile={profile}
+                  onChangeName={onChangeName}
+                  onSelectPreset={onSelectPreset}
+                  onUploadFile={onUploadFile}
+                  onResetAvatar={onResetAvatar}
+                  disabled={disabled}
+                  error={error}
+                  onErrorChange={setError}
+                  showHeader={false}
+                />
+              </div>
             </section>
-            {normalizedSections.length > 0 && <>
-              <Divider />
-              <section className="global-settings-section" data-setting-id="appearance">
-                <VStack gap={1}>
-                  <SectionHeader title="外观" />
-                  <FormLayout>
-                    {normalizedSections.map(section => (
-                      <div key={section.id} data-setting-id={section.id}>
-                        {section.content}
-                      </div>
-                    ))}
-                  </FormLayout>
-                </VStack>
+            {normalizedSections.length > 0 && (
+              <section className="global-settings-card" data-setting-id="appearance">
+                <FormLayout>
+                  {normalizedSections.map(section => (
+                    <div key={section.id} data-setting-id={section.id}>
+                      {section.content}
+                    </div>
+                  ))}
+                </FormLayout>
               </section>
-            </>}
+            )}
           </VStack>
         </PanelShell>
       )}

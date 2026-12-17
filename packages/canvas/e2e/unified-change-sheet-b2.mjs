@@ -587,6 +587,13 @@ try {
           && Math.abs(firstRect.width - uploadRect.width) <= 1
           && Math.abs(firstRect.height - uploadRect.height) <= 1
           && Math.abs(firstRect.top - uploadRect.top) <= 2),
+        // #92 重设计：不透明面板 + 两张分组卡片（无重复组标题）、输入框/分段控件 36px、头像不换行
+        cards: drawer ? [...drawer.querySelectorAll('.global-settings-card')].length : 0,
+        noGroupTitles: !drawer?.querySelector('.ui-section-header'),
+        panelOpaque: drawer ? getComputedStyle(drawer).backgroundColor.startsWith('rgb(') : false,
+        controlHeights: ['.global-settings-card .astryx-text-input', '[data-testid="global-settings-theme"]', '[data-testid="global-settings-font-size"]']
+          .map(sel => Math.round(drawer?.querySelector(sel)?.getBoundingClientRect().height ?? 0)),
+        singleAvatarRow: Boolean(portraitBtns.length === 7 && portraitBtns.every(el => Math.abs(el.getBoundingClientRect().top - firstRect.top) <= 1)),
       };
     });
     assert.equal(drawerLayout.hasMenu, false, '点击头像不再先弹出下拉菜单');
@@ -597,6 +604,11 @@ try {
     assert.equal(drawerLayout.insetTop && drawerLayout.insetRight && drawerLayout.insetBottom, true, '全局设置侧边栏四周预留 8px 间距');
     assert.equal(drawerLayout.rounded, true, '全局设置侧边栏采用圆角悬浮卡片');
     assert.equal(drawerLayout.uploadInRow, true, '上传头像圆形入口与头像列表同排且位于末尾');
+    assert.equal(drawerLayout.cards, 2, '设置按个人资料/外观分为两张分组卡片');
+    assert.equal(drawerLayout.noGroupTitles, true, '不再重复组标题');
+    assert.equal(drawerLayout.panelOpaque, true, '面板使用不透明表面');
+    assert.deepEqual(drawerLayout.controlHeights, [36, 36, 36], '输入框与分段控件统一 36px 高');
+    assert.equal(drawerLayout.singleAvatarRow, true, '6 个头像 + 上传入口同排不换行');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '主题切换为深色生效');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="system"]');

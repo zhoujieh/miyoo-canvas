@@ -19,7 +19,7 @@
 ## 4. 评论与头像
 
 - **头像展示规范**：就地评论气泡与修改单条目卡片复用 `CommentEntryCard` 与 `ReviewAvatar`（`packages/canvas/src/review/comment-components.jsx`），统一展示 28px 作者头像、名称与相对时间，列表操作收敛于右上角更多菜单。
-- **自定义与预设头像**：在右上角全局设置菜单「个人信息」（`packages/canvas/src/workspace/global-settings-menu.jsx`、`packages/canvas/src/review/review-author-popover.jsx`）中，支持上传自定义头像（PNG / JPEG / WebP，经 `packages/canvas/src/review/review-author.mjs` 校验与本地持久化），也支持选用内置 6 款 MiYoo 品牌风格插画头像（`packages/canvas/src/review/review-portraits.mjs`）。
+- **自定义与预设头像**：在右上角全局设置菜单「个人信息」（`packages/canvas/src/workspace/global-settings-menu.jsx`、`packages/canvas/src/review/review-author-popover.jsx`）中，支持上传自定义头像（PNG / JPEG / WebP，经 `packages/canvas/src/review/review-author.mjs` 校验与本地持久化），也支持选用内置 6 款 MiYoo 品牌风格插画头像（`packages/canvas/src/review/review-portraits.mjs`）。设置侧边栏采用「不透明面板 → 分组卡片（`--colors-canvas`）→ 控件（`--colors-surface` / `--fill-control` / `--fill-thumb`）」三级表面层级，间距按 4/8 栅格（面板与卡片内边距 16、行距 16、标签到控件 8），不使用重复的组标题。
 
 ## 5. 修改单唯一入口
 
