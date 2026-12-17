@@ -34,6 +34,7 @@ export const BRIDGE_PAGE_TYPES = Object.freeze({
   NAVIGATION_STATE: 'navigationState',
   PUSH_PAGE: 'push-page',
   POP_PAGE: 'pop-page',
+  BACK_BOUNDARY: 'back-boundary',
   LINK_ANCHORS: 'link-anchors',
 });
 
@@ -273,6 +274,13 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       nestedForwarding: false,
     },
     [BRIDGE_PAGE_TYPES.POP_PAGE]: {
+      direction: 'page->host',
+      sender: 'bridge',
+      envelopeAuth: true,
+      fields: [],
+      nestedForwarding: false,
+    },
+    [BRIDGE_PAGE_TYPES.BACK_BOUNDARY]: {
       direction: 'page->host',
       sender: 'bridge',
       envelopeAuth: true,

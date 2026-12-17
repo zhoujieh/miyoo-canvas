@@ -199,3 +199,15 @@ test('frame-loader、board-snapshots 与画板侧引用的消息类型及指令�
     assert.ok(safeAreaFields.includes(field), `目录缺少 safeAreaUpdate 字段：${field}`);
   }
 });
+
+test('首层返回边界事件登记为页面桥发出的无字段消息', () => {
+  assert.equal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY, 'back-boundary');
+  assert.equal(isKnownBridgePageType('back-boundary'), true);
+  assert.deepEqual(BRIDGE_MESSAGE_CATALOG.pageMessages[BRIDGE_PAGE_TYPES.BACK_BOUNDARY], {
+    direction: 'page->host',
+    sender: 'bridge',
+    envelopeAuth: true,
+    fields: [],
+    nestedForwarding: false,
+  });
+});

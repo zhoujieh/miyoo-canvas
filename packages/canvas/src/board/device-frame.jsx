@@ -145,6 +145,11 @@ function LiveLayer({
   const layerFallback = index === 0 ? fallback : false;
   const failure = loadStatus === 'failed' && !layerFallback;
   const handleStackEvent = useCallback(event => {
+    // 首层返回边界对普通画板同样有效，不依赖页面栈是否启用。
+    if (event.type === BRIDGE_PAGE_TYPES.BACK_BOUNDARY) {
+      if (isTop) bridges.emitBackBoundary(board.id);
+      return;
+    }
     if (!isTop || !stackActive) return;
     if (event.type === BRIDGE_PAGE_TYPES.PUSH_PAGE) bridges.pushPage(board.id, { url: event.url, source, presentation: event.presentation });
     else if (event.type === BRIDGE_PAGE_TYPES.POP_PAGE) bridges.popPage(board.id);

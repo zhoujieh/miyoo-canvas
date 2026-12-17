@@ -81,17 +81,47 @@ export function installNavigationModule(ctx) {
     }
     return { intercept: true, url: parsed.href };
   }
-  function canGoBackInLayer() {
-    if (window.navigation && typeof window.navigation.canGoBack === 'boolean') {
-      return window.navigation.canGoBack;
+  // 影子历史：无 window.navigation 且未启用层序号的画板（普通 H5、host:browser）用它判断层内是否还能回退。
+  // 只在内存里记录本文档内的条目与游标，不改写 history.state；遍历（popstate / hashchange）时按相邻条目对齐游标。
+  const layerHref = () => (typeof location !== 'undefined' && location?.href) || '';
+  const shadowTrail = { items: [layerHref()], cursor: 0 };
+  function shadowPush(href) {
+    shadowTrail.items.length = shadowTrail.cursor + 1;
+    shadowTrail.items.push(href);
+    shadowTrail.cursor += 1;
+  }
+  function shadowSync() {
+    const href = layerHref();
+    const { items, cursor } = shadowTrail;
+    if (items[cursor] === href) return;
+    if (cursor > 0 && items[cursor - 1] === href) shadowTrail.cursor -= 1;
+    else if (cursor + 1 < items.length && items[cursor + 1] === href) shadowTrail.cursor += 1;
+    else shadowPush(href);
+  }
+  // 层内还能回退的步数。浏览器无法给出精确计数时返回 Infinity（只知道可以回退，不限制 go 的步数）。
+  function layerBackSteps() {
+    const nav = window.navigation;
+    if (nav && typeof nav.canGoBack === 'boolean') {
+      if (!nav.canGoBack) return 0;
+      const index = nav.currentEntry?.index;
+      return typeof index === 'number' && index >= 0 ? index : Infinity;
     }
-    return layerCurrentSeq > layerBaseSeq;
+    if (layerTracking()) return Math.max(0, layerCurrentSeq - layerBaseSeq);
+    return shadowTrail.cursor;
+  }
+  function canGoBackInLayer() {
+    return layerBackSteps() > 0;
+  }
+  // 层内无历史可退：App 页面栈子层弹栈；首层与普通 H5 不弹栈，只发出边界事件，原生返回已被拦截，顶层窗口不会被带走。
+  function backWithoutLayerHistory() {
+    if (ctx.stackEnabled && ctx.hasStackParent) ctx.signal(BRIDGE_PAGE_TYPES.POP_PAGE);
+    else ctx.signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
   }
   function performLayerBack(args = []) {
     if (canGoBackInLayer()) {
       return origHistoryBack ? Reflect.apply(origHistoryBack, history, args) : navigation.back();
     }
-    if (ctx.hasStackParent) ctx.signal(BRIDGE_PAGE_TYPES.POP_PAGE);
+    backWithoutLayerHistory();
     return undefined;
   }
   function publishNavigationState() {
@@ -107,10 +137,12 @@ export function installNavigationModule(ctx) {
     window.addEventListener(name, () => ctx.updatePage(), { capture: true, passive: true });
   }
   window.addEventListener('popstate', event => {
+    shadowSync();
     const seq = readLayerSeq(event?.state ?? history?.state);
     if (seq !== null) layerCurrentSeq = seq;
   }, { capture: true, passive: true });
   window.addEventListener('hashchange', () => {
+    shadowSync();
     if (!layerTracking()) return;
     // 遍历历史（back / forward）进入已有条目时，history.state 已携带 __miyooLayerSeq；
     // 新增 hash 条目时没有 __miyooLayerSeq，此时才分配新的递增序号。
@@ -142,6 +174,8 @@ export function installNavigationModule(ctx) {
           }
         }
         const result = Reflect.apply(original, this, nextArgs);
+        if (name === 'pushState') shadowPush(layerHref());
+        else shadowTrail.items[shadowTrail.cursor] = layerHref();
         ctx.updatePage();
         return result;
       } finally {
@@ -177,18 +211,21 @@ export function installNavigationModule(ctx) {
     };
   }
 
+  // 所有已注入桥的画板都经过层内历史判断：不再只限 App 页面栈，普通 H5 首层无历史时同样拦截原生返回。
   if (origHistoryBack) {
     history.back = function () {
-      if (ctx.stackEnabled) return performLayerBack(arguments);
-      return Reflect.apply(origHistoryBack, this, arguments);
+      return performLayerBack(arguments);
     };
   }
 
   if (origHistoryGo) {
     history.go = function (delta) {
-      if (ctx.stackEnabled && typeof delta === 'number' && delta < 0) {
-        if (!canGoBackInLayer()) {
-          if (ctx.hasStackParent && delta === -1) ctx.signal(BRIDGE_PAGE_TYPES.POP_PAGE);
+      if (typeof delta === 'number' && delta < 0) {
+        const steps = layerBackSteps();
+        // 多步回退超出层内历史时整体拦截，避免原生 go 把顶层窗口带走；单步无历史才走弹栈或边界语义。
+        if (-delta > steps) {
+          if (delta === -1) backWithoutLayerHistory();
+          else if (steps === 0 && !(ctx.stackEnabled && ctx.hasStackParent)) ctx.signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
           return;
         }
       }
