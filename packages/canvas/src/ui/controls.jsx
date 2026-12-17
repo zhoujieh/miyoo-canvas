@@ -10,6 +10,7 @@ import { NumberInput as AstryxNumberInput } from '@astryxdesign/core/NumberInput
 import { Selector as AstryxSelector } from '@astryxdesign/core/Selector';
 import { Dialog as AstryxDialog } from '@astryxdesign/core/Dialog';
 import { Drawer as AstryxDrawer } from '@astryxdesign/core/Drawer';
+import { ContextMenu as AstryxContextMenu } from '@astryxdesign/core/ContextMenu';
 
 export { Badge } from '@astryxdesign/core/Badge';
 export { ClickableCard } from '@astryxdesign/core/ClickableCard';
@@ -18,7 +19,6 @@ export { Grid } from '@astryxdesign/core/Grid';
 export { AspectRatio } from '@astryxdesign/core/AspectRatio';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
-export { ContextMenu } from '@astryxdesign/core/ContextMenu';
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
 export { DialogHeader } from '@astryxdesign/core/Dialog';
 export { Field as FormField } from '@astryxdesign/core/Field';
@@ -61,6 +61,46 @@ export const TextArea = skin(AstryxTextArea, 'ui-input');
 export const Selector = skin(AstryxSelector, 'ui-input', true);
 export const Dialog = skin(AstryxDialog, 'ui-dialog');
 export const Drawer = skin(AstryxDrawer, 'ui-drawer');
+
+function hideNestedPopovers(root) {
+  if (!root) return;
+  const flyouts = [...root.querySelectorAll('[popover]')].reverse();
+  for (const flyout of flyouts) {
+    if (typeof flyout.hidePopover === 'function') {
+      if (flyout.matches(':popover-open')) flyout.hidePopover();
+    } else if (flyout.style.display === 'block') {
+      flyout.style.display = 'none';
+      const toggle = new Event('toggle', { bubbles: false });
+      Object.defineProperty(toggle, 'newState', { value: 'closed', configurable: true });
+      flyout.dispatchEvent(toggle);
+    }
+  }
+}
+
+function sweepContextMenuFlyouts({ onlyWhenRootClosed = true } = {}) {
+  if (typeof document === 'undefined') return;
+  for (const menu of document.querySelectorAll('.astryx-context-menu')) {
+    const rootPopover = menu.closest('[popover]');
+    if (onlyWhenRootClosed && rootPopover?.matches(':popover-open')) continue;
+    hideNestedPopovers(menu);
+  }
+}
+
+/**
+ * 兜底清扫 ContextMenu 关闭或重开时残留的嵌套 [popover] 子菜单，
+ * 避免 keepsMountAfterShow 复用 DOM 时子菜单锚点失效错位到视口左上角。
+ */
+export function ContextMenu({ onOpenChange, onContextMenu, ...props }) {
+  const handleOpenChange = React.useCallback(nextOpen => {
+    if (!nextOpen) sweepContextMenuFlyouts({ onlyWhenRootClosed: true });
+    onOpenChange?.(nextOpen);
+  }, [onOpenChange]);
+  const handleContextMenu = React.useCallback(event => {
+    sweepContextMenuFlyouts({ onlyWhenRootClosed: false });
+    onContextMenu?.(event);
+  }, [onContextMenu]);
+  return <AstryxContextMenu {...props} onOpenChange={handleOpenChange} onContextMenu={handleContextMenu} />;
+}
 
 const gapValue = { 0: 'none', 0.5: 'xs', 1: 'sm', 1.5: 'md', 2: 'lg', 3: 'xl' };
 const alignment = { start: 'start', end: 'end', center: 'center', baseline: 'baseline', between: 'space-between' };
