@@ -80,7 +80,7 @@ try {
         }, { sel: grab.sel, fx: grab.fx ?? 0.5, fy: grab.fy ?? 0.5, ox: grab.ox ?? 0, oy: grab.oy ?? 0 });
         await b.mouse('mouseMoved', p.x, p.y, 'none');
         await b.mouse('mousePressed', p.x, p.y, 'left', 1);
-        if (board) await b.wait('.canvas-plane[data-board-press]');
+        if (board) await b.wait('.canvas-plane[data-board-press]').catch(async e => { throw new Error(label + ' k=' + k + ' ' + e.message + ' ' + JSON.stringify(await b.evaluate((x, y) => { const el = document.elementFromPoint(x, y); return [el?.tagName, el?.parentElement?.className?.baseVal ?? el?.parentElement?.className, el?.parentElement?.parentElement?.className?.baseVal ?? el?.parentElement?.parentElement?.className, el?.closest('[data-board]')?.dataset.board, innerWidth, document.querySelector('.canvas-plane').getAttributeNames().join(',')]; }, p.x, p.y)) + ' ' + p.x + ',' + p.y); });
         await b.evaluate(() => window.__marks.push(['press', performance.now()]));
         for (let i = 1; i <= 5; i++) {
           await b.mouse('mouseMoved', p.x + delta.x * i / 5, p.y + delta.y * i / 5, 'left', 1);
@@ -139,8 +139,51 @@ try {
     assert.ok(Math.abs(nodes['img-f1'].w / nodes['img-f1'].h - 160 / 240) < 0.03, '图片保持比例');
 
     const boardX = (await readLayout()).bd2.x;
-    await series('画板拖动', '[data-board="bd2"]', { grab: { sel: '[data-board="bd2"] .board-title' }, delta: { x: 60, y: 0 }, expect: right, board: true });
+    await series('画板拖动', '[data-board="bd2"]', { grab: { sel: '[data-board="bd2"] .board-title', fx: 0.15 }, delta: { x: 60, y: 0 }, expect: right, board: true });
     assert.ok((await readLayout()).bd2.x > boardX, '画板最终落盘包含全部三次移动');
+
+    // 批量（多选）拖动：shift 加选两个画板后连拖 3 次；保存期间立即生效、不弹回、落盘等于最后一次
+    const shiftClick = async selector => {
+      const xy = await b.evaluate(sel => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { x: r.left + 8, y: r.top + r.height / 2 };
+      }, selector);
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: xy.x, y: xy.y, button: 'none' });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: xy.x, y: xy.y, button: 'left', buttons: 1, clickCount: 1, modifiers: 8 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: xy.x, y: xy.y, button: 'left', buttons: 0, clickCount: 1, modifiers: 8 });
+    };
+    await b.click('[data-board="bd1"] .board-title');
+    await shiftClick('[data-board="bd2"] .board-title');
+    await b.wait('[data-board="bd1"] .ui-board-selection, [data-board="bd1"][data-selected="true"], .canvas-plane');
+    const bd1Before = await rectOf('[data-board="bd1"]');
+    const bd2Before = await rectOf('[data-board="bd2"]');
+    const layoutBefore = await readLayout();
+    await series('多选画板拖动', '[data-board="bd1"]', { grab: { sel: '[data-board="bd1"] .board-title', fx: 0.15 }, delta: { x: -50, y: 0 }, expect: (a, c) => c[0] < a[0] - 1, board: true });
+    const bd1After = await rectOf('[data-board="bd1"]');
+    const bd2After = await rectOf('[data-board="bd2"]');
+    const shift1 = bd1After[0] - bd1Before[0];
+    const shift2 = bd2After[0] - bd2Before[0];
+    assert.ok(shift2 < -30, `多选画板应被拖动 (${shift2})`);
+    assert.ok(Math.abs(shift1 - shift2) <= 1.5, `两个画板同步移动 (${shift1} vs ${shift2})`);
+    const layoutAfter = await readLayout();
+    assert.equal(layoutAfter.bd1.x - layoutBefore.bd1.x, layoutAfter.bd2.x - layoutBefore.bd2.x, '批量落盘位移一致');
+    assert.ok(layoutAfter.bd1.x < layoutBefore.bd1.x, '批量落盘包含全部三次移动');
+
+    // 画板 + 自由元素混选：拖动画板，已选画板整体移动（元素位置保持原有行为不变），同样不弹回
+    await b.mouse('mouseMoved', 275, 100, 'none');
+    await b.mouse('mousePressed', 275, 100, 'left', 1);
+    await b.mouse('mouseMoved', 700, 500, 'left', 1);
+    await b.mouse('mouseMoved', 1090, 880, 'left', 1);
+    await b.mouse('mouseReleased', 1090, 880, 'left');
+    await sleep(300);
+    const selectedCount = await b.evaluate(() => document.querySelectorAll('[data-element-selected="true"]').length);
+    assert.ok(selectedCount >= 1, `框选应包含自由元素 (${selectedCount})`);
+    const mixElementBefore = await rectOf('[data-element="txt-f1"]');
+    const mixBoardBefore = await rectOf('[data-board="bd1"]');
+    await series('混选画板拖动', '[data-board="bd1"]', { grab: { sel: '[data-board="bd1"] .board-title', fx: 0.15 }, delta: { x: 50, y: 0 }, expect: right, board: true });
+    const mixBoardAfter = await rectOf('[data-board="bd1"]');
+    assert.ok(mixBoardAfter[0] > mixBoardBefore[0] + 30, '混选下画板被拖动');
+    assert.ok(near(await rectOf('[data-element="txt-f1"]'), mixElementBefore), '混选拖画板时元素保持原位（既有行为）');
 
     // 最终落盘位置等于渲染位置：刷新后一致
     const beforeReload = await Promise.all(['[data-element="txt-f1"]', '[data-element="img-f1"]', '[data-board="bd2"]'].map(rectOf));

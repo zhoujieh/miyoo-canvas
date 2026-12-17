@@ -94,6 +94,12 @@ try {
       const saved = await readJson(canvasFile);
       return saved.elements?.length === 2 && saved.elements[1].kind === 'image';
     }, '粘贴图片已写入 canvas.json');
+    // 等图片的布局节点也落盘（addElement 先写 canvas 再写 layout），避免紧接着的打字提交撞上「正在保存另一项修改」
+    await waitFor(async () => {
+      const saved = await readJson(canvasFile);
+      return Boolean((await readJson(layoutFile)).nodes?.[saved.elements[1].id]);
+    }, '粘贴图片布局已落盘');
+    await new Promise(resolve => setTimeout(resolve, 150));
     const assetFiles = await readdir(assetsDir);
     assert.ok(assetFiles.some(name => name.startsWith('pasted-') && name.endsWith('.png')), '图片文件应存入项目 assets 目录');
 

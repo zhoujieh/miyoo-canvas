@@ -76,7 +76,7 @@ export function BatchBoardProperties({
   );
 
   async function handleArrange(action) {
-    if (!canMoveBoards || boardMoves.pending) return;
+    if (!canMoveBoards) return;
     if (action.minCount && count < action.minCount) return;
     const movingBoards = selectedPairs.map(pair => pair.board);
     const previousById = Object.fromEntries(movingBoards.map(board => [board.id, boardMoves.position(board.id)]));
@@ -233,7 +233,7 @@ export function BatchBoardProperties({
               label={action.label}
               title={action.label}
               icon={<Glyph name={action.icon} />}
-              isDisabled={!canMoveBoards || boardMoves.pending || Boolean(action.minCount && count < action.minCount)}
+              isDisabled={!canMoveBoards || Boolean(action.minCount && count < action.minCount)}
               onClick={() => { void handleArrange(action); }}
             />
           ))}
