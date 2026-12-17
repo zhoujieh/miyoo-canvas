@@ -719,3 +719,72 @@ test('连线 PATCH 支持 label/labelPosition 编辑、清空与 deleteLinks/res
   assert.equal(restored.status, 200);
   assert.equal(restored.body.data.links[linkIndex].id, link.id);
 });
+
+test('画布 PATCH 支持 addScene（含原子附带锚点连线）与 addLink，并校验 ID 唯一与端点合法性', async t => {
+  const { get, send } = await fixture(t);
+  const initial = await get();
+  const baseScene = initial.canvas.scenes.find(item => item.id === scene);
+  assert.ok(baseScene, '示例应包含基础画板');
+
+  // 1. 原子新增画板并从当前画板元素建立锚点连线
+  const added = await send('canvas', initial.etags.canvas, {
+    op: 'addScene',
+    scene: {
+      id: 'expanded-detail',
+      title: '商品详情',
+      source: { ...baseScene.source, path: '/detail?id=9' },
+      device: baseScene.device,
+    },
+    link: {
+      id: 'link-expanded-detail',
+      from: scene,
+      to: 'expanded-detail',
+      label: '查看详情',
+      anchor: { selector: '#go-detail', text: '查看详情' },
+    },
+  });
+  assert.equal(added.status, 200);
+  assert.ok(added.body.data.scenes.some(item => item.id === 'expanded-detail'));
+  const createdLink = added.body.data.links.find(item => item.id === 'link-expanded-detail');
+  assert.equal(createdLink?.from, scene);
+  assert.equal(createdLink?.to, 'expanded-detail');
+  assert.equal(createdLink?.anchor?.selector, '#go-detail');
+
+  // 2. 单独新增锚点连线（addLink）
+  const linked = await send('canvas', added.body.etag, {
+    op: 'addLink',
+    link: {
+      id: 'link-back-home',
+      from: 'expanded-detail',
+      to: scene,
+      anchor: { selector: '#back-home', point: { x: 0.2, y: 0.1 } },
+    },
+  });
+  assert.equal(linked.status, 200);
+  assert.ok(linked.body.data.links.some(item => item.id === 'link-back-home'));
+
+  // 3. 拒绝重复 ID、自连、缺失端点与非法协议 URL
+  const dupScene = await send('canvas', linked.body.etag, {
+    op: 'addScene',
+    scene: { id: 'expanded-detail', title: '重复', source: { ...baseScene.source, path: '/x' } },
+  });
+  assert.equal(dupScene.status, 422);
+
+  const selfLink = await send('canvas', linked.body.etag, {
+    op: 'addLink',
+    link: { id: 'link-self', from: scene, to: scene },
+  });
+  assert.equal(selfLink.status, 422);
+
+  const missingTo = await send('canvas', linked.body.etag, {
+    op: 'addLink',
+    link: { id: 'link-dangling', from: scene, to: 'nonexistent-board' },
+  });
+  assert.equal(missingTo.status, 422);
+
+  const unsafeSource = await send('canvas', linked.body.etag, {
+    op: 'addScene',
+    scene: { id: 'unsafe-board', title: '危险', source: { url: 'javascript:alert(1)' } },
+  });
+  assert.equal(unsafeSource.status, 422);
+});

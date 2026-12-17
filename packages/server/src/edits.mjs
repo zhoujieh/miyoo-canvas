@@ -3,6 +3,7 @@ import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from '@miyoo/schema';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit } from './changes.mjs';
+import { applyAddLink, applyAddScene } from './edits-expand.mjs';
 import { MediaError } from './review-media.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
@@ -276,8 +277,16 @@ function editCanvas(data, body) {
   const hasOp = Object.hasOwn(body, 'op');
 
   if (hasOp) {
-    if (hasScene || hasLink || hasDefaults || (Object.hasOwn(body, 'changes') && body.op !== 'updateElement')) {
+    const allowScene = body.op === 'addScene';
+    const allowLink = body.op === 'addLink' || body.op === 'addScene';
+    if ((hasScene && !allowScene) || (hasLink && !allowLink) || hasDefaults || (Object.hasOwn(body, 'changes') && body.op !== 'updateElement')) {
       reject(422, 'PATCH_INVALID', '/canvas.json', '批量操作不能与单目标修改混用');
+    }
+    if (body.op === 'addLink' || body.op === 'addScene') {
+      const helpers = { object, reject, requireObject, requireId, requireDevice, requireRadius, collectCanvasIds };
+      if (body.op === 'addLink') applyAddLink(data, body, helpers);
+      else applyAddScene(data, body, helpers);
+      return;
     }
     if (body.op === 'deleteScenes') {
       requireObject(body, ['op', 'ids'], '/canvas.json');
@@ -732,7 +741,8 @@ export async function editDocument(request, { projectDir, profileDir, descDir, n
         }
       }
       const targets = name === 'canvas'
-        ? (body.scene ? [body.scene]
+        ? (typeof body.scene === 'string' ? [body.scene]
+          : typeof body.scene?.id === 'string' ? [body.scene.id]
           : Array.isArray(body.scenes) ? body.scenes.map(item => item?.scene ?? item?.item?.id).filter(Boolean)
           : undefined)
         : name === 'layout' ? Object.keys(body.nodes).filter(id => body.nodes[id] !== null) : undefined;
