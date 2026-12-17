@@ -202,7 +202,7 @@ try {
   });
 
   const cursorSel = `[data-agent-cursor="${agentId}"]`;
-  const glowSel = `[data-agent-glow="${agentId}"]`;
+  const boardAuroraSel = '[data-board="checkout-page"] .board-surface-wrap > .agent-board-aurora';
 
   await withBrowser(path.join(temporary, 'chrome'), async b => {
     await b.call('Page.navigate', { url: `${app.origin}/${app.slug}/` });
@@ -222,9 +222,9 @@ try {
     await sendRpc(mcpInput, mcpOutput, { id: 2, method: 'tools/call', params: { name: 'miyoo_get_changes', arguments: {} } });
     await delay(100);
     assert.equal(await b.query(cursorSel), false);
-    assert.equal(await b.query(glowSel), false);
+    assert.equal(await b.query(boardAuroraSel), false);
 
-    // 2. 接单 miyoo_ack_changes 自动亮起光标与第 1 项元素流光
+    // 2. 接单 miyoo_ack_changes 自动亮起光标与整板光效（严格包裹 .board-surface，不包含标题行，且无元素级光效）
     const ackRes = await sendRpc(mcpInput, mcpOutput, {
       id: 3,
       method: 'tools/call',
@@ -232,45 +232,77 @@ try {
     });
     assert.equal(ackRes.result.isError, undefined);
     await b.wait(cursorSel);
-    await b.wait(`${glowSel}[data-agent-selector=".pay-btn"]`);
-    const ackState = await b.evaluate((cSel, gSel) => {
+    await b.wait(boardAuroraSel);
+    const ackState = await b.evaluate((cSel, aSel) => {
       const cursor = document.querySelector(cSel);
-      const glow = document.querySelector(gSel);
-      const layer = document.querySelector('[data-agent-glow-layer]');
+      const aurora = document.querySelector(aSel);
+      const glow = aurora?.querySelector('.agent-aurora-glow');
+      const wrap = document.querySelector('[data-board="checkout-page"] .board-surface-wrap');
+      const surface = document.querySelector('[data-board="checkout-page"] [data-board-surface]');
+      const heading = document.querySelector('[data-board="checkout-page"] .board-heading');
+      const auroraRect = aurora?.getBoundingClientRect();
+      const surfaceRect = surface?.getBoundingClientRect();
+      const headingRect = heading?.getBoundingClientRect();
+      const glowRect = glow?.getBoundingClientRect();
       return {
         brand: cursor.getAttribute('data-agent-brand'),
         hasBrandSvg: Boolean(cursor.querySelector('svg.agent-brand-svg')),
         cursorText: cursor.textContent,
-        glowWidth: parseFloat(getComputedStyle(glow).width),
-        glowHeight: parseFloat(getComputedStyle(glow).height),
-        layerPointerEvents: getComputedStyle(layer).pointerEvents,
-        hasBoardAurora: Boolean(document.querySelector('[data-board="checkout-page"] .agent-board-aurora')),
+        hasElementGlowLayer: Boolean(document.querySelector('[data-agent-glow-layer]')),
+        hasElementGlow: Boolean(document.querySelector('[data-agent-glow]')),
+        auroraInWrap: Boolean(wrap && aurora && wrap.contains(aurora)),
+        headingOutsideWrap: Boolean(wrap && heading && !wrap.contains(heading)),
+        wrapOverflow: wrap ? getComputedStyle(wrap).overflow : null,
+        auroraPointerEvents: aurora ? getComputedStyle(aurora).pointerEvents : null,
+        auroraMatchesSurface: Boolean(
+          auroraRect && surfaceRect
+          && Math.abs(auroraRect.left - surfaceRect.left) <= 1.5
+          && Math.abs(auroraRect.top - surfaceRect.top) <= 1.5
+          && Math.abs(auroraRect.width - surfaceRect.width) <= 1.5
+          && Math.abs(auroraRect.height - surfaceRect.height) <= 1.5
+        ),
+        auroraExcludesHeading: Boolean(auroraRect && headingRect && auroraRect.top >= headingRect.bottom - 1),
+        glowVisible: Boolean(glowRect && glowRect.width > 0 && glowRect.height > 0),
+        glowCenteredOnSurface: Boolean(
+          glowRect && surfaceRect
+          && Math.abs((glowRect.left + glowRect.right) / 2 - (surfaceRect.left + surfaceRect.right) / 2) <= 2
+          && Math.abs((glowRect.top + glowRect.bottom) / 2 - (surfaceRect.top + surfaceRect.bottom) / 2) <= 2
+        ),
       };
-    }, cursorSel, glowSel);
+    }, cursorSel, boardAuroraSel);
     assert.equal(ackState.brand, 'claude');
     assert.equal(ackState.hasBrandSvg, true);
     assert.match(ackState.cursorText, /Claude/);
     assert.match(ackState.cursorText, /修改中/);
-    assert.ok(ackState.glowWidth > 20 && ackState.glowHeight > 10);
-    assert.equal(ackState.layerPointerEvents, 'none');
-    assert.equal(ackState.hasBoardAurora, false);
+    assert.equal(ackState.hasElementGlowLayer, false);
+    assert.equal(ackState.hasElementGlow, false);
+    assert.equal(ackState.auroraInWrap, true);
+    assert.equal(ackState.headingOutsideWrap, true);
+    assert.equal(ackState.wrapOverflow, 'visible');
+    assert.equal(ackState.auroraPointerEvents, 'none');
+    assert.equal(ackState.auroraMatchesSurface, true);
+    assert.equal(ackState.auroraExcludesHeading, true);
+    assert.equal(ackState.glowVisible, true);
+    assert.equal(ackState.glowCenteredOnSurface, true);
 
-    // 3. 回执第 1 项，自动切换到第 2 项元素流光
+    // 3. 回执第 1 项，仍有第 2 项处理中，整板光效保持亮起且无元素级光效
     await sendRpc(mcpInput, mcpOutput, {
       id: 4,
       method: 'tools/call',
       params: { name: 'miyoo_report_changes', arguments: { batchId: 'batch-e2e-69', results: [{ id: item1.id, revision: 1 }] } },
     });
-    await b.wait(`${glowSel}[data-agent-selector=".order-title"]`);
+    await delay(150);
+    assert.equal(await b.query(boardAuroraSel), true);
+    assert.equal(await b.query('[data-agent-glow]'), false);
 
-    // 4. 回执第 2 项，进入已完成短暂停留，元素流光淡出，随后光标自然离开
+    // 4. 回执第 2 项，进入已完成短暂停留，整板光效关闭，随后光标自然离开
     await sendRpc(mcpInput, mcpOutput, {
       id: 5,
       method: 'tools/call',
       params: { name: 'miyoo_report_changes', arguments: { batchId: 'batch-e2e-69', results: [{ id: item2.id, revision: 1 }] } },
     });
     await waitFor(() => b.evaluate(sel => document.querySelector(sel)?.getAttribute('data-action') === 'done', cursorSel), '进入已完成态');
-    await waitFor(async () => !(await b.query(glowSel)), '批次完成后元素流光淡出', 2500);
+    await waitFor(async () => !(await b.query(boardAuroraSel)), '批次完成后整板光效关闭', 2500);
     await waitFor(async () => !(await b.query(cursorSel)), '批次完成后光标自然淡出离开', 4500);
 
     // 5. 手动亮起光标后关闭 MCP 会话，立即清理不残留
@@ -280,9 +312,11 @@ try {
       params: { name: 'miyoo_set_presence', arguments: { agentId, name: 'Claude', boardId: 'checkout-page' } },
     });
     await b.wait(cursorSel);
+    await b.wait(boardAuroraSel);
     mcpInput.end();
     await waitFor(async () => !(await b.query(cursorSel)), 'MCP 会话断开立即清理光标', 2500);
-    console.log('实测 Issue #69 自动协作光标、逐条切换、元素流光与会话退出清理全流程通过');
+    await waitFor(async () => !(await b.query(boardAuroraSel)), 'MCP 会话断开立即清理整板光效', 2500);
+    console.log('实测 Issue #132 整板光效严格锚定 .board-surface、无元素级光效与会话退出清理全流程通过');
   });
 } finally {
   mcpInstance?.close();

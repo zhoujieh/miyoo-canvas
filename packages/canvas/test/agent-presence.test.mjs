@@ -17,10 +17,11 @@ const {
   agentAction,
 } = await loadBundledModule('src/agents/agent-presence.jsx');
 
-const { AgentElementGlowLayer } = await loadBundledModule('src/agents/agent-element-glow.jsx');
 const {
   AgentAuroraGlow,
+  DEFAULT_AURORA_COLORS,
   DEFAULT_RAINBOW_STOPS,
+  OFFICIAL_PULSING_BORDER_DEFAULTS,
   resolvePulsingBorderPreset,
   supportsWebGL2,
 } = await loadBundledModule('src/agents/agent-aurora-glow.jsx');
@@ -29,7 +30,6 @@ const { AgentCursorsLayer, pickCursorTitlePosition, pickElementWanderPoint } = a
   'src/agents/agent-cursors.jsx',
 );
 
-const renderGlow = props => renderToStaticMarkup(React.createElement(AgentElementGlowLayer, props));
 const renderCursors = props => renderToStaticMarkup(React.createElement(AgentCursorsLayer, props));
 
 test('Presence 快照解析与场景内的画板/世界坐标换算', () => {
@@ -174,7 +174,6 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   });
   assert.deepEqual(cleared, []);
   assert.equal(renderCursors({ agents: cleared, scene, elementBoxes: {} }), '');
-  assert.equal(renderGlow({ targets: [] }), '');
 
   // 3. 元素边界换算与无锚点回落画板左上角安全位置
   const box = resolveElementWorldBox({
@@ -192,17 +191,7 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   });
   assert.deepEqual(fallbackPos, [128, 228]);
 
-  // 4. 元素流光组件渲染与 CSS 降级规则检查
-  const glowHtml = renderGlow({
-    targets: [{ agentId: 'orca-c1', color: '#435AA8', boardId: 'board-a', itemId: 'item-1', selector: '.btn-pay', box, active: true }],
-  });
-  assert.match(glowHtml, /data-agent-glow="orca-c1"/);
-  assert.match(glowHtml, /data-agent-selector="\.btn-pay"/);
-  const glowOffHtml = renderGlow({
-    targets: [{ agentId: 'orca-c1', color: '#435AA8', boardId: 'board-a', itemId: 'item-1', selector: '.btn-pay', box, active: false }],
-  });
-  assert.equal(glowOffHtml.includes('data-agent-glow="orca-c1"'), false);
-
+  // 4. 光标组件渲染与整板光效 CSS 规则检查（已移除元素级光效）
   const cursorHtml = renderCursors({
     agents: [c1],
     scene,
@@ -213,11 +202,12 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.match(cursorHtml, /修改中/);
 
   const css = await readFile(new URL('../src/ui/agent-presence.css', import.meta.url), 'utf8');
+  assert.match(css, /\.board-surface-wrap/);
   assert.match(css, /\.agent-board-aurora/);
   assert.match(css, /linear-gradient/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.match(css, /\.agent-element-aurora-inner/);
-  assert.doesNotMatch(css, /\.agent-element-glow::after/);
+  assert.doesNotMatch(css, /\.agent-element-glow/);
+  assert.doesNotMatch(css, /\.agent-element-aurora-inner/);
   assert.doesNotMatch(css, /rgba\(217,\s*101,\s*112/);
   assert.match(css, /--rainbow-gradient:/);
   assert.match(css, /@keyframes agent-rainbow/);
@@ -272,7 +262,7 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   });
   assert.equal(cssDerived[0].selector, 'body > header > h1');
 
-  // 9. Issue #69 打磨：元素 borderRadius 传递与缩放变量、光标区域内安全随机游走
+  // 9. Issue #69 打磨：元素 borderRadius 传递与光标区域内安全随机游走
   const radiusBox = resolveElementWorldBox({
     rect: { x: 20, y: 40, w: 120, h: 48 },
     viewport: { w: 300, h: 600 },
@@ -280,10 +270,6 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
     borderRadius: 14,
   });
   assert.equal(radiusBox.borderRadius, 14);
-  const radiusGlowHtml = renderGlow({
-    targets: [{ agentId: 'orca-c1', color: '#435AA8', boardId: 'board-a', selector: '.btn-pay', box: radiusBox, active: true }],
-  });
-  assert.match(radiusGlowHtml, /--agent-glow-radius:14px/);
 
   assert.equal(pickElementWanderPoint({ x: 0, y: 0, w: 12, h: 20 }), null);
   let prevRatio = null;
@@ -302,8 +288,9 @@ test('Issue #69: 基于修改单推导光标、多条目逐条切换、元素流
   assert.doesNotMatch(css, /\.change-sheet-trigger\s+\.agent-avatar-static\[data-agent-brand\]/);
 });
 
-test('Issue #132: PulsingBorder 透明底封装、粗细差异化调校与无 WebGL 优雅降级', () => {
-  assert.equal(DEFAULT_RAINBOW_STOPS.length, 5);
+test('Issue #132: PulsingBorder 严格对齐官方默认参数、透明底与无 WebGL 优雅降级', () => {
+  assert.deepEqual(DEFAULT_AURORA_COLORS, ['#0dc1fd', '#d915ef', '#ff3f2ecc']);
+  assert.deepEqual(DEFAULT_RAINBOW_STOPS, DEFAULT_AURORA_COLORS);
   assert.equal(supportsWebGL2(), false);
 
   const inactiveHtml = renderToStaticMarkup(React.createElement(AgentAuroraGlow, { active: false, variant: 'board' }));
@@ -319,83 +306,64 @@ test('Issue #132: PulsingBorder 透明底封装、粗细差异化调校与无 We
   assert.match(boardFallbackHtml, /data-rainbow="true"/);
   assert.match(boardFallbackHtml, /data-aurora-variant="board"/);
   assert.match(boardFallbackHtml, /data-aurora-fallback="true"/);
+  assert.match(boardFallbackHtml, /--aurora-scale:0\.6/);
 
-  const elementGlowHtml = renderGlow({
-    targets: [{ agentId: 'orca-c1', color: '#3B82F6', boardId: 'board-a', selector: '.btn-pay', box: { x: 10, y: 20, w: 120, h: 40, borderRadius: 8 }, active: true }],
-  });
-  assert.match(elementGlowHtml, /class="agent-element-aurora-inner"/);
-  assert.match(elementGlowHtml, /data-aurora-fallback="true"/);
-  assert.match(elementGlowHtml, /data-aurora-variant="element"/);
+  const defaultPreset = resolvePulsingBorderPreset();
+  assert.deepEqual(defaultPreset.colors, ['#0dc1fd', '#d915ef', '#ff3f2ecc']);
+  assert.equal(defaultPreset.colorBack, 'rgba(0,0,0,0)');
+  assert.equal(defaultPreset.aspectRatio, 'auto');
+  assert.equal(defaultPreset.roundness, OFFICIAL_PULSING_BORDER_DEFAULTS.roundness);
+  assert.equal(defaultPreset.thickness, 0.1);
+  assert.equal(defaultPreset.softness, 0.75);
+  assert.equal(defaultPreset.intensity, 0.2);
+  assert.equal(defaultPreset.bloom, 0.25);
+  assert.equal(defaultPreset.spots, 4);
+  assert.equal(defaultPreset.spotSize, 0.5);
+  assert.equal(defaultPreset.pulse, 0.25);
+  assert.equal(defaultPreset.smoke, 0.3);
+  assert.equal(defaultPreset.smokeSize, 0.6);
+  assert.equal(defaultPreset.scale, 0.6);
+  assert.equal(defaultPreset.margin, 0);
+  assert.equal(defaultPreset.speed, 1);
 
-  const boardPreset = resolvePulsingBorderPreset({ variant: 'board', width: 390, height: 844, borderRadius: 40 });
-  const smallElPreset = resolvePulsingBorderPreset({ variant: 'element', width: 120, height: 36, borderRadius: 8 });
-  const largeElPreset = resolvePulsingBorderPreset({ variant: 'element', width: 320, height: 240, borderRadius: 16 });
+  const boardPreset = resolvePulsingBorderPreset({ width: 390, height: 844, borderRadius: 40 });
   assert.equal(boardPreset.colorBack, 'rgba(0,0,0,0)');
-  assert.equal(smallElPreset.colorBack, 'rgba(0,0,0,0)');
-  assert.ok(smallElPreset.bloom < boardPreset.bloom);
-  assert.ok(smallElPreset.smoke < boardPreset.smoke);
-  assert.ok(smallElPreset.intensity < boardPreset.intensity);
-  assert.ok(largeElPreset.thickness < smallElPreset.thickness);
-  assert.ok(boardPreset.roundness > 0 && boardPreset.roundness <= 1);
-  assert.ok(smallElPreset.roundness > 0 && smallElPreset.roundness <= 1);
+  assert.equal(boardPreset.aspectRatio, 'auto');
+  assert.equal(boardPreset.scale, 0.6);
+  assert.ok(Math.abs(boardPreset.roundness - 40 / 195) < 1e-6);
+
+  const squareBoardPreset = resolvePulsingBorderPreset({ width: 1280, height: 800, borderRadius: 0 });
+  assert.equal(squareBoardPreset.roundness, 0);
 });
 
-test('Issue #132: 画板与元素高亮互斥降噪逻辑', () => {
+test('Issue #132: 精简为仅整板级光效（无元素互斥）', () => {
   const boardReady = { id: 'board-a', 'x-agent-status': 'ready' };
   const boardBuilding = { id: 'board-a', 'x-agent-status': 'building' };
   const c1 = { agentId: 'orca-c1', name: 'Claude', boardId: 'board-a', action: 'editing', selector: '.btn-pay' };
-  const c2 = { agentId: 'orca-c2', name: 'Codex', boardId: 'board-a', action: 'editing' };
+  const c2 = { agentId: 'orca-c2', name: 'Codex', boardId: 'board-a', action: 'thinking' };
 
-  // 单 Agent 且已命中有效元素框：仅亮元素，不亮整板
+  // 即使 Agent 带有元素 selector，也直接展示整板级光效
   const workSingle = boardWork(boardReady, [c1]);
   assert.ok(workSingle);
-  assert.equal(
-    shouldShowBoardGlow({
-      board: boardReady,
-      work: workSingle,
-      glowTargets: [{ agentId: 'orca-c1', boardId: 'board-a', box: { x: 10, y: 20, w: 120, h: 40 }, active: true }],
-    }),
-    false,
-  );
+  assert.equal(shouldShowBoardGlow({ board: boardReady, work: workSingle }), true);
 
-  // 多 Agent 时若存在未命中元素框的活跃 Agent（无 selector / 找不到 DOM 框）：回退亮整板
+  // 多 Agent 工作时展示整板级光效
   const workMulti = boardWork(boardReady, [c1, c2]);
-  assert.equal(
-    shouldShowBoardGlow({
-      board: boardReady,
-      work: workMulti,
-      glowTargets: [{ agentId: 'orca-c1', boardId: 'board-a', box: { x: 10, y: 20, w: 120, h: 40 }, active: true }],
-    }),
-    true,
-  );
+  assert.equal(shouldShowBoardGlow({ board: boardReady, work: workMulti }), true);
 
-  // 元素框处于 active: false（淡出态）或属于其他画板：回退亮整板
-  assert.equal(
-    shouldShowBoardGlow({
-      board: boardReady,
-      work: workSingle,
-      glowTargets: [{ agentId: 'orca-c1', boardId: 'board-a', box: { x: 10, y: 20, w: 120, h: 40 }, active: false }],
-    }),
-    true,
-  );
+  // building 状态展示整板级光效
+  assert.equal(shouldShowBoardGlow({ board: boardBuilding, work: { text: '构建中' } }), true);
 
-  // building 状态即使有元素框也亮整板
-  assert.equal(
-    shouldShowBoardGlow({
-      board: boardBuilding,
-      work: workSingle,
-      glowTargets: [{ agentId: 'orca-c1', boardId: 'board-a', box: { x: 10, y: 20, w: 120, h: 40 }, active: true }],
-    }),
-    true,
-  );
-
-  // 已完成（done）不再触发整板外圈闪烁
+  // 已完成（done）不再触发整板外圈流光
   const workDone = boardWork(boardReady, [{ ...c1, action: 'done' }]);
-  assert.equal(shouldShowBoardGlow({ board: boardReady, work: workDone, glowTargets: [] }), false);
+  assert.equal(shouldShowBoardGlow({ board: boardReady, work: workDone }), false);
+
+  // 无工作态不触发整板光效
+  assert.equal(shouldShowBoardGlow({ board: boardReady, work: undefined }), false);
 
   // orca-direct 直发模式（work.agents 为空）亮整板
   assert.equal(
-    shouldShowBoardGlow({ board: boardReady, work: { color: '#435AA8', text: 'Claude · 处理中', agents: [] }, glowTargets: [] }),
+    shouldShowBoardGlow({ board: boardReady, work: { color: '#435AA8', text: 'Claude · 处理中', agents: [] } }),
     true,
   );
 });

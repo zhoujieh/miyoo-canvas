@@ -2,18 +2,33 @@ import React, { Component, memo, useCallback, useEffect, useMemo, useRef, useSta
 import { PulsingBorder } from '@paper-design/shaders-react';
 import '../ui/agent-presence.css';
 
-export const DEFAULT_RAINBOW_STOPS = [
-  '#2563EB',
-  '#06B6D4',
-  '#A855F7',
-  '#EC4899',
-  '#22D3EE',
+export const DEFAULT_AURORA_COLORS = [
+  '#0dc1fd',
+  '#d915ef',
+  '#ff3f2ecc',
 ];
 
-export const DEFAULT_AURORA_STOPS = DEFAULT_RAINBOW_STOPS;
+export const DEFAULT_RAINBOW_STOPS = DEFAULT_AURORA_COLORS;
+export const DEFAULT_AURORA_STOPS = DEFAULT_AURORA_COLORS;
 
-const BOARD_GLOW_PAD = 12;
-const ELEMENT_GLOW_PAD = 3;
+export const OFFICIAL_PULSING_BORDER_DEFAULTS = Object.freeze({
+  colors: DEFAULT_AURORA_COLORS,
+  colorBack: 'rgba(0,0,0,0)',
+  aspectRatio: 'auto',
+  roundness: 0.25,
+  thickness: 0.1,
+  softness: 0.75,
+  intensity: 0.2,
+  bloom: 0.25,
+  spots: 4,
+  spotSize: 0.5,
+  pulse: 0.25,
+  smoke: 0.3,
+  smokeSize: 0.6,
+  scale: 0.6,
+  margin: 0,
+  speed: 1,
+});
 
 let cachedWebGL2Support = null;
 
@@ -42,8 +57,14 @@ export function resetWebGL2SupportCacheForTest() {
   cachedWebGL2Support = null;
 }
 
-export function computeBorderRoundness(borderRadius, width, height, fallback = 0.2) {
-  if (!Number.isFinite(borderRadius) || borderRadius <= 0) return 0;
+export function computeBorderRoundness(
+  borderRadius,
+  width,
+  height,
+  fallback = OFFICIAL_PULSING_BORDER_DEFAULTS.roundness,
+) {
+  if (!Number.isFinite(borderRadius)) return fallback;
+  if (borderRadius <= 0) return 0;
   if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
     const minHalf = Math.min(width, height) / 2;
     if (minHalf > 0) return Math.min(1, Math.max(0, borderRadius / minHalf));
@@ -52,60 +73,32 @@ export function computeBorderRoundness(borderRadius, width, height, fallback = 0
 }
 
 export function resolvePulsingBorderPreset({
-  variant = 'board',
   width,
   height,
   borderRadius,
-  speed,
   colors,
+  speed,
+  scale,
+  thickness,
+  roundness,
+  aspectRatio,
+  margin,
 } = {}) {
-  const palette = Array.isArray(colors) && colors.length ? colors.slice(0, 5) : DEFAULT_RAINBOW_STOPS;
-  if (variant === 'element') {
-    const w = Number.isFinite(width) && width > 0 ? width + ELEMENT_GLOW_PAD * 2 : 120;
-    const h = Number.isFinite(height) && height > 0 ? height + ELEMENT_GLOW_PAD * 2 : 40;
-    const minSide = Math.max(16, Math.min(w, h));
-    const t = Math.min(1, Math.max(0, (minSide - 28) / 180));
-    const thickness = Math.min(0.055, Math.max(0.018, 2.2 / (minSide * 0.25)));
-    const effectiveRadius = (Number.isFinite(borderRadius) ? borderRadius : 8) + ELEMENT_GLOW_PAD;
-    return {
-      colors: palette,
-      colorBack: 'rgba(0,0,0,0)',
-      roundness: computeBorderRoundness(effectiveRadius, w, h, 0.24),
-      thickness,
-      softness: 0.42 + t * 0.06,
-      bloom: 0.14 + t * 0.06,
-      intensity: 0.16 + t * 0.04,
-      smoke: 0.08 + t * 0.04,
-      smokeSize: 0.35,
-      pulse: 0.14,
-      spots: 4,
-      spotSize: 0.45,
-      scale: 1,
-      margin: 0.02,
-      speed: Number.isFinite(speed) ? speed : 0.95,
-    };
-  }
-
-  const w = Number.isFinite(width) && width > 0 ? width + BOARD_GLOW_PAD * 2 : 390;
-  const h = Number.isFinite(height) && height > 0 ? height + BOARD_GLOW_PAD * 2 : 844;
-  const baseRadius = Number.isFinite(borderRadius) ? borderRadius : 0;
-  const effectiveRadius = baseRadius > 0 ? baseRadius + BOARD_GLOW_PAD : 8;
+  const palette = Array.isArray(colors) && colors.length
+    ? colors.slice(0, 5)
+    : OFFICIAL_PULSING_BORDER_DEFAULTS.colors;
+  const resolvedRoundness = Number.isFinite(roundness)
+    ? Math.min(1, Math.max(0, roundness))
+    : computeBorderRoundness(borderRadius, width, height, OFFICIAL_PULSING_BORDER_DEFAULTS.roundness);
   return {
+    ...OFFICIAL_PULSING_BORDER_DEFAULTS,
     colors: palette,
-    colorBack: 'rgba(0,0,0,0)',
-    roundness: computeBorderRoundness(effectiveRadius, w, h, 0.16),
-    thickness: 0.036,
-    softness: 0.62,
-    bloom: 0.38,
-    intensity: 0.34,
-    smoke: 0.28,
-    smokeSize: 0.55,
-    pulse: 0.22,
-    spots: 4,
-    spotSize: 0.5,
-    scale: 1,
-    margin: 0.04,
-    speed: Number.isFinite(speed) ? speed : 1.0,
+    roundness: resolvedRoundness,
+    aspectRatio: aspectRatio ?? OFFICIAL_PULSING_BORDER_DEFAULTS.aspectRatio,
+    thickness: Number.isFinite(thickness) ? thickness : OFFICIAL_PULSING_BORDER_DEFAULTS.thickness,
+    scale: Number.isFinite(scale) && scale > 0 ? scale : OFFICIAL_PULSING_BORDER_DEFAULTS.scale,
+    margin: Number.isFinite(margin) ? margin : OFFICIAL_PULSING_BORDER_DEFAULTS.margin,
+    speed: Number.isFinite(speed) ? speed : OFFICIAL_PULSING_BORDER_DEFAULTS.speed,
   };
 }
 
@@ -154,6 +147,11 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   borderRadius,
   colors,
   speed,
+  scale,
+  thickness,
+  roundness,
+  aspectRatio,
+  margin,
   className = '',
   style,
   forceFallback = false,
@@ -178,13 +176,25 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
   }, [active, reducedMotion, webglSupported, webglFailed]);
 
   const preset = useMemo(
-    () => resolvePulsingBorderPreset({ variant, width, height, borderRadius, speed, colors }),
-    [variant, width, height, borderRadius, speed, colors],
+    () => resolvePulsingBorderPreset({
+      width,
+      height,
+      borderRadius,
+      colors,
+      speed,
+      scale,
+      thickness,
+      roundness,
+      aspectRatio,
+      margin,
+    }),
+    [width, height, borderRadius, colors, speed, scale, thickness, roundness, aspectRatio, margin],
   );
 
   if (!active) return null;
 
   const mergedClass = className ? `agent-aurora-glow ${className}` : 'agent-aurora-glow';
+  const mergedStyle = { '--aurora-scale': String(preset.scale), ...style };
 
   if (reducedMotion || !webglSupported || webglFailed) {
     return (
@@ -194,7 +204,7 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
         data-aurora-fallback="true"
         data-aurora-variant={variant}
         aria-hidden="true"
-        style={style}
+        style={mergedStyle}
       />
     );
   }
@@ -207,7 +217,7 @@ export const AgentAuroraGlow = memo(function AgentAuroraGlow({
       data-aurora-canvas="true"
       data-aurora-variant={variant}
       aria-hidden="true"
-      style={style}
+      style={mergedStyle}
     >
       <ShaderErrorBoundary onError={handleShaderError}>
         <PulsingBorder

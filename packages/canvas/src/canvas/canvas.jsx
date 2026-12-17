@@ -18,7 +18,6 @@ import { capacity, liveSource } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
-import { AgentElementGlowLayer } from '../agents/agent-element-glow';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
 import { animateCamera, animateOffset } from '../ui/motion';
 
@@ -101,7 +100,6 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   }, [cursorAgents, scene]);
   const area = useRef(null);
   const elementBoxes = useAgentElementBoxes({ agents: sceneAgents, scene, bridges, planeRef: area });
-  const glowTargets = useMemo(() => Object.values(elementBoxes), [elementBoxes]);
   const gesture = useRef(null);
   const lastPointer = useRef(null);
   const [pointer, setPointer] = useState(null);
@@ -897,7 +895,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshAll={onRefreshAll}>
         <div className="canvas-grid" aria-hidden="true" />
         <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : elementPreview?.id}
-          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews} glowTargets={glowTargets}
+          selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}
           {...free.flowProps}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
@@ -906,7 +904,6 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
       {toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
         onChange={value => { void free.setFontSize(toolbarTextIds, value); }} />}
-      <AgentElementGlowLayer targets={glowTargets} />
       <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
       {(boardMoves.notice || free.pasteNotice) && <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
