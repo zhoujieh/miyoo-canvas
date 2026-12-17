@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, nearestBoardPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
+import { createLayoutSaveQueue } from './layout-save-queue.mjs';
 import { createSceneModel } from '../workspace/scene-model.mjs';
 import { projectUrl } from './project-path.mjs';
 
@@ -77,7 +78,12 @@ export function useBoardMoves(data, model, patchDocument) {
       const nodes = entry.kind === 'batch'
         ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
         : { [entry.id]: redo === false ? entry.before : entry.after };
-      const result = await patchDocument('layout', { nodes }, etag, { optimistic: true });
+      // 基线 = 本次操作开始前节点的值，用于判断 etag 变化是否只是本机上一次保存造成。
+      const from = item => (redo === false ? item.after : item.before);
+      const baseline = entry.kind === 'batch'
+        ? Object.fromEntries(entry.items.map(item => [item.id, from(item)]))
+        : { [entry.id]: from(entry) };
+      const result = await patchDocument('layout', { nodes }, etag, { optimistic: true, baseline });
       if (!result.ok) {
         setNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
         return;
@@ -204,9 +210,7 @@ export function useCanvasData() {
   const [state, setState] = useState({});
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
   const [overrides, setOverrides] = useState(null);
-  const layoutQueue = useRef(Promise.resolve());
-  const supersededEtags = useRef(new Set());
-  const overrideSeq = useRef(0);
+  const layoutQueue = useRef(null);
   const [connected, setConnected] = useState(false);
   const current = useRef(null);
   const failed = useRef(false);
@@ -309,39 +313,28 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  // 布局乐观写入：立即在界面生效，请求串行发送；调用方持有的 etag 若只是被本机上一次保存顶替，则改用最新 etag，
-  // 真正的外部并发修改仍由服务端 If-Match 返回 409。
-  function patchLayoutOptimistic(body, etag) {
-    const token = ++overrideSeq.current;
-    const entries = Object.entries(body.nodes ?? {});
-    setOverrides(old => ({ ...old, ...Object.fromEntries(entries.map(([id, value]) => [id, { token, value }])) }));
-    const release = () => setOverrides(old => {
-      if (!old) return old;
-      const next = { ...old };
-      for (const [id] of entries) if (next[id]?.token === token) delete next[id];
-      return Object.keys(next).length ? next : null;
+  // 布局乐观写入：串行队列 + 界面立即生效，etag 顶替与外部冲突判断见 layout-save-queue.mjs。
+  function patchLayoutOptimistic(body, etag, baseline) {
+    layoutQueue.current ??= createLayoutSaveQueue({
+      send: (payload, useEtag) => sendPatch('layout', payload, useEtag),
+      getLatestEtag: () => current.current?.etags?.layout,
+      getLayoutNodes: () => current.current?.layout?.nodes,
+      onOptimistic: (entries, token) => setOverrides(old => ({
+        ...old,
+        ...Object.fromEntries(entries.map(([id, value]) => [id, { token, value }])),
+      })),
+      onSettled: (ids, token) => setOverrides(old => {
+        if (!old) return old;
+        const next = { ...old };
+        for (const id of ids) if (next[id]?.token === token) delete next[id];
+        return Object.keys(next).length ? next : null;
+      }),
     });
-    const run = async () => {
-      try {
-        const latest = current.current?.etags?.layout;
-        const useEtag = supersededEtags.current.has(etag) ? latest : etag;
-        const result = await sendPatch('layout', body, useEtag);
-        if (result.ok) {
-          supersededEtags.current.add(useEtag);
-          if (etag !== undefined) supersededEtags.current.add(etag);
-        }
-        return result;
-      } finally {
-        release();
-      }
-    };
-    const request = layoutQueue.current.then(run, run);
-    layoutQueue.current = request.catch(() => {});
-    return request;
+    return layoutQueue.current.enqueue({ nodes: body.nodes, etag, baseline });
   }
 
   function patchDocument(name, body, etag, options) {
-    if (name === 'layout' && options?.optimistic) return patchLayoutOptimistic(body, etag);
+    if (name === 'layout' && options?.optimistic) return patchLayoutOptimistic(body, etag, options.baseline);
     return sendPatch(name, body, etag);
   }
 
