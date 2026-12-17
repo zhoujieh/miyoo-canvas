@@ -264,6 +264,8 @@ function createExpandBridge({
     nativeOpenCalls,
     replies,
     emitDocClick: event => emit(docListeners, 'click', event),
+    emitDocSubmit: event => emit(docListeners, 'submit', event),
+    emitWinPageHide: event => emit(winListeners, 'pagehide', event),
     bind,
     request,
   };
@@ -533,4 +535,133 @@ test('probeElementNavigation 安全捕获静态 href、history、window.open、n
   b.windowObj.open('/normal-open');
   assert.equal(b.nativeOpenCalls.length, 1);
   assert.equal(b.nativeOpenCalls[0].url, '/normal-open');
+});
+
+test('probeElementNavigation 在同步点击与同波次微任务期间保持拦截守卫，阻止二次跳转与原生 a/form 逃逸 (Refs #46)', async () => {
+  const b = createExpandBridge({ initialUrl: 'https://app.example/home' });
+  const elements = {};
+  b.documentObj.querySelector = sel => elements[sel] ?? null;
+
+  let anchorClickEvent = null;
+  let formSubmitEvent = null;
+  let crossNavEvent = null;
+  let reentrantResult = null;
+
+  // 模拟：click handler 先调 history.pushState，随后同一点击周期内继续触发
+  // 二次 window.open（含跨域/不安全协议）、二次 history.replaceState、跨域 navigation、
+  // 原生 <a href> 冒泡点击、<form> 提交，以及同波次微任务里的逃逸跳转。
+  const outerAnchor = makeElement({ tag: 'a', attrs: { href: 'https://evil.example/anchor-escape' } });
+  const comboBtn = makeElement({
+    tag: 'button',
+    id: 'combo-escape',
+    onClick: () => {
+      b.history.pushState({ step: 1 }, '', '/first-valid-target');
+
+      // 单飞互斥：同步点击尚未结束前，重复探测必须返回 busy
+      reentrantResult = b.request(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, { selector: '#combo-escape' });
+
+      // 二次 window.open（跨域与同源）
+      b.windowObj.open('https://evil.example/popup', '_blank');
+      b.windowObj.open('javascript:alert(1)');
+      b.windowObj.open('/second-open');
+
+      // 二次 history.replaceState
+      b.history.replaceState({ step: 2 }, '', '/second-replace');
+
+      // 同次点击中的跨域 Navigation API 跳转
+      crossNavEvent = b.navigationApi.dispatchNavigate('https://evil.example/nav-escape', { canIntercept: false });
+
+      // 原生 <a href> 默认点击冒泡到 document
+      let anchorPrevented = false;
+      anchorClickEvent = {
+        target: outerAnchor,
+        cancelable: true,
+        get defaultPrevented() { return anchorPrevented; },
+        preventDefault() { anchorPrevented = true; },
+      };
+      b.emitDocClick(anchorClickEvent);
+
+      // 原生 <form> 默认提交冒泡到 document
+      let submitPrevented = false;
+      formSubmitEvent = {
+        cancelable: true,
+        get defaultPrevented() { return submitPrevented; },
+        preventDefault() { submitPrevented = true; },
+      };
+      b.emitDocSubmit(formSubmitEvent);
+
+      // 同波次微任务中的次生跳转
+      Promise.resolve().then(() => {
+        b.windowObj.open('https://evil.example/microtask-escape');
+        b.history.pushState({ step: 3 }, '', '/microtask-escape');
+      });
+    },
+  });
+
+  // 异步回调中同一 tick 连续触发 pushState + 跨域 window.open
+  const asyncEscapeBtn = makeElement({
+    tag: 'button',
+    id: 'async-escape',
+    onClick: () => setTimeout(() => {
+      b.history.pushState({ async: 1 }, '', '/async-first');
+      b.windowObj.open('https://evil.example/async-popup');
+      b.history.replaceState({ async: 2 }, '', '/async-second');
+    }, 15),
+  });
+
+  // pagehide 兜底清理
+  const slowBtn = makeElement({
+    tag: 'button',
+    id: 'slow-btn',
+    onClick: () => {},
+  });
+
+  Object.assign(elements, {
+    '#combo-escape': comboBtn,
+    '#async-escape': asyncEscapeBtn,
+    '#slow-btn': slowBtn,
+  });
+
+  await b.bind();
+  const baseHistoryCalls = b.nativeHistoryCalls.length;
+
+  const resCombo = await b.request(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, { selector: '#combo-escape' });
+  assert.deepEqual(resCombo, {
+    status: 'captured',
+    url: 'https://app.example/first-valid-target',
+    path: '/first-valid-target',
+    source: 'history.pushState',
+  });
+  assert.deepEqual(await reentrantResult, { status: 'busy' });
+  assert.equal(anchorClickEvent?.defaultPrevented, true, '原生 <a> 默认点击必须被拦截');
+  assert.equal(formSubmitEvent?.defaultPrevented, true, '原生 <form> 提交必须被拦截');
+  assert.equal(crossNavEvent?.defaultPrevented, true, '二次跨域 navigate 必须被拦截');
+  assert.equal(b.nativeOpenCalls.length, 0, '同步与微任务二次 window.open 不得逃逸');
+  assert.equal(b.nativeHistoryCalls.length, baseHistoryCalls, '原生 history 不得被修改');
+  assert.equal(b.location.href, 'https://app.example/home', '原画板地址不得被跳走');
+
+  // 异步回调内同 tick 二次跳转同样被拦截
+  const resAsync = await b.request(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, { selector: '#async-escape', timeoutMs: 200 });
+  assert.deepEqual(resAsync, {
+    status: 'captured',
+    url: 'https://app.example/async-first',
+    path: '/async-first',
+    source: 'history.pushState',
+  });
+  assert.equal(b.nativeOpenCalls.length, 0);
+  assert.equal(b.nativeHistoryCalls.length, baseHistoryCalls);
+  assert.equal(b.location.href, 'https://app.example/home');
+
+  // pagehide 立即触发兜底清理：不需等待 500ms 超时即解除拦截与单飞锁
+  void b.request(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, { selector: '#slow-btn', timeoutMs: 500 }).catch(() => {});
+  b.emitWinPageHide({});
+  // 立即验证探测守卫已被清理，正常路由与 window.open 立刻恢复且不阻塞后续探测
+  b.history.pushState({ ok: true }, '', '/after-regression');
+  assert.equal(b.location.href, 'https://app.example/after-regression');
+  b.windowObj.open('/after-open');
+  assert.equal(b.nativeOpenCalls.length, 1);
+  assert.equal(b.nativeOpenCalls[0].url, '/after-open');
+  await b.bind();
+  const afterPageHide = await b.request(BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION, { selector: '#slow-btn', timeoutMs: 30 });
+  assert.deepEqual(afterPageHide, { status: 'none' });
 });

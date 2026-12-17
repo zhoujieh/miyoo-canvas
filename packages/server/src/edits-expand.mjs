@@ -19,8 +19,13 @@ function validateSceneSource(source, at, { object, reject }) {
     if (typeof source.service !== 'string' || !source.service.trim()) {
       reject(422, 'STRUCTURE_INVALID', at + '/service', 'service 必须是非空字符串');
     }
-    if (Object.hasOwn(source, 'path') && (typeof source.path !== 'string' || !source.path.startsWith('/'))) {
-      reject(422, 'STRUCTURE_INVALID', at + '/path', 'path 必须是以 / 开头的字符串');
+    if (Object.hasOwn(source, 'path') && (
+      typeof source.path !== 'string'
+      || !source.path.startsWith('/')
+      || /^\/[/\\]/.test(source.path)
+      || source.path.split(/[?#]/, 1)[0].includes('\\')
+    )) {
+      reject(422, 'STRUCTURE_INVALID', at + '/path', 'path 必须是以 / 开头的安全站内路径');
     }
     return;
   }

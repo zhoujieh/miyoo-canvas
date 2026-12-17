@@ -198,6 +198,7 @@ export function installNavigationModule(ctx) {
       return { ok: false, reason: 'cross-origin' };
     }
     const cleanParsed = stripInternalQueryParams(parsed, activeThemeParam);
+    if (cleanParsed.pathname.startsWith('//')) return { ok: false, reason: 'invalid' };
     const cleanCurrent = stripInternalQueryParams(current, activeThemeParam);
     const parsedHash = cleanParsed.hash === '#' ? '' : cleanParsed.hash;
     const currentHash = cleanCurrent.hash === '#' ? '' : cleanCurrent.hash;
@@ -234,6 +235,10 @@ export function installNavigationModule(ctx) {
 
     return new Promise(resolve => {
       let settled = false;
+      let settledResult = null;
+      let dispatching = false;
+      let teardownScheduled = false;
+      let cleanedUp = false;
       let timer = 0;
 
       const onDocClick = event => {
@@ -257,9 +262,10 @@ export function installNavigationModule(ctx) {
         }
         ctx.navProbe.capture(nextHref, 'hashchange');
       };
-      const onPageHide = () => finish({ status: 'none' });
 
-      function cleanup() {
+      function teardown() {
+        if (cleanedUp) return;
+        cleanedUp = true;
         ctx.unlater(timer);
         timer = 0;
         document.removeEventListener?.('click', onDocClick);
@@ -270,15 +276,39 @@ export function installNavigationModule(ctx) {
         ctx.probingNavigation = false;
       }
 
-      function finish(result) {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(result);
+      function complete() {
+        if (cleanedUp) return;
+        teardown();
+        resolve(settledResult ?? { status: 'none' });
       }
+
+      function scheduleComplete() {
+        if (teardownScheduled || cleanedUp) return;
+        teardownScheduled = true;
+        Promise.resolve().then(complete);
+      }
+
+      // 区分「记录首个候选结果」与「撤除拦截」：同步点击与同一微任务波次结束前保持拦截守卫生效，
+      // 防止二次跳转或原生 <a>/<form> 默认行为逃逸把原画板跳走。
+      function finish(result, { immediate = false } = {}) {
+        if (!settled) {
+          settled = true;
+          settledResult = result;
+          ctx.unlater(timer);
+          timer = 0;
+        }
+        if (immediate) {
+          complete();
+        } else if (!dispatching) {
+          scheduleComplete();
+        }
+      }
+
+      const onPageHide = () => finish({ status: 'none' }, { immediate: true });
 
       ctx.navProbe = {
         capture(rawUrl, source, opts = {}) {
+          if (settled) return;
           const checked = validateSafeSameOriginTarget(rawUrl, { ...opts, currentHref: initialHref });
           if (checked.ok) {
             finish({ status: 'captured', url: checked.url, path: checked.path, source });
@@ -294,9 +324,10 @@ export function installNavigationModule(ctx) {
       document.addEventListener?.('submit', onDocSubmit);
       window.addEventListener?.('hashchange', onHashChange, true);
       window.addEventListener?.('pagehide', onPageHide);
-      timer = ctx.later(() => finish({ status: 'none' }), waitMs);
+      timer = ctx.later(() => finish({ status: 'none' }, { immediate: true }), waitMs);
 
       ctx.probingNavigation = true;
+      dispatching = true;
       try {
         if (typeof element.click === 'function') {
           element.click();
@@ -306,7 +337,11 @@ export function installNavigationModule(ctx) {
       } catch {
         // 页面点击回调异常不应污染探测清理流程。
       } finally {
+        dispatching = false;
         ctx.probingNavigation = false;
+        if (settled && !cleanedUp) {
+          scheduleComplete();
+        }
       }
     });
   }

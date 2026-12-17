@@ -787,4 +787,16 @@ test('画布 PATCH 支持 addScene（含原子附带锚点连线）与 addLink�
     scene: { id: 'unsafe-board', title: '危险', source: { kind: 'url', url: 'javascript:alert(1)' } },
   });
   assert.equal(unsafeSource.status, 422);
+
+  const doubleSlashPath = await send('canvas', linked.body.etag, {
+    op: 'addScene',
+    scene: { id: 'slash-board', title: '混淆', source: { ...baseScene.source, path: '//evil.com/x' } },
+  });
+  assert.equal(doubleSlashPath.status, 422);
+
+  const backslashPath = await send('canvas', linked.body.etag, {
+    op: 'addScene',
+    scene: { id: 'bslash-board', title: '混淆', source: { ...baseScene.source, path: '/\\evil.com' } },
+  });
+  assert.equal(backslashPath.status, 422);
 });
