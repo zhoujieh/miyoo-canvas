@@ -10,7 +10,7 @@ import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
-import { elementsInMarquee, mergePaintedScene } from './free-elements-model.mjs';
+import { elementsInMarquee, mergePaintedScene, resolveTextToolbar } from './free-elements-model.mjs';
 import { useFreeElements } from './use-free-elements';
 import { FreeTextToolbar } from './free-text-toolbar';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
@@ -558,17 +558,14 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       drag.snap = !event.altKey;
       scheduleBoardDrag(drag);
     };
-    const cancel = () => stopBoardDrag();
-    if (!active) { cancel(); return; }
-    // 不再监听 window blur 取消拖动：页面内 live iframe 获取焦点（自动聚焦等）会让父窗口触发 blur，
-    // 鼠标仍按着时取消手势会提前释放画布捕获，松手落到未捕获元素上，画板就回到原位。
-    // 窗口真正失焦造成的「卡住」改由 moveBoardDrag 里 buttons===0 的兜底结束。
+    if (!active) { stopBoardDrag(); return; }
+    // 不监听 window blur 取消拖动（live iframe 抢焦点会让父窗口 blur，拖动中途被取消会回原位）；卡住的手势由 moveBoardDrag 的 buttons===0 兜底。
     window.addEventListener('keydown', updateAlt);
     window.addEventListener('keyup', updateAlt);
     return () => {
       window.removeEventListener('keydown', updateAlt);
       window.removeEventListener('keyup', updateAlt);
-      cancel();
+      stopBoardDrag();
     };
   }, [active]);
 
@@ -670,7 +667,6 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   function moveBoardDrag(event) {
     const drag = boardGesture.current;
     if (drag?.id !== event.pointerId) return;
-    // 兜底：鼠标键已松开却没收到 pointerup（窗口失焦等）时结束遗留手势。
     if (event.pointerType === 'mouse' && event.buttons === 0) { stopBoardDrag(); return; }
     drag.point = { x: event.clientX, y: event.clientY };
     drag.snap = !event.altKey;
@@ -699,8 +695,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     if (boardGesture.current?.id !== event.pointerId) return;
     const drag = stopBoardDrag();
     if (!drag.dragging) {
-      // 快速一拽时浏览器可能没有给出（或只给出不足阈值的）pointermove：松手时按抬起点补激活拖动，距离不足仍视为点击。
-      // 触摸拖动只能由长按激活，松手仍按点击处理。
+      // 快速一拽缺少足够 pointermove：松手时按抬起点补激活（<4px 仍是点击；触摸拖动只能长按激活）。
       if (drag.touch || Math.hypot(event.clientX - drag.origin.x, event.clientY - drag.origin.y) < 4) return;
       drag.dragging = true;
       drag.zoom = camera.current.zoom;
@@ -723,7 +718,6 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       }
       if (finalDelta.x === 0 && finalDelta.y === 0) return;
       const positionsById = Object.fromEntries(currentGroup.map(item => [item.id, { x: item.x + finalDelta.x, y: item.y + finalDelta.y }]));
-      // 乐观保存：覆盖层与预览清除在同一批渲染内生效，保存期间可继续拖动，失败才回退并提示。
       const saving = boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag, { requireClearance: true });
       setPreview(null);
       await saving;
@@ -844,17 +838,10 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     [scene, preview, free.draftElement, elementPreview],
   );
 
-  // 字号工具条：选中的全是文本元素且非编辑态（新建草稿的编辑态除外）时显示；多选文本同时改字号；含图片/画板时不显示。
-  const toolbarTextIds = useMemo(() => {
-    if (!active || !selectedList.length) return [];
-    const draft = free.draftElement;
-    const elements = [...(paintedScene.elements ?? [])];
-    const picked = selectedList.map(id => elements.find(item => item.id === id));
-    if (!picked.every(item => item?.kind === 'text')) return [];
-    if (free.editingElementId && free.editingElementId !== draft?.id) return [];
-    return picked.map(item => item.id);
-  }, [active, selectedList, free.draftElement, free.editingElementId, paintedScene.elements]);
-  const toolbarFontSize = (paintedScene.elements ?? []).find(item => item.id === toolbarTextIds[0])?.fontSize ?? 16;
+  const { ids: toolbarTextIds, fontSize: toolbarFontSize } = useMemo(
+    () => resolveTextToolbar({ active, selectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
+    [active, selectedList, paintedScene.elements, free.draftElement, free.editingElementId],
+  );
   const effectiveSelected = marquee ? marquee.selection : selectedList;
 
   return <>
@@ -894,18 +881,16 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         event.stopPropagation();
       }}
       onLostPointerCapture={event => {
-        // 触摸指针按下时浏览器隐式捕获到元素本身，激活拖动改捕获到画布时会先在元素上触发 lostpointercapture（冒泡到此），
-        // 只有画布自己丢失捕获才中止元素手势，否则触摸拖动文本/图片会被立刻中止、松手后回原位。
-        if (event.target === area.current && event.buttons !== 0) {
-          // 鼠标仍按着时画布的捕获被意外释放：重新捕获继续手势，松手时才能按抬起点落位；真正结束（buttons===0）才中止。
+        if (event.target === area.current) {
           const board = boardGesture.current;
-          if ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId)) {
+          // 鼠标仍按着时捕获被意外释放：重新捕获继续手势；buttons===0 才中止。
+          if (event.buttons !== 0 && ((board?.id === event.pointerId && board.dragging) || free.recapture(event.pointerId))) {
             try { area.current.setPointerCapture(event.pointerId); } catch { /* 指针已失效 */ }
             return;
           }
+          free.stopElementGesture();
+          if (board?.id === event.pointerId) stopBoardDrag();
         }
-        if (event.target === area.current) free.stopElementGesture();
-        if (event.target === area.current && boardGesture.current?.id === event.pointerId) stopBoardDrag();
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>

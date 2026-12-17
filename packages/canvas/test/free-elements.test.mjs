@@ -9,6 +9,7 @@ import {
   initialTextSize,
   DEFAULT_FREE_TEXT_WIDTH,
   clampFontSize,
+  resolveTextToolbar,
   oneLineTextHeight,
   FREE_FONT_SIZE_PRESETS,
   MIN_FREE_TEXT_HEIGHT,
@@ -416,4 +417,14 @@ test('字号夹取到 8–256 并取整，非法值回退 16；预设均在范�
   assert.equal(clampFontSize('abc'), 16);
   assert.equal(clampFontSize(null), 16);
   assert.ok(FREE_FONT_SIZE_PRESETS.every(size => clampFontSize(size) === size));
+});
+
+test('字号工具条显示条件：仅全文本选中且非编辑已有文本；含图片或未激活时不显示', () => {
+  const elements = [{ id: 'a', kind: 'text', fontSize: 24 }, { id: 'b', kind: 'text' }, { id: 'i', kind: 'image' }];
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements }), { ids: ['a'], fontSize: 24 });
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a', 'b'], elements }).ids, ['a', 'b']);
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a', 'i'], elements }).ids, []);
+  assert.deepEqual(resolveTextToolbar({ active: false, selectedList: ['a'], elements }).ids, []);
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements, editingId: 'a' }).ids, [], '编辑已有文本时不显示');
+  assert.deepEqual(resolveTextToolbar({ active: true, selectedList: ['a'], elements, editingId: 'a', draftId: 'a' }).ids, ['a'], '新建草稿编辑中显示');
 });

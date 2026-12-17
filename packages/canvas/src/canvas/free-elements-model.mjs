@@ -248,3 +248,15 @@ export function mergePaintedScene(scene, preview, draftElement, elementPreview) 
     }),
   };
 }
+
+/**
+ * 字号工具条的显示条件：选中的全是文本元素，且非编辑态（新建草稿的编辑态除外）；含图片/画板时不显示。
+ */
+export function resolveTextToolbar({ active, selectedList, elements = [], draftId, editingId }) {
+  const none = { ids: [], fontSize: DEFAULT_FREE_FONT_SIZE };
+  if (!active || !selectedList?.length) return none;
+  const picked = selectedList.map(id => elements.find(item => item.id === id));
+  if (!picked.every(item => item?.kind === 'text')) return none;
+  if (editingId && editingId !== draftId) return none;
+  return { ids: picked.map(item => item.id), fontSize: picked[0].fontSize ?? DEFAULT_FREE_FONT_SIZE };
+}
