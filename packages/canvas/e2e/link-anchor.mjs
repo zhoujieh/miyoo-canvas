@@ -286,6 +286,8 @@ try {
           };
           crossesCta = pts.slice(2).some(p => p.x > elemBox.left && p.x < elemBox.right && p.y > elemBox.top && p.y < elemBox.bottom);
         }
+        const isVertExit = (Math.abs(endPt.y) < 1 || Math.abs(endPt.y - bh) < 1) && endPt.x > 1 && endPt.x < bw - 1;
+        const rawExit = angleDeg > 90 ? 180 - angleDeg : angleDeg;
         leadResults[id] = {
           side,
           midpointErr: id === 'l-nested' ? 0 : Math.hypot(dotScreen.x - midpoints[side].x, dotScreen.y - midpoints[side].y),
@@ -293,7 +295,7 @@ try {
           crossesCta,
           endX: endPt.x,
           endY: endPt.y,
-          exitAngleDeg: angleDeg > 90 ? 180 - angleDeg : angleDeg,
+          exitAngleDeg: isVertExit ? Math.abs(90 - rawExit) : rawExit,
         };
       }
 

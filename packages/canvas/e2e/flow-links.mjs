@@ -1,0 +1,328 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { start } from '../../server/src/server.mjs';
+import { removeTempDir, waitFor, withBrowser } from './cdp.mjs';
+
+const temp = await mkdtemp(path.join(tmpdir(), 'miyoo-flow-links-'));
+const project = path.join(temp, 'project');
+const profile = path.join(temp, 'profile');
+const canvasDir = path.join(project, 'canvas');
+await mkdir(canvasDir, { recursive: true });
+await mkdir(profile, { recursive: true });
+
+let plainClicks = 0;
+let subpageHits = 0;
+const upstream = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/clicked') {
+    plainClicks += 1;
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('ok');
+    return;
+  }
+  if (url.pathname === '/subpage-b') subpageHits += 1;
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  if (url.pathname === '/a') {
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><style>
+      body{margin:0;font:14px system-ui;background:#fff;position:relative;height:700px}
+      button,a{position:absolute;left:40px;width:160px;height:40px;line-height:40px;text-align:center;border-radius:8px;text-decoration:none;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;cursor:pointer;box-sizing:border-box}
+      #plain-btn{top:40px}
+      #go-b{top:120px}
+      #go-c{top:200px}
+    </style></head><body>
+      <button id="plain-btn" type="button">普通按钮</button>
+      <a id="go-b" href="/subpage-b">去 B 页</a>
+      <a id="go-c" href="/subpage-c">跨板去 C</a>
+      <script>
+        document.getElementById('plain-btn').addEventListener('click', () => {
+          fetch('/clicked');
+        });
+      </script>
+    </body></html>`);
+    return;
+  }
+  if (url.pathname === '/b') {
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><style>
+      body{margin:0;padding:24px;font:14px system-ui;background:#fff;height:700px}
+      a{display:block;width:160px;height:40px;line-height:40px;text-align:center;border-radius:8px;text-decoration:none;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a}
+    </style></head><body>
+      <a id="back-a" href="/a">返回 A 页</a>
+    </body></html>`);
+    return;
+  }
+  res.end(`<!doctype html><html><body style="margin:0;padding:24px;font:14px system-ui"><h2>${url.pathname}</h2></body></html>`);
+});
+await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`;
+
+await writeFile(path.join(profile, 'profile.json'), JSON.stringify({
+  schema: 'miyoo/0',
+  id: 'flow-links-e2e',
+  services: [{ id: 'web', origin: upstreamOrigin }],
+  policy: { liveBudget: { maxFrames: 6, areaRatio: 1 } },
+}));
+
+const makeBoard = (id, title, route) => ({
+  id,
+  parent: 'g-flow',
+  title,
+  status: 'ready',
+  device: { w: 280, h: 420 },
+  source: { kind: 'url', service: 'web', path: route },
+});
+
+await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
+  schema: 'miyoo/0',
+  title: '连线重做验收',
+  groups: [{ id: 'g-flow', title: '连线流程', kind: 'flow' }],
+  scenes: [
+    makeBoard('board-a', '入口页 A', '/a'),
+    makeBoard('board-b', '中间页 B', '/b'),
+    makeBoard('board-c', '目标页 C', '/c'),
+    makeBoard('board-d', '自由页 D', '/d'),
+  ],
+  links: [
+    { id: 'l-ab', kind: 'navigate', from: 'board-a', to: 'board-b', label: '去 B', anchor: { selector: '#go-b', side: 'right' } },
+    { id: 'l-ba', kind: 'navigate', from: 'board-b', to: 'board-a', label: '回 A', anchor: { selector: '#back-a', side: 'left' } },
+    { id: 'l-ac', kind: 'navigate', from: 'board-a', to: 'board-c', label: '跨板去 C', anchor: { selector: '#go-c' } },
+    { id: 'l-bc-empty', kind: 'navigate', from: 'board-b', to: 'board-c' },
+  ],
+}, null, 2));
+
+await writeFile(path.join(canvasDir, 'layout.json'), JSON.stringify({
+  schema: 'miyoo/0',
+  nodes: {
+    'g-flow': { x: 0, y: 0 },
+    'board-a': { x: 40, y: 120 },
+    'board-b': { x: 520, y: 120 },
+    'board-c': { x: 1000, y: 120 },
+    'board-d': { x: 1000, y: 660 },
+  },
+  view: { x: 0, y: 0, zoom: 0.75 },
+}, null, 2));
+
+const readCanvas = async () => JSON.parse(await readFile(path.join(canvasDir, 'canvas.json'), 'utf8'));
+const readLayout = async () => JSON.parse(await readFile(path.join(canvasDir, 'layout.json'), 'utf8'));
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const app = await start({ project, profile, port: 0 });
+try {
+  const api = await (await fetch(app.origin + '/' + app.slug + '/api/canvas')).json();
+  const sceneUrl = app.origin + '/' + app.slug + '/?scene=g-flow';
+
+  await withBrowser(path.join(temp, 'chrome'), async b => {
+    const errors = [];
+    b.on('Runtime.exceptionThrown', params => errors.push(params.exceptionDetails.exception?.description || 'exception'));
+    await b.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await b.call('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
+
+    const openFixedCamera = async () => {
+      const { identifier } = await b.call('Page.addScriptToEvaluateOnNewDocument', {
+        source: `if (window === window.top) { localStorage.setItem(${JSON.stringify('miyoo-canvas-view:' + api.scope)}, ${JSON.stringify(JSON.stringify({ sceneId: 'g-flow', views: { 'g-flow': { x: 320, y: 80, zoom: 0.78 } } }))}); }`,
+      });
+      try {
+        await b.call('Page.navigate', { url: sceneUrl });
+      } finally {
+        await b.call('Page.removeScriptToEvaluateOnNewDocument', { identifier }).catch(() => {});
+      }
+      await b.wait('[data-board="board-a"] iframe[data-miyoo-bridge="ready"]');
+      await b.wait('[data-board="board-b"] iframe[data-miyoo-bridge="ready"]');
+      await b.wait('[data-board="board-a"] [data-link-lead="l-ab"]');
+      await b.wait('[data-link-id="l-ac"]');
+      await sleep(250);
+    };
+
+    await openFixedCamera();
+
+    // 1. 验证正交大圆角折线、跨板上下走廊、双向错开及默认标签紧挨入口画板
+    const geom = await b.evaluate(() => {
+      const paths = [...document.querySelectorAll('g[data-link-id] path.flow-link')].map(el => ({
+        id: el.closest('g[data-link-id]').dataset.linkId,
+        route: el.closest('g[data-link-id]').dataset.linkRoute,
+        d: el.getAttribute('d'),
+      }));
+      const rect = sel => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+      };
+      return {
+        paths,
+        boardA: rect('[data-board="board-a"] .board-surface'),
+        boardB: rect('[data-board="board-b"] .board-surface'),
+        labelAb: rect('[data-link-label="l-ab"]'),
+        labelBa: rect('[data-link-label="l-ba"]'),
+      };
+    });
+    for (const p of geom.paths) {
+      assert.doesNotMatch(p.d, / C /, `连线 ${p.id} 不应再使用贝塞尔曲线 C: ${p.d}`);
+    }
+    const acPath = geom.paths.find(p => p.id === 'l-ac');
+    assert.equal(acPath.route, 'corridor', '跨板连线 l-ac 应走上下空旷走廊');
+    assert.match(acPath.d, /A /, '跨板走廊拐角应带圆角弧段 A');
+
+    // 双向连线标签互不重叠
+    const labelsOverlap = geom.labelAb.left < geom.labelBa.right && geom.labelAb.right > geom.labelBa.left &&
+      geom.labelAb.top < geom.labelBa.bottom && geom.labelAb.bottom > geom.labelBa.top;
+    assert.equal(labelsOverlap, false, '双向连线文字标签不得重叠');
+
+    // 默认标签紧挨入口画板 board-a
+    const distA = Math.abs(geom.labelAb.cx - geom.boardA.right);
+    const distB = Math.abs(geom.labelAb.cx - geom.boardB.left);
+    assert.ok(distA < distB, `l-ab 默认标签应紧挨入口画板 A (${distA.toFixed(1)} vs ${distB.toFixed(1)})`);
+
+    // 2. 验证拖画板重叠松手后停在松手位置不自动弹开
+    const dragInfo = await b.evaluate(() => {
+      const dTitle = document.querySelector('[data-board="board-d"] .board-title').getBoundingClientRect();
+      const cSurf = document.querySelector('[data-board="board-c"] .board-surface').getBoundingClientRect();
+      return {
+        startX: dTitle.left + 40,
+        startY: dTitle.top + dTitle.height / 2,
+        targetX: cSurf.left + 40,
+        targetY: cSurf.top + 80,
+      };
+    });
+    await b.mouse('mouseMoved', dragInfo.startX, dragInfo.startY, 'none');
+    await b.mouse('mousePressed', dragInfo.startX, dragInfo.startY, 'left', 1);
+    await b.mouse('mouseMoved', dragInfo.startX, (dragInfo.startY + dragInfo.targetY) / 2, 'left', 1);
+    await b.mouse('mouseMoved', dragInfo.targetX, dragInfo.targetY, 'left', 1);
+    await b.mouse('mouseReleased', dragInfo.targetX, dragInfo.targetY, 'left');
+    await waitFor(async () => {
+      const nodes = (await readLayout()).nodes;
+      return nodes['board-d']?.y < 300;
+    }, '画板 D 拖入与 C 重叠区域后松手落盘不弹开');
+    const layoutAfterDrag = (await readLayout()).nodes;
+    assert.ok(layoutAfterDrag['board-d'].y < 300, `画板 D 松手后不应弹开，实际 y=${layoutAfterDrag['board-d'].y}`);
+
+    // 3. 默认 V 态手势验证：未连线按钮正常点击、Hover 已连线元素仅高亮对应连线、Cmd+Click 进编辑、点击已连线元素平滑跳转目标画板
+    const aButtons = await b.evaluate(() => {
+      const iframe = document.querySelector('[data-board="board-a"] iframe');
+      const r = iframe.getBoundingClientRect();
+      const sx = r.width / iframe.clientWidth;
+      const sy = r.height / iframe.clientHeight;
+      const pt = (x, y) => ({ x: r.left + x * sx, y: r.top + y * sy });
+      return { plain: pt(120, 60), goB: pt(120, 140) };
+    });
+
+    // 3a. 点击未连线普通按钮直接操作页面内容
+    await b.mouse('mouseMoved', aButtons.plain.x, aButtons.plain.y, 'none');
+    await b.mouse('mousePressed', aButtons.plain.x, aButtons.plain.y, 'left', 1);
+    await b.mouse('mouseReleased', aButtons.plain.x, aButtons.plain.y, 'left');
+    await waitFor(() => plainClicks === 1, '未连线普通按钮在 V 态下直接响应点击');
+
+    // 3b. Hover 已连线入口元素只高亮对应连线、弱化其他连线、不加文字提示
+    await b.mouse('mouseMoved', aButtons.goB.x, aButtons.goB.y, 'none');
+    await waitFor(() => b.evaluate(() =>
+      document.querySelector('g[data-link-id="l-ab"]')?.dataset.linkState === 'highlighted' &&
+      document.querySelector('g[data-link-id="l-ac"]')?.dataset.linkState === 'dimmed'
+    ), 'Hover 已连线入口元素高亮对应连线并弱化无关连线');
+    const tooltipCount = await b.evaluate(() => document.querySelectorAll('[role="tooltip"]:popover-open').length);
+    assert.equal(tooltipCount, 0, 'Hover 已连线入口元素不加额外文字提示');
+
+    // 3c. Cmd+Click 已连线入口元素进入编辑模式（不跳转）
+    const metaMod = process.platform === 'darwin' ? 4 : 2;
+    await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: aButtons.goB.x, y: aButtons.goB.y, button: 'left', clickCount: 1, modifiers: metaMod });
+    await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: aButtons.goB.x, y: aButtons.goB.y, button: 'left', clickCount: 1, modifiers: metaMod });
+    await waitFor(() => b.evaluate(() => document.querySelector('.canvas-plane')?.dataset.mode === 'edit'), 'Cmd+Click 已连线元素进入属性编辑模式');
+    assert.equal(subpageHits, 0, 'Cmd+Click 已连线元素不得原地跳转');
+    // 按 V 退回默认预览态
+    await b.focus('.canvas-plane');
+    await b.keyEvent('v');
+    await b.wait('.canvas-plane[data-mode="preview"]');
+
+    // 3d. 普通点击已连线入口元素直接跳转目标画板 board-b，且不原地打开二级页
+    await b.mouse('mouseMoved', aButtons.goB.x, aButtons.goB.y, 'none');
+    await b.mouse('mousePressed', aButtons.goB.x, aButtons.goB.y, 'left', 1);
+    await b.mouse('mouseReleased', aButtons.goB.x, aButtons.goB.y, 'left');
+    await b.wait('[data-board="board-b"][data-board-selected="true"]');
+    await sleep(150);
+    assert.equal(subpageHits, 0, '点击已连线入口不得在当前画板原地打开二级页');
+
+    // 4. 沿线拖动连线文字并持久化
+    await openFixedCamera();
+    const dragLabelPts = await b.evaluate(() => {
+      const lb = document.querySelector('[data-link-label="l-ab"]').getBoundingClientRect();
+      const bSurf = document.querySelector('[data-board="board-b"] .board-surface').getBoundingClientRect();
+      return {
+        sx: lb.left + lb.width / 2,
+        sy: lb.top + lb.height / 2,
+        tx: bSurf.left - 24,
+        ty: bSurf.top + bSurf.height * 0.5,
+      };
+    });
+    await b.mouse('mouseMoved', dragLabelPts.sx, dragLabelPts.sy, 'none');
+    await b.mouse('mousePressed', dragLabelPts.sx, dragLabelPts.sy, 'left', 1);
+    await b.mouse('mouseMoved', (dragLabelPts.sx + dragLabelPts.tx) / 2, dragLabelPts.ty, 'left', 1);
+    await b.mouse('mouseMoved', dragLabelPts.tx, dragLabelPts.ty, 'left', 1);
+    await b.mouse('mouseReleased', dragLabelPts.tx, dragLabelPts.ty, 'left');
+    await waitFor(async () => {
+      const doc = await readCanvas();
+      const pos = doc.links.find(l => l.id === 'l-ab')?.labelPosition;
+      return Number.isFinite(pos) && pos > 0.6;
+    }, '沿线拖动文字标签并持久化 labelPosition');
+
+    // 5. 双击连线文字就地编辑
+    const dblClickAt = async (x, y) => {
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 2 });
+      await b.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 2 });
+    };
+    const labelPt = await b.evaluate(() => {
+      const r = document.querySelector('[data-link-label="l-ab"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await dblClickAt(labelPt.x, labelPt.y);
+    await b.wait('[data-testid="flow-link-label-input"]');
+    await b.call('Input.insertText', { text: '前往 B 页' });
+    await b.keyEvent('Enter');
+    await waitFor(async () => (await readCanvas()).links.find(l => l.id === 'l-ab')?.label === '前往 B 页', '双击连线文字就地编辑并落盘');
+
+    // 6. 无文字连线双击新增文字 + 单击选中后按 Backspace 删除连线（不误删画板）
+    const emptyLinePt = await b.evaluate(() => {
+      const p = document.querySelector('g[data-link-id="l-bc-empty"] path.flow-link-hit');
+      const mid = p.getPointAtLength(p.getTotalLength() * 0.5);
+      const pt = p.ownerSVGElement.createSVGPoint();
+      pt.x = mid.x;
+      pt.y = mid.y;
+      const screen = pt.matrixTransform(p.getScreenCTM());
+      return { x: screen.x, y: screen.y };
+    });
+    await dblClickAt(emptyLinePt.x, emptyLinePt.y);
+    await b.wait('[data-testid="flow-link-label-input"]');
+    await b.call('Input.insertText', { text: '直达 C' });
+    await b.keyEvent('Enter');
+    await waitFor(async () => (await readCanvas()).links.find(l => l.id === 'l-bc-empty')?.label === '直达 C', '无文字连线双击新增文字并落盘');
+    await b.wait('[data-link-label="l-bc-empty"]');
+
+    // 单击选中连线 l-bc-empty 后按 Backspace 删除
+    await b.wait('[data-link-id="l-bc-empty"][data-link-selected]');
+    await b.wait('[data-testid="flow-link-delete"][data-delete-link="l-bc-empty"]');
+    await b.keyEvent('Backspace');
+    await waitFor(async () => !(await readCanvas()).links.some(l => l.id === 'l-bc-empty'), '选中连线后按 Backspace 删除');
+    assert.equal((await readCanvas()).scenes.length, 4, '删除连线绝不误删画板');
+
+    // 单击选中 l-ba 后点击选中态小删除按钮删除
+    const baLabelPt = await b.evaluate(() => {
+      const r = document.querySelector('[data-link-label="l-ba"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await b.mouse('mouseMoved', baLabelPt.x, baLabelPt.y, 'none');
+    await b.mouse('mousePressed', baLabelPt.x, baLabelPt.y, 'left', 1);
+    await b.mouse('mouseReleased', baLabelPt.x, baLabelPt.y, 'left', 1);
+    await b.wait('[data-testid="flow-link-delete"][data-delete-link="l-ba"]');
+    await b.click('[data-testid="flow-link-delete"][data-delete-link="l-ba"]');
+    await waitFor(async () => !(await readCanvas()).links.some(l => l.id === 'l-ba'), '点击选中态小删除按钮删除连线');
+
+    assert.deepEqual(errors, [], `运行期不应有未捕获异常: ${errors.join('; ')}`);
+    console.log('实测 #45 连线视觉、跨板走廊、自由拖动不弹开、悬停降噪、沿线拖字/编辑/删除与 V 态手势全部通过');
+  });
+} finally {
+  app.server.closeAllConnections();
+  await app.close();
+  await new Promise(resolve => upstream.close(resolve));
+  await removeTempDir(temp);
+}

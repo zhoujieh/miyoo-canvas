@@ -532,32 +532,29 @@
       "kind": "navigate",
       "from": "cart",
       "to": "shipping",
-      "label": "去结算"
+      "label": "去结算",
+      "anchor": {
+        "selector": "a[href=\"/shipping.html\"]"
+      }
     },
     {
       "id": "link-shipping-confirm",
       "kind": "navigate",
       "from": "shipping",
       "to": "confirm",
-      "label": "选择配送时段"
-    },
-    {
-      "id": "link-confirm-pay-data",
-      "kind": "data",
-      "from": "confirm",
-      "to": "pay",
-      "label": "提交订单后传递订单号与应付金额"
+      "label": "选择配送时段",
+      "anchor": {
+        "selector": "a[href=\"/confirm.html\"]"
+      }
     },
     {
       "id": "link-confirm-pay",
       "kind": "navigate",
       "from": "confirm",
       "to": "pay",
+      "label": "提交订单",
       "anchor": {
-        "point": {
-          "x": 1,
-          "y": 0.21
-        }
+        "selector": "a[href=\"/pay.html\"]"
       }
     },
     {
@@ -565,77 +562,120 @@
       "kind": "event",
       "from": "pay",
       "to": "submitted",
-      "label": "确认支付"
+      "label": "确认支付",
+      "anchor": {
+        "selector": "a[href=\"/submitted.html\"]"
+      }
     },
     {
       "id": "link-submitted-result",
       "kind": "navigate",
       "from": "submitted",
       "to": "result",
-      "label": "去支付"
+      "label": "去支付",
+      "anchor": {
+        "selector": "a[href=\"/result.html\"]"
+      }
     },
     {
       "id": "link-submitted-orders",
       "kind": "navigate",
       "from": "submitted",
       "to": "orders",
-      "label": "查看订单"
+      "label": "查看订单",
+      "anchor": {
+        "selector": "a[href=\"/orders.html\"]"
+      }
     },
     {
       "id": "link-orders-cancel",
       "kind": "navigate",
       "from": "orders",
       "to": "cancel",
-      "label": "取消未支付订单"
+      "label": "取消未支付订单",
+      "anchor": {
+        "selector": "a[href=\"/cancel.html\"]"
+      }
     },
     {
       "id": "link-orders-detail",
       "kind": "navigate",
       "from": "orders",
       "to": "order-detail",
-      "label": "查看订单详情"
+      "label": "查看订单详情",
+      "anchor": {
+        "selector": "a[href=\"/order-detail.html\"]"
+      }
+    },
+    {
+      "id": "link-orders-tracking",
+      "kind": "navigate",
+      "from": "orders",
+      "to": "tracking",
+      "label": "查看物流",
+      "anchor": {
+        "selector": "a[href=\"/tracking.html\"]"
+      }
     },
     {
       "id": "link-detail-tracking",
       "kind": "navigate",
       "from": "order-detail",
       "to": "tracking",
-      "label": "查看物流详情"
+      "label": "查看物流详情",
+      "anchor": {
+        "selector": "a[href=\"/tracking.html\"]"
+      }
     },
     {
       "id": "link-detail-invoice",
       "kind": "navigate",
       "from": "order-detail",
       "to": "invoice",
-      "label": "申请电子发票"
+      "label": "申请电子发票",
+      "anchor": {
+        "selector": "a[href=\"/invoice.html\"]"
+      }
     },
     {
       "id": "link-cancel-orders",
       "kind": "navigate",
       "from": "cancel",
       "to": "orders",
-      "label": "返回订单列表"
+      "label": "返回订单列表",
+      "anchor": {
+        "selector": "a.btn.danger[href=\"/orders.html\"]"
+      }
     },
     {
       "id": "link-timeout-stock",
       "kind": "state",
       "from": "pay-timeout",
       "to": "stock-change",
-      "label": "重新校验库存"
+      "label": "重新校验库存",
+      "anchor": {
+        "selector": "a[href=\"/pay.html\"]"
+      }
     },
     {
       "id": "link-stock-timeout",
       "kind": "state",
       "from": "stock-change",
       "to": "pay-timeout",
-      "label": "重新支付"
+      "label": "重新支付",
+      "anchor": {
+        "selector": "a[href=\"/confirm.html\"]"
+      }
     },
     {
       "id": "link-addresses-long",
       "kind": "navigate",
       "from": "addresses",
       "to": "long-text",
-      "label": "选择收货地址"
+      "label": "选择收货地址",
+      "anchor": {
+        "selector": "a.action[href=\"/addresses.html\"]"
+      }
     },
     {
       "id": "link-anchor-selector",
