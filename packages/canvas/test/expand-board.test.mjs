@@ -99,7 +99,7 @@ test('buildExpandedSceneAndLink 继承源画板尺寸/上下文/分组并生成�
   assert.equal(built.scene.id, 'page-detail');
   assert.equal(built.scene.title, '查看商品详情');
   assert.equal(built.scene.parent, 'flow-main');
-  assert.deepEqual(built.scene.source, { service: 'shop', path: '/detail?id=7' });
+  assert.deepEqual(built.scene.source, { kind: 'url', service: 'shop', path: '/detail?id=7' });
   assert.deepEqual(built.scene.device, { w: 390, h: 844, radius: 44 });
   assert.deepEqual(built.scene.context, { host: 'app-ios' });
   assert.equal(built.link.from, 'home');
@@ -120,7 +120,7 @@ test('buildExpandedSceneAndLink 继承源画板尺寸/上下文/分组并生成�
     element: { selector: '#pay', text: '去结算' },
     existingIds: new Set(['u1']),
   });
-  assert.deepEqual(builtUrl.scene.source, { url: 'http://127.0.0.1:4100/checkout?step=1' });
+  assert.deepEqual(builtUrl.scene.source, { kind: 'url', url: 'http://127.0.0.1:4100/checkout?step=1' });
 });
 
 test('makeUniqueCanvasId、deriveExpandedBoardTitle 与 buildExpandedLink 处理边界与冲突', () => {

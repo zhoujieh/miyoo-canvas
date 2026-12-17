@@ -784,7 +784,7 @@ test('画布 PATCH 支持 addScene（含原子附带锚点连线）与 addLink�
 
   const unsafeSource = await send('canvas', linked.body.etag, {
     op: 'addScene',
-    scene: { id: 'unsafe-board', title: '危险', source: { url: 'javascript:alert(1)' } },
+    scene: { id: 'unsafe-board', title: '危险', source: { kind: 'url', url: 'javascript:alert(1)' } },
   });
   assert.equal(unsafeSource.status, 422);
 });

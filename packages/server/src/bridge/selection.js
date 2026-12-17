@@ -129,8 +129,8 @@ export function installSelectionModule(ctx) {
     const selectionStyle = document.createElement('style');
     selectionStyle.textContent = `
     :root[data-miyoo-comment-pointer], :root[data-miyoo-comment-pointer] * { cursor: none !important; }
-    :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-pick="true"]),
-    :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-pick="true"]) * { cursor: crosshair !important; }
+    :root:not([data-miyoo-measuring-cursor]):is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-pick="true"]),
+    :root:not([data-miyoo-measuring-cursor]):is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-pick="true"]) * { cursor: crosshair !important; }
     :root:is([data-miyoo-canvas-tool="edit"], [data-miyoo-canvas-tool="comment"], [data-miyoo-canvas-pick="true"]) [data-miyoo-canvas-hover] { outline: 1px dashed #9533ec !important; outline-offset: -1px !important; }
   `;
     (document.head || document.documentElement).append(selectionStyle);

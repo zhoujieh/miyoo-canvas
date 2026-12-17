@@ -239,10 +239,10 @@ export function buildExpandedSceneAndLink({
   const rawSource = rawSourceScene?.source ?? sourceBoard.source;
   let source;
   if (typeof rawSource?.service === 'string' && rawSource.service) {
-    source = { service: rawSource.service, path: normalized.cleanPath };
+    source = { kind: 'url', service: rawSource.service, path: normalized.cleanPath };
   } else if (typeof rawSource?.url === 'string' && rawSource.url) {
     try {
-      source = { url: new URL(normalized.cleanPath, rawSource.url).href };
+      source = { kind: 'url', url: new URL(normalized.cleanPath, rawSource.url).href };
     } catch {
       return null;
     }

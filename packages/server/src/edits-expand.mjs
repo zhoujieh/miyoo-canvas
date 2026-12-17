@@ -7,6 +7,9 @@ const ANCHOR_FIELDS = ['selector', 'text', 'route', 'side', 'point'];
 
 function validateSceneSource(source, at, { object, reject }) {
   if (!object(source)) reject(422, 'STRUCTURE_INVALID', at, '场景来源必须是对象');
+  if (source.kind !== 'url') {
+    reject(422, 'STRUCTURE_INVALID', at + '/kind', '场景来源 kind 必须是 url');
+  }
   const hasService = Object.hasOwn(source, 'service');
   const hasUrl = Object.hasOwn(source, 'url');
   if (hasService === hasUrl) {

@@ -130,9 +130,26 @@ export function installNavigationModule(ctx) {
     ) {
       return true;
     }
-    if (style?.cursor !== 'pointer') return false;
-    const parent = element.parentElement;
-    const parentCursor = parent && typeof getComputedStyle === 'function' ? getComputedStyle(parent)?.cursor : '';
+    const root = document.documentElement;
+    const needsCursorBypass = Boolean(
+      typeof getComputedStyle === 'function' &&
+      root &&
+      (root.dataset?.miyooCanvasTool === 'edit' || root.hasAttribute?.('data-miyoo-canvas-pick')),
+    );
+    let nativeCursor = style?.cursor ?? '';
+    let parentCursor = '';
+    if (needsCursorBypass) {
+      root.setAttribute('data-miyoo-measuring-cursor', '');
+      try {
+        nativeCursor = getComputedStyle(element)?.cursor ?? '';
+        parentCursor = element.parentElement ? (getComputedStyle(element.parentElement)?.cursor ?? '') : '';
+      } finally {
+        root.removeAttribute('data-miyoo-measuring-cursor');
+      }
+    } else if (element.parentElement && typeof getComputedStyle === 'function') {
+      parentCursor = getComputedStyle(element.parentElement)?.cursor ?? '';
+    }
+    if (nativeCursor !== 'pointer') return false;
     if (parentCursor === 'pointer') return false;
     const rect = element.getBoundingClientRect?.();
     const viewportArea = Math.max(1, (window.innerWidth || 0) * (window.innerHeight || 0));
