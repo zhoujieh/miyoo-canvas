@@ -550,7 +550,8 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
             placement="below" alignment="end" />
         </div>} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} hidden />
-      <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-labelledby="workspace-tab-canvas"
+      {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
+      <section className="canvas-scene-slot" role="tabpanel" id="workspace-panel-canvas" aria-label="画布"
         inert={!canvasActive}>
         <Canvas key={scene.id} scene={scene} agents={agents} connectedAgents={connectedAgents}
             changeItems={changeSheet.state.items} changeBatches={changeSheet.state.batches} selected={selectedList}
