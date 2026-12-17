@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, u
 import { resumePage } from './route-recovery.mjs';
 import { createBackBoundaryHub } from './back-boundary.mjs';
 import { createSnapshotCache } from './snapshot-cache.mjs';
+import { createExternalImageCache } from './snapshot-capture.mjs';
 import { measureViewport } from '../workspace/viewport-insets.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
 import {
@@ -68,6 +69,7 @@ export function useBoardBridges() {
     const stackSnapshots = new WeakMap();
     const exitTimers = new Map();
     const snapshots = createSnapshotCache();
+    const snapshotImages = createExternalImageCache();
     const snapshotRevisions = new Map();
     const loadedLive = new Set();
     const listeners = new Set();
@@ -230,7 +232,8 @@ export function useBoardBridges() {
       deleteSnapshot: key => snapshots.delete(key),
       retainSnapshot: url => snapshots.retain(url),
       releaseSnapshot: url => snapshots.release(url),
-      clearSnapshots: () => snapshots.clear(),
+      snapshotImages,
+      clearSnapshots: () => { snapshots.clear(); snapshotImages.clear(); },
       snapshotRevision: id => snapshotRevisions.get(id) ?? 0,
       invalidateSnapshots(id) {
         snapshots.deleteByPrefix(id + '\0');
@@ -314,6 +317,8 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
   const frameId = crypto.randomUUID();
   const pending = new Map();
   const inspectionListeners = new Set();
+  const contentListeners = new Set();
+  let contentRevision = 0;
   let binding;
   let probingBinding;
   let loaded = false;
@@ -350,6 +355,7 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     binding = undefined;
     probingBinding = undefined;
     state = undefined;
+    contentRevision = 0;
     canGoBack = false;
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
@@ -534,6 +540,10 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.BACK_BOUNDARY });
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
+    } else if (data.type === BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY && Number.isSafeInteger(data.revision) && data.revision > 0 &&
+        ['dom', 'image', 'route', 'storage', 'font', 'load', 'auth'].includes(data.reason)) {
+      contentRevision = data.revision;
+      for (const listener of contentListeners) listener(data.reason, data.revision);
     }
   }
   const onError = () => onStatus('failed');
@@ -551,6 +561,11 @@ function connect(iframe, source, boardId, changed, onStatus, onLinkAnchors, onSt
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
     supportsInspection: Boolean(source.bridgeOrigin),
+    get contentRevision() { return contentRevision; },
+    subscribeContentChange(listener) {
+      contentListeners.add(listener);
+      return () => contentListeners.delete(listener);
+    },
     subscribeInspection(listener) {
       inspectionListeners.add(listener);
       return () => inspectionListeners.delete(listener);

@@ -12,6 +12,7 @@ import { PageRecovery, LiveFrame, useAppStackState, useBridgeShell, useBridgeUpd
 import { boardLoadDeadline, boardLoadLabels, boardSlowAfter } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { projectUrl } from '../canvas/project-path.mjs';
+import { createSnapshotCaptureScheduler, rasterizeSnapshotResult } from './snapshot-capture.mjs';
 
 export function sourceLabel(source) {
   if (source.kind === 'url') return source.url ?? (source.service + ' · ' + source.path);
@@ -220,7 +221,7 @@ function LiveLayer({
   );
 }
 
-function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive }) {
+function LiveContent({ board, source, display, interactive, mode, bridges, tabBar, stackActive, allowUnloadFlush = false }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [cached, setSnapshot] = useState(null);
@@ -228,12 +229,14 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const [refreshing, setRefreshing] = useState(false);
   const [posterBroken, setPosterBroken] = useState(false);
   const refresh = useRef(false);
+  const pendingRefreshRef = useRef(false);
   const image = useRef(null);
-  const capturedRef = useRef('');
+  const schedulerRef = useRef(null);
+  const captureSeqRef = useRef(0);
+  const adoptedSeqRef = useRef(0);
   const warm = display === 'warm';
   const live = warm || display === 'live';
   const appContainer = Boolean(tabBar || stackActive);
-  const [status, liveStatus] = useLiveLoadStatus(live && !appContainer, liveAttempt);
 
   const { w, h, top, bottom, left, right } = board.device;
   const deviceSafeArea = useMemo(
@@ -247,6 +250,21 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   const entry = stack?.layers.at(-1)?.url ?? source.url;
   const basePage = matchesSnapshot(source, entry, pages?.get(stack?.activeLayerId));
   const snapshot = basePage ? cached : null;
+  const canCaptureNow = Boolean(source.bridgeOrigin) && basePage && (!appContainer || (stack?.layers.length ?? 1) <= 1);
+  const [prevLive, setPrevLive] = useState(live);
+  const [flushing, setFlushing] = useState(false);
+  if (prevLive !== live) {
+    setPrevLive(live);
+    if (live && flushing) setFlushing(false);
+    else if (!live && allowUnloadFlush && display === 'snapshot' && canCaptureNow && schedulerRef.current?.isDirty?.()) {
+      setFlushing(true);
+    }
+  } else if (flushing && (!allowUnloadFlush || display !== 'snapshot' || !canCaptureNow)) {
+    setFlushing(false);
+  }
+  const effectiveLive = live || flushing;
+  const effectiveWarm = warm || flushing;
+  const [status, liveStatus] = useLiveLoadStatus(effectiveLive && !appContainer, liveAttempt);
   const version = JSON.stringify([source.url, source.bridgeOrigin, source.container, board.context, board.theme, w, h, top, bottom, left, right]);
   const snapshotKey = board.id + '\0' + version;
   const snapshotRevision = useSyncExternalStore(
@@ -261,16 +279,24 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     bridges?.subscribe ?? noopSubscribe,
     () => bridges?.get?.(board.id)?.documentKey ?? '',
   );
+  const frameRoute = useSyncExternalStore(
+    bridges?.subscribe ?? noopSubscribe,
+    () => bridges?.get?.(board.id)?.state?.route ?? '',
+  );
   const basePageRef = useRef(basePage);
   basePageRef.current = basePage;
   const activeCaptureKeyRef = useRef('');
+  const lastRevisionRef = useRef(snapshotRevision);
+  if (lastRevisionRef.current !== snapshotRevision) {
+    lastRevisionRef.current = snapshotRevision;
+    pendingRefreshRef.current = true;
+  }
 
   useLayoutEffect(() => {
     const activeKey = snapshotKey + '\0' + snapshotRevision;
     activeCaptureKeyRef.current = activeKey;
     const remembered = bridges?.getSnapshot?.(snapshotKey) ?? null;
     image.current = remembered;
-    capturedRef.current = '';
     setSnapshot(remembered);
     setRefreshing(false);
     setSnapshotStatus(remembered ? 'ready' : bridges?.hasLoadedLive?.(snapshotKey) ? 'empty' : 'loading');
@@ -285,75 +311,122 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     return () => bridges.releaseSnapshot(cached);
   }, [bridges, cached]);
   useLayoutEffect(() => {
-    if (live) bridges?.markLoadedLive?.(snapshotKey);
-  }, [bridges, live, snapshotKey]);
+    if (effectiveLive) bridges?.markLoadedLive?.(snapshotKey);
+  }, [bridges, effectiveLive, snapshotKey]);
   useEffect(() => {
-    if (!live || !frameReady || !source.bridgeOrigin || !basePage || (appContainer && (stack?.layers.length ?? 1) > 1)) return;
+    if (!effectiveLive || !frameReady || !canCaptureNow) {
+      schedulerRef.current?.dispose();
+      schedulerRef.current = null;
+      return undefined;
+    }
     const activeKey = snapshotKey + '\0' + snapshotRevision;
-    const captureTag = activeKey + '\0' + frameDocKey + '\0' + (warm ? 'warm' : 'live');
-    if (capturedRef.current === captureTag) return;
-    const timer = setTimeout(() => {
+    const controller = new AbortController();
+    const doCapture = async () => {
       const frame = bridges?.get?.(board.id);
-      if (!frame?.ready || !basePageRef.current || activeCaptureKeyRef.current !== activeKey) return;
-      void frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, {}, 2500).then(async result => {
-        if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
-        let blob = null;
-        if (result?.bytes) {
-          blob = new Blob([result.bytes], { type: result.mime || 'image/webp' });
-        } else if (result?.svgXml && result.outW > 0 && result.outH > 0) {
-          const svgImg = new Image();
-          svgImg.decoding = 'sync';
-          svgImg.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(result.svgXml);
-          await svgImg.decode();
-          if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
-          const canvas = document.createElement('canvas');
-          canvas.width = result.outW;
-          canvas.height = result.outH;
-          const ctx = canvas.getContext('2d');
-          if (result.bgColor) {
-            ctx.fillStyle = result.bgColor;
-            ctx.fillRect(0, 0, result.outW, result.outH);
-          }
-          ctx.drawImage(svgImg, 0, 0, result.outW, result.outH);
-          blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.84));
+      if (!frame?.ready || !basePageRef.current || activeCaptureKeyRef.current !== activeKey || controller.signal.aborted) {
+        return false;
+      }
+      const seq = ++captureSeqRef.current;
+      const result = await frame.request(BRIDGE_COMMANDS.CAPTURE_SNAPSHOT, {}, 4000).catch(() => null);
+      if (!result || controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
+        return false;
+      }
+      const blob = await rasterizeSnapshotResult(result, {
+        boardId: board.id,
+        endpoint: projectUrl('/api/snapshot-image'),
+        imageCache: bridges?.snapshotImages,
+        signal: controller.signal,
+      }).catch(() => null);
+      if (!blob || controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) {
+        return false;
+      }
+      const url = URL.createObjectURL(blob);
+      const decoded = new Image();
+      decoded.src = url;
+      let adopted = false;
+      try {
+        await decoded.decode();
+        if (controller.signal.aborted || activeCaptureKeyRef.current !== activeKey || !basePageRef.current || seq < adoptedSeqRef.current) {
+          return false;
         }
-        if (!blob || activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
-        const url = URL.createObjectURL(blob);
-        const decoded = new Image();
-        decoded.src = url;
-        let adopted = false;
-        try {
-          await decoded.decode();
-          if (activeCaptureKeyRef.current !== activeKey || !basePageRef.current) return;
-          capturedRef.current = captureTag;
-          image.current = url;
-          bridges?.setSnapshot?.(snapshotKey, url);
-          adopted = true;
-          setSnapshot(url);
-          setSnapshotStatus('ready');
-        } finally {
-          if (!adopted) URL.revokeObjectURL(url);
-        }
-      }).catch(() => {});
-    }, warm ? 0 : 180);
+        adoptedSeqRef.current = seq;
+        pendingRefreshRef.current = false;
+        image.current = url;
+        bridges?.setSnapshot?.(snapshotKey, url);
+        adopted = true;
+        setSnapshot(url);
+        setSnapshotStatus('ready');
+        return true;
+      } catch {
+        return false;
+      } finally {
+        if (!adopted) URL.revokeObjectURL(url);
+      }
+    };
+    const scheduler = createSnapshotCaptureScheduler({ capture: doCapture });
+    schedulerRef.current = scheduler;
+    scheduler.markDirty('initial');
+    const frame = bridges?.get?.(board.id);
+    const unsubscribe = frame?.subscribeContentChange?.(reason => scheduler.markDirty(reason));
     return () => {
+      controller.abort();
+      unsubscribe?.();
+      scheduler.dispose();
+      if (schedulerRef.current === scheduler) schedulerRef.current = null;
+    };
+  }, [effectiveLive, frameReady, frameDocKey, canCaptureNow, bridges, board.id, snapshotKey, snapshotRevision]);
+  useEffect(() => {
+    if (warm && frameReady && canCaptureNow) {
+      void schedulerRef.current?.flush();
+    }
+  }, [warm, frameReady, canCaptureNow]);
+  const prevRouteRef = useRef('');
+  useEffect(() => {
+    const prev = prevRouteRef.current;
+    prevRouteRef.current = frameRoute;
+    if (prev && frameRoute && prev !== frameRoute && effectiveLive && frameReady && canCaptureNow) {
+      schedulerRef.current?.markDirty('route');
+    }
+  }, [frameRoute, effectiveLive, frameReady, canCaptureNow]);
+  useEffect(() => {
+    if (!effectiveLive || !frameReady || !canCaptureNow) return undefined;
+    const onVisibility = () => {
+      if (document.hidden) void schedulerRef.current?.flush();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [effectiveLive, frameReady, canCaptureNow]);
+  useEffect(() => {
+    if (!flushing) return undefined;
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      setFlushing(false);
+    };
+    const timer = setTimeout(finish, 350);
+    void (schedulerRef.current?.flush() ?? Promise.resolve()).finally(finish);
+    return () => {
+      done = true;
       clearTimeout(timer);
     };
-  }, [live, warm, frameReady, frameDocKey, source.bridgeOrigin, basePage, appContainer, stack?.layers.length, bridges, board.id, snapshotKey, snapshotRevision]);
+  }, [flushing]);
   useEffect(() => {
     const prefetch = display === 'prefetch';
-    if (!basePage) return;
+    if (effectiveLive || !basePage) return;
     if (display === 'deferred') {
       if (image.current) setSnapshotStatus('ready');
-      else if (bridges?.hasLoadedLive?.(snapshotKey) && !refresh.current) setSnapshotStatus('empty');
+      else if (bridges?.hasLoadedLive?.(snapshotKey) && !refresh.current && !pendingRefreshRef.current) setSnapshotStatus('empty');
       return;
     }
     if (!prefetch && display !== 'snapshot') return;
-    if (image.current && !refresh.current) {
+    const forceRefresh = refresh.current || pendingRefreshRef.current;
+    if (image.current && !forceRefresh) {
       setSnapshotStatus('ready');
       return;
     }
-    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !refresh.current && snapshotRevision === 0);
+    const useCacheOnly = prefetch || (Boolean(bridges?.hasLoadedLive?.(snapshotKey)) && !forceRefresh && snapshotRevision === 0);
     const controller = new AbortController();
     setSnapshotStatus(useCacheOnly ? 'empty' : 'loading');
     const slow = useCacheOnly ? null : setTimeout(() => setSnapshotStatus('slow'), boardSlowAfter);
@@ -363,8 +436,9 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     }, boardLoadDeadline);
     const params = new URLSearchParams({ id: board.id });
     if (useCacheOnly) params.set('cached', '1');
-    else if (refresh.current) params.set('refresh', '1');
+    else if (forceRefresh) params.set('refresh', '1');
     refresh.current = false;
+    pendingRefreshRef.current = false;
     void fetch(projectUrl('/api/board-snapshot?' + params), { method: 'POST', signal: controller.signal }).then(async response => {
       if (response.status === 204) {
         if (!prefetch) setSnapshotStatus('empty');
@@ -400,20 +474,20 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
       clearTimeout(deadline);
       controller.abort();
     };
-  }, [display, board.id, bridges, snapshotKey, snapshotRevision, attempt, basePage]);
+  }, [display, effectiveLive, board.id, bridges, snapshotKey, snapshotRevision, attempt, basePage]);
 
   useLayoutEffect(() => {
     if (appContainer) bridges.syncStack(board.id, source.url, tabBar, stackActive);
     else bridges.clearStack(board.id);
   }, [appContainer, bridges, board.id, source.url, tabBar, stackActive]);
   useLayoutEffect(() => {
-    if (appContainer && !live) bridges.markStackUnloaded(board.id);
-  }, [appContainer, bridges, board.id, live]);
+    if (appContainer && !effectiveLive) bridges.markStackUnloaded(board.id);
+  }, [appContainer, bridges, board.id, effectiveLive]);
 
   const loadedBefore = Boolean(bridges?.hasLoadedLive?.(snapshotKey));
   const effectiveSnapshotStatus = snapshot ? 'ready' : (loadedBefore && !refreshing) ? 'empty' : snapshotStatus;
-  const fallback = basePage && !live && (effectiveSnapshotStatus === 'failed' || effectiveSnapshotStatus === 'empty') && poster;
-  const paused = !live && basePage && !snapshot && !fallback && effectiveSnapshotStatus === 'empty' && display !== 'prefetch' && !refreshing;
+  const fallback = basePage && !effectiveLive && (effectiveSnapshotStatus === 'failed' || effectiveSnapshotStatus === 'empty') && poster;
+  const paused = !effectiveLive && basePage && !snapshot && !fallback && effectiveSnapshotStatus === 'empty' && display !== 'prefetch' && !refreshing;
   const retrySnapshot = () => {
     bridges?.clearLoadedLive?.(snapshotKey);
     refresh.current = true;
@@ -422,10 +496,10 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   };
 
   // 无法验证路由或设备上下文时保留设备底色，不发起错误的入口请求，也不显示旧海报。
-  if (!live && !basePage) return null;
+  if (!effectiveLive && !basePage) return null;
   if (appContainer) {
     const activeStack = stack ?? bridges.peekOrInitStack(board.id, source.url, tabBar, stackActive);
-    if (!live) {
+    if (!effectiveLive) {
       const failure = display === 'snapshot' && effectiveSnapshotStatus === 'failed' && !fallback;
       return <LayerCover
         ready={false}
@@ -471,8 +545,8 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
               showTab={showTab}
               tabBar={tabBar}
               activeTabId={activeStack.activeTabId}
-              display={display}
-              interactive={interactive}
+              display={flushing ? 'warm' : display}
+              interactive={interactive && !flushing}
               mode={mode}
               bridges={bridges}
               snapshot={snapshot}
@@ -490,7 +564,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     );
   }
 
-  const ready = live && status === 'ready' && !(warm && snapshot);
+  const ready = effectiveLive && !flushing && status === 'ready' && !(effectiveWarm && snapshot);
   const loadStatus = live ? status : effectiveSnapshotStatus;
   const failure = (live || display === 'snapshot') && loadStatus === 'failed' && !fallback;
   const retry = () => {
@@ -498,7 +572,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
     else retrySnapshot();
   };
   return <>
-    {live && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive} mode={mode} bridges={bridges}
+    {effectiveLive && <LiveFrame key={liveAttempt} board={board} source={source} interactive={interactive && !flushing} mode={mode} bridges={bridges}
       hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea} />}
     <LayerCover
       ready={ready}
@@ -517,7 +591,7 @@ function LiveContent({ board, source, display, interactive, mode, bridges, tabBa
   </>;
 }
 
-export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, children }) {
+export function DeviceFrame({ board, source, display: state, interactive: enabled, mode, bridges, allowUnloadFlush = false, children }) {
   const warm = state === 'warm';
   // 保活时设备外壳沿用实时布局，避免安全区跳变；内容层仍按原始状态处理快照与交互。
   const display = warm ? 'live' : state;
@@ -588,7 +662,7 @@ export function DeviceFrame({ board, source, display: state, interactive: enable
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId} />
         : source ? <LiveContent key={source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
-          tabBar={tabBar} stackActive={stackActive} />
+          tabBar={tabBar} stackActive={stackActive} allowUnloadFlush={allowUnloadFlush} />
         : <BoardContent key={board.source.src ?? board.source.kind} board={board} />}
       {children}
     </div>;

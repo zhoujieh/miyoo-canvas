@@ -689,6 +689,7 @@ test('Issue #55: 反代子域下业务 /<模块>/api/ 路径原样转发不误�
     '/api/shutdown',
     '/api/open-external',
     '/api/board-snapshot',
+    '/api/snapshot-image',
     '/api/annotations/media',
     '/api/frame-context',
   ]) {

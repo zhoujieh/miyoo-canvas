@@ -140,7 +140,7 @@ const BoardNode = memo(function BoardNode({ id, data: board, offscreen }) {
       </div>}
       <div data-board-surface="" className="board-surface" data-selected={pressed}
         style={{ width: board.w, height: board.h, '--board-radius': board.device.radius + 'px' }}>
-        <DeviceFrame board={board} source={source} display={display}
+        <DeviceFrame board={board} source={source} display={display} allowUnloadFlush={!active}
           interactive={active && (directInteractive || (singlePressed && (inspecting || bridgedComment)))} mode={mode} bridges={bridges}>
           {board['x-agent-status'] === 'building' && <AgentBoardSkeleton />}
           {onAnnotate && !bridgedComment && <button className="board-hit-target" type="button"

@@ -68,6 +68,7 @@ export const SCRIPTS = [
   // bridge-proxy：反向代理 Cookie、后台防重载、直连与子页加载
   { file: 'proxy-cookies.mjs', tier: 'bridge-proxy', quick: true },
   { file: 'no-background-reload.mjs', tier: 'bridge-proxy', quick: true },
+  { file: 'snapshot-capture.mjs', tier: 'bridge-proxy' },
   { file: 'direct-url-connect.mjs', tier: 'bridge-proxy' },
   { file: 'nested-loading.mjs', tier: 'bridge-proxy' },
   { file: 'multi-preview.mjs', tier: 'bridge-proxy' },

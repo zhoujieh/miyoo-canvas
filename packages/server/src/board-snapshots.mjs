@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { deviceGeometry } from '../../canvas/src/board/devices.mjs';
 import { liveSource } from '../../canvas/src/board/live-budget.mjs';
 
-const cacheLifetime = Infinity;
+const cacheLifetime = 5 * 60_000;
 const browserIdle = 30_000;
 const pageDeadline = 15_000;
 const concurrency = 2;
@@ -204,9 +204,9 @@ async function launchRenderer() {
   };
 }
 
-export function createBoardSnapshots({ render, launch = launchRenderer, lifetime = cacheLifetime } = {}) {
+export function createBoardSnapshots({ render, launch = launchRenderer, lifetime = cacheLifetime, authThrottleMs = 1000 } = {}) {
   let renderer, idle, closed = false, running = 0, bytes = 0;
-  const cache = new Map(), requests = new Map(), queue = [];
+  const cache = new Map(), requests = new Map(), authNotifyAt = new Map(), authPending = new Map(), queue = [];
 
   async function browserRender(input) {
     renderer ??= launch();
@@ -222,11 +222,11 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
     return browser.render(input);
   }
 
-  function cacheImage(key, image) {
+  function cacheImage(key, image, meta) {
     if (closed || image.length > cacheBytes) return;
     bytes -= cache.get(key)?.image.length ?? 0;
     cache.delete(key);
-    cache.set(key, { image, time: Date.now() });
+    cache.set(key, { image, time: Date.now(), meta });
     bytes += image.length;
     while (bytes > cacheBytes || cache.size > 96) {
       const oldest = cache.keys().next().value;
@@ -252,7 +252,7 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
     return browser?.then(value => value.close()).catch(() => {});
   }
 
-  function get(key, input, refresh) {
+  function get(key, input, refresh, meta) {
     if (closed) return Promise.reject(new Error('快照服务已关闭'));
     const saved = cache.get(key);
     if (saved) {
@@ -261,42 +261,108 @@ export function createBoardSnapshots({ render, launch = launchRenderer, lifetime
       if (!refresh && Date.now() - saved.time < lifetime) return Promise.resolve(saved.image);
     }
     const stale = !refresh && saved;
-    if (requests.has(key)) return stale ? Promise.resolve(stale.image) : requests.get(key);
+    const existing = requests.get(key);
+    if (existing) return stale ? Promise.resolve(stale.image) : existing.promise;
     if (queue.length >= 32) return stale ? Promise.resolve(stale.image) : Promise.reject(new Error('快照队列已满'));
     clearTimeout(idle);
+    const reqEntry = { promise: null, meta };
     const promise = new Promise((resolve, reject) => queue.push(async () => {
       try {
         if (closed) throw new Error('快照服务已关闭');
         const image = await (render ?? browserRender)(input);
-        cacheImage(key, image);
+        if (requests.get(key) === reqEntry) cacheImage(key, image, meta);
         resolve(image);
       } catch (error) {
         if (saved && !refresh) resolve(saved.image);
         else reject(error);
       } finally {
-        requests.delete(key);
+        if (requests.get(key) === reqEntry) requests.delete(key);
       }
     }));
-    requests.set(key, promise);
+    reqEntry.promise = promise;
+    requests.set(key, reqEntry);
     run();
     return stale ? Promise.resolve(stale.image) : promise;
   }
 
+  function deleteKey(key) {
+    requests.delete(key);
+    const saved = cache.get(key);
+    if (!saved) return false;
+    bytes -= saved.image.length;
+    return cache.delete(key);
+  }
+
+  function invalidateWhere(predicate) {
+    let removed = false;
+    for (const [key, entry] of [...requests]) {
+      if (predicate(entry.meta, key)) {
+        requests.delete(key);
+        removed = true;
+      }
+    }
+    for (const [key, saved] of [...cache]) {
+      if (predicate(saved.meta, key)) {
+        bytes -= saved.image.length;
+        cache.delete(key);
+        removed = true;
+      }
+    }
+    return removed;
+  }
+
   return {
     get,
-    peek: key => cache.get(key)?.image,
-    delete(key) {
+    peek(key) {
       const saved = cache.get(key);
-      if (!saved) return false;
-      bytes -= saved.image.length;
-      return cache.delete(key);
+      if (!saved || Date.now() - saved.time >= lifetime) return undefined;
+      return saved.image;
+    },
+    delete: deleteKey,
+    invalidateBoard: boardId => Boolean(boardId) && invalidateWhere(meta => meta?.boardId === boardId),
+    invalidateService: (serviceId, { includeShared = false } = {}) => Boolean(serviceId) && invalidateWhere(
+      meta => meta?.serviceId === serviceId || (includeShared && meta?.shareCookies === true),
+    ),
+    notifyAuthChanged(serviceId, includeShared = false) {
+      if (!serviceId || closed) return false;
+      const runInvalidate = shared => invalidateWhere(
+        meta => meta?.serviceId === serviceId || (shared && meta?.shareCookies === true),
+      );
+      const now = Date.now();
+      const last = authNotifyAt.get(serviceId) ?? -Infinity;
+      const remaining = authThrottleMs - (now - last);
+      const pending = authPending.get(serviceId);
+      if (remaining <= 0) {
+        if (pending) {
+          clearTimeout(pending.timer);
+          authPending.delete(serviceId);
+        }
+        authNotifyAt.set(serviceId, now);
+        return runInvalidate(Boolean(includeShared || pending?.includeShared));
+      }
+      if (pending) {
+        pending.includeShared = Boolean(pending.includeShared || includeShared);
+        return false;
+      }
+      const entry = { includeShared: Boolean(includeShared), timer: null };
+      entry.timer = setTimeout(() => {
+        authPending.delete(serviceId);
+        if (closed) return;
+        authNotifyAt.set(serviceId, Date.now());
+        runInvalidate(entry.includeShared);
+      }, remaining);
+      entry.timer.unref?.();
+      authPending.set(serviceId, entry);
+      return false;
     },
     async close() {
       closed = true;
       clearTimeout(idle);
+      for (const entry of authPending.values()) clearTimeout(entry.timer);
+      authPending.clear();
       while (queue.length) await queue.shift()();
       await stopRenderer();
-      await Promise.allSettled(requests.values());
+      await Promise.allSettled([...requests.values()].map(entry => entry.promise));
       cache.clear();
     },
   };
@@ -344,12 +410,14 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   const key = JSON.stringify([id, etags.canvas, upstream, input, context]);
   try {
     if (url.searchParams.get('invalidate') === '1') {
+      snapshots.invalidateBoard?.(id);
       snapshots.delete?.(key);
       return { status: 204 };
     }
-    // 方向预读不得创建页面，过期缓存也不触发后台刷新。
+    const meta = { boardId: id, serviceId: board.source.service, shareCookies: service?.shareCookies !== false };
+    // 方向预读不得创建页面，过期缓存也不触发后台刷新或返回旧图。
     const body = url.searchParams.get('cached') === '1'
-      ? snapshots.peek(key) : await snapshots.get(key, input, url.searchParams.get('refresh') === '1');
+      ? snapshots.peek(key) : await snapshots.get(key, input, url.searchParams.get('refresh') === '1', meta);
     if (!body) return { status: 204 };
     return { status: 200, body,
       headers: { 'Content-Type': 'image/webp' } };
