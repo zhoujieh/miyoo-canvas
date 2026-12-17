@@ -16,7 +16,7 @@ const GAP = 8;
  * 选中文本元素时浮在选中框上方的紧凑字号工具条：减/增步进 + 数值输入 + 常用预设。
  * 屏幕坐标定位（不随画布缩放），按元素 DOM 位置每帧跟随，空间不足时翻到下方。
  */
-export function FreeTextToolbar({ area, id, fontSize, onChange }) {
+export function FreeTextToolbar({ area, id, fontSize, hasFixedWidth = false, onChange, onResetAutoWidth }) {
   const [box, setBox] = useState(null);
   const size = clampFontSize(fontSize);
 
@@ -44,9 +44,10 @@ export function FreeTextToolbar({ area, id, fontSize, onChange }) {
   }, [area, id]);
 
   if (!box) return null;
+  const toolbarWidth = hasFixedWidth ? TOOLBAR_WIDTH + 34 : TOOLBAR_WIDTH;
   const above = box.top - TOOLBAR_HEIGHT - GAP;
   const top = above >= GAP ? above : box.bottom + GAP;
-  const left = Math.max(GAP, Math.min(box.left, box.width - TOOLBAR_WIDTH - GAP));
+  const left = Math.max(GAP, Math.min(box.left, box.width - toolbarWidth - GAP));
   const keepFocus = event => event.preventDefault();
 
   return <div className="canvas-free-text-toolbar" data-canvas-controls="" data-testid="free-text-toolbar"
@@ -66,5 +67,8 @@ export function FreeTextToolbar({ area, id, fontSize, onChange }) {
       renderTrigger={props => <IconButton {...props} size="sm" variant="ghost" label="常用字号" data-testid="free-text-size-presets"
         icon={<Glyph name="ChevronDown" size={14} />} />}
       items={FREE_FONT_SIZE_PRESETS.map(preset => ({ id: String(preset), label: String(preset), onClick: () => onChange(preset) }))} />
+    {hasFixedWidth && <IconButton size="sm" variant="ghost" label="恢复自动宽" data-testid="free-text-auto-width"
+      onMouseDown={keepFocus} icon={<Glyph name="ArrowLeftRight" size={14} />}
+      onClick={() => onResetAutoWidth?.()} />}
   </div>;
 }

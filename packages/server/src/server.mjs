@@ -29,7 +29,7 @@ import {
   resolveProjectLocation,
 } from './project-location.mjs';
 import { editDocument, writable } from './edits.mjs';
-import { uploadCanvasAsset } from './assets.mjs';
+import { cleanupOrphanAssets, uploadCanvasAsset } from './assets.mjs';
 import { handleChangesRequest, reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
@@ -684,6 +684,28 @@ export async function start(options = {}) {
     if (subpath === '/api/assets') {
       const { status, body, headers } = await uploadCanvasAsset(request, {
         projectDir: meta.projectDir, descDir: rt.descDir, origin,
+      });
+      return json(response, status, body, headers);
+    }
+    if (subpath === '/api/assets/cleanup') {
+      if (request.method !== 'POST') {
+        return json(response, 405, { message: '请求方法不受支持' }, { Allow: 'POST' });
+      }
+      if (request.headers.origin !== origin) {
+        return json(response, 403, { message: 'Origin 不匹配' });
+      }
+      const fetchSite = request.headers['sec-fetch-site'];
+      if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+        return json(response, 403, { message: '跨站请求被拒绝' });
+      }
+      const payload = await readJsonBody(request).catch(() => ({}));
+      const loaded = await rt.load();
+      const { status, body, headers } = await cleanupOrphanAssets({
+        projectDir: meta.projectDir,
+        descDir: rt.descDir,
+        elements: loaded?.canvas?.elements ?? [],
+        protectedSrcs: Array.isArray(payload?.protectedSrcs) ? payload.protectedSrcs : [],
+        targetSrcs: Array.isArray(payload?.targetSrcs) ? payload.targetSrcs : null,
       });
       return json(response, status, body, headers);
     }

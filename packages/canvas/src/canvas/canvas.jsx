@@ -836,7 +836,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     [free.geometryScene, preview, free.draftElement, elementPreview],
   );
 
-  const { ids: toolbarTextIds, fontSize: toolbarFontSize } = useMemo(
+  const { ids: toolbarTextIds, fontSize: toolbarFontSize, hasFixedWidth: toolbarHasFixedWidth } = useMemo(
     () => resolveTextToolbar({ active, selectedList, elements: paintedScene.elements, draftId: free.draftElement?.id, editingId: free.editingElementId }),
     [active, selectedList, paintedScene.elements, free.draftElement, free.editingElementId],
   );
@@ -903,7 +903,9 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       {marquee && <div className="canvas-marquee" data-testid="canvas-marquee"
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
       {toolbarTextIds.length > 0 && <FreeTextToolbar area={area} id={toolbarTextIds[0]} fontSize={toolbarFontSize}
-        onChange={value => { void free.setFontSize(toolbarTextIds, value); }} />}
+        hasFixedWidth={toolbarHasFixedWidth}
+        onChange={value => { void free.setFontSize(toolbarTextIds, value); }}
+        onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
       <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
       {(boardMoves.notice || free.pasteNotice) && <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>}
       {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&

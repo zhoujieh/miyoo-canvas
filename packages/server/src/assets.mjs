@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const MiB = 1024 ** 2;
@@ -109,4 +109,83 @@ export async function uploadCanvasAsset(request, { projectDir, descDir, origin }
     status: 201,
     body: { src: 'assets/' + fileName, mime: contentType, size: bytes.length },
   };
+}
+
+function normalizeAssetFileName(src) {
+  if (typeof src !== 'string' || !src.startsWith('assets/')) return null;
+  const name = src.slice('assets/'.length);
+  if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) return null;
+  return name;
+}
+
+/**
+ * 清理 canvas/assets/ 下不再被画布元素引用且不在待恢复撤销栈中的孤儿图片文件。
+ */
+export async function cleanupOrphanAssets({
+  projectDir,
+  descDir,
+  elements = [],
+  protectedSrcs = [],
+  targetSrcs = null,
+  minAgeMs = 5000,
+}) {
+  const project = await realpath(projectDir);
+  const expectedDesc = path.join(project, 'canvas');
+  if (await realpath(descDir) !== expectedDesc) {
+    return { status: 403, body: { message: '项目描述目录无效' } };
+  }
+  const assetsDir = path.join(expectedDesc, 'assets');
+  let dirStat;
+  try {
+    dirStat = await lstat(assetsDir);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { status: 200, body: { removed: [] } };
+    throw error;
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || await realpath(assetsDir) !== assetsDir) {
+    return { status: 403, body: { message: '素材目录路径无效' } };
+  }
+
+  const referenced = new Set();
+  for (const el of elements ?? []) {
+    if (el?.kind === 'image') {
+      const name = normalizeAssetFileName(el.src);
+      if (name) referenced.add(name);
+    }
+  }
+  const protectedNames = new Set();
+  for (const src of protectedSrcs ?? []) {
+    const name = normalizeAssetFileName(src);
+    if (name) protectedNames.add(name);
+  }
+
+  let candidates;
+  const targeted = Array.isArray(targetSrcs);
+  if (targeted) {
+    candidates = [...new Set(targetSrcs.map(normalizeAssetFileName).filter(Boolean))];
+  } else {
+    const entries = await readdir(assetsDir, { withFileTypes: true });
+    candidates = entries
+      .filter(entry => entry.isFile() && entry.name.startsWith('pasted-'))
+      .map(entry => entry.name);
+  }
+
+  const now = Date.now();
+  const removed = [];
+  for (const fileName of candidates) {
+    if (referenced.has(fileName) || protectedNames.has(fileName)) continue;
+    const target = path.join(assetsDir, fileName);
+    let stat;
+    try {
+      stat = await lstat(target);
+    } catch (error) {
+      if (error?.code === 'ENOENT') continue;
+      throw error;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) continue;
+    if (!targeted && minAgeMs > 0 && now - stat.mtimeMs < minAgeMs) continue;
+    await unlink(target);
+    removed.push('assets/' + fileName);
+  }
+  return { status: 200, body: { removed } };
 }

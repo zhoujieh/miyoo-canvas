@@ -22,6 +22,7 @@ export const FreeElementNode = memo(function FreeElementNode({
   onCommitText,
   onCancelEdit,
   onStartResize,
+  onResetTextAutoWidth,
 }) {
   const [draft, setDraft] = useState(element.text ?? '');
   const [editorHeight, setEditorHeight] = useState(element.h);
@@ -158,6 +159,12 @@ export const FreeElementNode = memo(function FreeElementNode({
               onPointerDown={event => {
                 event.stopPropagation();
                 onStartResize?.(event, element, handle);
+              }}
+              onDoubleClick={event => {
+                event.stopPropagation();
+                if ((handle === 'e' || handle === 'w') && element.kind === 'text' && isFixedWidthText(element)) {
+                  onResetTextAutoWidth?.(id);
+                }
               }}
               onClick={event => event.stopPropagation()}
             />
