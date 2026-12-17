@@ -190,7 +190,7 @@
           },
           "status": {
             "type": "string",
-            "enum": ["pending", "notified", "acked", "done", "verified"]
+            "enum": ["pending", "notified", "acked", "replied", "done", "verified"]
           },
           "revision": {
             "type": "integer",
@@ -298,6 +298,7 @@
               "sending",
               "notified",
               "acked",
+              "replied",
               "done",
               "delivery_failed",
               "unconfirmed",
@@ -318,7 +319,8 @@
             "properties": {
               "host": { "type": "string", "maxLength": 64 },
               "environment": { "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }] },
-              "now": { "type": "boolean" }
+              "now": { "type": "boolean" },
+              "dispatchMode": { "type": "string", "enum": ["mcp", "orca-direct"] }
             }
           },
           "deliveryState": {
@@ -328,6 +330,7 @@
               "sending",
               "notified",
               "acked",
+              "replied",
               "done",
               "failed_not_sent",
               "notified_unconfirmed",

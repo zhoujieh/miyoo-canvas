@@ -1,3 +1,4 @@
+import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import { reconcileZombiePresence } from './presence.mjs';
 
 export const DEFAULT_UNACKED_TIMEOUT_MS = 10 * 60 * 1000;
@@ -48,6 +49,7 @@ export function applyExpiredUnackedUnlock(doc, {
   const expiredIds = new Set();
   for (const batch of doc.batches ?? []) {
     if (!batch || batch.status !== 'notified') continue;
+    if (defaultOrcaDirectManager.isActiveBatch(batch.batchId)) continue;
     if (batch.agentId && ackedAgentIds.has(batch.agentId)) continue;
     const frozenTs = Date.parse(batch.frozenAt ?? batch.updatedAt ?? '');
     const releasedTs = Date.parse(batch.queueReleasedAt ?? '');

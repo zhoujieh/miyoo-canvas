@@ -27,6 +27,7 @@ export const CHANGE_STATUS = Object.freeze({
   PENDING: 'pending',
   NOTIFIED: 'notified',
   ACKED: 'acked',
+  REPLIED: 'replied',
   DONE: 'done',
   VERIFIED: 'verified',
 });
@@ -52,6 +53,7 @@ export const BATCH_STATUS = Object.freeze({
   SENDING: 'sending',
   NOTIFIED: 'notified',
   ACKED: 'acked',
+  REPLIED: 'replied',
   DONE: 'done',
   DELIVERY_FAILED: 'delivery_failed',
   UNCONFIRMED: 'unconfirmed',
@@ -508,7 +510,7 @@ function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now 
       ? true
       : Boolean(existing.hasUnverifiedFollowUp);
     let nextStatus = existing.status;
-    if (contentChanged && !existing.legacyResolved && (nextStatus === CHANGE_STATUS.VERIFIED || nextStatus === CHANGE_STATUS.DONE)) {
+    if (contentChanged && !existing.legacyResolved && [CHANGE_STATUS.VERIFIED, CHANGE_STATUS.DONE, CHANGE_STATUS.REPLIED].includes(nextStatus)) {
       nextStatus = CHANGE_STATUS.PENDING;
     }
 
@@ -593,7 +595,7 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
   let unifiedState = UNIFIED_CHANGE_STATE.PENDING;
   if (item.status === CHANGE_STATUS.VERIFIED) {
     unifiedState = UNIFIED_CHANGE_STATE.VERIFIED;
-  } else if (item.status === CHANGE_STATUS.DONE) {
+  } else if (item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED) {
     const upToDate = !item.hasUnverifiedFollowUp && (item.revision ?? 1) <= (item.deliveredRevision ?? 0);
     if (upToDate) {
       unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
@@ -605,13 +607,13 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
       unifiedState = UNIFIED_CHANGE_STATE.PENDING;
     }
   } else if (item.status === CHANGE_STATUS.ACKED) {
-    unifiedState = activeBatch?.status === BATCH_STATUS.DONE
+    unifiedState = [BATCH_STATUS.DONE, BATCH_STATUS.REPLIED].includes(activeBatch?.status)
       ? UNIFIED_CHANGE_STATE.AWAITING_VERIFY
       : UNIFIED_CHANGE_STATE.PROCESSING;
   } else if (item.status === CHANGE_STATUS.NOTIFIED) {
-    if (activeBatch?.status === BATCH_STATUS.ACKED) {
+    if (activeBatch?.status === BATCH_STATUS.ACKED || (activeBatch?.dispatchOptions?.dispatchMode === 'orca-direct' && activeBatch?.hasHostReceipt)) {
       unifiedState = UNIFIED_CHANGE_STATE.PROCESSING;
-    } else if (activeBatch?.status === BATCH_STATUS.DONE) {
+    } else if ([BATCH_STATUS.DONE, BATCH_STATUS.REPLIED].includes(activeBatch?.status)) {
       unifiedState = UNIFIED_CHANGE_STATE.AWAITING_VERIFY;
     } else {
       unifiedState = UNIFIED_CHANGE_STATE.QUEUED;
@@ -628,9 +630,12 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
   const brand = connected ? inferAgentBrand(connected) : (resolvedAgentLabel ? inferAgentBrand({ name: resolvedAgentLabel }) : null);
   const boardId = item.boardId ?? item.sceneId ?? null;
 
+  const unifiedLabel = unifiedState === UNIFIED_CHANGE_STATE.AWAITING_VERIFY && item.status === CHANGE_STATUS.REPLIED
+    ? 'Agent 已回复，待你验收'
+    : (UNIFIED_STATE_LABELS[unifiedState] ?? '待发送');
   return {
     unifiedState,
-    unifiedLabel: UNIFIED_STATE_LABELS[unifiedState] ?? '待发送',
+    unifiedLabel,
     boardId,
     anchorInfo: {
       boardId,
@@ -783,7 +788,7 @@ function summarizeView(items = [], batches = []) {
     if (item.status === CHANGE_STATUS.PENDING) counts.pending += 1;
     else if (item.status === CHANGE_STATUS.NOTIFIED) counts.notified += 1;
     else if (item.status === CHANGE_STATUS.ACKED) counts.acked += 1;
-    else if (item.status === CHANGE_STATUS.DONE) counts.done += 1;
+    else if (item.status === CHANGE_STATUS.DONE || item.status === CHANGE_STATUS.REPLIED) counts.done += 1;
 
     if (item.unifiedState === UNIFIED_CHANGE_STATE.QUEUED) unifiedCounts.queued += 1;
     else if (item.unifiedState === UNIFIED_CHANGE_STATE.PROCESSING) unifiedCounts.processing += 1;
@@ -1296,7 +1301,7 @@ function applyDraftOperation(doc, body, { projectId, canvas, now }) {
         const nextRevision = changed ? (existing.revision ?? 1) + 1 : (existing.revision ?? 1);
         const hadDelivery = (existing.deliveredRevision ?? 0) > 0 || Boolean(existing.activeBatchId);
         const nextFollowUp = changed && hadDelivery ? true : Boolean(existing.hasUnverifiedFollowUp);
-        const nextStatus = changed && (existing.status === CHANGE_STATUS.VERIFIED || existing.status === CHANGE_STATUS.DONE)
+        const nextStatus = changed && [CHANGE_STATUS.VERIFIED, CHANGE_STATUS.DONE, CHANGE_STATUS.REPLIED].includes(existing.status)
           ? CHANGE_STATUS.PENDING
           : existing.status;
 
@@ -1592,7 +1597,7 @@ export async function verifyChangeItems({
           if (inFlight || item.removedFromSource) {
             reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 正在执行中或已移除，无法直接标记已完结`);
           }
-        } else if (item.legacyResolved || item.status !== CHANGE_STATUS.DONE || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
+        } else if (item.legacyResolved || ![CHANGE_STATUS.DONE, CHANGE_STATUS.REPLIED].includes(item.status) || item.hasUnverifiedFollowUp || (item.revision ?? 1) > (item.deliveredRevision ?? 0)) {
           reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 尚未完成改完或存在新补评，不能跳过待验证直接核验通过`);
         }
       }
@@ -2499,7 +2504,7 @@ export async function handleChangesRequest(request, {
     if (pathname === '/api/changes/notify' && request.method === 'POST') {
       assertBrowserWriteAuthorized(request, origin, { forbidAgentHeader: true, verifyPageToken, requirePageToken });
       const body = await readChangesJsonBody(request);
-      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub });
+      const result = await notifyChanges({ projectDir, profileDir, body, hostAdapter, serverInstanceId, connectedAgents, presenceHub, onMutated });
       onMutated?.();
       return { status: result.statusCode, body: result };
     }

@@ -6,7 +6,7 @@
     "packages/canvas/src/inspector/change-sheet-model.mjs": 1250,
     "packages/plugin/src/main.mjs": 913,
     "packages/server/src/bridge/container.js": 936,
-    "packages/server/src/changes-delivery.mjs": 1368,
+    "packages/server/src/changes-delivery.mjs": 1132,
     "packages/server/src/changes.mjs": 2587,
     "packages/server/src/control.mjs": 1107,
     "packages/server/src/host-wakeup.mjs": 1040,

@@ -274,7 +274,20 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
     ],
   });
 
-  const holder = trackApp(t, await start({ project: env.projectDir, profile: env.profileDir, port: 0 }));
+  const sentMixed = [];
+  const holder = trackApp(t, await start({
+    project: env.projectDir,
+    profile: env.profileDir,
+    port: 0,
+    hostAdapter: {
+      name: 'orca',
+      async inspectSession() { return { ok: true, verified: true }; },
+      async send(req) {
+        sentMixed.push(req);
+        return { ok: true, accepted: true, requestId: `req-mixed-${sentMixed.length}` };
+      },
+    },
+  }));
   const app = holder.get();
 
   const proxyReq = await httpJson(app.origin, '/api/changes', {
@@ -300,12 +313,41 @@ test('安全边界：画布禁止传命令/URL/会话ID，代理子域禁止访�
     assert.equal(res.json.code, 'CANVAS_TARGET_FORBIDDEN');
   }
 
+  // #129：跨目标批量派单自动按目标拆批，不再直接以 ambiguous 拒发
   const mixed = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
     method: 'POST',
     body: {},
   });
-  assert.equal(mixed.status, 422);
-  assert.equal(mixed.json.reason, 'ambiguous');
+  assert.equal(mixed.status, 200);
+  assert.equal(mixed.json.split, true);
+  assert.equal(mixed.json.targetCount, 2);
+  assert.equal(mixed.json.message, '已分别发给 2 个会话');
+
+  // 显式歧义绑定（ambiguous: true）仍必须拒绝派发，且为后续离线/终端测试准备待发条目
+  await writeFile(path.join(env.profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: env.projectId,
+    'x-agent-bindings': { defaultAgent: { agentId: 'a1', host: 'orca', ambiguous: true } },
+  }));
+  const extraDraft = await httpJson(app.origin + '/' + app.slug, '/api/changes', {
+    method: 'PATCH',
+    headers: { 'If-Match': `"${mixed.json.etag}"` },
+    body: {
+      op: 'upsertStyle',
+      projectId: env.projectId,
+      sceneId: 'home',
+      route: '/',
+      selector: '.hero',
+      changes: [{ prop: 'opacity', before: '1', after: '0.9' }],
+    },
+  });
+  assert.equal(extraDraft.status, 200);
+  const explicitAmbiguous = await httpJson(app.origin + '/' + app.slug, '/api/changes/notify', {
+    method: 'POST',
+    body: { sceneIds: ['home'] },
+  });
+  assert.equal(explicitAmbiguous.status, 422);
+  assert.equal(explicitAmbiguous.json.reason, 'ambiguous');
 
   for (const [label, binding, expectedReason] of [
     ['offline', { agentId: 'a1', host: 'orca', sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555', online: false }, 'offline'],

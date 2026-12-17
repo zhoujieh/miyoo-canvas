@@ -697,7 +697,7 @@ test('#105 阶段3：卡单双出口（手动标记已处理 + 无人接单超�
   const sessionId = 'orca_session_id:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   const agentId = expectedOrcaAgentId(sessionId);
 
-  // 1) 能力检查：目标会话未挂载 miyoo MCP 时拒绝发送，不盲目发出导致卡死
+  // 1) #129 双模分发：目标会话显式 hasMiyooMcp=false 时不再拒发，而是降级走 orca-direct 直发模式
   const envCap = await setupIsolatedDeliveryEnv(t);
   await writeFile(path.join(envCap.profileDir, 'profile.json'), JSON.stringify({
     schema: SCHEMA_VERSION,
@@ -707,7 +707,7 @@ test('#105 阶段3：卡单双出口（手动标记已处理 + 无人接单超�
       defaultAgent: { agentId, host: 'orca', sessionId, label: 'No-MCP Agent' },
     },
   }, null, 2));
-  let sendCount = 0;
+  const sentDirectTexts = [];
   const capRes = await notifyChanges({
     projectDir: envCap.projectDir,
     profileDir: envCap.profileDir,
@@ -719,16 +719,26 @@ test('#105 阶段3：卡单双出口（手动标记已处理 + 无人接单超�
             stderr: '',
           };
         }
-        sendCount += 1;
+        if (args[1] === 'send') {
+          sentDirectTexts.push(args[3]);
+          return { stdout: JSON.stringify({ ok: true, result: { requestId: 'req-direct-cap', status: 'accepted' } }), stderr: '' };
+        }
+        if (args[1] === 'wait') {
+          return { stdout: JSON.stringify({ ok: true, result: { state: 'done', outcome: 'success' } }), stderr: '' };
+        }
+        if (args[1] === 'read') {
+          return { stdout: JSON.stringify({ ok: true, result: { entries: [{ role: 'assistant', text: '已按要求修改完成' }] } }), stderr: '' };
+        }
         return { stdout: '{}', stderr: '' };
       },
     }),
   });
-  assert.equal(capRes.ok, false);
-  assert.equal(capRes.statusCode, 422);
-  assert.equal(capRes.batch.errorReason, 'mcp_unavailable');
-  assert.match(capRes.batch.errorMessage, /MiYoo 画板工具/);
-  assert.equal(sendCount, 0, 'MCP 不可用时不得调用 send');
+  assert.equal(capRes.ok, true);
+  assert.equal(capRes.statusCode, 200);
+  assert.equal(capRes.connectionMode, 'orca-direct');
+  assert.equal(sentDirectTexts.length, 1, '无 MCP 时应降级为 orca-direct 发送');
+  assert.match(sentDirectTexts[0], /改完回复一句做了什么/);
+  assert.doesNotMatch(sentDirectTexts[0], /miyoo_get_changes|changes\.json/);
 
   // 2) 手动「标记已处理」：notified 条目直接转入 done（待验收）并完结对应批次
   const envManual = await setupIsolatedDeliveryEnv(t);
@@ -972,8 +982,9 @@ test('#105 P0-2 & P1-3：Orca 1.4.311 result.places 空闲态解析与普通响�
     }),
   });
   const blockedCheck = await explicitFalseAdapter.inspectSession({ sessionId: 'orca_session_id:11111111-2222-4333-8444-555555555555' });
-  assert.equal(blockedCheck.ok, false);
-  assert.equal(blockedCheck.reason, 'mcp_unavailable');
+  assert.equal(blockedCheck.ok, true);
+  assert.equal(blockedCheck.hasMiyooMcp, false);
+  assert.equal(blockedCheck.connectionMode, 'orca-direct');
 });
 
 test('#105 P1-4 & P1-6：补提醒 60 秒节流窗口与预检移出 changes.json 写锁事务', async t => {
