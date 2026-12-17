@@ -95,9 +95,10 @@ export function installSelectionModule(ctx) {
     const isSvg = element.namespaceURI === 'http://www.w3.org/2000/svg';
     const isSvgGraphic = isSvg && (typeof SVGGraphicsElement === 'undefined'
       ? element.localName !== 'defs' : element instanceof SVGGraphicsElement);
+    const expandable = Boolean(ctx.isExpandableElement?.(element, computed));
     return {
       selector, canSelectParent: Boolean(element.parentElement), tag: element.localName, id: element.id, classes: [...element.classList],
-      text, hasDirectText, isSvg, isSvgGraphic,
+      text, hasDirectText, isSvg, isSvgGraphic, expandable,
       rect: { x, y, w, h },
       ...(includeTokens && { tokens: collectTokens(element, computed) }),
       styles: Object.fromEntries(Object.entries(properties).map(([prop, css]) => [prop, {
@@ -172,7 +173,7 @@ export function installSelectionModule(ctx) {
   }
   for (const type of ['pointerdown', 'pointerup', 'pointermove', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchmove', 'touchend', 'wheel']) {
     window.addEventListener(type, event => {
-      if (!ctx.canvas || event.composedPath().includes(ctx.host)) return;
+      if (!ctx.canvas || ctx.probingNavigation || event.composedPath().includes(ctx.host)) return;
       if (!canvasHit(event)) { setCanvasHover(null); block(event); }
     }, { capture: true, passive: false });
   }
@@ -455,7 +456,7 @@ export function installSelectionModule(ctx) {
     }
   }, true);
   window.addEventListener('click', event => {
-    if (ctx.canvas && ctx.suppressTouchClick) { ctx.suppressTouchClick = false; block(event); }
+    if (ctx.canvas && !ctx.probingNavigation && ctx.suppressTouchClick) { ctx.suppressTouchClick = false; block(event); }
   }, true);
   window.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') return;
@@ -492,7 +493,7 @@ export function installSelectionModule(ctx) {
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup',
     'pointermove', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart']) {
     window.addEventListener(type, event => {
-      if (!ctx.canvas || ctx.restoring || event.composedPath().includes(ctx.host)) return;
+      if (!ctx.canvas || ctx.restoring || ctx.probingNavigation || event.composedPath().includes(ctx.host)) return;
       if (ctx.space || ctx.hostSpace) {
         setCanvasHover(null);
         setCanvasPick(false);

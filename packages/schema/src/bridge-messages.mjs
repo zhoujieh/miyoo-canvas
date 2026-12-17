@@ -64,6 +64,7 @@ export const BRIDGE_COMMANDS = Object.freeze({
   GET_STATE: 'getState',
   CAPTURE_SNAPSHOT: 'captureSnapshot',
   NAVIGATE: 'navigate',
+  PROBE_ELEMENT_NAVIGATION: 'probeElementNavigation',
   SCROLL_TO: 'scrollTo',
   SET_THEME: 'setTheme',
 });
@@ -409,6 +410,10 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
     [BRIDGE_COMMANDS.NAVIGATE]: {
       payloadFields: ['action'],
       nestedMode: 'none',
+    },
+    [BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION]: {
+      payloadFields: ['selector', 'timeoutMs'],
+      nestedMode: 'viaNested',
     },
     [BRIDGE_COMMANDS.SCROLL_TO]: {
       payloadFields: ['x', 'y', 'restoreRoute'],

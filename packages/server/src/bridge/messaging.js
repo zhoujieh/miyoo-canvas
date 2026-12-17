@@ -157,6 +157,11 @@ export function installMessagingModule(ctx) {
       }
       setTimeout(ctx.navigation[action], 0);
     },
+    [BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION]: payload => ctx.viaNested(
+      BRIDGE_COMMANDS.PROBE_ELEMENT_NAVIGATION,
+      payload,
+      ctx.probeElementNavigation,
+    ),
     [BRIDGE_COMMANDS.SCROLL_TO]({ x, y, restoreRoute }) {
       // 调度恢复和用户操作之间可能发生导航或滚动，坐标以页面的当前状态为准。
       if (restoreRoute !== undefined && (cleanURL() !== restoreRoute || window.scrollX || window.scrollY)) {

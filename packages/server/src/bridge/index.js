@@ -106,6 +106,8 @@ function installBridge(entry) {
     stackEnabled: false,
     stackDeclared: false,
     hasStackParent: false,
+    probingNavigation: false,
+    navProbe: null,
     themeParam: script?.dataset?.miyooThemeParam || '',
     appendRawParam,
     paramName,
@@ -127,6 +129,8 @@ function installBridge(entry) {
 
   if (typeof globalThis !== 'undefined' && script?.dataset?.miyooTestHooks === 'true') {
     globalThis.__miyooClassifyStackNavigation = ctx.classifyStackNavigation;
+    globalThis.__miyooValidateExpandTarget = ctx.validateSafeSameOriginTarget;
+    globalThis.__miyooIsExpandableElement = ctx.isExpandableElement;
   }
 }
 

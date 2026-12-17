@@ -81,6 +81,218 @@ export function installNavigationModule(ctx) {
     }
     return { intercept: true, url: parsed.href };
   }
+
+  const NON_EXPANDABLE_TAGS = new Set([
+    'html', 'body', 'main', 'head', 'script', 'style', 'meta', 'link',
+    'noscript', 'template', 'br', 'hr', 'iframe',
+    'textarea', 'select', 'option', 'optgroup', 'label', 'fieldset', 'legend',
+  ]);
+  const EXPANDABLE_INPUT_TYPES = new Set(['button', 'submit', 'image']);
+  const EXPANDABLE_ROLES = new Set(['button', 'link', 'menuitem', 'tab', 'option', 'treeitem']);
+
+  function hasUnsafeOrNonHttpScheme(rawHref) {
+    if (typeof rawHref !== 'string') return true;
+    if (/[\u0000-\u001F\u007F]/.test(rawHref)) return true;
+    const trimmed = rawHref.trim();
+    if (!trimmed) return false;
+    const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
+    if (!schemeMatch) return false;
+    const scheme = schemeMatch[1].toLowerCase();
+    return scheme !== 'http' && scheme !== 'https';
+  }
+
+  function isExpandableElement(element, computed) {
+    if (!element || element.nodeType !== 1 || !element.isConnected) return false;
+    const tag = (element.localName || '').toLowerCase();
+    if (!tag || NON_EXPANDABLE_TAGS.has(tag)) return false;
+    if (element.hasAttribute?.('disabled') || element.getAttribute?.('aria-disabled') === 'true') return false;
+    const style = computed ?? (typeof getComputedStyle === 'function' ? getComputedStyle(element) : null);
+    if (style?.pointerEvents === 'none') return false;
+    if (tag === 'input') {
+      const inputType = (element.getAttribute?.('type') || element.type || 'text').toLowerCase();
+      return EXPANDABLE_INPUT_TYPES.has(inputType);
+    }
+    if (tag === 'a' || tag === 'area') {
+      if (!element.hasAttribute?.('href') || element.hasAttribute?.('download')) return false;
+      const rawHref = element.getAttribute('href') ?? '';
+      return !hasUnsafeOrNonHttpScheme(rawHref);
+    }
+    if (tag === 'button' || tag === 'summary') return true;
+    const role = (element.getAttribute?.('role') || '').trim().toLowerCase();
+    if (role && EXPANDABLE_ROLES.has(role)) return true;
+    if (
+      element.hasAttribute?.('onclick') ||
+      typeof element.onclick === 'function' ||
+      element.hasAttribute?.('data-href') ||
+      element.hasAttribute?.('data-to') ||
+      element.hasAttribute?.('data-url') ||
+      element.hasAttribute?.('data-route')
+    ) {
+      return true;
+    }
+    if (style?.cursor !== 'pointer') return false;
+    const parent = element.parentElement;
+    const parentCursor = parent && typeof getComputedStyle === 'function' ? getComputedStyle(parent)?.cursor : '';
+    if (parentCursor === 'pointer') return false;
+    const rect = element.getBoundingClientRect?.();
+    const viewportArea = Math.max(1, (window.innerWidth || 0) * (window.innerHeight || 0));
+    if (rect && rect.width > 0 && rect.height > 0 && rect.width * rect.height >= viewportArea * 0.85) return false;
+    return true;
+  }
+
+  function stripInternalQueryParams(urlObj, activeThemeParam) {
+    const clean = new URL(urlObj.href);
+    const keys = [...clean.searchParams.keys()];
+    for (const key of keys) {
+      if (/^__miyoo/i.test(key) || (activeThemeParam && key === activeThemeParam)) {
+        clean.searchParams.delete(key);
+      }
+    }
+    return clean;
+  }
+
+  function validateSafeSameOriginTarget(rawUrl, options = {}) {
+    const currentHref = options.currentHref ?? location.href;
+    const activeOrigin = options.origin ?? window.origin;
+    const activeThemeParam = options.themeParam ?? ctx.themeParam;
+    if (options.hasDownload) return { ok: false, reason: 'download' };
+    if (typeof rawUrl !== 'string') return { ok: false, reason: 'invalid' };
+    if (/[\u0000-\u001F\u007F]/.test(rawUrl)) return { ok: false, reason: 'unsafe-protocol' };
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return { ok: false, reason: 'invalid' };
+    if (trimmed === '#') return { ok: false, reason: 'same-page' };
+    if (/^\\/.test(trimmed)) return { ok: false, reason: 'invalid' };
+    const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
+    if (schemeMatch) {
+      const scheme = schemeMatch[1].toLowerCase();
+      if (scheme !== 'http' && scheme !== 'https') return { ok: false, reason: 'unsafe-protocol' };
+    }
+    if (/^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?\/\/[^/?#]*@/.test(trimmed)) return { ok: false, reason: 'credentials' };
+    let parsed, current;
+    try {
+      parsed = new URL(trimmed, currentHref);
+      current = new URL(currentHref);
+    } catch {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { ok: false, reason: 'unsafe-protocol' };
+    if (parsed.username || parsed.password) return { ok: false, reason: 'credentials' };
+    if (!activeOrigin || activeOrigin === 'null' || parsed.origin !== activeOrigin || parsed.origin !== current.origin) {
+      return { ok: false, reason: 'cross-origin' };
+    }
+    const cleanParsed = stripInternalQueryParams(parsed, activeThemeParam);
+    const cleanCurrent = stripInternalQueryParams(current, activeThemeParam);
+    const parsedHash = cleanParsed.hash === '#' ? '' : cleanParsed.hash;
+    const currentHash = cleanCurrent.hash === '#' ? '' : cleanCurrent.hash;
+    if (cleanParsed.pathname === cleanCurrent.pathname && cleanParsed.search === cleanCurrent.search && parsedHash === currentHash) {
+      return { ok: false, reason: 'same-page' };
+    }
+    const path = cleanParsed.pathname + cleanParsed.search + parsedHash;
+    return { ok: true, url: cleanParsed.origin + path, path };
+  }
+
+  function probeElementNavigation({ selector, timeoutMs } = {}) {
+    if (ctx.navProbe) return Promise.resolve({ status: 'busy' });
+    const element = ctx.find(selector);
+    if (!element || !element.isConnected) return Promise.resolve({ status: 'not-found' });
+
+    const staticAnchor = element.closest?.('a[href], area[href]') ?? null;
+    if (staticAnchor) {
+      if (staticAnchor.hasAttribute('download')) {
+        return Promise.resolve({ status: 'blocked', reason: 'download', source: 'anchor' });
+      }
+      const rawHref = staticAnchor.getAttribute('href') ?? '';
+      const checked = validateSafeSameOriginTarget(rawHref);
+      if (checked.ok) {
+        return Promise.resolve({ status: 'captured', url: checked.url, path: checked.path, source: 'anchor' });
+      }
+      if (checked.reason === 'unsafe-protocol' || checked.reason === 'cross-origin' || checked.reason === 'credentials') {
+        return Promise.resolve({ status: 'blocked', reason: checked.reason, source: 'anchor' });
+      }
+    }
+
+    const waitMs = Math.min(1500, Math.max(50, Number.isFinite(Number(timeoutMs)) ? Math.round(Number(timeoutMs)) : 450));
+    const initialHref = location.href;
+    const initialState = history?.state;
+
+    return new Promise(resolve => {
+      let settled = false;
+      let timer = 0;
+
+      const onDocClick = event => {
+        if (!ctx.navProbe || event.defaultPrevented) return;
+        const anchor = event.target?.closest?.('a[href], area[href]');
+        if (!anchor) return;
+        if (event.cancelable) event.preventDefault();
+        ctx.navProbe.capture(anchor.getAttribute('href') ?? '', 'anchor', {
+          hasDownload: anchor.hasAttribute('download'),
+        });
+      };
+      const onDocSubmit = event => {
+        if (!ctx.navProbe) return;
+        if (event.cancelable) event.preventDefault();
+      };
+      const onHashChange = () => {
+        if (!ctx.navProbe) return;
+        const nextHref = location.href;
+        if (origReplaceState && nextHref !== initialHref) {
+          try { origReplaceState.call(history, initialState, '', initialHref); } catch { /* 忽略。 */ }
+        }
+        ctx.navProbe.capture(nextHref, 'hashchange');
+      };
+      const onPageHide = () => finish({ status: 'none' });
+
+      function cleanup() {
+        ctx.unlater(timer);
+        timer = 0;
+        document.removeEventListener?.('click', onDocClick);
+        document.removeEventListener?.('submit', onDocSubmit);
+        window.removeEventListener?.('hashchange', onHashChange, true);
+        window.removeEventListener?.('pagehide', onPageHide);
+        ctx.navProbe = null;
+        ctx.probingNavigation = false;
+      }
+
+      function finish(result) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(result);
+      }
+
+      ctx.navProbe = {
+        capture(rawUrl, source, opts = {}) {
+          const checked = validateSafeSameOriginTarget(rawUrl, { ...opts, currentHref: initialHref });
+          if (checked.ok) {
+            finish({ status: 'captured', url: checked.url, path: checked.path, source });
+            return;
+          }
+          if (checked.reason !== 'same-page') {
+            finish({ status: 'blocked', reason: checked.reason, source });
+          }
+        },
+      };
+
+      document.addEventListener?.('click', onDocClick);
+      document.addEventListener?.('submit', onDocSubmit);
+      window.addEventListener?.('hashchange', onHashChange, true);
+      window.addEventListener?.('pagehide', onPageHide);
+      timer = ctx.later(() => finish({ status: 'none' }), waitMs);
+
+      ctx.probingNavigation = true;
+      try {
+        if (typeof element.click === 'function') {
+          element.click();
+        } else {
+          element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        }
+      } catch {
+        // 页面点击回调异常不应污染探测清理流程。
+      } finally {
+        ctx.probingNavigation = false;
+      }
+    });
+  }
   // 影子历史：无 window.navigation 且未启用层序号的画板（普通 H5、host:browser）用它判断层内是否还能回退。
   // 只在内存里记录本文档内的条目与游标，不改写 history.state；遍历（popstate / hashchange）时按相邻条目对齐游标。
   const layerHref = () => (typeof location !== 'undefined' && location?.href) || '';
@@ -134,7 +346,10 @@ export function installNavigationModule(ctx) {
   }
 
   for (const name of ['scroll', 'resize', 'hashchange', 'popstate', 'toggle', 'close']) {
-    window.addEventListener(name, () => ctx.updatePage(), { capture: true, passive: true });
+    window.addEventListener(name, () => {
+      if (name === 'hashchange' && ctx.navProbe) return;
+      ctx.updatePage();
+    }, { capture: true, passive: true });
   }
   window.addEventListener('popstate', event => {
     shadowSync();
@@ -142,6 +357,7 @@ export function installNavigationModule(ctx) {
     if (seq !== null) layerCurrentSeq = seq;
   }, { capture: true, passive: true });
   window.addEventListener('hashchange', () => {
+    if (ctx.navProbe) return;
     shadowSync();
     if (!layerTracking()) return;
     // 遍历历史（back / forward）进入已有条目时，history.state 已携带 __miyooLayerSeq；
@@ -161,6 +377,12 @@ export function installNavigationModule(ctx) {
     const original = history[name];
     if (typeof original !== 'function') continue;
     history[name] = function (state, unused, url) {
+      if (ctx.navProbe) {
+        if (arguments.length > 2 && url !== undefined && url !== null) {
+          ctx.navProbe.capture(String(url), `history.${name}`);
+        }
+        return undefined;
+      }
       inHistoryCall += 1;
       try {
         let nextArgs = arguments;
@@ -185,6 +407,7 @@ export function installNavigationModule(ctx) {
   }
 
   document.addEventListener?.('click', event => {
+    if (ctx.navProbe) return;
     if (!ctx.binding || !ctx.stackEnabled || ctx.canvasTool !== 'preview' || event.defaultPrevented) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target?.closest?.('a[href]');
@@ -200,6 +423,10 @@ export function installNavigationModule(ctx) {
   if (typeof window.open === 'function') {
     const origOpen = window.open;
     window.open = function (url, target, ...rest) {
+      if (ctx.navProbe) {
+        ctx.navProbe.capture(typeof url === 'string' ? url : String(url ?? ''), 'window.open');
+        return null;
+      }
       if (ctx.binding && ctx.stackEnabled) {
         const classified = classifyStackNavigation(typeof url === 'string' ? url : String(url ?? ''), target);
         if (classified.intercept) {
@@ -234,6 +461,14 @@ export function installNavigationModule(ctx) {
   }
 
   window.navigation?.addEventListener?.('navigate', event => {
+    if (ctx.navProbe) {
+      if (event.navigationType === 'traverse' || event.navigationType === 'reload') return;
+      if (event.cancelable) event.preventDefault();
+      ctx.navProbe.capture(event.destination?.url ?? '', 'navigation', {
+        hasDownload: Boolean(event.downloadRequest),
+      });
+      return;
+    }
     if (!ctx.binding || !ctx.stackEnabled || inHistoryCall > 0) return;
     if (!event.canIntercept || event.hashChange || event.formData || event.downloadRequest) return;
     if (event.navigationType === 'traverse' || event.navigationType === 'reload') return;
@@ -247,6 +482,9 @@ export function installNavigationModule(ctx) {
 
   ctx.navigation = navigation;
   ctx.classifyStackNavigation = classifyStackNavigation;
+  ctx.isExpandableElement = isExpandableElement;
+  ctx.validateSafeSameOriginTarget = validateSafeSameOriginTarget;
+  ctx.probeElementNavigation = probeElementNavigation;
   ctx.performLayerBack = performLayerBack;
   ctx.publishNavigationState = publishNavigationState;
   ctx.applyNavigationSafeAreaUpdate = data => {

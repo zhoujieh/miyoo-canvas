@@ -62,7 +62,7 @@ export function installAnchorsModule(ctx) {
   ctx.lastRoute = ctx.cleanURL();
   const unsafe = el => el.closest('form') || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el));
   document.addEventListener('click', e => {
-    if (ctx.mode || ctx.restoring || e.composedPath().includes(ctx.host) || !e.isTrusted) return;
+    if (ctx.mode || ctx.restoring || ctx.probingNavigation || e.composedPath().includes(ctx.host) || !e.isTrusted) return;
     const el = e.target.closest('button,a,[role="button"],[role="tab"],[aria-controls],[tabindex]') || e.target;
     if (unsafe(el)) return;
     const before = new Set(overlays()), route = ctx.cleanURL(), target = locator(el);
