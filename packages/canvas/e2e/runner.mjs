@@ -39,6 +39,7 @@ export const SCRIPTS = [
   { file: 'fast-drag.mjs', tier: 'canvas' },
   { file: 'drag-release.mjs', tier: 'canvas' },
   { file: 'flow-links.mjs', tier: 'canvas' },
+  { file: 'expand-board.mjs', tier: 'canvas' },
   { file: 'layout-save-recovery.mjs', tier: 'canvas' },
   { file: 'annotations.mjs', tier: 'canvas' },
   { file: 'floating-panel-visibility.mjs', tier: 'canvas' },
