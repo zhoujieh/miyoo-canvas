@@ -80,7 +80,7 @@ try {
         }, { sel: grab.sel, fx: grab.fx ?? 0.5, fy: grab.fy ?? 0.5, ox: grab.ox ?? 0, oy: grab.oy ?? 0 });
         await b.mouse('mouseMoved', p.x, p.y, 'none');
         await b.mouse('mousePressed', p.x, p.y, 'left', 1);
-        if (board) await b.wait('.canvas-plane[data-board-press]').catch(async e => { throw new Error(label + ' k=' + k + ' ' + e.message + ' ' + JSON.stringify(await b.evaluate((x, y) => { const el = document.elementFromPoint(x, y); return [el?.tagName, el?.parentElement?.className?.baseVal ?? el?.parentElement?.className, el?.parentElement?.parentElement?.className?.baseVal ?? el?.parentElement?.parentElement?.className, el?.closest('[data-board]')?.dataset.board, innerWidth, document.querySelector('.canvas-plane').getAttributeNames().join(',')]; }, p.x, p.y)) + ' ' + p.x + ',' + p.y); });
+        if (board) await b.wait('.canvas-plane[data-board-press]');
         await b.evaluate(() => window.__marks.push(['press', performance.now()]));
         for (let i = 1; i <= 5; i++) {
           await b.mouse('mouseMoved', p.x + delta.x * i / 5, p.y + delta.y * i / 5, 'left', 1);
@@ -154,7 +154,7 @@ try {
     };
     await b.click('[data-board="bd1"] .board-title');
     await shiftClick('[data-board="bd2"] .board-title');
-    await b.wait('[data-board="bd1"] .ui-board-selection, [data-board="bd1"][data-selected="true"], .canvas-plane');
+    await waitFor(() => b.evaluate(() => ['bd1', 'bd2'].every(id => document.querySelector(`[data-board="${id}"] .board-title`)?.getAttribute('aria-pressed') === 'true')), '两个画板均已选中');
     const bd1Before = await rectOf('[data-board="bd1"]');
     const bd2Before = await rectOf('[data-board="bd2"]');
     const layoutBefore = await readLayout();
@@ -170,11 +170,22 @@ try {
     assert.ok(layoutAfter.bd1.x < layoutBefore.bd1.x, '批量落盘包含全部三次移动');
 
     // 画板 + 自由元素混选：拖动画板，已选画板整体移动（元素位置保持原有行为不变），同样不弹回
-    await b.mouse('mouseMoved', 275, 100, 'none');
-    await b.mouse('mousePressed', 275, 100, 'left', 1);
-    await b.mouse('mouseMoved', 700, 500, 'left', 1);
-    await b.mouse('mouseMoved', 1090, 880, 'left', 1);
-    await b.mouse('mouseReleased', 1090, 880, 'left');
+    // 框选范围按元素实际位置计算：起点取包围盒左上外侧的空白（避开左侧场景面板），终点到包围盒右下外侧
+    const box = await b.evaluate(() => {
+      const rects = ['[data-board="bd1"]', '[data-board="bd2"]', '[data-element="txt-f1"]', '[data-element="img-f1"]']
+        .map(sel => document.querySelector(sel).getBoundingClientRect());
+      return {
+        left: Math.min(...rects.map(r => r.left)), top: Math.min(...rects.map(r => r.top)),
+        right: Math.max(...rects.map(r => r.right)), bottom: Math.max(...rects.map(r => r.bottom)),
+      };
+    });
+    const marqueeFrom = { x: Math.max(270, box.left - 12), y: Math.max(100, box.top - 40) };
+    const marqueeTo = { x: Math.min(1380, box.right + 12), y: Math.min(890, box.bottom + 12) };
+    await b.mouse('mouseMoved', marqueeFrom.x, marqueeFrom.y, 'none');
+    await b.mouse('mousePressed', marqueeFrom.x, marqueeFrom.y, 'left', 1);
+    await b.mouse('mouseMoved', (marqueeFrom.x + marqueeTo.x) / 2, (marqueeFrom.y + marqueeTo.y) / 2, 'left', 1);
+    await b.mouse('mouseMoved', marqueeTo.x, marqueeTo.y, 'left', 1);
+    await b.mouse('mouseReleased', marqueeTo.x, marqueeTo.y, 'left');
     await sleep(300);
     const selectedCount = await b.evaluate(() => document.querySelectorAll('[data-element-selected="true"]').length);
     assert.ok(selectedCount >= 1, `框选应包含自由元素 (${selectedCount})`);
