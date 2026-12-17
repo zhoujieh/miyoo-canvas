@@ -835,6 +835,18 @@ html[data-a11y="true"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-c
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
+.global-settings-drawer {
+  inline-size: min(360px, 100vw);
+}
+.global-settings-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+.global-settings-section + .global-settings-section {
+  padding-block-start: var(--spacing-md);
+  border-block-start: 1px solid var(--edge-weak);
+}
 .global-settings-row {
   padding-inline: var(--spacing-xs);
   padding-block: var(--spacing-xxs);

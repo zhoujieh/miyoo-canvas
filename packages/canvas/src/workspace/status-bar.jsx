@@ -7,7 +7,6 @@ import { ZoomMenu } from '../canvas/canvas-toolbar';
 import { WorkspaceSlot } from './workspace-slots';
 import { Presence } from '../ui/motion';
 import { Pill } from '../ui';
-import { ThemeToggle } from './theme-toggle';
 
 export function ConnectionStatus({ connected, hasAgents = false, agents = null }) {
   const isConnected = Boolean(connected);
@@ -37,7 +36,6 @@ export function StatusBar({ connected, hasAgents = false, registry, controlsRef,
     <WorkspaceSlot name="status-left" registry={registry}>
       <HStack align="center" gap={0.5}>
         {changeSheetTrigger ?? <ConnectionStatus connected={connected} hasAgents={hasAgents} agents={agents} />}
-        <ThemeToggle />
       </HStack>
     </WorkspaceSlot>
     <WorkspaceSlot name="status-agents" registry={registry} />

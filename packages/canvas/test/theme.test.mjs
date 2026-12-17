@@ -53,6 +53,11 @@ test('存储不可用时默认跟随系统，仍可切换当前主题', () => {
   assert.equal(store.getSnapshot().mode, 'dark');
   store.cycle();
   assert.equal(browser.document.documentElement.dataset.theme, 'light');
+  store.setPreference('dark');
+  assert.equal(browser.document.documentElement.dataset.theme, 'dark');
+  assert.equal(store.getSnapshot().preference, 'dark');
+  store.setPreference('invalid');
+  assert.equal(store.getSnapshot().preference, 'dark');
 });
 
 test('ThemeToggle 在跟随系统/浅色/深色间使用 Monitor/Sun/Moon 图标并支持 MorphGlyph 形变', async () => {

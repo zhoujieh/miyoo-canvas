@@ -1,15 +1,92 @@
-import React, { useMemo, useState } from 'react';
-import { Glyph } from '../ui/icons';
-import { Dialog, DropdownMenu, IconButton } from '../ui/controls';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import { Glyph, MorphGlyph } from '../ui/icons';
+import { Drawer, DropdownMenu, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text, VStack } from '../ui/controls';
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
+import { themeStore } from './theme.mjs';
+import { preferencesStore } from './preferences.mjs';
+
+const noopSubscribe = () => () => {};
+const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
+const getServerThemeSnapshot = () => defaultThemeSnapshot;
+const defaultPreferencesSnapshot = { a11y: false, fontSize: 'standard' };
+const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
+const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
+
+export function useGlobalSettingsSections() {
+  const themeSnapshot = useSyncExternalStore(
+    themeStore ? themeStore.subscribe : noopSubscribe,
+    themeStore ? themeStore.getSnapshot : getServerThemeSnapshot,
+    getServerThemeSnapshot,
+  );
+  const themePreference = themeSnapshot?.preference ?? 'system';
+  const themeIconName = themePreference === 'system' ? 'Monitor' : themePreference === 'dark' ? 'Moon' : 'Sun';
+  const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
+
+  return useMemo(() => [
+    {
+      id: 'theme',
+      label: '主题外观',
+      icon: <MorphGlyph kind="theme" name={themeIconName} size={14} />,
+      content: <VStack gap={0.5} className="global-settings-row">
+        <HStack gap={1} align="center" justify="between">
+          <Text size="sm" weight="medium">主题外观</Text>
+          <SegmentedControl size="sm" label="主题外观" data-testid="global-settings-theme"
+            value={themePreference}
+            onChange={value => themeStore?.setPreference(value)}>
+            <SegmentedControlItem value="system" label="跟随系统" />
+            <SegmentedControlItem value="light" label="浅色" />
+            <SegmentedControlItem value="dark" label="深色" />
+          </SegmentedControl>
+        </HStack>
+      </VStack>,
+    },
+    {
+      id: 'a11y',
+      label: '无障碍模式',
+      icon: <Glyph name="Focus" size={14} />,
+      content: <VStack gap={0.5} className="global-settings-row">
+        <HStack gap={1} align="center" justify="between">
+          <VStack gap={0} align="start">
+            <Text size="sm" weight="medium">无障碍模式</Text>
+            <Text type="caption" color="secondary">始终显示聚焦环</Text>
+          </VStack>
+          <SegmentedControl size="sm" label="无障碍模式" data-testid="global-settings-a11y"
+            value={preferences.a11y ? 'on' : 'off'}
+            onChange={value => preferencesStore?.setA11y(value === 'on')}>
+            <SegmentedControlItem value="off" label="关闭" />
+            <SegmentedControlItem value="on" label="开启" />
+          </SegmentedControl>
+        </HStack>
+      </VStack>,
+    },
+    {
+      id: 'font-size',
+      label: '字体大小',
+      icon: <Glyph name="Type" size={14} />,
+      content: <VStack gap={0.5} className="global-settings-row">
+        <HStack gap={1} align="center" justify="between">
+          <Text size="sm" weight="medium">字体大小</Text>
+          <SegmentedControl size="sm" label="字体大小" data-testid="global-settings-font-size"
+            value={preferences.fontSize}
+            onChange={value => preferencesStore?.setFontSize(value)}>
+            <SegmentedControlItem value="standard" label="标准" />
+            <SegmentedControlItem value="large" label="大号" />
+            <SegmentedControlItem value="xlarge" label="超大" />
+          </SegmentedControl>
+        </HStack>
+      </VStack>,
+    },
+  ], [preferences.a11y, preferences.fontSize, themeIconName, themePreference]);
+}
 
 /**
  * 右上角头像全局设置菜单：
  * - 触发器仅保留用户头像，与顶栏地球图标同行对齐；
- * - 点击头像先展开 Astryx DropdownMenu 菜单项（默认包含「个人信息」，并支持通过 sections 扩展无障碍、字体大小等入口）；
- * - 点击具体菜单项后再打开对应功能弹窗/面板，不在菜单内直接平铺表单。
+ * - 点击头像展开 Astryx DropdownMenu 菜单项（包含「个人信息」以及主题、无障碍、字体大小等设置入口）；
+ * - 点击任意菜单项后统一打开右侧侧边栏（Drawer），集中展示并切换全部全局设置项。
  */
 export function GlobalSettingsMenu({
   profile,
@@ -28,7 +105,7 @@ export function GlobalSettingsMenu({
   const name = normalizeAuthorName(profile?.name);
   const avatar = profile?.avatar;
 
-  function closeDialog() {
+  function closeDrawer() {
     setActiveId(null);
     setError('');
   }
@@ -70,13 +147,7 @@ export function GlobalSettingsMenu({
     return items;
   }, [normalizedSections]);
 
-  const activeSection = activeId && activeId !== 'profile'
-    ? normalizedSections.find(section => section.id === activeId) ?? null
-    : null;
-  const dialogOpen = activeId === 'profile' || Boolean(activeSection);
-  const dialogTitle = activeId === 'profile'
-    ? '个人信息'
-    : (activeSection?.label || activeSection?.title || triggerLabel);
+  const drawerOpen = Boolean(activeId);
 
   return <>
     <DropdownMenu
@@ -98,39 +169,43 @@ export function GlobalSettingsMenu({
       )}
       items={menuItems}
     />
-    <Dialog
-      className="global-settings-dialog"
-      data-testid="global-settings-dialog"
+    <Drawer
+      className="global-settings-drawer"
+      data-testid="global-settings-drawer"
       data-setting-id={activeId || undefined}
-      isOpen={dialogOpen}
-      onOpenChange={next => { if (!next) closeDialog(); }}
-      aria-label={dialogTitle}
-      width="min(340px, calc(100vw - 32px))"
-      maxHeight="calc(100dvh - 64px)"
+      isOpen={drawerOpen}
+      onOpenChange={next => { if (!next) closeDrawer(); }}
+      side="end"
+      label={triggerLabel}
       padding={0}>
-      {dialogOpen && (
-        <PanelShell header={<PanelHeader title={dialogTitle} onClose={closeDialog} />}>
-          {activeId === 'profile' ? (
-            <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
-              <ReviewAuthorEditor
-                profile={profile}
-                onChangeName={onChangeName}
-                onSelectPreset={onSelectPreset}
-                onUploadFile={onUploadFile}
-                onResetAvatar={onResetAvatar}
-                disabled={disabled}
-                error={error}
-                onErrorChange={setError}
-                showHeader={false}
-              />
-            </div>
-          ) : (
-            <div className="global-settings-section" data-setting-id={activeSection?.id}>
-              {activeSection?.content}
-            </div>
-          )}
+      {drawerOpen && (
+        <PanelShell header={<PanelHeader title={triggerLabel} onClose={closeDrawer} />}>
+          <div className="global-settings-panel-body">
+            <section className="global-settings-section" data-setting-id="profile"
+              data-active={activeId === 'profile' || undefined}>
+              <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
+                <ReviewAuthorEditor
+                  profile={profile}
+                  onChangeName={onChangeName}
+                  onSelectPreset={onSelectPreset}
+                  onUploadFile={onUploadFile}
+                  onResetAvatar={onResetAvatar}
+                  disabled={disabled}
+                  error={error}
+                  onErrorChange={setError}
+                  showHeader={false}
+                />
+              </div>
+            </section>
+            {normalizedSections.map(section => (
+              <section key={section.id} className="global-settings-section" data-setting-id={section.id}
+                data-active={activeId === section.id || undefined}>
+                {section.content}
+              </section>
+            ))}
+          </div>
         </PanelShell>
       )}
-    </Dialog>
+    </Drawer>
   </>;
 }

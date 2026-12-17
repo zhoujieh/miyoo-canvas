@@ -327,7 +327,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
 });
 
-test('右上角全局设置菜单仅保留头像入口，先展开组件化菜单项再打开对应功能弹窗并预留扩展位', async () => {
+test('右上角全局设置菜单仅保留头像入口，先展开组件化菜单项再打开统一右侧侧边栏', async () => {
   const { GlobalSettingsMenu } = await loadBundledModule('src/workspace/global-settings-menu.jsx');
   const triggerMarkup = renderToStaticMarkup(React.createElement(GlobalSettingsMenu, {
     profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
@@ -341,12 +341,17 @@ test('右上角全局设置菜单仅保留头像入口，先展开组件化菜�
   const menuSource = readFileSync(path.join(canvasRoot, 'src/workspace/global-settings-menu.jsx'), 'utf8');
   assert.match(menuSource, /<DropdownMenu[\s\S]*items=\{menuItems\}/);
   assert.match(menuSource, /label:\s*'个人信息'/);
-  assert.match(menuSource, /<Dialog[\s\S]*global-settings-dialog/);
+  assert.match(menuSource, /<Drawer[\s\S]*global-settings-drawer[\s\S]*side="end"/);
+  assert.doesNotMatch(menuSource, /<Dialog/);
 
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*sections=\{globalSettingsSections\}/);
-  assert.match(workspaceSource, /id:\s*'a11y'[\s\S]*label:\s*'无障碍模式'[\s\S]*global-settings-a11y/);
-  assert.match(workspaceSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
+  assert.match(menuSource, /id:\s*'theme'[\s\S]*label:\s*'主题外观'[\s\S]*global-settings-theme/);
+  assert.match(menuSource, /id:\s*'a11y'[\s\S]*label:\s*'无障碍模式'[\s\S]*global-settings-a11y/);
+  assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
+
+  const statusBarSource = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
+  assert.doesNotMatch(statusBarSource, /ThemeToggle/);
 });
 
 test('标记镜头居中范围，保留右展空间，纵向越界直接回中线', () => {

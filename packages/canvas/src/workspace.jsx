@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { createRoot } from 'react-dom/client';
-import { Center, Drawer, HStack, LayoutPanel, ResizeHandle, SegmentedControl, SegmentedControlItem, Text, Theme, VStack, neutralTheme } from './ui/controls';
+import { Center, Drawer, LayoutPanel, ResizeHandle, Text, Theme, neutralTheme } from './ui/controls';
 import { Canvas } from './canvas/canvas';
 import { useBoardBridges } from './board/board-bridge';
 import { useBoardMoves, useCanvasData } from './canvas/canvas-data';
@@ -18,7 +18,7 @@ import { InspectorPanel } from './inspector/inspector-panel';
 import { overviewId } from './workspace/scene-model.mjs';
 import { Scenes } from './workspace/scene-nav';
 import { ScenePanelHeader, WorkspaceHeader } from './workspace/workspace-header';
-import { GlobalSettingsMenu } from './workspace/global-settings-menu';
+import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
 import { preferencesStore } from './workspace/preferences.mjs';
@@ -47,10 +47,6 @@ import './tokens.css';
 import './workspace.css';
 import './ui/shell.css';
 
-const defaultPreferences = { a11y: false, fontSize: 'standard', canvasBg: 'default' };
-const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
-const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferences);
-const getPreferencesServerSnapshot = () => defaultPreferences;
 
 function storage() {
   try { return window.localStorage; } catch { return undefined; }
@@ -538,45 +534,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getPreferencesServerSnapshot);
-  const globalSettingsSections = useMemo(() => [
-    {
-      id: 'a11y',
-      label: '无障碍模式',
-      icon: <Glyph name="Focus" size={14} />,
-      content: <VStack gap={0.5} className="global-settings-row">
-        <HStack gap={1} align="center" justify="between">
-          <VStack gap={0} align="start">
-            <Text size="sm" weight="medium">无障碍模式</Text>
-            <Text type="caption" color="secondary">始终显示聚焦环</Text>
-          </VStack>
-          <SegmentedControl size="sm" label="无障碍模式" data-testid="global-settings-a11y"
-            value={preferences.a11y ? 'on' : 'off'}
-            onChange={value => preferencesStore?.setA11y(value === 'on')}>
-            <SegmentedControlItem value="off" label="关闭" />
-            <SegmentedControlItem value="on" label="开启" />
-          </SegmentedControl>
-        </HStack>
-      </VStack>,
-    },
-    {
-      id: 'font-size',
-      label: '字体大小',
-      icon: <Glyph name="Type" size={14} />,
-      content: <VStack gap={0.5} className="global-settings-row">
-        <HStack gap={1} align="center" justify="between">
-          <Text size="sm" weight="medium">字体大小</Text>
-          <SegmentedControl size="sm" label="字体大小" data-testid="global-settings-font-size"
-            value={preferences.fontSize}
-            onChange={value => preferencesStore?.setFontSize(value)}>
-            <SegmentedControlItem value="standard" label="标准" />
-            <SegmentedControlItem value="large" label="大号" />
-            <SegmentedControlItem value="xlarge" label="超大" />
-          </SegmentedControl>
-        </HStack>
-      </VStack>,
-    },
-  ], [preferences.a11y, preferences.fontSize]);
+  const globalSettingsSections = useGlobalSettingsSections();
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>

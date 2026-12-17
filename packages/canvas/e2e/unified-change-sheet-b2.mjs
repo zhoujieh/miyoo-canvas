@@ -540,12 +540,30 @@ try {
     assert.equal(pointerOutlineWidth, '0px', '默认 pointer 模式下应抑制聚焦环 token');
 
     const baseFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
-    await openMenuSection('无障碍模式', '[data-testid="global-settings-a11y"]', '打开无障碍模式弹窗');
+    await openMenuSection('主题外观', '[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]', '打开全局设置右侧侧边栏');
+    const drawerLayout = await b.evaluate(() => {
+      const drawer = document.querySelector('[data-testid="global-settings-drawer"]');
+      const rect = drawer?.getBoundingClientRect();
+      return {
+        hasDialog: Boolean(document.querySelector('[data-testid="global-settings-dialog"]')),
+        hasProfile: Boolean(drawer?.querySelector('[data-testid="global-settings-profile-panel"]')),
+        hasA11y: Boolean(drawer?.querySelector('[data-testid="global-settings-a11y"]')),
+        hasFontSize: Boolean(drawer?.querySelector('[data-testid="global-settings-font-size"]')),
+        rightAligned: rect ? Math.abs(rect.right - window.innerWidth) <= 2 : false,
+      };
+    });
+    assert.equal(drawerLayout.hasDialog, false, '不再使用居中弹窗');
+    assert.equal(drawerLayout.hasProfile && drawerLayout.hasA11y && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示全部全局设置');
+    assert.equal(drawerLayout.rightAligned, true, '全局设置侧边栏贴右展示');
+    await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '主题切换为深色生效');
+    await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="system"]');
     await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="on"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'true'), '无障碍模式开启生效');
     const a11yOutlineWidth = await b.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--focus-outline-width').trim());
     assert.notEqual(a11yOutlineWidth, '0px', '开启无障碍模式后聚焦环应始终启用');
     await b.key('Escape');
+    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
 
     await b.click(`${commentAuthorChip} button`);
     await openMenuSection('字体大小', '[data-testid="global-settings-font-size"]', '打开字体大小弹窗');
@@ -566,6 +584,7 @@ try {
     await openMenuSection('无障碍模式', '[data-testid="global-settings-a11y"]', '重新打开无障碍模式弹窗');
     await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="off"]');
     await b.key('Escape');
+    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
 
     await b.click(`${commentAuthorChip} button`);
     await openMenuSection('字体大小', '[data-testid="global-settings-font-size"]', '重新打开字体大小弹窗');
@@ -573,6 +592,7 @@ try {
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'false' && document.documentElement.dataset.fontSize === 'standard'),
       '恢复默认无障碍与字体设置');
     await b.key('Escape');
+    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
 
     await b.click(`${commentAuthorChip} button`);
     await openMenuSection('个人信息', '[data-testid="global-settings-profile-panel"] input', '打开个人信息弹窗');
@@ -589,6 +609,7 @@ try {
     await b.clickAt(...presetCoords);
     await waitFor(async () => (await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input')?.value)) === '阿杰', '作者昵称更新为阿杰');
     await b.key('Escape');
+    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
 
     await b.clickAt(ptCart[0], ptCart[1]);
     await b.wait(inlineComposer);
@@ -690,12 +711,12 @@ try {
 
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
-    for (let i = 0; i < 3; i += 1) {
-      if ((await b.evaluate(() => document.documentElement.dataset.theme)) === 'dark') break;
-      await b.click('button[aria-label*="主题"]');
-      await delay(80);
-    }
-    assert.equal(await b.evaluate(() => document.documentElement.dataset.theme), 'dark');
+    await b.click(`${commentAuthorChip} button`);
+    await openMenuSection('主题外观', '[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]', '打开全局设置侧边栏切换深色主题');
+    await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
+    await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '深色主题生效');
+    await b.key('Escape');
+    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
     await b.click('button[aria-label="显示全部"]');
     await stable();
     const hoverHome = await getBoardPoint('home');

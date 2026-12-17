@@ -33,14 +33,18 @@ export function createThemeStore(browser) {
         if (!listeners.size) media.removeEventListener('change', apply);
       };
     },
-    cycle() {
-      preference = preferences[(preferences.indexOf(preference) + 1) % preferences.length];
+    setPreference(next) {
+      if (!preferences.includes(next)) return;
+      preference = next;
       try {
         browser.localStorage.setItem(storageKey, preference);
       } catch {
         // 仍然在当前会话应用选择。
       }
       apply();
+    },
+    cycle() {
+      this.setPreference(preferences[(preferences.indexOf(preference) + 1) % preferences.length]);
     },
   };
 }
