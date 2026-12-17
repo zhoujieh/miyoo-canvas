@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { within } from './project-location.mjs';
@@ -283,11 +284,13 @@ export async function resolveOrcaWorktree({
   timeoutMs = 8000,
   realpathImpl = realpath,
   worktrees = null,
+  homeDir = homedir(),
 } = {}) {
   const projectReal = await safeRealpath(projectDir, realpathImpl);
   if (!projectReal) {
     return { ok: false, reason: 'invalid_project_dir', message: '项目路径无效' };
   }
+  const homeReal = homeDir ? await safeRealpath(homeDir, realpathImpl) : null;
 
   let items = Array.isArray(worktrees) ? worktrees : null;
   if (!items) {
@@ -313,10 +316,12 @@ export async function resolveOrcaWorktree({
     }
   }
 
+  let bestParent = null;
   for (const wt of items) {
     const rawPath = extractWorktreePath(wt);
     if (!rawPath) continue;
     const wtReal = await safeRealpath(rawPath, realpathImpl);
+    if (!wtReal) continue;
     if (wtReal === projectReal) {
       const rawId = wt.id ?? wt.worktreeId ?? null;
       const selector = formatOrcaWorktreeSelector(wt);
@@ -329,6 +334,25 @@ export async function resolveOrcaWorktree({
         worktree: wt,
       };
     }
+    // 向上匹配父工作区时严格排除文件系统根目录与当前用户家目录（防止误把未挂载项目匹配到 ~ 或 /）
+    if (path.parse(wtReal).root === wtReal) continue;
+    if (homeReal && wtReal === homeReal) continue;
+    if (within(wtReal, projectReal)) {
+      if (!bestParent || wtReal.length > bestParent.realPath.length) {
+        bestParent = {
+          ok: true,
+          worktreeId: wt.id ?? wt.worktreeId ?? null,
+          selector: formatOrcaWorktreeSelector(wt),
+          rawPath,
+          realPath: wtReal,
+          worktree: wt,
+        };
+      }
+    }
+  }
+
+  if (bestParent) {
+    return bestParent;
   }
 
   return {

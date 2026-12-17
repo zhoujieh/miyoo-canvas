@@ -271,13 +271,17 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
   const newSessionId = 'orca_session_id:12345678-1234-4123-8123-123456789abc';
   const expectedAgentId = expectedOrcaAgentId(newSessionId);
   const launchCalls = [];
+  const sendCalls = [];
   const renameCalls = [];
   let failNextWithOp = false;
 
   const mockAdapter = {
     name: 'orca',
     async inspectSession() { return { ok: true, verified: true }; },
-    async send() { return { ok: true, accepted: true, requestId: 'req-direct-unused' }; },
+    async send(payload) {
+      sendCalls.push(payload);
+      return { ok: true, accepted: true, requestId: 'req-direct-1' };
+    },
     async getLaunchCapability() {
       return {
         ok: true,
@@ -417,9 +421,12 @@ test('#101 HTTP API：新建会话写 agent-sessions.json（不写 profile.json�
     assert.equal(b2.agent.agentId, expectedAgentId);
     // 1 次失败 + 1 次成功，并发第二次复用结果，不会多建废会话
     assert.equal(launchCalls.length, 2);
-    assert.match(launchCalls[1].prompt, /把结算按钮改成品牌蓝/);
-    assert.doesNotMatch(launchCalls[1].prompt, /changes\.json|batchId=/);
+    assert.equal(launchCalls[1].prompt, null, '新建会话不再通过 --prompt 发送首单');
     assert.equal(launchCalls[1].retryLaunch, 'op-lost-42');
+    assert.equal(sendCalls.length, 1, '首单应经真实 hostAdapter.send 发送');
+    assert.equal(sendCalls[0].sessionId, newSessionId);
+    assert.match(sendCalls[0].text, /把结算按钮改成品牌蓝/);
+    assert.doesNotMatch(sendCalls[0].text, /changes\.json|batchId=/);
 
     // 异步重命名为 MiYoo · 结账流程
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -604,4 +611,181 @@ test('S2 & S8: 登记表损坏时 launch 仍返回 200+registered:false 且按 c
   const secondJson = await second.json();
   assert.equal(secondJson.registered, false);
   assert.equal(launchCount, 1, '重试不得重复创建废会话');
+});
+
+test('#101 #129 新建会话顺发首单走真实 send -> waitForRequest -> replied，未就绪短退避重试、unconfirmed 不重试，且同步 inOrcaSessions/orcaState', async t => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'miyoo-launch-direct-cb-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const projectDir = path.join(root, 'repo');
+  const canvasDir = path.join(projectDir, 'canvas');
+  const profileDir = path.join(root, 'profile');
+  const projectId = projectIdFor(projectDir);
+  await Promise.all([
+    mkdir(canvasDir, { recursive: true }),
+    mkdir(profileDir, { recursive: true }),
+  ]);
+  await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    id: projectId,
+    name: '首单回调测试',
+  }, null, 2));
+  await writeFile(path.join(canvasDir, 'canvas.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    title: '回调画布',
+    scenes: [{ id: 'home', title: '首页', device: 'mobile', w: 390, h: 640, source: { kind: 'placeholder' } }],
+  }, null, 2));
+  await writeFile(path.join(canvasDir, 'annotations.json'), JSON.stringify({
+    schema: SCHEMA_VERSION,
+    items: [
+      {
+        id: 'ann-cb-1',
+        scene: 'home',
+        text: '把标题字号加大到 24px',
+        author: '阿杰',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        status: 'open',
+        'x-anchor': { x: 0.5, y: 0.2, route: '/', selector: 'h1' },
+      },
+      {
+        id: 'ann-cb-2',
+        scene: 'home',
+        text: '把副标题颜色改浅灰',
+        author: '阿杰',
+        createdAt: '2026-12-17T00:01:00.000Z',
+        status: 'open',
+        'x-anchor': { x: 0.5, y: 0.3, route: '/', selector: 'p' },
+      },
+    ],
+  }, null, 2));
+
+  const sid1 = 'orca_session_id:11111111-aaaa-4bbb-8ccc-111111111111';
+  const sid2 = 'orca_session_id:22222222-aaaa-4bbb-8ccc-222222222222';
+  let launchIndex = 0;
+  const launchCalls = [];
+  const sendCalls = [];
+  const waitCalls = [];
+  const readCalls = [];
+  let listSessionCalls = 0;
+  let sendMode = 'retry_then_accept';
+
+  const mockAdapter = {
+    name: 'orca',
+    async getLaunchCapability() {
+      return { ok: true, available: true, agents: [{ id: 'claude', name: 'Claude', isDefault: true }], defaultAgentId: 'claude' };
+    },
+    async launchSession(payload) {
+      launchCalls.push(payload);
+      launchIndex += 1;
+      return { ok: true, available: true, sessionId: launchIndex === 1 ? sid1 : sid2, requestId: null };
+    },
+    async inspectSession() {
+      return { ok: true, verified: true };
+    },
+    async send(payload) {
+      sendCalls.push(payload);
+      if (sendMode === 'retry_then_accept') {
+        if (sendCalls.length === 1) {
+          return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: '新会话尚未就绪' };
+        }
+        return { ok: true, accepted: true, status: 'accepted', requestId: 'req-real-launch-1' };
+      }
+      return { ok: false, definiteNotSent: false, unconfirmed: true, reason: 'timeout', message: '发送超时，暂未确认' };
+    },
+    async waitForRequest(payload) {
+      waitCalls.push(payload);
+      return { ok: true, state: 'done', outcome: 'success', message: 'completed' };
+    },
+    async readSession(payload) {
+      readCalls.push(payload);
+      return { ok: true, reply: '已将首页标题字号调整为 24px。' };
+    },
+    async listSessions() {
+      listSessionCalls += 1;
+      return {
+        ok: true,
+        agents: [
+          { orcaSessionId: sid1, kind: 'chat', agent: 'claude', state: 'done', title: '首页修改会话' },
+          ...(launchIndex >= 2 ? [{ orcaSessionId: sid2, kind: 'chat', agent: 'claude', state: 'working', title: '二号会话' }] : []),
+        ],
+      };
+    },
+  };
+
+  const app = await start({ project: projectDir, profile: profileDir, port: 0, hostAdapter: mockAdapter });
+  t.after(() => app.close());
+
+  const base = `${app.origin}/${app.slug}`;
+  const pageToken = await fetchPageToken(app.origin, app.slug);
+  const headers = {
+    'Content-Type': 'application/json',
+    Origin: app.origin,
+    'X-Miyoo-Page-Token': pageToken,
+  };
+
+  // 1. 新建会话 + 顺发首单：首次 send 返回 definiteNotSent，自动退避重试成功并拿到真 requestId -> wait -> read -> replied
+  const res1 = await fetch(`${base}/api/agents/sessions/launch`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      agent: 'claude',
+      boardId: 'home',
+      itemIds: ['comment:ann-cb-1'],
+      dispatchChanges: true,
+      clientLaunchId: 'cb-launch-1',
+    }),
+  });
+  assert.equal(res1.status, 200);
+  const body1 = await res1.json();
+  assert.equal(body1.ok, true);
+  assert.equal(body1.dispatched, true);
+  assert.equal(launchCalls.length, 1);
+  assert.equal(launchCalls[0].prompt, null, 'launchSession 必须无 prompt 启动');
+  assert.equal(sendCalls.length, 2, '首次 definiteNotSent 应自动重试 1 次后成功');
+  assert.equal(sendCalls[0].sessionId, sid1);
+  assert.equal(sendCalls[1].sessionId, sid1);
+
+  // 等待后台 waitForRequest + readSession 推进修改单到 replied，以及异步 refreshFromOrca 同步真实状态
+  let item1 = null;
+  let agent1 = null;
+  for (let i = 0; i < 40; i += 1) {
+    const [changesBody, agentsBody] = await Promise.all([
+      (await fetch(`${base}/api/changes`)).json(),
+      (await fetch(`${base}/api/agents`)).json(),
+    ]);
+    item1 = changesBody.data?.items?.find(it => it.id === 'comment:ann-cb-1') ?? null;
+    agent1 = agentsBody.agents?.find(a => a.agentId === expectedOrcaAgentId(sid1)) ?? null;
+    if (item1?.status === 'replied' && agent1?.inOrcaSessions === true && agent1?.orcaState === 'done') {
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.equal(waitCalls.length, 1, '应使用真实 requestId 调用 waitForRequest');
+  assert.equal(waitCalls[0].requestId, 'req-real-launch-1');
+  assert.equal(readCalls.length, 1);
+  assert.equal(item1?.status, 'replied', '首单完成后应自动推进为 replied（待验证）而非卡死在处理中');
+  assert.match(item1?.agentSummary ?? '', /24px/);
+  assert.ok(listSessionCalls >= 1, '新建会话后应触发异步 refreshFromOrca');
+  assert.equal(agent1?.inOrcaSessions, true, '/api/agents 应同步真实 inOrcaSessions=true');
+  assert.equal(agent1?.orcaState, 'done', '/api/agents 应同步真实 orcaState=done');
+  assert.equal(agent1?.launching, false, 'Orca 已返回 settled 状态 done 时 launching 占位应自动结束');
+
+  // 2. unconfirmed（不确定是否发出）绝不重试，避免重复发送
+  sendMode = 'unconfirmed';
+  const sendCountBefore = sendCalls.length;
+  const res2 = await fetch(`${base}/api/agents/sessions/launch`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      agent: 'claude',
+      boardId: 'home',
+      itemIds: ['comment:ann-cb-2'],
+      dispatchChanges: true,
+      clientLaunchId: 'cb-launch-2',
+    }),
+  });
+  assert.equal(res2.status, 200);
+  const body2 = await res2.json();
+  assert.equal(body2.ok, true);
+  assert.equal(body2.dispatched, false);
+  assert.equal(sendCalls.length - sendCountBefore, 1, 'unconfirmed 后绝不重复发送');
 });

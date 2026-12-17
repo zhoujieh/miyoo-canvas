@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import {
   normalizeGroupKey,
   upsertAgentSession,
@@ -37,6 +36,24 @@ const ALLOWED_LAUNCH_FIELDS = new Set([
 const CLIENT_LAUNCH_ID_RE = /^[A-Za-z0-9._:-]{4,128}$/;
 const LAUNCH_DEDUP_TTL_MS = 60_000;
 const LAUNCHING_PLACEHOLDER_TTL_MS = 45_000;
+const DEFAULT_LAUNCH_DISPATCH_RETRY_DELAYS_MS = [500, 1000, 1500];
+const NON_RETRYABLE_DISPATCH_REASONS = new Set([
+  'terminal_unsupported',
+  'channel_unavailable',
+  'host_unsupported',
+  'binding_missing',
+]);
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function shouldRetryLaunchDispatch(notifyRes) {
+  if (!notifyRes || notifyRes.ok) return false;
+  if (notifyRes.deliveryState !== 'failed_not_sent') return false;
+  const reason = typeof notifyRes.reason === 'string' ? notifyRes.reason.trim().toLowerCase() : '';
+  return !NON_RETRYABLE_DISPATCH_REASONS.has(reason);
+}
 
 function isDeliverableItem(item) {
   if (!item || item.removedFromSource || item.legacyResolved) return false;
@@ -96,26 +113,6 @@ export function buildLaunchChangePrompt({ projectName = null, items = [], maxCha
   return buildBudgetedLaunchChangePrompt({ projectName, items, maxChars }).prompt;
 }
 
-function createLaunchedReceiptAdapter({ baseAdapter, launchRes }) {
-  const hasRealRequestId = typeof launchRes?.requestId === 'string' && Boolean(launchRes.requestId.trim());
-  const receiptId = hasRealRequestId ? launchRes.requestId.trim() : `launch-${randomUUID()}`;
-  return {
-    name: 'orca',
-    async inspectSession() {
-      return { ok: true, verified: true };
-    },
-    async send() {
-      return { ok: true, accepted: true, status: 'accepted', requestId: receiptId };
-    },
-    ...(hasRealRequestId && typeof baseAdapter?.waitForRequest === 'function'
-      ? { waitForRequest: (...args) => baseAdapter.waitForRequest(...args) }
-      : {}),
-    ...(typeof baseAdapter?.readSession === 'function'
-      ? { readSession: (...args) => baseAdapter.readSession(...args) }
-      : {}),
-  };
-}
-
 /**
  * 构建画布反向新建 Agent 会话与动态目录查询 HTTP 路由处理器。
  */
@@ -127,6 +124,8 @@ export function createAgentLaunchHandlers({
   directManager = null,
   presenceHub = null,
   notifyChangesUpdated = null,
+  refreshFromOrca = null,
+  dispatchRetryDelaysMs = DEFAULT_LAUNCH_DISPATCH_RETRY_DELAYS_MS,
   reloadDoc,
   snapshot,
   listRoutingCandidates,
@@ -297,20 +296,21 @@ export function createAgentLaunchHandlers({
     }
 
     const {
-      prompt,
       includedItems: budgetedItems,
       omittedItems,
     } = targetItems.length > 0
       ? buildBudgetedLaunchChangePrompt({ projectName, items: targetItems })
-      : { prompt: null, includedItems: [], omittedItems: [] };
+      : { includedItems: [], omittedItems: [] };
+    const willDispatch = wantsDispatch && budgetedItems.length > 0;
 
     const cachedLaunch = clientLaunchId ? launchedByClientKey.get(clientLaunchId) : null;
+    // 无 prompt 创建会话，后续走真实 hostAdapter.send -> 真 requestId -> wait/read/replied 闭环
     const launchRes = cachedLaunch?.launchRes ?? await hostAdapter.launchSession({
       projectDir,
       agent,
       model,
       effort,
-      prompt,
+      prompt: null,
       retryLaunch,
     });
 
@@ -391,7 +391,7 @@ export function createAgentLaunchHandlers({
       effort,
       startedAt: Date.now(),
       expiresAt: Date.now() + LAUNCHING_PLACEHOLDER_TTL_MS,
-      hasPrompt: Boolean(prompt),
+      hasPrompt: willDispatch,
       boardId: effectiveBoardId,
       sceneId: groupId,
       label: initialLabel,
@@ -401,7 +401,7 @@ export function createAgentLaunchHandlers({
       void hostAdapter.renameChatSession({ sessionId, name: sceneChatTitle }).catch(() => {});
     }
 
-    if (presenceHub && effectiveBoardId && prompt) {
+    if (presenceHub && effectiveBoardId && willDispatch) {
       try {
         presenceHub.upsert({
           agentId,
@@ -419,42 +419,63 @@ export function createAgentLaunchHandlers({
 
     let dispatched = false;
     let dispatchError = null;
-    if (prompt && budgetedItems.length > 0) {
+    if (willDispatch) {
+      const retryDelays = Array.isArray(dispatchRetryDelaysMs)
+        ? dispatchRetryDelaysMs
+        : DEFAULT_LAUNCH_DISPATCH_RETRY_DELAYS_MS;
+      let lastNotifyRes = null;
       try {
-        const freshSheet = await loadChangeSheet({
-          projectDir,
-          profileDir,
-          connectedAgents: listRoutingCandidates(),
-          hostAdapter,
-          presenceHub,
-          ...(directManager ? { directManager } : {}),
-        });
-        const receiptAdapter = createLaunchedReceiptAdapter({ baseAdapter: hostAdapter, launchRes });
-        const notifyRes = await notifyChanges({
-          projectDir,
-          profileDir,
-          expectedEtag: freshSheet.etag,
-          body: {
-            projectId: freshSheet.projectId,
-            targetAgentId: agentId,
-            itemIds: budgetedItems.map(item => item.id),
-            ...(serviceId ? { serviceId } : {}),
-          },
-          connectedAgents: listRoutingCandidates(),
-          hostAdapter: receiptAdapter,
-          presenceHub,
-          onMutated: notifyChangesUpdated,
-          ...(directManager ? { directManager } : {}),
-        });
-        dispatched = Boolean(notifyRes?.ok);
+        for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+          if (attempt > 0) {
+            await delay(retryDelays[attempt - 1]);
+          }
+          const freshSheet = await loadChangeSheet({
+            projectDir,
+            profileDir,
+            connectedAgents: listRoutingCandidates(),
+            hostAdapter,
+            presenceHub,
+            ...(directManager ? { directManager } : {}),
+          });
+          const notifyRes = await notifyChanges({
+            projectDir,
+            profileDir,
+            expectedEtag: freshSheet.etag,
+            body: {
+              projectId: freshSheet.projectId,
+              targetAgentId: agentId,
+              itemIds: budgetedItems.map(item => item.id),
+              ...(serviceId ? { serviceId } : {}),
+            },
+            connectedAgents: listRoutingCandidates(),
+            hostAdapter,
+            presenceHub,
+            onMutated: notifyChangesUpdated,
+            ...(directManager ? { directManager } : {}),
+          });
+          lastNotifyRes = notifyRes;
+          if (notifyRes?.ok) {
+            dispatched = true;
+            break;
+          }
+          if (!shouldRetryLaunchDispatch(notifyRes)) {
+            break;
+          }
+        }
+        if (!dispatched && lastNotifyRes) {
+          dispatchError = lastNotifyRes.message || '修改单发送失败，会话已创建但暂未送达首条修改单';
+        }
         notifyChangesUpdated?.();
       } catch (err) {
-        dispatchError = err?.message || '修改单批次记录更新失败，会话已收到首条指令';
+        dispatchError = err?.message || '修改单发送失败，会话已创建但暂未送达首条修改单';
       }
     }
 
     const nextSnap = snapshot();
     broadcastAgents?.(nextSnap);
+    if (typeof refreshFromOrca === 'function') {
+      void refreshFromOrca({ force: true }).catch(() => {});
+    }
     const createdAgent = nextSnap.agents.find(a => a.agentId === agentId) ?? null;
 
     return {

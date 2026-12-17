@@ -288,3 +288,54 @@ test('S3 / S9 / N5: 拒绝 - 开头参数注入、收紧 wait 判定并剥离本
   assert.doesNotMatch(cleaned, /Command failed:/);
   assert.equal(cleaned.includes(fakeLocalDir), false);
 });
+
+test('#101 #129 resolveOrcaWorktree 优先级：精确匹配 > 最深非家目录父工作区 > 排除 ~ 与 /', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'miyoo-orca-parent-wt-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const realHome = path.join(root, 'users', 'vikes');
+  const linkHome = path.join(root, 'users', 'dk');
+  const monoRoot = path.join(realHome, 'orca', 'workspaces', 'mono');
+  const pkgRoot = path.join(monoRoot, 'packages', 'web');
+  const deepSubdir = path.join(pkgRoot, 'src', 'demo');
+  const unmountedProject = path.join(realHome, 'scratch', 'standalone');
+  await mkdir(deepSubdir, { recursive: true });
+  await mkdir(unmountedProject, { recursive: true });
+  await symlink(realHome, linkHome);
+
+  const fsRoot = path.parse(await realpath(realHome)).root;
+  const worktrees = [
+    { id: `root::${fsRoot}`, path: fsRoot },
+    { id: `home::${linkHome}`, path: linkHome },
+    { id: `mono::${monoRoot}`, path: monoRoot },
+    { id: `pkg::${pkgRoot}`, path: pkgRoot },
+  ];
+
+  // 1. 精确匹配最高优先
+  const exact = await resolveOrcaWorktree({
+    projectDir: pkgRoot,
+    worktrees,
+    homeDir: linkHome,
+  });
+  assert.equal(exact.ok, true);
+  assert.equal(exact.worktreeId, `pkg::${pkgRoot}`);
+
+  // 2. 子目录向上匹配路径最深的非家目录父工作区（pkgRoot 优先于 monoRoot）
+  const parentMatched = await resolveOrcaWorktree({
+    projectDir: deepSubdir,
+    worktrees,
+    homeDir: linkHome,
+  });
+  assert.equal(parentMatched.ok, true);
+  assert.equal(parentMatched.worktreeId, `pkg::${pkgRoot}`);
+  assert.equal(parentMatched.realPath, await realpath(pkgRoot));
+
+  // 3. 位于 ~ 下但未挂载到任何业务工作区的项目，必须排除 ~（含软链接家目录）与 /，返回 worktree_not_found
+  const unmounted = await resolveOrcaWorktree({
+    projectDir: unmountedProject,
+    worktrees,
+    homeDir: linkHome,
+  });
+  assert.equal(unmounted.ok, false);
+  assert.equal(unmounted.reason, 'worktree_not_found');
+});

@@ -109,6 +109,7 @@ export function createProjectAgentSessionsBridge({
 }) {
   let cachedDoc = emptyAgentSessionsDoc(projectId);
   let orcaMetaBySession = new Map();
+  let orcaRefreshInflight = null;
   let candidateCache = new Map();
   let candidateFetchedAt = 0;
   const launchingSessions = new Map();
@@ -209,32 +210,48 @@ export function createProjectAgentSessionsBridge({
   }
 
   async function refreshFromOrca({ force = false } = {}) {
-    await reloadDoc();
-    let changed = false;
-    if (typeof hostAdapter?.listSessions === 'function') {
-      const res = await hostAdapter.listSessions({ force }).catch(() => ({ ok: false, agents: [] }));
-      if (res?.ok && Array.isArray(res.agents)) {
-        const nextMeta = new Map();
-        for (const item of res.agents) {
-          const sid = normalizeOrcaSessionId(item?.orcaSessionId ?? item?.sessionId ?? item?.id);
-          if (!sid) continue;
-          nextMeta.set(sid, {
-            title: extractOrcaSessionTitle(item, sid) ?? null,
-            provider: typeof item.agent === 'string' ? item.agent : null,
-            state: typeof item.state === 'string' ? item.state.trim().toLowerCase() : null,
-          });
+    if (!force && orcaRefreshInflight) {
+      return orcaRefreshInflight;
+    }
+    const run = (async () => {
+      await reloadDoc();
+      let changed = false;
+      if (typeof hostAdapter?.listSessions === 'function') {
+        const res = await hostAdapter.listSessions({ force }).catch(() => ({ ok: false, agents: [] }));
+        if (res?.ok && Array.isArray(res.agents)) {
+          const nextMeta = new Map();
+          for (const item of res.agents) {
+            const sid = normalizeOrcaSessionId(
+              item?.orcaSessionId ?? item?.chatSessionId ?? item?.sessionId ?? item?.id,
+            );
+            if (!sid) continue;
+            nextMeta.set(sid, {
+              title: extractOrcaSessionTitle(item, sid) ?? null,
+              provider: typeof item.agent === 'string'
+                ? item.agent
+                : (typeof item.provider === 'string' ? item.provider : null),
+              state: typeof item.state === 'string' ? item.state.trim().toLowerCase() : null,
+            });
+          }
+          const prevSerialized = JSON.stringify([...orcaMetaBySession.entries()]);
+          const nextSerialized = JSON.stringify([...nextMeta.entries()]);
+          orcaMetaBySession = nextMeta;
+          if (prevSerialized !== nextSerialized) changed = true;
         }
-        const prevSerialized = JSON.stringify([...orcaMetaBySession.entries()]);
-        const nextSerialized = JSON.stringify([...nextMeta.entries()]);
-        orcaMetaBySession = nextMeta;
-        if (prevSerialized !== nextSerialized) changed = true;
       }
+      const titleRes = await agentRegistry.refreshSessionTitles({ force }).catch(() => ({ ok: false, changed: false }));
+      if (changed || titleRes?.changed) {
+        broadcastAgents?.(snapshot());
+      }
+      return { ok: true, changed: Boolean(changed || titleRes?.changed) };
+    })();
+    if (!force) {
+      orcaRefreshInflight = run.finally(() => {
+        if (orcaRefreshInflight === run) orcaRefreshInflight = null;
+      });
+      return orcaRefreshInflight;
     }
-    const titleRes = await agentRegistry.refreshSessionTitles({ force }).catch(() => ({ ok: false, changed: false }));
-    if (changed || titleRes?.changed) {
-      broadcastAgents?.(snapshot());
-    }
-    return { ok: true, changed: Boolean(changed || titleRes?.changed) };
+    return run;
   }
 
   async function fetchOrcaCandidates({ force = true } = {}) {
@@ -299,6 +316,7 @@ export function createProjectAgentSessionsBridge({
     directManager,
     presenceHub,
     notifyChangesUpdated,
+    refreshFromOrca,
     reloadDoc,
     snapshot,
     listRoutingCandidates,
@@ -371,6 +389,14 @@ export function createProjectAgentSessionsBridge({
               },
               bindGroupId: groupId,
             });
+            const candidateSid = normalizeOrcaSessionId(candidate.sessionId);
+            if (candidateSid) {
+              orcaMetaBySession.set(candidateSid, {
+                title: candidate.title ?? null,
+                provider: candidate.provider ?? null,
+                state: typeof candidate.state === 'string' ? candidate.state.trim().toLowerCase() : null,
+              });
+            }
           }
           const nextSnap = snapshot();
           broadcastAgents?.(nextSnap);
@@ -458,6 +484,15 @@ export function createProjectAgentSessionsBridge({
       if (sessionRes) return sessionRes;
       if (subpath === '/api/agents' && request.method === 'GET') {
         await reloadDoc();
+        const persistedIds = Object.keys(cachedDoc?.sessions ?? {});
+        const hasMissingOrcaMeta = persistedIds.some(sid => !orcaMetaBySession.has(sid));
+        if (
+          persistedIds.length > 0
+          && hasMissingOrcaMeta
+          && typeof hostAdapter?.listSessions === 'function'
+        ) {
+          void refreshFromOrca({ force: false }).catch(() => {});
+        }
         return { status: 200, body: snapshot() };
       }
       const resolveBoundAgent = async agentId => {
