@@ -6,11 +6,15 @@ import { projectUrl } from './project-path.mjs';
 import {
   canHandleCanvasPaste,
   clampFreeText,
+  computeAutoTextHeight,
   createFreeElementId,
+  DEFAULT_FREE_TEXT_WIDTH,
   extractClipboardPayload,
   initialImageSize,
   initialTextSize,
   MAX_FREE_TEXT_LENGTH,
+  MIN_FREE_TEXT_HEIGHT,
+  MIN_FREE_TEXT_WIDTH,
   resizeFreeElement,
   resolvePasteWorldPoint,
 } from './free-elements-model.mjs';
@@ -48,6 +52,32 @@ async function uploadPastedImage(file) {
     throw new Error(payload?.message || '图片上传失败');
   }
   return response.json();
+}
+
+function measureTextBoxHeight(text, width, fontSize = 16, container = null) {
+  if (typeof document === 'undefined' || !document.body) {
+    return initialTextSize(text, fontSize).h;
+  }
+  const host = container?.closest?.('.workspace') ?? document.body;
+  const mirror = document.createElement('div');
+  mirror.className = 'canvas-free-text-body';
+  mirror.setAttribute('aria-hidden', 'true');
+  Object.assign(mirror.style, {
+    position: 'fixed',
+    left: '-99999px',
+    top: '0',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    width: `${width}px`,
+    height: 'auto',
+    minHeight: '0',
+    fontSize: `${fontSize}px`,
+  });
+  mirror.textContent = text ? String(text) : ' ';
+  host.appendChild(mirror);
+  const measured = mirror.getBoundingClientRect().height || mirror.scrollHeight;
+  mirror.remove();
+  return computeAutoTextHeight(measured, { minH: MIN_FREE_TEXT_HEIGHT });
 }
 
 export function useFreeElements({
@@ -132,7 +162,8 @@ export function useFreeElements({
 
       if (payload.kind === 'text') {
         const { text, truncated } = clampFreeText(payload.text);
-        const { w, h } = initialTextSize(text);
+        const { w } = initialTextSize(text);
+        const h = measureTextBoxHeight(text, w, 16, viewport);
         const id = createFreeElementId('txt');
         const rect = { x: Math.round(point.x - w / 2), y: Math.round(point.y - h / 2), w, h };
         const outcome = await current.history.addElement({
@@ -168,8 +199,8 @@ export function useFreeElements({
       text: '',
       x,
       y,
-      w: 200,
-      h: 36,
+      w: DEFAULT_FREE_TEXT_WIDTH,
+      h: MIN_FREE_TEXT_HEIGHT,
     };
     setDraftElement(draft);
     setEditingElementId(id);
@@ -187,7 +218,8 @@ export function useFreeElements({
         return;
       }
       const { text, truncated } = clampFreeText(nextText);
-      const { w, h } = initialTextSize(text);
+      const w = Number.isFinite(draft.w) ? draft.w : DEFAULT_FREE_TEXT_WIDTH;
+      const h = measureTextBoxHeight(text, w, 16, latestRef.current.area?.current);
       const outcome = await latestRef.current.history?.addElement({
         id,
         kind: 'text',
@@ -210,8 +242,11 @@ export function useFreeElements({
       return;
     }
     const { text, truncated } = clampFreeText(nextText);
-    if (text !== existing.text) {
-      const outcome = await latestRef.current.history?.updateElement(id, { text });
+    const nextH = measureTextBoxHeight(text, existing.w, existing.fontSize ?? 16, latestRef.current.area?.current);
+    if (text !== existing.text || nextH !== existing.h) {
+      const changes = text !== existing.text ? { text } : {};
+      const layoutPatch = nextH !== existing.h ? { h: nextH } : null;
+      const outcome = await latestRef.current.history?.updateElement(id, changes, layoutPatch);
       if (outcome?.ok && truncated) setPasteNotice(`文本超过 ${MAX_FREE_TEXT_LENGTH} 字上限，已自动截断。`);
       else if (outcome && !outcome.ok) latestRef.current.history?.report(outcome);
     }
@@ -272,7 +307,16 @@ export function useFreeElements({
       if (!g || !g.dragging) return;
       const delta = { x: g.point.x - g.origin.x, y: g.point.y - g.origin.y };
       if (g.kind === 'resize') {
-        const next = resizeFreeElement(g.element, g.handle, delta, g.zoom, { lockAspect: g.lockAspect });
+        const isText = g.element.kind === 'text';
+        const next = resizeFreeElement(g.element, g.handle, delta, g.zoom, {
+          lockAspect: g.lockAspect,
+          widthOnly: isText,
+          minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
+          minH: isText ? MIN_FREE_TEXT_HEIGHT : 24,
+          measureHeight: isText
+            ? nextW => measureTextBoxHeight(g.element.text, nextW, g.element.fontSize ?? 16, area.current)
+            : undefined,
+        });
         onElementPreview?.({ id: g.element.id, ...next, alignment: null, spacing: [] });
       } else {
         const grid = boardDragPosition(g.element, delta, g.zoom, g.snap);
@@ -331,8 +375,15 @@ export function useFreeElements({
     const beforeRect = { x: g.element.x, y: g.element.y, w: g.element.w, h: g.element.h };
     let afterRect;
     if (g.kind === 'resize') {
+      const isText = g.element.kind === 'text';
       afterRect = resizeFreeElement(g.element, g.handle, delta, g.zoom, {
         lockAspect: g.element.kind === 'image' && !event.shiftKey,
+        widthOnly: isText,
+        minW: isText ? MIN_FREE_TEXT_WIDTH : 24,
+        minH: isText ? MIN_FREE_TEXT_HEIGHT : 24,
+        measureHeight: isText
+          ? nextW => measureTextBoxHeight(g.element.text, nextW, g.element.fontSize ?? 16, area.current)
+          : undefined,
       });
     } else {
       const snap = !event.altKey;

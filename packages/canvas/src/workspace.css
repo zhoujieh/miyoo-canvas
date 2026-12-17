@@ -914,27 +914,33 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
 }
 .canvas-free-text-body {
   width: 100%;
-  height: 100%;
+  min-height: 100%;
+  height: auto;
   padding: var(--spacing-xs);
   box-sizing: border-box;
   color: var(--colors-text);
   line-height: 1.45;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   word-break: break-word;
-  overflow: hidden;
 }
 .canvas-free-text-editor {
+  display: block;
   width: 100%;
-  height: 100%;
+  min-height: 100%;
   padding: var(--spacing-xs);
   box-sizing: border-box;
-  border: 1.5px solid var(--colors-inspect);
+  border: 0;
+  outline: 1.5px solid var(--colors-inspect);
   background: var(--colors-surface);
   color: var(--colors-text);
   font: inherit;
   line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: hidden;
   resize: none;
-  outline: none;
 }
 .canvas-free-image {
   display: block;

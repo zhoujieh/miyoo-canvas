@@ -1,4 +1,5 @@
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { computeAutoTextHeight } from './free-elements-model.mjs';
 import { projectUrl } from './project-path.mjs';
 
 const cornerHandles = ['nw', 'ne', 'sw', 'se'];
@@ -16,12 +17,14 @@ export const FreeElementNode = memo(function FreeElementNode({
   onStartResize,
 }) {
   const [draft, setDraft] = useState(element.text ?? '');
+  const [editorHeight, setEditorHeight] = useState(element.h);
   const textareaRef = useRef(null);
   const committedRef = useRef(false);
 
   useEffect(() => {
     if (editing) {
       setDraft(element.text ?? '');
+      setEditorHeight(element.h);
       committedRef.current = false;
       const node = textareaRef.current;
       if (node) {
@@ -31,7 +34,17 @@ export const FreeElementNode = memo(function FreeElementNode({
         }
       }
     }
-  }, [editing, element.text]);
+  }, [editing, element.h, element.text]);
+
+  useLayoutEffect(() => {
+    if (!editing || element.kind !== 'text') return;
+    const node = textareaRef.current;
+    if (!node) return;
+    node.style.height = 'auto';
+    const nextH = computeAutoTextHeight(node.scrollHeight);
+    node.style.height = `${nextH}px`;
+    setEditorHeight(prev => (prev === nextH ? prev : nextH));
+  }, [draft, editing, element.fontSize, element.kind, element.w]);
 
   function finish(cancelled = false) {
     if (committedRef.current) return;
@@ -56,7 +69,7 @@ export const FreeElementNode = memo(function FreeElementNode({
       className="canvas-free-element"
       style={{
         width: element.w,
-        height: element.h,
+        height: editing && element.kind === 'text' ? editorHeight : element.h,
         ...(element.kind === 'text' ? { fontSize: `${fontSize}px` } : {}),
         ...(element.color ? { color: element.color } : {}),
       }}

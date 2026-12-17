@@ -105,9 +105,10 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
-  function updateElement(id, changes) {
+  function updateElement(id, changes, layoutPatch = null) {
     return runCommit(
-      () => executeUpdateElement({ data, patchDocument, id, changes, order: historyOrder() }),
+      () => executeUpdateElement({ data, patchDocument, id, changes, layoutPatch, order: historyOrder() }),
+      '元素内容已更新，但同步布局尺寸失败。',
     );
   }
 

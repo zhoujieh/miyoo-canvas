@@ -3,14 +3,16 @@ import test from 'node:test';
 import {
   canHandleCanvasPaste,
   clampFreeText,
+  computeAutoTextHeight,
   elementsInMarquee,
   initialImageSize,
   initialTextSize,
+  MIN_FREE_TEXT_HEIGHT,
   resizeFreeElement,
   resolvePasteWorldPoint,
 } from '../src/canvas/free-elements-model.mjs';
 import { computeLayoutAvoidance } from '../src/canvas/board-avoidance.mjs';
-import { planPropertyRestore } from '../src/canvas/property-history.mjs';
+import { executeUpdateElement, planPropertyRestore } from '../src/canvas/property-history.mjs';
 import { loadBundledModule } from './esbuild-test-helper.mjs';
 import { createSceneModel, overviewId } from '../src/workspace/scene-model.mjs';
 
@@ -309,4 +311,66 @@ test('S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让
   assert.equal(Object.hasOwn(avoidance.after, 'el-free'), false);
   assert.equal(Object.hasOwn(avoidance.before, 'el-free'), false);
   assert.equal(avoidance.movedIds.includes('el-free'), false);
+});
+
+test('文本元素高度自适应纯计算、仅调宽缩放与编辑同步还原 h 撤销重做', async () => {
+  assert.equal(computeAutoTextHeight(0), MIN_FREE_TEXT_HEIGHT);
+  assert.equal(computeAutoTextHeight(Number.NaN), MIN_FREE_TEXT_HEIGHT);
+  assert.equal(computeAutoTextHeight(84.2), 85);
+
+  const origin = { x: 100, y: 120, w: 200, h: 60 };
+  const narrowed = resizeFreeElement(origin, 'se', { x: -80, y: 90 }, 1, {
+    widthOnly: true,
+    lockAspect: true,
+    minW: 48,
+    minH: MIN_FREE_TEXT_HEIGHT,
+    measureHeight: w => (w < 160 ? 110 : 60),
+  });
+  assert.deepEqual(narrowed, { x: 100, y: 120, w: 120, h: 110 });
+
+  const westResized = resizeFreeElement(origin, 'nw', { x: 40, y: -50 }, 1, {
+    widthOnly: true,
+    minW: 48,
+    minH: MIN_FREE_TEXT_HEIGHT,
+    measureHeight: () => 96,
+  });
+  assert.deepEqual(westResized, { x: 140, y: 120, w: 160, h: 96 });
+
+  const data = {
+    canvas: { elements: [{ id: 'txt-1', kind: 'text', text: '短文本' }] },
+    layout: { nodes: { 'txt-1': { x: 100, y: 120, w: 200, h: 36 } } },
+    etags: { canvas: 'c-1', layout: 'l-1' },
+  };
+  const calls = [];
+  const committed = await executeUpdateElement({
+    data,
+    patchDocument: async (doc, body) => {
+      calls.push({ doc, body });
+      return { ok: true };
+    },
+    id: 'txt-1',
+    changes: { text: '更长的一段自动换行文本内容' },
+    layoutPatch: { h: 92 },
+    order: 1,
+  });
+  assert.equal(committed.ok, true);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(committed.entry.layout, {
+    before: { 'txt-1': { h: 36 } },
+    after: { 'txt-1': { h: 92 } },
+  });
+
+  const updatedData = {
+    canvas: { elements: [{ id: 'txt-1', kind: 'text', text: '更长的一段自动换行文本内容' }] },
+    layout: { nodes: { 'txt-1': { x: 100, y: 120, w: 200, h: 92 } } },
+  };
+  const undo = planPropertyRestore(committed.entry, updatedData, false);
+  assert.equal(undo.ok, true);
+  assert.deepEqual(undo.canvasBody, { op: 'updateElement', id: 'txt-1', changes: { text: '短文本' } });
+  assert.deepEqual(undo.layoutNodes, { 'txt-1': { h: 36 } });
+
+  const redo = planPropertyRestore(committed.entry, data, true);
+  assert.equal(redo.ok, true);
+  assert.deepEqual(redo.canvasBody, { op: 'updateElement', id: 'txt-1', changes: { text: '更长的一段自动换行文本内容' } });
+  assert.deepEqual(redo.layoutNodes, { 'txt-1': { h: 92 } });
 });

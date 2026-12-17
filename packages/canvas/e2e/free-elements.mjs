@@ -267,6 +267,71 @@ try {
       return document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`)?.closest('.react-flow__node')?.style.transform;
     }, gbEl.id);
     assert.equal(ovTransform, `translate(${gbRect.x}px, ${gbRect.y}px)`);
+
+    // 8. 长文本自动换行与高度自适应：完整显示不被裁切，缩窄宽度自动撑高，撤销恢复原宽高与文本
+    const longText = '这是一段用于验证画布自由文本自动换行与完整显示的中英文混合长文本内容，包含超长连续URL：https://example.com/very/long/continuous/segment/without/spaces/abcdefg1234567890。';
+    await b.evaluate(text => {
+      document.querySelector('.canvas-scene-slot:not([inert]) .canvas-plane')?.focus();
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, longText);
+    await waitFor(async () => (await readJson(canvasFile)).elements.some(e => e.text === longText), '长文本粘贴落盘');
+    const longEl = (await readJson(canvasFile)).elements.find(e => e.text === longText);
+    await waitFor(async () => Boolean((await readJson(layoutFile)).nodes?.[longEl.id]), '长文本布局落盘');
+    const pastedLongRect = (await readJson(layoutFile)).nodes[longEl.id];
+    await b.wait(`.canvas-scene-slot:not([inert]) [data-element="${longEl.id}"]`);
+    const pastedMetrics = await b.evaluate(id => {
+      const el = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`);
+      const body = el?.querySelector('.canvas-free-text-body');
+      const cs = body ? getComputedStyle(body) : null;
+      return {
+        overflow: cs?.overflow,
+        textOverflow: cs?.textOverflow,
+        whiteSpace: cs?.whiteSpace,
+        scrollHeight: body?.scrollHeight ?? 0,
+        clientHeight: body?.clientHeight ?? 0,
+        scrollWidth: body?.scrollWidth ?? 0,
+        clientWidth: body?.clientWidth ?? 0,
+        elHeight: el?.getBoundingClientRect().height ?? 0,
+      };
+    }, longEl.id);
+    assert.notEqual(pastedMetrics.overflow, 'hidden', '长文本展示态不应设置 overflow: hidden');
+    assert.notEqual(pastedMetrics.textOverflow, 'ellipsis', '长文本不应使用 ellipsis 省略');
+    assert.equal(pastedMetrics.whiteSpace, 'pre-wrap', '长文本应保留 pre-wrap 自动换行');
+    assert.ok(pastedMetrics.scrollHeight <= pastedMetrics.clientHeight + 1, `长文本高度应完整撑开 (${pastedMetrics.scrollHeight} <= ${pastedMetrics.clientHeight})`);
+    assert.ok(pastedMetrics.scrollWidth <= pastedMetrics.clientWidth + 1, `长连续字符串应在宽度内换行 (${pastedMetrics.scrollWidth} <= ${pastedMetrics.clientWidth})`);
+
+    // 缩窄宽度手柄，高度应随换行增加自动撑大并落盘
+    await b.evaluate(id => {
+      document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"]`)?.click();
+    }, longEl.id);
+    await b.wait(`.canvas-scene-slot:not([inert]) [data-element="${longEl.id}"][data-element-selected="true"] [data-element-resize-handle="e"]`);
+    const eastPt = await b.evaluate(id => {
+      const r = document.querySelector(`.canvas-scene-slot:not([inert]) [data-element="${id}"] [data-element-resize-handle="e"]`).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, longEl.id);
+    await b.mouse('mouseMoved', eastPt.x, eastPt.y, 'none');
+    await b.mouse('mousePressed', eastPt.x, eastPt.y, 'left', 1);
+    await b.mouse('mouseMoved', eastPt.x - 100, eastPt.y, 'left', 1);
+    await b.mouse('mouseReleased', eastPt.x - 100, eastPt.y, 'left');
+    await waitFor(async () => {
+      const rect = (await readJson(layoutFile)).nodes[longEl.id];
+      return rect && rect.w < pastedLongRect.w && rect.h > pastedLongRect.h;
+    }, '缩窄文本宽度后自动撑高并落盘');
+    const narrowedRect = (await readJson(layoutFile)).nodes[longEl.id];
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // 撤销缩窄宽度应还原旧 w 与旧 h
+    await b.focus('.canvas-scene-slot:not([inert]) .canvas-plane');
+    await b.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await b.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: mod });
+    await waitFor(async () => {
+      const rect = (await readJson(layoutFile)).nodes[longEl.id];
+      return rect && rect.w === pastedLongRect.w && rect.h === pastedLongRect.h;
+    }, '撤销调宽同时还原 w 与 h');
+    assert.ok(narrowedRect.h > pastedLongRect.h);
+
     assert.deepEqual(errors, []);
   });
 } finally {

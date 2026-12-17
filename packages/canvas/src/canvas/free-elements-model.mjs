@@ -1,6 +1,9 @@
 const nonCanvasContainerSelector = '[data-review-popover], .inspector-panel, .unified-change-sheet, [role="menu"], [role="dialog"], [role="listbox"]';
 
 export const MAX_FREE_TEXT_LENGTH = 20000;
+export const DEFAULT_FREE_TEXT_WIDTH = 200;
+export const MIN_FREE_TEXT_WIDTH = 48;
+export const MIN_FREE_TEXT_HEIGHT = 32;
 
 /**
  * 裁剪超长自由文本到服务端与 Schema 一致的长度上限。
@@ -90,9 +93,23 @@ export function initialImageSize(naturalWidth, naturalHeight, maxDim = 480) {
 }
 
 /**
- * 计算拖拽缩放手柄后的自由元素几何矩形（支持角点等比缩放）。
+ * 规范化自动撑开的文本元素高度（保证不小于最小高度且向上取整）。
  */
-export function resizeFreeElement(origin, handle, pixelDelta, zoom, { lockAspect = false, minW = 24, minH = 24 } = {}) {
+export function computeAutoTextHeight(measuredHeight, { minH = MIN_FREE_TEXT_HEIGHT } = {}) {
+  const numeric = Number(measuredHeight);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.max(minH, Math.ceil(numeric)) : minH;
+}
+
+/**
+ * 计算拖拽缩放手柄后的自由元素几何矩形（支持角点等比缩放，文本元素仅调整宽度并按内容重算高度）。
+ */
+export function resizeFreeElement(
+  origin,
+  handle,
+  pixelDelta,
+  zoom,
+  { lockAspect = false, widthOnly = false, minW = 24, minH = 24, measureHeight } = {},
+) {
   const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const dx = (pixelDelta?.x ?? 0) / safeZoom;
   const dy = (pixelDelta?.y ?? 0) / safeZoom;
@@ -101,11 +118,22 @@ export function resizeFreeElement(origin, handle, pixelDelta, zoom, { lockAspect
   const bottom = origin.y + origin.h;
 
   if (handle.includes('e')) w = Math.max(minW, origin.w + dx);
-  if (handle.includes('s')) h = Math.max(minH, origin.h + dy);
   if (handle.includes('w')) {
     w = Math.max(minW, origin.w - dx);
     x = right - w;
   }
+  if (widthOnly) {
+    const nextW = Math.max(minW, Math.round(w));
+    const nextX = handle.includes('w') ? Math.round(right - nextW) : Math.round(origin.x);
+    const measured = typeof measureHeight === 'function' ? measureHeight(nextW) : origin.h;
+    return {
+      x: nextX,
+      y: Math.round(origin.y),
+      w: nextW,
+      h: computeAutoTextHeight(measured, { minH }),
+    };
+  }
+  if (handle.includes('s')) h = Math.max(minH, origin.h + dy);
   if (handle.includes('n')) {
     h = Math.max(minH, origin.h - dy);
     y = bottom - h;

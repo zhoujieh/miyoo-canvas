@@ -95,8 +95,10 @@ export function planPropertyRestore(entry, data, redo = false) {
     }
     return {
       ok: true,
-      canvasBody: { op: 'updateElement', id: entry.id, changes: redo ? entry.after : entry.before },
-      layoutNodes: null,
+      canvasBody: Object.keys(redo ? entry.after : entry.before).length
+        ? { op: 'updateElement', id: entry.id, changes: redo ? entry.after : entry.before }
+        : null,
+      layoutNodes: entry.layout ? (redo ? entry.layout.after : entry.layout.before) : null,
     };
   }
 
@@ -540,22 +542,56 @@ export async function executeAddElement({ data, patchDocument, element, rect, or
 }
 
 /**
- * 更新自由元素内容（如文本），生成可撤销记录。
+ * 更新自由元素内容（如文本）并同步更新其自动布局尺寸（如高度 h），生成可一步撤销的记录。
  */
-export async function executeUpdateElement({ data, patchDocument, id, changes, order }) {
+export async function executeUpdateElement({ data, patchDocument, id, changes = {}, layoutPatch = null, order }) {
   const current = (data.canvas?.elements ?? []).find(item => item?.id === id);
   if (!current) {
     return { ok: false, result: { ok: false, diagnostics: [{ level: 'error', message: '目标元素不存在。' }] } };
   }
   const before = Object.fromEntries(Object.keys(changes).map(key => [key, current[key] ?? null]));
   const after = Object.fromEntries(Object.keys(changes).map(key => [key, changes[key] ?? null]));
-  if (same(before, after)) return { ok: true, entry: null };
-  const result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas);
-  if (!result?.ok) return { ok: false, result };
+  const hasCanvasChange = !same(before, after);
+
+  const existingNode = rectOf(data.layout?.nodes?.[id]);
+  const nextLayout = {};
+  const prevLayout = {};
+  if (layoutPatch && typeof layoutPatch === 'object') {
+    for (const [key, value] of Object.entries(layoutPatch)) {
+      if (!Number.isFinite(value)) continue;
+      const curVal = existingNode?.[key] ?? null;
+      if (curVal !== value) {
+        nextLayout[key] = value;
+        prevLayout[key] = curVal;
+      }
+    }
+  }
+  const hasLayoutChange = Object.keys(nextLayout).length > 0;
+  if (!hasCanvasChange && !hasLayoutChange) return { ok: true, entry: null };
+
+  let result = { ok: true };
+  if (hasCanvasChange) {
+    result = await patchDocument('canvas', { op: 'updateElement', id, changes }, data.etags?.canvas);
+    if (!result?.ok) return { ok: false, result };
+  }
+  let layoutDiff = null;
+  let layoutWarning = null;
+  if (hasLayoutChange) {
+    const committed = await commitLayoutPatch(
+      { [id]: nextLayout },
+      { [id]: prevLayout },
+      data.etags?.layout,
+      patchDocument,
+      '元素内容已更新，但同步布局尺寸失败。',
+    );
+    layoutDiff = committed.layoutDiff;
+    layoutWarning = committed.layoutWarning;
+  }
   return {
     ok: true,
     result,
-    entry: { kind: 'updateElement', id, before, after, order },
+    layoutWarning,
+    entry: { kind: 'updateElement', id, before, after, ...(layoutDiff ? { layout: layoutDiff } : {}), order },
   };
 }
 
@@ -703,17 +739,19 @@ export async function executePropertyRestore({ entry, data, patchDocument, redo 
 
   const canvasEtag = data.etags?.canvas;
   const layoutEtag = data.etags?.layout;
-  let canvasResult;
-  try {
-    canvasResult = await patchDocument('canvas', plan.canvasBody, canvasEtag);
-  } catch {
-    return {
-      ok: false,
-      reason: 'network',
-      result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] },
-    };
+  let canvasResult = { ok: true };
+  if (plan.canvasBody) {
+    try {
+      canvasResult = await patchDocument('canvas', plan.canvasBody, canvasEtag);
+    } catch {
+      return {
+        ok: false,
+        reason: 'network',
+        result: { ok: false, diagnostics: [{ level: 'error', message: '无法保存画板属性，请检查画板服务连接。' }] },
+      };
+    }
+    if (!canvasResult?.ok) return { ok: false, reason: 'write', result: canvasResult };
   }
-  if (!canvasResult?.ok) return { ok: false, reason: 'write', result: canvasResult };
 
   if (plan.layoutNodes) {
     let layoutResult;
