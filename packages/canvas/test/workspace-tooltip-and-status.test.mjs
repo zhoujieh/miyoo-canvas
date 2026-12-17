@@ -70,7 +70,7 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   }));
   assert.equal(/ui-tool-tip-trigger/.test(markup), false, '不应再使用自定义 FocusTooltip 包装');
   const buttons = [...markup.matchAll(/<button\b[^>]*>/g)].map(match => match[0]);
-  assert.equal(buttons.length, 6, '右侧操作栏应渲染 6 个工具按钮');
+  assert.equal(buttons.length, 7, '右侧操作栏应渲染 7 个工具按钮');
   for (const button of buttons) {
     assert.equal(/\btitle=/.test(button), false, `工具按钮不应保留原生 title：${button}`);
     assert.equal(/aria-pressed="true"/.test(button), false, `默认常态下工具栏不应预设选中高亮：${button}`);
@@ -81,13 +81,16 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(buttons[1], /aria-label="属性编辑"/);
   assert.match(buttons[1], /aria-keyshortcuts="V"/);
   assert.match(buttons[1], /aria-pressed="false"/);
-  assert.match(buttons[2], /aria-label="添加标注"/);
-  assert.match(buttons[2], /aria-keyshortcuts="C"/);
+  assert.match(buttons[2], /aria-label="文本"/);
+  assert.match(buttons[2], /aria-keyshortcuts="T"/);
   assert.match(buttons[2], /aria-pressed="false"/);
+  assert.match(buttons[3], /aria-label="添加标注"/);
+  assert.match(buttons[3], /aria-keyshortcuts="C"/);
+  assert.match(buttons[3], /aria-pressed="false"/);
   assert.match(markup, /data-glyph="Hand"/);
   assert.match(markup, /data-glyph="MousePointer2"/);
   assert.equal(/data-glyph="PaintbrushVertical"/.test(markup), false, '右侧工具栏不得出现 PaintbrushVertical');
-  assert.equal((markup.match(/ui-path-glyph/g) ?? []).length, 6, '右侧工具栏 6 个图标均应接入 PathGlyph 路径动画');
+  assert.equal((markup.match(/ui-path-glyph/g) ?? []).length, 7, '右侧工具栏 7 个图标均应接入 PathGlyph 路径动画');
 
   const spaceMarkup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
     onZoomCommand: () => {},

@@ -100,6 +100,21 @@ export function createSceneModel(canvas, layout, devices) {
     graph.set(group.id, members);
     groupOf.set(group.id, group.id);
   }
+  const elements = new Map();
+  for (const element of canvas.elements ?? []) {
+    const placed = Object.hasOwn(positions, element.id) ? positions[element.id] : undefined;
+    const defaultW = element.kind === 'image' ? (element.naturalWidth ?? 320) : 200;
+    const defaultH = element.kind === 'image' ? (element.naturalHeight ?? 240) : 36;
+    elements.set(element.id, {
+      ...element,
+      type: 'element',
+      placed,
+      x: placed?.x ?? 0,
+      y: placed?.y ?? 0,
+      w: placed?.w ?? defaultW,
+      h: placed?.h ?? defaultH,
+    });
+  }
   const overview = topLevel.flatMap(group => [
     { ...group, hiddenInOverview: false },
     ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => !item.hiddenInOverview)),
@@ -113,15 +128,20 @@ export function createSceneModel(canvas, layout, devices) {
   ];
 
   return {
-    navigation, boards,
+    navigation, boards, elements,
     groupOf: id => groupOf.get(id),
     initialGroup: groupOf.get(layout?.view?.focus) ?? topLevel[0]?.id ?? overviewId,
     scene(id) {
       const items = graph.get(id) ?? [];
       const boards = items.filter(item => item.type === 'board');
       const ids = new Set(boards.map(item => item.id));
+      // 自由元素在 layout.nodes 中一律保存世界坐标；scene 仅决定在哪个分组视图显示，
+      // 未指定 scene 的全局元素会在总览及每个分组视图中以同一世界坐标出现。
+      const sceneElements = [...elements.values()].filter(element =>
+        id === overviewId || !element.scene || element.scene === id);
       return {
         id, boards, captions: items.filter(item => item.type !== 'board'),
+        elements: sceneElements,
         edges: (canvas.links ?? []).filter(link => ids.has(link.from) && ids.has(link.to)),
       };
     },

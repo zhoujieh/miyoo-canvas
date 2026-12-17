@@ -324,7 +324,7 @@ export async function validate(project, {
   }
 
   if (canvas) {
-    for (const type of ['groups', 'pages', 'scenes', 'links']) {
+    for (const type of ['groups', 'pages', 'scenes', 'links', 'elements']) {
       (canvas[type] ?? []).forEach(({ id }, index) => {
         if (ids.has(id)) error('/canvas.json/' + type + '/' + index + '/id', 'ID_DUPLICATE', '内容 ID 重复');
         else ids.set(id, type);
@@ -447,6 +447,16 @@ export async function validate(project, {
       enumValue('link.kind', link.kind, at + '/kind');
       enumValue('link.anchor.side', link.anchor?.side, at + '/anchor/side');
       for (const end of ['from', 'to']) contentRef(link[end], at + '/' + end, ['scenes'], 'LINK_ENDPOINT_NOT_SCENE');
+    }
+    for (const [index, element] of (canvas.elements ?? []).entries()) {
+      const at = '/canvas.json/elements/' + index;
+      if (element.kind === 'image') {
+        if (typeof element.src !== 'string' || !element.src) {
+          error(at + '/src', 'STRUCTURE_INVALID', '图片元素缺少 src 字段');
+        } else {
+          asset(element.src, at + '/src', imageBase, true);
+        }
+      }
     }
 
     function layoutRef(id, at) {

@@ -4,10 +4,14 @@ import { Button, HStack, IconButton, Selector, Text, VStack, redoKeys, undoKeys 
 import { historyOrder, writeMessage } from '../canvas/canvas-data';
 import {
   commitPropertyHistory,
+  executeAddElement,
   executeBatchDelete,
   executeBatchPropertyCommit,
+  executeDeleteElements,
+  executeDeleteMixed,
   executePropertyCommit,
   executePropertyRestore,
+  executeUpdateElement,
   planPropertyRestore,
   restoredSceneIds,
 } from '../canvas/property-history.mjs';
@@ -94,6 +98,33 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
     );
   }
 
+  function addElement(element, rect) {
+    return runCommit(
+      () => executeAddElement({ data, patchDocument, element, rect, order: historyOrder() }),
+      '自由元素已创建，但保存布局失败。',
+    );
+  }
+
+  function updateElement(id, changes) {
+    return runCommit(
+      () => executeUpdateElement({ data, patchDocument, id, changes, order: historyOrder() }),
+    );
+  }
+
+  function deleteElements(ids) {
+    return runCommit(
+      () => executeDeleteElements({ data, patchDocument, ids, order: historyOrder() }),
+      '元素已删除，但清理布局失败。',
+    );
+  }
+
+  function deleteMixed(sceneIds, elementIds) {
+    return runCommit(
+      () => executeDeleteMixed({ data, patchDocument, sceneIds, elementIds, order: historyOrder() }),
+      '选中内容已删除，但清理布局失败。',
+    );
+  }
+
   function restore(redo = false) {
     const { past, future } = history;
     const entry = (redo ? future : past).at(-1);
@@ -123,7 +154,7 @@ export function usePropertyHistory(data, patchDocument, { onRestore } = {}) {
   }
 
   return {
-    save, saveDefaults, saveBatch, removeBatch, restore, report: result => setNotice(writeMessage(result)),
+    save, saveDefaults, saveBatch, removeBatch, addElement, updateElement, deleteElements, deleteMixed, restore, report: result => setNotice(writeMessage(result)),
     canUndo: history.past.length > 0, canRedo: history.future.length > 0, pending, notice,
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone,
   };

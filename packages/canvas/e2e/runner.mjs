@@ -33,6 +33,7 @@ export const SCRIPTS = [
   { file: 'onboarding.mjs', tier: 'canvas', quick: true },
   { file: 'edit.mjs', tier: 'canvas', quick: true, quickArgs: ['--smoke'] },
   { file: 'board-selection.mjs', tier: 'canvas' },
+  { file: 'free-elements.mjs', tier: 'canvas' },
   { file: 'annotations.mjs', tier: 'canvas' },
   { file: 'floating-panel-visibility.mjs', tier: 'canvas' },
 

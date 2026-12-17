@@ -33,8 +33,12 @@ export function useSelectionMode({
   showTransientStatus,
 }) {
   const [selectedIds, setSelectedIds] = useState(() => selectSingleBoard(resumeBoardId ?? firstBoard(scene)));
-  const selectedList = useMemo(() => selectedIds.filter(id => model.boards.has(id)), [selectedIds, model.boards]);
-  const selected = selectedList.length === 1 ? selectedList[0] : null;
+  const selectedList = useMemo(
+    () => selectedIds.filter(id => model.boards.has(id) || model.elements?.has(id)),
+    [selectedIds, model.boards, model.elements],
+  );
+  const selectedBoardIds = useMemo(() => selectedIds.filter(id => model.boards.has(id)), [selectedIds, model.boards]);
+  const selected = selectedBoardIds.length === 1 && selectedList.length === 1 ? selectedBoardIds[0] : null;
   const [mode, setMode] = useState(() => (resumeEdit ? 'edit' : 'preview'));
   const [boardFocus, setBoardFocus] = useState(null);
   const [directPrompt, setDirectPrompt] = useState(null);
@@ -57,15 +61,15 @@ export function useSelectionMode({
 
   const board = selected ? model.boards.get(selected) : null;
   const floatingTarget = useMemo(() => {
-    if (selectedList.length >= 2) {
-      const boards = selectedList.map(id => model.boards.get(id)).filter(Boolean);
+    if (selectedBoardIds.length >= 2) {
+      const boards = selectedBoardIds.map(id => model.boards.get(id)).filter(Boolean);
       return groupBounds(boards);
     }
     return board;
-  }, [selectedList, model.boards, board]);
+  }, [selectedBoardIds, model.boards, board]);
 
   const handleRestoreProperty = useCallback((restoredIds, entry, redo) => {
-    if (entry?.kind !== 'deleteScenes') return;
+    if (entry?.kind !== 'deleteScenes' && entry?.kind !== 'deleteMixed') return;
     const { inspectorPinned, inspectorOpen, showingBoard, setInspectorOpen, setShowingBoard } = actionsRef.current;
     setSelectedIds(restoredIds);
     setBoardFocus(null);
@@ -150,9 +154,10 @@ export function useSelectionMode({
       setDirectPrompt(null);
     }
     if (mode === 'preview') {
+      const boardSingleId = singleId && model.boards.has(singleId) ? singleId : null;
       const next = selectBoardInspectorState(
         { pinned: inspectorPinned, open: inspectorOpen, showingBoard },
-        { id: singleId, count: nextIds.length, mode, user },
+        { id: boardSingleId, count: boardSingleId ? 1 : nextIds.length, mode, user },
       );
       setShowingBoard?.(next.showingBoard);
       setInspectorOpen?.(next.open);
@@ -218,10 +223,28 @@ export function useSelectionMode({
 
   async function handleDeleteSelectedBoards() {
     const { history } = actionsRef.current;
-    if (selectedList.length < 2 || history?.pending) return;
-    const result = await history.removeBatch(selectedList);
-    if (result?.ok) handleSelectBoard(null, true);
-    else if (result) history.report(result);
+    if (history?.pending) return;
+    const elementIds = selectedList.filter(id => model.elements?.has(id));
+    const boardIds = selectedList.filter(id => model.boards.has(id));
+    if (!elementIds.length && boardIds.length < 2) return;
+    let result;
+    if (elementIds.length && boardIds.length >= 2) {
+      result = await history.deleteMixed(boardIds, elementIds);
+    } else if (elementIds.length) {
+      result = await history.deleteElements(elementIds);
+    } else {
+      result = await history.removeBatch(boardIds);
+    }
+    if (!result?.ok) {
+      if (result) history.report(result);
+      return;
+    }
+    if (boardIds.length === 1 && elementIds.length) {
+      setSelectedIds(boardIds);
+      setBoardFocus(null);
+      return;
+    }
+    handleSelectBoard(null, true);
   }
 
   useEffect(() => {
@@ -242,6 +265,7 @@ export function useSelectionMode({
     selectedIds,
     setSelectedIds,
     selectedList,
+    selectedBoardIds,
     selected,
     board,
     floatingTarget,

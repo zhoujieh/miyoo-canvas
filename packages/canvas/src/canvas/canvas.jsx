@@ -10,6 +10,8 @@ import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
 import { composingEvent, dispatchCanvasDeleteKeydown, editingEvent } from '../review/review-tools';
+import { elementsInMarquee, mergePaintedScene } from './free-elements-model.mjs';
+import { useFreeElements } from './use-free-elements';
 import { createLiveScheduler } from '../board/live-scheduler.mjs';
 import { capacity, liveSource } from '../board/live-budget.mjs';
 import { CanvasStatusActions } from '../workspace/status-bar';
@@ -151,6 +153,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   const restore = useRef(restoreCanvas);
   restore.current = restoreCanvas;
   const [preview, setPreview] = useState(null);
+  const [elementPreview, setElementPreview] = useState(null);
   useLayoutEffect(() => stopCamera, [stopCamera]);
   useLayoutEffect(() => {
     if (!active) {
@@ -257,7 +260,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     guidePaint.current?.();
     cameraSession.update(scene.id, viewport);
   });
-  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment, spacing: preview?.spacing });
+  const guides = useGuides({ scope, scene: scene.id, camera, area, overlaysVisible: overlays, alignment: preview?.alignment ?? elementPreview?.alignment, spacing: preview?.spacing ?? elementPreview?.spacing });
   const guidesRef = useRef(guides);
   guidesRef.current = guides;
   useLayoutEffect(() => { guidePaint.current = guides.paint; }, [guides.paint]);
@@ -348,6 +351,9 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     behavior.current = 'free';
     onSelect(id, user, options);
   }, [onSelect]);
+  const free = useFreeElements({
+    active, scene, mode, onMode, area, adapter, lastPointer, history, boardMoves, onSelect: select, onElementPreview: setElementPreview,
+  });
   const follow = useCallback((id, animate) => {
     stopCamera();
     select(id, false);
@@ -476,6 +482,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         mode: viewport.dataset.mode,
         hasGuideSelection: Boolean(guidesRef.current?.selected),
         selectedCount: selectedListRef.current.length,
+        canDeleteSingle: selectedListRef.current.some(id => scene.elements?.some(el => el.id === id)),
         onDelete: () => onDeleteSelectedRef.current?.(),
       })) return;
       if (!event.altKey && !event.repeat && event.metaKey !== event.ctrlKey && event.key.toLowerCase() === 'z') {
@@ -729,12 +736,17 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     const box = marqueeRect(start, end);
     const worldBox = screenRectToWorld(box, camera.current);
     const heading = titleGeometry(camera.current.zoom).height / (camera.current.zoom || 1);
-    return { box, hits: boardsInMarquee(scene.boards, worldBox, { heading }) };
+    const hits = [
+      ...boardsInMarquee(scene.boards, worldBox, { heading }),
+      ...elementsInMarquee(scene.elements, worldBox),
+    ];
+    return { box, hits };
   }
 
   function beginPan(event) {
     suppressBoardClick.current = false;
     const space = area.current.hasAttribute('data-space-pan');
+    if (free.handlePointerDown(event, space)) return;
     const handle = event.target.closest('[data-board-move-handle]');
     if (handle && !space) { startBoardDrag(event, handle); return; }
     if (!event.isPrimary || event.button !== 0 || event.target.closest('[data-canvas-controls]') ||
@@ -815,18 +827,10 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
     review.add(board, point);
   }
 
-  const paintedScene = useMemo(() => {
-    if (!preview) return scene;
-    return {
-      ...scene,
-      boards: scene.boards.map(board => {
-        const batchPos = preview.positionsById?.[board.id];
-        if (batchPos) return { ...board, ...batchPos };
-        if (board.id === preview.id) return { ...board, ...preview.position };
-        return board;
-      }),
-    };
-  }, [scene, preview]);
+  const paintedScene = useMemo(
+    () => mergePaintedScene(scene, preview, free.draftElement, elementPreview),
+    [scene, preview, free.draftElement, elementPreview],
+  );
   const effectiveSelected = marquee ? marquee.selection : selectedList;
 
   return <>
@@ -836,6 +840,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       data-marquee={Boolean(marquee) || undefined}
       data-board-move-enabled={canMoveBoards || undefined} data-board-moving={preview?.moving || undefined}
       onPointerDown={beginPan} onPointerMove={event => {
+        free.moveElementGesture(event);
         moveBoardDrag(event);
         guides.move(event);
         movePan(event);
@@ -847,8 +852,9 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         }
       }}
       onPointerLeave={() => { if (mode === 'comment') setPointer(null); }}
-      onPointerUp={event => { void dropBoard(event); guides.end(event); endPan(event); }}
+      onPointerUp={event => { void free.endElementGesture(event); void dropBoard(event); guides.end(event); endPan(event); }}
       onPointerCancel={event => {
+        free.stopElementGesture();
         if (boardGesture.current?.id === event.pointerId) stopBoardDrag();
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}
@@ -864,14 +870,16 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         event.stopPropagation();
       }}
       onLostPointerCapture={event => {
+        free.stopElementGesture();
         if (event.target === area.current && boardGesture.current?.id === event.pointerId) stopBoardDrag();
         guides.end(event);
         if (gesture.current?.id === event.pointerId) { gesture.current = null; setMarquee(null); }
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : elementPreview?.id}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} previews={previews}
+          {...free.flowProps}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />
         {guides.guideLayer}
       </BoardContext>
@@ -879,8 +887,8 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
         style={{ left: marquee.box.left, top: marquee.box.top, width: marquee.box.width, height: marquee.box.height }} aria-hidden="true" />}
       <AgentElementGlowLayer targets={glowTargets} />
       <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />
-      {boardMoves.notice && <p className="board-move-notice" role="alert">{boardMoves.notice}</p>}
-      {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 &&
+      {(boardMoves.notice || free.pasteNotice) && <p className="board-move-notice" role="alert">{boardMoves.notice || free.pasteNotice}</p>}
+      {scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}
       <CanvasToolbar onZoomCommand={runZoomCommand}
         onFocus={scene.boards.length ? () => follow(scene.boards.find(board => selectedSet.has(board.id))?.id ?? scene.boards[0].id) : undefined}

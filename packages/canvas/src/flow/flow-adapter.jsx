@@ -12,6 +12,7 @@ import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mj
 import { AgentBoardSkeleton, boardWork } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
+import { FreeElementNode } from '../canvas/free-element-node';
 export const minimumZoom = 0.09;
 export const maximumZoom = 2;
 export const clampZoom = zoom => Math.min(maximumZoom, Math.max(minimumZoom, zoom));
@@ -164,6 +165,21 @@ function CaptionNode({ data }) {
   return <h3 className="canvas-group-title" data-caption={data.id} data-kind={data.type}>{data.title}</h3>;
 }
 
+const ElementNode = memo(function ElementNode({ id, data }) {
+  const { selectedSet, onSelect, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement } = useContext(Selection);
+  return <FreeElementNode
+    id={id}
+    data={data}
+    selected={selectedSet.has(id)}
+    editing={editingElementId === id}
+    onSelect={onSelect}
+    onStartEdit={onStartEditElement}
+    onCommitText={onCommitElementText}
+    onCancelEdit={onCancelElementEdit}
+    onStartResize={onStartResizeElement}
+  />;
+});
+
 // React Flow 的默认裁剪会直接销毁离屏 iframe。实时场景只保留轻量节点，
 // 设备、图片和页面仍只为视野内、保活和单个预读目标挂载。
 function ScheduledBoard(props) {
@@ -200,7 +216,7 @@ function ScheduledBoard(props) {
   </PageRecovery.Provider> : null;
 }
 
-const nodeTypes = { board: BoardNode, caption: memo(CaptionNode) };
+const nodeTypes = { board: BoardNode, caption: memo(CaptionNode), element: ElementNode };
 const scheduledTypes = { ...nodeTypes, board: ScheduledBoard };
 const selectLinkZoom = ({ transform }) => transform[2];
 const HoverLink = createContext(null);
@@ -268,6 +284,17 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
       id: caption.id, type: 'caption', width: 1, height: 1,
       position: { x: caption.x, y: caption.y }, data: caption, style: { pointerEvents: 'none' },
     })),
+    ...(scene.elements ?? []).map(element => ({
+      id: element.id,
+      type: 'element',
+      width: element.w,
+      height: element.h,
+      measured: { width: element.w, height: element.h },
+      position: { x: element.x, y: element.y },
+      data: element,
+      zIndex: movingSet?.has(element.id) ? 12 : 10,
+      ariaLabel: element.kind === 'text' ? (element.text || '文本') : (element.alt || '图片'),
+    })),
   ];
   // 复用 React Flow 的 SVG 边容器，只在画板上方绘制端点和箭头。
   const adornments = edges.map(edge => ({
@@ -276,7 +303,7 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
   return { nodes, edges: [...edges, ...adornments], boardLeads };
 }
 
-export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, previews, moving, canMoveBoards }) {
+export const FlowScene = memo(function FlowScene({ adapter, scene, active = true, selected, inspectedBoardId, onSelect, onInspectBoard, onFollow, overlays, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick = false, sources, live, bridges, agents, previews, moving, canMoveBoards, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }) {
   const [zoomReady, setZoomReady] = useState(() => (adapter.initialViewport?.zoom ?? 1) >= 0.25);
   const resolvedAnchors = useResolvedLinkAnchors({ scene, live, bridges, overlays, zoomReady });
   const { nodes, edges, boardLeads } = useMemo(() => graphOf(scene, onFollow, moving, resolvedAnchors), [scene, onFollow, moving, resolvedAnchors]);
@@ -285,8 +312,8 @@ export const FlowScene = memo(function FlowScene({ adapter, scene, active = true
   const schedule = useMemo(() => ({ sources, live, bridges }), [sources, live, bridges]);
   const selectedSet = useMemo(() => toIdSet(selected), [selected]);
   const inspectedSet = useMemo(() => toIdSet(inspectedBoardId), [inspectedBoardId]);
-  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads }),
-    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads]);
+  const choice = useMemo(() => ({ active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement }),
+    [active, selectedSet, inspectedSet, onSelect, onInspectBoard, onAnnotate, onUnbridgedEditAttempt, mode, inspecting, hostPick, sources, live, bridges, agents, previews, canMoveBoards, boardLeads, editingElementId, onStartEditElement, onCommitElementText, onCancelElementEdit, onStartResizeElement]);
   const init = useCallback(flow => adapter.init(flow), [adapter]);
   return <div className="flow-viewport">
     <Schedule.Provider value={schedule}>

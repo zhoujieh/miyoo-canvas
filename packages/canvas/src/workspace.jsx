@@ -158,6 +158,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const {
     setSelectedIds,
     selectedList,
+    selectedBoardIds,
     selected,
     board,
     floatingTarget,
@@ -273,7 +274,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     sheetLoaded: changeSheet.loaded,
     boards: model.boards,
   });
-  const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || (mode === 'preview' && selectedList.length >= 2));
+  const hasInspector = (mode === 'edit' || mode === 'preview') && (Boolean(board) || (mode === 'preview' && selectedBoardIds.length >= 2));
   const floating = (mode === 'edit' || showingBoard) && !inspectorPinned && !drawerLayout;
   useFloatingPanel(inspectorRef, floating && inspectorOpen && canvasActive, floatingTarget,
     mode === 'edit' ? styles.anchorRect : null, inspectorMotion, setFloatingHidden, changeSheet.open);
@@ -511,11 +512,11 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     ? <StyleInspector styles={styles} notice={fileError || styles.notice}
       changeItems={changeSheet.state.items} agents={mergedAgents} targetAgent={inspectorTargetAgent}
       onSelectTargetAgent={handleSelectTargetAgent} onDirectDispatch={handleDirectDispatchElement} />
-    : selectedList.length >= 2
-      ? <InspectorPanel title={`已选 ${selectedList.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
+    : selectedBoardIds.length >= 2
+      ? <InspectorPanel title={`已选 ${selectedBoardIds.length} 个画板`} notice={fileError || history.notice || boardMoves.notice}>
         <BatchBoardProperties
           data={data}
-          selectedIds={selectedList}
+          selectedIds={selectedBoardIds}
           boards={model.boards}
           history={history}
           boardMoves={boardMoves}

@@ -137,6 +137,11 @@ for (const group of groups) {
   cursorY += y + rowHeight + gap.group;
 }
 
+const elements = [
+  { id: 'note-free-paste', kind: 'text', text: '自由文本便签：支持直接粘贴文本/图片或按 T 自由打字（不参与自动排版）', fontSize: 16 },
+];
+nodes['note-free-paste'] = { x: 24, y: -64, w: 540, h: 40 };
+
 // 演示项目不预置评论与属性修改，保持干净起点。
 const items = [];
 
@@ -145,7 +150,7 @@ await mkdir(directory, { recursive: true });
 for (const [name, document] of Object.entries({
   canvas: {
     schema, title: '演示商城', defaults: { device: 'iphone-14', theme: 'light' },
-    groups, scenes, links,
+    groups, scenes, links, elements,
   },
   layout: { schema, nodes, view: { x: 0, y: 0, zoom: 0.25, focus: 'cart' } },
   annotations: { schema, items },

@@ -7,10 +7,25 @@ import { projectUrl } from './project-path.mjs';
 export const historyOrder = () => performance.timeOrigin + performance.now();
 
 const coordinate = node => node ? { x: node.x, y: node.y } : null;
+const elementRect = node => (node && Number.isFinite(node.x) && Number.isFinite(node.y)
+  ? {
+      x: node.x,
+      y: node.y,
+      ...(Number.isFinite(node.w) ? { w: node.w } : {}),
+      ...(Number.isFinite(node.h) ? { h: node.h } : {}),
+    }
+  : null);
+const sameElementRect = (a, b) => (Boolean(a) === Boolean(b)) && (!a || (
+  a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+));
 function readBoardMoves(key) {
   try {
     const data = JSON.parse(sessionStorage.getItem(key));
-    const point = value => value === null || Number.isFinite(value?.x) && Number.isFinite(value?.y);
+    const point = value => value === null || (
+      Number.isFinite(value?.x) && Number.isFinite(value?.y) &&
+      (value.w === undefined || Number.isFinite(value.w)) &&
+      (value.h === undefined || Number.isFinite(value.h))
+    );
     const validItem = item => typeof item?.id === 'string' && point(item.before) && point(item.after);
     const validEntry = entry => Number.isFinite(entry?.order) && (
       entry.kind === 'batch'
@@ -117,10 +132,36 @@ export function useBoardMoves(data, model, patchDocument) {
     return save({ kind: 'batch', items: movedItems, skipFit: !requireClearance, order: historyOrder() }, etag);
   }
 
+  function moveElement(element, beforeRect, afterRect, etag) {
+    const current = model.elements?.get(element.id);
+    if (etags.layout !== etag || !current) {
+      setNotice('画布布局已变化，请重新操作。');
+      return;
+    }
+    if (sameElementRect(beforeRect, afterRect)) return;
+    return save({
+      id: element.id,
+      freeElement: true,
+      before: beforeRect,
+      after: afterRect,
+      order: historyOrder(),
+    }, etag);
+  }
+
   function restore(redo) {
     const entry = (redo ? history.future : history.past).at(-1);
     if (!entry) return false;
     if (busy.current) return true;
+    if (entry.freeElement) {
+      const node = layout?.nodes?.[entry.id];
+      const expected = redo ? entry.before : entry.after;
+      if (model.elements?.has(entry.id) && sameElementRect(elementRect(node), expected)) {
+        void save(entry, etags.layout, redo);
+        return true;
+      }
+      setNotice('布局已变化，无法安全地' + (redo ? '重做' : '撤销') + '这次移动。');
+      return true;
+    }
     const validItem = item => {
       const node = layout?.nodes?.[item.id];
       const target = redo ? item.after : item.before;
@@ -142,7 +183,8 @@ export function useBoardMoves(data, model, patchDocument) {
     return true;
   }
 
-  return { move, moveBatch, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
+  return { move, moveBatch, moveElement, restore, pending, notice, etag: etags.layout, position: id => coordinate(layout?.nodes?.[id]),
+    rect: id => elementRect(layout?.nodes?.[id]),
     undoOrder: history.past.at(-1)?.order, redoOrder: history.future.at(-1)?.undone, boards: model.boards };
 }
 
