@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   boardAlignment,
@@ -94,4 +95,13 @@ test('自由拖动支持对齐边与标准间距（48/160/120）轻量磁吸及 
   const unsnapped = snapBoardDrag({ x: 552.5, y: 98.5 }, board, [peer], 1, false);
   assert.deepEqual(unsnapped, { position: { x: 552.5, y: 98.5 }, spacing: [] });
   assert.deepEqual(boardSpacing({ ...board, x: 550, y: 100 }, [peer]).map(item => item.label), ['160']);
+});
+
+test('#45: 画板拖动落位与持久化彻底解耦自动弹开与清距回退', async () => {
+  const [canvasSrc, dataSrc] = await Promise.all([
+    readFile(new URL('../src/canvas/canvas.jsx', import.meta.url), 'utf8'),
+    readFile(new URL('../src/canvas/canvas-data.jsx', import.meta.url), 'utf8'),
+  ]);
+  assert.doesNotMatch(canvasSrc, /nearestBoardPosition|nearestGroupDelta|animateOffset/);
+  assert.doesNotMatch(dataSrc, /nearestBoardPosition|fitsMany|此位置会与自动排布的画板重叠/);
 });

@@ -105,7 +105,7 @@ export function BatchBoardProperties({
     const nextPositions = action.kind === 'align'
       ? resolveAlignedOverlaps(raw, movingBoards, allBoards, action.id)
       : raw;
-    await boardMoves.moveBatch(movingBoards, previousById, nextPositions, boardMoves.etag, { requireClearance: false });
+    await boardMoves.moveBatch(movingBoards, previousById, nextPositions, boardMoves.etag);
   }
 
   function gapDisplay(axis) {

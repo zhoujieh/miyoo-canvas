@@ -5,7 +5,7 @@ import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
 import { useGuides } from './canvas-guides';
-import { boardAlignment, boardDragPosition, nearestBoardPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
+import { boardAlignment, boardDragPosition, sameBoardPosition, snapBoardDrag } from './canvas-guides.mjs';
 import { bindCanvasZoom } from './canvas-zoom-input.mjs';
 import { sanitizeCanvasZoomMessage, subscribeAllBridgeInspections } from '../board/board-bridge';
 import { FlowScene, clampZoom, useFlowAdapter } from '../flow/flow-adapter';
@@ -19,13 +19,12 @@ import { CanvasStatusActions } from '../workspace/status-bar';
 import { measureViewport, viewportObstacle } from '../workspace/viewport-insets.mjs';
 import { AgentCursorsLayer, useAgentElementBoxes } from '../agents/agent-cursors';
 import { agentInScene, deriveAgentCursors, noAgents } from '../agents/agent-presence';
-import { animateCamera, animateOffset } from '../ui/motion';
+import { animateCamera } from '../ui/motion';
 
 import {
   boardsInMarquee,
   marqueeRect,
   mergeMarqueeSelection,
-  nearestGroupDelta,
   normalizeSelection,
   screenRectToWorld,
   snapGroupDrag,
@@ -705,33 +704,15 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       const { delta: desiredDelta } = dragPosition(drag);
       if (desiredDelta.x === 0 && desiredDelta.y === 0) return;
       const currentGroup = drag.boards.map(item => boardMoves.boards.get(item.id) ?? item);
-      const others = [...boardMoves.boards.values()].filter(item => !drag.movingIds.has(item.id));
-      const finalDelta = nearestGroupDelta(desiredDelta, currentGroup, others, drag.snap);
-      const rebound = finalDelta.x !== desiredDelta.x || finalDelta.y !== desiredDelta.y;
-      if (rebound) {
-        for (const item of currentGroup) {
-          const node = drag.viewport.querySelector(`.react-flow__node[data-id="${CSS.escape(item.id)}"]`);
-          animateOffset(node, desiredDelta.x - finalDelta.x, desiredDelta.y - finalDelta.y, 'ease-out');
-        }
-      }
-      if (finalDelta.x === 0 && finalDelta.y === 0) return;
-      const positionsById = Object.fromEntries(currentGroup.map(item => [item.id, { x: item.x + finalDelta.x, y: item.y + finalDelta.y }]));
-      const saving = boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag, { requireClearance: true });
+      const positionsById = Object.fromEntries(currentGroup.map(item => [item.id, { x: item.x + desiredDelta.x, y: item.y + desiredDelta.y }]));
+      const saving = boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag);
       setPreview(null);
       await saving;
       return;
     }
     const { position: desired } = dragPosition(drag);
     if (sameBoardPosition(drag.board, desired)) return;
-    const others = [...boardMoves.boards.values()].filter(item => item.id !== drag.board.id);
-    const position = nearestBoardPosition(desired, drag.board, others, drag.snap);
-    const rebound = !sameBoardPosition(desired, position);
-    if (rebound) {
-      const node = drag.viewport.querySelector(`.react-flow__node[data-id="${CSS.escape(drag.board.id)}"]`);
-      animateOffset(node, desired.x - position.x, desired.y - position.y, 'ease-out');
-    }
-    if (sameBoardPosition(drag.board, position)) return;
-    const saving = boardMoves.move(drag.board, drag.before, position, drag.etag);
+    const saving = boardMoves.move(drag.board, drag.before, desired, drag.etag);
     setPreview(null);
     await saving;
   }
@@ -894,7 +875,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       }}>
       <BoardContext area={area} guides={guides} bridges={bridges} sources={sources} onFocusBoard={follow} onRefreshAll={onRefreshAll}>
         <div className="canvas-grid" aria-hidden="true" />
-        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : elementPreview?.id}
+        <FlowScene adapter={adapter} scene={paintedScene} active={active} canMoveBoards={canMoveBoards} moving={preview?.moving ? (preview.ids ?? preview.id) : undefined}
           selected={effectiveSelected} inspectedBoardId={inspectedBoardId} onSelect={select} onInspectBoard={onInspectBoard} onUnbridgedEditAttempt={onUnbridgedEditAttempt} onFollow={follow} overlays={overlays} agents={sceneAgents} changeBatches={changeBatches} previews={previews}
           {...free.flowProps}
           onAnnotate={mode === 'comment' ? addAnnotation : undefined} mode={mode} inspecting={inspecting} hostPick={hostPick} sources={sources} live={live} bridges={bridges} />

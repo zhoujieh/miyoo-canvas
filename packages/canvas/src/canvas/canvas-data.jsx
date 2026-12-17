@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgentPresence } from '../agents/agent-presence';
-import { boardLocalPosition, nearestBoardPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
+import { boardLocalPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createLayoutSaveQueue } from './layout-save-queue.mjs';
-import { createSceneModel } from '../workspace/scene-model.mjs';
 import { projectUrl } from './project-path.mjs';
 
 export const historyOrder = () => performance.timeOrigin + performance.now();
@@ -70,27 +69,6 @@ export function useBoardMoves(data, model, patchDocument) {
     }
   }, [pending, history, layout]);
 
-  function fitsMany(updates) {
-    const nodes = { ...layout?.nodes };
-    for (const { id, target } of updates) {
-      if (target) nodes[id] = { ...nodes[id], ...target };
-      else delete nodes[id];
-    }
-    const nextModel = createSceneModel(data.view, { ...layout, nodes }, data.devices);
-    const all = [...nextModel.boards.values()];
-    for (const { id } of updates) {
-      const board = nextModel.boards.get(id);
-      if (!board) return false;
-      const others = all.filter(item => item.id !== id);
-      if (!sameBoardPosition(nearestBoardPosition(board, board, others, false), board)) return false;
-    }
-    return true;
-  }
-
-  function fits(id, target) {
-    return fitsMany([{ id, target }]);
-  }
-
   // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
   function save(entry, etag, redo, baselineOverride) {
     return persist(entry, etag, redo, baselineOverride);
@@ -146,14 +124,10 @@ export function useBoardMoves(data, model, patchDocument) {
       return;
     }
     const after = boardLocalPosition(model, board, position);
-    if (!fits(board.id, after)) {
-      setNotice('此位置会与自动排布的画板重叠，本次移动已回退。');
-      return;
-    }
     return save({ id: board.id, parent: board.parent, before: previous, after, order: historyOrder() }, etag);
   }
 
-  function moveBatch(boards, previousById, positionsById, etag, { requireClearance = true } = {}) {
+  function moveBatch(boards, previousById, positionsById, etag) {
     if (!Array.isArray(boards) || !boards.length) return;
     const movedItems = [];
     for (const board of boards) {
@@ -171,11 +145,7 @@ export function useBoardMoves(data, model, patchDocument) {
       movedItems.push({ id: board.id, parent: board.parent, before, after });
     }
     if (!movedItems.length) return;
-    if (requireClearance && !fitsMany(movedItems.map(item => ({ id: item.id, target: item.after })))) {
-      setNotice('此位置会与自动排布的画板重叠，本次移动已回退。');
-      return;
-    }
-    return save({ kind: 'batch', items: movedItems, skipFit: !requireClearance, order: historyOrder() }, etag);
+    return save({ kind: 'batch', items: movedItems, order: historyOrder() }, etag);
   }
 
   function moveElement(element, beforeRect, afterRect, etag, baseline) {
@@ -221,12 +191,11 @@ export function useBoardMoves(data, model, patchDocument) {
         (target || !node || Object.keys(node).length === 2);
     };
     if (entry.kind === 'batch') {
-      const updates = entry.items.map(item => ({ id: item.id, target: redo ? item.after : item.before }));
-      if (entry.items.every(validItem) && (entry.skipFit || fitsMany(updates))) {
+      if (entry.items.every(validItem)) {
         void save(entry, etags.layout, redo);
         return true;
       }
-    } else if (validItem(entry) && fits(entry.id, redo ? entry.after : entry.before)) {
+    } else if (validItem(entry)) {
       void save(entry, etags.layout, redo);
       return true;
     }
