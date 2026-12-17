@@ -237,7 +237,7 @@ export function formatStatusBarState({
   if (running && updateAvailable) {
     return {
       id: 'miyoo-status',
-      text: 'MiYoo ● · 有新版',
+      text: 'MiYoo · 有新版',
       tone: 'accent',
       tooltip: `发现新版本 v${latestVersion}（当前 v${currentVersion}）· 点击查看更新内容或一键更新`,
     };
@@ -245,14 +245,14 @@ export function formatStatusBarState({
   if (running) {
     return {
       id: 'miyoo-status',
-      text: 'MiYoo ●',
+      text: 'MiYoo',
       tone: 'success',
       tooltip: `MiYoo v${ver} · 运行中（${label}）· 点击查看状态或检查更新`,
     };
   }
   return {
     id: 'miyoo-status',
-    text: 'MiYoo ○',
+    text: 'MiYoo',
     tone: 'warning',
     tooltip: updateAvailable
       ? `MiYoo 未运行（端口 ${port}）· 点击打开面板启动（有新版 v${latestVersion}）`

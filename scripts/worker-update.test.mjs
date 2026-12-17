@@ -101,7 +101,7 @@ test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状�
     latestVersion: '0.2.2',
     hasUpdate: false,
   });
-  assert.equal(upToDate.text, 'MiYoo ●');
+  assert.equal(upToDate.text, 'MiYoo');
   assert.equal(upToDate.tone, 'success');
   assert.equal(upToDate.tooltip, 'MiYoo v0.2.2 · 运行中（demo-shop）· 点击查看状态或检查更新');
 
@@ -113,7 +113,7 @@ test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状�
     latestVersion: '0.2.3',
     hasUpdate: true,
   });
-  assert.equal(withUpdate.text, 'MiYoo ● · 有新版');
+  assert.equal(withUpdate.text, 'MiYoo · 有新版');
   assert.equal(withUpdate.tone, 'accent');
   assert.equal(withUpdate.tooltip, '发现新版本 v0.2.3（当前 v0.2.2）· 点击查看更新内容或一键更新');
 
@@ -122,7 +122,7 @@ test('底栏状态栏格式化覆盖运行中最新、有新版与未运行状�
     port: 47631,
     currentVersion: '0.2.2',
   });
-  assert.equal(stopped.text, 'MiYoo ○');
+  assert.equal(stopped.text, 'MiYoo');
   assert.equal(stopped.tone, 'warning');
   assert.equal(stopped.tooltip, 'MiYoo 未运行（端口 47631）· 点击打开面板启动');
 
