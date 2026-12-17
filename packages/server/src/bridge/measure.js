@@ -1,5 +1,91 @@
 import { compareSpecificity, selectorSpecificity, splitSelectors } from './styles.js';
 
+const pxRound = v => Math.round(v * 10) / 10;
+
+export function computeElementSpacing(a, b) {
+  const lines = [];
+  const guides = [];
+  const labels = [];
+  if (!a || !b || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) {
+    return { lines, guides, labels };
+  }
+  const eps = 0.5;
+  const pushLine = (axis, x1, y1, x2, y2, value) => {
+    const rounded = pxRound(value);
+    if (!(rounded > 0)) return;
+    lines.push({ axis, x1, y1, x2, y2, value: rounded });
+    labels.push({ kind: 'spacing', x: (x1 + x2) / 2, y: (y1 + y2) / 2, text: String(rounded) });
+  };
+
+  const aContainsB = a.left <= b.left + eps && a.right >= b.right - eps && a.top <= b.top + eps && a.bottom >= b.bottom - eps;
+  const bContainsA = b.left <= a.left + eps && b.right >= a.right - eps && b.top <= a.top + eps && b.bottom >= a.bottom - eps;
+
+  if (aContainsB || bContainsA) {
+    const outer = aContainsB ? a : b;
+    const inner = aContainsB ? b : a;
+    const cx = inner.left + inner.width / 2;
+    const cy = inner.top + inner.height / 2;
+    if (inner.top - outer.top > eps) pushLine('y', cx, outer.top, cx, inner.top, inner.top - outer.top);
+    if (outer.bottom - inner.bottom > eps) pushLine('y', cx, inner.bottom, cx, outer.bottom, outer.bottom - inner.bottom);
+    if (inner.left - outer.left > eps) pushLine('x', outer.left, cy, inner.left, cy, inner.left - outer.left);
+    if (outer.right - inner.right > eps) pushLine('x', inner.right, cy, outer.right, cy, outer.right - inner.right);
+    return { lines, guides, labels };
+  }
+
+  const overlapYStart = Math.max(a.top, b.top);
+  const overlapYEnd = Math.min(a.bottom, b.bottom);
+  const hasOverlapY = overlapYEnd - overlapYStart > eps;
+
+  const overlapXStart = Math.max(a.left, b.left);
+  const overlapXEnd = Math.min(a.right, b.right);
+  const hasOverlapX = overlapXEnd - overlapXStart > eps;
+
+  if (a.right < b.left - eps || b.right < a.left - eps) {
+    const leftToRight = a.right < b.left - eps;
+    const x1 = leftToRight ? a.right : b.right;
+    const x2 = leftToRight ? b.left : a.left;
+    const y = hasOverlapY ? (overlapYStart + overlapYEnd) / 2 : a.top + a.height / 2;
+    pushLine('x', x1, y, x2, y, x2 - x1);
+    if (!hasOverlapY) {
+      const gx = leftToRight ? b.left : b.right;
+      const gy = y < b.top ? b.top : b.bottom;
+      guides.push({ x1: gx, y1: y, x2: gx, y2: gy });
+    }
+  }
+
+  if (a.bottom < b.top - eps || b.bottom < a.top - eps) {
+    const topToBottom = a.bottom < b.top - eps;
+    const y1 = topToBottom ? a.bottom : b.bottom;
+    const y2 = topToBottom ? b.top : a.top;
+    const x = hasOverlapX ? (overlapXStart + overlapXEnd) / 2 : a.left + a.width / 2;
+    pushLine('y', x, y1, x, y2, y2 - y1);
+    if (!hasOverlapX) {
+      const gy = topToBottom ? b.top : b.bottom;
+      const gx = x < b.left ? b.left : b.right;
+      guides.push({ x1: x, y1: gy, x2: gx, y2: gy });
+    }
+  }
+
+  if (hasOverlapX && hasOverlapY) {
+    const cy = (overlapYStart + overlapYEnd) / 2;
+    const cx = (overlapXStart + overlapXEnd) / 2;
+    if (Math.abs(a.left - b.left) > eps) {
+      pushLine('x', Math.min(a.left, b.left), cy, Math.max(a.left, b.left), cy, Math.abs(a.left - b.left));
+    }
+    if (Math.abs(a.right - b.right) > eps) {
+      pushLine('x', Math.min(a.right, b.right), cy, Math.max(a.right, b.right), cy, Math.abs(a.right - b.right));
+    }
+    if (Math.abs(a.top - b.top) > eps) {
+      pushLine('y', cx, Math.min(a.top, b.top), cx, Math.max(a.top, b.top), Math.abs(a.top - b.top));
+    }
+    if (Math.abs(a.bottom - b.bottom) > eps) {
+      pushLine('y', cx, Math.min(a.bottom, b.bottom), cx, Math.max(a.bottom, b.bottom), Math.abs(a.bottom - b.bottom));
+    }
+  }
+
+  return { lines, guides, labels };
+}
+
 export function installMeasureModule(ctx) {
   let measureSignature = '';
 
@@ -225,8 +311,23 @@ export function installMeasureModule(ctx) {
     const [wMode, hMode] = layoutSizeMode(el, s);
     const dimText = (v, mode) => mode ? px(v) + ' ' + mode : String(px(v));
     labels.unshift({ kind: 'size', x: r.left, y: r.top, text: dimText(width, wMode) + ' × ' + dimText(height, hMode) });
+    const hoverEl = ctx.canvasTool === 'edit' && ctx.canvasHover && ctx.canvasHover !== el && ctx.canvasHover.isConnected && ctx.visible(ctx.canvasHover)
+      ? ctx.canvasHover
+      : null;
+    const hr = hoverEl ? hoverEl.getBoundingClientRect() : null;
+    const spacing = hr && hr.width > 0 && hr.height > 0 ? computeElementSpacing(r, hr) : { lines: [], guides: [], labels: [] };
+    for (const label of spacing.labels) labels.push(label);
     const metrics = ctx.canvasMetrics;
-    const signature = JSON.stringify({ areas, labels, rect: [r.left, r.top, r.right, r.bottom], metrics, viewport: [innerWidth, innerHeight] });
+    const signature = JSON.stringify({
+      areas,
+      labels,
+      spacingLines: spacing.lines,
+      spacingGuides: spacing.guides,
+      rect: [r.left, r.top, r.right, r.bottom],
+      hoverRect: hr ? [hr.left, hr.top, hr.right, hr.bottom] : null,
+      metrics,
+      viewport: [innerWidth, innerHeight],
+    });
     if (signature === measureSignature) return;
     measureSignature = signature;
     const fragment = document.createDocumentFragment();
@@ -270,6 +371,42 @@ export function installMeasureModule(ctx) {
       rect.setAttribute('fill', '#9533ec');
       svg.append(rect);
     }
+    for (const g of spacing.guides) {
+      const guide = document.createElementNS(ns, 'line');
+      guide.setAttribute('x1', snapX(g.x1));
+      guide.setAttribute('y1', snapY(g.y1));
+      guide.setAttribute('x2', snapX(g.x2));
+      guide.setAttribute('y2', snapY(g.y2));
+      guide.setAttribute('stroke', ctx.accentBlue);
+      guide.setAttribute('stroke-width', String(Math.max(dx, dy)));
+      guide.setAttribute('stroke-dasharray', `${3 * dx} ${3 * dx}`);
+      guide.setAttribute('opacity', '0.75');
+      svg.append(guide);
+    }
+    const capX = 3 * dx;
+    const capY = 3 * dy;
+    for (const l of spacing.lines) {
+      const x1 = snapX(l.x1), y1 = snapY(l.y1), x2 = snapX(l.x2), y2 = snapY(l.y2);
+      const line = document.createElementNS(ns, 'line');
+      line.setAttribute('x1', x1);
+      line.setAttribute('y1', y1);
+      line.setAttribute('x2', x2);
+      line.setAttribute('y2', y2);
+      line.setAttribute('stroke', ctx.accentBlue);
+      line.setAttribute('stroke-width', String(Math.max(dx, dy)));
+      line.setAttribute('data-spacing-axis', l.axis);
+      svg.append(line);
+      for (const [cx, cy] of [[x1, y1], [x2, y2]]) {
+        const cap = document.createElementNS(ns, 'line');
+        cap.setAttribute('x1', l.axis === 'x' ? cx : cx - capX);
+        cap.setAttribute('y1', l.axis === 'x' ? cy - capY : cy);
+        cap.setAttribute('x2', l.axis === 'x' ? cx : cx + capX);
+        cap.setAttribute('y2', l.axis === 'x' ? cy + capY : cy);
+        cap.setAttribute('stroke', ctx.accentBlue);
+        cap.setAttribute('stroke-width', String(Math.max(dx, dy)));
+        svg.append(cap);
+      }
+    }
     fragment.append(svg);
     const invX = 1 / metrics.sx, invY = 1 / metrics.sy;
     for (const label of labels) {
@@ -277,14 +414,14 @@ export function installMeasureModule(ctx) {
       div.className = 'measure-label ' + label.kind;
       div.textContent = label.text;
       Object.assign(div.style, { left: label.x + 'px', top: label.y + 'px' });
-      if (label.kind === 'size') div.style.transform = `scale(${invX},${invY})`;
+      if (label.kind === 'size' || label.kind === 'spacing') div.style.transform = `scale(${invX},${invY})`;
       fragment.append(div);
     }
     ctx.measurement.replaceChildren(fragment);
     const occupied = [];
     for (const [index, node] of [...ctx.measurement.querySelectorAll('.measure-label')].entries()) {
-      const anchor = labels[index], isSize = anchor.kind === 'size';
-      const scaleX = isSize ? invX : 1, scaleY = isSize ? invY : 1;
+      const anchor = labels[index], isSize = anchor.kind === 'size', isScaled = isSize || anchor.kind === 'spacing';
+      const scaleX = isScaled ? invX : 1, scaleY = isScaled ? invY : 1;
       const nodeW = node.offsetWidth * scaleX, nodeH = node.offsetHeight * scaleY;
       const anchorX = anchor.x, anchorY = isSize ? anchor.y - nodeH - 2 * scaleY : anchor.y;
       const nodeLeft = Math.max(0, Math.min(innerWidth - nodeW, isSize ? anchorX : anchorX - nodeW / 2));

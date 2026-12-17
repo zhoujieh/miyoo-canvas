@@ -1906,3 +1906,165 @@ test('bridge #82: 打包产物为单脚本 IIFE（无 ESM import/export），且
   assert.equal(reply?.ok, true);
   assert.equal(reply?.result, 'pong');
 });
+
+test('Issue #93: computeElementSpacing 计算分离、交叉轴错位、包含与部分重叠的元素间距', async () => {
+  const { computeElementSpacing } = await import('../src/bridge/measure.js');
+
+  const disjointAligned = computeElementSpacing(
+    { left: 10, top: 20, right: 110, bottom: 60, width: 100, height: 40 },
+    { left: 122.4, top: 20, right: 200, bottom: 60, width: 77.6, height: 40 },
+  );
+  assert.equal(disjointAligned.guides.length, 0);
+  assert.deepEqual(disjointAligned.lines.map(l => [l.axis, l.value]), [['x', 12.4]]);
+  assert.deepEqual(disjointAligned.labels.map(l => l.text), ['12.4']);
+
+  const crossOffset = computeElementSpacing(
+    { left: 10, top: 10, right: 60, bottom: 50, width: 50, height: 40 },
+    { left: 80, top: 75, right: 140, bottom: 115, width: 60, height: 40 },
+  );
+  assert.equal(crossOffset.guides.length, 2, '交叉轴错位时应同时绘制水平与垂直虚线延长参考线');
+  assert.deepEqual(crossOffset.lines.map(l => [l.axis, l.value]), [['x', 20], ['y', 25]]);
+
+  const contained = computeElementSpacing(
+    { left: 0, top: 0, right: 200, bottom: 120, width: 200, height: 120 },
+    { left: 16, top: 12, right: 180, bottom: 100, width: 164, height: 88 },
+  );
+  assert.equal(contained.guides.length, 0);
+  assert.deepEqual(contained.lines.map(l => [l.axis, l.value]), [
+    ['y', 12], ['y', 20], ['x', 16], ['x', 20],
+  ]);
+
+  const partial = computeElementSpacing(
+    { left: 20, top: 20, right: 120, bottom: 100, width: 100, height: 80 },
+    { left: 50, top: 40, right: 160, bottom: 130, width: 110, height: 90 },
+  );
+  assert.equal(partial.guides.length, 0);
+  assert.deepEqual(partial.lines.map(l => [l.axis, l.value]), [
+    ['x', 30], ['x', 40], ['y', 20], ['y', 30],
+  ]);
+});
+
+test('Issue #93: 编辑态选中元素后 setCanvasHover 触发重绘并在移出时清除间距标尺', async () => {
+  const { installSelectionModule } = await import('../src/bridge/selection.js');
+  const { installMeasureModule } = await import('../src/bridge/measure.js');
+
+  const attrs = () => {
+    const map = new Map();
+    return {
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: k => map.delete(k),
+      hasAttribute: k => map.has(k),
+      getAttribute: k => map.get(k) ?? null,
+    };
+  };
+  const makeNode = (tagName = 'div') => {
+    const children = [];
+    const style = {};
+    return {
+      nodeType: 1,
+      localName: tagName,
+      children,
+      style,
+      ...attrs(),
+      append(...nodes) { children.push(...nodes); },
+      replaceChildren(...nodes) { children.length = 0; children.push(...nodes); },
+      querySelectorAll(sel) {
+        const result = [];
+        const walk = node => {
+          for (const child of node.children ?? []) {
+            if (sel === '.measure-label' && String(child.className || '').includes('measure-label')) result.push(child);
+            if (sel === '[data-spacing-axis]' && child.getAttribute?.('data-spacing-axis')) result.push(child);
+            walk(child);
+          }
+        };
+        walk(this);
+        return result;
+      },
+      offsetWidth: 24,
+      offsetHeight: 16,
+    };
+  };
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevInnerWidth = globalThis.innerWidth;
+  const prevInnerHeight = globalThis.innerHeight;
+
+  const measurement = makeNode('div');
+  const elA = {
+    nodeType: 1,
+    isConnected: true,
+    ...attrs(),
+    matches: () => false,
+    offsetWidth: 100,
+    offsetHeight: 40,
+    getBoundingClientRect: () => ({ left: 10, top: 20, right: 110, bottom: 60, width: 100, height: 40 }),
+  };
+  const elB = {
+    nodeType: 1,
+    isConnected: true,
+    ...attrs(),
+    matches: () => false,
+    offsetWidth: 80,
+    offsetHeight: 40,
+    getBoundingClientRect: () => ({ left: 126, top: 20, right: 206, bottom: 60, width: 80, height: 40 }),
+  };
+
+  globalThis.innerWidth = 800;
+  globalThis.innerHeight = 600;
+  globalThis.window = { addEventListener() {} };
+  globalThis.getComputedStyle = () => ({
+    transform: 'none',
+    paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px',
+    borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px',
+    width: 'auto', height: 'auto', boxSizing: 'content-box', display: 'block',
+    getPropertyValue: () => '',
+  });
+  globalThis.document = {
+    documentElement: { ...attrs(), style: { length: 0 } },
+    body: makeNode('body'),
+    head: makeNode('head'),
+    styleSheets: [],
+    addEventListener() {},
+    createElement: tag => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    createDocumentFragment: () => makeNode('#fragment'),
+  };
+
+  try {
+    const ctx = {
+      miyooOverlaySelector: '[data-miyoo-overlay]',
+      block: () => {},
+      accentBlue: '#3478f6',
+      canvasTool: 'edit',
+      editTarget: elA,
+      canvasHover: null,
+      visible: () => true,
+      measurement,
+      canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, dpr: 1 },
+      scheduleAnchors: () => {},
+      cleanURL: () => '/',
+    };
+    installMeasureModule(ctx);
+    installSelectionModule(ctx);
+
+    ctx.renderMeasurement();
+    assert.equal(measurement.querySelectorAll('[data-spacing-axis]').length, 0);
+
+    ctx.setCanvasHover(elB);
+    assert.equal(measurement.querySelectorAll('[data-spacing-axis]').length, 1);
+    const labels = measurement.querySelectorAll('.measure-label').map(n => [n.className, n.textContent]);
+    assert.deepEqual(labels, [['measure-label size', '100 Hug × 40 Hug'], ['measure-label spacing', '16']]);
+
+    ctx.setCanvasHover(null);
+    assert.equal(measurement.querySelectorAll('[data-spacing-axis]').length, 0);
+    assert.deepEqual(measurement.querySelectorAll('.measure-label').map(n => n.className), ['measure-label size']);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.getComputedStyle = prevGetComputedStyle;
+    globalThis.innerWidth = prevInnerWidth;
+    globalThis.innerHeight = prevInnerHeight;
+  }
+});

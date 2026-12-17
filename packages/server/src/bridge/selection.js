@@ -117,7 +117,8 @@ export function installSelectionModule(ctx) {
     .measure{position:fixed;pointer-events:none;overflow:hidden;inset:0}
     .measure-area{position:fixed;pointer-events:none;overflow:hidden}
     .measure-label{position:fixed;pointer-events:none;max-width:min(180px,100vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;border-radius:3px;background:var(--review-bubble-blue);color:white;font:11px/16px system-ui,sans-serif}
-    .measure-label.size{background:#9533ec;transform-origin:0 0}`;
+    .measure-label.size{background:#9533ec;transform-origin:0 0}
+    .measure-label.spacing{transform-origin:0 0}`;
     shadow.append(style);
     ctx.measurement = document.createElement('div');
     ctx.measurement.className = 'measure';
@@ -195,6 +196,7 @@ export function installSelectionModule(ctx) {
     ctx.canvasHover?.removeAttribute('data-miyoo-canvas-hover');
     ctx.canvasHover = element;
     ctx.canvasHover?.setAttribute('data-miyoo-canvas-hover', '');
+    if (ctx.canvasTool === 'edit' && ctx.editTarget) ctx.renderMeasurement();
   }
   const hasPickModifier = event => Boolean((event.metaKey || event.ctrlKey) && !event.altKey);
   const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
@@ -643,13 +645,15 @@ export function installSelectionModule(ctx) {
     if (pinch || gestureScale) block(event);
     gestureScale = undefined;
   }, { capture: true, passive: false });
+  const clearPointerHover = () => {
+    ctx.lastPointerClient = null;
+    setCanvasPick(false);
+    setCanvasHover(null);
+  };
   window.addEventListener('pointerout', event => {
-    if (!event.relatedTarget) {
-      ctx.lastPointerClient = null;
-      setCanvasPick(false);
-      setCanvasHover(null);
-    }
+    if (!event.relatedTarget) clearPointerHover();
   }, true);
+  document.addEventListener('mouseleave', clearPointerHover);
 
   window.addEventListener('keydown', event => {
     if (!ctx.canvasInteractive || isSpaceKey(event)) return;

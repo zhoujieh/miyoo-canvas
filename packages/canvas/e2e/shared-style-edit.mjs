@@ -201,6 +201,20 @@ try {
     // 1. 连续两次改卡片圆角（16px -> 24px）：同规则多画板同步 + 淡色轮廓与个数 + 规则级修改单条目
     console.log('步骤 1：连续两次改卡片圆角同规则多画板同步');
     await selectElement('home', '/entry', '#home-c1');
+    const c2Point = await pointOf('home', '/entry', '#home-c2');
+    assert.ok(c2Point, '找到 #home-c2 坐标');
+    await b.mouse('mouseMoved', ...c2Point, 'none');
+    await waitFor(async () => await dom('/entry', () => {
+      const surface = document.querySelector('miyoo-review-surface')?.shadowRoot;
+      const lines = surface?.querySelectorAll('[data-spacing-axis]').length ?? 0;
+      const labels = [...(surface?.querySelectorAll('.measure-label.spacing') ?? [])].map(n => n.textContent);
+      return lines > 0 && labels.length > 0;
+    }), '选中 #home-c1 后 hover #home-c2 应显示元素间距标尺与数值');
+    await b.mouse('mouseMoved', ...(await pointOf('home', '/entry', '#home-c1')), 'none');
+    await waitFor(async () => await dom('/entry', () => {
+      const surface = document.querySelector('miyoo-review-surface')?.shadowRoot;
+      return (surface?.querySelectorAll('.measure-label.spacing').length ?? 0) === 0;
+    }), '移回选中元素后清除间距标尺');
     console.log('已选中 #home-c1，开始修改 borderRadius=16px');
     await editProp('borderRadius', '16px');
     await waitFor(async () => {
