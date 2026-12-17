@@ -21,6 +21,8 @@ export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 export { ContextMenu } from '@astryxdesign/core/ContextMenu';
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
 export { DialogHeader } from '@astryxdesign/core/Dialog';
+export { Field as FormField } from '@astryxdesign/core/Field';
+export { FormLayout } from '@astryxdesign/core/FormLayout';
 export { Tooltip } from '@astryxdesign/core/Tooltip';
 export { Popover } from '@astryxdesign/core/Popover';
 export { useCombobox } from '@astryxdesign/core/Selector';

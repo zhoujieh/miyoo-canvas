@@ -850,19 +850,6 @@ dialog.ui-drawer.global-settings-drawer.global-settings-drawer.global-settings-d
   border: 0;
   box-shadow: var(--elevation-float);
 }
-.global-settings-panel-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-}
-.global-settings-section + .global-settings-section {
-  padding-block-start: var(--spacing-md);
-  border-block-start: 1px solid var(--edge-weak);
-}
-.global-settings-row {
-  padding-inline: var(--spacing-xs);
-  padding-block: var(--spacing-xxs);
-}
 .canvas-plane[data-mode="preview"]:not([data-space-pan]) {
   cursor: default;
 }

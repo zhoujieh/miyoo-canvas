@@ -1,7 +1,7 @@
 import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { Drawer, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text, VStack } from '../ui/controls';
-import { PanelHeader, PanelShell } from '../ui';
+import { Divider, Drawer, FormField, FormLayout, IconButton, SegmentedControl, SegmentedControlItem, VStack } from '../ui/controls';
+import { PanelHeader, PanelShell, SectionHeader } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
 import { themeStore } from './theme.mjs';
@@ -16,6 +16,8 @@ const subscribePreferences = listener => (preferencesStore ? preferencesStore.su
 const getPreferencesSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultPreferencesSnapshot);
 
 export function useGlobalSettingsSections() {
+  const themeControlId = useId();
+  const fontSizeControlId = useId();
   const themeSnapshot = useSyncExternalStore(
     themeStore ? themeStore.subscribe : noopSubscribe,
     themeStore ? themeStore.getSnapshot : getServerThemeSnapshot,
@@ -30,37 +32,31 @@ export function useGlobalSettingsSections() {
       id: 'theme',
       label: '主题外观',
       icon: <MorphGlyph kind="theme" name={themeIconName} size={14} />,
-      content: <VStack gap={0.5} className="global-settings-row">
-        <HStack gap={1} align="center" justify="between">
-          <Text size="sm" weight="medium">主题外观</Text>
-          <SegmentedControl size="sm" label="主题外观" data-testid="global-settings-theme"
-            value={themePreference}
-            onChange={value => themeStore?.setPreference(value)}>
-            <SegmentedControlItem value="system" label="跟随系统" isLabelHidden icon={<Glyph name="Monitor" size={14} />} />
-            <SegmentedControlItem value="light" label="浅色" isLabelHidden icon={<Glyph name="Sun" size={14} />} />
-            <SegmentedControlItem value="dark" label="深色" isLabelHidden icon={<Glyph name="Moon" size={14} />} />
-          </SegmentedControl>
-        </HStack>
-      </VStack>,
+      content: <FormField label="主题外观" inputID={themeControlId} isGroupLabel width="100%">
+        <SegmentedControl id={themeControlId} size="sm" layout="fill" label="主题外观" data-testid="global-settings-theme"
+          value={themePreference}
+          onChange={value => themeStore?.setPreference(value)}>
+          <SegmentedControlItem value="system" label="跟随系统" isLabelHidden icon={<Glyph name="Monitor" size={14} />} />
+          <SegmentedControlItem value="light" label="浅色" isLabelHidden icon={<Glyph name="Sun" size={14} />} />
+          <SegmentedControlItem value="dark" label="深色" isLabelHidden icon={<Glyph name="Moon" size={14} />} />
+        </SegmentedControl>
+      </FormField>,
     },
     {
       id: 'font-size',
       label: '字体大小',
       icon: <Glyph name="Type" size={14} />,
-      content: <VStack gap={0.5} className="global-settings-row">
-        <HStack gap={1} align="center" justify="between">
-          <Text size="sm" weight="medium">字体大小</Text>
-          <SegmentedControl size="sm" label="字体大小" data-testid="global-settings-font-size"
-            value={preferences.fontSize}
-            onChange={value => preferencesStore?.setFontSize(value)}>
-            <SegmentedControlItem value="standard" label="标准" />
-            <SegmentedControlItem value="large" label="大号" />
-            <SegmentedControlItem value="xlarge" label="超大" />
-          </SegmentedControl>
-        </HStack>
-      </VStack>,
+      content: <FormField label="字体大小" inputID={fontSizeControlId} isGroupLabel width="100%">
+        <SegmentedControl id={fontSizeControlId} size="sm" layout="fill" label="字体大小" data-testid="global-settings-font-size"
+          value={preferences.fontSize}
+          onChange={value => preferencesStore?.setFontSize(value)}>
+          <SegmentedControlItem value="standard" label="标准" />
+          <SegmentedControlItem value="large" label="大号" />
+          <SegmentedControlItem value="xlarge" label="超大" />
+        </SegmentedControl>
+      </FormField>,
     },
-  ], [preferences.fontSize, themeIconName, themePreference]);
+  ], [fontSizeControlId, preferences.fontSize, themeControlId, themeIconName, themePreference]);
 }
 
 /**
@@ -131,28 +127,41 @@ export function GlobalSettingsMenu({
       padding={0}>
       {mounted && (
         <PanelShell header={<PanelHeader title={triggerLabel} onClose={closeDrawer} />}>
-          <div className="global-settings-panel-body">
+          <VStack gap={2} className="global-settings-panel-body">
             <section className="global-settings-section" data-setting-id="profile">
-              <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
-                <ReviewAuthorEditor
-                  profile={profile}
-                  onChangeName={onChangeName}
-                  onSelectPreset={onSelectPreset}
-                  onUploadFile={onUploadFile}
-                  onResetAvatar={onResetAvatar}
-                  disabled={disabled}
-                  error={error}
-                  onErrorChange={setError}
-                  showHeader={false}
-                />
-              </div>
+              <VStack gap={1}>
+                <SectionHeader title="个人资料" />
+                <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
+                  <ReviewAuthorEditor
+                    profile={profile}
+                    onChangeName={onChangeName}
+                    onSelectPreset={onSelectPreset}
+                    onUploadFile={onUploadFile}
+                    onResetAvatar={onResetAvatar}
+                    disabled={disabled}
+                    error={error}
+                    onErrorChange={setError}
+                    showHeader={false}
+                  />
+                </div>
+              </VStack>
             </section>
-            {normalizedSections.map(section => (
-              <section key={section.id} className="global-settings-section" data-setting-id={section.id}>
-                {section.content}
+            {normalizedSections.length > 0 && <>
+              <Divider />
+              <section className="global-settings-section" data-setting-id="appearance">
+                <VStack gap={1}>
+                  <SectionHeader title="外观" />
+                  <FormLayout>
+                    {normalizedSections.map(section => (
+                      <div key={section.id} data-setting-id={section.id}>
+                        {section.content}
+                      </div>
+                    ))}
+                  </FormLayout>
+                </VStack>
               </section>
-            ))}
-          </div>
+            </>}
+          </VStack>
         </PanelShell>
       )}
     </Drawer>

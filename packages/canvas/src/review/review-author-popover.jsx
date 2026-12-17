@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, HStack, IconButton, Popover, Text, TextInput, VStack } from '../ui/controls';
+import { Button, FormField, FormLayout, HStack, IconButton, Popover, Text, TextInput, VStack } from '../ui/controls';
 import { PRESET_PORTRAITS } from './review-portraits.mjs';
 import { AVATAR_ACCEPT, avatarSourceOf, normalizeAuthorName } from './review-author.mjs';
 import { agentDisplayColor } from '../agents/agent-palette.mjs';
@@ -45,6 +45,7 @@ export function ReviewAuthorEditor({
   const [internalError, setInternalError] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef(null);
+  const avatarGroupId = useId();
   const name = normalizeAuthorName(profile?.name);
   const avatar = profile?.avatar;
   const isCustomUpload = avatar?.kind === 'upload';
@@ -74,44 +75,46 @@ export function ReviewAuthorEditor({
         <Text type="caption" color="secondary">标记、评论、回复与修改单保持同步</Text>
       </VStack>
     </HStack>}
-    <TextInput size="sm" label="昵称" value={name === '我' && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
-      placeholder="我" isDisabled={disabled} onChange={value => onChangeName?.(value)} />
-    <VStack gap={0.5}>
-      <Text type="caption" color="secondary">选择 MiYoo 头像</Text>
-      <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
-        aria-label="上传自定义头像" onChange={handleFileChange} />
-      <div className="review-portrait-grid" role="group" aria-label="预设头像">
-        {PRESET_PORTRAITS.map(preset => {
-          const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
-          return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
-            data-portrait-id={preset.id} data-selected={selected || undefined}
-            aria-label={preset.label} aria-pressed={selected}
-            disabled={disabled || uploading}
-            onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
-            <ReviewAvatar name={name} src={preset.src} size={32} />
-          </button>;
-        })}
-        <IconButton
-          size="sm"
-          variant="ghost"
-          className="review-portrait-option review-portrait-upload"
-          data-testid="review-avatar-upload"
-          data-selected={isCustomUpload || undefined}
-          label="上传头像"
-          tooltip="上传头像"
-          aria-pressed={isCustomUpload}
-          isDisabled={disabled || uploading}
-          onClick={() => fileInputRef.current?.click()}
-          icon={<Glyph name="Plus" size={16} />}
-        />
-      </div>
-    </VStack>
+    <FormLayout>
+      <TextInput size="sm" width="100%" label="昵称"
+        value={name === '我' && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
+        placeholder="我" isDisabled={disabled} onChange={value => onChangeName?.(value)} />
+      <FormField label="头像" inputID={avatarGroupId} isGroupLabel width="100%"
+        status={error ? { type: 'error', message: error } : undefined}>
+        <div id={avatarGroupId} className="review-portrait-grid" role="group" aria-label="预设头像">
+          {PRESET_PORTRAITS.map(preset => {
+            const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
+            return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
+              data-portrait-id={preset.id} data-selected={selected || undefined}
+              aria-label={preset.label} aria-pressed={selected}
+              disabled={disabled || uploading}
+              onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
+              <ReviewAvatar name={name} src={preset.src} size={32} />
+            </button>;
+          })}
+          <IconButton
+            size="sm"
+            variant="ghost"
+            className="review-portrait-option review-portrait-upload"
+            data-testid="review-avatar-upload"
+            data-selected={isCustomUpload || undefined}
+            label="上传头像"
+            tooltip="上传头像"
+            aria-pressed={isCustomUpload}
+            isDisabled={disabled || uploading}
+            onClick={() => fileInputRef.current?.click()}
+            icon={<Glyph name="Plus" size={16} />}
+          />
+        </div>
+      </FormField>
+    </FormLayout>
+    <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
+      aria-label="上传自定义头像" onChange={handleFileChange} />
     {isCustomUpload && onResetAvatar && <HStack gap={1} align="center" justify="end">
       <Button size="sm" variant="ghost" label="恢复预设"
         isDisabled={disabled || uploading}
         onClick={() => { setError(''); onResetAvatar(); }} />
     </HStack>}
-    {error && <Text type="caption" role="status" className="review-author-error">{error}</Text>}
   </VStack>;
 }
 

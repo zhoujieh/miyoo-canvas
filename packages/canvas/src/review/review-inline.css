@@ -187,6 +187,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+  margin: calc(-1 * var(--spacing-xs));
 }
 
 .review-portrait-option {
@@ -218,7 +220,6 @@
 .canvas-inline-stage { z-index: 1; }
 .global-settings-item { inline-size: 100%; justify-content: flex-start; padding-inline: var(--spacing-xs); }
 .global-settings-item-inner { inline-size: 100%; }
-.global-settings-profile-panel { padding-block-start: var(--spacing-xs); }
 .global-settings-extensions[data-empty="true"] { display: none; }
 .canvas-inline-card, .canvas-inline-composer { max-height: inherit; overflow-wrap: anywhere; }
 .canvas-inline-card > * { flex: none; }
