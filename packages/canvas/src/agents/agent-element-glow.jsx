@@ -35,9 +35,10 @@ export const AgentElementGlow = memo(function AgentElementGlow({
         <AgentAuroraGlow
           active={show}
           variant="element"
-          amplitude={1.1}
-          blend={0.58}
-          speed={1.05}
+          width={box.w}
+          height={box.h}
+          borderRadius={box.borderRadius}
+          speed={0.95}
         />
       </div>
     </div>}

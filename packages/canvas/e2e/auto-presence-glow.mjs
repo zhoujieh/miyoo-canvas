@@ -244,6 +244,7 @@ try {
         glowWidth: parseFloat(getComputedStyle(glow).width),
         glowHeight: parseFloat(getComputedStyle(glow).height),
         layerPointerEvents: getComputedStyle(layer).pointerEvents,
+        hasBoardAurora: Boolean(document.querySelector('[data-board="checkout-page"] .agent-board-aurora')),
       };
     }, cursorSel, glowSel);
     assert.equal(ackState.brand, 'claude');
@@ -252,6 +253,7 @@ try {
     assert.match(ackState.cursorText, /修改中/);
     assert.ok(ackState.glowWidth > 20 && ackState.glowHeight > 10);
     assert.equal(ackState.layerPointerEvents, 'none');
+    assert.equal(ackState.hasBoardAurora, false);
 
     // 3. 回执第 1 项，自动切换到第 2 项元素流光
     await sendRpc(mcpInput, mcpOutput, {

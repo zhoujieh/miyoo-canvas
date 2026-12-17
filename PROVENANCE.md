@@ -256,3 +256,7 @@
 ## 第三方开源图标来源
 
 - `@lobehub/icons-static-svg`（MIT License）：`claude-color.svg`、`antigravity-color.svg`、`openai.svg`、`cursor.svg`、`githubcopilot.svg`，落地于图标入口组件中的 Agent 品牌图标路径。
+
+## 第三方开源着色器组件来源
+
+- `@paper-design/shaders-react`（Apache-2.0 License）：`PulsingBorder`，落地于 `packages/canvas/src/agents/agent-aurora-glow.jsx`，用于画板工作态与元素级 AI 修改态脉动流光。
