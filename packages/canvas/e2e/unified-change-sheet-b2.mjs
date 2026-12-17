@@ -533,30 +533,27 @@ try {
     await b.mouse('mouseMoved', ptHomeHover[0], ptHomeHover[1], 'none');
     await b.wait(commentPointerAvatar);
 
-    await b.click(`${commentAuthorChip} button`);
-    const openMenuSection = async (label, readySelector, readyDescription) => {
-      const pt = await waitFor(() => b.evaluate(targetLabel => {
-        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === targetLabel && node.getBoundingClientRect().width > 0);
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        return [r.x + r.width / 2, r.y + r.height / 2];
-      }, label), `展开全局设置菜单项「${label}」`);
-      await b.clickAt(...pt);
-      await waitFor(() => b.evaluate(sel => Boolean(document.querySelector(sel)), readySelector), readyDescription);
+    const openSettingsDrawer = async (readySelector = '[data-testid="global-settings-drawer"][open]') => {
+      await b.click(`${commentAuthorChip} button`);
+      await waitFor(() => b.evaluate(sel => Boolean(document.querySelector(sel)), readySelector), '直接打开全局设置右侧侧边栏');
     };
 
-    // Issue #75: 默认不显示聚焦环，无障碍模式与字体大小通过顶栏菜单进入弹窗配置且持久化
+    // Issue #75: 默认不显示聚焦环，无障碍模式与字体大小通过右上角头像直接打开右侧侧边栏配置且持久化
     const defaultModality = await b.evaluate(() => document.documentElement.dataset.inputModality);
-    assert.equal(defaultModality, 'pointer', '点击打开菜单后默认应为 pointer 模式');
+    assert.equal(defaultModality, 'pointer', '点击打开侧边栏后默认应为 pointer 模式');
     const pointerOutlineWidth = await b.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--focus-outline-width').trim());
     assert.equal(pointerOutlineWidth, '0px', '默认 pointer 模式下应抑制聚焦环 token');
 
     const baseFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
-    await openMenuSection('主题外观', '[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]', '打开全局设置右侧侧边栏');
+    await openSettingsDrawer('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
     const drawerLayout = await b.evaluate(() => {
       const drawer = document.querySelector('[data-testid="global-settings-drawer"]');
       const rect = drawer?.getBoundingClientRect();
       return {
+        hasMenu: [...document.querySelectorAll('[role="menu"], [role="menuitem"]')].some((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        }),
         hasDialog: Boolean(document.querySelector('[data-testid="global-settings-dialog"]')),
         hasProfile: Boolean(drawer?.querySelector('[data-testid="global-settings-profile-panel"]')),
         hasA11y: Boolean(drawer?.querySelector('[data-testid="global-settings-a11y"]')),
@@ -564,6 +561,7 @@ try {
         rightAligned: rect ? Math.abs(rect.right - window.innerWidth) <= 2 : false,
       };
     });
+    assert.equal(drawerLayout.hasMenu, false, '点击头像不再先弹出下拉菜单');
     assert.equal(drawerLayout.hasDialog, false, '不再使用居中弹窗');
     assert.equal(drawerLayout.hasProfile && drawerLayout.hasA11y && drawerLayout.hasFontSize, true, '右侧侧边栏统一展示全部全局设置');
     assert.equal(drawerLayout.rightAligned, true, '全局设置侧边栏贴右展示');
@@ -577,8 +575,7 @@ try {
     await b.key('Escape');
     await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
 
-    await b.click(`${commentAuthorChip} button`);
-    await openMenuSection('字体大小', '[data-testid="global-settings-font-size"]', '打开字体大小弹窗');
+    await openSettingsDrawer('[data-testid="global-settings-font-size"]');
     await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="large"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.fontSize === 'large'), '大号字体生效');
     const largeFontSize = await b.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.workspace-title')).fontSize));
@@ -592,22 +589,11 @@ try {
 
     await b.key('c');
     await b.wait(commentAuthorChip);
-    await b.click(`${commentAuthorChip} button`);
-    await openMenuSection('无障碍模式', '[data-testid="global-settings-a11y"]', '重新打开无障碍模式弹窗');
+    await openSettingsDrawer('[data-testid="global-settings-a11y"]');
     await b.click('[data-testid="global-settings-a11y"] [role="radio"][data-value="off"]');
-    await b.key('Escape');
-    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
-
-    await b.click(`${commentAuthorChip} button`);
-    await openMenuSection('字体大小', '[data-testid="global-settings-font-size"]', '重新打开字体大小弹窗');
     await b.click('[data-testid="global-settings-font-size"] [role="radio"][data-value="standard"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.a11y === 'false' && document.documentElement.dataset.fontSize === 'standard'),
       '恢复默认无障碍与字体设置');
-    await b.key('Escape');
-    await waitFor(async () => !await b.query('[data-testid="global-settings-drawer"][open]'), '关闭全局设置侧边栏');
-
-    await b.click(`${commentAuthorChip} button`);
-    await openMenuSection('个人信息', '[data-testid="global-settings-profile-panel"] input', '打开个人信息弹窗');
     await b.click('[data-testid="global-settings-profile-panel"] input');
     await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input').select());
     await b.insert('阿杰');
@@ -724,7 +710,7 @@ try {
     await b.key('c');
     await b.wait(`${plane}[data-mode="comment"]`);
     await b.click(`${commentAuthorChip} button`);
-    await openMenuSection('主题外观', '[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]', '打开全局设置侧边栏切换深色主题');
+    await b.wait('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-theme"]');
     await b.click('[data-testid="global-settings-theme"] [role="radio"][data-value="dark"]');
     await waitFor(() => b.evaluate(() => document.documentElement.dataset.theme === 'dark'), '深色主题生效');
     await b.key('Escape');
@@ -1479,14 +1465,7 @@ try {
       await b.wait(iframe('cart') + '[data-miyoo-bridge="ready"]');
       await b.key('c');
       await b.click(commentAuthorChip + ' button');
-      const profileMenuReload = await waitFor(() => b.evaluate(() => {
-        const el = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === '个人信息' && node.getBoundingClientRect().width > 0);
-        if (!el) return null;
-        const r = el.getBoundingClientRect();
-        return [r.x + r.width / 2, r.y + r.height / 2];
-      }), '刷新后展开全局设置菜单');
-      await b.clickAt(...profileMenuReload);
-      await b.wait('[data-testid="global-settings-profile-panel"] input');
+      await b.wait('[data-testid="global-settings-drawer"][open] [data-testid="global-settings-profile-panel"] input');
       await waitFor(async () => (await b.evaluate(() => document.querySelector('[data-testid="global-settings-profile-panel"] input')?.value)) === '测试作者', '刷新保留作者');
       await b.key('Escape');
       await b.click(triggerPill);

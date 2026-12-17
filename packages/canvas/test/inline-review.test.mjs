@@ -327,7 +327,7 @@ test('独立就地评论层渲染落点输入条（无新建标注标题/关闭�
   assert.doesNotMatch(hiddenPassiveMarkup, /data-testid="inline-parked-pin"/);
 });
 
-test('右上角全局设置菜单仅保留头像入口，先展开组件化菜单项再打开统一右侧侧边栏', async () => {
+test('右上角全局设置入口仅保留头像，点击直接打开统一右侧侧边栏并具备 dialog ARIA 属性', async () => {
   const { GlobalSettingsMenu } = await loadBundledModule('src/workspace/global-settings-menu.jsx');
   const triggerMarkup = renderToStaticMarkup(React.createElement(GlobalSettingsMenu, {
     profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
@@ -335,12 +335,13 @@ test('右上角全局设置菜单仅保留头像入口，先展开组件化菜�
   }));
   assert.match(triggerMarkup, /class="[^"]*global-settings-trigger[^"]*"/);
   assert.match(triggerMarkup, /aria-label="全局设置"/);
+  assert.match(triggerMarkup, /aria-haspopup="dialog"/);
+  assert.match(triggerMarkup, /aria-expanded="false"/);
   assert.doesNotMatch(triggerMarkup, />阿杰</);
   assert.doesNotMatch(triggerMarkup, /global-settings-profile-panel/);
 
   const menuSource = readFileSync(path.join(canvasRoot, 'src/workspace/global-settings-menu.jsx'), 'utf8');
-  assert.match(menuSource, /<DropdownMenu[\s\S]*items=\{menuItems\}/);
-  assert.match(menuSource, /label:\s*'个人信息'/);
+  assert.doesNotMatch(menuSource, /<DropdownMenu/);
   assert.match(menuSource, /<Drawer[\s\S]*global-settings-drawer[\s\S]*side="end"/);
   assert.doesNotMatch(menuSource, /<Dialog/);
 

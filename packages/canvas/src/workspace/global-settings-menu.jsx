@@ -1,6 +1,6 @@
-import React, { useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { Drawer, DropdownMenu, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text, VStack } from '../ui/controls';
+import { Drawer, HStack, IconButton, SegmentedControl, SegmentedControlItem, Text, VStack } from '../ui/controls';
 import { PanelHeader, PanelShell } from '../ui';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
@@ -83,10 +83,10 @@ export function useGlobalSettingsSections() {
 }
 
 /**
- * 右上角头像全局设置菜单：
+ * 右上角头像全局设置入口：
  * - 触发器仅保留用户头像，与顶栏地球图标同行对齐；
- * - 点击头像展开 Astryx DropdownMenu 菜单项（包含「个人信息」以及主题、无障碍、字体大小等设置入口）；
- * - 点击任意菜单项后统一打开右侧侧边栏（Drawer），集中展示并切换全部全局设置项。
+ * - 点击头像（或 Enter/Space）直接打开右侧全局设置侧边栏（Drawer），集中展示并切换个人信息、主题外观、无障碍模式与字体大小；
+ * - 再次点击、点击遮罩、关闭按钮或按 Esc 均可关闭侧边栏。
  */
 export function GlobalSettingsMenu({
   profile,
@@ -96,18 +96,22 @@ export function GlobalSettingsMenu({
   onResetAvatar,
   sections = null,
   triggerLabel = '全局设置',
-  placement = 'below',
-  alignment = 'end',
   disabled = false,
 }) {
-  const [activeId, setActiveId] = useState(null);
+  const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
+  const drawerId = useId();
   const name = normalizeAuthorName(profile?.name);
   const avatar = profile?.avatar;
 
   function closeDrawer() {
-    setActiveId(null);
+    setOpen(false);
     setError('');
+  }
+
+  function toggleDrawer() {
+    setError('');
+    setOpen(prev => !prev);
   }
 
   const normalizedSections = useMemo(() => {
@@ -115,74 +119,34 @@ export function GlobalSettingsMenu({
     return sections.filter(section => section && typeof section === 'object' && section.id);
   }, [sections]);
 
-  const menuItems = useMemo(() => {
-    const items = [
-      {
-        id: 'profile',
-        label: '个人信息',
-        icon: <Glyph name="User" size={14} />,
-        onClick: () => {
-          setError('');
-          setActiveId('profile');
-        },
-      },
-    ];
-    for (const section of normalizedSections) {
-      items.push({
-        id: section.id,
-        label: section.label || section.title || section.id,
-        icon: section.icon ?? undefined,
-        onClick: () => {
-          if (typeof section.onClick === 'function') {
-            section.onClick();
-            return;
-          }
-          if (section.content) {
-            setError('');
-            setActiveId(section.id);
-          }
-        },
-      });
-    }
-    return items;
-  }, [normalizedSections]);
-
-  const drawerOpen = Boolean(activeId);
-
   return <>
-    <DropdownMenu
-      placement={placement}
-      alignment={alignment}
-      presentation="popover"
-      renderTrigger={trigger => (
-        <IconButton
-          {...trigger}
-          size="sm"
-          variant="ghost"
-          className="review-author-trigger global-settings-trigger"
-          data-testid="global-settings-trigger"
-          label={triggerLabel}
-          tooltip={triggerLabel}
-          isDisabled={disabled}
-          icon={<ReviewAvatar name={name} avatar={avatar} size={24} />}
-        />
-      )}
-      items={menuItems}
+    <IconButton
+      size="sm"
+      variant="ghost"
+      className="review-author-trigger global-settings-trigger"
+      data-testid="global-settings-trigger"
+      label={triggerLabel}
+      tooltip={triggerLabel}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      aria-controls={open ? drawerId : undefined}
+      isDisabled={disabled}
+      onClick={toggleDrawer}
+      icon={<ReviewAvatar name={name} avatar={avatar} size={24} />}
     />
     <Drawer
+      id={drawerId}
       className="global-settings-drawer"
       data-testid="global-settings-drawer"
-      data-setting-id={activeId || undefined}
-      isOpen={drawerOpen}
+      isOpen={open}
       onOpenChange={next => { if (!next) closeDrawer(); }}
       side="end"
       label={triggerLabel}
       padding={0}>
-      {drawerOpen && (
+      {open && (
         <PanelShell header={<PanelHeader title={triggerLabel} onClose={closeDrawer} />}>
           <div className="global-settings-panel-body">
-            <section className="global-settings-section" data-setting-id="profile"
-              data-active={activeId === 'profile' || undefined}>
+            <section className="global-settings-section" data-setting-id="profile">
               <div className="global-settings-profile-panel" data-testid="global-settings-profile-panel">
                 <ReviewAuthorEditor
                   profile={profile}
@@ -198,8 +162,7 @@ export function GlobalSettingsMenu({
               </div>
             </section>
             {normalizedSections.map(section => (
-              <section key={section.id} className="global-settings-section" data-setting-id={section.id}
-                data-active={activeId === section.id || undefined}>
+              <section key={section.id} className="global-settings-section" data-setting-id={section.id}>
                 {section.content}
               </section>
             ))}
