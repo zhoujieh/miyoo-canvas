@@ -255,6 +255,11 @@ test('S2 & S4 & S7: 文本截断上限、原子混合删除撤销及局部避让
   assert.equal(clamped.truncated, true);
   assert.equal(clamped.text.length, 20000);
 
+  const emojiBoundary = clampFreeText(`${'a'.repeat(19999)}😀tail`);
+  assert.equal(emojiBoundary.truncated, true);
+  assert.equal(emojiBoundary.text.length, 19999);
+  assert.equal(emojiBoundary.text.isWellFormed(), true);
+
   const mixedEntry = {
     kind: 'deleteMixed',
     scenes: [{ index: 0, item: { id: 's1', parent: 'g1', title: 'S1', source: { kind: 'placeholder' } } }],

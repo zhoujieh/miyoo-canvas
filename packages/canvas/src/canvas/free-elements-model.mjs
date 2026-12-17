@@ -8,7 +8,10 @@ export const MAX_FREE_TEXT_LENGTH = 20000;
 export function clampFreeText(value) {
   const text = String(value ?? '');
   if (text.length <= MAX_FREE_TEXT_LENGTH) return { text, truncated: false };
-  return { text: text.slice(0, MAX_FREE_TEXT_LENGTH), truncated: true };
+  let end = MAX_FREE_TEXT_LENGTH;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xD800 && lastCode <= 0xDBFF) end -= 1;
+  return { text: text.slice(0, end), truncated: true };
 }
 
 /**
