@@ -353,7 +353,7 @@ export function useFreeElements({
     return true;
   }
 
-  function stopElementGesture() {
+  function stopElementGesture({ keepPreview = false } = {}) {
     const g = gestureRef.current;
     if (!g) return null;
     gestureRef.current = null;
@@ -362,14 +362,15 @@ export function useFreeElements({
     if (area.current?.hasPointerCapture?.(g.pointerId)) {
       area.current.releasePointerCapture(g.pointerId);
     }
-    onElementPreview?.(null);
+    if (!keepPreview) onElementPreview?.(null);
     return g;
   }
 
   async function endElementGesture(event) {
     const g = gestureRef.current;
     if (!g || g.pointerId !== event.pointerId) return false;
-    stopElementGesture();
+    // 松手后保留预览（与画板拖动一致），待布局保存并刷新后再清除，避免保存期间弹回旧位置。
+    stopElementGesture({ keepPreview: g.dragging });
     if (!g.dragging) return true;
     const delta = { x: event.clientX - g.origin.x, y: event.clientY - g.origin.y };
     const beforeRect = { x: g.element.x, y: g.element.y, w: g.element.w, h: g.element.h };
@@ -391,7 +392,18 @@ export function useFreeElements({
       const { position } = snapBoardDrag(grid, g.element, g.peers, g.zoom, snap);
       afterRect = { x: position.x, y: position.y, w: g.element.w, h: g.element.h };
     }
-    await boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag);
+    const changed = afterRect.x !== beforeRect.x || afterRect.y !== beforeRect.y ||
+      afterRect.w !== beforeRect.w || afterRect.h !== beforeRect.h;
+    if (!changed) {
+      onElementPreview?.(null);
+      return true;
+    }
+    onElementPreview?.({ id: g.element.id, ...afterRect, alignment: null, spacing: [] });
+    try {
+      await boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag);
+    } finally {
+      onElementPreview?.(null);
+    }
     return true;
   }
 

@@ -965,6 +965,11 @@ html[data-input-modality="keyboard"] .scene-edge-trigger:focus-visible .scene-ed
   pointer-events: auto;
   transform: translate(-50%, -50%);
 }
+.canvas-free-handle::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
 .canvas-free-handle--nw { left: 0; top: 0; cursor: nwse-resize; }
 .canvas-free-handle--ne { left: 100%; top: 0; cursor: nesw-resize; }
 .canvas-free-handle--sw { left: 0; top: 100%; cursor: nesw-resize; }

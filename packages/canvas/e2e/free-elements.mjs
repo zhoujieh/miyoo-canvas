@@ -135,6 +135,51 @@ try {
       return afterRect && afterRect.x !== beforeRect.x;
     }, '自由元素拖动已保存');
 
+    // 4a. 回弹回归：PATCH 布局延迟 500ms 时，松手后到布局刷新前，元素渲染位置必须始终等于最终位置（不得出现旧位置帧）
+    await b.evaluate(() => {
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        if (String(init?.method).toUpperCase() === 'PATCH' && String(input).includes('/api/layout')) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        return nativeFetch(input, init);
+      };
+    });
+    const dragStart = await b.evaluate(id => {
+      const r = document.querySelector(`[data-element="${id}"]`).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, txtId);
+    const beforeDelayRect = (await readJson(layoutFile)).nodes[txtId];
+    await b.mouse('mouseMoved', dragStart.x, dragStart.y, 'none');
+    await b.mouse('mousePressed', dragStart.x, dragStart.y, 'left', 1);
+    await b.mouse('mouseMoved', dragStart.x + 60, dragStart.y + 50, 'left', 1);
+    await b.mouse('mouseMoved', dragStart.x + 90, dragStart.y + 70, 'left', 1);
+    await new Promise(resolve => setTimeout(resolve, 120));
+    await b.evaluate(id => {
+      window.__frames = [];
+      window.__sampling = true;
+      const node = document.querySelector(`[data-element="${id}"]`);
+      const tick = () => {
+        const el = document.querySelector(`[data-element="${id}"]`) ?? node;
+        const r = el.getBoundingClientRect();
+        window.__frames.push([Math.round(r.left * 10) / 10, Math.round(r.top * 10) / 10]);
+        if (window.__sampling) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, txtId);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await b.mouse('mouseReleased', dragStart.x + 90, dragStart.y + 70, 'left');
+    await waitFor(async () => {
+      const r = (await readJson(layoutFile)).nodes[txtId];
+      return r && r.x !== beforeDelayRect.x;
+    }, '延迟保存后布局已落盘', 5000);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const frames = await b.evaluate(() => { window.__sampling = false; return window.__frames; });
+    const finalFrame = frames.at(-1);
+    assert.ok(frames.length > 20, `应采样到足够帧 (${frames.length})`);
+    const stray = frames.filter(([x, y]) => Math.abs(x - finalFrame[0]) > 1 || Math.abs(y - finalFrame[1]) > 1);
+    assert.deepEqual(stray, [], '松手后到布局刷新前不得出现与最终位置不同的帧（回弹）');
+
     await b.call('Page.reload', { ignoreCache: true });
     await b.wait('[data-element="' + txtId + '"]');
 
