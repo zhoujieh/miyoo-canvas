@@ -28,13 +28,13 @@ export function flowLabelPositions(edges, boards) {
       const obstacles = boards.map(board => boardBounds(board, 4));
       for (const { data } of edges) {
         if (!data.label) continue;
-        const start = data.route.segments[0][0];
-        const end = data.route.segments.at(-1).at(-1);
+        const start = data.route.start;
+        const end = data.route.end;
         let size = labelGeometry(data.label, start.x, end.x, zoom);
-        let placement = placeEdgeLabel(data.route, size, obstacles, occupied);
+        let placement = placeEdgeLabel(data.route, size, obstacles, occupied, { labelPosition: data.labelPosition });
         if (!placement.rest && zoom < 0.6) {
           size = labelGeometry(data.label, start.x, end.x, zoom, true);
-          placement = placeEdgeLabel(data.route, size, obstacles, occupied);
+          placement = placeEdgeLabel(data.route, size, obstacles, occupied, { labelPosition: data.labelPosition });
         }
         const { rest, active } = placement;
         if (active) occupied.push(active.box);

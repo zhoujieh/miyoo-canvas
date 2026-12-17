@@ -206,6 +206,8 @@
 - `packages/canvas/src/workspace/theme-toggle.jsx`
 - `packages/canvas/src/workspace/theme.mjs`
 - `packages/canvas/src/workspace/workspace-visibility.mjs`
+- `packages/canvas/src/flow/edge-anchor-lead.mjs`
+- `packages/canvas/src/flow/edge-geometry.mjs`
 - `packages/canvas/src/flow/edge-routing.mjs`
 - `packages/canvas/src/flow/flow-layout.mjs`
 - `packages/canvas/src/board/board-status.mjs`

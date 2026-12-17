@@ -8,7 +8,7 @@ import { Glyph } from '../ui/icons';
 import { DeviceFrame } from '../board/device-frame';
 import { previewBadge } from '../board/board-status.mjs';
 import { FlowLink, flowLabelPositions } from './flow-links';
-import { allocateEdgeEndpoints, previewEdge, routeEdge } from './edge-routing.mjs';
+import { routeAllEdges } from './edge-routing.mjs';
 import { AgentBoardSkeleton, boardWork, shouldShowBoardGlow } from '../agents/agent-presence';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { BoardLinkLeads, LinkAnchorZoomGuard, useResolvedLinkAnchors } from './link-anchors';
@@ -238,6 +238,12 @@ const noEdges = [];
 
 const port = (id, type, position, x, y) => ({ id, type, position, x, y, width: 0, height: 0 });
 
+const sideToPosition = {
+  top: Position.Top,
+  right: Position.Right,
+  bottom: Position.Bottom,
+  left: Position.Left,
+};
 const noLabel = () => undefined;
 function graphOf(scene, onFollow, moving, resolvedAnchors) {
   const movingSet = moving ? toIdSet(moving) : null;
@@ -248,37 +254,26 @@ function graphOf(scene, onFollow, moving, resolvedAnchors) {
     port("back-out", "source", Position.Left, 0, board.h / 2),
     port("back-in", "target", Position.Right, board.w, board.h / 2),
   ]]));
-  const endpoints = allocateEdgeEndpoints(scene.boards, scene.edges, resolvedAnchors);
+  const routed = routeAllEdges(scene.boards, scene.edges, resolvedAnchors, { moving: isMoving });
   const boardLeads = new Map();
-  const entries = new Map();
-  const entryKey = ({ target, end }) => JSON.stringify([target.id, end.x, end.y]);
-  for (const endpoint of endpoints) {
+  for (const endpoint of routed) {
     if (endpoint.lead) {
       const list = boardLeads.get(endpoint.source.id) ?? [];
       list.push({ id: endpoint.edge.id, lead: endpoint.lead });
       boardLeads.set(endpoint.source.id, list);
     }
-    if (endpoint.source === endpoint.target) continue;
-    const key = entryKey(endpoint);
-    entries.set(key, (entries.get(key) ?? 0) + 1);
   }
-  const edges = endpoints.map(endpoint => {
-    const { edge, source, target, start, end, back, lead } = endpoint;
-    const sharedEntry = entries.get(entryKey(endpoint)) > 1;
-    const route = isMoving ? previewEdge({ from: edge.from, to: edge.to, start, end, source, back })
-      : routeEdge({ from: edge.from, to: edge.to, start, end, boards: scene.boards, back, sharedEntry });
-    const sourceY = start.y - source.y, targetY = end.y - target.y;
-    const sourceHandle = sourceY === source.h / 2 ? (back ? "back-out" : "out") : edge.id;
-    const targetHandle = targetY === target.h / 2 ? (back ? "back-in" : "in") : edge.id;
-    if (sourceHandle === edge.id) {
-      ports.get(source.id).push(port(sourceHandle, "source", back ? Position.Left : Position.Right, start.x - source.x, sourceY));
-    }
-    if (targetHandle === edge.id) {
-      ports.get(target.id).push(port(targetHandle, "target", Position.Right, end.x - target.x, targetY));
-    }
-    return { id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
+  const edges = routed.map(endpoint => {
+    const { edge, source, target, start, end, sourceSide, targetSide, route, lead } = endpoint;
+    const sourceHandle = `s:${edge.id}`;
+    const targetHandle = `t:${edge.id}`;
+    ports.get(source.id).push(port(sourceHandle, "source", sideToPosition[sourceSide] ?? Position.Right, start.x - source.x, start.y - source.y));
+    ports.get(target.id).push(port(targetHandle, "target", sideToPosition[targetSide] ?? Position.Left, end.x - target.x, end.y - target.y));
+    return {
+      id: edge.id, source: edge.from, target: edge.to, type: "link", sourceHandle, targetHandle,
       zIndex: 0, interactionWidth: 0, selectable: false, focusable: false,
-      data: { ...edge, targetTitle: target.title, onFollow, route, hasLead: Boolean(lead) } };
+      data: { ...edge, targetTitle: target.title, onFollow, route, hasLead: Boolean(lead) },
+    };
   });
   const labelAt = isMoving ? noLabel : flowLabelPositions(edges, scene.boards);
   for (const edge of edges) edge.data.labelAt = labelAt;
