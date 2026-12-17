@@ -262,7 +262,7 @@ export function useFreeElements({
   }, []);
 
   function startElementDrag(event, element) {
-    if (boardMoves?.pending || gestureRef.current || !event.isPrimary || event.button !== 0) return false;
+    if (gestureRef.current || !event.isPrimary || event.button !== 0) return false;
     const peers = [
       ...(scene.boards ?? []),
       ...(scene.elements ?? []).filter(item => item.id !== element.id),
@@ -283,7 +283,7 @@ export function useFreeElements({
   }
 
   function startElementResize(event, element, handle) {
-    if (boardMoves?.pending || gestureRef.current || !event.isPrimary || event.button !== 0) return;
+    if (gestureRef.current || !event.isPrimary || event.button !== 0) return;
     gestureRef.current = {
       kind: 'resize',
       pointerId: event.pointerId,
@@ -398,12 +398,10 @@ export function useFreeElements({
       onElementPreview?.(null);
       return true;
     }
-    onElementPreview?.({ id: g.element.id, ...afterRect, alignment: null, spacing: [] });
-    try {
-      await boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag);
-    } finally {
-      onElementPreview?.(null);
-    }
+    // 乐观保存：moveElement 同步登记乐观布局，预览在同一批渲染内清除，保存期间可继续拖动，失败才回退并提示。
+    const saving = boardMoves?.moveElement(g.element, beforeRect, afterRect, g.etag);
+    onElementPreview?.(null);
+    await saving;
     return true;
   }
 

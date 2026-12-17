@@ -571,7 +571,7 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
   }, [active]);
 
   function startBoardDrag(event, handle) {
-    if (!canMoveBoards || boardMoves.pending || boardGesture.current || !event.isPrimary || event.button !== 0) return;
+    if (!canMoveBoards || boardGesture.current || !event.isPrimary || event.button !== 0) return;
     const id = handle.closest('[data-board]').dataset.board;
     const board = scene.boards.find(item => item.id === id);
     if (!board) return;
@@ -712,9 +712,10 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       }
       if (finalDelta.x === 0 && finalDelta.y === 0) return;
       const positionsById = Object.fromEntries(currentGroup.map(item => [item.id, { x: item.x + finalDelta.x, y: item.y + finalDelta.y }]));
-      setPreview({ ids: drag.movingIds, positionsById });
-      await boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag, { requireClearance: true });
+      // 乐观保存：覆盖层与预览清除在同一批渲染内生效，保存期间可继续拖动，失败才回退并提示。
+      const saving = boardMoves.moveBatch(drag.boards, drag.beforeMap, positionsById, drag.etag, { requireClearance: true });
       setPreview(null);
+      await saving;
       return;
     }
     const { position: desired } = dragPosition(drag);
@@ -727,9 +728,9 @@ export function Canvas({ scene, selected, inspectedBoardId, onSelect, onInspectB
       animateOffset(node, desired.x - position.x, desired.y - position.y, 'ease-out');
     }
     if (sameBoardPosition(drag.board, position)) return;
-    setPreview({ id: drag.board.id, position });
-    await boardMoves.move(drag.board, drag.before, position, drag.etag);
+    const saving = boardMoves.move(drag.board, drag.before, position, drag.etag);
     setPreview(null);
+    await saving;
   }
 
   function marqueeHits(start, end) {

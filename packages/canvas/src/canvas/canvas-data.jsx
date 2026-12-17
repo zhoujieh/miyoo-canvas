@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgentPresence } from '../agents/agent-presence';
 import { boardLocalPosition, nearestBoardPosition, sameBoardPosition, setBoardMove } from './canvas-guides.mjs';
 import { createSceneModel } from '../workspace/scene-model.mjs';
@@ -43,7 +43,8 @@ export function useBoardMoves(data, model, patchDocument) {
   const [history, setHistory] = useState(() => readBoardMoves(key));
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
-  const busy = useRef(false);
+  const inflight = useRef(0);
+  const historyRef = useRef(history);
   const { layout, etags } = data;
 
   function fitsMany(updates) {
@@ -67,34 +68,35 @@ export function useBoardMoves(data, model, patchDocument) {
     return fitsMany([{ id, target }]);
   }
 
+  // 保存串行排队、界面乐观更新（见 useCanvasData 的 patchDocument）：保存期间可继续拖动，不吞手势、不弹回。
   async function save(entry, etag, redo) {
-    if (busy.current) return;
-    busy.current = true;
+    inflight.current += 1;
     setPending(true);
     setNotice('');
     try {
       const nodes = entry.kind === 'batch'
         ? Object.fromEntries(entry.items.map(item => [item.id, redo === false ? item.before : item.after]))
         : { [entry.id]: redo === false ? entry.before : entry.after };
-      const result = await patchDocument('layout', { nodes }, etag);
+      const result = await patchDocument('layout', { nodes }, etag, { optimistic: true });
       if (!result.ok) {
-        setNotice('画板移动未保存。' + writeMessage(result));
+        setNotice('画板移动未保存，已恢复原位。' + writeMessage(result));
         return;
       }
-      const next = setBoardMove(history, entry, redo, historyOrder());
+      const next = setBoardMove(historyRef.current, entry, redo, historyOrder());
+      historyRef.current = next;
       setHistory(next);
       try { sessionStorage.setItem(key, JSON.stringify(next)); } catch { /* 本机会话存储是可选的。 */ }
     } catch {
-      setNotice('画板移动未保存。请检查画板服务连接。');
+      setNotice('画板移动未保存，已恢复原位。请检查画板服务连接。');
     } finally {
-      busy.current = false;
-      setPending(false);
+      inflight.current -= 1;
+      if (inflight.current === 0) setPending(false);
     }
   }
 
   function move(board, previous, position, etag) {
     const current = model.boards.get(board.id);
-    if (etags.layout !== etag || !current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
+    if (!current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
         current.w !== board.w || current.h !== board.h) {
       setNotice('画板布局已变化，请重新拖动。');
       return;
@@ -112,7 +114,7 @@ export function useBoardMoves(data, model, patchDocument) {
     const movedItems = [];
     for (const board of boards) {
       const current = model.boards.get(board.id);
-      if (etags.layout !== etag || !current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
+      if (!current || current.parent !== board.parent || !sameBoardPosition(current, board) ||
           current.w !== board.w || current.h !== board.h) {
         setNotice('画板布局已变化，请重新操作。');
         return;
@@ -134,7 +136,7 @@ export function useBoardMoves(data, model, patchDocument) {
 
   function moveElement(element, beforeRect, afterRect, etag) {
     const current = model.elements?.get(element.id);
-    if (etags.layout !== etag || !current) {
+    if (!current) {
       setNotice('画布布局已变化，请重新操作。');
       return;
     }
@@ -151,7 +153,7 @@ export function useBoardMoves(data, model, patchDocument) {
   function restore(redo) {
     const entry = (redo ? history.future : history.past).at(-1);
     if (!entry) return false;
-    if (busy.current) return true;
+    if (inflight.current > 0) return true;
     if (entry.freeElement) {
       const node = layout?.nodes?.[entry.id];
       const expected = redo ? entry.before : entry.after;
@@ -200,6 +202,11 @@ export function useCanvasData() {
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
   const [state, setState] = useState({});
+  // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
+  const [overrides, setOverrides] = useState(null);
+  const layoutQueue = useRef(Promise.resolve());
+  const supersededEtags = useRef(new Set());
+  const overrideSeq = useRef(0);
   const [connected, setConnected] = useState(false);
   const current = useRef(null);
   const failed = useRef(false);
@@ -283,7 +290,7 @@ export function useCanvasData() {
     };
   }, [refresh, receiveAgents, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, resetPresence]);
 
-  async function patchDocument(name, body, etag) {
+  async function sendPatch(name, body, etag) {
     const response = await fetch(projectUrl('/api/' + name), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'If-Match': '"' + (etag ?? 'missing') + '"' },
@@ -302,7 +309,55 @@ export function useCanvasData() {
     return { ...result, ok: response.ok, status: response.status };
   }
 
-  return { ...state, connected, agents, connectedAgents, previews, oversizedServices, changesEventKey, patchDocument, refresh };
+  // 布局乐观写入：立即在界面生效，请求串行发送；调用方持有的 etag 若只是被本机上一次保存顶替，则改用最新 etag，
+  // 真正的外部并发修改仍由服务端 If-Match 返回 409。
+  function patchLayoutOptimistic(body, etag) {
+    const token = ++overrideSeq.current;
+    const entries = Object.entries(body.nodes ?? {});
+    setOverrides(old => ({ ...old, ...Object.fromEntries(entries.map(([id, value]) => [id, { token, value }])) }));
+    const release = () => setOverrides(old => {
+      if (!old) return old;
+      const next = { ...old };
+      for (const [id] of entries) if (next[id]?.token === token) delete next[id];
+      return Object.keys(next).length ? next : null;
+    });
+    const run = async () => {
+      try {
+        const latest = current.current?.etags?.layout;
+        const useEtag = supersededEtags.current.has(etag) ? latest : etag;
+        const result = await sendPatch('layout', body, useEtag);
+        if (result.ok) {
+          supersededEtags.current.add(useEtag);
+          if (etag !== undefined) supersededEtags.current.add(etag);
+        }
+        return result;
+      } finally {
+        release();
+      }
+    };
+    const request = layoutQueue.current.then(run, run);
+    layoutQueue.current = request.catch(() => {});
+    return request;
+  }
+
+  function patchDocument(name, body, etag, options) {
+    if (name === 'layout' && options?.optimistic) return patchLayoutOptimistic(body, etag);
+    return sendPatch(name, body, etag);
+  }
+
+  const data = useMemo(() => {
+    if (!overrides || !state.data?.layout) return state.data;
+    const nodes = { ...state.data.layout.nodes };
+    for (const [id, { value }] of Object.entries(overrides)) {
+      if (value === null) { delete nodes[id]; continue; }
+      const merged = { ...nodes[id], ...value };
+      for (const key of Object.keys(merged)) if (merged[key] === null) delete merged[key];
+      nodes[id] = merged;
+    }
+    return { ...state.data, layout: { ...state.data.layout, nodes } };
+  }, [state.data, overrides]);
+
+  return { ...state, data, connected, agents, connectedAgents, previews, oversizedServices, changesEventKey, patchDocument, refresh };
 }
 
 export function writeMessage(result) {
